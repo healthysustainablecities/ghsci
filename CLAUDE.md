@@ -121,7 +121,7 @@ src/ghsci/
 ├── indicators/                # @indicator decorator, registry, builtin kernels
 │   └── builtins/              # @indicator builtins: legacy + modern slugs, incl. accessibility producers
 ├── loaders/                   # @source_loader, runner, DAG resolver
-│   ├── builtins/              # RegionLoader, GridLoader, RasterGridLoader, NetworkLoader, OsmLoader, GtfsLoader, OpenSpaceLoader, PoiLoader, SamplePointLoader
+│   ├── builtins/              # RegionLoader, RasterGridLoader, NetworkLoader, OsmLoader, GtfsLoader, OpenSpaceLoader, PoiLoader, SamplePointLoader
 │   ├── data/                  # bundled reference data
 │   └── taxonomies/
 ├── migrations/v1/             # SQL migrations, split by tier:
@@ -142,7 +142,6 @@ src/ghsci/
 ### Loaders
 - **RegionLoader**: bbox or file-based polygon (`kind="bounds"`/`"file"`); optional `urban_clip` for legacy-equivalent intersection
 - **RasterGridLoader**: vectorise raster pixels into grid_cell features. Configurable `pixel_inclusion`, `min_intersection_pct`, `min_value_threshold`, `round_value`, `validate_as_cog`. The default population loader. **Mode A** = uploaded `source_path`; **Mode B** = `fetch` spec → auto-download the population raster for the AOI (WorldPop per-country 100 m, or GHSL GHS-POP 3-arcsec tiles) via `resolve_runtime_params` (`_population_fetch.py`). Presets: `ghs_pop_2023a` (upload), `worldpop_r2025a`, `ghsl_ghs_pop_r2023a`.
-- **GridLoader**: synthetic tessellation (degree or metric mode) for non-raster grids
 - **NetworkLoader**: pyrosm + osmnx pedestrian network; `apply_osmnx_simplify` knob
 - **OsmLoader / OpenSpaceLoader / PoiLoader / GtfsLoader / SamplePointLoader**: domain-specific loaders that produce the curated map-layer features (network, sample_point, poi, open_space, pt_stop) the accessibility *indicators* consume. The accessibility computation itself (the multi-source Dijkstra distances + neighbourhood densities) is **not a loader** — it runs as scalar `direct` indicators (see Indicators below).
 

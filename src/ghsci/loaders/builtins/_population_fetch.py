@@ -25,11 +25,12 @@ AOI clip the loader reads is keyed additionally by a bbox hash. Both use a
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
+from ghsci.loaders._download import atomic_write, download_to_file
 
 # ---------------------------------------------------------------------------
 # Spec.
@@ -160,62 +161,8 @@ def worldpop_url(variant: WorldPopVariant, iso3: str, year: int) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Network + raster I/O.
+# Raster I/O. (HTTP download lives in ``ghsci.loaders._download``.)
 # ---------------------------------------------------------------------------
-
-
-def _download_to_cache(
-    url: str,
-    dest: Path,
-    *,
-    timeout_s: float,
-    allow_missing: bool = False,
-    transport: Any = None,
-) -> bool:
-    """Stream ``url`` to ``dest``. Writes to a ``.part`` temp then atomically
-    renames, so a concurrent apply never sees a truncated file. Returns ``True``
-    on success. With ``allow_missing`` a 404 returns ``False`` (used for the
-    sparse GHSL tile grid, where ocean tiles legitimately 404); otherwise a
-    non-200 raises ``RuntimeError`` with the URL.
-
-    ``transport`` is an injection seam for tests (an ``httpx.MockTransport``);
-    production passes ``None`` and gets an ``httpx.HTTPTransport(retries=3)``."""
-    import httpx
-
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_suffix(dest.suffix + f".part-{id(url):x}")
-    # Separate connect timeout: a dead/unreachable host should fail in
-    # seconds, while reads stay generous (``timeout_s``) for the large
-    # country/tile payloads (~90 MB for a WorldPop per-country file).
-    timeout = httpx.Timeout(timeout_s, connect=30.0)
-    # Retry only connection-establishment failures (transient DNS / TCP reset
-    # on a long ~90 MB transfer). HTTPTransport(retries=) does NOT retry
-    # mid-body read failures or 5xx — the ``.part`` temp + atomic rename
-    # already guard against partial bodies, and silently re-pulling on a 5xx
-    # could mask a real upstream outage. follow_redirects + timeout live on the
-    # Client (WorldPop / GHSL 30x to the actual file).
-    if transport is None:
-        transport = httpx.HTTPTransport(retries=3)
-    try:
-        with (
-            httpx.Client(
-                transport=transport, follow_redirects=True, timeout=timeout
-            ) as client,
-            client.stream("GET", url) as response,
-        ):
-            if response.status_code == 404 and allow_missing:
-                return False
-            if response.status_code != 200:
-                raise RuntimeError(
-                    f"population fetch failed: HTTP {response.status_code} for {url}"
-                )
-            with part.open("wb") as fh:
-                for chunk in response.iter_bytes(_DOWNLOAD_CHUNK):
-                    fh.write(chunk)
-        part.replace(dest)
-        return True
-    finally:
-        part.unlink(missing_ok=True)
 
 
 def _window_clip_to_4326(
@@ -227,9 +174,7 @@ def _window_clip_to_4326(
     import rasterio
     from rasterio.windows import Window, from_bounds
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    part = out_path.with_suffix(out_path.suffix + f".part-{id(out_path):x}")
-    try:
+    def _write(part: Path) -> None:
         with rasterio.open(src_path) as src:
             window = from_bounds(*bbox, transform=src.transform)
             # Pad ~2 px so edge pixels aren't lost, then clamp to the raster.
@@ -260,9 +205,8 @@ def _window_clip_to_4326(
             )
             with rasterio.open(part, "w", **profile) as dst:
                 dst.write(data)
-        part.replace(out_path)
-    finally:
-        part.unlink(missing_ok=True)
+
+    atomic_write(out_path, _write)
 
 
 def _fetch_worldpop(
@@ -285,7 +229,7 @@ def _fetch_worldpop(
 
     if not src_path.exists() or spec.force_refetch:
         url = worldpop_url(spec.variant, iso3, year)
-        _download_to_cache(url, src_path, timeout_s=spec.timeout_s)
+        download_to_file(url, src_path, timeout_s=spec.timeout_s)
     _window_clip_to_4326(src_path, bbox, clip_path)
     return clip_path
 
@@ -335,7 +279,7 @@ def _download_extract_ghsl_tile(
         return tif
     zip_path = src_dir / f"ghsl_E{epoch}_R{row}_C{col}.zip"
     if not zip_path.exists() or force_refetch:
-        ok = _download_to_cache(
+        ok = download_to_file(
             ghsl_tile_url(epoch, row, col),
             zip_path,
             timeout_s=timeout_s,
@@ -348,13 +292,7 @@ def _download_extract_ghsl_tile(
         if not members:
             raise RuntimeError(f"GHSL tile {zip_path.name} contains no GeoTIFF")
         with zf.open(members[0]) as member:
-            part = tif.with_suffix(f".part-{id(member):x}")
-            try:
-                with part.open("wb") as fh:
-                    fh.write(member.read())
-                part.replace(tif)
-            finally:
-                part.unlink(missing_ok=True)
+            atomic_write(tif, lambda part: part.write_bytes(member.read()))
     return tif
 
 
@@ -366,8 +304,6 @@ def _mosaic_clip_to_4326(
     import rasterio
     from rasterio.merge import merge
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    part = out_path.with_suffix(out_path.suffix + f".part-{id(out_path):x}")
     srcs = [rasterio.open(p) for p in tif_paths]
     try:
         # ``bounds`` clips the mosaic to the AOI as it merges.
@@ -381,13 +317,15 @@ def _mosaic_clip_to_4326(
             driver="GTiff",
             compress="deflate",
         )
-        with rasterio.open(part, "w", **profile) as dst:
-            dst.write(mosaic)
-        part.replace(out_path)
+
+        def _write(part: Path) -> None:
+            with rasterio.open(part, "w", **profile) as dst:
+                dst.write(mosaic)
+
+        atomic_write(out_path, _write)
     finally:
         for s in srcs:
             s.close()
-        part.unlink(missing_ok=True)
 
 
 def _fetch_ghsl(

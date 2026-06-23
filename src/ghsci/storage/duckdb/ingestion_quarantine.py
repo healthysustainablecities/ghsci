@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
 from typing import Any, cast
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts
 from ghsci.storage.ids import IngestionRunId, QuarantineRowId
 from ghsci.storage.interfaces.ingestion_quarantine import (
     QuarantineErrorCode,
@@ -23,18 +23,18 @@ _COLUMNS = (
 )
 
 
-def _row_from_tuple(row: tuple[Any, ...]) -> QuarantineRow:
+def _row_from_dict(d: dict[str, Any]) -> QuarantineRow:
     return QuarantineRow(
-        id=QuarantineRowId(row[0]),
-        ingestion_run_id=IngestionRunId(row[1]),
-        record_kind=row[2],
-        target_feature_type_slug=row[3],
-        target_attribute_key=row[4],
-        payload_json=json.loads(row[5]) if isinstance(row[5], str) else row[5],
-        error_code=row[6],
-        error_detail=row[7],
-        expectation_id=row[8],
-        created_at=row[9],
+        id=QuarantineRowId(d["id"]),
+        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
+        record_kind=d["record_kind"],
+        target_feature_type_slug=d["target_feature_type_slug"],
+        target_attribute_key=d["target_attribute_key"],
+        payload_json=coerce_json(d["payload_json"]),
+        error_code=d["error_code"],
+        error_detail=d["error_detail"],
+        expectation_id=d["expectation_id"],
+        created_at=d["created_at"],
     )
 
 
@@ -95,8 +95,8 @@ class DuckdbIngestionQuarantineRepository:
         if limit is not None:
             sql += f" LIMIT {int(limit)}"
 
-        rows: Sequence[tuple[Any, ...]] = self._con.execute(sql, params).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        rows = fetch_all_dicts(self._con.execute(sql, params))
+        return [_row_from_dict(r) for r in rows]
 
     def summary_for_run(self, ingestion_run_id: IngestionRunId) -> QuarantineSummary:
         rows = self._con.execute(

@@ -2,6 +2,7 @@
 	import { uploadFile } from '$lib/api/uploads';
 	import { uploadProfilesQuery } from '$lib/api/queries';
 	import { regionPreviewQuery, type RegionInput } from '$lib/api/queries';
+	import { regionPreviewable as previewable } from '$lib/region/previewable';
 	import {
 		discoverVerifiedGtfs,
 		preflightGtfs,
@@ -250,16 +251,6 @@
 		if (/^\d{8}$/.test(iso)) {
 			for (const feed of next) void runPreflight(feed);
 		}
-	}
-
-	function previewable(r: RegionInput | null | undefined): boolean {
-		if (!r) return false;
-		if (r.kind === 'bounds') return Array.isArray(r.bbox) && r.bbox.length === 4;
-		if (r.kind === 'place') return !!r.query;
-		if (r.kind === 'wkt') return !!r.wkt;
-		if (r.kind === 'geojson') return !!r.geojson;
-		if (r.kind === 'file') return !!r.path;
-		return false;
 	}
 
 	const region = $derived(projectStore.config.region as RegionInput | null | undefined);

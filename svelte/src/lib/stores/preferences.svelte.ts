@@ -16,6 +16,7 @@ import {
 	type LayerStyleOverride,
 	type MapPrefs
 } from '$lib/components/explore/paint';
+import { readJson, writeJson } from './_localStore';
 
 const PREFS_KEY = 'ghsci_map_prefs';
 
@@ -55,17 +56,11 @@ export class PreferencesStore {
 	prefs = $state<MapPrefs>({ ...DEFAULT_PREFS, layers: {} });
 
 	constructor() {
-		// SSR render: keep defaults; all persistence is browser-only.
-		if (typeof window === 'undefined') return;
-
-		const raw = localStorage.getItem(PREFS_KEY);
-		if (raw) {
-			try {
-				this.prefs = migrate(JSON.parse(raw) as LegacyPrefs);
-			} catch (e) {
-				console.error('Failed to parse map preferences:', e);
-			}
-		}
+		// SSR render + a missing/corrupt blob: keep defaults; persistence is
+		// browser-only. `readJson` returns null on SSR/missing/parse-error, so we
+		// only migrate a blob that actually parsed.
+		const stored = readJson<LegacyPrefs | null>(PREFS_KEY, null);
+		if (stored) this.prefs = migrate(stored);
 	}
 
 	/** Toggle zoom-scaling (geometry grows with zoom vs. a fixed pixel size). */
@@ -119,12 +114,7 @@ export class PreferencesStore {
 	/** Write the current prefs to localStorage. Synchronous + called from every
 	 *  mutator, so persistence never depends on effect scheduling. */
 	private persist(): void {
-		if (typeof window === 'undefined') return;
-		try {
-			localStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs));
-		} catch (e) {
-			console.warn('LocalStorage quota exceeded; preferences not saved.', e);
-		}
+		writeJson(PREFS_KEY, this.prefs);
 	}
 }
 

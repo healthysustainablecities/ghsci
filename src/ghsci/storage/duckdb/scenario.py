@@ -17,6 +17,11 @@ from uuid import uuid4
 import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
+from ghsci.storage.duckdb._shared import (
+    coerce_json,
+    fetch_all_dicts,
+    fetch_one_dict,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import (
     CycleDetectedError,
@@ -49,36 +54,44 @@ _DELTA_COLUMNS = (
 )
 
 
-def _scenario_from_row(row: tuple[Any, ...]) -> Scenario:
+def _scenario_from_dict(d: dict[str, Any]) -> Scenario:
     return Scenario(
-        id=ScenarioId(row[0]),
-        project_id=ProjectId(row[1]),
-        name=row[2],
-        description=row[3],
-        parent_scenario_id=(ScenarioId(row[4]) if row[4] is not None else None),
-        config_snapshot_id=ConfigSnapshotId(row[5]),
-        created_by=row[6],
-        created_at=_aware(row[7]),
+        id=ScenarioId(d["id"]),
+        project_id=ProjectId(d["project_id"]),
+        name=d["name"],
+        description=d["description"],
+        parent_scenario_id=(
+            ScenarioId(d["parent_scenario_id"])
+            if d["parent_scenario_id"] is not None
+            else None
+        ),
+        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
+        created_by=d["created_by"],
+        created_at=_aware(d["created_at"]),
     )
 
 
-def _delta_from_row(row: tuple[Any, ...]) -> ScenarioDelta:
+def _delta_from_dict(d: dict[str, Any]) -> ScenarioDelta:
     from ghsci.storage.ids import FeatureId, IngestionRunId
 
     return ScenarioDelta(
-        id=ScenarioDeltaId(row[0]),
-        scenario_id=ScenarioId(row[1]),
-        delta_kind=row[2],
-        target_feature_type_slug=row[3],
-        target_feature_id=FeatureId(row[4]) if row[4] is not None else None,
-        target_attribute_key=row[5],
-        payload_json=(
-            json.loads(row[6]) if isinstance(row[6], str) else (row[6] or {})
+        id=ScenarioDeltaId(d["id"]),
+        scenario_id=ScenarioId(d["scenario_id"]),
+        delta_kind=d["delta_kind"],
+        target_feature_type_slug=d["target_feature_type_slug"],
+        target_feature_id=(
+            FeatureId(d["target_feature_id"])
+            if d["target_feature_id"] is not None
+            else None
         ),
+        target_attribute_key=d["target_attribute_key"],
+        payload_json=(coerce_json(d["payload_json"]) or {}),
         derived_from_ingestion_run_id=(
-            IngestionRunId(row[7]) if row[7] is not None else None
+            IngestionRunId(d["derived_from_ingestion_run_id"])
+            if d["derived_from_ingestion_run_id"] is not None
+            else None
         ),
-        created_at=_aware(row[8]),
+        created_at=_aware(d["created_at"]),
     )
 
 
@@ -151,21 +164,25 @@ class DuckdbScenarioRepository:
         return scenario_id
 
     def get_scenario(self, scenario_id: ScenarioId) -> Scenario:
-        row = self._con.execute(
-            f"SELECT {_SCENARIO_COLUMNS} FROM catalog.scenario WHERE id = ?",
-            [str(scenario_id)],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_SCENARIO_COLUMNS} FROM catalog.scenario WHERE id = ?",
+                [str(scenario_id)],
+            )
+        )
         if row is None:
             raise NotFoundError(str(scenario_id))
-        return _scenario_from_row(row)
+        return _scenario_from_dict(row)
 
     def list_scenarios(self, project_id: ProjectId) -> list[Scenario]:
-        rows = self._con.execute(
-            f"SELECT {_SCENARIO_COLUMNS} FROM catalog.scenario "
-            "WHERE project_id = ? ORDER BY created_at DESC, id",
-            [str(project_id)],
-        ).fetchall()
-        return [_scenario_from_row(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_SCENARIO_COLUMNS} FROM catalog.scenario "
+                "WHERE project_id = ? ORDER BY created_at DESC, id",
+                [str(project_id)],
+            )
+        )
+        return [_scenario_from_dict(r) for r in rows]
 
     def add_delta(
         self,
@@ -226,12 +243,14 @@ class DuckdbScenarioRepository:
         ).fetchone()
         if existing is None:
             raise NotFoundError(str(scenario_id))
-        rows = self._con.execute(
-            f"SELECT {_DELTA_COLUMNS} FROM curated.scenario_delta "
-            "WHERE scenario_id = ? ORDER BY created_at, id",
-            [str(scenario_id)],
-        ).fetchall()
-        return [_delta_from_row(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_DELTA_COLUMNS} FROM curated.scenario_delta "
+                "WHERE scenario_id = ? ORDER BY created_at, id",
+                [str(scenario_id)],
+            )
+        )
+        return [_delta_from_dict(r) for r in rows]
 
     def resolve_ancestor_chain(self, scenario_id: ScenarioId) -> list[ScenarioId]:
         existing = self._con.execute(

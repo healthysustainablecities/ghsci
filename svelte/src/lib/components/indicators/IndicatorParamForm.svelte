@@ -3,6 +3,10 @@
 	// a schema-driven parameter form bound to `config.indicators` keyed by the
 	// item's slug (its own overrides/disabled entry). Generic over the schema
 	// (a new indicator gets its form for free); object-valued params punt to YAML.
+	//
+	// ponytail: the enum/number/boolean widget switch below is hand-rolled. SJSF
+	// (@sjsf/form) is the intended Phase-7 form engine — its deps were uninstalled
+	// (they shipped unused); re-add and migrate this form first when Phase 7 lands.
 	import { projectStore, type IndicatorsCfg } from '$lib/stores/project.svelte';
 	import type { IndicatorListItem } from '$lib/api/indicators';
 	import { Input } from '$lib/components/ui/input';

@@ -129,12 +129,6 @@ class CurrentRegionResponse(RegionSummary):
     attributes: dict[str, Any]
 
 
-def _sha256_canonical(value: Any) -> str:
-    """SHA-256 hex of the canonical JSON of ``value`` — the shared identity /
-    preview-hash / ETag digest (callers slice it as needed)."""
-    return canonical_digest(value)
-
-
 def _geodesic_area_sqkm(geom: Any) -> float:
     area_m2, _perimeter_m = _GEOD.geometry_area_perimeter(geom)
     return abs(float(area_m2)) / 1_000_000.0
@@ -329,7 +323,7 @@ def preview_region(
             "derive_country_code": request.derive_country_code,
             "file_content_sha256": content_sha256,
         }
-        preview_hash = _sha256_canonical(identity)
+        preview_hash = canonical_digest(identity)
 
         # Memoize the resolved summary on disk. The key folds in the two output-
         # shaping params (geometry inclusion + simplification) since they change
@@ -424,7 +418,7 @@ def resolve_place(
             osm_id=request.osm_id,
         )
         identity = request.model_dump(mode="json")
-        preview_hash = _sha256_canonical(identity)
+        preview_hash = canonical_digest(identity)
         roi = resolve_roi(spec, geocoder=geocoder)
         summary = _summary_from_roi(
             roi,

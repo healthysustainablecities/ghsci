@@ -7,7 +7,10 @@
 	import { catalogEnumsQuery, regionPreviewQuery, type RegionInput } from '$lib/api/queries';
 	import { layersManifestQuery } from '$lib/api/layers';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
+	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
+	import { advanceProject } from '$lib/api/advanceProject';
 	import { problemMessage } from '$lib/api/submit';
+	import { toast } from 'svelte-sonner';
 	import ProjectHomeHeader, {
 		type ProjectHomeMetaChip
 	} from '$lib/components/project/home/ProjectHomeHeader.svelte';
@@ -84,11 +87,53 @@
 	const indicatorItems = $derived(listing.data?.items ?? []);
 	const computed = $derived(indicatorItems.filter((i) => i.computed).length);
 	const total = $derived(indicatorItems.length);
-	const indicatorPct = $derived(total ? Math.round((computed / total) * 100) : 0);
 	// Results are reachable only when current AND renderable — same predicate the
 	// nav gate and the Results route use, so the dashboard link can't disagree.
 	const resultsReady = $derived(resultsViewable(indicatorItems, analysis));
 
+	// Live run progress — the SAME binding the top-bar badge uses, so the card count
+	// can never disagree with the badge. Only one run is ever in flight (sequential
+	// orchestrator), so `runProg` reflects whichever stage is building/computing.
+	const MAP_KINDS = new Set(['apply', 'partial_apply']);
+	const IND_KINDS = new Set(['indicator_only', 'report_only']);
+	const runProg = activeRunProgress(() => indicatorItems);
+	// A stage is "running" if EITHER activeRun is tracking it (gives the live count) OR
+	// the polled analysis state says so. The analysis signal is authoritative on a fresh
+	// load: activeRun reattaches async (/runs/in-flight), so without it the card would
+	// briefly flash a Build/Compute button mid-run. When only analysis knows, runProg has
+	// no counts yet → show "In progress…" without a bar until they arrive.
+	const mapBuilding = $derived(
+		(runProg.running && MAP_KINDS.has(runProg.kind ?? '')) ||
+			analysis?.map_layers.status === 'running'
+	);
+	const indComputing = $derived(
+		(runProg.running && IND_KINDS.has(runProg.kind ?? '')) ||
+			analysis?.indicators.status === 'running'
+	);
+	const mapCurrent = $derived(analysis?.map_layers.status === 'current');
+
+	// Frontier action: launch the single next run (server picks apply vs compute). Both
+	// the "Build map layers" and "Compute indicators" buttons route here; the cards then
+	// reflect the run via `activeRun` + polling. The optimistic `activeRun.begin` flips
+	// the card to the running view next frame, but a sub-frame double-click would fire
+	// twice before that re-render — `launching` guards the in-flight POST.
+	let launching = $state(false);
+	async function advance() {
+		if (launching) return;
+		launching = true;
+		try {
+			const r = await advanceProject(projectStore.id, projectStore.config, analysis);
+			if (!r.ok) toast.error(r.message);
+			else if (!r.started)
+				toast[r.reason === 'incomplete' ? 'warning' : 'success'](
+					r.reason === 'incomplete'
+						? 'Finish the project setup first.'
+						: 'Everything is already up to date.'
+				);
+		} finally {
+			launching = false;
+		}
+	}
 	const countryCode = $derived(cfg.country?.code || cfg.region.country_code || '');
 
 	function regionKindLabel(kind: string): string {
@@ -128,78 +173,169 @@
 	const previewBbox = $derived(previewData?.bbox ?? null);
 	const previewLoading = $derived(regionPreview.isFetching);
 
-	// Map-data build status → a coloured badge + a short subtitle.
+	// Map-data freshness → build-status word + dot (single enum→words point for the map
+	// card; the running case is handled by `mapBuilding` in the card derivation below).
 	const dataBadge = $derived.by(() => {
-		if (!analysis) return { label: 'Checking…', dot: 'bg-muted-foreground' };
-		if (analysis.map_layers.status === 'running')
-			return { label: 'Building…', dot: 'bg-amber-500' };
-		switch (analysis.map_layers.status) {
+		switch (analysis?.map_layers.status) {
 			case 'current':
-				return { label: 'Current', dot: 'bg-emerald-500' };
+				return { label: 'Ready', dot: 'bg-emerald-500' };
 			case 'stale':
 			case 'incomplete':
-				return { label: 'Needs update', dot: 'bg-amber-500' };
+				return { label: 'Needs rebuild', dot: 'bg-amber-500' };
 			case 'failed':
-				return { label: 'Update failed', dot: 'bg-destructive' };
+				return { label: 'Build failed', dot: 'bg-destructive' };
 			default:
 				return { label: 'Not built', dot: 'bg-muted-foreground' };
+		}
+	});
+	// Indicators freshness → build-status word + dot (enum→words point for that card).
+	const indicatorBadge = $derived.by(() => {
+		switch (analysis?.indicators.status) {
+			case 'current':
+				return { label: 'Ready', dot: 'bg-emerald-500' };
+			case 'stale':
+			case 'incomplete':
+				return { label: 'Needs rebuild', dot: 'bg-amber-500' };
+			case 'failed':
+				return { label: 'Compute failed', dot: 'bg-destructive' };
+			default:
+				return { label: 'Not computed', dot: 'bg-muted-foreground' };
 		}
 	});
 	const dataSubtitle = $derived(
 		m?.has_data
 			? `${m.layers.length} map layer${m.layers.length === 1 ? '' : 's'}`
-			: 'Open Explore to build the map'
-	);
-	const indicatorSubtitle = $derived(
-		analysis?.map_layers.status !== 'current'
-			? 'Compute indicators to prepare inputs'
-			: computed === 0
-				? 'Compute indicators'
-				: computed === total
-					? 'All computed'
-					: `${total - computed} remaining`
+			: 'No layers built yet'
 	);
 	const metaChips = $derived<ProjectHomeMetaChip[]>([
 		{ label: regionLabel, icon: MapPin },
 		...(countryCode ? [{ label: countryCode, icon: Globe2, mono: true }] : []),
 		{ label: String(cfg.target_year), icon: CalendarDays, mono: true }
 	]);
-	const mapStatus = $derived({
-		href: hasRegion ? '/explore' : '/settings/region',
-		status: hasRegion ? dataBadge.label : 'Study area required',
-		statusDot: hasRegion ? dataBadge.dot : 'bg-amber-500',
-		detail: hasRegion ? dataSubtitle : 'Define a region before building map layers',
-		actionLabel: !hasRegion
-			? 'Define region'
-			: analysis?.map_layers.status === 'running'
-				? 'View update'
-				: analysis?.map_layers.status === 'missing'
-					? 'Build layers'
-					: analysis?.map_layers.status === 'stale' ||
-						  analysis?.map_layers.status === 'incomplete' ||
-						  analysis?.map_layers.status === 'failed'
-						? 'Update layers'
-						: 'Open map'
+
+	// No region yet — the shared first-step both cards show (region gates the whole
+	// pipeline).
+	const REGION_REQUIRED = {
+		status: 'Region required',
+		statusDot: 'bg-amber-500',
+		detail: 'Define a region first',
+		progress: null,
+		action: { mode: 'link', label: 'Define region', href: '/settings/region' } as const
+	};
+	// Neutral loading state — never offer a `start` button before analysis resolves.
+	const CHECKING = {
+		status: 'Checking…',
+		statusDot: 'bg-muted-foreground',
+		detail: 'Checking project status…',
+		progress: null,
+		action: { mode: 'hint', label: '' } as const
+	};
+	// Config can't be applied yet (region set but required fields missing → backend
+	// reports `incomplete` for BOTH stages together). A `start` button here would only
+	// no-op + toast, so point to the missing setting instead.
+	const SETUP_INCOMPLETE = $derived({
+		status: 'Setup incomplete',
+		statusDot: 'bg-amber-500',
+		detail: 'Finish project setup first',
+		progress: null,
+		action: {
+			mode: 'link',
+			label: 'Finish setup',
+			href: readiness.firstMissingHref ?? '/settings/general'
+		} as const
 	});
-	const indicatorStatus = $derived({
-		href: !hasRegion ? '/settings/region' : resultsReady ? '/results' : '/indicators',
-		status: analysis?.indicators.status === 'stale' ? 'Needs update' : undefined,
-		statusDot: analysis?.indicators.status === 'stale' ? 'bg-amber-500' : undefined,
-		value:
-			!hasRegion || analysis?.indicators.status !== 'current'
-				? undefined
-				: `${computed} / ${total || '—'}`,
-		detail: !hasRegion
-			? 'Study area required first'
-			: analysis?.indicators.status !== 'current'
-				? 'Compute indicators to get current results'
-				: indicatorSubtitle,
-		actionLabel: !hasRegion
-			? 'Define region'
-			: resultsReady
-				? 'View results'
-				: 'Compute indicators',
-		progress: indicatorPct
+
+	// Two cards, one grammar (dot+word, count subtitle, running-only bar, one action).
+	// Exactly one `start` button shows at a time: the actionable "frontier" of the
+	// sequential pipeline (region → map → indicators → results).
+	const mapStatus = $derived.by(() => {
+		if (!hasRegion) return REGION_REQUIRED;
+		if (!analysis) return CHECKING;
+		if (mapBuilding)
+			return {
+				status: 'Building…',
+				statusDot: 'bg-amber-500',
+				detail: runProg.total ? `${runProg.count} of ${runProg.total} steps` : 'In progress…',
+				progress: runProg.total ? runProg.pct : null,
+				action: { mode: 'link', label: 'View progress', href: '/explore' } as const
+			};
+		if (mapCurrent)
+			return {
+				status: 'Ready',
+				statusDot: 'bg-emerald-500',
+				detail: dataSubtitle,
+				progress: null,
+				action: { mode: 'link', label: 'View map', href: '/explore' } as const
+			};
+		if (analysis.map_layers.status === 'incomplete') return SETUP_INCOMPLETE;
+		// missing | stale | failed → the frontier: start (or retry) a build.
+		const s = analysis.map_layers.status;
+		return {
+			status: dataBadge.label,
+			statusDot: dataBadge.dot,
+			detail:
+				s === 'missing'
+					? 'No layers built yet'
+					: s === 'failed'
+						? 'Last build failed'
+						: 'Rebuild to refresh',
+			progress: null,
+			action: {
+				mode: 'start',
+				label: s === 'missing' ? 'Build map layers' : 'Rebuild map layers'
+			} as const
+		};
+	});
+	const indicatorStatus = $derived.by(() => {
+		if (!hasRegion) return REGION_REQUIRED;
+		if (!analysis) return CHECKING;
+		if (!mapCurrent && !indComputing)
+			return {
+				status: 'Waiting for map layers',
+				statusDot: 'bg-muted-foreground',
+				detail: 'Build map layers first',
+				progress: null,
+				action: { mode: 'hint', label: 'Build map layers first' } as const
+			};
+		if (indComputing)
+			return {
+				status: 'Computing…',
+				statusDot: 'bg-amber-500',
+				detail: runProg.total ? `${runProg.count} of ${runProg.total} computed` : 'In progress…',
+				progress: runProg.total ? runProg.pct : null,
+				action: { mode: 'link', label: 'View progress', href: '/indicators' } as const
+			};
+		if (analysis.indicators.status === 'current')
+			return {
+				status: 'Ready',
+				statusDot: 'bg-emerald-500',
+				detail: total ? `${computed} of ${total} computed` : 'Computed',
+				progress: null,
+				action: {
+					mode: 'link',
+					label: 'View results',
+					href: resultsReady ? '/results' : '/indicators'
+				} as const
+			};
+		// map ready, indicators missing | stale | failed → the frontier: start (or retry).
+		// (`incomplete` is unreachable here — it only occurs when map is incomplete too,
+		// caught by the "Waiting for map layers" branch above.)
+		const s = analysis.indicators.status;
+		return {
+			status: indicatorBadge.label,
+			statusDot: indicatorBadge.dot,
+			detail:
+				s === 'missing'
+					? 'Compute to see results'
+					: s === 'failed'
+						? 'Last compute failed'
+						: 'Recompute to refresh',
+			progress: null,
+			action: {
+				mode: 'start',
+				label: s === 'missing' ? 'Compute indicators' : 'Recompute indicators'
+			} as const
+		};
 	});
 
 	// Each handler awaits the store and closes the selector ONLY on success; on
@@ -296,7 +432,7 @@
 			{/if}
 		</div>
 
-		<ProjectStatusCards {mapStatus} {indicatorStatus} />
+		<ProjectStatusCards {mapStatus} {indicatorStatus} onstart={advance} />
 
 		<GettingStartedChecklist signals={onboardingSignals} />
 	</main>

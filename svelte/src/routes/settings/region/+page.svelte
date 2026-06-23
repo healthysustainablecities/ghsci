@@ -15,19 +15,8 @@
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 	import { cn } from '$lib/utils';
+	import { regionPreviewable as previewable } from '$lib/region/previewable';
 	import * as m from '$lib/paraglide/messages';
-
-	// A region is complete enough to preview only once it has the data its kind
-	// needs — so a fresh (empty) project doesn't auto-fire a failing preview.
-	function previewable(r: RegionInput | null): boolean {
-		if (!r) return false;
-		if (r.kind === 'bounds') return Array.isArray(r.bbox) && r.bbox.length === 4;
-		if (r.kind === 'place') return !!r.query;
-		if (r.kind === 'wkt') return !!r.wkt;
-		if (r.kind === 'geojson') return !!r.geojson;
-		if (r.kind === 'file') return !!r.path;
-		return false;
-	}
 
 	// `committed` = the last region that previewed successfully. It drives the
 	// map AND is what's persisted to the draft. It's replaced ONLY by a NEW

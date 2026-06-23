@@ -25,7 +25,12 @@ import duckdb
 
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import bulk_insert_arrow
+from ghsci.storage.duckdb._shared import (
+    bulk_insert_arrow,
+    coerce_json,
+    fetch_all_dicts,
+    fetch_one_dict,
+)
 from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
@@ -57,23 +62,21 @@ _READ_COLUMNS = (
 )
 
 
-def _row_from_tuple(row: tuple[Any, ...]) -> FeatureRow:
+def _row_from_dict(d: dict[str, Any]) -> FeatureRow:
     return FeatureRow(
-        id=FeatureId(row[0]),
-        feature_type_id=FeatureTypeId(row[1]),
-        type_slug=row[2],
-        source_id=DataSourceId(row[3]),
-        ingestion_run_id=IngestionRunId(row[4]),
-        geometry_wkb_hex=row[5],
-        name=row[6],
-        source_record_ref=row[7],
-        attributes_json=(
-            json.loads(row[8]) if isinstance(row[8], str) else (row[8] or {})
-        ),
-        valid_from=_aware(row[9]),
-        valid_to=_aware(row[10]),
-        is_current=row[11],
-        created_at=_aware(row[12]),
+        id=FeatureId(d["id"]),
+        feature_type_id=FeatureTypeId(d["feature_type_id"]),
+        type_slug=d["type_slug"],
+        source_id=DataSourceId(d["source_id"]),
+        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
+        geometry_wkb_hex=d["geometry_hex"],
+        name=d["name"],
+        source_record_ref=d["source_record_ref"],
+        attributes_json=coerce_json(d["attributes_json"]) or {},
+        valid_from=_aware(d["valid_from"]),
+        valid_to=_aware(d["valid_to"]),
+        is_current=d["is_current"],
+        created_at=_aware(d["created_at"]),
     )
 
 
@@ -357,13 +360,16 @@ class DuckdbFeatureRepository:
         if not new_ids:
             return []
         placeholders = ",".join(["?"] * len(new_ids))
-        rows = self._con.execute(
-            f"SELECT {_READ_COLUMNS} FROM curated.feature WHERE id IN ({placeholders})",
-            new_ids,
-        ).fetchall()
+        dicts = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_READ_COLUMNS} FROM curated.feature "
+                f"WHERE id IN ({placeholders})",
+                new_ids,
+            )
+        )
         # Preserve insertion order.
-        by_id = {str(r[0]): r for r in rows}
-        return [_row_from_tuple(by_id[i]) for i in new_ids]
+        by_id = {str(d["id"]): d for d in dicts}
+        return [_row_from_dict(by_id[i]) for i in new_ids]
 
     def get(
         self,
@@ -371,11 +377,13 @@ class DuckdbFeatureRepository:
         *,
         scenario_id: ScenarioId | None = None,
     ) -> FeatureRow:
-        row = self._con.execute(
-            f"SELECT {_READ_COLUMNS} FROM curated.feature WHERE id = ?",
-            [str(feature_id)],
-        ).fetchone()
-        baseline = _row_from_tuple(row) if row is not None else None
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_READ_COLUMNS} FROM curated.feature WHERE id = ?",
+                [str(feature_id)],
+            )
+        )
+        baseline = _row_from_dict(row) if row is not None else None
         if scenario_id is None:
             if baseline is None:
                 raise NotFoundError(str(feature_id))
@@ -409,8 +417,8 @@ class DuckdbFeatureRepository:
             f"SELECT {_READ_COLUMNS} FROM curated.feature "
             f"WHERE {' AND '.join(clauses)} ORDER BY created_at, id"
         )
-        baseline_rows = self._fetchall(sql, params)
-        rows = [_row_from_tuple(r) for r in baseline_rows]
+        baseline_dicts = fetch_all_dicts(self._con.execute(sql, params))
+        rows = [_row_from_dict(d) for d in baseline_dicts]
 
         if scenario_id is not None:
             assert self._scenarios is not None, "scenario repo not bound"

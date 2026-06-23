@@ -2,6 +2,7 @@
 	import { Check } from '@lucide/svelte';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { PALETTES, paletteRamp } from '$lib/components/explore/palettes';
+	import PaletteSwatches from '$lib/components/explore/PaletteSwatches.svelte';
 
 	const selected = $derived(prefsStore.prefs.palette);
 	const classes = $derived(prefsStore.prefs.classification.classes);
@@ -36,9 +37,7 @@
 					class="grid h-3 overflow-hidden rounded-sm border"
 					style={`grid-template-columns: repeat(${swatches.length}, minmax(0, 1fr));`}
 				>
-					{#each swatches as color, i (`${p.id}-${i}`)}
-						<span style={`background:${color}`} aria-hidden="true"></span>
-					{/each}
+					<PaletteSwatches colors={swatches} keyPrefix={`${p.id}-`} />
 				</span>
 				<span
 					class="text-muted-foreground flex justify-between text-[9px] leading-none max-sm:hidden"

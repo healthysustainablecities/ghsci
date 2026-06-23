@@ -32,6 +32,11 @@ from typing import Any
 import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
+from ghsci.storage.duckdb._shared import (
+    coerce_json,
+    fetch_all_dicts,
+    fetch_one_dict,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import CycleDetectedError, NotFoundError
 from ghsci.storage.interfaces.indicator_catalog import (
@@ -82,57 +87,53 @@ _INPUT_COLUMNS = (
 _DEP_COLUMNS = "indicator_slug, depends_on_slug, dependency_role, weight, metadata_json"
 
 
-def _def_from_row(r: tuple[Any, ...]) -> IndicatorDefinitionRow:
+def _def_from_dict(d: dict[str, Any]) -> IndicatorDefinitionRow:
     return IndicatorDefinitionRow(
-        slug=r[0],
-        name=r[1],
-        description=r[2],
-        category=r[3],
-        version=r[4],
-        status=r[5],
-        computation_kind=r[6],
-        implementation_ref=r[7],
-        result_grain=r[8],
-        applies_to=json.loads(r[9]) if isinstance(r[9], str) else (r[9] or []),
-        value_type=r[10],
-        unit=r[11],
-        valid_min=r[12],
-        valid_max=r[13],
-        aggregation_method=r[14],
-        parameters_json=(
-            json.loads(r[15]) if isinstance(r[15], str) else (r[15] or {})
-        ),
-        materializations_json=(
-            json.loads(r[16]) if isinstance(r[16], str) else (r[16] or {})
-        ),
-        metadata_json=(json.loads(r[17]) if isinstance(r[17], str) else (r[17] or {})),
-        synced_at=_aware(r[18]),
+        slug=d["slug"],
+        name=d["name"],
+        description=d["description"],
+        category=d["category"],
+        version=d["version"],
+        status=d["status"],
+        computation_kind=d["computation_kind"],
+        implementation_ref=d["implementation_ref"],
+        result_grain=d["result_grain"],
+        applies_to=coerce_json(d["applies_to"]) or [],
+        value_type=d["value_type"],
+        unit=d["unit"],
+        valid_min=d["valid_min"],
+        valid_max=d["valid_max"],
+        aggregation_method=d["aggregation_method"],
+        parameters_json=coerce_json(d["parameters_json"]) or {},
+        materializations_json=coerce_json(d["materializations_json"]) or {},
+        metadata_json=coerce_json(d["metadata_json"]) or {},
+        synced_at=_aware(d["synced_at"]),
     )
 
 
-def _input_from_row(r: tuple[Any, ...]) -> IndicatorInputRow:
+def _input_from_dict(d: dict[str, Any]) -> IndicatorInputRow:
     return IndicatorInputRow(
-        indicator_slug=r[0],
-        input_alias=r[1],
-        input_kind=r[2],
-        required=r[3],
-        feature_type_slug=r[4],
-        observation_attribute_key=r[5],
-        dependency_indicator_slug=r[6],
-        asset_role=r[7],
-        cardinality=r[8],
-        filters_json=json.loads(r[9]) if isinstance(r[9], str) else (r[9] or {}),
-        metadata_json=(json.loads(r[10]) if isinstance(r[10], str) else (r[10] or {})),
+        indicator_slug=d["indicator_slug"],
+        input_alias=d["input_alias"],
+        input_kind=d["input_kind"],
+        required=d["required"],
+        feature_type_slug=d["feature_type_slug"],
+        observation_attribute_key=d["observation_attribute_key"],
+        dependency_indicator_slug=d["dependency_indicator_slug"],
+        asset_role=d["asset_role"],
+        cardinality=d["cardinality"],
+        filters_json=coerce_json(d["filters_json"]) or {},
+        metadata_json=coerce_json(d["metadata_json"]) or {},
     )
 
 
-def _dep_from_row(r: tuple[Any, ...]) -> IndicatorDependencyRow:
+def _dep_from_dict(d: dict[str, Any]) -> IndicatorDependencyRow:
     return IndicatorDependencyRow(
-        indicator_slug=r[0],
-        depends_on_slug=r[1],
-        dependency_role=r[2],
-        weight=r[3],
-        metadata_json=json.loads(r[4]) if isinstance(r[4], str) else (r[4] or {}),
+        indicator_slug=d["indicator_slug"],
+        depends_on_slug=d["depends_on_slug"],
+        dependency_role=d["dependency_role"],
+        weight=d["weight"],
+        metadata_json=coerce_json(d["metadata_json"]) or {},
     )
 
 
@@ -267,36 +268,45 @@ class DuckdbIndicatorCatalogRepository:
             )
 
     def list_active(self) -> list[IndicatorDefinitionRow]:
-        rows = self._con.execute(
-            f"SELECT {_DEF_COLUMNS} FROM curated.indicator_definition "
-            "WHERE status = 'active' ORDER BY slug"
-        ).fetchall()
-        return [_def_from_row(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_DEF_COLUMNS} FROM curated.indicator_definition "
+                "WHERE status = 'active' ORDER BY slug"
+            )
+        )
+        return [_def_from_dict(r) for r in rows]
 
     def get(self, slug: str) -> IndicatorDefinitionRow:
-        row = self._con.execute(
-            f"SELECT {_DEF_COLUMNS} FROM curated.indicator_definition WHERE slug = ?",
-            [slug],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_DEF_COLUMNS} FROM curated.indicator_definition "
+                "WHERE slug = ?",
+                [slug],
+            )
+        )
         if row is None:
             raise NotFoundError(slug)
-        return _def_from_row(row)
+        return _def_from_dict(row)
 
     def list_inputs(self, slug: str) -> list[IndicatorInputRow]:
-        rows = self._con.execute(
-            f"SELECT {_INPUT_COLUMNS} FROM curated.indicator_input "
-            "WHERE indicator_slug = ? ORDER BY input_alias",
-            [slug],
-        ).fetchall()
-        return [_input_from_row(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_INPUT_COLUMNS} FROM curated.indicator_input "
+                "WHERE indicator_slug = ? ORDER BY input_alias",
+                [slug],
+            )
+        )
+        return [_input_from_dict(r) for r in rows]
 
     def list_dependencies(self, slug: str) -> list[IndicatorDependencyRow]:
-        rows = self._con.execute(
-            f"SELECT {_DEP_COLUMNS} FROM curated.indicator_dependency "
-            "WHERE indicator_slug = ? ORDER BY depends_on_slug",
-            [slug],
-        ).fetchall()
-        return [_dep_from_row(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_DEP_COLUMNS} FROM curated.indicator_dependency "
+                "WHERE indicator_slug = ? ORDER BY depends_on_slug",
+                [slug],
+            )
+        )
+        return [_dep_from_dict(r) for r in rows]
 
 
 __all__ = ["DuckdbIndicatorCatalogRepository"]
