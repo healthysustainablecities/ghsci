@@ -642,7 +642,7 @@ class OpenSpaceLoader:
             ),
         )
         for element_type, element_id, tags_map, geom_hex in rows:
-            geom = shapely.wkb.loads(bytes.fromhex(str(geom_hex)))
+            geom = _upstreams.decode_wkb_hex(str(geom_hex))
             # Real OSM has self-intersecting rings; heal them up front (no-op
             # when valid) so the downstream union/difference/intersection/
             # covered_by overlays can't raise GEOSException and abort the run.

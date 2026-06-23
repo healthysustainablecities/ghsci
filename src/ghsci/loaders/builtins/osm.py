@@ -9,9 +9,9 @@ medallion zones in ``05_DATA_PIPELINE.md``.
 
 **Two fetch modes.**
 - **Mode A (operator-supplied)**: ``params.source_path`` points at a
-  local PBF; ``fetch_raw`` copies + sha256-fingerprints the bytes.
-  Same lifecycle pattern as M7 ``RasterGridLoader`` (per-run staging,
-  atomic ``Path.rename`` to content-addressed landing).
+  local PBF; ``fetch_raw`` sha256-fingerprints the bytes and lands
+  them content-addressed via the shared ``_artifact_cache.get_or_build``
+  staging→atomic-promote primitive (identical re-uploads dedupe).
 - **Mode B (AOI auto-fetch, slice 2)**: ``params.source_path`` is
   ``None``; ``fetch_raw`` reads the AOI from ``params.aoi_bbox``,
   uses QuackOSM's auto-region API to identify the smallest
@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +42,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
 from ghsci.loaders._fingerprint import stream_file_into
-from ghsci.loaders.builtins._region_geometry import region_aoi_bbox
+from ghsci.loaders.builtins._upstreams import region_aoi_bbox
 from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -53,18 +53,6 @@ from ghsci.loaders.types import (
     RawAsset,
     StandardizedAsset,
 )
-
-
-def _file_chunks(path: Path, *, chunk_size: int = 64 * 1024) -> Iterable[bytes]:
-    """Yield ``path``'s bytes in chunks. Used by the operator-supplied
-    fetch_raw mode to stream the source PBF through the
-    chunked staging+hash pipeline."""
-    with path.open("rb") as fp:
-        while True:
-            chunk = fp.read(chunk_size)
-            if not chunk:
-                return
-            yield chunk
 
 
 def _md5_of_file(path: Path) -> str:
@@ -385,20 +373,30 @@ class OsmLoader:
     def _fetch_raw_operator(
         self, ctx: LoaderContext, params: OsmLoaderParams
     ) -> RawAsset:
-        """Mode A: stream the operator-supplied PBF into the Raw
-        zone via the M7 staging-dir lifecycle."""
+        """Mode A: content-address the operator-supplied PBF into the Raw zone.
+
+        The file's sha256 keys the landing dir (output-addressed), so an
+        identical re-upload dedupes to the same landing; the staging→atomic-
+        promote is the shared ``_artifact_cache.get_or_build`` primitive (no
+        ``force`` needed — identical bytes always hash to the same key, changed
+        bytes to a new one)."""
+        from ghsci.loaders import _artifact_cache as ac
+
         assert params.source_path is not None  # noqa: S101 — runtime-checked above
         src = Path(params.source_path)
         if not src.exists():
             raise FileNotFoundError(f"OsmLoader: source_path {src!s} does not exist")
 
-        sha256, landing_pbf = self._stream_to_landing(
-            ctx,
-            file_name=src.name,
-            chunk_iter=lambda: _file_chunks(src),
-        )
+        digest = hashlib.sha256()
+        stream_file_into(digest, src)
+        sha256 = digest.hexdigest()
+
+        def _stage(staging: Path) -> None:
+            shutil.copyfile(src, staging / src.name)
+
+        landing = ac.get_or_build(ctx.raw_dir / sha256[:8], [src.name], _stage)
         return RawAsset(
-            path=landing_pbf,
+            path=landing / src.name,
             content_sha256=sha256,
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
@@ -511,59 +509,6 @@ class OsmLoader:
                 "aoi_bbox": list(params.aoi_bbox),
             },
         )
-
-    def _stream_to_landing(
-        self,
-        ctx: LoaderContext,
-        *,
-        file_name: str,
-        chunk_iter: Callable[[], Iterable[bytes]],
-    ) -> tuple[str, Path]:
-        """Shared staging-and-landing lifecycle for both fetch
-        modes. ``chunk_iter`` is a zero-arg callable returning an
-        iterable of bytes (operator: file-stream; auto: httpx
-        stream). Returns ``(sha256_hex, landing_path)``."""
-        digest = hashlib.sha256()
-        staging = ctx.raw_dir / f".staging_tmp_{ctx.ingestion_run_id}"
-        staging.mkdir(parents=True, exist_ok=True)
-        # Materialize the iterator up-front so we can ``close()``
-        # it explicitly on exception. Mode B's chunk_iter wraps
-        # ``with httpx.stream(...) as response`` inside a
-        # generator; without explicit close, an exception during
-        # the write loop leaves the HTTP connection alive until
-        # generator finalization (CPython refcounting handles it,
-        # but PyPy is best-effort). Calling ``close()`` runs the
-        # generator's ``__exit__`` chain, releasing the socket
-        # immediately. (M8 slice 2 review round 2 #B2.)
-        chunks = chunk_iter()
-        try:
-            staged = staging / file_name
-            with staged.open("wb") as fp_out:
-                for chunk in chunks:
-                    digest.update(chunk)
-                    fp_out.write(chunk)
-            sha256 = digest.hexdigest()
-            landing_dir = ctx.raw_dir / sha256[:8]
-            if landing_dir.exists():
-                shutil.rmtree(staging)
-            else:
-                try:
-                    staging.rename(landing_dir)
-                except (FileExistsError, OSError) as exc:
-                    if landing_dir.exists():
-                        shutil.rmtree(staging, ignore_errors=True)
-                    else:
-                        raise exc
-            return sha256, landing_dir / file_name
-        except Exception:
-            close = getattr(chunks, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    pass
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
 
     def standardize(self, ctx: LoaderContext, raw: RawAsset) -> StandardizedAsset:
         """Convert the raw PBF to a Standardized GeoParquet via
