@@ -7,6 +7,7 @@
 	// states reflect the in-flight run live via `live` (slug → task status).
 	import FamilyCard from './FamilyCard.svelte';
 	import IndicatorStatusBadge from './IndicatorStatusBadge.svelte';
+	import { HelpHint } from '$lib/components/ui/help-hint';
 	import { Progress } from '$lib/components/ui/progress';
 	import { GRAIN_LABELS } from './families';
 	import { aggregateState, computedCount, indicatorState, type MetricCardGroup } from './logical';
@@ -67,26 +68,36 @@
 			{@const done = computedCount(metric.members, live)}
 			<li>
 				{#if multi}
-					<!-- Expandable parent: grain-neutral metric name + rolled-up status. -->
-					<button
-						type="button"
-						class="hover:bg-muted/30 flex w-full items-center gap-3 px-4 py-2.5 text-left"
-						aria-expanded={isOpen}
-						aria-controls={`grains-${metric.key}`}
-						onclick={() => toggleMetric(metric.key)}
-					>
-						<ChevronRight
-							class="text-muted-foreground size-4 shrink-0 transition-transform {isOpen
-								? 'rotate-90'
-								: ''}"
-							aria-hidden="true"
-						/>
-						<span class="min-w-0 flex-1 truncate text-sm font-medium">{metric.name}</span>
-						<span class="text-muted-foreground text-xs tabular-nums">
-							{done}/{metric.members.length} grains
-						</span>
-						<IndicatorStatusBadge state={rollup} />
-					</button>
+					<!-- Expandable parent: grain-neutral metric name + rolled-up status. The
+						 help popover sits OUTSIDE the toggle button (no nested buttons). -->
+					<div class="hover:bg-muted/30 flex items-center pr-3">
+						<button
+							type="button"
+							class="flex flex-1 items-center gap-3 px-4 py-2.5 text-left"
+							aria-expanded={isOpen}
+							aria-controls={`grains-${metric.key}`}
+							onclick={() => toggleMetric(metric.key)}
+						>
+							<ChevronRight
+								class="text-muted-foreground size-4 shrink-0 transition-transform {isOpen
+									? 'rotate-90'
+									: ''}"
+								aria-hidden="true"
+							/>
+							<span class="min-w-0 flex-1 truncate text-sm font-medium">{metric.name}</span>
+							<span class="text-muted-foreground text-xs tabular-nums">
+								{done}/{metric.members.length} grains
+							</span>
+							<IndicatorStatusBadge state={rollup} />
+						</button>
+						{#if metric.description}
+							<HelpHint
+								content={metric.description}
+								title={metric.name}
+								label="What this measures"
+							/>
+						{/if}
+					</div>
 					{#if isOpen}
 						<ul id={`grains-${metric.key}`} class="bg-muted/20 divide-y">
 							{#each metric.members as child (child.slug)}
@@ -132,6 +143,13 @@
 							</span>
 						{/if}
 						<IndicatorStatusBadge state={rollup} />
+						{#if metric.description}
+							<HelpHint
+								content={metric.description}
+								title={metric.name}
+								label="What this measures"
+							/>
+						{/if}
 					</div>
 				{/if}
 			</li>
