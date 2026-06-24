@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ghsci.indicators import (
     AssetInput,
@@ -248,3 +248,119 @@ def test_indicator_registry_rejects_duplicate_slug() -> None:
     from ghsci.indicators import indicator_registry
 
     indicator_registry.unregister(kernel_a)
+
+
+# ---- projection × grouped_by mutual exclusion (input-level) ----------
+
+
+@pytest.mark.decorator
+def test_observation_input_rejects_projection_with_grouped_by() -> None:
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        ObservationInput(
+            attribute_key="population_total",
+            projection="values",
+            grouped_by="region",
+        )
+
+
+@pytest.mark.decorator
+def test_indicator_result_input_rejects_projection_with_grouped_by() -> None:
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        IndicatorResultInput(
+            dependency_indicator_slug="sp_x_score",
+            projection="values",
+            grouped_by="grid_cell",
+        )
+
+
+@pytest.mark.decorator
+def test_indicator_result_input_rejects_projection_with_aggregation() -> None:
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        IndicatorResultInput(
+            dependency_indicator_slug="sp_x_score",
+            projection="values",
+            aggregation="mean",
+        )
+
+
+# ---- weighted_mean weight_input contract (spec-level) ----------------
+
+
+@pytest.mark.decorator
+def test_weighted_mean_requires_weight_input() -> None:
+    with pytest.raises(IndicatorDefinitionError, match="requires weight_input"):
+
+        @indicator(
+            slug="rollup_missing_weight",
+            name="x",
+            computation_kind="composite",
+            result_grain="region",
+            value_type="numeric",
+            inputs={
+                "cell_value": IndicatorResultInput(
+                    dependency_indicator_slug="sp_x_score",
+                    grouped_by="region",
+                    aggregation="weighted_mean",
+                ),
+            },
+        )
+        def _kernel(ctx: Any, inputs: Any, params: Any) -> Any:  # pragma: no cover
+            return iter([])
+
+
+@pytest.mark.decorator
+def test_weighted_mean_weight_input_must_be_observation() -> None:
+    with pytest.raises(IndicatorDefinitionError, match="must be an ObservationInput"):
+
+        @indicator(
+            slug="rollup_bad_weight_kind",
+            name="x",
+            computation_kind="composite",
+            result_grain="region",
+            value_type="numeric",
+            inputs={
+                "cell_value": IndicatorResultInput(
+                    dependency_indicator_slug="sp_x_score",
+                    grouped_by="region",
+                    aggregation="weighted_mean",
+                    weight_input="other",
+                ),
+                # Wrong kind: a weight must be an ObservationInput.
+                "other": IndicatorResultInput(
+                    dependency_indicator_slug="sp_y_score",
+                ),
+            },
+        )
+        def _kernel(ctx: Any, inputs: Any, params: Any) -> Any:  # pragma: no cover
+            return iter([])
+
+
+@pytest.mark.decorator
+def test_weighted_mean_with_valid_observation_weight_is_accepted() -> None:
+    @indicator(
+        slug="rollup_valid_weight",
+        name="x",
+        computation_kind="composite",
+        result_grain="region",
+        value_type="numeric",
+        inputs={
+            "cell_value": IndicatorResultInput(
+                dependency_indicator_slug="sp_x_score",
+                grouped_by="region",
+                aggregation="weighted_mean",
+                weight_input="cell_population",
+            ),
+            "cell_population": ObservationInput(
+                attribute_key="population_total",
+                feature_type_slug="grid_cell",
+            ),
+        },
+    )
+    def kernel(ctx: Any, inputs: Any, params: Any) -> Any:  # pragma: no cover
+        return iter([])
+
+    assert kernel.__indicator_spec__.slug == "rollup_valid_weight"
+
+    from ghsci.indicators import indicator_registry
+
+    indicator_registry.unregister(kernel)
