@@ -61,6 +61,21 @@ function listing(partial: Partial<Listing> = {}): Listing {
 	};
 }
 
+// The page now joins the per-slug listing to the catalog metric-family projection
+// (/catalog/metrics) to render one row per metric. Synthesize one singleton family
+// per listing item so every slug maps to a row (these fixtures are single-grain).
+function metricsFor(body: Listing) {
+	return {
+		items: body.items.map((it) => ({
+			key: it.slug,
+			name: it.name,
+			category: it.category,
+			default_grain: it.result_grain,
+			grains: [{ grain: it.result_grain, slug: it.slug }]
+		}))
+	};
+}
+
 // Route api.GET by path; runs resolve as already-succeeded so polling settles.
 // `analysisState` is the shared staleness oracle; default undefined → the page
 // treats nothing as stale (existing tests). Pass a partial state to exercise the
@@ -68,6 +83,8 @@ function listing(partial: Partial<Listing> = {}): Listing {
 function wireGet(body: Listing, analysisState?: unknown) {
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/indicators')) return Promise.resolve({ data: body, error: undefined });
+		if (path.endsWith('/catalog/metrics'))
+			return Promise.resolve({ data: metricsFor(body), error: undefined });
 		if (path.endsWith('/analysis/state'))
 			return Promise.resolve({ data: analysisState, error: undefined });
 		if (path.includes('/tasks')) return Promise.resolve({ data: { items: [] }, error: undefined });
@@ -177,6 +194,8 @@ test('when map layers are stale, Compute runs the ingest then auto-advances to i
 	};
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/indicators')) return Promise.resolve({ data: listing(), error: undefined });
+		if (path.endsWith('/catalog/metrics'))
+			return Promise.resolve({ data: metricsFor(listing()), error: undefined });
 		if (path.endsWith('/analysis/state'))
 			return Promise.resolve({ data: staleState, error: undefined });
 		if (path.includes('/tasks')) return Promise.resolve({ data: { items: [] }, error: undefined });
@@ -245,6 +264,8 @@ test('live run progress flips a row to Computed before the listing refetches', a
 	});
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/indicators')) return Promise.resolve({ data: body, error: undefined });
+		if (path.endsWith('/catalog/metrics'))
+			return Promise.resolve({ data: metricsFor(body), error: undefined });
 		if (path.includes('/tasks'))
 			return Promise.resolve({
 				data: { items: [{ node_ref: 'population_per_sqkm', status: 'succeeded' }] },
@@ -293,6 +314,8 @@ test('a re-run resets a previously-computed row to pending until this run recomp
 	});
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/indicators')) return Promise.resolve({ data: body, error: undefined });
+		if (path.endsWith('/catalog/metrics'))
+			return Promise.resolve({ data: metricsFor(body), error: undefined });
 		if (path.includes('/tasks'))
 			return Promise.resolve({
 				data: { items: [{ node_ref: 'population_per_sqkm', status: 'pending' }] },
@@ -419,6 +442,8 @@ test('an orphaned indicator run is shown as interrupted, not failed indicators',
 	const body = listing();
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/indicators')) return Promise.resolve({ data: body, error: undefined });
+		if (path.endsWith('/catalog/metrics'))
+			return Promise.resolve({ data: metricsFor(body), error: undefined });
 		if (path.includes('/tasks'))
 			return Promise.resolve({
 				data: {

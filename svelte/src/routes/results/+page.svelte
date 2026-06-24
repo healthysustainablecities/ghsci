@@ -23,6 +23,7 @@
 	import { choroplethScale } from '$lib/choropleth';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import { paletteRamp } from '$lib/components/explore/palettes';
+	import { GRAIN_LABELS } from '$lib/components/indicators/families';
 	import { groupByFamily } from '$lib/components/indicators/logical';
 	import BenchmarkCard from '$lib/components/results/BenchmarkCard.svelte';
 	import DistributionChart from '$lib/components/results/DistributionChart.svelte';
@@ -51,12 +52,6 @@
 	const listing = projectIndicatorsQuery(projectId);
 	const metricsQuery = catalogMetricsQuery();
 	const analysisState = analysisStateQuery(projectId);
-
-	const GRAIN_LABELS: Record<string, string> = {
-		grid_cell: 'Grid',
-		sample_point: 'Sample points',
-		region: 'City'
-	};
 
 	const m = $derived(manifest.data);
 	const gridLayer = $derived(
