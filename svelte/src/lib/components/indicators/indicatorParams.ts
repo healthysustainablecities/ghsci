@@ -9,6 +9,9 @@ export type PropSchema = {
 	default?: unknown;
 	description?: string;
 	anyOf?: { type?: string }[];
+	// Pydantic emits these for Field(ge=…/le=…); used as native <input> bounds.
+	minimum?: number;
+	maximum?: number;
 };
 
 /** The indicator's parameter properties as [name, schema] entries. */
