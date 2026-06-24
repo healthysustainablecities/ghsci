@@ -28,6 +28,7 @@ type Listing = {
 	items: Array<{
 		slug: string;
 		name: string;
+		description?: string | null;
 		category: string | null;
 		result_grain: string;
 		unit: string | null;
@@ -477,4 +478,33 @@ test('an orphaned indicator run is shown as interrupted, not failed indicators',
 		.toBeInTheDocument();
 	await expect.element(screen.getByText(/run it again to resume/i)).toBeInTheDocument();
 	expect(screen.getByText(/some indicators failed/i).query()).toBeNull();
+});
+
+test('each indicator row shows a help button revealing its description', async () => {
+	wireGet(
+		listing({
+			items: [
+				{
+					slug: 'population_per_sqkm',
+					name: 'Population density',
+					description: 'People per square kilometre at each grid cell.',
+					category: null,
+					result_grain: 'grid_cell',
+					unit: 'people_per_km2',
+					computed: false,
+					result_set_id: null,
+					completed_at: null,
+					network_mode: null
+				}
+			]
+		})
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	const help = screen.getByRole('button', { name: /what this measures/i });
+	await expect.element(help).toBeInTheDocument();
+	// The natural-language description is revealed on open.
+	await help.click();
+	await expect
+		.element(screen.getByText('People per square kilometre at each grid cell.'))
+		.toBeInTheDocument();
 });
