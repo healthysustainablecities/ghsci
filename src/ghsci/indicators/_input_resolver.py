@@ -9,6 +9,7 @@ walk, the SQL-aggregate fast path, and the scenario Python-aggregation path.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -21,6 +22,8 @@ from ghsci.indicators.idl import (
 )
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.storage.ids import ScenarioId
+
+_log = logging.getLogger("ghsci.indicators.input_resolver")
 
 
 @dataclass(frozen=True)
@@ -559,6 +562,21 @@ class InputResolver:
         valid_relationships = [
             r for r in relationships if r.parent_feature_id in valid_parent_ids
         ]
+        if relationships and not valid_relationships:
+            # Containment edges exist but none point at a current parent feature
+            # of the requested type — a malformed scenario overlay would land
+            # here and otherwise group zero rows silently. Warn (don't raise: a
+            # legitimately-empty parent layer is a valid zero-row case).
+            _log.warning(
+                "grouped_by resolution found %d %s relationships for child %r "
+                "but none reference a current %r parent (scenario_id=%s); "
+                "grouping will produce zero rows",
+                len(relationships),
+                "spatial_containment",
+                child_type_slug,
+                parent_type_slug,
+                scenario_id,
+            )
         return valid_relationships
 
     @staticmethod

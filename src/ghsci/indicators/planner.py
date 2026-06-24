@@ -16,12 +16,15 @@ worker), not in the apply resolver; ``ghsci.orchestration.resolver`` re-exports
 from __future__ import annotations
 
 import graphlib
+import logging
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators.registry import indicator_registry
 from ghsci.storage.errors import UnresolvableConfigError
+
+_log = logging.getLogger("ghsci.indicators.planner")
 
 
 class IndicatorRunArgs(BaseModel):
@@ -202,7 +205,7 @@ def _resolve_schedulable_indicator_slugs(
     for slug in ordered:
         spec = specs_by_slug[slug]
         ok = True
-        for inp in spec.inputs.values():
+        for alias, inp in spec.inputs.items():
             if isinstance(inp, FeatureInput):
                 ok = _feature_input_ok(inp)
             elif isinstance(inp, ObservationInput):
@@ -212,7 +215,17 @@ def _resolve_schedulable_indicator_slugs(
             elif isinstance(inp, AssetInput | ParameterInput):
                 # AssetInput / ParameterInput are not yet supported by the v1
                 # worker; treat as not-satisfiable so we don't schedule
-                # something the worker can't run.
+                # something the worker can't run. Warn so authoring one doesn't
+                # silently vanish from every run (the planner drops it without
+                # an error otherwise).
+                _log.warning(
+                    "indicator %r dropped from the run: input %r is a %s, which "
+                    "the v1 worker does not support yet (AssetInput/ParameterInput "
+                    "land in a later slice)",
+                    slug,
+                    alias,
+                    type(inp).__name__,
+                )
                 ok = False
             if not ok:
                 break
