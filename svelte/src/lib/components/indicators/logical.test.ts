@@ -42,7 +42,11 @@ describe('groupByMetricFamily', () => {
 			})
 		];
 		const items = [
-			item({ slug: 'sp_access_fresh_food_market_score', result_grain: 'sample_point' }),
+			item({
+				slug: 'sp_access_fresh_food_market_score',
+				result_grain: 'sample_point',
+				description: 'Whether a fresh food market is within reach of each sample point.'
+			}),
 			item({ slug: 'pct_access_500m_fresh_food_market_score', result_grain: 'grid_cell' }),
 			item({ slug: 'pop_pct_access_500m_fresh_food_market_score', result_grain: 'region' })
 		];
@@ -55,6 +59,10 @@ describe('groupByMetricFamily', () => {
 			'grid_cell',
 			'region'
 		]);
+		// Metric description is taken from the finest-grain member.
+		expect(cards[0].metrics[0].description).toBe(
+			'Whether a fresh food market is within reach of each sample point.'
+		);
 	});
 
 	it('buckets families by the family category (rollups rejoin their base card)', () => {

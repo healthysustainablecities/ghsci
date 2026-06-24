@@ -21,6 +21,10 @@ export type MetricRow = {
 	key: string;
 	name: string;
 	category: string | null;
+	/** Natural-language description for the metric, taken from its finest-grain
+	 *  member (the family name derives from the same member). Null when the
+	 *  catalog carries none. */
+	description: string | null;
 	members: IndicatorListItem[];
 };
 
@@ -129,7 +133,13 @@ export function groupByMetricFamily(
 			.filter((it): it is IndicatorListItem => it != null);
 		if (members.length === 0) continue;
 		const fk = familyKey(fam.category);
-		const row: MetricRow = { key: fam.key, name: fam.name, category: fam.category, members };
+		const row: MetricRow = {
+			key: fam.key,
+			name: fam.name,
+			category: fam.category,
+			description: members[0]?.description ?? null,
+			members
+		};
 		const arr = groups.get(fk);
 		if (arr) arr.push(row);
 		else groups.set(fk, [row]);
