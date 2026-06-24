@@ -21,6 +21,7 @@ from ghsci.indicators.idl import (
     IndicatorResultInput,
     IndicatorResultRow,
     InputBase,
+    ObservationInput,
 )
 from ghsci.storage.interfaces.indicator_catalog import (
     AggregationMethod,
@@ -149,6 +150,43 @@ class IndicatorSpec(BaseModel):
                 f"slug={self.slug!r}: computation_kind='composite' requires "
                 "at least one IndicatorResultInput"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _weighted_mean_weight_input_contract(self) -> IndicatorSpec:
+        """A ``weighted_mean`` IndicatorResultInput must name a sibling
+        ObservationInput as its weight. Caught at decorator time so a bad
+        wiring fails at import rather than at compute (per the ``weight_input``
+        contract in ``idl.IndicatorResultInput``)."""
+        for alias, inp in self.inputs.items():
+            if not isinstance(inp, IndicatorResultInput):
+                continue
+            if inp.aggregation != "weighted_mean":
+                continue
+            weight_alias = inp.weight_input
+            if not weight_alias:
+                raise IndicatorDefinitionError(
+                    f"slug={self.slug!r}, input {alias!r}: "
+                    "aggregation='weighted_mean' requires weight_input naming a "
+                    "sibling ObservationInput"
+                )
+            if weight_alias == alias:
+                raise IndicatorDefinitionError(
+                    f"slug={self.slug!r}, input {alias!r}: weight_input must not "
+                    "reference itself"
+                )
+            sibling = self.inputs.get(weight_alias)
+            if sibling is None:
+                raise IndicatorDefinitionError(
+                    f"slug={self.slug!r}, input {alias!r}: "
+                    f"weight_input={weight_alias!r} is not a declared input alias"
+                )
+            if not isinstance(sibling, ObservationInput):
+                raise IndicatorDefinitionError(
+                    f"slug={self.slug!r}, input {alias!r}: "
+                    f"weight_input={weight_alias!r} must be an ObservationInput, "
+                    f"got {type(sibling).__name__}"
+                )
         return self
 
 

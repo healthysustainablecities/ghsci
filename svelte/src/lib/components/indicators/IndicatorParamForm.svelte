@@ -60,6 +60,8 @@
 							id={`${item.slug}-${param}`}
 							type="number"
 							step="any"
+							min={schema.minimum}
+							max={schema.maximum}
 							placeholder={schema.default != null ? String(schema.default) : ''}
 							value={(override(param) ?? '') as string}
 							oninput={(e) => {

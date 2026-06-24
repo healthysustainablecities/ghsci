@@ -47,7 +47,7 @@ flowchart TD
     cycles -->|"no"| upsert["Upsert indicator_definition rows<br/>(active for present slugs)"]
     upsert --> rebuild["Replace indicator_input rows for present slugs<br/>(delete + insert in one transaction)"]
     rebuild --> deps["Rebuild indicator_dependency rows<br/>derived from indicator_input"]
-    deps --> retire["For slugs present in catalog but not registry:<br/>deprecated if result_sets exist, else removed"]
+    deps --> retire["Slugs present in catalog but not registry:<br/>left in place (auto-deprecation is a v1.x follow-up)"]
     retire --> stamp["Write manifest hash + synced_at"]
     stamp --> done["Sync complete"]
 ```
@@ -57,7 +57,7 @@ Sync rules:
 - **Idempotent.** Running sync twice with the same registry state must produce no row changes. The manifest hash short-circuits work after the first run.
 - **Atomic.** Either all rows for the new state are written, or none are; sync runs inside one repository transaction.
 - **Fail-fast.** Any validation failure (schema, cycle, slug collision, unknown `result_grain` feature type, parameter JSON-Schema invalid) aborts the entire sync. The catalog stays in its previous valid state. A startup sync failure must surface visibly (API health check fails or shows degraded; logs include the indicator slug and the failing rule).
-- **Non-destructive.** Slugs that disappear from the registry are never hard-deleted while history references them. They transition to `deprecated`.
+- **Non-destructive.** Slugs that disappear from the registry are never hard-deleted while history references them. In v1, sync **leaves absent slugs in place unchanged** (it upserts present specs only); automatic transition of an absent slug to `deprecated` is a v1.x follow-up (see the status note above). The "different formula → different slug" rule means slugs are added, not mutated or removed in place.
 - **Dependency rebuild.** `indicator_dependency` is fully derived from `indicator_input` rows where `input_kind = indicator_result`. The sync rebuilds it; do not write `indicator_dependency` from any other source.
 
 ### Validation surfaces

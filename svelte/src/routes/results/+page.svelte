@@ -10,6 +10,7 @@
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
 	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
 	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
 	import { isViewableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
 	import type { IndicatorListItem } from '$lib/api/indicators';
@@ -74,7 +75,10 @@
 		// Decide only once the verdict + catalog have resolved (avoid a premature
 		// bounce on first paint before the queries land).
 		if (manifest.isPending || listing.isPending || analysisState.isPending) return;
-		if (!viewable) goto('/indicators');
+		if (!viewable) {
+			toast.info('No results to explore yet — compute indicators first.');
+			goto('/indicators');
+		}
 	});
 
 	// The map↔chart link + metric selection. Reset when the open project changes.

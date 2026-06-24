@@ -12,7 +12,8 @@ Adding an indicator is **one Python module** with **one decorated function**.
 src/ghsci/indicators/builtins/<your_slug>.py
 
   @indicator(slug=..., name=..., computation_kind=..., result_grain=...,
-             value_type=..., unit=..., inputs={...}, parameters={...},
+             value_type=..., unit=..., inputs={"alias": FeatureInput(...)},
+             parameters=MyParams,   # a Pydantic model class, or omit if none
              materializations=[...])
   def compute_<your_slug>(ctx, inputs, params):
       ...
@@ -55,6 +56,7 @@ If a future need to decouple from Pydantic emerges, the change is **bounded refa
     name: str,                          # human-readable label
     description: str,                   # one paragraph; appears in API/UI
     category: str | None = None,        # optional grouping label
+    metric_family: str | None = None,   # optional explicit metric-family id
     version: str = "1",                 # free-text version label (v1)
 
     # Computation kind
@@ -92,6 +94,7 @@ def compute_fn(ctx, inputs, params): ...
 ### Field rules
 
 - `slug`: snake_case, stable, must be unique in the registry. Changing the slug is treated as deletion + insertion (see lifecycle). Choose carefully.
+- `metric_family`: optional explicit metric-family id. A *metric family* groups the same metric across grains (e.g. the sample-point score, its grid-cell rollup, and its region rollup) so the results explorer can offer a grain selector. Rollup chains derive their family automatically from aggregate edges; set `metric_family` explicitly only for a non-rollup grain that should still be grouped (e.g. `population_density`). It is **presentation-only** — excluded from the manifest hash, so changing it never invalidates a cached result.
 - `version`: free text in v1. Bump it when you change kernel logic so the fingerprint changes and downstream caches recompute.
 - `result_grain`: must reference an existing `feature_type.type_slug`. Sync rejects unknown grains.
 - `value_type`: drives the value-column-union invariant in `06_CANONICAL_DATA_MODEL.md`. Changing it on an existing indicator is a breaking change → new slug.
@@ -102,7 +105,7 @@ def compute_fn(ctx, inputs, params): ...
 
 ## Typed input DSL
 
-`inputs` is a dict from alias to a typed input object. The alias is what the kernel receives in `inputs.<alias>`.
+`inputs` is a dict from alias to a typed input object. The alias is the key the kernel reads the resolved input under — `inputs["<alias>"]` (dict access; `inputs` is a plain `dict[str, Any]`, not an attribute object).
 
 ```mermaid
 classDiagram
@@ -160,6 +163,20 @@ For proximity-based aggregation ("count of PT stops within 800 m of each grid ce
   2. The indicator declares an `ObservationInput` for that attribute_key with no `grouped_by` — the observation is already at the right grain.
 
 This keeps `grouped_by` semantically clean (it means "walk the containment tree") and pushes proximity-based aggregation into the loader layer where it belongs (see `05_DATA_PIPELINE.md`, "Network-derived metrics live in observations").
+
+### Projection pushdown (`projection`)
+
+`ObservationInput` and `IndicatorResultInput` accept an optional `projection`
+hint that skips Pydantic row materialization when the kernel only needs the
+per-feature scalar:
+
+- `projection="values"` — the worker reads only `(feature_id, value_numeric)` and hands the kernel `inputs[alias]` as a `dict[FeatureId, float]` (non-null values only).
+- `projection="values_with_nulls"` — same, but includes feature_ids whose value is null, as `dict[FeatureId, float | None]`. Family 1 access scores use this so an origin that can't reach its destination arrives as `None` and is scored 0 (counted in the grid mean) rather than dropped by the NULL filter.
+
+This is a measured optimization (≈70% of Family 1 and ≈35% of Family 3
+composite wall-clock at medium scale). **`projection` is mutually exclusive with
+`grouped_by`** — the two describe different resolution paths, and combining them
+is rejected at decorator time (a config error, not a silent no-op).
 
 ## Concrete schemas
 
@@ -397,143 +414,168 @@ These vocabularies are exposed via the catalog API (`GET /api/v1/catalog/{value-
 
 ## Two worked examples
 
+> Both examples are the **shipping** kernels (`src/ghsci/indicators/builtins/`),
+> trimmed only for length. They are the canonical reference for the contract:
+> the kernel signature is `(ctx, inputs, params)`; `inputs` is a **dict** keyed
+> by the decorator's input alias (`inputs["pop"]`); `params` is an **instance of
+> the declared Pydantic model**, read by attribute (`params.formula`) — never a
+> dict. `parameters=` takes a Pydantic model **class**, never a JSON-Schema dict
+> (the decorator generates the JSON Schema; see "single source of truth" above).
+
 ### Example 1 — direct: `population_per_sqkm`
 
+This kernel takes **no parameters** (the common case — most `direct` indicators
+need none). It reads a `FeatureInput` (geometries) and an `ObservationInput`
+(values) and yields one row per cell.
+
 ```python
+from collections.abc import Iterable
+from typing import Any
+
+import shapely.wkb
+
 from ghsci.indicators import indicator
 from ghsci.indicators import FeatureInput, ObservationInput
-from ghsci.indicators import IndicatorResultRow
+from ghsci.indicators import IndicatorContext, IndicatorResultRow
+from ghsci.roi._geometry import geodesic_area_km2
 
 
 @indicator(
     slug="population_per_sqkm",
-    name="Population density",
-    description="Population per square kilometre at the result grain.",
+    name="Population per square km",
+    description="Population per km² per grid cell (population / geodesic area).",
     category="population",
+    metric_family="population_density",
     version="1",
     computation_kind="direct",
     result_grain="grid_cell",
     value_type="numeric",
     unit="people_per_km2",
-    valid_min=0,
+    valid_min=0.0,
     aggregation_method="weighted_mean",
     inputs={
-        "cells": FeatureInput(feature_type_slug="grid_cell", cardinality="many"),
-        "population": ObservationInput(
-            attribute_key="population_total_2020",
+        "pop": ObservationInput(
+            attribute_key="population_total",      # the v1 curated population key
             feature_type_slug="grid_cell",
-            cardinality="many",
         ),
+        "cells": FeatureInput(feature_type_slug="grid_cell"),
     },
-    parameters={
-        "type": "object",
-        "properties": {
-            "minimum_value": {"type": "number", "default": 0.0,
-                              "description": "Drop result rows below this density."},
-        },
-    },
-    materializations=["mvt", "geojson"],
+    # no `parameters=` — this indicator has none. See Example 2 for params.
 )
-def compute_population_per_sqkm(ctx, inputs, params):
-    pop_by_feature = {row.feature_id: row.value for row in inputs.population}
-    minimum = params["minimum_value"]
-    for cell in inputs.cells:
-        area_km2 = _area_km2(cell.geometry)  # local helper
-        if area_km2 <= 0:
+def compute_population_per_sqkm(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    area_km2_by_feature: dict[Any, float] = {}
+    for cell in inputs["cells"]:                   # dict access by alias
+        polygon = shapely.wkb.loads(bytes.fromhex(cell.geometry_wkb_hex))
+        area_km2 = geodesic_area_km2(polygon)
+        if area_km2 > 0:
+            area_km2_by_feature[cell.id] = area_km2
+
+    for obs in inputs["pop"]:
+        if obs.value_numeric is None:
             continue
-        people = pop_by_feature.get(cell.feature_id, 0.0)
-        density = people / area_km2
-        if density < minimum:
+        cell_area = area_km2_by_feature.get(obs.feature_id)
+        if cell_area is None:
             continue
         yield IndicatorResultRow(
-            feature_id=cell.feature_id,
-            value=density,
-            quality_flag=None,
-            confidence=None,
-            lineage=None,
+            feature_id=obs.feature_id,
+            value=obs.value_numeric / cell_area,
+            quality_flag="ok",
         )
 ```
 
 What this example demonstrates:
 
-- A direct indicator that combines `FeatureInput` (geometries) and `ObservationInput` (values).
-- Parameter use (`minimum_value`).
+- A direct indicator combining `FeatureInput` (geometries) and `ObservationInput` (values).
+- `inputs` is a **dict** keyed by alias (`inputs["cells"]`, `inputs["pop"]`).
 - Streaming `yield` so large grids stay memory-friendly.
 - No canonical I/O in the kernel; no `import duckdb`.
 
-### Example 2 — composite: `healthy_neighborhood_index`
+### Example 2 — composite with a Pydantic parameter model: `sp_daily_living_score`
+
+A composite depends on other indicators via `IndicatorResultInput` and is tuned
+by a **Pydantic params model**. The model is declared as a normal class and
+passed to `parameters=`; the worker validates the per-project override against it
+and hands the kernel a typed instance (`params.formula`, `params.weights`).
 
 ```python
+from collections.abc import Iterable
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
 from ghsci.indicators import indicator
 from ghsci.indicators import IndicatorResultInput
-from ghsci.indicators import IndicatorResultRow
+from ghsci.indicators import IndicatorContext, IndicatorResultRow
+from ghsci.indicators.builtins._kernels import element_wise_weighted_mean, sum_components
+
+
+class DailyLivingParams(BaseModel):
+    """Parameters for the daily-living composite (Pydantic model — NOT a dict)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    formula: str = "sum"                            # "sum" | "weighted_mean"
+    weights: dict[str, float] = Field(
+        default_factory=lambda: {
+            "fresh_food_market": 0.25, "convenience": 0.25, "pt_any": 0.25,
+        }
+    )
 
 
 @indicator(
-    slug="healthy_neighborhood_index",
-    name="Healthy neighborhood index",
-    description="Weighted composite of accessibility, density, and green-space scores.",
-    category="composite",
+    slug="sp_daily_living_score",
+    name="Sample-point daily living score",
+    description="Composite of fresh-food, convenience, and PT access scores.",
+    category="accessibility",
     version="1",
     computation_kind="composite",
-    result_grain="grid_cell",
+    result_grain="sample_point",
     value_type="numeric",
-    unit="index_0_to_1",
-    valid_min=0,
-    valid_max=1,
-    aggregation_method="weighted_mean",
+    unit="count_0_to_3",
+    valid_min=0.0,
+    valid_max=3.0,
+    aggregation_method="mean",
     inputs={
-        "access": IndicatorResultInput(
-            dependency_indicator_slug="walkable_poi_access",
-            weight=0.5,
+        "fresh_food_market": IndicatorResultInput(
+            dependency_indicator_slug="sp_access_fresh_food_market_score",
+            projection="values",                    # see "Projection pushdown" above
         ),
-        "density": IndicatorResultInput(
-            dependency_indicator_slug="population_per_sqkm",
-            weight=0.3,
+        "convenience": IndicatorResultInput(
+            dependency_indicator_slug="sp_access_convenience_score",
+            projection="values",
         ),
-        "green": IndicatorResultInput(
-            dependency_indicator_slug="green_space_share",
-            weight=0.2,
+        "pt_any": IndicatorResultInput(
+            dependency_indicator_slug="sp_access_pt_any_score",
+            projection="values",
         ),
     },
-    parameters={
-        "type": "object",
-        "properties": {
-            "weights": {
-                "type": "object",
-                "description": "Optional override map {input_alias -> weight}; "
-                               "must sum to 1.0 if provided.",
-                "additionalProperties": {"type": "number"},
-            },
-        },
-    },
-    materializations=["mvt"],
+    parameters=DailyLivingParams,                   # a model CLASS, not a dict
 )
-def compute_healthy_neighborhood_index(ctx, inputs, params):
-    weights = _resolve_weights(inputs, params.get("weights"))  # decorator defaults vs override
-    by_feature: dict = {}
-    for alias, w in weights.items():
-        for row in getattr(inputs, alias):
-            slot = by_feature.setdefault(row.feature_id, {"sum": 0.0, "covered": 0.0})
-            slot["sum"] += w * row.value
-            slot["covered"] += w
-    for feature_id, slot in by_feature.items():
-        if slot["covered"] <= 0:
-            continue
-        yield IndicatorResultRow(
-            feature_id=feature_id,
-            value=slot["sum"] / slot["covered"],
-            quality_flag=None,
-            confidence=slot["covered"],  # how much of the weight schema was covered
-            lineage=None,
-        )
+def sp_daily_living_score(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: DailyLivingParams,                      # a typed INSTANCE
+) -> Iterable[IndicatorResultRow]:
+    components = {
+        "fresh_food_market": inputs["fresh_food_market"],
+        "convenience": inputs["convenience"],
+        "pt_any": inputs["pt_any"],
+    }
+    if params.formula == "sum":                     # attribute access, not params["..."]
+        yield from sum_components(components)
+        return
+    yield from element_wise_weighted_mean(components, weights=dict(params.weights))
 ```
 
 What this example demonstrates:
 
 - A composite that depends on **other indicators** via `IndicatorResultInput`. Catalog sync writes one `indicator_dependency` row per upstream slug automatically.
-- Decorator-declared default weights with an optional per-request override through `parameters`.
-- Use of `confidence` to record how much of the weight schema actually produced a value for each feature.
+- `parameters=` is a Pydantic **model class**; the kernel reads `params` **by attribute** (`params.formula`).
+- `projection="values"` on `IndicatorResultInput` — the per-feature scalar pushdown (see "Projection pushdown" above). It is mutually exclusive with `grouped_by`.
 
 The third archetype, `derived`, is between these two: it consumes features + observations (like Example 1) but produces a metric whose semantics are not themselves an observation (like Example 2). No separate worked example is needed — pattern-match by combining the two above.
 
@@ -542,9 +584,19 @@ The third archetype, `derived`, is between these two: it consumes features + obs
 Many GHSCI indicators are produced at one feature grain (sample point) and aggregated up to a coarser grain (grid cell, then region/city). The reference repo's `pct_access_500m_*` family alone has 8 indicators of this shape, plus the population-weighted city-grain aggregations on top. The architecture handles this with the `grouped_by` typed input, which reads child-grain rows joined to their parent feature via current `feature_relationship` rows.
 
 ```python
+from collections.abc import Iterable
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
 from ghsci.indicators import indicator
 from ghsci.indicators import IndicatorResultInput
-from ghsci.indicators import IndicatorResultRow
+from ghsci.indicators import IndicatorContext, IndicatorResultRow
+
+
+class PctAccessParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    score_threshold: float = 0.0   # sample points scoring above this count as "with access"
 
 
 @indicator(
@@ -553,7 +605,7 @@ from ghsci.indicators import IndicatorResultRow
     description="Fraction of sample points within a grid cell whose fresh-food-market access score is positive.",
     category="accessibility",
     version="1",
-    computation_kind="derived",
+    computation_kind="composite",
     result_grain="grid_cell",
     value_type="numeric",
     unit="percent",
@@ -563,22 +615,20 @@ from ghsci.indicators import IndicatorResultRow
     inputs={
         "sp_scores_by_grid": IndicatorResultInput(
             dependency_indicator_slug="sp_access_fresh_food_market_score",
-            cardinality="many",
-            grouped_by="grid_cell",   # <-- cross-grain aggregation
+            grouped_by="grid_cell",   # <-- cross-grain aggregation (no projection)
         ),
     },
-    parameters={
-        "type": "object",
-        "properties": {
-            "score_threshold": {"type": "number", "default": 0.0,
-                                 "description": "Sample points with score above this count as 'with access'."},
-        },
-    },
+    parameters=PctAccessParams,
     materializations=["mvt"],
 )
-def compute_pct_access_500m_fresh_food_market(ctx, inputs, params):
-    threshold = params["score_threshold"]
-    for grid_cell_id, sp_results in inputs.sp_scores_by_grid.items():
+def compute_pct_access_500m_fresh_food_market(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: PctAccessParams,
+) -> Iterable[IndicatorResultRow]:
+    threshold = params.score_threshold
+    # grouped_by (no aggregation pushdown) → dict[parent_id, list[ChildRow]]
+    for grid_cell_id, sp_results in inputs["sp_scores_by_grid"].items():
         if not sp_results:
             continue
         n = len(sp_results)
@@ -587,7 +637,7 @@ def compute_pct_access_500m_fresh_food_market(ctx, inputs, params):
             feature_id=grid_cell_id,
             value=100.0 * n_with_access / n,
             confidence=float(n),   # how many sample points contributed
-            quality_flag="low_coverage" if n < 10 else None,
+            quality_flag="low_coverage" if n < 10 else "ok",
         )
 ```
 
