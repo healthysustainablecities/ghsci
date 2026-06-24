@@ -48,12 +48,15 @@
 	// The page that OWNS the running run shows its own inline progress (the update /
 	// refresh button, or Explore's building view), so the global badge would be a
 	// duplicate there — show it only on OTHER routes (cross-route tracking).
+	// /indicators owns apply runs too: its Compute action chains apply→indicators, so
+	// the page shows the ingest phase inline (it FOLLOWs {apply, indicator_only}). Must
+	// stay in sync with the indicators page's FOLLOWED set or the badge double-renders.
 	const RUN_OWNER_ROUTES: Record<string, string[]> = {
 		indicator_only: ['/indicators'],
 		analysis: ['/indicators', '/results'],
 		report_only: ['/indicators'],
-		apply: ['/explore', '/data'],
-		partial_apply: ['/explore', '/data']
+		apply: ['/explore', '/data', '/indicators'],
+		partial_apply: ['/explore', '/data', '/indicators']
 	};
 	const showRunBadge = $derived(
 		activeRun.running && !(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? []).includes(page.url.pathname)

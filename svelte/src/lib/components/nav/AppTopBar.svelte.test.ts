@@ -193,11 +193,23 @@ test('no run badge when idle', async () => {
 });
 
 test('clicking the run badge routes to the owning page by kind', async () => {
-	// On /indicators (default), an apply is NOT owned here → the badge shows; click → Explore.
+	// /results does NOT own an apply run → the badge shows; click → Explore.
+	pageState.url.pathname = '/results';
 	activeRun.runId = 'r1';
 	activeRun.status = 'running';
 	activeRun.kind = 'apply';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByTestId('run-badge').click();
 	expect(goto).toHaveBeenCalledWith('/explore');
+});
+
+test('an apply run on /indicators is owned there (no duplicate badge)', async () => {
+	// Regression: /indicators chains apply→indicators and shows the apply phase
+	// inline, so the global badge must stay hidden (else two "Building map data" pills).
+	pageState.url.pathname = '/indicators';
+	activeRun.runId = 'r1';
+	activeRun.kind = 'apply';
+	activeRun.status = 'running';
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	expect(screen.getByTestId('run-badge').query()).toBeNull();
 });
