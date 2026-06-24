@@ -70,6 +70,16 @@ class ObservationInput(_InputCommon):
     Skipping Pydantic row construction cut Family 1 wall-clock by ~70%
     (Slice 9 evidence); the null-aware variant keeps that win."""
 
+    @model_validator(mode="after")
+    def _projection_excludes_grouped_by(self) -> ObservationInput:
+        if self.projection is not None and self.grouped_by is not None:
+            raise ValueError(
+                "projection and grouped_by are mutually exclusive: "
+                "projection is a per-feature scalar pushdown, grouped_by walks "
+                "the containment tree to aggregate. Set at most one."
+            )
+        return self
+
 
 class IndicatorResultInput(_InputCommon):
     """Kernel composes another indicator's results (composites)."""
@@ -129,6 +139,21 @@ class IndicatorResultInput(_InputCommon):
     materialisation costs ~35% of their wall-clock at medium scale
     (cProfile evidence: ~640 ms on a 1.85 s
     ``sp_daily_living_score`` profile)."""
+
+    @model_validator(mode="after")
+    def _projection_excludes_grouped_by_and_aggregation(self) -> IndicatorResultInput:
+        # The values pushdown only applies when neither grouping nor aggregation
+        # is requested (per the projection docstring); combining them silently
+        # drops the projection in the worker, so reject it at authoring time.
+        if self.projection is not None and (
+            self.grouped_by is not None or self.aggregation is not None
+        ):
+            raise ValueError(
+                "projection is mutually exclusive with grouped_by/aggregation: "
+                "projection is a per-feature scalar pushdown, grouped_by/"
+                "aggregation roll child rows up to a parent grain. Set at most one."
+            )
+        return self
 
 
 class AssetInput(_InputCommon):
