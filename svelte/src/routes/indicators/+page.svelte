@@ -12,10 +12,11 @@
 	import { advanceProject } from '$lib/api/advanceProject';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
+	import { catalogMetricsQuery } from '$lib/api/metrics';
 	import { liveFromSteps, runProgressCount } from '$lib/api/runProgress';
 	import { problemMessage } from '$lib/api/submit';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
-	import { groupByFamily } from '$lib/components/indicators/logical';
+	import { groupByMetricFamily } from '$lib/components/indicators/logical';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { LoadingState } from '$lib/components/ui/loading-state';
@@ -37,6 +38,9 @@
 	const projectId = () => projectStore.id;
 	const analysisState = analysisStateQuery(projectId);
 	const listing = projectIndicatorsQuery(projectId);
+	// The catalog's metric-family projection (grains per metric) — joined to the
+	// per-slug listing so each metric renders as ONE expandable row, not N rows.
+	const metrics = catalogMetricsQuery();
 	const analysis = $derived(analysisState.data);
 
 	// --- run trigger + progress -------------------------------------------
@@ -219,7 +223,7 @@
 				}))
 			: indicatorItems
 	);
-	const groups = $derived(groupByFamily(displayItems));
+	const groups = $derived(groupByMetricFamily(metrics.data?.items ?? [], displayItems));
 	// Headline count via the shared definition — so this bar, the inline pill, and
 	// the global badge all compute "computed/total" identically.
 	const progressCount = $derived(
@@ -290,11 +294,15 @@
 		</div>
 	{/if}
 
-	{#if listing.isPending}
+	{#if listing.isPending || metrics.isPending}
 		<LoadingState size="inline" message="Loading indicator catalog…" />
 	{:else if listing.isError}
 		<p class="text-destructive text-sm">
 			{problemMessage(listing.error, 'Could not load indicators.')}
+		</p>
+	{:else if metrics.isError}
+		<p class="text-destructive text-sm">
+			{problemMessage(metrics.error, 'Could not load the indicator catalog.')}
 		</p>
 	{:else if listing.data}
 		<!-- The catalog ALWAYS renders — it is the registered-indicator list, never

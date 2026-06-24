@@ -30,6 +30,15 @@ export const FAMILY_META: Record<string, FamilyMeta> = {
 	other: { label: 'Other', icon: Boxes }
 };
 
+/** Human labels for the spatial grains a metric is materialized at (finest →
+ *  coarsest). Shared by the Indicators page (grain children) and the Results
+ *  explorer's grain selector. */
+export const GRAIN_LABELS: Record<string, string> = {
+	sample_point: 'Sample points',
+	grid_cell: 'Grid',
+	region: 'City'
+};
+
 /** Map a catalog `category` to its family key (the `other` bucket for null/unknown). */
 export function familyKey(category: string | null | undefined): string {
 	const key = (category ?? '').toLowerCase();
