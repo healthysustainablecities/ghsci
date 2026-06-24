@@ -1,14 +1,17 @@
 <script lang="ts">
-	// One collapsible family card (read-only status view): a header (icon, name,
-	// computed count, progress bar) over a refined table of the family's
-	// indicators (one row per catalog item). Counts/progress and per-row status
-	// reflect the in-flight run live via `live` (slug → task status), so the card
-	// advances as indicators finish computing.
-	import { MediaQuery } from 'svelte/reactivity';
+	// One collapsible category card (read-only status view): a header (icon, name,
+	// computed-grain count, progress bar) over a list of the category's metrics —
+	// ONE expandable row per metric, not one row per slug. A multi-grain metric
+	// (sample point → grid → city) shows a rolled-up status; expanding it reveals
+	// the per-grain child rows (slug + grain + unit + its own status). Counts and
+	// states reflect the in-flight run live via `live` (slug → task status).
 	import FamilyCard from './FamilyCard.svelte';
 	import IndicatorStatusBadge from './IndicatorStatusBadge.svelte';
 	import { Progress } from '$lib/components/ui/progress';
-	import { isComputed, indicatorState, type FamilyGroup } from './logical';
+	import { GRAIN_LABELS } from './families';
+	import { aggregateState, computedCount, indicatorState, type MetricCardGroup } from './logical';
+	import { ChevronRight } from '@lucide/svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 
 	let {
 		group,
@@ -17,7 +20,7 @@
 		live,
 		onToggle
 	}: {
-		group: FamilyGroup;
+		group: MetricCardGroup;
 		collapsed: boolean;
 		running: boolean;
 		live: Map<string, string> | null;
@@ -25,10 +28,18 @@
 	} = $props();
 
 	const Icon = $derived(group.icon);
-	const total = $derived(group.rows.length);
-	const computedCount = $derived(group.rows.filter((r) => isComputed(r, live)).length);
-	const pct = $derived(total ? Math.round((computedCount / total) * 100) : 0);
-	const desktop = new MediaQuery('min-width: 768px', true);
+	// Card count stays grain- (slug-) based — compute is per-slug, so this matches
+	// the headline progress and the actual unit of work.
+	const total = $derived(group.metrics.reduce((n, m) => n + m.members.length, 0));
+	const computed = $derived(group.metrics.reduce((n, m) => n + computedCount(m.members, live), 0));
+	const pct = $derived(total ? Math.round((computed / total) * 100) : 0);
+
+	// Which metric rows the user has expanded (multi-grain only).
+	const expanded = new SvelteSet<string>();
+	function toggleMetric(key: string) {
+		if (expanded.has(key)) expanded.delete(key);
+		else expanded.add(key);
+	}
 
 	function fmtWhen(iso: string | null | undefined): string {
 		if (!iso) return '';
@@ -41,82 +52,89 @@
 		<Icon class="text-muted-foreground size-4 shrink-0" />
 		<span class="font-semibold">{group.label}</span>
 		<span class="text-muted-foreground text-xs tabular-nums">
-			{computedCount}/{total}
+			{computed}/{total}
 		</span>
 		<div class="ml-auto flex w-28 items-center">
 			<Progress value={pct} variant="success" class="h-1.5" />
 		</div>
 	{/snippet}
 
-	{#if desktop.current}
-		<div class="overflow-x-auto">
-			<table class="min-w-[760px] w-full text-sm">
-				<thead class="bg-muted/30 text-muted-foreground text-left text-xs uppercase">
-					<tr>
-						<th class="px-4 py-2 font-medium">Indicator</th>
-						<th class="px-4 py-2 font-medium">Grain</th>
-						<th class="px-4 py-2 font-medium">Unit</th>
-						<th class="px-4 py-2 font-medium">Status</th>
-						<th class="px-4 py-2 font-medium">Computed at</th>
-					</tr>
-				</thead>
-				<tbody class="divide-y">
-					{#each group.rows as row (row.slug)}
-						{@const primaryState = indicatorState(row, live, running)}
-						<tr class="hover:bg-muted/20">
-							<td class="px-4 py-2">
-								<div class="flex items-center gap-2">
-									<span class="font-medium">{row.name}</span>
-								</div>
-								<div class="text-muted-foreground font-mono text-xs">{row.slug}</div>
-							</td>
-							<td class="px-4 py-2">
-								<span
-									class="bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono text-xs"
-								>
-									{row.result_grain}
-								</span>
-							</td>
-							<td class="text-muted-foreground px-4 py-2">{row.unit ?? '—'}</td>
-							<td class="px-4 py-2">
-								<IndicatorStatusBadge state={primaryState} />
-							</td>
-							<td class="text-muted-foreground px-4 py-2 text-xs tabular-nums">
-								{primaryState === 'computed' ? fmtWhen(row.completed_at) : ''}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-	{:else}
-		<div class="divide-y">
-			{#each group.rows as row (row.slug)}
-				{@const primaryState = indicatorState(row, live, running)}
-				<div class="space-y-2 px-4 py-3">
-					<div class="flex items-start justify-between gap-3">
-						<div class="min-w-0">
-							<div class="text-sm font-medium leading-snug">{row.name}</div>
-							<div class="text-muted-foreground mt-0.5 break-all font-mono text-xs">
-								{row.slug}
-							</div>
-						</div>
-						<IndicatorStatusBadge state={primaryState} />
-					</div>
-
-					<div class="text-muted-foreground flex flex-wrap gap-1.5 text-xs">
-						<span class="bg-muted rounded px-1.5 py-0.5 font-mono">{row.result_grain}</span>
-						{#if row.unit}
-							<span class="bg-muted rounded px-1.5 py-0.5">{row.unit}</span>
+	<ul class="divide-y">
+		{#each group.metrics as metric (metric.key)}
+			{@const multi = metric.members.length > 1}
+			{@const isOpen = expanded.has(metric.key)}
+			{@const rollup = aggregateState(metric.members, live, running)}
+			{@const done = computedCount(metric.members, live)}
+			<li>
+				{#if multi}
+					<!-- Expandable parent: grain-neutral metric name + rolled-up status. -->
+					<button
+						type="button"
+						class="hover:bg-muted/30 flex w-full items-center gap-3 px-4 py-2.5 text-left"
+						aria-expanded={isOpen}
+						aria-controls={`grains-${metric.key}`}
+						onclick={() => toggleMetric(metric.key)}
+					>
+						<ChevronRight
+							class="text-muted-foreground size-4 shrink-0 transition-transform {isOpen
+								? 'rotate-90'
+								: ''}"
+							aria-hidden="true"
+						/>
+						<span class="min-w-0 flex-1 truncate text-sm font-medium">{metric.name}</span>
+						<span class="text-muted-foreground text-xs tabular-nums">
+							{done}/{metric.members.length} grains
+						</span>
+						<IndicatorStatusBadge state={rollup} />
+					</button>
+					{#if isOpen}
+						<ul id={`grains-${metric.key}`} class="bg-muted/20 divide-y">
+							{#each metric.members as child (child.slug)}
+								{@const state = indicatorState(child, live, running)}
+								<li class="flex items-center gap-3 py-2 pr-4 pl-11">
+									<span
+										class="bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono text-xs"
+									>
+										{GRAIN_LABELS[child.result_grain] ?? child.result_grain}
+									</span>
+									<div class="min-w-0 flex-1">
+										<div class="text-muted-foreground truncate font-mono text-xs">
+											{child.slug}
+										</div>
+									</div>
+									{#if child.unit}
+										<span class="text-muted-foreground text-xs">{child.unit}</span>
+									{/if}
+									{#if state === 'computed' && child.completed_at}
+										<span class="text-muted-foreground text-xs tabular-nums">
+											{fmtWhen(child.completed_at)}
+										</span>
+									{/if}
+									<IndicatorStatusBadge {state} />
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				{:else}
+					<!-- Single-grain metric: a static row (no pointless chevron). -->
+					{@const child = metric.members[0]}
+					<div class="flex items-center gap-3 px-4 py-2.5">
+						<span class="min-w-0 flex-1">
+							<span class="text-sm font-medium">{metric.name}</span>
+							<span class="text-muted-foreground ml-2 font-mono text-xs">{child.slug}</span>
+						</span>
+						{#if child.unit}
+							<span class="text-muted-foreground text-xs">{child.unit}</span>
 						{/if}
-						{#if primaryState === 'computed' && row.completed_at}
-							<span class="bg-muted rounded px-1.5 py-0.5 tabular-nums">
-								{fmtWhen(row.completed_at)}
+						{#if rollup === 'computed' && child.completed_at}
+							<span class="text-muted-foreground text-xs tabular-nums">
+								{fmtWhen(child.completed_at)}
 							</span>
 						{/if}
+						<IndicatorStatusBadge state={rollup} />
 					</div>
-				</div>
-			{/each}
-		</div>
-	{/if}
+				{/if}
+			</li>
+		{/each}
+	</ul>
 </FamilyCard>
