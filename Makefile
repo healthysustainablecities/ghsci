@@ -39,6 +39,10 @@ help:
 	@echo ""
 	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
 	@echo "  shell            open a subshell with the venv activated"
+	@echo ""
+	@echo "  dev              API (auto-reload) + Vite dev server (http://localhost:5173)"
+	@echo "  run              built API + SvelteKit node server (http://localhost:3000)"
+	@echo "  stop             kill the dev/run stack (uvicorn + vite) + orphaned workers"
 
 # --- per-tier targets -------------------------------------------------------
 
