@@ -22,6 +22,7 @@ from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
     coerce_json,
     fetch_all_dicts,
+    placeholders,
     validate_feature_ids_current,
 )
 from ghsci.storage.duckdb.transactions import atomic
@@ -112,13 +113,13 @@ class DuckdbObservationRepository:
             for attribute_key, feature_ids in by_attr.items():
                 for start in range(0, len(feature_ids), _RETIRE_CHUNK):
                     chunk = feature_ids[start : start + _RETIRE_CHUNK]
-                    placeholders = ",".join(["?"] * len(chunk))
+                    ph = placeholders(len(chunk))
                     self._con.execute(
                         f"UPDATE curated.observation "
                         f"SET valid_to = ?, is_current = FALSE "
                         f"WHERE attribute_key = ? "
                         f"AND is_current = TRUE "
-                        f"AND feature_id IN ({placeholders})",
+                        f"AND feature_id IN ({ph})",
                         [now, attribute_key, *chunk],
                     )
 
@@ -166,11 +167,10 @@ class DuckdbObservationRepository:
 
         if not new_ids:
             return []
-        placeholders = ",".join(["?"] * len(new_ids))
+        ph = placeholders(len(new_ids))
         dicts = fetch_all_dicts(
             self._con.execute(
-                f"SELECT {_COLUMNS} FROM curated.observation "
-                f"WHERE id IN ({placeholders})",
+                f"SELECT {_COLUMNS} FROM curated.observation WHERE id IN ({ph})",
                 new_ids,
             )
         )
