@@ -36,6 +36,7 @@ from ghsci.storage.duckdb._shared import (
     coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    placeholders,
 )
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import CycleDetectedError, NotFoundError
@@ -218,15 +219,15 @@ class DuckdbIndicatorCatalogRepository:
             # point at them) — clear and re-insert is safe and keeps
             # the repository's-source-of-truth contract clean.
             if slugs_in_manifest:
-                placeholders = ",".join(["?"] * len(slugs_in_manifest))
+                ph = placeholders(len(slugs_in_manifest))
                 self._con.execute(
                     f"DELETE FROM curated.indicator_dependency "
-                    f"WHERE indicator_slug IN ({placeholders})",
+                    f"WHERE indicator_slug IN ({ph})",
                     slugs_in_manifest,
                 )
                 self._con.execute(
                     f"DELETE FROM curated.indicator_input "
-                    f"WHERE indicator_slug IN ({placeholders})",
+                    f"WHERE indicator_slug IN ({ph})",
                     slugs_in_manifest,
                 )
 

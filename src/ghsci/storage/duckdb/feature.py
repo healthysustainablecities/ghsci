@@ -30,6 +30,7 @@ from ghsci.storage.duckdb._shared import (
     coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    placeholders,
 )
 from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
@@ -187,7 +188,7 @@ class DuckdbFeatureRepository:
         for (ftype, src), refs in groups.items():
             for chunk_start in range(0, len(refs), _LOOKUP_CHUNK):
                 chunk = refs[chunk_start : chunk_start + _LOOKUP_CHUNK]
-                placeholders = ",".join(["?"] * len(chunk))
+                ph = placeholders(len(chunk))
                 existing_rows = self._con.execute(
                     "SELECT feature_type_id, source_id, source_record_ref, "
                     "id, type_slug, name, attributes_json, "
@@ -196,7 +197,7 @@ class DuckdbFeatureRepository:
                     "WHERE is_current = TRUE "
                     "AND feature_type_id = ? "
                     "AND source_id = ? "
-                    f"AND source_record_ref IN ({placeholders})",
+                    f"AND source_record_ref IN ({ph})",
                     [ftype, src, *chunk],
                 ).fetchall()
                 for row in existing_rows:
@@ -257,14 +258,14 @@ class DuckdbFeatureRepository:
             for (ftype, src), refs in retire_groups.items():
                 for start in range(0, len(refs), _RETIRE_CHUNK):
                     chunk_refs = refs[start : start + _RETIRE_CHUNK]
-                    placeholders = ",".join(["?"] * len(chunk_refs))
+                    ph = placeholders(len(chunk_refs))
                     self._con.execute(
                         "UPDATE curated.feature SET valid_to = ?, "
                         "is_current = FALSE "
                         "WHERE is_current = TRUE "
                         "AND feature_type_id = ? "
                         "AND source_id = ? "
-                        f"AND source_record_ref IN ({placeholders})",
+                        f"AND source_record_ref IN ({ph})",
                         [now, ftype, src, *chunk_refs],
                     )
 
@@ -359,11 +360,10 @@ class DuckdbFeatureRepository:
 
         if not new_ids:
             return []
-        placeholders = ",".join(["?"] * len(new_ids))
+        ph = placeholders(len(new_ids))
         dicts = fetch_all_dicts(
             self._con.execute(
-                f"SELECT {_READ_COLUMNS} FROM curated.feature "
-                f"WHERE id IN ({placeholders})",
+                f"SELECT {_READ_COLUMNS} FROM curated.feature WHERE id IN ({ph})",
                 new_ids,
             )
         )
@@ -614,12 +614,12 @@ class DuckdbFeatureRepository:
         features when merged. Bound params (never interpolated)."""
         if not attribute_keys:
             return {}
-        placeholders = ", ".join("?" for _ in attribute_keys)
+        ph = placeholders(len(attribute_keys))
         sql = (
             "SELECT feature_id, attribute_key, value_numeric "
             "FROM curated.observation "
             f"WHERE is_current = TRUE AND quality_flag != 'null' "
-            f"AND value_numeric IS NOT NULL AND attribute_key IN ({placeholders})"
+            f"AND value_numeric IS NOT NULL AND attribute_key IN ({ph})"
         )
         rows = self._fetchall(sql, list(attribute_keys))
         out: dict[str, dict[str, float]] = {}

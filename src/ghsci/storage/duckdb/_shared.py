@@ -56,6 +56,15 @@ def fetch_one_dict(result: duckdb.DuckDBPyConnection) -> dict[str, Any] | None:
     return dict(zip(columns, row, strict=True)) if row is not None else None
 
 
+def placeholders(n: int) -> str:
+    """``?`` placeholders for an ``IN (...)`` clause: ``placeholders(3) == "?,?,?"``.
+
+    The bind-parameter form is what keeps these queries injection-safe (the ids
+    are never string-interpolated into the SQL). Centralised here because the
+    same one-liner was copied across ~10 adapter call sites."""
+    return ",".join(["?"] * n)
+
+
 def bulk_insert_arrow(
     con: duckdb.DuckDBPyConnection,
     *,
@@ -99,9 +108,9 @@ def validate_feature_ids_exist(
     """
     if not ids:
         return
-    placeholders = ",".join(["?"] * len(ids))
+    ph = placeholders(len(ids))
     found_rows = con.execute(
-        f"SELECT id FROM curated.feature WHERE id IN ({placeholders})",
+        f"SELECT id FROM curated.feature WHERE id IN ({ph})",
         list(ids),
     ).fetchall()
     found = {str(r[0]) for r in found_rows}
@@ -119,9 +128,9 @@ def validate_feature_ids_current(
     """Raise when any referenced feature is absent or not current."""
     if not ids:
         return
-    placeholders = ",".join(["?"] * len(ids))
+    ph = placeholders(len(ids))
     rows = con.execute(
-        f"SELECT id, is_current FROM curated.feature WHERE id IN ({placeholders})",
+        f"SELECT id, is_current FROM curated.feature WHERE id IN ({ph})",
         list(ids),
     ).fetchall()
     found = {str(r[0]) for r in rows}
