@@ -30,6 +30,7 @@ from ghsci.storage.duckdb._shared import (
     coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    placeholders,
     validate_feature_ids_current,
 )
 from ghsci.storage.duckdb.transactions import atomic
@@ -174,11 +175,11 @@ class DuckdbFeatureRelationshipRepository:
 
         if not inserted_ids:
             return []
-        placeholders = ",".join(["?"] * len(inserted_ids))
+        ph = placeholders(len(inserted_ids))
         rows = fetch_all_dicts(
             self._con.execute(
                 f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-                f"WHERE id IN ({placeholders})",
+                f"WHERE id IN ({ph})",
                 inserted_ids,
             )
         )
@@ -269,13 +270,13 @@ class DuckdbFeatureRelationshipRepository:
             children_list = sorted(children_set)
             for start in range(0, len(children_list), _CHUNK):
                 chunk = children_list[start : start + _CHUNK]
-                placeholders = ",".join(["?"] * len(chunk))
+                ph = placeholders(len(chunk))
                 self._con.execute(
                     "UPDATE curated.feature_relationship "
                     "SET valid_to = ?, is_current = FALSE "
                     "WHERE is_current = TRUE AND scenario_id IS NULL "
                     "AND relationship_kind = ? "
-                    f"AND child_feature_id IN ({placeholders})",
+                    f"AND child_feature_id IN ({ph})",
                     [now, kind, *chunk],
                 )
 
@@ -385,7 +386,7 @@ class DuckdbFeatureRelationshipRepository:
                 unique_c = sorted(set(children_list))
                 for start in range(0, len(unique_c), _RETIRE_CHUNK):
                     chunk = unique_c[start : start + _RETIRE_CHUNK]
-                    placeholders = ",".join(["?"] * len(chunk))
+                    ph = placeholders(len(chunk))
                     metric_clause = (
                         "relationship_metric = ?"
                         if metric is not None
@@ -399,7 +400,7 @@ class DuckdbFeatureRelationshipRepository:
                         "AND relationship_kind = ? "
                         f"AND {metric_clause} "
                         "AND parent_feature_id = ? "
-                        f"AND child_feature_id IN ({placeholders})",
+                        f"AND child_feature_id IN ({ph})",
                         [now, kind, *metric_params, parent, *chunk],
                     )
 

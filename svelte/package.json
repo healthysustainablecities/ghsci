@@ -87,7 +87,6 @@
 		"d3-selection": "^3.0.0",
 		"driver.js": "^1.4.0",
 		"js-yaml": "^4.1.1",
-		"json-schema-library": "^10.5.2",
 		"maplibre-gl": "^5.14.0",
 		"openapi-fetch": "^0.15.0",
 		"simple-statistics": "^7.9.0",
