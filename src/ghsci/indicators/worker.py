@@ -26,7 +26,7 @@ from ghsci._hashing import canonical_digest
 from ghsci._params import validate_params
 from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import InputResolver
-from ghsci.indicators._result_writer import to_persisted_rows
+from ghsci.indicators._result_writer import iter_persisted_rows
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorContext
@@ -146,10 +146,9 @@ class IndicatorWorker:
             kernel_inputs = {
                 alias: resolved.data for alias, resolved in resolved_inputs.items()
             }
-            kernel_rows = list(kernel(ctx, kernel_inputs, params))
-            phase = "map_results"
-            persisted_rows = to_persisted_rows(spec, rs.id, kernel_rows)
+            kernel_rows = kernel(ctx, kernel_inputs, params)
             phase = "persist_results"
+            persisted_rows = iter_persisted_rows(spec, rs.id, kernel_rows)
             return self._backend.indicator_result.write_results_and_complete(
                 rs.id,
                 persisted_rows,

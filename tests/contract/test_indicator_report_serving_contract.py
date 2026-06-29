@@ -188,6 +188,30 @@ def _seed_feature(
     return feat.id, ftype.id, source.id, run
 
 
+def _insert_feature(
+    backend: Any,
+    *,
+    ftype_id: FeatureTypeId,
+    source_id: DataSourceId,
+    run_id: IngestionRunId,
+    source_record_ref: str,
+) -> FeatureId:
+    [feat] = backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ftype_id,
+                type_slug="grid_cell",
+                source_id=source_id,
+                ingestion_run_id=run_id,
+                geometry_wkb_hex=_POLY_WKB_HEX,
+                source_record_ref=source_record_ref,
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    return feat.id
+
+
 def _seed_indicator(backend: Any) -> None:
     backend.indicator_catalog.sync(
         _manifest(defs=[_def("pop_per_sqkm")], h=f"h-{uuid4().hex[:6]}")
@@ -401,6 +425,96 @@ def test_write_indicator_results_rejects_duplicate_feature_ids(
 
     with pytest.raises(PreconditionFailedError, match="duplicate feature_id"):
         project_backend.indicator_result.write_indicator_results(rs.id, [row, row])
+
+    assert project_backend.indicator_result.list_results(rs.id) == []
+
+
+@pytest.mark.contract
+def test_write_results_and_complete_streams_chunks(
+    project_backend: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ghsci.storage.duckdb.indicator_result as indicator_result_module
+
+    _seed_indicator(project_backend)
+    feat_1, ftype_id, source_id, run_id = _seed_feature(project_backend)
+    feat_2 = _insert_feature(
+        project_backend,
+        ftype_id=ftype_id,
+        source_id=source_id,
+        run_id=run_id,
+        source_record_ref="r2",
+    )
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-stream",
+        code_version="test",
+    )
+    monkeypatch.setattr(indicator_result_module, "_RESULT_WRITE_CHUNK_SIZE", 1)
+
+    def rows() -> Iterator[IndicatorResultRow]:
+        for feat_id, value in ((feat_1, 10.0), (feat_2, 20.0)):
+            yield IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=value,
+                computed_at=datetime.now(UTC),
+            )
+
+    completed = project_backend.indicator_result.write_results_and_complete(
+        rs.id,
+        rows(),
+        completed_at=datetime.now(UTC),
+    )
+
+    assert completed.status == "succeeded"
+    stored = project_backend.indicator_result.list_results(rs.id)
+    assert sorted(r.value_numeric for r in stored) == [10.0, 20.0]
+
+
+@pytest.mark.contract
+def test_write_results_and_complete_rejects_duplicate_feature_ids_across_chunks(
+    project_backend: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ghsci.storage.duckdb.indicator_result as indicator_result_module
+
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-stream-dup",
+        code_version="test",
+    )
+    monkeypatch.setattr(indicator_result_module, "_RESULT_WRITE_CHUNK_SIZE", 1)
+
+    def rows() -> Iterator[IndicatorResultRow]:
+        for value in (10.0, 20.0):
+            yield IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=value,
+                computed_at=datetime.now(UTC),
+            )
+
+    with pytest.raises(PreconditionFailedError, match="duplicate feature_id"):
+        project_backend.indicator_result.write_results_and_complete(
+            rs.id,
+            rows(),
+            completed_at=datetime.now(UTC),
+        )
 
     assert project_backend.indicator_result.list_results(rs.id) == []
 
