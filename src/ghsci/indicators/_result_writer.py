@@ -8,6 +8,7 @@ value-column-union (numeric / text / json) per ``06_CANONICAL_DATA_MODEL.md``
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -33,6 +34,7 @@ def to_persisted_rows(
     now = datetime.now(UTC)
     out: list[PersistedIndicatorResultRow] = []
     for row in kernel_rows:
+        validate_kernel_row_value(spec, row)
         mapped = map_value_to_columns(row.value, spec.value_type)
         out.append(
             PersistedIndicatorResultRow(
@@ -51,6 +53,92 @@ def to_persisted_rows(
             )
         )
     return out
+
+
+def validate_kernel_row_value(spec: IndicatorSpec, row: IndicatorResultRow) -> None:
+    """Fail closed when a kernel emits a value outside its declared contract."""
+    value = row.value
+    if row.quality_flag == "null":
+        if value is not None:
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r} emitted quality_flag='null' with "
+                f"a non-null value for feature_id={row.feature_id!r}"
+            )
+        return
+    if value is None:
+        return
+
+    if spec.value_type in {"numeric", "integer"}:
+        if isinstance(value, bool):
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r} emitted boolean value for "
+                f"{spec.value_type} result at feature_id={row.feature_id!r}"
+            )
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError) as exc:
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r} emitted non-numeric value "
+                f"{value!r} for value_type={spec.value_type!r} at "
+                f"feature_id={row.feature_id!r}"
+            ) from exc
+        if not math.isfinite(numeric):
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r} emitted non-finite value {numeric!r} "
+                f"at feature_id={row.feature_id!r}"
+            )
+        if spec.value_type == "integer" and not numeric.is_integer():
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r} emitted non-integral value {value!r} "
+                f"for integer result at feature_id={row.feature_id!r}"
+            )
+        _validate_range(spec, row.feature_id, numeric)
+        return
+
+    if spec.value_type == "boolean":
+        if not isinstance(value, bool):
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r} emitted non-boolean value {value!r} "
+                f"for boolean result at feature_id={row.feature_id!r}"
+            )
+        return
+
+    if spec.value_type in {"text", "categorical"}:
+        if not isinstance(value, str):
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r} emitted non-string value {value!r} "
+                f"for value_type={spec.value_type!r} at feature_id={row.feature_id!r}"
+            )
+        return
+
+    if spec.value_type == "object":
+        if not isinstance(value, dict | BaseModel):
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r} emitted non-object value {value!r} "
+                f"at feature_id={row.feature_id!r}"
+            )
+        return
+
+    if spec.value_type == "array":
+        if not isinstance(value, list):
+            raise IndicatorWorkerError(
+                f"indicator {spec.slug!r} emitted non-array value {value!r} "
+                f"at feature_id={row.feature_id!r}"
+            )
+        return
+
+
+def _validate_range(spec: IndicatorSpec, feature_id: FeatureId, value: float) -> None:
+    if spec.valid_min is not None and value < spec.valid_min:
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r} emitted value {value!r} below "
+            f"valid_min={spec.valid_min!r} at feature_id={feature_id!r}"
+        )
+    if spec.valid_max is not None and value > spec.valid_max:
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r} emitted value {value!r} above "
+            f"valid_max={spec.valid_max!r} at feature_id={feature_id!r}"
+        )
 
 
 def map_value_to_columns(value: Any, value_type: ValueType) -> dict[str, Any]:
@@ -86,4 +174,4 @@ def map_value_to_columns(value: Any, value_type: ValueType) -> dict[str, Any]:
     return out
 
 
-__all__ = ["map_value_to_columns", "to_persisted_rows"]
+__all__ = ["map_value_to_columns", "to_persisted_rows", "validate_kernel_row_value"]
