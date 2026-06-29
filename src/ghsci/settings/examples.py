@@ -8,11 +8,8 @@ frontend-only ``lasPalmasExampleDraft()`` TypeScript copy suffered — it
 duplicated the Pydantic schema in TS and went stale, leaving an ``open_space``
 key in persisted drafts after the field was removed.)
 
-This is deliberately NOT the legacy-parity config in
-``scripts/run_las_palmas_apply.py`` — that is a different artifact (bundled
-local inputs + legacy-tuned knobs for v0 parity validation). The example here is
-the zero-setup web demo: a bbox region + auto-fetched population + modern
-defaults.
+This is the zero-setup web demo: a bbox region + auto-fetched population +
+modern defaults — no uploads, no operator-tuned knobs.
 """
 
 from __future__ import annotations

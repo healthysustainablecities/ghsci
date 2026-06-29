@@ -255,6 +255,26 @@
       "title": "IndicatorSettings",
       "type": "object"
     },
+    "OpenSpaceConfig": {
+      "additionalProperties": false,
+      "description": "Operator-facing open-space knobs. NOTE: the open-space *definition*\n(which OSM features count, the public-access cascade) is fixed legacy and is\ndeliberately NOT configurable \u2014 the former ``open_space_overrides`` taxonomy\nsection was dropped for that reason. This section carries only the area\n*filter*, not the definition.",
+      "properties": {
+        "threshold": {
+          "$ref": "#/$defs/Threshold",
+          "default": {
+            "enabled": false,
+            "on_missing": "keep",
+            "value": null
+          },
+          "description": "Drop open spaces whose public area (hectares) is below ``value``. Applied in\nthe ingestion Filter phase; off by default (keep every detected open space).\nAdvanced setting.",
+          "x-ui": {
+            "advanced": true
+          }
+        }
+      },
+      "title": "OpenSpaceConfig",
+      "type": "object"
+    },
     "PoiConfig": {
       "additionalProperties": false,
       "description": "Per-project redefinition of which OSM features count as destinations,\nwithout editing packaged taxonomies or code. Overlay files are\nfingerprinted, so a re-apply re-derives POIs whenever they change.",
@@ -300,6 +320,72 @@
         }
       },
       "title": "PoiConfig",
+      "type": "object"
+    },
+    "PopulationConfig": {
+      "additionalProperties": false,
+      "description": "Operator-facing population grid-processing knobs (cell construction + the\nper-cell value filter). The dataset source is configured separately on\n``sources.population``.",
+      "properties": {
+        "grid_crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grid Crs",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "grid_method": {
+          "default": "raster_pixels",
+          "enum": [
+            "raster_pixels",
+            "metric_regular"
+          ],
+          "title": "Grid Method",
+          "type": "string"
+        },
+        "grid_size_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grid Size M",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "round_value": {
+          "default": false,
+          "title": "Round Value",
+          "type": "boolean",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "threshold": {
+          "$ref": "#/$defs/Threshold",
+          "default": {
+            "enabled": false,
+            "on_missing": "keep",
+            "value": null
+          },
+          "x-ui": {
+            "advanced": true
+          }
+        }
+      },
+      "title": "PopulationConfig",
       "type": "object"
     },
     "ProjectDocumentation": {
@@ -678,11 +764,11 @@
     },
     "SamplePointsConfig": {
       "additionalProperties": false,
-      "description": "Origin sampling along the street network (Layer-B intent).\n\nOnly applies under ``street_network.origin_model=\"street_sample_points\"``;\nthe ``grid`` origin model places one origin per grid-cell centroid and\nignores these knobs.",
+      "description": "Origin sampling along the street network (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``) apply only under\n``street_network.origin_model=\"street_sample_points\"``; the ``grid`` origin\nmodel places one origin per grid-cell centroid and ignores them.\n``origin_pop_threshold`` is NOT an edge knob \u2014 it filters origins by their\ncell's population and applies under **both** origin models.",
       "properties": {
         "clip_to_grid_cells": {
           "default": false,
-          "description": "When ``True``, drop sample points that fall outside every grid cell.\nRequired for legacy parity when paired with ``region.buffer_m``: the\nbuffered network extends outside the urban polygon, and unclipped suburban\nsample points corrupt within-city z-scores.",
+          "description": "When ``True``, drop sample points that fall outside every grid cell.\nPair with ``region.buffer_m``: the buffered network extends outside the\nurban polygon, and unclipped suburban sample points corrupt within-city\nz-scores.",
           "title": "Clip To Grid Cells",
           "type": "boolean"
         },
@@ -698,6 +784,18 @@
           "exclusiveMinimum": 0,
           "title": "Interval M",
           "type": "number"
+        },
+        "origin_pop_threshold": {
+          "$ref": "#/$defs/Threshold",
+          "default": {
+            "enabled": true,
+            "on_missing": "drop",
+            "value": 1.0
+          },
+          "description": "Drop accessibility origins whose containing grid cell holds fewer than\n``value`` people \u2014 don't sample walkability where it is uncertain anyone\nlives. Enabled at 1 person by default (the standard accessibility contract);\ndisable or retune for expert analyses. ``on_missing`` controls origins with no\npopulation data (outside the grid / a cell with no population): defaults to\n``\"drop\"``, set ``\"keep\"`` to include them. Advanced setting.",
+          "x-ui": {
+            "advanced": true
+          }
         }
       },
       "title": "SamplePointsConfig",
@@ -852,6 +950,40 @@
       },
       "title": "StreetNetworkConfig",
       "type": "object"
+    },
+    "Threshold": {
+      "additionalProperties": false,
+      "description": "A configurable minimum-value filter. ``enabled=False`` (default) is off \u2014\nthe layer keeps every feature. When enabled, features whose filtered\nattribute is ``< value`` are dropped in the Filter phase.\n\n``on_missing`` decides what happens to a feature that does not carry the\nfiltered attribute at all: ``\"keep\"`` (default \u2014 don't drop on an absent\noptional attribute) or ``\"drop\"`` (a missing value can't meet the minimum, so\ntreat it as failing the gate). A layer whose attribute can legitimately be\nabsent \u2014 e.g. a sample-point origin outside the population grid carries no\n``cell_population`` \u2014 exposes this as an advanced choice.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "on_missing": {
+          "default": "keep",
+          "enum": [
+            "keep",
+            "drop"
+          ],
+          "title": "On Missing",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "title": "Threshold",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -931,6 +1063,17 @@
       "title": "Name",
       "type": "string"
     },
+    "open_space": {
+      "$ref": "#/$defs/OpenSpaceConfig",
+      "default": {
+        "threshold": {
+          "enabled": false,
+          "on_missing": "keep",
+          "value": null
+        }
+      },
+      "description": "Operator-facing open-space filter (minimum public area). The open-space\n*definition* stays fixed-legacy and non-configurable; this exposes only the\narea threshold."
+    },
     "poi": {
       "$ref": "#/$defs/PoiConfig",
       "default": {
@@ -939,6 +1082,21 @@
         "who_destinations_path": null
       },
       "description": "Per-project POI (destination) taxonomy overlays. Replaces\n``sources.poi_overrides``."
+    },
+    "population": {
+      "$ref": "#/$defs/PopulationConfig",
+      "default": {
+        "grid_crs": null,
+        "grid_method": "raster_pixels",
+        "grid_size_m": null,
+        "round_value": false,
+        "threshold": {
+          "enabled": false,
+          "on_missing": "keep",
+          "value": null
+        }
+      },
+      "description": "Operator-facing population grid-processing knobs (cell construction + the\nper-cell value filter). The dataset *source* (upload / auto-fetch) is on\n``sources.population``; these are the processing knobs, threaded to\n``RasterGridLoader`` by the same typed channel as ``sample_points`` /\n``open_space``."
     },
     "region": {
       "discriminator": {
@@ -975,7 +1133,12 @@
       "default": {
         "clip_to_grid_cells": false,
         "dedup_coincident": false,
-        "interval_m": 30.0
+        "interval_m": 30.0,
+        "origin_pop_threshold": {
+          "enabled": true,
+          "on_missing": "drop",
+          "value": 1.0
+        }
       },
       "description": "Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).\nReplaces ``sources.sample_points_overrides``."
     },

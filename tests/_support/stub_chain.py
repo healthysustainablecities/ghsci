@@ -16,7 +16,7 @@ Two seams:
   conftest.py``) monkeypatches ``resolve_apply_args`` to return these.
 
 Real full-chain fidelity lives elsewhere (Tier-4 ``test_osm_auto_fetch`` +
-``tests/parity`` Las Palmas), so stubbing here loses no coverage.
+the real-chain integration tests), so stubbing here loses no coverage.
 """
 
 from __future__ import annotations

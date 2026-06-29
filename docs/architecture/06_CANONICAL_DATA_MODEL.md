@@ -12,7 +12,7 @@ Configuration snapshots are part of the global orchestration/config layer, not t
 |---|---|---|
 | `catalog` | `dataset_preset` | App-catalog reference table: catalog-shipped dataset presets users may select via `SourceSelection.preset`. Ships with each app release. |
 | `catalog` | `data_source` | Per-project registered source: provenance + structured citation/attribution/coverage metadata that reports read directly |
-| `catalog` | `ingestion_run` | One attempt of one loader transformation_step |
+| `catalog` | `ingestion_run` | One attempt of one logical loader run; current v1 stores one row per loader invocation carrying the loader's declared transformation steps |
 | `catalog` | `file_asset` | Raw, Standardized, materialization, and report files registered with their provenance and content hash |
 | `catalog` | `ingestion_quarantine` | Per-record validation failures |
 | `catalog` | `scenario` | Named scenarios (active in v1) |
@@ -39,7 +39,7 @@ Configuration snapshots are part of the global orchestration/config layer, not t
 | (default) | `runs` | One row per project apply (column-level schema owned by [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md), "Run model") |
 | (default) | `tasks` | One row per DAG node within a run (column-level schema owned by [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md), "Task model") |
 
-Per-project rows in `runs` / `tasks` reference per-step canonical-state records in the per-project spatial DB by id (e.g. `tasks.ingestion_run_id`, `tasks.indicator_result_set_id`, `tasks.report_run_id`). These cross-DB references are **application-level identifiers**, not DB-enforced foreign keys (see [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md), "Cross-DB references and transaction policy").
+Per-project rows in `runs` / `tasks` reference canonical-state records in the per-project spatial DB by id (e.g. `tasks.ingestion_run_id`, `tasks.indicator_result_set_id`, `tasks.report_run_id`). These cross-DB references are **application-level identifiers**, not DB-enforced foreign keys (see [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md), "Cross-DB references and transaction policy").
 
 **Key invariants** (full text in sections below):
 - All canonical geometries are EPSG:4326 (CRS invariant).
@@ -222,6 +222,13 @@ A snapshot stores the **resolved** `(loader, params, metadata)` triple inline �
 
 Records one attempt to load or derive canonical state.
 
+**Granularity.** The logical model supports per-transformation-step lineage,
+but current v1 records one `ingestion_run` per loader invocation. That row
+carries the loader's ordered `transformation_steps` and is the lineage anchor
+for all Raw, Standardized, and Curated outputs produced by that invocation.
+Splitting this into one row per step is a compatible future refinement, not a
+different data model.
+
 Minimum fields:
 
 - `id`
@@ -248,9 +255,9 @@ Status values: `running`, `succeeded`, `failed`, `cancelled`.
 
 1. `source_id`
 2. `config_snapshot_id`
-3. `transformation_step`
+3. `transformation_step` / ordered `transformation_steps` for the loader invocation
 4. `parameters_hash` (resolved loader parameters)
-5. `source_content_sha256` for `raw_fetch` steps; for derived steps, the upstream `ingestion_run.id` whose output is being transformed.
+5. `source_content_sha256` for external inputs when present; for derived work, the upstream `ingestion_run.id` values whose outputs are being transformed.
 
 The backend must enforce: **at most one `ingestion_run` row exists with a given `idempotency_key` in `status IN ('running', 'succeeded')`.** `failed` and `cancelled` rows are not constrained, so retries are always allowed.
 
@@ -438,7 +445,7 @@ Other rules:
 
 Cycle prevention on write walks the same base edges (`assert_acyclic_containment`). The read methods (`list_descendants_of` / `list_ancestors_of`) synthesize `RelationshipRow`s reporting the queried node as ancestor/descendant; `max_depth` caps the walk inclusively.
 
-**Why no closure table.** Containment hierarchies are shallow — only `region → grid_cell → sample_point` (depth ≤ 2) at single-city scale — and the transitive read methods have *zero production callers* (the worker's `grouped_by` resolves a single direct-parent level; multi-level grouping is a roadmapped capability served identically by the recompute reads). A materialized closure was the riskiest, most-duplicated code in the storage layer; deleting it and recomputing on read (sub-millisecond at depth ≤ 2) removes a class of maintenance bugs. With DuckDB the single v1 adapter (the in-memory adapter — and the old cross-adapter `tests/contract/test_adapter_parity.py` — were removed; see `docs/adr/0001-eliminate-in-memory-storage-adapter.md`), the recursive CTE stands alone as the canonical transitive read. See `docs/ARCH_REMEDIATION_PLAN_2026-06-14.md` P1-03'.
+**Why no closure table.** Containment hierarchies are shallow — only `region → grid_cell → sample_point` (depth ≤ 2) at single-city scale — and the transitive read methods have *zero production callers* (the worker's `grouped_by` resolves a single direct-parent level; multi-level grouping is a roadmapped capability served identically by the recompute reads). A materialized closure was the riskiest, most-duplicated code in the storage layer; deleting it and recomputing on read (sub-millisecond at depth ≤ 2) removes a class of maintenance bugs. With DuckDB the single v1 adapter (the in-memory adapter — and its cross-adapter byte-equality regression test — were removed; see `docs/adr/0001-eliminate-in-memory-storage-adapter.md`), the recursive CTE stands alone as the canonical transitive read. See `docs/ARCH_REMEDIATION_PLAN_2026-06-14.md` P1-03'.
 
 > **Superseded design (never implemented).** Earlier drafts specified a `curated.feature_relationship_closure` table maintained by a four-case Celko closure-update algorithm (with a `path_json` column), plus scenario-tagged closure rows and `is_removal` "shadow-retirement" rows for scenario overlays. None of that shipped: scenarios always recomputed transitive closure on read (BFS over the effective overlay edge set), and no closure row was ever written with a non-null `scenario_id`. The recompute-on-read design above replaces it for baseline too.
 

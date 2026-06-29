@@ -4,11 +4,27 @@
 // $lib/stores/project.svelte so existing consumers' imports are unchanged.
 
 import { OSM_METADATA } from './types';
-import type { ProjectCreateInput, ProjectDraftConfig, StreetNetwork } from './types';
+import type { ProjectCreateInput, ProjectDraftConfig, StreetNetwork, ThresholdCfg } from './types';
 
 /** Exported for the store's tests — the timing assertions must advance fake
  *  timers by exactly this window, not a hardcoded copy that silently drifts. */
 export const SAVE_DEBOUNCE_MS = 1000;
+
+// Single source for the Threshold seed literals (not copy-pasted across editors).
+/** A disabled filter threshold (off; keeps everything) — matches the backend
+ *  `Threshold()` default. */
+export const disabledThreshold = (): ThresholdCfg => ({
+	enabled: false,
+	value: null,
+	on_missing: 'keep'
+});
+/** The default origin min-population gate (on at 1 person; drops origins with no
+ *  known population) — matches the backend `SamplePointsConfig.origin_pop_threshold`. */
+export const defaultOriginThreshold = (): ThresholdCfg => ({
+	enabled: true,
+	value: 1.0,
+	on_missing: 'drop'
+});
 
 /** Codename of the bundled Las Palmas example project (find-or-create key). */
 export const LAS_PALMAS_CODENAME = 'las-palmas-example';
@@ -96,9 +112,16 @@ export function defaultStreetNetwork(): StreetNetwork {
  *  project's draft serialises them explicitly (= prior dict-default behaviour). */
 function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'indicators' | 'poi'> {
 	return {
-		sample_points: { interval_m: 30.0, clip_to_grid_cells: false },
+		sample_points: {
+			interval_m: 30.0,
+			clip_to_grid_cells: false,
+			dedup_coincident: false,
+			origin_pop_threshold: defaultOriginThreshold()
+		},
 		// Empty per-indicator config = every indicator on its published defaults.
 		indicators: { overrides: {}, disabled: [] },
+		// open_space is omitted here: the Open space settings page seeds its
+		// threshold on visit (off by default), matching the backend default.
 		poi: { who_destinations_path: null, layer2_overlay_path: null, id_presets_dir: null }
 	};
 }

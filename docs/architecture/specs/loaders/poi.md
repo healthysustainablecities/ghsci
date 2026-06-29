@@ -109,19 +109,7 @@ registry error):
 - An invalid `prefer` value (not `polygon` / `node` / `either`) in a
   Layer 2 category, surfaced during YAML model validation.
 
-## 7. Legacy parity
-
-`PoiLoader` is a v2-native loader — there is no `legacy_v0` taxonomy
-toggle, because the WHO destinations overlay is itself the modern
-destination model used by the Family 1 accessibility indicators.
-Legacy parity for POI-driven indicators is handled at the indicator
-layer via the published-default scoring parameters (one unified slug per
-metric), not in the loader. The
-`layer2_overlay_path` mechanism lets operators reproduce a
-city-specific destination set additively without mutating the
-packaged file.
-
-## 8. References
+## 7. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
 - [`M8_PLAN.md`](../../M8_PLAN.md) — slice 3: the two-layer POI taxonomy

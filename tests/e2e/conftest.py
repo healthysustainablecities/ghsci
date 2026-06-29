@@ -8,7 +8,7 @@ orchestration machinery still run for real — only loader *execution* is cheap.
 
 This keeps these tests agnostic to which sources are mandatory: adding a
 mandatory source never touches them. Real full-chain fidelity lives in the
-Tier-4 auto-fetch test + the Las Palmas parity gate.
+Tier-4 auto-fetch / real-chain tests.
 """
 
 from __future__ import annotations

@@ -33,9 +33,11 @@ from ghsci.loaders._ingestion import (
 )
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
+from ghsci.loaders.filters import FeatureFilter, apply_filters
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
+    BuildFiltersHook,
     CuratedWriteBatch,
     DeriveHook,
     LoaderContext,
@@ -313,6 +315,10 @@ class LoaderRunner:
             gc.disable()
             t0 = time.perf_counter()
             batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
+            # Filter phase: drop features the layer's configured filters reject
+            # (cascading their observations + relationships), before Validate +
+            # Persist. No-op for loaders that declare no ``build_filters`` hook.
+            batch = self._apply_filter_phase(cls, ctx, batch)
             t1 = time.perf_counter()
             self._evaluate_expectations(spec, batch, ingestion_run.id)
             t2 = time.perf_counter()
@@ -365,6 +371,32 @@ class LoaderRunner:
         }
 
     # ---- internals --------------------------------------------------
+
+    def _apply_filter_phase(
+        self, cls: type, ctx: LoaderContext, batch: CuratedWriteBatch
+    ) -> CuratedWriteBatch:
+        """The Filter phase: apply the layer's configured filters to the built
+        batch. A loader declares them via the optional ``build_filters(params)``
+        classmethod; loaders without it are unfiltered (the common case)."""
+        build_filters: BuildFiltersHook | None = getattr(cls, "build_filters", None)
+        if not callable(build_filters):
+            return batch
+        filters: list[FeatureFilter] = build_filters(ctx.params)
+        if not filters:
+            return batch
+        filtered = apply_filters(batch, filters)
+        # Distinguish "a policy filter removed everything" from "the loader built
+        # nothing" — otherwise an on-by-default threshold (e.g. the origin
+        # min-population gate) on a sparse AOI trips the generic min-features
+        # expectation with a message indistinguishable from a broken loader.
+        if batch.features and not filtered.features:
+            raise ValueError(
+                f"{cls.__name__}: the ingestion Filter phase removed ALL "
+                f"{len(batch.features)} feature(s). A configured threshold filtered "
+                "out every feature — relax or disable it (e.g. lower the "
+                "population/area threshold) and re-apply."
+            )
+        return filtered
 
     def _evaluate_expectations(
         self,

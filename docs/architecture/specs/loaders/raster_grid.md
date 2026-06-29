@@ -11,7 +11,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: RasterGridLoaderParams
 parameters_fields:
-  [attribute_key, band, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, min_value_threshold, nodata, pixel_inclusion, region_record_ref, relationship_region_record_ref, resampling_method, round_value, source_path, unit, validate_as_cog]
+  [attribute_key, band, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, pixel_inclusion, region_record_ref, relationship_region_record_ref, round_value, source_path, threshold, unit, validate_as_cog]
 expectation_set: RasterGridExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -60,22 +60,20 @@ ARE raster pixels).
 | `nodata` | `float \| None` | `None` | — | Override the raster's embedded NoData value. `None` honours the raster's own metadata. NoData pixels emit no cell and no observation. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `intersect` | — | `intersect`: every pixel touching the region polygon. `centroid`: only pixels whose centroid is inside the region — faster, binary in/out, matches legacy v0's `urban_sample_point_count` convention. |
 | `min_intersection_pct` | `float \| None` | `None` | — | Drop pixels whose region-intersection covers less than this fraction (0.0–1.0) of the pixel area. Only meaningful with `pixel_inclusion="intersect"`. Reproduces the legacy `ST_Area(intersection)/ST_Area(pixel) >= 0.1` filter. Regardless of whether the filter is active (and regardless of `grid_method`), every emitted cell records the computed fraction in `attributes_json["area_intersection_pct"]` — centroid inclusion records `1.0` (binary in/out). |
-| `min_value_threshold` | `float \| None` | `None` | — | Drop pixels whose value (post-rounding) is below the threshold. Legacy GHS-POP parity: `1.0` (matches `pop_min_threshold: 1`). |
-| `round_value` | `bool` | `False` | — | Emit `round(raw)` as the observation value (and the value compared against the threshold). Legacy GHS-POP parity: `True`. |
-| `grid_method` | `Literal["raster_pixels","metric_regular","raster_pixels_in_target_crs"]` | `raster_pixels` | — | Grid construction strategy. `raster_pixels`: each pixel is a cell (modern v2). `metric_regular`: regular metric fishnet with area-weighted pixel sums (legacy-leaning). `raster_pixels_in_target_crs`: reproject raster to `grid_crs` first, then vectorise (true legacy v0 mode). |
-| `grid_size_m` | `float \| None` | `None` | `grid_method="metric_regular"` | Fishnet cell size in metres. Legacy v0 default 100 m. Ignored by the other methods. |
-| `grid_crs` | `str \| None` | `None` | `metric_regular` / `raster_pixels_in_target_crs` | Metric CRS the fishnet is built in / the raster is reprojected into. Should be (near-)equal-area. In `metric_regular` mode falls back to `ProjectConfig.metric_crs` when unset; `raster_pixels_in_target_crs` requires it explicitly. |
-| `resampling_method` | `Literal["nearest","average","bilinear","cubic","sum","med","mode"]` | `nearest` | — | `rasterio.warp.Resampling` algorithm used only when `grid_method="raster_pixels_in_target_crs"` reprojects the raster. `average` is closest to legacy for population; `nearest` kept as default for backward-compat. |
+| `threshold` | `Threshold` | `{enabled:false}` | — | Minimum-value filter on the cell's stamped value (the `attribute_key` observation, e.g. `population_total`). Applied in the ingestion **Filter phase** (not during the pixel read), so the grid is built complete then sub-threshold cells are dropped. Off by default. |
+| `round_value` | `bool` | `False` | — | Emit `round(raw)` as the observation value (whole-person counts). |
+| `grid_method` | `Literal["raster_pixels","metric_regular"]` | `raster_pixels` | — | Grid construction strategy. `raster_pixels` (default): each pixel is a cell — native, fast, lossless. `metric_regular`: a regular `grid_size_m` metric fishnet with area-weighted pixel sums — a uniform, mass-conserving analysis grid decoupled from raster resolution. |
+| `grid_size_m` | `float \| None` | `None` | `grid_method="metric_regular"` | Fishnet cell size in metres (common default 100 m). Ignored by `raster_pixels`. |
+| `grid_crs` | `str \| None` | `None` | — | Metric (near-equal-area) CRS the `metric_regular` fishnet is built in. Optional — unset → the region's auto-picked local UTM zone (`resolve_metric_crs`). Distinct from `SamplePointLoaderParams.grid_crs` (the storage CRS). |
 | `validate_as_cog` | `bool` | `True` | — | Validate the source is a well-formed Cloud-Optimized GeoTIFF (rio-cogeo `cog_validate`) before reading. Set `False` for casual/dev workflows with non-COG fixtures. |
 
 The `_validate_source_or_fetch` model validator requires at least one of
 `source_path` / `fetch` (post-fetch both are set, so it is "at least one",
-not "exactly one"). The `_validate_band_and_threshold` model validator
+not "exactly one"). The `_validate_band_and_grid` model validator
 enforces `band >= 1`,
 `min_intersection_pct` in `[0.0, 1.0]`, that `min_intersection_pct` is
 not combined with `pixel_inclusion="centroid"`, that `metric_regular`
-supplies a positive `grid_size_m` and a `grid_crs`, and that
-`raster_pixels_in_target_crs` supplies a `grid_crs`.
+supplies a positive `grid_size_m` (`grid_crs` is optional — auto local UTM when unset).
 
 ## 4. Behavior
 
@@ -101,19 +99,17 @@ The single `derive` step:
 3. Pick the upstream region by a strict `source_record_ref` match and
    decode its EPSG:4326 WKB polygon.
 4. Dispatch on `grid_method`:
-   - `metric_regular` → `_emit_metric_regular_grid`: snap a
+   - `raster_pixels` (default) → `iterate_pixels`: reproject the region
+     into the raster's native CRS once, read only the bounded window,
+     and vectorise each pixel.
+   - `metric_regular` → `emit_metric_regular_grid`: snap a
      `grid_size_m` fishnet over the region in `grid_crs`, read the raster
      window once, and assign each cell an **area-weighted** sum of
      intersecting pixels via an `STRtree` query.
-   - `raster_pixels_in_target_crs` → `_emit_reprojected_pixel_grid`:
-     reproject the raster into `grid_crs` with the configured
-     `resampling_method`, then vectorise each reprojected pixel.
-   - `raster_pixels` (default) → `_iterate_pixels`: reproject the region
-     into the raster's native CRS once, read only the bounded window,
-     and vectorise each pixel.
 5. For each surviving pixel/cell, apply the `nodata` skip, optional
-   `round_value`, optional `min_value_threshold`, and the
-   `pixel_inclusion` / `min_intersection_pct` boundary policy; derive a
+   `round_value`, and the `pixel_inclusion` / `min_intersection_pct`
+   boundary policy; stamp the value on `attributes_json[attribute_key]`
+   (so the Filter phase can threshold on it); derive a
    deterministic UUID5 id from a raster-global `(row, col)` record ref
    (`px_*` / `mr_*` / `rt_*`); compute geodesic `area_km2` and the
    cell∩region `area_intersection_pct` (in the mode's working CRS) for
@@ -170,19 +166,17 @@ rejects a WorldPop fetch at apply-config time when `project.country` is unset.
 In fetch mode `source_fingerprint` hashes the downloaded local clip (which
 `resolve_runtime_params` has already injected into `source_path`).
 
-## 7. Legacy parity
+## 7. Choosing a grid strategy
 
-`grid_method` is the legacy-parity dial. `raster_pixels` is the modern v2
-default (one read pass, cells inherit the raster's native tessellation).
-`metric_regular` reproduces legacy v0's 100 m PostGIS fishnet
-(`_01_create_study_region.py`) plus the area-weighted population
-assignment of `_05_compile_grid.py`. `raster_pixels_in_target_crs` is the
-true legacy mode — it mirrors `_04_create_population_grid.py`'s
-`gdal.Translate` + `raster2pgsql -t 1x1` + `ST_ConvexHull(rast)` chain by
-reprojecting the raster into `grid_crs` before vectorising. For GHS-POP
-parity also set `round_value=True` and `min_value_threshold=1.0`
-(`pop_est = round(raw)` then drop `< 1`), and `resampling_method="average"`
-to remove the dense-tail over-count that `nearest` introduces.
+`raster_pixels` (default) — cells inherit the raster's native tessellation in one
+read pass: fastest, exact values, no resampling. Use it unless you specifically
+need uniform metric cells.
+
+`metric_regular` — a regular `grid_size_m` fishnet (in `grid_crs`) with
+area-weighted, mass-conserving pixel sums: uniform square cells of a fixed metric
+size, comparable across regions and rasters, decoupled from raster resolution. Use
+it for analyses that need a consistent cell footprint. (This is also the shape of
+the legacy GHSCI v0 100 m grid + area-weighted assignment.)
 
 ## 8. References
 

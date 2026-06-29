@@ -15,10 +15,12 @@ import re
 from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from ghsci.settings.accessibility import (
+    OpenSpaceConfig,
     PoiConfig,
     SamplePointsConfig,
 )
 from ghsci.settings.indicators import IndicatorSettings
+from ghsci.settings.population import PopulationConfig
 from ghsci.settings.region import RegionDefinition
 from ghsci.settings.sources import ProjectSources
 from ghsci.settings.street_network import StreetNetworkConfig
@@ -128,6 +130,18 @@ class ProjectConfig(BaseModel):
     poi: PoiConfig = PoiConfig()
     """Per-project POI (destination) taxonomy overlays. Replaces
     ``sources.poi_overrides``."""
+
+    open_space: OpenSpaceConfig = OpenSpaceConfig()
+    """Operator-facing open-space filter (minimum public area). The open-space
+    *definition* stays fixed-legacy and non-configurable; this exposes only the
+    area threshold."""
+
+    population: PopulationConfig = PopulationConfig()
+    """Operator-facing population grid-processing knobs (cell construction + the
+    per-cell value filter). The dataset *source* (upload / auto-fetch) is on
+    ``sources.population``; these are the processing knobs, threaded to
+    ``RasterGridLoader`` by the same typed channel as ``sample_points`` /
+    ``open_space``."""
 
     documentation: ProjectDocumentation = ProjectDocumentation()
 

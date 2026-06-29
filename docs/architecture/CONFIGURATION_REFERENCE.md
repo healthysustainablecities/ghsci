@@ -12,7 +12,6 @@ Pydantic v2 models in `src/ghsci/settings/` and `src/ghsci/loaders/builtins/`.
 
 Companion documents:
 - [`LOADER_CONFIGURATION.md`](LOADER_CONFIGURATION.md) — recipe-oriented loader cookbook
-- [`LEGACY_PARITY_CONFIGURATION.md`](LEGACY_PARITY_CONFIGURATION.md) — legacy-v0 parity playbook
 - [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md) — architecture overview
 
 ---
@@ -235,7 +234,7 @@ indicator's parameter schema.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `interval_m` | `PositiveFloat` | `30.0` | Spacing between sample points along each edge (m). Legacy = 30. |
-| `clip_to_grid_cells` | `bool` | `False` | Drop sample points outside every grid cell — legacy parity when paired with `region.buffer_m`. |
+| `clip_to_grid_cells` | `bool` | `False` | Drop sample points outside every grid cell — pair with `region.buffer_m` to keep origins inside the analysis area. |
 
 **`poi: PoiConfig`** — per-project redefinition of which OSM features are
 destinations (overlay files fingerprinted → re-apply re-derives on change).
@@ -416,7 +415,7 @@ out-of-the-box deployment compliant with Nominatim's usage policy.
 |---|---|---|---|
 | `provider` | `Literal["nominatim"]` | `"nominatim"` | Geocoding backend. |
 | `endpoint` | `str` | `"https://nominatim.openstreetmap.org"` | Nominatim base URL (override for a self-hosted instance). |
-| `user_agent` | `str` | `"ghsci-global-indicators/2 (+…)"` | Descriptive UA (ToS requires non-empty; add a contact for production). |
+| `user_agent` | `str` | `"ghsci/2 (+…)"` | Descriptive UA (ToS requires non-empty; add a contact for production). |
 | `timeout_s` | `int` | `30` | Per-request timeout. |
 | `max_results` | `int` | `10` | Max candidate results. |
 | `min_interval_s` | `float` | `1.0` | Min seconds between requests (public-endpoint cap is 1 req/s). |
@@ -491,12 +490,11 @@ source modes".
 | `nodata` | `float \| None` | `None` | Override raster's embedded NoData. `None` honours metadata. NoData pixels emit no row. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `"intersect"` | `"intersect"`: every pixel whose geometry touches the region (modern). `"centroid"`: only pixels whose centroid is inside (legacy v0 convention; faster). |
 | `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose region-intersection coverage < this fraction (0–1). Legacy v0 uses `0.1` (10 %). Each emitted cell carries `attributes_json.area_intersection_pct`. |
-| `min_value_threshold` | `float \| None` | `None` | Drop pixels whose value (after optional rounding) is below threshold. Legacy GHS-POP parity: `1.0`. |
-| `round_value` | `bool` | `False` | When `True`, emit `round(raw)` as value. Legacy parity: `True`. |
-| `grid_method` | `Literal["raster_pixels","metric_regular","raster_pixels_in_target_crs"]` | `"raster_pixels"` | Grid construction strategy. See table below. |
-| `grid_size_m` | `float \| None` | `None` | Fishnet cell size in metres. Required when `grid_method="metric_regular"`. Legacy: `100.0`. |
-| `grid_crs` | `str \| None` | `None` | Metric CRS for fishnet (`metric_regular`) or reprojection target (`raster_pixels_in_target_crs`). Falls back to `ProjectConfig.metric_crs`. Should be equal-area (e.g. `"EPSG:5635"` for Europe). |
-| `resampling_method` | `Literal["nearest","average","bilinear","cubic","sum","med","mode"]` | `"nearest"` | `rasterio.warp.Resampling` algorithm. Only meaningful for `grid_method="raster_pixels_in_target_crs"`. |
+| `threshold` | `Threshold` | `{enabled:false}` | Drop cells whose stamped value (after optional rounding) is below `value`, in the ingestion Filter phase. Off by default (grid built complete). Set `{enabled:true, value:1.0}` to drop sub-1-person cells. |
+| `round_value` | `bool` | `False` | When `True`, emit `round(raw)` as the value (whole-person counts). |
+| `grid_method` | `Literal["raster_pixels","metric_regular"]` | `"raster_pixels"` | Grid construction strategy. See table below. |
+| `grid_size_m` | `float \| None` | `None` | Fishnet cell size in metres. Required when `grid_method="metric_regular"` (common default `100.0`). |
+| `grid_crs` | `str \| None` | `None` | Metric CRS the `metric_regular` fishnet is built in. Falls back to `ProjectConfig.metric_crs`. Should be equal-area (e.g. `"EPSG:5635"` for Europe). |
 | `validate_as_cog` | `bool` | `True` | Run `rio-cogeo` COG-validation before reading. Set `False` for dev workflows with plain GeoTIFFs. |
 
 **`grid_method` comparison:**
@@ -504,8 +502,7 @@ source modes".
 | Method | What it does | Use when |
 |---|---|---|
 | `"raster_pixels"` | One `grid_cell` per raster pixel in the raster's native CRS (typically Mollweide for GHS-POP) | Default / modern v2. Fastest. |
-| `"metric_regular"` | Tessellate a fishnet in `grid_crs` at `grid_size_m`; area-weight pixels into cells | Legacy v0 parity; balanced parity profile across pop + intersection indicators |
-| `"raster_pixels_in_target_crs"` | Reproject raster to `grid_crs` with `resampling_method`, then vectorise pixels | True legacy mode. Best for intersection-density parity; degrades pop_walkability |
+| `"metric_regular"` | Tessellate a fishnet in `grid_crs` at `grid_size_m`; area-weight pixels into cells | Uniform metric analysis grid (mass-conserving), decoupled from raster resolution |
 
 ### 5.3 `NetworkLoaderParams`
 
@@ -559,11 +556,11 @@ Parses one or more GTFS feeds into `pt_stop` features with headway observations.
 | `feed_paths` | `list[str]` | required (≥1) | One or more GTFS `.zip` paths. Multi-feed regions merge at feature level via `stop_id` namespacing. |
 | `representative_date` | `str` | required | `YYYYMMDD` date used for headway computation. Loader fails loud if the feed doesn't run on that date. |
 | `time_window` | `TCQSMTimeWindow` | `"weekday_am_peak"` | TCQSM time-of-day bucket (default = legacy paper's weekday AM peak 07:00–10:00). |
-| `threshold_class` | `NACTOFrequencyClass` | `"frequent_20"` | NACTO frequency-class threshold. Stops with `headway_min ≤ class` pass. Use `"frequent_30"` for Boeing & Higgs (2022) v0 parity. |
+| `threshold_class` | `NACTOFrequencyClass` | `"frequent_20"` | NACTO frequency-class threshold. Stops with `headway_min ≤ class` pass. Use `"frequent_30"` for a 30-min headway class (Boeing & Higgs 2022). |
 | `route_types` | `list[RouteType] \| None` | `None` | GTFS route_type filter (codes 0/1/2/3/4/5/6/7/11/12). `None` keeps all. |
 | `agency_ids` | `list[str] \| None` | `None` | Agency-id filter. |
 | `interpolate_stop_times` | `bool` | `False` | Fill nulls in `arrival_time` / `departure_time` via gtfs-kit interpolation. Opt-in for older feeds. |
-| `legacy_no_direction_split` | `bool` | `False` | Skip per-direction split + min-across-directions aggregation. Restores bit-exact GHSCI v0 paper parity (which under-reported headway on bidirectional rail). |
+| `legacy_no_direction_split` | `bool` | `False` | Skip per-direction split + min-across-directions aggregation. Reproduces the GHSCI v0 paper's headway calc (which under-reported headway on bidirectional rail). |
 | `source_record_ref_prefix` | `str` | `"pt_stop"` | Record-ref prefix. |
 
 > **Accessibility is no longer a loader.** The former `AccessibilityLoader`
@@ -603,7 +600,7 @@ Generates regularly-spaced sample points along the network edges.
 | `interval_m` | `float` | `30.0` | Spacing along each network edge. Legacy / Higgs et al. 2019: 30 m. |
 | `grid_crs` | `str` | required | CRS of upstream grid_cell features. **No default** — must be set explicitly. v1: `"EPSG:4326"`. |
 | `source_record_ref_prefix` | `str` | `"sp"` | Record-ref prefix. |
-| `clip_to_grid_cells` | `bool` | `False` | When `True`, drop sample points that don't fall inside any upstream `grid_cell`. **Required for legacy parity** when `region.buffer_m` is set — without clipping, suburban points along buffered edges corrupt within-city z-scores. |
+| `clip_to_grid_cells` | `bool` | `False` | When `True`, drop sample points that don't fall inside any upstream `grid_cell`. **Use when `region.buffer_m` is set** — without clipping, suburban points along buffered edges corrupt within-city z-scores. |
 
 ### 5.9 `OpenSpaceLoaderParams`
 
@@ -684,13 +681,13 @@ YAML/JSON or the API.
 
 ## 9. End-to-end YAML example
 
-A complete project YAML demonstrating every commonly-used knob, including
-legacy-v0 parity overrides:
+A complete project YAML demonstrating every commonly-used knob, including the
+optional tuning overrides:
 
 ```yaml
-name: "Las Palmas — legacy parity"
-codename: "es-las-palmas-legacy"
-description: "Bit-exact replication of Boeing & Higgs (2022) for Las Palmas."
+name: "Las Palmas (full config)"
+codename: "es-las-palmas-full"
+description: "Complete project configuration exercising the optional tuning knobs."
 
 region:
   kind: "file"
@@ -719,7 +716,7 @@ sources:
       attribute_key: "population_total"
       pixel_inclusion: "centroid"
       round_value: true
-      min_value_threshold: 1.0
+      threshold: { enabled: true, value: 1.0 }
       grid_method: "metric_regular"
       grid_size_m: 100.0
       grid_crs: "EPSG:5635"
