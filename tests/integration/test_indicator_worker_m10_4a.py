@@ -451,6 +451,133 @@ def test_worker_recomputes_stale_running_duplicate_result_set(
     assert backend.indicator_result.get_result_set(stale.id).status == "failed"
 
 
+def test_worker_context_uses_persisted_task_id(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    backend, project_id, snap_id = project_backend
+    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grids[0].id,
+                attribute_key="raw",
+                value_type="numeric",
+                value_numeric=10.0,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+        ]
+    )
+
+    indicator_registry.clear()
+    captured: dict[str, TaskId] = {}
+
+    @indicator(
+        slug="m10test_task_identity",
+        name="task identity",
+        computation_kind="direct",
+        result_grain="grid_cell",
+        value_type="numeric",
+        inputs={
+            "obs": ObservationInput(
+                attribute_key="raw",
+                feature_type_slug="grid_cell",
+            ),
+        },
+    )
+    def task_identity(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        captured["task_id"] = ctx.task_id
+        for obs in inputs["obs"]:
+            yield IndicatorResultRow(feature_id=obs.feature_id, value=1.0)
+
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    task_id = TaskId(uuid4())
+    rs = worker.run_indicator("m10test_task_identity", task_id=task_id)
+
+    assert rs.task_id == task_id
+    assert captured["task_id"] == task_id
+
+
+def test_worker_failure_records_structured_lineage(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    backend, project_id, snap_id = project_backend
+    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grids[0].id,
+                attribute_key="raw",
+                value_type="numeric",
+                value_numeric=10.0,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+        ]
+    )
+
+    indicator_registry.clear()
+
+    @indicator(
+        slug="m10test_failing",
+        name="failing",
+        computation_kind="direct",
+        result_grain="grid_cell",
+        value_type="numeric",
+        inputs={
+            "obs": ObservationInput(
+                attribute_key="raw",
+                feature_type_slug="grid_cell",
+            ),
+        },
+    )
+    def failing(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        raise RuntimeError("kernel exploded")
+
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    task_id = TaskId(uuid4())
+    with pytest.raises(RuntimeError, match="kernel exploded"):
+        worker.run_indicator("m10test_failing", task_id=task_id)
+
+    row = backend._con.execute(  # noqa: SLF001
+        "SELECT id FROM curated.indicator_result_set WHERE task_id = ?",
+        [str(task_id)],
+    ).fetchone()
+    assert row is not None
+    failed = backend.indicator_result.get_result_set(row[0])
+    assert failed.status == "failed"
+    assert failed.task_id == task_id
+    assert failed.lineage_json["error"] == {
+        "type": "RuntimeError",
+        "message": "kernel exploded",
+        "indicator_slug": "m10test_failing",
+        "task_id": str(task_id),
+        "phase": "kernel",
+    }
+
+
 # ---- 4. grouped_by direct + 5. relationship lineage in fingerprint ------
 
 

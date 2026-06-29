@@ -82,6 +82,7 @@ class IndicatorWorker:
         """
         kernel = self._registry.get(slug)
         spec: IndicatorSpec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+        effective_task_id = task_id or TaskId(uuid4())
 
         params = self._validate_params(spec, parameters_json or {})
         # Persist + fingerprint use the JSON-serialisable form of the params; the
@@ -126,7 +127,7 @@ class IndicatorWorker:
 
         rs = self._backend.indicator_result.open_result_set(
             indicator_slug=slug,
-            task_id=task_id or TaskId(uuid4()),
+            task_id=effective_task_id,
             scenario_id=scenario_id,
             network_mode=network_mode,
             config_snapshot_id=self._config_snapshot_id,
@@ -136,23 +137,38 @@ class IndicatorWorker:
             code_version=self._code_version,
         )
 
+        phase = "build_context"
         try:
-            ctx = self._build_context(spec, rs.id, scenario_id, network_mode)
+            ctx = self._build_context(
+                spec, rs.id, effective_task_id, scenario_id, network_mode
+            )
+            phase = "kernel"
             kernel_inputs = {
                 alias: resolved.data for alias, resolved in resolved_inputs.items()
             }
             kernel_rows = list(kernel(ctx, kernel_inputs, params))
+            phase = "map_results"
             persisted_rows = to_persisted_rows(spec, rs.id, kernel_rows)
+            phase = "persist_results"
             return self._backend.indicator_result.write_results_and_complete(
                 rs.id,
                 persisted_rows,
                 completed_at=datetime.now(UTC),
             )
-        except Exception:
+        except Exception as exc:
             self._backend.indicator_result.complete_result_set(
                 rs.id,
                 status="failed",
                 completed_at=datetime.now(UTC),
+                lineage_json={
+                    "error": {
+                        "type": type(exc).__name__,
+                        "message": str(exc),
+                        "indicator_slug": slug,
+                        "task_id": str(effective_task_id),
+                        "phase": phase,
+                    }
+                },
             )
             raise
 
@@ -176,12 +192,13 @@ class IndicatorWorker:
         self,
         spec: IndicatorSpec,
         result_set_id: IndicatorResultSetId,
+        task_id: TaskId,
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
     ) -> IndicatorContext:
         return IndicatorContext(
             project_id=self._project_id,
-            task_id=TaskId(uuid4()),
+            task_id=task_id,
             result_set_id=result_set_id,
             indicator_slug=spec.slug,
             code_version=self._code_version,
