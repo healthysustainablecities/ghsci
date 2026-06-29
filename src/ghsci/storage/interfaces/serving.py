@@ -42,6 +42,7 @@ class ServingIndicatorResultRow(BaseModel):
     feature_id: FeatureId
     indicator_slug: str
     result_set_id: IndicatorResultSetId
+    network_mode: str
     value_numeric: float | None = None
     value_text: str | None = None
     value_json: dict[str, Any] | list[Any] | None = None
@@ -82,6 +83,7 @@ class ServingRepository(Protocol):
         self,
         *,
         indicator_slug: str,
+        network_mode: str,
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
@@ -93,6 +95,7 @@ class ServingRepository(Protocol):
         *,
         indicator_slug: str,
         scenario_id: ScenarioId,
+        network_mode: str,
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ServingComparisonRow]:
