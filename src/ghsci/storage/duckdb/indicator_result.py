@@ -32,7 +32,11 @@ from ghsci.storage.duckdb._shared import (
     validate_feature_ids_exist,
 )
 from ghsci.storage.duckdb.transactions import atomic
-from ghsci.storage.errors import DuplicateRunError, NotFoundError
+from ghsci.storage.errors import (
+    DuplicateRunError,
+    NotFoundError,
+    PreconditionFailedError,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
@@ -130,50 +134,51 @@ class DuckdbIndicatorResultRepository:
         source_ingestion_run_id: IngestionRunId | None = None,
         lineage_json: dict[str, Any] | None = None,
     ) -> IndicatorResultSetRow:
-        existing = self.find_active_result_set(
-            indicator_slug=indicator_slug,
-            input_fingerprint=input_fingerprint,
-            scenario_id=scenario_id,
-            network_mode=network_mode,
-        )
-        if existing is not None:
-            raise DuplicateRunError(
-                f"indicator_result_set already exists for slug={indicator_slug!r} "
-                f"fingerprint={input_fingerprint!r} scenario={scenario_id} "
-                f"mode={network_mode}",
-                context={
-                    "indicator_slug": indicator_slug,
-                    "input_fingerprint": input_fingerprint,
-                    "scenario_id": str(scenario_id) if scenario_id else None,
-                    "network_mode": network_mode,
-                    "existing_id": str(existing.id),
-                },
+        with atomic(self._con):
+            existing = self.find_active_result_set(
+                indicator_slug=indicator_slug,
+                input_fingerprint=input_fingerprint,
+                scenario_id=scenario_id,
+                network_mode=network_mode,
             )
+            if existing is not None:
+                raise DuplicateRunError(
+                    f"indicator_result_set already exists for slug={indicator_slug!r} "
+                    f"fingerprint={input_fingerprint!r} scenario={scenario_id} "
+                    f"mode={network_mode}",
+                    context={
+                        "indicator_slug": indicator_slug,
+                        "input_fingerprint": input_fingerprint,
+                        "scenario_id": str(scenario_id) if scenario_id else None,
+                        "network_mode": network_mode,
+                        "existing_id": str(existing.id),
+                    },
+                )
 
-        new_id = uuid4()
-        now = datetime.now(UTC)
-        self._con.execute(
-            f"INSERT INTO curated.indicator_result_set ({_SET_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?)",
-            [
-                str(new_id),
-                indicator_slug,
-                str(task_id),
-                str(scenario_id) if scenario_id is not None else None,
-                str(source_ingestion_run_id)
-                if source_ingestion_run_id is not None
-                else None,
-                str(config_snapshot_id),
-                parameters_hash,
-                json.dumps(parameters_json or {}),
-                input_fingerprint,
-                code_version,
-                json.dumps(lineage_json or {}),
-                now,
-                network_mode,
-            ],
-        )
-        return self.get_result_set(IndicatorResultSetId(new_id))
+            new_id = uuid4()
+            now = datetime.now(UTC)
+            self._con.execute(
+                f"INSERT INTO curated.indicator_result_set ({_SET_COLUMNS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?)",
+                [
+                    str(new_id),
+                    indicator_slug,
+                    str(task_id),
+                    str(scenario_id) if scenario_id is not None else None,
+                    str(source_ingestion_run_id)
+                    if source_ingestion_run_id is not None
+                    else None,
+                    str(config_snapshot_id),
+                    parameters_hash,
+                    json.dumps(parameters_json or {}),
+                    input_fingerprint,
+                    code_version,
+                    json.dumps(lineage_json or {}),
+                    now,
+                    network_mode,
+                ],
+            )
+            return self.get_result_set(IndicatorResultSetId(new_id))
 
     def write_indicator_results(
         self,
@@ -196,6 +201,26 @@ class DuckdbIndicatorResultRepository:
             ).fetchone()
             if existing is None:
                 raise NotFoundError(str(result_set_id))
+
+            seen_feature_ids: set[str] = set()
+            duplicate_feature_ids: set[str] = set()
+            for r in materialized:
+                fid = str(r.feature_id)
+                if fid in seen_feature_ids:
+                    duplicate_feature_ids.add(fid)
+                else:
+                    seen_feature_ids.add(fid)
+            if duplicate_feature_ids:
+                examples = sorted(duplicate_feature_ids)[:5]
+                raise PreconditionFailedError(
+                    "indicator_result rows must be unique per "
+                    f"(result_set_id, feature_id); duplicate feature_id(s): {examples}",
+                    context={
+                        "result_set_id": str(result_set_id),
+                        "duplicate_feature_ids": examples,
+                        "duplicate_count": len(duplicate_feature_ids),
+                    },
+                )
 
             # Application-layer FK validation for feature_id (SQL FK
             # dropped in migration 0006 — DuckDB v1.x blocks UPDATEs

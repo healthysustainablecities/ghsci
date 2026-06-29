@@ -26,6 +26,7 @@ import pytest
 from ghsci.storage.errors import (
     CycleDetectedError,
     DuplicateRunError,
+    PreconditionFailedError,
     ScenarioImmutabilityError,
 )
 from ghsci.storage.ids import (
@@ -372,6 +373,36 @@ def test_write_results_and_complete(project_backend: Any) -> None:
         rs.id, status="succeeded", completed_at=datetime.now(UTC)
     )
     assert completed.status == "succeeded"
+
+
+@pytest.mark.contract
+def test_write_indicator_results_rejects_duplicate_feature_ids(
+    project_backend: Any,
+) -> None:
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-dup-feature",
+        code_version="test",
+    )
+    row = IndicatorResultRow(
+        result_set_id=rs.id,
+        feature_id=feat_id,
+        value_type="numeric",
+        value_numeric=42.0,
+        computed_at=datetime.now(UTC),
+    )
+
+    with pytest.raises(PreconditionFailedError, match="duplicate feature_id"):
+        project_backend.indicator_result.write_indicator_results(rs.id, [row, row])
+
+    assert project_backend.indicator_result.list_results(rs.id) == []
 
 
 @pytest.mark.contract
