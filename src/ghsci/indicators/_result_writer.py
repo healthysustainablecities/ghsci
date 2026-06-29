@@ -9,6 +9,7 @@ value-column-union (numeric / text / json) per ``06_CANONICAL_DATA_MODEL.md``
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,32 +28,37 @@ from ghsci.storage.interfaces.observation import ValueType
 def to_persisted_rows(
     spec: IndicatorSpec,
     result_set_id: IndicatorResultSetId,
-    kernel_rows: list[IndicatorResultRow],
+    kernel_rows: Iterable[IndicatorResultRow],
 ) -> list[PersistedIndicatorResultRow]:
     """Translate kernel-shape rows (single ``value`` field) into storage-shape
     rows (value-column-union: numeric / text / json)."""
+    return list(iter_persisted_rows(spec, result_set_id, kernel_rows))
+
+
+def iter_persisted_rows(
+    spec: IndicatorSpec,
+    result_set_id: IndicatorResultSetId,
+    kernel_rows: Iterable[IndicatorResultRow],
+) -> Iterator[PersistedIndicatorResultRow]:
+    """Streaming variant of :func:`to_persisted_rows` for large result sets."""
     now = datetime.now(UTC)
-    out: list[PersistedIndicatorResultRow] = []
     for row in kernel_rows:
         validate_kernel_row_value(spec, row)
         mapped = map_value_to_columns(row.value, spec.value_type)
-        out.append(
-            PersistedIndicatorResultRow(
-                result_set_id=result_set_id,
-                feature_id=FeatureId(row.feature_id),
-                value_type=spec.value_type,
-                value_numeric=mapped["value_numeric"],
-                value_text=mapped["value_text"],
-                value_json=mapped["value_json"],
-                unit=spec.unit,
-                quality_flag=row.quality_flag,
-                confidence=row.confidence,
-                status="ok",
-                lineage_json=dict(row.lineage_json or {}),
-                computed_at=now,
-            )
+        yield PersistedIndicatorResultRow(
+            result_set_id=result_set_id,
+            feature_id=FeatureId(row.feature_id),
+            value_type=spec.value_type,
+            value_numeric=mapped["value_numeric"],
+            value_text=mapped["value_text"],
+            value_json=mapped["value_json"],
+            unit=spec.unit,
+            quality_flag=row.quality_flag,
+            confidence=row.confidence,
+            status="ok",
+            lineage_json=dict(row.lineage_json or {}),
+            computed_at=now,
         )
-    return out
 
 
 def validate_kernel_row_value(spec: IndicatorSpec, row: IndicatorResultRow) -> None:
@@ -174,4 +180,9 @@ def map_value_to_columns(value: Any, value_type: ValueType) -> dict[str, Any]:
     return out
 
 
-__all__ = ["map_value_to_columns", "to_persisted_rows", "validate_kernel_row_value"]
+__all__ = [
+    "iter_persisted_rows",
+    "map_value_to_columns",
+    "to_persisted_rows",
+    "validate_kernel_row_value",
+]

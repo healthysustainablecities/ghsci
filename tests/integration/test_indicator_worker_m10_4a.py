@@ -641,7 +641,7 @@ def test_worker_invalid_output_fails_before_persisting_rows(
     assert row is not None
     failed = backend.indicator_result.get_result_set(row[0])
     assert failed.status == "failed"
-    assert failed.lineage_json["error"]["phase"] == "map_results"
+    assert failed.lineage_json["error"]["phase"] == "persist_results"
     assert backend.indicator_result.list_results(failed.id) == []
 
 
