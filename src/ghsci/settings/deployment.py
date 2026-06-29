@@ -169,10 +169,7 @@ class GeocodingSettings(BaseModel):
 
     provider: Literal["nominatim"] = "nominatim"
     endpoint: str = "https://nominatim.openstreetmap.org"
-    user_agent: str = (
-        "ghsci-global-indicators/2 "
-        "(+https://github.com/healthysustainablecities/global-indicators)"
-    )
+    user_agent: str = "ghsci/2 (+https://github.com/healthysustainablecities/ghsci)"
     """Descriptive User-Agent sent on every geocoding request. Nominatim's
     usage policy requires one that identifies the application; the default
     identifies GHSCI. Override with a contact address for production use."""

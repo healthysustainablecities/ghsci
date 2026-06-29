@@ -76,7 +76,7 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
   geocoding: GeocodingSettings       # RegionLoader kind="place" (Nominatim)
     provider                         Literal["nominatim"] = "nominatim"
     endpoint                         str                 = "https://nominatim.openstreetmap.org"
-    user_agent                       str                 = "ghsci-global-indicators/2 (+…)"  # ToS: descriptive, non-empty
+    user_agent                       str                 = "ghsci/2 (+…)"  # ToS: descriptive, non-empty
     timeout_s                        int                 = 30
     max_results                      int                 = 10
     min_interval_s                   float               = 1.0   # ToS: ≤1 req/s on the public endpoint
@@ -171,7 +171,7 @@ When a project doesn't override a default, the catalog default is used. When a p
 |---|---|---|
 | `name`, `codename`, `description`, `region`, `metric_crs`, `default_source_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **implemented** | The fields needed to validate, snapshot, and apply. `default_source_crs` is only a fallback for CRS-less source files; it is not a project CRS. The acquisition buffer lives on the region as `region.buffer_m` (the legacy `study_buffer`). |
 | `street_network: StreetNetworkConfig` | **implemented** (slice 1/2b) | Travel-mode `profile` + `origin_model` + topology + reader. Replaces the former `sources.network_overrides`. The profile is stamped as the per-run `network_mode` dimension. |
-| `sample_points`, `poi` (typed sections) | **implemented** (fast-follow) | The OSM-derived accessibility-pipeline *loader* knobs. Replace the former `sources.{sample_points,poi}_overrides` dicts (see `accessibility.py`). Open space has a fixed legacy definition and takes no per-project config. |
+| `sample_points`, `poi`, `open_space` (typed sections) | **implemented** (fast-follow) | The OSM-derived accessibility-pipeline *loader* knobs (see `accessibility.py`). `sample_points`/`poi` replace the former `sources.{sample_points,poi}_overrides` dicts. Open space keeps its fixed-legacy *definition* (the old `open_space_overrides` taxonomy section stays dropped) but exposes the operator-facing area filter `open_space.threshold`. The per-layer ingestion filters are `Threshold` value-objects applied in the loader Filter phase (`05_DATA_PIPELINE.md`): `sample_points.origin_pop_threshold` and `open_space.threshold` are typed (`x-ui`-hintable) fields; the population filter rides on the untyped source `params` dict at `sources.population.params.threshold` (off by default — the grid stays complete). |
 | `indicators: IndicatorSettings` | **implemented** | Per-indicator method/parameter configuration (`overrides` + `disabled`). Accessibility routing radius, density buffer/formula, sample-point snap, and access-score thresholds live here as per-slug overrides. Indicator *selection* is still resolver-driven (auto-schedules the catalog; 44/45 when `sources.osm` is set). |
 | `reports: ReportSelection` (and `LanguageContext`, `ProjectImage`) | planned (M12) | Lands with the `@report` decorator + multilingual rendering. |
 | `scenarios: list[ScenarioDeclaration]` | data model only | Scenario tables/overlays/worker plumbing ship; the config + API surface is parked (slice 2c). |
@@ -581,6 +581,29 @@ CountryReference
                                       # validated against /catalog/countries
 ```
 
+## UI presentation hints (`x-ui` vendor extension)
+
+The web form is generated from `ProjectConfig.model_json_schema()`
+(`GET /api/v1/config/schema`). Presentation hints that the data schema can't express
+ride along as a single **co-located vendor extension** per field —
+`Field(json_schema_extra={"x-ui": {...}})` — keeping one source of truth (the model)
+rather than a parallel uiSchema that drifts. The extension is **purely presentational**:
+Pydantic ignores it for validation, the permissive draft save is unaffected, and the
+YAML editor's AJV (`strict:false`) ignores unknown keywords. All UI hints live under the
+one `x-ui` object (extensible: `advanced` now, `order`/`widget`/`group` later); when the
+schema-driven form engine lands it derives its uiSchema from `x-ui`.
+
+**`advanced`** — render the field inside a collapsed "Advanced settings" disclosure
+(`AdvancedSection.svelte`), hidden until explicitly requested. A field is **advanced** iff
+**all three**: (1) optional with a safe default (required/core inputs — region, country,
+year, sources — are never advanced); (2) rarely changed (typical users reach correct
+results without touching it); (3) expertise- or risk-gated (needs domain knowledge, and/or
+a wrong value silently degrades quality). Quick test: *"a typical user never touches it and
+gets correct results; touching it wrongly quietly harms results."* Examples: the ingestion
+thresholds, `intersection_tolerance`, `connection_threshold`, overpass/edge-filter
+overrides. Guardrail: keep the **basic** set minimal-but-complete — if most fields end up
+advanced, the disclosure has failed.
+
 ## Naming conventions (canonical reference for all schemas)
 
 These rules apply across **every** Pydantic schema in the architecture (`ProjectConfig`, `DeploymentConfig`, `IndicatorSpec`, `Input`, `IndicatorResultRow`, `LoaderSpec`, `CuratedWriteBatch`, `ScenarioDelta`, `Run`, `Task`, `OrchestrationEvent`, `ReportSpec`, `RenderedArtifact`, …). Other docs reference this section rather than restating the rules.
@@ -743,7 +766,7 @@ So **completeness is enforced only at apply**, never during authoring — mirror
 
 `ProjectConfig` is `extra="forbid"`: **unknown fields are an error, not silently ignored**. Combined with the project's *no backward compatibility* posture (CLAUDE.md), this means a draft/snapshot persisted before a schema change (a removed/renamed section) becomes invalid by design — there is **no compat shim and no migration layer** in v1.
 
-To keep that posture from breaking the **bundled examples**, an example is **not** a persisted artifact that can go stale. It is a **single backend-owned typed factory** — `ghsci.settings.examples.las_palmas_example_config()` — served at `GET /api/v1/config/example` and consumed by the web "Open example" flow (which *re-seeds* the example draft from it on open, healing any older persisted copy). Because the factory returns a real `ProjectConfig`, an example is **current-schema by construction**: a removed field would fail to construct in CI, not silently ship a broken example. This replaced a duplicated frontend TypeScript copy that drifted from the Pydantic schema (it left a removed `open_space` section in persisted example drafts). *(The legacy-parity config in `scripts/run_las_palmas_apply.py` is intentionally a separate artifact — bundled local inputs + v0-parity tuning — not the same config.)*
+To keep that posture from breaking the **bundled examples**, an example is **not** a persisted artifact that can go stale. It is a **single backend-owned typed factory** — `ghsci.settings.examples.las_palmas_example_config()` — served at `GET /api/v1/config/example` and consumed by the web "Open example" flow (which *re-seeds* the example draft from it on open, healing any older persisted copy). Because the factory returns a real `ProjectConfig`, an example is **current-schema by construction**: a removed field would fail to construct in CI, not silently ship a broken example. This replaced a duplicated frontend TypeScript copy that drifted from the Pydantic schema (it left a removed `open_space` section in persisted example drafts).
 
 **Deferred:** a real config **schema-versioning + migration** capability (a `schema_version` + ordered migrations applied in the normalization stage) is the correct way to let *real users'* configs survive schema changes. It is intentionally **not** built in v1 — there are no real users yet, and it would be premature machinery. Add it when configs must outlive schema changes.
 

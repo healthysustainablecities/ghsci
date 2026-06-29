@@ -21,8 +21,10 @@ from ghsci.loaders.builtins.sample_point import (
     SamplePointLoader,
     SamplePointLoaderParams,
 )
+from ghsci.loaders.filters import apply_filters
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -210,7 +212,9 @@ def _make_region_upstream() -> LoaderRunResult:
     )
 
 
-def _make_grid_upstream(num_cells: int = 4) -> LoaderRunResult:
+def _make_grid_upstream(
+    num_cells: int = 4, populations: list[float] | None = None
+) -> LoaderRunResult:
     from ghsci.loaders.decorator import LoaderSpec
     from ghsci.storage.interfaces.feature import FeatureRow
 
@@ -231,6 +235,7 @@ def _make_grid_upstream(num_cells: int = 4) -> LoaderRunResult:
     # 2x2 grid of 500m cells covering a 1km × 1km AOI.
     cells_per_side = int(num_cells**0.5)
     cell_size = 1000.0 / cells_per_side
+    idx = 0
     for ix in range(cells_per_side):
         for iy in range(cells_per_side):
             poly = sg.box(
@@ -239,6 +244,12 @@ def _make_grid_upstream(num_cells: int = 4) -> LoaderRunResult:
                 (ix + 1) * cell_size,
                 (iy + 1) * cell_size,
             )
+            attrs = (
+                {"population_total": populations[idx]}
+                if populations is not None
+                else {}
+            )
+            idx += 1
             feats.append(
                 FeatureRow(
                     id=uuid4(),
@@ -249,7 +260,7 @@ def _make_grid_upstream(num_cells: int = 4) -> LoaderRunResult:
                     geometry_wkb_hex=shapely.wkb.dumps(poly).hex().upper(),
                     name=None,
                     source_record_ref=f"cell_{ix}_{iy}",
-                    attributes_json={},
+                    attributes_json=attrs,
                     valid_from=datetime.now(UTC),
                     valid_to=None,
                     is_current=True,
@@ -497,6 +508,53 @@ def test_grid_origin_model_emits_one_point_per_cell_centroid(
         pt = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
         actual.add((round(pt.x, 3), round(pt.y, 3)))
     assert actual == expected_centroids
+
+
+@pytest.mark.unit
+def test_grid_origins_stamp_cell_population_and_threshold_filters_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: under origin_model="grid", each origin stamps its cell's
+    population so the origin_pop_threshold actually drops origins in low-pop
+    cells (the filter was silently inert under the grid model before)."""
+    graph = _build_synthetic_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+    # 4 cells: two populated (>=1), two below 1 person.
+    grid_upstream = _make_grid_upstream(num_cells=4, populations=[5.0, 0.4, 2.0, 0.0])
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            grid_crs="EPSG:3857",
+            origin_model="grid",
+            origin_pop_threshold=Threshold(enabled=True, value=1.0),
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    upstreams = {
+        "region": _make_region_upstream(),
+        "network": _make_network_upstream(graph, tmp_path),
+        "raster_grid": grid_upstream,
+    }
+    batch = SamplePointLoader().derive(ctx, upstreams)
+
+    # Every grid origin carries its cell's population.
+    assert len(batch.features) == 4
+    assert all("cell_population" in f.attributes_json for f in batch.features)
+
+    # Filter phase drops origins in cells with rounded pop < 1 (the 0.4 and 0.0).
+    filtered = apply_filters(batch, SamplePointLoader.build_filters(ctx.params))
+    kept = sorted(f.attributes_json["cell_population"] for f in filtered.features)
+    assert kept == [2.0, 5.0]
+    # Containment edges of the dropped origins cascade away.
+    assert len(filtered.relationships) == 2
 
 
 @pytest.mark.unit

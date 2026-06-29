@@ -1,17 +1,23 @@
 <script lang="ts">
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
+	import { Input } from '$lib/components/ui/input';
+	import { Switch } from '$lib/components/ui/switch';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
-	import { projectStore } from '$lib/stores/project.svelte';
+	import AdvancedSection from '$lib/components/settings/AdvancedSection.svelte';
+	import ThresholdControl from '$lib/components/settings/ThresholdControl.svelte';
+	import { numberOrNull } from '$lib/utils';
+	import { projectStore, disabledThreshold } from '$lib/stores/project.svelte';
 
-	// Population source editor. Three modes (mirrors the OSM editor's
+	// Population editor. Three SOURCE modes (mirrors the OSM editor's
 	// download/upload selector):
 	//  - upload   → an uploaded GeoTIFF (preset ghs_pop_2023a carries provenance)
 	//  - worldpop → auto-fetch the WorldPop per-country 100 m raster for the AOI
-	//               at apply (Constrained / Unconstrained)
 	//  - ghsl     → auto-fetch GHSL GHS-POP 3 arc-second (~90 m) tiles for the AOI
-	// Single-writer sets sources.population = {loader, preset, params}; the preset
-	// carries the dataset metadata/citation, so none is entered here.
+	// The dataset SOURCE lives in sources.population (loader/preset/params). The
+	// grid-PROCESSING knobs (method, cell size, round, per-cell threshold) are a
+	// SEPARATE typed section — project_config.population — so a source-mode switch
+	// never touches the tuning, and the resolver threads it like sample_points.
 
 	const LOADER = 'raster_grid_loader';
 	type Mode = 'upload' | 'worldpop' | 'ghsl';
@@ -24,15 +30,27 @@
 	const uploadedName = $derived((params.original_filename as string | undefined) ?? null);
 	const uploadedSize = $derived((params.size_bytes as number | undefined) ?? null);
 
+	// The typed grid-processing section. Seed to backend defaults so the bound
+	// controls have a real object/value (ThresholdControl mutates threshold in
+	// place; the Select needs a value) — seeding equals the backend default.
+	$effect(() => {
+		const cfg = projectStore.config;
+		if (!cfg.population) cfg.population = {};
+		if (!cfg.population.threshold) cfg.population.threshold = disabledThreshold();
+		if (!cfg.population.grid_method) cfg.population.grid_method = 'raster_pixels';
+		// metric_regular needs a positive cell size (the loader rejects null at
+		// apply); default to 100 m the moment that mode is selected.
+		if (cfg.population.grid_method === 'metric_regular' && cfg.population.grid_size_m == null) {
+			cfg.population.grid_size_m = 100;
+		}
+	});
+	const pop = $derived(projectStore.config.population);
+
 	// Explicit mode, reconciled from the draft only on a definite signal (matches
 	// the OSM editor): a configured fetch.provider ⇒ that dataset; a stored file ⇒
 	// upload. A pending state (empty params) never overrides the choice.
 	let mode = $state<Mode>('upload');
 	$effect(() => {
-		// Read EVERY reactive input before branching: Svelte 5 tracks only the
-		// reads that actually execute, so a `source_path` read hidden behind the
-		// provider branches would be dropped as a dependency whenever a provider
-		// is set — and a later switch to upload-only params wouldn't re-run this.
 		const p = projectStore.config.sources.population.params;
 		const provider = (p.fetch as { provider?: string } | undefined)?.provider;
 		const sourcePath = p.source_path;
@@ -42,6 +60,8 @@
 	});
 
 	function setPopulation(preset: string, p: Record<string, unknown>): void {
+		// SOURCE selection only — processing knobs live in project_config.population
+		// (a separate typed section), so source-mode switches never touch them.
 		projectStore.config.sources.population = { loader: LOADER, preset, params: p };
 	}
 
@@ -118,5 +138,81 @@
 				population-access indicators.
 			</p>
 		</div>
+	{/if}
+
+	{#if pop?.threshold}
+		<AdvancedSection>
+			<div class="space-y-6">
+				<!-- Grid construction group -->
+				<div class="space-y-4">
+					<div>
+						<h3 class="text-sm font-semibold tracking-wide">Grid construction</h3>
+						<p class="text-muted-foreground text-xs">How raster pixels become grid cells.</p>
+					</div>
+					<div class="space-y-2">
+						<Label for="pop-grid-method" class="text-sm font-semibold tracking-wide"
+							>Grid method</Label
+						>
+						<Select id="pop-grid-method" bind:value={pop.grid_method}>
+							<option value="raster_pixels">Raster pixels (native)</option>
+							<option value="metric_regular">Regular metric grid</option>
+						</Select>
+						<p class="text-muted-foreground text-xs">
+							<strong>Raster pixels</strong>: one cell per pixel — fast, exact, native resolution.
+							<strong>Regular metric grid</strong>: a uniform square fishnet (mass-conserving),
+							comparable across regions and rasters.
+						</p>
+					</div>
+					{#if pop.grid_method === 'metric_regular'}
+						<div class="space-y-2">
+							<Label for="pop-grid-size" class="text-sm font-semibold tracking-wide"
+								>Cell size (m)</Label
+							>
+							<Input
+								id="pop-grid-size"
+								type="number"
+								min="1"
+								step="any"
+								class="w-32"
+								value={pop.grid_size_m ?? ''}
+								oninput={(e) => {
+									const n = numberOrNull(e.currentTarget.value);
+									if (n === null || Number.isFinite(n)) pop.grid_size_m = n;
+								}}
+							/>
+							<p class="text-muted-foreground text-xs">
+								Side length of each square cell, in metres. 100 m is typical.
+							</p>
+						</div>
+					{/if}
+				</div>
+
+				<!-- Cell filter group -->
+				<div class="space-y-4">
+					<div>
+						<h3 class="text-sm font-semibold tracking-wide">Cell filter</h3>
+						<p class="text-muted-foreground text-xs">Which cells are kept.</p>
+					</div>
+					<ThresholdControl
+						bind:threshold={pop.threshold}
+						label="Minimum people per cell"
+						unit="people"
+						description="Drop grid cells with fewer than this many people. Off by default — the grid is built complete."
+					/>
+					<div class="flex items-center justify-between gap-3">
+						<div>
+							<span class="text-sm font-medium">Round to whole people</span>
+							<p class="text-muted-foreground text-xs">
+								Store rounded whole-person counts instead of raw fractional values.
+							</p>
+						</div>
+						<Switch
+							checked={pop.round_value ?? false}
+							onCheckedChange={(v) => (pop.round_value = v)}
+						/>
+					</div>
+				</div>
+			</div>
+		</AdvancedSection>
 	{/if}
 </div>

@@ -8,8 +8,8 @@ with headway ≤ 20 min during weekday morning peak"*.
 **Scope deliberately narrow** (per slice-9-research validation): one
 slice, no Layer 2 YAML cascade, no v2/legacy dual-YAML — the
 configuration surface for GTFS is small enough that operator
-overrides land in `GtfsLoaderParams` directly. Legacy v0 parity is
-two parameter values, not a separate file.
+overrides land in `GtfsLoaderParams` directly. Reproducing the
+GHSCI v0 paper's behaviour is two parameter values, not a separate file.
 
 ## Single slice
 
@@ -59,7 +59,7 @@ Per the slice-9 industry-research pass:
      "Service Frequency" chapter): `frequent_10` (≤10 min, "very
      frequent"), `frequent_15` (≤15 min, NACTO "frequent"),
      `frequent_20` (≤20 min, default), `frequent_30` (≤30 min,
-     legacy GHSCI v0 parity).
+     the GHSCI v0 paper's threshold).
    - `RouteType` (GTFS spec values 0/1/2/3/4/5/6/7/11/12).
 
 4. **Configuration via `GtfsLoaderParams`** — no Layer 2 YAML overlay.
@@ -75,7 +75,7 @@ Per the slice-9 industry-research pass:
        agency_ids: list[str] | None = None         # None = all
        interpolate_stop_times: bool = False
        representative_date: str                    # YYYY-MM-DD; required
-       legacy_no_direction_split: bool = False     # v0 parity opt-in
+       legacy_no_direction_split: bool = False     # reproduce v0 paper's headway calc
    ```
 
 5. **Multi-feed**: each feed loaded independently via
@@ -87,7 +87,7 @@ Per the slice-9 industry-research pass:
 
 6. **Per-direction split + min-across-directions** is the v2 default
    (corrects legacy under-reporting on bidirectional rail). Operators
-   wanting bit-exact GHSCI v0 parity set
+   wanting to reproduce the GHSCI v0 paper's headway calc set
    `legacy_no_direction_split=True`. Conveyal R5 convention.
 
 7. **Stop-times interpolation** is opt-in via
@@ -122,7 +122,7 @@ Per the slice-9 industry-research pass:
   it: `process/data/transit_feeds/Example/...`) — slice 9 ports it
   inline as a frozen test fixture; assert headway values within
   ±0.5 min of the legacy v0 paper's numbers (operator opt-in to
-  `legacy_no_direction_split=True` for parity).
+  `legacy_no_direction_split=True` to reproduce the paper's calc).
 
 ## Verification
 

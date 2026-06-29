@@ -45,11 +45,17 @@ def test_las_palmas_example_is_zero_setup_apply_ready() -> None:
 
 
 @pytest.mark.unit
-def test_las_palmas_example_has_no_removed_legacy_keys() -> None:
-    """Regression: the example must not resurrect the dropped ``open_space``
-    section (the symptom that prompted this work)."""
+def test_open_space_config_is_filter_only_not_taxonomy() -> None:
+    """The dropped open_space *taxonomy/cascade* section (the fixed-legacy
+    definition) must not return. The only open_space config is the operator-facing
+    area filter — so the section, if present, carries nothing but ``threshold``."""
     dumped = las_palmas_example_config().model_dump(mode="json", by_alias=True)
-    assert "open_space" not in dumped
+    # The filter section must be present and carry ONLY `threshold` (no taxonomy).
+    assert dumped.get("open_space") == {
+        "threshold": {"enabled": False, "value": None, "on_missing": "keep"}
+    }, f"open_space config must be filter-only; got {dumped.get('open_space')!r}"
+    # And the old top-level taxonomy section name must stay dropped.
+    assert "open_space_overrides" not in dumped
 
 
 @pytest.mark.unit

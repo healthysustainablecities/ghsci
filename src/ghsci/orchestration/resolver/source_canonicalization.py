@@ -266,8 +266,22 @@ def validate_static_apply_config(
     # ``extra="forbid"``) and before it can perturb the apply idempotency key —
     # mirrors the region loader excluding its own provenance fields. The full
     # provenance still lives in the snapshot's ``config_json``.
-    for _ui_only in ("original_filename", "size_bytes"):
-        pop_params.pop(_ui_only, None)
+    #
+    # Grid-PROCESSING knobs now live in the typed ``project_config.population``
+    # section (threaded by the resolver), so strip any that an older draft left
+    # in the source params — otherwise the stale value would override the typed
+    # section in the resolver's spread. This source selection carries SOURCE
+    # identity only (``fetch`` / ``source_path``).
+    for _stale in (
+        "original_filename",
+        "size_bytes",
+        "threshold",
+        "round_value",
+        "grid_method",
+        "grid_size_m",
+        "grid_crs",
+    ):
+        pop_params.pop(_stale, None)
     if "source_path" not in pop_params and "fetch" not in pop_params:
         raise UnresolvableConfigError(
             "No population raster has been provided. Upload a population "

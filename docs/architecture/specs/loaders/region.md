@@ -207,21 +207,7 @@ registry error):
 - An unsupported / unrecognised file extension once extension-based format
   dispatch lands.
 
-## 7. Legacy parity
-
-Legacy GHSCI v0's `urban_intersection: true` (the study region clipped to a
-GHS Urban Centres Database polygon) is reproduced **without a separate clip
-step**: point `kind="file"` at the urban-centre polygon with a `where` filter
-— the urban polygon IS the region. For Las Palmas this is the urban ~333,051
-(vs the full-municipal ~401,346). Equivalent because the urban centre is
-contained in the municipal boundary; the `where` field mirrors legacy
-`urban_query`.
-
-Legacy v0 defined the study region from a **static polygon file** (the `file`
-mode), never by geocoding a place name. The `place` mode is a modern v2
-convenience with no legacy analogue.
-
-## 8. References
+## 7. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
 - [`19_POPULATION_VERTICAL_SLICE.md`](../../19_POPULATION_VERTICAL_SLICE.md) — curated features and the population workflow

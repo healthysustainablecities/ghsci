@@ -70,12 +70,14 @@ from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._upstreams import decode_wkb_hex
 from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
     LoaderContext,
 )
+from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
@@ -177,6 +179,15 @@ class SamplePointLoaderParams(BaseModel):
     ``DELETE … st_equals``); opt-in like ``clip_to_grid_cells`` so the modern
     default leaves every interpolated point in place."""
 
+    origin_pop_threshold: Threshold = Threshold()
+    """Minimum population of an origin's containing grid cell. Applied in the
+    ingestion Filter phase: origins whose cell holds fewer than ``value`` people
+    are dropped, so accessibility is not sampled where it is uncertain anyone
+    lives. Compared against ``round(cell_population)`` (whole-person counts).
+    The loader param defaults to disabled; ``SamplePointsConfig.origin_pop_threshold``
+    (the project-config default) enables it at 1.0 for the standard accessibility
+    contract."""
+
     @field_validator("interval_m")
     @classmethod
     def _positive(cls, value: float) -> float:
@@ -213,6 +224,30 @@ class SamplePointLoader:
     """Generates evenly-spaced sample points along the pedestrian
     network; writes containment relationships into grid_cells."""
 
+    #: The attribute the origin filter reads — the containing grid cell's
+    #: population, stamped onto each sample point during Build (the cell owns the
+    #: value; the attribute-only Filter predicate needs it on the point). Single
+    #: source for the stamp sites + the filter so the stamp/consume contract can't
+    #: silently drift into a no-op.
+    _CELL_POPULATION_ATTR = "cell_population"
+
+    @classmethod
+    def build_filters(cls, params: dict[str, Any]) -> list[FeatureFilter]:
+        """Filter phase: drop origins whose containing cell's population
+        (stamped as ``cell_population``) is below the configured threshold —
+        don't sample accessibility where habitation is uncertain. Origins with no
+        ``cell_population`` (outside the grid, or a cell with no population) are
+        kept or dropped per ``origin_pop_threshold.on_missing`` (defaults to
+        ``"drop"`` — no known population can't meet a min-population gate)."""
+        p = SamplePointLoaderParams.model_validate(params)
+        if not p.origin_pop_threshold.enabled:
+            return []
+        return [
+            ThresholdFilter(
+                cls._CELL_POPULATION_ATTR, p.origin_pop_threshold, round_value=True
+            )
+        ]
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
@@ -220,6 +255,10 @@ class SamplePointLoader:
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
         grid_cells = list(self._load_grid_cells(upstreams["raster_grid"]))
+        # Population of each grid cell (stamped on the cell feature by
+        # RasterGridLoader), so an origin can carry its containing cell's
+        # population for the Filter phase's origin threshold.
+        cell_pop = self._load_cell_population(upstreams["raster_grid"])
         if not grid_cells:
             raise ValueError(
                 "SamplePointLoader: upstream 'raster_grid' loader "
@@ -240,7 +279,7 @@ class SamplePointLoader:
                 upstreams, params.analysis_region_record_ref, network_crs
             )
             return self._emit_grid_origins(
-                ctx, feature_type_id, reprojected, grid_region_prepared
+                ctx, feature_type_id, reprojected, cell_pop, grid_region_prepared
             )
 
         # ``street_sample_points`` walks every edge, so it needs the full graph.
@@ -391,6 +430,14 @@ class SamplePointLoader:
                             "n2": str(v),
                             "n1_distance": float(n1_distance),
                             "n2_distance": float(n2_distance),
+                            # The containing cell's population, for the origin
+                            # threshold (Filter phase). Absent when the point is
+                            # outside the grid or its cell has no population.
+                            **(
+                                {self._CELL_POPULATION_ATTR: cell_pop[container]}
+                                if container is not None and container in cell_pop
+                                else {}
+                            ),
                         },
                         valid_from=ctx.started_at,
                     )
@@ -413,6 +460,7 @@ class SamplePointLoader:
         ctx: LoaderContext,
         feature_type_id: FeatureTypeId,
         reprojected_cells: list[tuple[Any, str, BaseGeometry]],
+        cell_pop: dict[Any, float],
         analysis_region_prepared: Any | None = None,
     ) -> CuratedWriteBatch:
         """``origin_model="grid"``: emit one origin per grid cell at its
@@ -456,6 +504,13 @@ class SamplePointLoader:
                     attributes_json={
                         "origin_model": "grid",
                         "grid_cell_ref": cell_ref,
+                        # Stamp the cell's population so the origin threshold (Filter
+                        # phase) applies under the grid model too, not just edge-walk.
+                        **(
+                            {self._CELL_POPULATION_ATTR: cell_pop[cell_id]}
+                            if cell_id in cell_pop
+                            else {}
+                        ),
                     },
                     valid_from=ctx.started_at,
                 )
@@ -518,6 +573,25 @@ class SamplePointLoader:
                 continue
             polygon = decode_wkb_hex(feat.geometry_wkb_hex)
             yield feat.id, feat.source_record_ref, polygon
+
+    def _load_cell_population(self, grid_result: LoaderRunResult) -> dict[Any, float]:
+        """``{grid_cell_id: population_total}`` from the upstream cells (stamped on
+        ``attributes_json`` by RasterGridLoader). Cells without the value are
+        omitted — an origin in such a cell carries no ``cell_population``, so an
+        enabled origin threshold drops it (``origin_pop_threshold.on_missing="drop"``).
+
+        Keyed on the fixed ``population_total`` v1 curated-population contract
+        (CLAUDE.md): a project that overrode RasterGridLoader's ``attribute_key``
+        would also break ``population_per_sqkm`` + the density indicators, so this
+        is a no-op assumption in practice, not a hidden coupling."""
+        out: dict[Any, float] = {}
+        for feat in grid_result.applied.get("features", []):
+            if feat.type_slug != "grid_cell":
+                continue
+            pop = feat.attributes_json.get("population_total")
+            if pop is not None:
+                out[feat.id] = float(pop)
+        return out
 
     def _load_region_polygon(
         self, region_result: LoaderRunResult, record_ref: str

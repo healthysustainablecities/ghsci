@@ -1,11 +1,9 @@
-"""The legacy GHSCI v0 "definition of open space" — tag criteria + thresholds.
+"""The GHSCI "definition of open space" — tag criteria + thresholds.
 
-Transcribed **verbatim** from the legacy reference
-``process/configuration/templates/osm_open_space.yml`` (the authoritative
-``healthysustainablecities/global-indicators`` checkout). The open-space
-*algorithm* (``open_space.py``) reads only from this module, so the definition
-is a single swappable block: a future taxonomy is a new ``OpenSpaceDefinition``
-instance, no algorithm change.
+Ported from the GHSCI v0 open-space definition (``osm_open_space.yml``). The
+open-space *algorithm* (``open_space.py``) reads only from this module, so the
+definition is a single swappable block: a future taxonomy is a new
+``OpenSpaceDefinition`` instance, no algorithm change.
 
 Every set is a ``frozenset`` of OSM tag *values*; the algorithm tests
 membership (``tags.get(key) in SET``) or presence (``tags.get(key) is not

@@ -11,9 +11,9 @@ The data pipeline converts validated project intent and raw sources into canonic
 - **Raw is content-addressed.** Every Raw asset has a `sha256` in its path; re-fetching identical content is a no-op.
 - **Standardized has a typed contract per data-family** (`raster_v1`, `vector_v1`, `network_v1`, `tabular_v1`, `gtfs_v1`). All vector / network features are EPSG:4326; rasters may keep source CRS if recorded; GTFS Schedule feeds reference the [gtfs.org spec](https://gtfs.org/schedule/reference/) directly rather than restating it.
 - **Reprojection happens at exactly one step** per data path (loader's `standardize` for vectors; the zonal-stats step that writes observations for rasters). Indicator kernels never reproject.
-- **The validation gate sits between Standardized and Curated.** Each loader declares a Pydantic `ExpectationSet`; failures route per-record to `catalog.ingestion_quarantine` or fail the run.
+- **The validation gate sits between Standardized and Curated.** Each loader declares a Pydantic `ExpectationSet`; suite-level failures fail the run, while loaders that can isolate bad records route those records to `catalog.ingestion_quarantine`.
 - **Apply is snapshot-pinned.** Re-applying a 6-month-old config snapshot uses the source versions recorded in that snapshot, not whatever is currently upstream.
-- **Idempotency at the run level.** Each `transformation_step` is its own `ingestion_run` with an `idempotency_key`; reruns reuse successful prior runs via partial unique constraint.
+- **Idempotency at the loader-run level.** Logically, loader work is identified by transformation steps and upstream/source fingerprints. In current v1, one `ingestion_run` is opened per loader invocation and carries the loader's declared `transformation_steps`; the deterministic `idempotency_key` prevents stale reuse when params, upstream loader outputs, source bytes, or code identity change.
 - **Loader chaining for derivation.** `upstream_loaders=["..."]` + `provider="derived"` is the pattern for grid generation, sample point generation, OSM-derived features, accessibility observations.
 - **Network-derived metrics are computed by accessibility *indicators*, not a loader.** `direct` producer indicators (`sp_distance_<dest>_m`, `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`) read `FeatureInput(network/sample_point/destination)` + `ObservationInput(population_total)` and run the Dijkstra in-kernel at compute time; the Family-1 `sp_access_<x>_score` slugs are `composite` consumers reading those producers.
 - **OpenLineage events** at run-level by default; per-`ingestion_run` events are opt-in (`DeploymentConfig.lineage.emit_per_task=true`). When enabled, `run.runId = ingestion_run.id` and a `parentRun` facet points at the run-level event.
@@ -299,9 +299,34 @@ For the `network_v1` contract, edges and nodes are written to **two separate Geo
 
 Aligning with STAC now means a v2 "publish project as STAC catalog" capability is a serializer, not an ingestion redesign. We do not implement a STAC API in v1 — only the metadata template alignment.
 
+### Ingestion phases (Build → Filter → Validate → Persist)
+
+Every loader runs the same named phases in `loaders/runner.py:run_one`:
+**Resolve → Acquire → Build → Filter → Validate → Persist**. Two adjacent steps are
+easy to confuse, so the line between them is explicit:
+
+- **Build** produces the `CuratedWriteBatch` and rejects **invalid** data — nodata/NaN
+  pixels, empty geometry. *Data hygiene, not policy.*
+- **Filter** *(optional)* drops **features** that fail the layer's **configured** filters.
+  *Policy, not hygiene.* It runs over the built batch (cascading each dropped feature's
+  observations + relationships) before Validate/Persist.
+
+The Filter phase is one mechanism (Pipeline stage + Strategy), `loaders/filters.py`:
+a loader declares its filters via an optional `build_filters(params) -> list[FeatureFilter]`
+classmethod; the runner applies them with `apply_filters`. The only concrete filter,
+`ThresholdFilter(attribute, Threshold, round_value=False)`, keeps a feature iff a value
+**stamped on the feature's `attributes_json` during Build** meets a minimum — so the phase
+is generic (no per-layer filter code). Filterable layers today: `population_total`
+(RasterGrid, off by default → complete grid), `area_ha` (OpenSpace, off), `cell_population`
+(SamplePoint origins, on @ 1 — don't sample walkability where habitation is uncertain).
+A new filter kind is a new `FeatureFilter`; a new filterable layer is one stamp + one
+`Threshold` config field. Validity checks (nodata/NaN) stay in Build; structural transforms
+that shape an artifact rather than drop features (e.g. NetworkLoader's component prune) also
+stay in Build.
+
 ### Validation gate (Standardized → Curated)
 
-Each loader declares a Pydantic-modelled `ExpectationSet` for the Standardized → Curated promote step. Expectations are evaluated against the Standardized asset before any Curated row is written.
+Each loader declares a Pydantic-modelled `ExpectationSet` for the Standardized → Curated promote step. Expectations are evaluated before any Curated row is written.
 
 Suite contents (typical):
 
@@ -312,13 +337,13 @@ Suite contents (typical):
 - Cardinality bounds (unique-key columns are unique).
 - CRS match.
 
-Outcomes per record:
+Logical outcomes:
 
 - **Pass** → record promotes to `curated.feature` / `curated.observation`.
-- **Fail (record-level)** → record is written to `catalog.ingestion_quarantine` with a reason and the original payload.
+- **Fail (record-level)** → when the loader can isolate the bad record, it writes that record to `catalog.ingestion_quarantine` with a reason and the original payload.
 - **Fail (suite-level, e.g. 80% of rows invalid)** → the ingestion run is marked `failed`; no curated rows are written; a typed `ExpectationSuiteFailed` error is recorded on the run.
 
-The suite-level failure threshold is per-loader policy. Quarantine is inspectable through API and UI; replays from quarantine are an explicit user action.
+The suite-level failure threshold is per-loader policy. Current v1 centralizes the generic minimum-count checks in the loader runner and leaves domain-specific per-record quarantine to the loaders that need it. Quarantine is inspectable through API and UI; replays from quarantine are an explicit user action.
 
 #### `error_code` vocabulary on `ingestion_quarantine`
 
@@ -563,7 +588,7 @@ class GtfsLoaderParams(BaseModel):
     route_types: list[RouteType] | None = None   # None = all modes
     agency_ids: list[str] | None = None          # None = all agencies
     interpolate_stop_times: bool = False
-    legacy_no_direction_split: bool = False  # bit-exact GHSCI v0 parity
+    legacy_no_direction_split: bool = False  # reproduce the GHSCI v0 paper headway calc
 ```
 
 These parameters are snapshot-pinned through the project config snapshot, like every other loader parameter set. The `_at_least_one_feed` validator requires either uploaded `feed_paths` or `fetch_feeds` (both empty is rejected).
@@ -622,8 +647,8 @@ Per-project accessibility tuning (reference distances, neighbourhood buffer, gra
 - `produces_observation_keys` (optional) advertises every `attribute_key` an observation-producing loader writes — useful for any loader whose primary output is observations rather than features (e.g. `RasterGridLoader`'s `population_total`).
 - `produces_relationship_kinds` (optional) advertises every `relationship_kind` a loader writes to `curated.feature_relationship`. When a loader produces features whose `feature_type.parent_type_slug` is set, sync warns at startup if the loader does not also declare the expected relationship kind — catching the common drift case ("you forgot to write the containment rows") at sync time instead of at indicator-run time. Relationship rows ride along with feature rows in the same `CuratedWriteBatch` so the pipeline writes them atomically.
 - `upstream_loaders` references must resolve to other registered loaders. Cycles are rejected at sync time, mirroring indicator dependency cycle rejection in `09_INDICATOR_LIFECYCLE.md`.
-- A derivation loader (`provider="derived"`) must declare at least one `upstream_loaders` entry and must not declare a `data_source` of external provenance.
-- Each `transformation_step` is its own `ingestion_run` with its own `idempotency_key`. For a derivation step, the `source_content_sha256` slot is populated with the upstream `ingestion_run.id` (or a deterministic hash thereof) so reruns against unchanged upstreams are no-ops via the duplicate-run guard (see `06_CANONICAL_DATA_MODEL.md`, "Ingestion idempotency").
+- A derivation loader (`provider="derived"`) reads project intent and/or upstream loader outputs. Most derived loaders declare at least one `upstream_loaders` entry; root derived loaders such as `RegionLoader` may declare an empty list because they derive directly from project configuration.
+- Current v1 opens one `ingestion_run` per loader invocation, not one row per declared `transformation_step`. The row records the loader's ordered `transformation_steps`, params, source fingerprint, and upstream `ingestion_run.id` values so reruns against unchanged inputs reuse the same logical loader-run identity via the duplicate-run guard (see `06_CANONICAL_DATA_MODEL.md`, "Ingestion idempotency"). Per-step `ingestion_run` rows remain a compatible finer-grained future split.
 - Loaders never write directly to `curated.*`. They produce a typed `CuratedWriteBatch` and the pipeline calls `FeatureRepository.bulk_insert_features(...)` / `ObservationRepository.bulk_upsert_current_observations(...)` (see `03_STORAGE_ABSTRACTION.md`).
 - Loaders are scenario-blind. They write baseline only.
 - Adding a loader is one Python module + the typed declaration above; no schema migration required.
@@ -637,7 +662,7 @@ Mirrors the indicator surfaces in [`09_INDICATOR_LIFECYCLE.md`](09_INDICATOR_LIF
 | 1 | Decorator-time | Python import of the loader module | Type errors on `@source_loader` arguments; non-snake-case slug; unknown `standardized_contract`; `produces_feature_types` referencing undeclared types. Raises `LoaderDefinitionError`; the import fails; the server fails to start. |
 | 2 | Sync-time | Catalog sync at startup / project init | `(provider, integration_role)` collision; `upstream_loaders` references that do not resolve; `upstream_loaders` cycle; `produces_feature_types` includes a slug whose `parent_type_slug` requires a relationship_kind not declared in `produces_relationship_kinds`. Raises `LoaderDefinitionError`; sync aborts; catalog stays at its previous valid state. |
 | 3 | Plan-time | Orchestrator builds the run DAG for a request | Required upstream loader has not produced its `ingestion_run` for the active scenario; required `data_source` not registered. Returns a planner-error response; no `ingestion_run` is created. |
-| 4 | Run-time | Worker executes a `transformation_step` | Source unreachable; Standardized contract validation failed; `ExpectationSet` failure rate exceeds the loader's threshold. Records the failure on the `ingestion_run` row; per-record violations route to `catalog.ingestion_quarantine`. |
+| 4 | Run-time | Worker executes a loader invocation | Source unreachable; Standardized contract validation failed; `ExpectationSet` failure rate exceeds the loader's threshold. Records the failure on the `ingestion_run` row; loader-isolated per-record violations route to `catalog.ingestion_quarantine`. |
 
 ### Concrete schemas (loader IDL)
 
@@ -695,7 +720,7 @@ LoaderSpec  (validated when `@source_loader(...)` is invoked)
 
 #### `ExpectationSet` — Pydantic suite for the validation gate
 
-A Pydantic model the author writes per loader. Each field is an expectation evaluated against records during the Standardized → Curated promote step. Per-field outcomes route to `ingestion_quarantine` (record- level) or fail the run (suite-level), per `05_DATA_PIPELINE.md`'s "Validation gate".
+A Pydantic model the author writes per loader. Each field is an expectation evaluated during the Standardized → Curated promote step. Suite-level outcomes fail the run; loaders with record-level diagnostics may additionally route bad records to `ingestion_quarantine`, per `05_DATA_PIPELINE.md`'s "Validation gate".
 
 ```text
 ExpectationSet  (loader-author writes a subclass)
@@ -850,7 +875,7 @@ Stored on `ingestion_run.details_json`; emitted as a custom facet on the OpenLin
 
 ### Loader DAG
 
-The orchestrator (see `12_ORCHESTRATION.md`) computes a combined DAG over loaders and indicators from `upstream_loaders` and indicator `IndicatorResultInput` declarations. Each loader `transformation_step` becomes one orchestration task; each task creates one `ingestion_run` when it executes. The loader DAG runs to completion before any indicator DAG executes for the same project apply (v1; v2 may interleave). A loader task is "ready" when all its declared upstream tasks have completed successfully.
+The orchestrator (see `12_ORCHESTRATION.md`) computes a DAG from `upstream_loaders` and indicator `IndicatorResultInput` declarations. In current v1, `apply` runs are ingest-only: each selected loader is executed as a loader-step task that opens one `ingestion_run` for the loader invocation and runs the loader's declared `transformation_steps` in order. Indicator computation is launched separately as an `indicator_only` run against already-ingested state. A loader task is "ready" when all tasks for its declared upstream loaders have completed successfully.
 
 The DAG is reusable across projects: each project apply triggers only the subset of loaders relevant to its config (e.g. a project that does not use GTFS does not run the GTFS loader).
 

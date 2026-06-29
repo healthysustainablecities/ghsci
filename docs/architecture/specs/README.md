@@ -24,9 +24,9 @@ file to learn one loader.
 Every spec file has two parts (see [`SPEC_TEMPLATE.md`](SPEC_TEMPLATE.md)):
 
 1. A **YAML front-matter block** — the machine-checkable facts.
-2. **Eight required prose sections** in a fixed order — Purpose, Identity,
+2. **Seven required prose sections** in a fixed order — Purpose, Identity,
    Configuration parameters, Behavior, Validation & expectations, Error
-   conditions, Legacy parity, References — plus **two optional sections**,
+   conditions, References — plus **two optional sections**,
    Design rationale & modularity and Status & roadmap.
 
 The prose sections are structurally isomorphic to the class:

@@ -10,7 +10,7 @@ A loader specification has two parts:
    loader's `@source_loader` decorator, its `*LoaderParams` model, and its
    `*Expectations` class. If they drift, CI fails.
 
-2. Eight prose sections (fixed order) that a human reads. The class is
+2. Seven prose sections (fixed order) that a human reads. The class is
    expected to mimic this prose closely: the decorator -> Identity,
    the params model -> Configuration parameters, `derive()` -> Behavior,
    the `ExpectationSet` -> Validation & expectations.
@@ -39,7 +39,7 @@ Spec-first / status convention:
   and — if it adds a parameter — add the field to the model AND to this
   front matter in the same PR.
 
-Sections 1-8 are required. Sections 9-10 are OPTIONAL — include them when
+Sections 1-7 are required. Sections 9-10 are OPTIONAL — include them when
 the loader has a design decision worth recording or planned work to track.
 
 Delete this comment block in the real spec file.
@@ -117,12 +117,7 @@ The `*Expectations` gates and why each exists.
 What the loader raises, and when. Name the exception types and the
 mis-configuration that triggers each.
 
-## 7. Legacy parity
-
-How this loader maps to legacy GHSCI v0 behavior — YAML keys reproduced,
-parity knobs, and the modern-vs-legacy default. Omit if not applicable.
-
-## 8. References
+## 7. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
 - [`LOADER_CONFIGURATION.md`](../../LOADER_CONFIGURATION.md) — configuration recipes

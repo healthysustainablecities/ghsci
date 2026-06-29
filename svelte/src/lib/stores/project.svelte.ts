@@ -41,6 +41,8 @@ export { OSM_METADATA } from './project/types';
 export {
 	defaultProjectDraft,
 	defaultStreetNetwork,
+	defaultOriginThreshold,
+	disabledThreshold,
 	LAS_PALMAS_CODENAME,
 	projectCodenameFrom,
 	SAVE_DEBOUNCE_MS
