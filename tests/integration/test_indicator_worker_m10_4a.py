@@ -25,6 +25,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.indicators import IndicatorWorker, _input_fingerprint, indicator_registry
+from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -576,6 +577,72 @@ def test_worker_failure_records_structured_lineage(
         "task_id": str(task_id),
         "phase": "kernel",
     }
+
+
+def test_worker_invalid_output_fails_before_persisting_rows(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    backend, project_id, snap_id = project_backend
+    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grids[0].id,
+                attribute_key="raw",
+                value_type="numeric",
+                value_numeric=10.0,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+        ]
+    )
+
+    indicator_registry.clear()
+
+    @indicator(
+        slug="m10test_invalid_output",
+        name="invalid output",
+        computation_kind="direct",
+        result_grain="grid_cell",
+        value_type="numeric",
+        valid_min=0.0,
+        valid_max=1.0,
+        inputs={
+            "obs": ObservationInput(
+                attribute_key="raw",
+                feature_type_slug="grid_cell",
+            ),
+        },
+    )
+    def invalid_output(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        for obs in inputs["obs"]:
+            yield IndicatorResultRow(feature_id=obs.feature_id, value=2.0)
+
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    task_id = TaskId(uuid4())
+    with pytest.raises(IndicatorWorkerError, match="above valid_max"):
+        worker.run_indicator("m10test_invalid_output", task_id=task_id)
+
+    row = backend._con.execute(  # noqa: SLF001
+        "SELECT id FROM curated.indicator_result_set WHERE task_id = ?",
+        [str(task_id)],
+    ).fetchone()
+    assert row is not None
+    failed = backend.indicator_result.get_result_set(row[0])
+    assert failed.status == "failed"
+    assert failed.lineage_json["error"]["phase"] == "map_results"
+    assert backend.indicator_result.list_results(failed.id) == []
 
 
 # ---- 4. grouped_by direct + 5. relationship lineage in fingerprint ------
