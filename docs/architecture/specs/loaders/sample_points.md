@@ -11,7 +11,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: SamplePointLoaderParams
 parameters_fields:
-  [analysis_region_record_ref, clip_to_grid_cells, dedup_coincident, feature_type_id, grid_crs, interval_m, origin_model, region_record_ref, source_record_ref_prefix]
+  [analysis_region_record_ref, clip_to_grid_cells, dedup_coincident, feature_type_id, grid_crs, interval_m, origin_model, origin_pop_threshold, region_record_ref, source_record_ref_prefix]
 expectation_set: SamplePointExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -66,7 +66,8 @@ downstream indicator graph identical — the indicators stay input-agnostic:
 | `grid_crs` | `str` | — | always | The CRS the upstream grid loader writes its grid_cell polygons in. No default — making it explicit keeps the contract visible and drift detectable. For v1 `RasterGridLoader` set `"EPSG:4326"`. The loader reprojects grid cells into the network CRS before the containment test. |
 | `source_record_ref_prefix` | `str` | `sp` | — | Prefix for synthesized `source_record_ref` values — a zero-padded point index is appended (`sp_00000123`). |
 | `clip_to_grid_cells` | `bool` | `False` | — | When `True`, emit only sample points that fall inside at least one grid cell. When `False` (default), emit every point along every edge regardless of grid_cell coverage. |
-| `dedup_coincident` | `bool` | `False` | — | When `True`, drop geometrically-coincident sample points (the duplicate points emitted where several edges share a start node). Legacy GHSCI v0 parity (`_07`'s `DELETE … st_equals`); opt-in so the modern default keeps every interpolated point. |
+| `dedup_coincident` | `bool` | `False` | — | When `True`, drop geometrically-coincident sample points (the duplicate points emitted where several edges share a start node). GHSCI v0 behaviour (`_07`'s `DELETE … st_equals`); opt-in so the modern default keeps every interpolated point. |
+| `origin_pop_threshold` | `Threshold` | `{enabled:false}` (param-model); resolver sets `{enabled:true, value:1.0}` via `SamplePointsConfig` | — | Drop origins whose containing grid cell holds fewer than `value` people (compared against `round(cell_population)`). Applied in the ingestion **Filter phase** for BOTH origin models — don't sample accessibility where it is uncertain anyone lives (legacy `pop_min_threshold`). On at 1 by default in production (the config default); advanced setting. |
 
 ## 4. Behavior
 
@@ -142,41 +143,7 @@ one or two; the gate is a backstop against an empty derivation.
 All `ValueError`s are re-raised uniformly by the runner as a loader
 registry error.
 
-## 7. Legacy parity
-
-`analysis_region_record_ref` reproduces legacy GHSCI v0's
-`urban_sample_points`: legacy v0 extended the pedestrian network outside the
-urban polygon (the `study_buffer` step) to capture peripheral edges, but kept
-sample-point *origins* inside the urban polygon (`ST_Intersects(point,
-urban_study_region)`). The resolver sets this to `project_region` (the unbuffered
-analysis region), so origins along buffer edges are dropped while the network,
-destinations, and neighbourhood-density cells all stay on the buffered extent —
-the correct edge-effect treatment. Without it, suburban origins get density
-observations alongside urban ones and the within-city z-score standardisation in
-the walkability indicator mixes urban and suburban distributions.
-
-`clip_to_grid_cells` is a secondary, independent knob (drop origins not inside
-any grid cell). It does NOT restrict origins to the analysis region — grid cells
-span the *buffered* acquisition region — so it is not a substitute for
-`analysis_region_record_ref`. Modern v2 analyses without a network buffer can
-leave both at their permissive defaults.
-
-`dedup_coincident` reproduces legacy v0's `DELETE … st_equals` step, which
-removed the duplicate sample points emitted where several edges share a start
-node. It is opt-in (paired with the legacy regime) so the modern default keeps
-every interpolated point.
-
-The `n1`/`n2`/`n1_distance`/`n2_distance` attributes feed the **two-node
-interpolation** the accessibility producers run under
-`accessibility.sample_point_snap="two_node_interpolation"` (legacy v0,
-`setup_sp.create_full_nodes` / `process_distant_nodes`): rather than snapping a
-sample point to a single nearest node, the producers derive its distance as
-`min(dist(n1)+n1_distance, dist(n2)+n2_distance)` and its density as the
-proximity-weighted mean of the two endpoints — restoring the along-edge offset
-the single-node snap drops. The attributes are written unconditionally (harmless
-metadata the modern `nearest_node` snap ignores).
-
-## 8. References
+## 7. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
 - [`M10_PLAN.md`](../../M10_PLAN.md) — slice 10.1: the sample-point foundation loader

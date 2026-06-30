@@ -28,6 +28,7 @@ beforeEach(() => {
 		preset: 'ghsl_ghs_pop_r2023a',
 		params: { fetch: { provider: 'ghsl' } }
 	};
+	projectStore.config.population = undefined;
 });
 
 function mount() {
@@ -57,4 +58,40 @@ test('a configured uploaded raster re-shows its filename after reload', async ()
 
 	await expect.element(screen.getByText('las-palmas-ghspop.tif')).toBeInTheDocument();
 	await expect.element(screen.getByRole('button', { name: /replace/i })).toBeInTheDocument();
+});
+
+test('a source-mode switch leaves the typed population processing section untouched', async () => {
+	// Grid tuning lives in the typed project_config.population section, NOT in the
+	// source params — so switching upload↔download cannot wipe it (no carry-over needed).
+	projectStore.config.population = {
+		grid_method: 'metric_regular',
+		grid_size_m: 250,
+		round_value: true,
+		threshold: { enabled: true, value: 5, on_missing: 'keep' }
+	};
+	const screen = mount();
+
+	// Switch the source from GHSL download → upload.
+	await screen.getByLabelText('Source').selectOptions('upload');
+
+	// Processing section is untouched…
+	expect(projectStore.config.population).toEqual({
+		grid_method: 'metric_regular',
+		grid_size_m: 250,
+		round_value: true,
+		threshold: { enabled: true, value: 5, on_missing: 'keep' }
+	});
+	// …and the source params carry NO processing keys (source identity only).
+	const params = projectStore.config.sources.population.params;
+	expect(params.grid_method).toBeUndefined();
+	expect(params.threshold).toBeUndefined();
+	expect(params.fetch).toBeUndefined(); // and the source identity did change
+});
+
+test('selecting the metric grid defaults the cell size to 100 m (loader rejects null)', async () => {
+	projectStore.config.population = { grid_method: 'metric_regular' };
+	mount();
+	await vi.waitFor(() => {
+		expect(projectStore.config.population?.grid_size_m).toBe(100);
+	});
 });

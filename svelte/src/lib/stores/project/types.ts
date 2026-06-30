@@ -90,6 +90,8 @@ export type ProjectDraftConfig = {
 	sample_points?: SamplePointsCfg;
 	indicators?: IndicatorsCfg;
 	poi?: PoiCfg;
+	open_space?: OpenSpaceCfg;
+	population?: PopulationCfg;
 };
 
 // Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
@@ -98,9 +100,31 @@ export type ProjectDraftConfig = {
 export type NetworkProfile = 'walking' | 'cycling' | 'driving';
 export type OriginModel = 'street_sample_points' | 'grid';
 
+export interface ThresholdCfg {
+	enabled: boolean;
+	value: number | null;
+	on_missing?: 'keep' | 'drop';
+}
+
 interface SamplePointsCfg {
 	interval_m: number;
 	clip_to_grid_cells: boolean;
+	dedup_coincident?: boolean;
+	origin_pop_threshold?: ThresholdCfg;
+}
+
+interface OpenSpaceCfg {
+	threshold?: ThresholdCfg;
+}
+
+// Population grid-PROCESSING knobs (the dataset SOURCE is `sources.population`).
+// Field names match the backend PopulationConfig / RasterGridLoaderParams.
+interface PopulationCfg {
+	grid_method?: 'raster_pixels' | 'metric_regular';
+	grid_size_m?: number | null;
+	grid_crs?: string | null;
+	round_value?: boolean;
+	threshold?: ThresholdCfg;
 }
 // Per-indicator method/parameter config (mirrors backend
 // ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:

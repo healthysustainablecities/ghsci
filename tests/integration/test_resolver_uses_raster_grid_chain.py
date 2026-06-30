@@ -1347,8 +1347,9 @@ def test_resolver_forwards_accessibility_pipeline_sections(
 ) -> None:
     """The typed accessibility-pipeline sections (sample_points / accessibility /
     poi) map directly into params_by_role — per-project POI redefinition and
-    routing knobs are config. (Open space has no config section; the resolver
-    wires only its identity + metric_crs.) Resolver-owned identity is set by the
+    routing knobs are config. (Open space's only config knob is its filter
+    threshold, which the resolver forwards alongside its identity + metric_crs.)
+    Resolver-owned identity is set by the
     resolver and is *structurally* unreachable from
     the typed config (``extra="forbid"`` has no such field)."""
     from pydantic import ValidationError

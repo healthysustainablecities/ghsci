@@ -74,7 +74,6 @@ make stop             # stop the dev/run stack + orphaned apply workers
 make test-fast        # Tier 1+2+3 (~60 s)   — every-commit cadence
 make test-pre-merge   # + Tier 4             — pre-merge cadence
 make test-all         # + Tier 5             — nightly / release cadence
-make test-parity      # Las Palmas legacy-v0 parity (needs the global-indicators checkout)
 
 # Per-tier: make test-decorator | test-unit | test-contract | test-integration | test-e2e
 ```
@@ -100,14 +99,13 @@ npm run build
 
 ## Implementation posture
 
-1. **Greenfield structure, ported algorithms.** Modules and contracts are written fresh; algorithm content (OSM tag rules, accessibility math, indicator formulas) is ported from the legacy reference and validated against it (see `tests/parity/`).
+1. **Greenfield structure, ported algorithms.** Modules and contracts are written fresh; algorithm content (OSM tag rules, accessibility math, indicator formulas) is ported from the predecessor project's published methodology.
 2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted; there is no fallback path. The indicator catalog is one unified set — where a metric can be computed the legacy or the modern way, that choice is a per-slug parameter (defaulted to the published methodology), not a separate slug.
 3. **Tests with the code, not after.** Tier 1+2+3 are mandatory in the same PR as features; Tier 4+5 gate releases.
 4. **DuckDB-first, storage-abstracted.** Application code depends on repository interfaces, never on DuckDB SQL directly, keeping PostgreSQL/PostGIS as a forward constraint.
 
 ## Reference
 
-- Legacy v0 reference: <https://github.com/healthysustainablecities/global-indicators>
 - Architecture: [`docs/architecture/`](docs/architecture/)
 - Deployment: [`docs/DEPLOY.md`](docs/DEPLOY.md)
 

@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations test-parity
+.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations
 .PHONY: lint type-check install-dev py shell
 .PHONY: dev run stop dump-openapi generate-api
 
@@ -30,8 +30,6 @@ help:
 	@echo "  test-integration Tier 4 only — loader integration tests"
 	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
 	@echo "  test-perf        performance / benchmark tests"
-	@echo "  test-parity      Las Palmas legacy-v0 parity (slow; needs"
-	@echo "                   /Users/rschifan/Desktop/projects/global-indicators/)"
 	@echo ""
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
@@ -78,13 +76,6 @@ test-perf:
 #   make test-perf-compare A=reports/benchmarks/20260101.json B=reports/benchmarks/20260201.json
 test-perf-compare:
 	$(PY) -m pytest_benchmark compare $(A) $(B)
-
-# Las Palmas legacy-v0 parity harness — opt-in, requires the
-# /Users/rschifan/Desktop/projects/global-indicators/ checkout (+ the reference
-# outputs at /Users/rschifan/Desktop/projects/ghsci-example/). See
-# docs/architecture/M10_LEGACY_PARITY_PLAN.md.
-test-parity:
-	$(PY) -m pytest -q -m "parity or parity_harness" tests/parity
 
 # Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
 # invariants suite. Acceptance gate for M3.

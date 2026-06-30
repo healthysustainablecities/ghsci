@@ -2,6 +2,10 @@
 @import 'tw-animate-css';
 @import 'maplibre-gl/dist/maplibre-gl.css';
 
+/* Schema-driven config forms render through @sjsf/shadcn4-theme, whose component classes
+   live in its dist — tell Tailwind v4 to scan them so their utilities are emitted. */
+@source "../node_modules/@sjsf/shadcn4-theme/dist";
+
 @custom-variant dark (&:is(.dark *));
 
 :root {

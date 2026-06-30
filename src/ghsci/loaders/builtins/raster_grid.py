@@ -38,11 +38,9 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
 from ghsci.loaders.builtins._raster_grid_core import iterate_pixels
-from ghsci.loaders.builtins._raster_grid_legacy import (
-    emit_metric_regular_grid,
-    emit_reprojected_pixel_grid,
-)
+from ghsci.loaders.builtins._raster_grid_strategies import emit_metric_regular_grid
 from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -50,6 +48,7 @@ from ghsci.loaders.types import (
     ExternalFileReport,
     LoaderContext,
 )
+from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 
 
@@ -153,120 +152,47 @@ class RasterGridLoaderParams(BaseModel):
     ``attributes_json["area_intersection_pct"]`` regardless of
     whether the filter is active."""
 
-    min_value_threshold: float | None = None
-    """When set, drop pixels whose value (after optional rounding,
-    see ``round_value``) is below the threshold. Default ``None``
-    keeps every valid pixel.
-
-    Legacy GHS-POP parity: ``min_value_threshold=1.0`` (matches
-    ``pop_min_threshold: 1`` in legacy YAML — drops pixels with
-    population < 1 person)."""
+    threshold: Threshold = Threshold()
+    """Minimum-value filter on the cell's stamped value (the
+    ``attribute_key`` observation, e.g. ``population_total``). Applied in
+    the ingestion Filter phase (``loaders/filters.py``), NOT during the
+    pixel read — the grid is built complete, then sub-threshold cells are
+    dropped. ``enabled=False`` (default) keeps every cell."""
 
     round_value: bool = False
-    """When ``True``, emit ``round(raw)`` as the observation value
-    (and as the value compared against ``min_value_threshold``).
-    Default ``False`` (modern: emit raw float).
+    """When ``True``, emit ``round(raw)`` as the observation value.
+    Default ``False`` (modern: emit raw float). Legacy GHS-POP parity:
+    set ``True`` (matches legacy's ``pop_est = round(raw_pixel_value)``)."""
 
-    Legacy GHS-POP parity: set ``True`` (matches legacy's
-    ``pop_est = round(raw_pixel_value)`` convention before the
-    threshold filter)."""
+    grid_method: Literal["raster_pixels", "metric_regular"] = "raster_pixels"
+    """Grid construction strategy — how ``grid_cell`` features are derived from the
+    raster.
 
-    grid_method: Literal[
-        "raster_pixels", "metric_regular", "raster_pixels_in_target_crs"
-    ] = "raster_pixels"
-    """Grid construction strategy. Selects how grid_cell features are
-    derived from the raster.
+    ``"raster_pixels"`` (default): each raster pixel is one ``grid_cell``. Cells
+    inherit the raster's native tessellation (~100 m × ~88 m at 28° latitude for
+    GHS-POP in EPSG:54009 World Mollweide). One read pass, no separate grid
+    construction, exact pixel values — fast and lossless.
 
-    ``"raster_pixels"`` (default, modern v2): each raster pixel is one
-    ``grid_cell``. Cells inherit the raster's native tessellation —
-    typically ~100 m × ~88 m at 28° latitude for GHS-POP in
-    EPSG:54009 (World Mollweide). Architecturally simpler: one read
-    pass over the raster, no separate grid construction. Documented
-    in CLAUDE.md as the canonical v2 choice.
-
-    ``"metric_regular"`` (legacy GHSCI v0 parity): build a regular
-    ``grid_size_m × grid_size_m`` fishnet over the urban polygon in
-    the project's metric CRS, then assign population to each cell by
-    **area-weighted** sum of intersecting raster pixels. Reproduces
-    legacy ``_01_create_study_region.py``'s 100 m grid + legacy
-    ``_05_compile_grid.py``'s area-weighted population assignment.
-
-    When to pick which:
-
-    - ``"raster_pixels"`` — modern, faster, fewer moving parts;
-      density indicators land ~6–17 % over legacy due to the tighter
-      pop × density correlation that legacy's metric grid produces.
-    - ``"metric_regular"`` — legacy-leaning parity for population-
-      weighted indicators (``pop_nh_*``, ``pop_walkability``).
-      Requires ``grid_size_m`` and ``grid_crs`` to be set. v2-side
-      fishnet origin (snap-to-grid_size_m), may diverge from
-      legacy's exact origin.
-
-    - ``"raster_pixels_in_target_crs"`` — TRUE legacy GHSCI v0
-      mode. Reproject the raster to ``grid_crs`` via
-      ``rasterio.warp.reproject`` (nearest-neighbor) BEFORE
-      vectorizing pixels. This is exactly what
-      legacy ``_04_create_population_grid.py`` does via
-      ``gdal.Translate`` + ``raster2pgsql -t 1x1`` +
-      ``ST_ConvexHull(rast)``. Pixel origins are determined by the
-      raster reprojection grid (matches legacy exactly).
-      Requires ``grid_crs``; ``grid_size_m`` is ignored (the
-      reprojected raster's resolution is set by the reprojection
-      algorithm, not by an explicit cell size).
+    ``"metric_regular"``: build a regular ``grid_size_m × grid_size_m`` fishnet over
+    the region in a metric CRS, then assign each cell the **area-weighted** sum of
+    the raster pixels it covers. A uniform, mass-conserving analysis grid decoupled
+    from the raster's resolution — useful when you want square metric cells of a
+    fixed size, comparable across regions and rasters. Requires ``grid_size_m`` +
+    ``grid_crs``. (Matches the legacy GHSCI v0 100 m grid + area-weighted assignment.)
     """
 
     grid_size_m: float | None = None
-    """Cell size in metres, used only when
-    ``grid_method="metric_regular"``. Legacy GHSCI v0 default is
-    100 m. Reducing increases cell count (and runtime); 100 m matches
-    the legacy 25-city study's reported counts."""
+    """Cell size in metres for ``grid_method="metric_regular"`` (ignored otherwise).
+    Smaller = more cells (and runtime). 100 m is the common analysis default
+    (and the legacy GHSCI v0 default)."""
 
     grid_crs: str | None = None
-    """Metric CRS the fishnet grid is constructed in, used only when
-    ``grid_method="metric_regular"``. Should be an equal-area or
-    near-equal-area projection appropriate for the project's region.
-    Legacy GHSCI v0 picks per-region (e.g. EPSG:5635 for European
-    cities). When unset in ``"metric_regular"`` mode, the loader
-    falls back to the project's ``ProjectConfig.metric_crs``."""
-
-    resampling_method: Literal[
-        "nearest", "average", "bilinear", "cubic", "sum", "med", "mode"
-    ] = "nearest"
-    """``rasterio.warp.Resampling`` algorithm used when
-    ``grid_method="raster_pixels_in_target_crs"`` reprojects the
-    raster into ``grid_crs``. Ignored for the other ``grid_method``
-    values (which don't reproject the raster itself).
-
-    - ``"nearest"`` (default): each output pixel snaps to the closest
-      input pixel's value. Fast; preserves discrete classifications
-      (land-cover, categorical rasters). For continuous-value rasters
-      like population, can concentrate / de-concentrate dense pixels
-      depending on alignment — observed +8.9% on max cell-density vs
-      legacy on Las Palmas.
-
-    - ``"average"`` (smoother): each output pixel is the area-weighted
-      mean of overlapping input pixels. Smooths the dense tail —
-      reduces the high-density-cell over-count that drives
-      pop_nh_pop_density divergence. Closer to legacy's PostGIS
-      ``ST_SummaryStats(rast).sum`` behaviour when paired with
-      density-per-area normalisation.
-
-    - ``"sum"`` (raster sum): per-output-pixel sum of overlapping
-      inputs. Use for raw counts (pop totals) when target resolution
-      is COARSER than source.
-
-    - ``"bilinear"`` / ``"cubic"``: spatial interpolation for
-      smooth-surface rasters (elevation, NDVI).
-
-    - ``"med"`` / ``"mode"``: robust to outliers (medians / most-
-      common values).
-
-    For population (GHS-POP, WorldPop), ``"average"`` is closest to
-    legacy on Las Palmas (eliminates the +9% dense-tail bias).
-    Default kept at ``"nearest"`` for backward-compat and because
-    population at same source-to-target resolution rarely needs
-    smoothing.
-    """
+    """Metric CRS the ``metric_regular`` fishnet is built in (ignored otherwise).
+    Optional: when unset, the region's auto-picked local UTM zone is used
+    (``resolve_metric_crs`` — the same fallback every other derived layer uses).
+    Set an equal-area / near-equal-area projection to override. (Distinct from
+    ``SamplePointLoaderParams.grid_crs``, which is the CRS the cells are *stored*
+    in.)"""
 
     validate_as_cog: bool = True
     """When ``True`` (default), validate the source raster is a
@@ -299,7 +225,7 @@ class RasterGridLoaderParams(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _validate_band_and_threshold(self) -> RasterGridLoaderParams:
+    def _validate_band_and_grid(self) -> RasterGridLoaderParams:
         if self.band < 1:
             raise ValueError(f"band must be >= 1; got {self.band!r}")
         if self.min_intersection_pct is not None and not (
@@ -320,23 +246,10 @@ class RasterGridLoaderParams(BaseModel):
                 raise ValueError(
                     "grid_method='metric_regular' requires grid_size_m "
                     f"to be a positive float; got {self.grid_size_m!r}. "
-                    "Legacy GHSCI v0 default is 100 m."
+                    "A common default is 100 m."
                 )
-            if self.grid_crs is None:
-                raise ValueError(
-                    "grid_method='metric_regular' requires grid_crs "
-                    "to be set explicitly (an equal-area metric CRS "
-                    "appropriate for the project region; e.g. "
-                    "'EPSG:5635' for European cities)."
-                )
-        if self.grid_method == "raster_pixels_in_target_crs":
-            if self.grid_crs is None:
-                raise ValueError(
-                    "grid_method='raster_pixels_in_target_crs' requires "
-                    "grid_crs to be set explicitly. "
-                    "Legacy GHSCI v0 uses an equal-area metric CRS "
-                    "(e.g. 'EPSG:5635' for European cities)."
-                )
+            # grid_crs is optional: unset → the region's auto-picked local UTM
+            # zone (resolve_metric_crs), matching every other derived layer.
         return self
 
 
@@ -366,6 +279,22 @@ class RasterGridLoader:
     """Vectorize raster pixels intersecting an upstream region into
     ``grid_cell`` features + per-pixel observations. Modern raster-
     native pattern: cells ARE pixels."""
+
+    @classmethod
+    def build_filters(cls, params: dict[str, Any]) -> list[FeatureFilter]:
+        """Filter phase: drop cells whose value (stamped under ``attribute_key``,
+        e.g. ``population_total``) is below the configured threshold. Off by
+        default — the grid is complete unless an operator enables it."""
+        p = RasterGridLoaderParams.model_validate(params)
+        if not p.threshold.enabled:
+            return []
+        # round_value pass-through: the gate compares the *rounded* cell value
+        # uniformly, so "drop pop < 1" means round(cell) >= 1 in BOTH grid
+        # strategies (raster_pixels stamps round(raw); metric_regular stamps a
+        # fractional area-weighted sum) — same param, one meaning.
+        return [
+            ThresholdFilter(p.attribute_key, p.threshold, round_value=p.round_value)
+        ]
 
     @classmethod
     def resolve_runtime_params(
@@ -576,16 +505,6 @@ class RasterGridLoader:
 
         if params.grid_method == "metric_regular":
             cells, observations, relationships = emit_metric_regular_grid(
-                ctx,
-                params,
-                region_polygon_4326,
-                feature_type_id,
-                region_id,
-                relationship_region_polygon_4326=relationship_region_polygon_4326,
-                relationship_region_id=relationship_region_id,
-            )
-        elif params.grid_method == "raster_pixels_in_target_crs":
-            cells, observations, relationships = emit_reprojected_pixel_grid(
                 ctx,
                 params,
                 region_polygon_4326,

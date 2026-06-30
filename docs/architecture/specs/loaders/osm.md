@@ -151,18 +151,7 @@ on top of the four inherited gates.
   with `expected_source_crs`; the record count is below
   `expected_min_records`; the expectation set fails to construct.
 
-## 7. Legacy parity
-
-`OsmLoader` is greenfield infrastructure rather than a port of a single
-legacy script: legacy GHSCI v0 used osmium / custom PBF handling
-scattered across the network and POI scripts. The QuackOSM-based single
-ingest replaces that with one Standardized asset. The `tags_filter` /
-`keep_all_tags` knobs let operators reproduce a legacy narrowed read
-without changing the downstream contract. Note the documented pyrosm /
-osmium reader drift (see `NetworkLoader` and the accessibility indicators) — a
-parity caveat that originates in this ingest layer.
-
-## 8. References
+## 7. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract and the four medallion zones
 - [`19_POPULATION_VERTICAL_SLICE.md`](../../19_POPULATION_VERTICAL_SLICE.md) — Standardized-asset claim 11

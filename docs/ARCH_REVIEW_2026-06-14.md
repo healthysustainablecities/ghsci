@@ -83,12 +83,12 @@ What is safely consolidatable:
 
 ### Deep-dive: the extraction
 
-Step 1 — **add the parity gate first** (before touching anything):
+Step 1 — **add the cross-adapter byte-equality gate first** (before touching anything):
 
 ```python
-# tests/contract/test_adapter_parity.py
+# a cross-adapter byte-equality regression test
 @pytest.mark.parametrize("writes", RELATIONSHIP_SCENARIOS)  # incl. 4-case, cycle, re-apply
-def test_relationship_parity(writes):
+def test_relationship_equality(writes):
     mem, duck = make_memory_backend(), make_duckdb_backend()
     for w in writes:
         mem.feature_relationship.bulk_upsert_current_relationships(w)
@@ -124,9 +124,9 @@ class RelationshipValidator:
 
 Step 3 — each adapter keeps its own `_reject_cycle` and its own fetch/insert, but calls
 `ClosureEngine.edges_to_add(...)` and `RelationshipValidator.*`. Net: ~150–250 LOC of the
-highest-risk logic stops existing twice, guarded by the parity test.
+highest-risk logic stops existing twice, guarded by the byte-equality regression test.
 
-**Recommendation order:** parity test → extract validators (cheap, identical) → extract
+**Recommendation order:** byte-equality regression test → extract validators (cheap, identical) → extract
 closure engine (the real win). Apply the same pattern to `observation.py` /
 `indicator_result.py` FK-validation + retire-then-insert once proven on relationships.
 
@@ -261,7 +261,7 @@ removes 20–30 LOC per loader and centralizes the CRS-guard fix-site.
 
 | # | Severity | Location | Finding |
 |---|---|---|---|
-| 1 | **High** | `storage/{duckdb,memory}/feature_relationship.py` | Closure algorithm + pure validators duplicated across adapters; riskiest code, prod-only divergence. Extract `ClosureEngine` + `RelationshipValidator`; gate with parity test. |
+| 1 | **High** | `storage/{duckdb,memory}/feature_relationship.py` | Closure algorithm + pure validators duplicated across adapters; riskiest code, prod-only divergence. Extract `ClosureEngine` + `RelationshipValidator`; gate with a cross-adapter byte-equality test. |
 | 2 | High (systemic) | `storage/{duckdb,memory}/{feature,observation,indicator_result}.py` | Same adapter-duplication pattern (FK validation, retire-then-insert) across all repos. Apply Theme-1 extraction once proven. |
 | 3 | Medium | 14 sites (§2) | Scattered `json.dumps(sort_keys=True)` canonical hashing with inconsistent separators. Centralize in `_hashing.canonical_digest`. |
 | 4 | Medium | `loaders/dag.py:88–109` | Hand-rolled Kahn's sort → stdlib `graphlib.TopologicalSorter`. Mind the tie-break determinism caveat. |
@@ -278,10 +278,10 @@ removes 20–30 LOC per loader and centralizes the CRS-guard fix-site.
 
 ## 6. Recommended sequence
 
-1. **Parity test** for the relationship adapters (safety net, no behavior change).
+1. **Cross-adapter byte-equality test** for the relationship adapters (safety net, no behavior change).
 2. **`canonical_digest`** helper + replace 14 callsites (cheap, removes a real drift risk).
 3. **`graphlib`** swap in `dag.py` (small, stdlib, after confirming the determinism test).
-4. **Extract `RelationshipValidator` + `ClosureEngine`** behind the parity test (the High item).
+4. **Extract `RelationshipValidator` + `ClosureEngine`** behind the byte-equality test (the High item).
 5. Generic **`Registry[K,V]`**, **accessibility core**, **loader scaffold** as follow-ups.
 6. Population-fetch **retry** whenever the fetch path is next touched.
 

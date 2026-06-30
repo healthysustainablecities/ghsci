@@ -62,9 +62,11 @@ from ghsci.loaders.builtins._geo import reproject
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
 from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
 from ghsci.roi._geometry import resolve_metric_crs
+from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
@@ -95,6 +97,11 @@ class OpenSpaceLoaderParams(BaseModel):
     source_record_ref_prefix: str = "open_space"
     """Prefix for synthesized ``source_record_ref`` values (the representative
     OSM element of each AOS is appended)."""
+
+    threshold: Threshold = Threshold()
+    """Minimum public area (hectares) of an open space. Applied in the ingestion
+    Filter phase over the stamped ``area_ha`` — drops slivers below ``value`` when
+    enabled. Off by default (every detected open space is kept)."""
 
     @field_validator("metric_crs")
     @classmethod
@@ -516,6 +523,15 @@ def _connected_components(geoms: list[BaseGeometry]) -> list[list[int]]:
 class OpenSpaceLoader:
     """Derives public Areas of Open Space from OsmLoader's Standardized
     parquet via the legacy GHSCI v0 algorithm (see module docstring)."""
+
+    @classmethod
+    def build_filters(cls, params: dict[str, Any]) -> list[FeatureFilter]:
+        """Filter phase: drop open spaces smaller than the configured area
+        (stamped ``area_ha``). Off by default."""
+        p = OpenSpaceLoaderParams.model_validate(params)
+        if not p.threshold.enabled:
+            return []
+        return [ThresholdFilter("area_ha", p.threshold)]
 
     @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str:

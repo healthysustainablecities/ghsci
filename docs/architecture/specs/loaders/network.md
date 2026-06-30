@@ -64,7 +64,7 @@ density is counted non-destructively in the accessibility density indicators
 | `pbf_reader` | `Literal["overpass","pyrosm"]` | `overpass` | — | `overpass` (default): online Overpass query via `osmnx.graph_from_polygon` — legacy v0 reproducibility mode; requires internet at apply time. `pyrosm`: offline, reproducible, reads OsmLoader's PBF. |
 | `overpass_date` | `str \| None` | `None` | — | ISO-8601 timestamp/date pinning a historical Overpass snapshot. Only meaningful when `pbf_reader="overpass"`. **Stale-cache hazard when `None`**: the overpass reader has no `source_fingerprint`, so the idempotency key comes from params + upstream ids alone — a dateless config produces the same key on every apply, pinning the first apply's graph (a re-apply months later silently reuses it instead of re-querying current Overpass). Set `overpass_date` (changing it forces a rebuild), or use `pbf_reader="pyrosm"` (PBF bytes are fingerprinted), for reproducibility/refresh. |
 | `overpass_filter_override` | `str \| None` | `None` | — | Advanced: override the profile's Overpass-QL `custom_filter`. `None` uses the profile default (walking → Boeing & Higgs 2022 regex; cycling/driving → osmnx built-in). Only meaningful when `pbf_reader="overpass"`. |
-| `edge_filter_overrides` | `list[str] \| None` | `None` | — | Advanced: override the profile's pyrosm highway-exclude list (patches `pyrosm.config.Conf`). `None` uses the profile default (walking → pyrosm built-in; legacy-parity example keeps `cycleway`). |
+| `edge_filter_overrides` | `list[str] \| None` | `None` | — | Advanced: override the profile's pyrosm highway-exclude list (patches `pyrosm.config.Conf`). `None` uses the profile default (walking → pyrosm built-in; e.g. keeps `cycleway`). |
 | `retain_all` | `bool` | `False` | — | `False` (default) drops everything except the largest weakly-connected component. `True` keeps every island (and any mapping-error isolates). |
 | `connection_threshold` | `int \| None` | `None` | — | Drop weakly-connected components with fewer nodes than this. `None` keeps every component the largest-component / `retain_all` logic produced. |
 | `target_crs` | `str` | — (resolver-set) | always | Metric CRS for `ox.project_graph`. Set by the resolver from the project's `metric_crs` (no baked-in default). Must be metric (length metrics assume metres); `EPSG:3857` is a reasonable global default. |
@@ -160,28 +160,7 @@ gate; the defaults keep the behavior at 1/1.
   edges (wrong AOI, wrong `profile`, or a PBF that does not cover
   the region); raised with a structured `value_out_of_range` error code.
 
-## 7. Legacy parity
-
-NetworkLoader carries several legacy-parity knobs. `pbf_reader="overpass"`
-reproduces legacy `_03_create_network_resources.py` exactly, including
-Overpass snapshot subtleties — paired with `overpass_date` to pin a
-historical snapshot and `overpass_filter_override` for a custom regex
-(the `walking` profile already defaults to the Boeing & Higgs 2022
-regex). Legacy's `study_buffer` 1.6 km `ST_Buffer` of the urban
-polygon before network derivation is reproduced by setting
-`ProjectConfig.region.buffer_m=1600` — RegionLoader emits the buffered
-region and the resolver points NetworkLoader's `region_record_ref` at it
-(no per-loader buffer knob).
-`edge_filter_overrides` set to the legacy walk list keeps `cycleway` in
-the walk network (pyrosm's default drops it). `apply_osmnx_simplify` is
-`True` by default — the standard routable representation — which also
-matches legacy's simplified osmium → osmnx pipeline. The residual
-node/edge-count gap vs legacy on Las Palmas is a pyrosm-vs-osmium *reader*
-difference (pyrosm includes some nodes osmium discards), not a pipeline
-knob. The routing graph is **not** consolidated; intersection density is
-counted separately in the accessibility density indicators (`rebuild_graph=False`).
-
-## 8. References
+## 7. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract; Raw zone content-addressing
 - [`16_SECURITY_AND_DEPLOYMENT.md`](../../16_SECURITY_AND_DEPLOYMENT.md) — single-tenant single-machine v1 posture (no PostGIS/pgRouting)

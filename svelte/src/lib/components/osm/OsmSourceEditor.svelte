@@ -2,6 +2,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
+	import { sourceMode } from '$lib/components/config/sourceMode.svelte';
 	import {
 		projectStore,
 		OSM_METADATA,
@@ -35,22 +36,15 @@
 		}
 	});
 
-	// `mode` is the user's chosen input method. It CANNOT be derived purely from
-	// `source_path` — that would snap back to 'download' the instant you pick
-	// Upload (before a file exists), re-showing the provider and hiding the
-	// dropzone. So it's explicit state, reconciled from the draft only on a
-	// definite signal (a stored file ⇒ upload; a stored provider and no file ⇒
-	// download). A pending upload (empty params) never overrides the choice.
-	let mode = $state<'download' | 'upload'>('download');
-	$effect(() => {
-		// Read both reactive params before branching (Svelte 5 tracks only the
-		// reads that execute — see the same pattern in PopulationSourceEditor).
+	// The user's chosen input method, reconciled from the draft only on a definite signal
+	// (a stored file ⇒ upload; a stored provider and no file ⇒ download); a pending upload
+	// (empty params) never overrides the choice. See `sourceMode` for the shared subtlety.
+	const mode = sourceMode<'download' | 'upload'>('download', () => {
 		const o = projectStore.config.sources.osm;
-		if (!o) return;
-		const sourcePath = o.params?.source_path;
-		const provider = o.params?.osm_extract_source;
-		if (sourcePath) mode = 'upload';
-		else if (provider) mode = 'download';
+		if (!o) return undefined;
+		if (o.params?.source_path) return 'upload';
+		if (o.params?.osm_extract_source) return 'download';
+		return undefined;
 	});
 
 	// Single writer: always attaches loader + (no preset) + OSM provenance
@@ -63,8 +57,8 @@
 	}
 
 	function setMode(next: 'download' | 'upload'): void {
-		if (next === mode) return;
-		mode = next;
+		if (next === mode.current) return;
+		mode.current = next;
 		if (next === 'download') {
 			setOsmParams({ osm_extract_source: provider });
 		} else {
@@ -89,7 +83,7 @@
 		<Label for="osm-mode">Source</Label>
 		<Select
 			id="osm-mode"
-			value={mode}
+			value={mode.current}
 			onchange={(e) => setMode(e.currentTarget.value as 'download' | 'upload')}
 		>
 			<option value="download">Download for the selected region</option>
@@ -99,7 +93,7 @@
 
 	<!-- Exactly one of these renders, keyed on the chosen mode — the extract
 		provider is shown only for Download, the dropzone only for Upload. -->
-	{#if mode === 'download'}
+	{#if mode.current === 'download'}
 		<div class="space-y-2">
 			<Label for="osm-provider">Extract provider</Label>
 			<Select
