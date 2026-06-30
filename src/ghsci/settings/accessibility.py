@@ -89,6 +89,7 @@ class OpenSpaceConfig(BaseModel):
 
     threshold: Threshold = Field(
         default=Threshold(),
+        title="Minimum public area",
         json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Drop open spaces whose public area (hectares) is below ``value``. Applied in
