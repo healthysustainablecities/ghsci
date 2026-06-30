@@ -8,6 +8,7 @@
 	import ThresholdControl from '$lib/components/settings/ThresholdControl.svelte';
 	import { numberOrNull } from '$lib/utils';
 	import { projectStore, disabledThreshold } from '$lib/stores/project.svelte';
+	import { sourceMode } from '$lib/components/config/sourceMode.svelte';
 
 	// Population editor. Three SOURCE modes (mirrors the OSM editor's
 	// download/upload selector):
@@ -46,17 +47,16 @@
 	});
 	const pop = $derived(projectStore.config.population);
 
-	// Explicit mode, reconciled from the draft only on a definite signal (matches
-	// the OSM editor): a configured fetch.provider ⇒ that dataset; a stored file ⇒
-	// upload. A pending state (empty params) never overrides the choice.
-	let mode = $state<Mode>('upload');
-	$effect(() => {
+	// The user's chosen source, reconciled from the draft only on a definite signal (a configured
+	// fetch.provider ⇒ that dataset; a stored file ⇒ upload); a pending state never overrides the
+	// choice. See `sourceMode` for the shared subtlety.
+	const mode = sourceMode<Mode>('upload', () => {
 		const p = projectStore.config.sources.population.params;
 		const provider = (p.fetch as { provider?: string } | undefined)?.provider;
-		const sourcePath = p.source_path;
-		if (provider === 'worldpop') mode = 'worldpop';
-		else if (provider === 'ghsl') mode = 'ghsl';
-		else if (sourcePath) mode = 'upload';
+		if (provider === 'worldpop') return 'worldpop';
+		if (provider === 'ghsl') return 'ghsl';
+		if (p.source_path) return 'upload';
+		return undefined;
 	});
 
 	function setPopulation(preset: string, p: Record<string, unknown>): void {
@@ -66,8 +66,8 @@
 	}
 
 	function setMode(next: Mode): void {
-		if (next === mode) return;
-		mode = next;
+		if (next === mode.current) return;
+		mode.current = next;
 		if (next === 'upload') setPopulation('ghs_pop_2023a', {});
 		else if (next === 'worldpop')
 			setPopulation('worldpop_r2025a', {
@@ -92,14 +92,18 @@
 <div class="space-y-6">
 	<div class="space-y-2">
 		<Label for="pop-mode">Source</Label>
-		<Select id="pop-mode" value={mode} onchange={(e) => setMode(e.currentTarget.value as Mode)}>
+		<Select
+			id="pop-mode"
+			value={mode.current}
+			onchange={(e) => setMode(e.currentTarget.value as Mode)}
+		>
 			<option value="upload">Upload a GeoTIFF</option>
 			<option value="worldpop">WorldPop — download for the region (100 m)</option>
 			<option value="ghsl">GHSL GHS-POP — download for the region (~90 m)</option>
 		</Select>
 	</div>
 
-	{#if mode === 'worldpop'}
+	{#if mode.current === 'worldpop'}
 		<div class="space-y-2">
 			<Label for="pop-variant">WorldPop variant</Label>
 			<Select
@@ -117,13 +121,13 @@
 				is derived from the resolved study area when available.
 			</p>
 		</div>
-	{:else if mode === 'ghsl'}
+	{:else if mode.current === 'ghsl'}
 		<p class="text-muted-foreground text-xs">
 			The GHSL GHS-POP 3 arc-second (~90 m) tile(s) covering your region are downloaded and clipped
 			at apply. The year is snapped to the nearest GHSL epoch (5-yearly, 1975–2030). Global coverage
 			— no country needed.
 		</p>
-	{:else if mode === 'upload'}
+	{:else if mode.current === 'upload'}
 		<div class="space-y-1.5">
 			<Label>Population raster (GeoTIFF)</Label>
 			<FileUploadField
