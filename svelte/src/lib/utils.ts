@@ -32,6 +32,13 @@ export function compact(n: number): string {
 	return Math.round(n).toLocaleString();
 }
 
+/** Parse a number input's string value: blank ⇄ `null`, else `Number()`. The single
+ *  copy — used by the nullable numeric fields across the settings editors. */
+export function numberOrNull(value: string): number | null {
+	const trimmed = value.trim();
+	return trimmed === '' ? null : Number(trimmed);
+}
+
 export type WithoutChild<T> = T extends { child?: unknown } ? Omit<T, 'child'> : T;
 export type WithoutChildren<T> = T extends { children?: unknown } ? Omit<T, 'children'> : T;
 export type WithoutChildrenOrChild<T> = WithoutChildren<WithoutChild<T>>;

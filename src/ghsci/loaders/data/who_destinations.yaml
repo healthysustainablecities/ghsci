@@ -1,9 +1,8 @@
 # WHO Healthy Cities destination categories — Layer 2 of the
 # PoiLoader two-layer taxonomy (M8 slice 3).
 #
-# Ported from the legacy v0
-# `process/configuration/templates/osm_destination_definitions.csv`
-# (https://github.com/healthysustainablecities/global-indicators).
+# Ported from the GHSCI v0 destination definitions
+# (`osm_destination_definitions.csv`).
 #
 # Layer 1 (vendored openstreetmap/id-tagging-schema, see
 # `data/taxonomies/id_presets/<release>/`) provides the OSM-native

@@ -663,44 +663,6 @@ def test_validate_as_cog_failure_raises_clear_error(
         )
 
 
-# ---- F15: raster_pixels_in_target_crs windows the read & bounds cells -----
-
-
-@pytest.mark.unit
-def test_reprojected_grid_bounds_cells_across_crs(tmp_path: Path) -> None:
-    """``raster_pixels_in_target_crs`` reprojects a geographic-CRS source
-    into a metric ``grid_crs``. The dest grid must be sized by
-    ``calculate_default_transform`` over the WINDOWED read — the old code
-    read the whole band and reused the source-CRS pixel size (~1 degree) as
-    the metric resolution, exploding the array to ~10^5 columns. Assert the
-    cell count is bounded and the geometry is stored in EPSG:4326."""
-    src_tif = tmp_path / "ras.tif"
-    # 2x2 raster in EPSG:4326 spanning (0,2)-(2,4) degrees.
-    _make_synthetic_raster(
-        src_tif,
-        pixels=np.array([[1.0, 2.0], [3.0, 4.0]], dtype="float32"),
-    )
-    region_polygon = box(0.0, 2.0, 2.0, 4.0)
-    p = RasterGridLoaderParams(
-        source_path=str(src_tif),
-        feature_type_id=str(uuid4()),
-        attribute_key="population_total",
-        unit="people",
-        grid_method="raster_pixels_in_target_crs",
-        grid_crs="EPSG:3857",
-    )
-    ctx = _make_ctx(p.model_dump(), tmp_path)
-    batch = RasterGridLoader().derive(
-        ctx, {"region": _make_region_upstream(region_polygon)}
-    )
-    # Bounded — a 2x2 source reprojects to a handful of cells, not 10^5+.
-    assert 0 < len(batch.features) <= 64
-    assert all(o.attribute_key == "population_total" for o in batch.observations)
-    geom = shapely.wkb.loads(bytes.fromhex(batch.features[0].geometry_wkb_hex))
-    minx, miny, maxx, maxy = geom.bounds
-    assert -180.0 <= minx <= 180.0 and -90.0 <= miny <= 90.0
-
-
 # ---- area_intersection_pct contract: every grid_method emits it ----------
 
 
@@ -741,52 +703,35 @@ def test_metric_regular_cells_carry_area_intersection_pct(tmp_path: Path) -> Non
 
 
 @pytest.mark.unit
-def test_reprojected_cells_carry_area_intersection_pct(tmp_path: Path) -> None:
-    """``raster_pixels_in_target_crs`` cells carry
-    ``area_intersection_pct`` (the pixel∩region fraction in
-    ``grid_crs``); centroid inclusion records 1.0 (binary in/out),
-    matching the default ``raster_pixels`` convention."""
+def test_metric_regular_without_grid_crs_uses_auto_utm(tmp_path: Path) -> None:
+    """``metric_regular`` with no explicit ``grid_crs`` builds cells in the
+    region's auto-picked local UTM (``resolve_metric_crs`` fallback) — it no
+    longer requires an explicit CRS, so the UI can offer the strategy with only
+    method + cell size."""
     src_tif = tmp_path / "ras.tif"
     _make_synthetic_raster(
         src_tif,
-        pixels=np.array([[1.0, 2.0], [3.0, 4.0]], dtype="float32"),
+        pixels=np.arange(1, 17, dtype="float32").reshape(4, 4),
     )
-    region_polygon = box(0.0, 2.0, 2.0, 4.0)
+    # Region near 0°,0° → UTM zone 31N (EPSG:32631).
+    region_polygon = box(0.5, 0.5, 3.5, 3.5)
     p = RasterGridLoaderParams(
         source_path=str(src_tif),
         feature_type_id=str(uuid4()),
         attribute_key="population_total",
         unit="people",
-        grid_method="raster_pixels_in_target_crs",
-        grid_crs="EPSG:3857",
+        grid_method="metric_regular",
+        grid_size_m=100_000.0,
+        # grid_crs intentionally omitted
     )
+    assert p.grid_crs is None  # validates without an explicit CRS
     ctx = _make_ctx(p.model_dump(), tmp_path)
     batch = RasterGridLoader().derive(
         ctx, {"region": _make_region_upstream(region_polygon)}
     )
-    assert batch.features
-    for feat in batch.features:
-        pct = feat.attributes_json["area_intersection_pct"]
-        assert 0.0 < pct <= 1.0 + 1e-9
-        assert feat.attributes_json["grid_method"] == "raster_pixels_in_target_crs"
-
-    # Centroid inclusion: binary in/out — pct recorded as 1.0.
-    p_centroid = RasterGridLoaderParams(
-        source_path=str(src_tif),
-        feature_type_id=str(uuid4()),
-        attribute_key="population_total",
-        unit="people",
-        grid_method="raster_pixels_in_target_crs",
-        grid_crs="EPSG:3857",
-        pixel_inclusion="centroid",
-    )
-    ctx2 = _make_ctx(p_centroid.model_dump(), tmp_path)
-    batch2 = RasterGridLoader().derive(
-        ctx2, {"region": _make_region_upstream(region_polygon)}
-    )
-    assert batch2.features
+    assert batch.features  # cells built in the auto-UTM fishnet
     assert all(
-        f.attributes_json["area_intersection_pct"] == 1.0 for f in batch2.features
+        f.attributes_json["grid_method"] == "metric_regular" for f in batch.features
     )
 
 

@@ -1,12 +1,11 @@
 """Shared substrate for ``RasterGridLoader`` — per-raster + per-pixel + per-cell
 primitives, plus the modern (default) pixel-vectorization strategy.
 
-Pulled out of ``raster_grid.py`` so the three grid-construction strategies — the
-modern ``iterate_pixels`` here and the two legacy-parity modes in
-``_raster_grid_legacy`` — share one definition of: the raster-read prologue
+Pulled out of ``raster_grid.py`` so both grid-construction strategies — the
+default ``iterate_pixels`` here and ``metric_regular`` in
+``_raster_grid_strategies`` — share one definition of: the raster-read prologue
 (``open_region_window``), the per-cell write triple (``emit_cell``), and the
-per-pixel value-gate (``accept_value``) + box construction (``pixel_box``) that
-were inlined and copy-pasted across all three loops.
+per-pixel value-gate (``accept_value``) + box construction (``pixel_box``).
 
 ``RasterGridLoaderParams`` stays in ``raster_grid.py`` (the loader's public param
 surface); these functions reference it only as a type annotation, imported under
@@ -78,25 +77,20 @@ def open_region_window(
 def accept_value(
     raw: float, params: RasterGridLoaderParams, nodata: float | None
 ) -> float | None:
-    """The per-pixel value gate shared by all three grid strategies.
+    """The per-pixel value gate shared by both grid strategies.
 
-    Reject NaN and nodata pixels, apply optional rounding (legacy GHS-POP
-    convention), and reject below-``min_value_threshold`` values. Returns the
-    accepted (optionally rounded) value, or ``None`` to skip the pixel.
-
-    Each strategy used to inline this gate. ``iterate_pixels`` previously deferred
-    the round + threshold past the boundary test; the emitted pixel set and the
-    stored value are identical either way — every gate is an AND condition and the
-    stored value is ``round(raw) if round_value else raw`` regardless of order.
+    Build-phase *validity* gate only: reject NaN and nodata pixels, apply optional
+    rounding (legacy GHS-POP convention). Returns the accepted (optionally rounded)
+    value, or ``None`` to skip the pixel. Configurable value *thresholds* are no
+    longer applied here — they run in the ingestion Filter phase
+    (``loaders/filters.py``) over the built cells, so the grid is produced complete
+    and policy filtering is one uniform mechanism.
     """
     if math.isnan(raw):
         return None
     if nodata is not None and raw == float(nodata):
         return None
-    value = round(raw) if params.round_value else raw
-    if params.min_value_threshold is not None and value < params.min_value_threshold:
-        return None
-    return value
+    return round(raw) if params.round_value else raw
 
 
 def pixel_box(
@@ -161,6 +155,9 @@ def emit_cell(
             "col": col,
             "area_intersection_pct": area_intersection_pct,
             "area_km2": area_km2,
+            # Stamp the cell value so the Filter phase can threshold on it
+            # without re-reading the observation (e.g. population_total).
+            params.attribute_key: value,
             **extra_attrs,
         },
         valid_from=ctx.started_at,

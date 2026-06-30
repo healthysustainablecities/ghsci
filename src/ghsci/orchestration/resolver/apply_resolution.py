@@ -155,19 +155,25 @@ def _shape_apply_args(
     # uses cells = pixels, has no cell_size_deg). Silently ignored so existing
     # configs migrate.
     pop_params.pop("cell_size_deg", None)
-    # POPULATION CONTRACT DEFAULTS (Codex M10.6.4 round-2 finding #2): the
-    # population slot must produce observations under ``population_total`` /
-    # ``people`` so downstream indicators can consume them; apply the defaults
-    # FIRST, then merge user pop_params so operator overrides still win.
-    # ``min_value_threshold=1.0`` is the legacy GHS-POP parity setting (drop
-    # cells with < 1 person) — without it a population grid emits a cell for
-    # every pixel in the bbox (open ocean / uninhabited land included).
+    # The population grid-PROCESSING knobs (grid_method, grid_size_m, grid_crs,
+    # round_value, the per-cell Filter-phase threshold) come from the typed
+    # ``project_config.population`` section, threaded by ``model_dump()`` spread —
+    # the same channel as ``sample_points`` / ``open_space``. The SOURCE identity
+    # (``fetch`` / ``source_path``) comes from ``pop_params`` (the SourceSelection;
+    # processing keys are stripped there). Resolver-owned identity keys
+    # (``feature_type_id`` / ``attribute_key`` / ``unit``) are spread LAST so they
+    # always win. The grid is built COMPLETE by default (no threshold injected);
+    # an operator enables a per-cell threshold via ``population.threshold``.
     raster_grid_params: dict[str, Any] = {
+        **project_config.population.model_dump(mode="json"),  # processing (typed)
         "feature_type_id": str(ft["grid_cell"]),
         "attribute_key": "population_total",
         "unit": "people",
-        "min_value_threshold": 1.0,
-        **pop_params,  # source_path OR fetch + any operator overrides
+        # Source identity (fetch/source_path) + any explicit operator attribute_key/
+        # unit override — spread LAST so an operator's identity override still wins;
+        # processing keys were stripped upstream, so this can't clobber the typed
+        # section.
+        **pop_params,
     }
 
     # Mode B (auto-fetch): resolve the fetch spec's runtime inputs so
@@ -365,6 +371,7 @@ def _shape_osm_chain(
     # needs the projected metric CRS for the legacy geometry math; None lets the
     # loader auto-pick the region's local UTM (mirrors NetworkLoader target_crs).
     params_by_role["open_space"] = {
+        **project_config.open_space.model_dump(mode="json"),
         "feature_type_id": str(ft["open_space"]),
         "region_record_ref": acquisition_region_record_ref,
         "metric_crs": (

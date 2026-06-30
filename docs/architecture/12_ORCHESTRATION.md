@@ -6,15 +6,15 @@ This document defines how a GHSCI project apply executes end-to-end: the run mod
 
 ## Quick reference
 
-**One project apply = one row in `runs` = a DAG of `tasks`.** Each task runs one loader transformation step or one indicator computation, produces a per-step canonical record (`ingestion_run` / `indicator_result_set`), and emits OpenLineage events.
+**One project apply = one row in `runs` = a DAG of `tasks`.** Current v1 `apply` runs schedule loader-invocation tasks; each task opens one `ingestion_run` carrying the loader's declared transformation steps. `indicator_only` runs schedule indicator computation tasks, each producing an `indicator_result_set`. Both task kinds can emit OpenLineage events.
 
 **Architectural rules at a glance:**
 
-- **Run state lives in the global orchestration DB** (`runs` and `tasks` tables); per-step canonical state lives in the project spatial DB. Tasks reference their per-step record via foreign key.
+- **Run state lives in the global orchestration DB** (`runs` and `tasks` tables); canonical task outputs live in the project spatial DB. Tasks reference their `ingestion_run` or `indicator_result_set` record via foreign key.
 - **DAG built at apply time** from typed loader/indicator metadata. Cycles defended in depth (sync should already reject).
 - **Loader DAG runs to completion before indicator DAG** in v1; v2 may interleave.
 - **Bounded concurrency.** asyncio for I/O-bound tasks (default 16 in-flight); `ProcessPoolExecutor` for CPU-bound tasks (default `cpu_count()-1`). Each task declares `worker_profile = "io" | "cpu"`.
-- **Idempotency at task dispatch.** A task that matches an existing `succeeded` per-step record (loader `idempotency_key`; indicator `(slug, fingerprint, scenario_id, network_mode)`) reuses it without invoking the runtime. **This is the resume mechanism.**
+- **Idempotency at task dispatch.** Indicator tasks that match an existing `succeeded` result-set can reuse it without invoking the runtime. Loader tasks open or reuse a deterministic `ingestion_run` identity; current v1 still runs the loader body so downstream loaders receive in-memory results, while the idempotency key preserves lineage correctness and stale-reuse protection.
 - **Failure propagates downward.** A failed task marks descendants `skipped`; independent branches continue. **Critical task** = one whose output any indicator transitively requires; failed critical task → run goes to `failed`. Otherwise `partial_success`.
 - **Cancellation is cooperative.** Workers honor a token at boundaries (between transformation steps, between bulk-write batches).
 - **One apply at a time per `(project_id, scenario_id)` in v1.** Re-issuing while one is running returns the in-flight run.
@@ -66,7 +66,7 @@ flowchart TD
 | Term | Meaning |
 |---|---|
 | **Run** | One project apply. One row in `runs`. Has a `config_snapshot_id`, an intent (which loaders/indicators), a status, and a parent of N tasks. |
-| **Task** | One unit of work inside a run. Either a single loader `transformation_step` or one indicator computation. One row in `tasks`. Carries a foreign key to its produced per-step record (`ingestion_run_id` or `indicator_result_set_id`). |
+| **Task** | One unit of work inside a run. In current v1, either one loader invocation or one indicator computation. One row in `tasks`. Carries a foreign key to its produced canonical record (`ingestion_run_id` or `indicator_result_set_id`). |
 | **DAG** | The directed graph of tasks for a run, derived at apply time from typed loader/indicator declarations. |
 | **Orchestrator** | The component that owns the lifecycle of a run: builds the DAG, dispatches ready tasks, aggregates status, emits events, handles cancellation. Implements the orchestrator port. |
 | **Worker** | An execution slot that runs one task at a time. v1 has two worker pools (asyncio for I/O-bound, ProcessPool for CPU-bound). |
@@ -82,7 +82,7 @@ flowchart TD
 | `config_snapshot_id` | uuid → `project_config_snapshots.id` | reproducibility anchor |
 | `kind` | enum | `apply` (**ingest-only**: the loader chain, no indicator tasks — the pipeline the Explore map auto-triggers) \| `partial_apply` (reserved: subset re-ingest) \| `indicator_only` (indicator computation against already-ingested state; launched by `POST …/indicators/run`, referencing the last successful ingest's snapshot — no new snapshot) |
 | `intent_json` | json | the resolved selection of loaders + indicators for this run; audit-only, planner uses the snapshot |
-| `scenario_id` | uuid \| null | baseline = NULL; **active in v1**. References `catalog.scenario.id`. Flows from this column to every task's per-step record (`ingestion_run.scenario_id`, `indicator_result_set.scenario_id`) and into all repository reads dispatched by the run. |
+| `scenario_id` | uuid \| null | baseline = NULL; **active in v1**. References `catalog.scenario.id`. Flows from this column to every task's canonical output record (`ingestion_run.scenario_id`, `indicator_result_set.scenario_id`) and into all repository reads dispatched by the run. |
 | `status` | enum | `pending`, `running`, `succeeded`, `partial_success`, `failed`, `cancelled` |
 | `started_at` | timestamp | |
 | `completed_at` | timestamp \| null | |
@@ -103,18 +103,18 @@ A **run is an immutable execution record.** Re-applying the same project with th
 | `id` | uuid | |
 | `run_id` | uuid → `runs.id` | parent run |
 | `kind` | enum | `loader_step` \| `indicator_compute` \| `materialize` |
-| `node_ref` | text | for `loader_step`: `<provider>.<integration_role>.<transformation_step>`. For `indicator_compute`: indicator slug. For `materialize`: indicator slug + materialization kind. |
+| `node_ref` | text | for `loader_step`: `<integration_role>` or `<provider>.<integration_role>` for the loader invocation. For `indicator_compute`: indicator slug. For `materialize`: indicator slug + materialization kind. |
 | `depends_on_task_ids` | json (array of uuid) | DAG edges within this run |
 | `status` | enum | `pending`, `ready`, `running`, `succeeded`, `failed`, `skipped`, `cancelled` |
 | `ingestion_run_id` | uuid \| null | FK to `catalog.ingestion_run.id` for loader_step / materialize tasks |
 | `indicator_result_set_id` | uuid \| null | FK to `curated.indicator_result_set.id` for indicator_compute tasks |
 | `started_at` | timestamp \| null | |
 | `completed_at` | timestamp \| null | |
-| `error` | text \| null | task-level error (the per-step record carries the canonical error detail) |
+| `error` | text \| null | task-level error (the canonical output record carries the canonical error detail) |
 | `attempt` | int | 1 in v1; reserved for future retry logic |
 | `created_at` | timestamp | |
 
-Critical relationship: **the task is the orchestration object; the per-step record is the canonical-state object.** They live in different DBs (global orchestration vs project spatial), connected by the FK on the task. This separation is intentional: orchestration history (failed attempts, retries, cancellations) lives in the orchestration DB; canonical state (which observations exist, which result_sets are current) lives in the project spatial DB.
+Critical relationship: **the task is the orchestration object; the linked `ingestion_run` or `indicator_result_set` is the canonical-state object.** They live in different DBs (global orchestration vs project spatial), connected by the FK on the task. This separation is intentional: orchestration history (failed attempts, retries, cancellations) lives in the orchestration DB; canonical state (which observations exist, which result_sets are current) lives in the project spatial DB.
 
 ## Concrete schemas (API surface)
 
@@ -180,7 +180,7 @@ Task
                                             "indicator_compute",
                                             "materialize"]
   node_ref                          str
-                                                       # loader_step: "<provider>.<integration_role>.<step>"
+                                                       # loader_step: "<integration_role>"
                                                        # indicator_compute: "<indicator_slug>"
                                                        # materialize: "<indicator_slug>:<kind>"
   depends_on_task_ids               list[UUID]         = []
@@ -208,7 +208,7 @@ Task
 
   error                             ProblemDetails | None = None
                                                        # canonical detail still
-                                                       # lives on the per-step
+                                                       # lives on the canonical
                                                        # record's error field
 
   reuse                             ReuseInfo | None   = None
@@ -330,7 +330,7 @@ table), the two run kinds build two different DAGs:
 flowchart TD
     snap["config_snapshot"] --> kind{"run.kind"}
     kind -->|apply| lchain["Resolve loader chain<br/>(ProjectConfig → loaders + sources)"]
-    lchain --> steps["Expand loaders to transformation_steps<br/>= one task per step (NO indicator tasks)"]
+    lchain --> steps["Expand loaders to loader tasks<br/>(current v1: one task per loader invocation,<br/>NO indicator tasks)"]
     kind -->|indicator_only| probe["resolve_indicator_run_args<br/>(probe prior features / observations / result-sets)"]
     probe --> rev1["Reverse-walk indicator dependencies<br/>(IndicatorResultInput chain)"]
     rev1 --> ind_tasks["One task per schedulable indicator"]
@@ -345,8 +345,8 @@ flowchart TD
 Algorithm, **`apply` (loader-only)**:
 
 1. Resolve the loader chain for the snapshot (`ProjectConfig` → loaders + sources + params per integration_role).
-2. Expand each included loader into one task per declared `transformation_step` (preserving step order within the loader).
-3. Compute edges: a loader's later step depends on its earlier steps (intra-loader ordering); a loader depends on the last step of each of its `upstream_loaders`.
+2. Expand each included loader into one task per loader invocation. The task runs that loader's declared `transformation_steps` in order.
+3. Compute edges: a loader task depends on the task for each of its `upstream_loaders`.
 4. Detect cycles defensively (sync should already reject; this is defense in depth).
 5. Persist all `tasks` rows under the new `run_id`. Mark tasks with no incomplete predecessors as `ready`.
 
@@ -391,7 +391,7 @@ while run.status == "running":
 | HTTP fetch, DB read/write, file I/O | `asyncio` task | I/O-bound; one process, many concurrent in-flight; cheap |
 | OSM PBF processing, rasterio reads, network analysis (rustworkx), zonal stats, large geopandas operations | `ProcessPoolExecutor` | CPU-bound; bypasses the GIL; work is parallelizable across cores |
 
-Each loader step / indicator declares its profile with a `worker_profile: "io" | "cpu"` attribute on its decorator. The orchestrator dispatches accordingly. Mixed-profile tasks run on the CPU pool by default.
+Each loader task / indicator declares its profile with a `worker_profile: "io" | "cpu"` attribute on its decorator. The orchestrator dispatches accordingly. Mixed-profile tasks run on the CPU pool by default.
 
 Bounded concurrency:
 
@@ -404,16 +404,18 @@ Both are configurable per-deployment; defaults are conservative for laptop deplo
 
 Before invoking the loader/indicator runtime, the worker checks the duplicate-run guard for that task's identity:
 
-- **`loader_step` tasks** key on `(idempotency_key)` against `catalog.ingestion_run` (where the key is composed per `06_CANONICAL_DATA_MODEL.md`, "Ingestion idempotency").
+- **`loader_step` tasks** key on `(idempotency_key)` against `catalog.ingestion_run` (where the key is composed per `06_CANONICAL_DATA_MODEL.md`, "Ingestion idempotency"). Current v1 treats this as a loader-run identity/reuse guard, but still invokes the loader body so downstream loaders receive `LoaderRunResult` objects in memory.
 - **`indicator_compute` tasks** key on `(indicator_slug, input_fingerprint, scenario_id, network_mode)` against `curated.indicator_result_set`. `network_mode` (the apply's `street_network.profile`) is a parallel run dimension beside `scenario_id` — stamped on `indicator_result_set` (not on `runs`), and folded into `input_fingerprint`, so walk/bike/car applies never collide. See `06_CANONICAL_DATA_MODEL.md`.
 
-If a `succeeded` per-step record already exists with matching identity, the worker:
+If a `succeeded` indicator result-set already exists with matching identity, the worker:
 
-1. Records the existing record's id on the task (`ingestion_run_id` / `indicator_result_set_id`).
+1. Records the existing result-set id on the task (`indicator_result_set_id`).
 2. Marks the task `succeeded` without invoking the runtime.
 3. Emits a "reused" event (OpenLineage `RUNNING_AS_PLANNED` with a `reused: true` facet).
 
-This makes **re-applying a previously-applied snapshot a no-op** when nothing has changed, and makes **resume after partial failure free**: re-running a `failed` run reuses the `succeeded` tasks and re-runs only the `failed` and `skipped` ones.
+For loader tasks, current v1 records/reuses the matching `ingestion_run_id` but executes the loader body under that identity. Canonical writes are idempotent on the repository identity keys and retire/insert semantics. A future read-back path can make unchanged loader tasks a true no-op without changing the public model.
+
+This makes indicator re-runs a no-op when nothing has changed, and gives loader re-runs stable lineage while avoiding stale-output reuse. Resume after partial failure reuses successful canonical records where the runtime supports read-back/no-op behavior and re-runs unfinished work otherwise.
 
 This is the core payoff of the idempotency work done in earlier iterations.
 
@@ -421,15 +423,15 @@ This is the core payoff of the idempotency work done in earlier iterations.
 
 When a task transitions to `failed`:
 
-1. The task's per-step record is `failed` (already set by the loader/ indicator runtime).
+1. The task's canonical output record is `failed` (already set by the loader/indicator runtime).
 2. All descendants in the DAG transition to `skipped` with an `error` referencing the failing task id.
 3. Other independent branches continue to run.
 
 When a task transitions to `cancelled` (via run-level cancellation):
 
-1. In-flight tasks receive a cooperative cancellation signal (workers check the cancellation token at boundaries: between transformation_steps in a loader, between bulk-write batches in an indicator, before each `nearest_pois`-style operation).
+1. In-flight tasks receive a cooperative cancellation signal (workers check the cancellation token at boundaries: between major loader phases, between bulk-write batches in an indicator, before each `nearest_pois`-style operation).
 2. Pending tasks that have not yet started are marked `cancelled`.
-3. A task's per-step record transitions to its own `cancelled` state.
+3. A task's canonical output record transitions to its own `cancelled` state.
 
 ### Run status aggregation
 
@@ -508,7 +510,7 @@ Each event:
 
 ### Per-task emission (opt-in)
 
-Per-task OpenLineage events (one per `ingestion_run` and one per `indicator_result_set`) are emitted only when `DeploymentConfig.lineage.emit_per_task = true`. Default is `false` for v1's single-machine deployment, where the higher event volume has no consumer (no lineage UI, no audit dashboard ships in v1). When enabled, per-task events carry a `parentRun` facet pointing at the run-level event — the canonical OpenLineage parent/child mechanism — and the per-step contracts in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md) and [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md) apply.
+Per-task OpenLineage events (one per `ingestion_run` and one per `indicator_result_set`) are emitted only when `DeploymentConfig.lineage.emit_per_task = true`. Default is `false` for v1's single-machine deployment, where the higher event volume has no consumer (no lineage UI, no audit dashboard ships in v1). When enabled, per-task events carry a `parentRun` facet pointing at the run-level event — the canonical OpenLineage parent/child mechanism — and the ingestion / indicator contracts in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md) and [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md) apply.
 
 Operators running GHSCI behind an OpenLineage HTTP collector (Marquez, OpenLineage Proxy, etc.) flip the flag and get full per-task lineage; the single-laptop default keeps emission cheap.
 
@@ -632,7 +634,7 @@ The legacy file mapping below is **reference for understanding** — which patte
 | `indicator_run_planner.py` (74 LOC) | How indicator dependency resolution was approximated. |
 | `job_runner.py` + `job_executor.py` + `step_manager.py` | Failure / retry edge cases observed in production. |
 | `jobs_store.py` (620 LOC) | The old "jobs" semantics that the new `runs` + `tasks` model supersedes (concept reduction: jobs and runs were two names for the same thing). |
-| `job_logs.py`, `job_paths_resolver.py`, `job_status.py` | Per-step error/path/status helpers — concepts subsumed by the per-step canonical records (`ingestion_run`, `indicator_result_set`) in the new model. |
+| `job_logs.py`, `job_paths_resolver.py`, `job_status.py` | Error/path/status helpers — concepts subsumed by the canonical output records (`ingestion_run`, `indicator_result_set`) in the new model. |
 
 ### What disappears in the cutover
 
@@ -640,7 +642,7 @@ The "job" terminology disappears from the public API entirely. Every "job" today
 
 - A *run* (project-level apply, tracked in `runs`).
 - A *task* (one DAG node, tracked in `tasks`).
-- A per-step canonical record (`ingestion_run` or `indicator_result_set`).
+- A canonical output record (`ingestion_run` or `indicator_result_set`).
 
 External `/api/v1/jobs/*` endpoints stay live during build-out and are removed alongside the legacy code in Phase 11.
 
@@ -655,7 +657,7 @@ External `/api/v1/jobs/*` endpoints stay live during build-out and are removed a
 | External dependencies | none added | none added |
 
 The architectural goal is **concept reduction** (collapse jobs + runs
-+ steps into the run/task/per-step trio) and **module reduction**
++ steps into the run/task/canonical-output trio) and **module reduction**
 (7 files in one module replace 19 files spread across services). The deletion happens in one phase precisely because the new code has been running in parallel — the cutover is a coordinated PR per logical group, not a long incremental refactor.
 
 ### Migration sequence (parallel build-out, en-bloc cutover)
@@ -689,18 +691,18 @@ These are explicitly deferred. The v1 reference implementation is correct and ob
 The orchestration contract is validated when:
 
 1. **Apply round-trip.** A user clicks Apply on a fresh project; the run advances through `pending → running → succeeded`; every indicator's `result_set` has `status='succeeded'`; SSE events correlate to task transitions; OpenLineage events emit at run + task level.
-2. **Resume.** Killing the process mid-apply leaves the run with some `succeeded` tasks and some `running` tasks. Re-issuing the apply transitions `running` tasks to `failed` (orphan detection on restart) and creates a new run that reuses `succeeded` per-step records via idempotency, re-running only the unfinished tasks.
+2. **Resume.** Killing the process mid-apply leaves the run with some `succeeded` tasks and some `running` tasks. Re-issuing the apply transitions `running` tasks to `failed` (orphan detection on restart) and creates a new run that reuses canonical records where available, re-running loader bodies as needed to reconstruct in-memory downstream inputs.
 3. **Partial success.** Forcing one non-critical indicator to fail results in `partial_success` with other indicators' results present and queryable.
 4. **Cancellation.** `POST /runs/{id}/cancel` during a long-running task transitions in-flight tasks to `cancelled` within one cooperative-checkpoint window (≤ several seconds for typical work).
-5. **Idempotent re-apply.** Re-issuing an `apply` for an unchanged snapshot creates a new run whose tasks all reuse prior `succeeded` per-step records (no kernel/loader bodies run).
+5. **Idempotent re-apply.** Re-issuing an `apply` for an unchanged snapshot creates a new run whose loader tasks reuse the same logical `ingestion_run` identities while re-executing the loader bodies in current v1; indicator tasks can skip execution when their result-set fingerprint already exists.
 6. **No standalone process.** `pip install -e .` and `uvicorn ghsci.api:create_app --factory` is sufficient to run the entire orchestrator. No Redis, no broker, no scheduler daemon.
 
 ## Cross-references
 
 - `02_DATABASE_ARCHITECTURE.md` — `runs`/`tasks` table schemas in the global orchestration DB.
-- `06_CANONICAL_DATA_MODEL.md` — per-step records (`ingestion_run`, `indicator_result_set`) the orchestrator wires to via FK.
-- `05_DATA_PIPELINE.md` — loader DAG semantics; loader transformation steps become orchestration tasks.
-- `10_INDICATOR_EXECUTION.md` — indicator planner/worker mechanics; the planner is invoked per orchestration task.
+- `06_CANONICAL_DATA_MODEL.md` — canonical output records (`ingestion_run`, `indicator_result_set`) the orchestrator wires to via FK.
+- `05_DATA_PIPELINE.md` — loader DAG semantics; current v1 loader invocations become orchestration tasks.
+- `10_INDICATOR_EXECUTION.md` — indicator planner/worker mechanics; the planner is invoked for indicator orchestration tasks.
 - `04_CONFIGURATION_MANAGEMENT.md` — save vs apply; apply creates a run.
 - `14_SCENARIO_ARCHITECTURE.md` — `scenario_id` reservation on `runs`.
 - `20_MIGRATION_STRATEGY.md` Phase 7 — the orchestration refactor sequence.

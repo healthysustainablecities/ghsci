@@ -3,7 +3,6 @@
 **Goal.** Replace the M5 placeholder CSV-backed `GhsPopLoader` with the architecture-specified raster pipeline: rasterio + rio-cogeo + exactextract. The loader contract (`@source_loader`, `fetch_raw`/`standardize`/`to_curated`) does not change; the implementations of `standardize` and `to_curated` swap.
 
 **Inputs.**
-- Concept inventory: `M7_LEGACY_AUDIT.md`.
 - Architecture contracts: `05_DATA_PIPELINE.md` (Standardized `raster_v1`, large-raster reading pattern), `19_POPULATION_VERTICAL_SLICE.md` (claim 3: `population_total` is the canonical observation; claim 11: reprojection policy).
 - Current placeholder: `src/ghsci/loaders/builtins/population.py` (CSV path; declares `standardized_contract="raster_v1"` already).
 

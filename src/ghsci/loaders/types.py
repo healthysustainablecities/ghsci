@@ -268,6 +268,16 @@ class DeriveHook(Protocol):
     ) -> CuratedWriteBatch: ...
 
 
+class BuildFiltersHook(Protocol):
+    """Optional loader classmethod: declare the Filter-phase filters for this layer,
+    built from its validated params. Runs AFTER Build, BEFORE Validate/Persist — the
+    runner applies the returned filters to the ``CuratedWriteBatch`` via
+    ``loaders.filters.apply_filters``. Loaders with nothing to filter omit it (the
+    Filter phase is then a no-op). Return type is ``list[FeatureFilter]``."""
+
+    def __call__(self, params: dict[str, Any]) -> list[Any]: ...
+
+
 class LoaderHooks(Protocol):
     """The full optional-hook surface a loader class MAY implement — the single
     declarative home for the contract previously discoverable only by reading
@@ -287,10 +297,12 @@ class LoaderHooks(Protocol):
     resolve_runtime_params: ResolveRuntimeParamsHook
     source_fingerprint: SourceFingerprintHook
     external_file_reports: ExternalFileReportsHook
+    build_filters: BuildFiltersHook
     derive: DeriveHook
 
 
 __all__ = [
+    "BuildFiltersHook",
     "CuratedWriteBatch",
     "DeriveHook",
     "ExpectationSet",

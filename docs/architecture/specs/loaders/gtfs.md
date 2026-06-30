@@ -58,11 +58,11 @@ time windows, NACTO frequency thresholds, GTFS route_types) pinned in
 | `transitland_api_key` | `str \| None` | `None` | Transitland feeds only | Transitland API key, injected by the resolver from `DeploymentConfig.gtfs.transitland_api_key` (the single config source). Mobility Database feeds need none. |
 | `representative_date` | `str` | — | always | `YYYYMMDD` service day for the headway computation. No auto-pick — the loader fails loud if the feed doesn't run on this date. |
 | `time_window` | `TCQSMTimeWindow` | `weekday_am_peak` | — | TCQSM time-of-day bucket. Default matches the legacy GHSCI v0 paper window (weekday AM peak 07:00-10:00). |
-| `threshold_class` | `NACTOFrequencyClass` | `frequent_20` | — | NACTO frequency-class threshold; stops with `headway_min` ≤ this pass the indicator gate. `frequent_30` gives bit-exact Boeing & Higgs (2022) parity. |
+| `threshold_class` | `NACTOFrequencyClass` | `frequent_20` | — | NACTO frequency-class threshold; stops with `headway_min` ≤ this pass the indicator gate. `frequent_30` is a 30-min headway class (Boeing & Higgs 2022). |
 | `route_types` | `list[RouteType] \| None` | `None` | — | Filter trips to these GTFS `route_type` codes. `None` keeps all 10 supported types. |
 | `agency_ids` | `list[str] \| None` | `None` | — | Filter trips to these `agency_id`s. `None` keeps all agencies. |
 | `interpolate_stop_times` | `bool` | `False` | — | When `True`, linearly interpolate null `stop_times` arrival/departure times per trip. Opt-in for older feeds; clean post-2018 feeds don't need it. |
-| `legacy_no_direction_split` | `bool` | `False` | — | When `True`, skip the per-direction split + min-across-directions aggregation, restoring bit-exact GHSCI v0 paper parity. |
+| `legacy_no_direction_split` | `bool` | `False` | — | When `True`, skip the per-direction split + min-across-directions aggregation, reproducing the GHSCI v0 paper's headway calc. |
 | `source_record_ref_prefix` | `str` | `pt_stop` | — | Prefix for each emitted feature's `source_record_ref` (`{prefix}_{feed_id}:{stop_id}`). |
 
 `feed_paths` is rejected when empty; `representative_date` is rejected
@@ -143,18 +143,7 @@ inventory").
 - `FileNotFoundError` — a feed file in `feed_paths` does not exist
   (raised in `source_fingerprint`).
 
-## 7. Legacy parity
-
-The default workflow follows the Conveyal R5 / OpenTripPlanner
-convention (per-direction split, then MIN headway). Two knobs restore
-GHSCI v0 paper parity: `legacy_no_direction_split=True` uses the
-un-split `mean_headway` directly (the legacy formula under-reported
-headway on bidirectional rail), and `threshold_class="frequent_30"`
-matches Boeing & Higgs (2022). v2 deliberately deletes the legacy
-`get_weekly_extract_start_date` heuristic (~100 LOC of magic) —
-`representative_date` is required with no auto-pick.
-
-## 8. References
+## 7. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
 - [`11_INDICATOR_CATALOG.md`](../../11_INDICATOR_CATALOG.md) — the transit-access indicators that consume `pt_stop` headway
