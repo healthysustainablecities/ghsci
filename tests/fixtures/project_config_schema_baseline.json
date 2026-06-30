@@ -267,6 +267,7 @@
             "value": null
           },
           "description": "Drop open spaces whose public area (hectares) is below ``value``. Applied in\nthe ingestion Filter phase; off by default (keep every detected open space).\nAdvanced setting.",
+          "title": "Minimum public area",
           "x-ui": {
             "advanced": true
           }
