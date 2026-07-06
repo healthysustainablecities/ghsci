@@ -34,6 +34,7 @@ The full target architecture lives in [`docs/architecture/`](docs/architecture/)
 Plus working references:
 - `LOADER_CONFIGURATION.md` — single-page reference for every loader's knobs, modern-vs-legacy recipes, slug-to-config mapping
 - `specs/loaders/` — per-loader normative specification documents (one `<integration_role>.md` per builtin loader); `specs/README.md` + `specs/SPEC_TEMPLATE.md` define the format and the spec-parity discipline
+- `v2/` — **cloud multi-tenant SaaS** architecture + roadmap (the *additive* P0–P6 track that layers a Postgres/PostGIS cloud edition over the current DuckDB build; the numbered docs 01–20 stay frozen). Note: "the cloud edition" is distinct from the numbered docs' pre-existing "v2 note" / "deferred to v2" usage, which mean *next-phase DuckDB* features.
 
 ## Implementation posture (binding)
 
