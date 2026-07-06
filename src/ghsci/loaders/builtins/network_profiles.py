@@ -1,8 +1,8 @@
 """Declarative travel-mode profiles for ``NetworkLoader``.
 
 A *profile* is the travel mode the routable street network is built for —
-``walking`` / ``cycling`` / ``driving``. Each profile maps to the concrete OSM
-edge-filter knobs the two reader paths need:
+``ghsci_pedestrian`` / ``walking`` / ``cycling`` / ``driving``. Each profile
+maps to the concrete OSM edge-filter knobs the two reader paths need:
 
 - **pyrosm** (offline): ``pyrosm_network_type`` selects pyrosm's
   built-in highway filter; ``edge_excludes`` optionally overrides the
@@ -14,15 +14,17 @@ edge-filter knobs the two reader paths need:
 
 This registry is the single place that knows mode-specific edge rules — it
 replaces the walking-specific constants that used to be hardcoded in
-``network.py`` (the Boeing & Higgs walk regex, ``network_type="walk"``, the
-pyrosm walk-exclude default). Adding a mode = adding one entry; nothing in the
-loader is mode-specific anymore.
+``network.py``. Adding a mode = adding one entry; nothing in the loader is
+mode-specific anymore.
 
-The ``walking`` entry keeps both reader configurations explicit:
-``edge_excludes=None`` leaves pyrosm's built-in walking filter untouched, while
-``overpass_filter`` uses the historical Boeing & Higgs regex for the direct
-OSMnx path. These readers are not graph-identical; choose ``overpass`` when
-OSMnx parity matters, and ``pyrosm`` when offline PBF processing matters.
+``ghsci_pedestrian`` (the default) is the published GHSCI methodology network:
+the Boeing & Higgs 2022 custom Overpass filter under the ``overpass`` reader
+(byte-identical to legacy v0's ``network_analysis.pedestrian`` query, so a
+date-pinned build replicates the published network exactly), and the
+legacy-parity highway-exclude list under ``pyrosm``. ``walking`` / ``cycling``
+/ ``driving`` are the pure OSMnx/pyrosm built-in filters. The two readers are
+not graph-identical; choose ``overpass`` when published/OSMnx parity matters,
+and ``pyrosm`` when offline PBF processing matters.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-NetworkProfile = Literal["walking", "cycling", "driving"]
+NetworkProfile = Literal["ghsci_pedestrian", "walking", "cycling", "driving"]
 
 
 class NetworkProfileSpec(BaseModel):
@@ -41,7 +43,8 @@ class NetworkProfileSpec(BaseModel):
 
     pyrosm_network_type: str
     """pyrosm ``get_network(network_type=...)`` value
-    (``"walking"`` / ``"cycling"`` / ``"driving"``)."""
+    (``"walking"`` / ``"cycling"`` / ``"driving"`` — ``ghsci_pedestrian``
+    builds on pyrosm's ``"walking"`` type)."""
 
     osmnx_network_type: str
     """osmnx ``graph_from_polygon(network_type=...)`` value for the overpass
@@ -57,21 +60,42 @@ class NetworkProfileSpec(BaseModel):
     osmnx use its built-in filter for ``osmnx_network_type``."""
 
 
-# Boeing & Higgs 2022 pedestrian filter — the historical overpass default that
-# used to be hardcoded in ``NetworkLoader._read_overpass_to_graph``.
-_LEGACY_WALK_OVERPASS_FILTER = (
+# Boeing & Higgs 2022 pedestrian filter — byte-identical to legacy v0's
+# ``network_analysis.pedestrian`` Overpass query (config.yml), the published
+# GHSCI street-network definition.
+_GHSCI_PEDESTRIAN_OVERPASS_FILTER = (
     '["highway"]["area"!~"yes"]'
     '["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]'
     '["foot"!~"no"]["service"!~"private"]["access"!~"private"]'
 )
 
+# Legacy-parity pyrosm highway-exclude list (keeps ``cycleway``) — the closest
+# pyrosm equivalent of the Overpass filter above; the overpass reader remains
+# the parity-exact path.
+_GHSCI_PEDESTRIAN_EDGE_EXCLUDES = [
+    "motor",
+    "proposed",
+    "construction",
+    "abandoned",
+    "platform",
+    "raceway",
+    "motorway",
+    "motorway_link",
+]
+
 
 NETWORK_PROFILES: dict[str, NetworkProfileSpec] = {
+    "ghsci_pedestrian": NetworkProfileSpec(
+        pyrosm_network_type="walking",
+        osmnx_network_type="walk",
+        edge_excludes=_GHSCI_PEDESTRIAN_EDGE_EXCLUDES,
+        overpass_filter=_GHSCI_PEDESTRIAN_OVERPASS_FILTER,
+    ),
     "walking": NetworkProfileSpec(
         pyrosm_network_type="walking",
         osmnx_network_type="walk",
-        edge_excludes=None,  # pyrosm built-in walking filter (current default)
-        overpass_filter=_LEGACY_WALK_OVERPASS_FILTER,  # current overpass default
+        edge_excludes=None,  # pyrosm built-in walking filter
+        overpass_filter=None,  # osmnx built-in walk filter
     ),
     "cycling": NetworkProfileSpec(
         pyrosm_network_type="cycling",

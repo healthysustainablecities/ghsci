@@ -304,7 +304,7 @@ describe('ProjectStore autosave resilience', () => {
 		expect(projectStore.config.codename).toBe('las-palmas');
 		expect(projectStore.config.region.kind).toBe('file');
 		// Missing typed sections fall back to defaults (merged over the snapshot).
-		expect(projectStore.config.street_network?.profile).toBe('walking');
+		expect(projectStore.config.street_network?.profile).toBe('ghsci_pedestrian');
 		expect(put).toHaveBeenCalled(); // persisted a draft → reload stays on the project
 	});
 

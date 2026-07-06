@@ -33,8 +33,8 @@ def las_palmas_example_config(
     auto-picks the region's local UTM zone (Las Palmas → EPSG:32628);
     hardcoding it would carry over to a changed region and project into the
     wrong zone. ``street_network`` / ``sample_points`` / ``accessibility`` /
-    ``poi`` all use their backend defaults (walking, simplify,
-    ``network_buffer_sum``, …) — identical to the values the old TS factory set
+    ``poi`` all use their backend defaults (``ghsci_pedestrian``, simplify,
+    ``unique_cell_mean``, …) — identical to the values the old TS factory set
     explicitly.
     """
     return ProjectConfig(

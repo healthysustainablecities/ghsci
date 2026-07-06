@@ -43,7 +43,7 @@ from pydantic import BaseModel, ConfigDict, PositiveFloat
 from ghsci.indicators.builtins._accessibility_config import _CURATED_CRS
 from ghsci.indicators.builtins._accessibility_core import _reproject
 from ghsci.indicators.builtins.accessibility import (
-    _compute_intersection_flags,
+    _intersection_points,
     _load_sample_points,
     _routing_structures,
 )
@@ -68,8 +68,11 @@ class IntersectionCountParams(BaseModel):
 
     ``intersection_count_tolerance_m`` matches the density producer's default
     (legacy ``network.intersection_tolerance`` = 12 m → ``ox.consolidate_
-    intersections`` clusters), so the covariate count matches the published
-    reference. ``None`` (opt-in) counts every degree≥3 node."""
+    intersections`` cluster centroids counted directly, never snapped to
+    nodes), so the covariate count matches the published reference. ``None``
+    (opt-in) counts every degree≥3 node. Seeded from
+    ``street_network.intersection_count_tolerance_m``; a per-slug
+    ``indicators.overrides`` entry wins."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -165,11 +168,19 @@ def _count_region_intersections(
 ) -> tuple[Any, int, float] | None:
     """``(region_feature, intersection_count_inside_region, area_km2)`` or None.
 
-    Loads the (buffered) routing graph from the network sentinel, computes the
-    per-node intersection flags via the shared ``_compute_intersection_flags``
-    (same tolerance the density producer uses), then geometrically clips to the
-    unbuffered analysis region: reproject the region polygon into the network
-    metric CRS and count only flagged nodes inside it."""
+    Loads the (buffered) routing graph from the network sentinel, derives the
+    intersection locations via the shared ``_intersection_points`` (same
+    tolerance the density producer uses — consolidated cluster centroids
+    counted directly, legacy semantics, never snapped to nodes), then
+    geometrically clips to the unbuffered analysis region: reproject the
+    region polygon into the network metric CRS and count only points inside
+    it.
+
+    Residual documented difference vs legacy v0: legacy's region covariate
+    sums the per-grid-cell counts over cells intersecting the study region;
+    v2 clips the intersection points to the region polygon directly (no
+    grid-cell detour), so counts can differ where cells straddle the region
+    boundary."""
     from ghsci.loaders.builtins._network_io import network_crs as _net_crs
 
     region_feat = _unbuffered_region(inputs["region"])
@@ -182,7 +193,7 @@ def _count_region_intersections(
     graph, rx_graph, _coords, kdtree, _nid_to_idx = _routing_structures(sentinel)
     if kdtree is None:
         return None
-    flags = _compute_intersection_flags(
+    points = _intersection_points(
         rx_graph=rx_graph,
         kdtree=kdtree,
         intersection_count_tolerance_m=tolerance_m,
@@ -192,13 +203,11 @@ def _count_region_intersections(
         polygon4326, src_crs=_CURATED_CRS, dst_crs=_net_crs(graph)
     )
     prepared = shapely.prepared.prep(region_metric)
-    count = 0
-    for idx, flag in flags.items():
-        if flag != 1:
-            continue
-        x, y = kdtree.data[idx]
-        if prepared.covers(shapely.geometry.Point(float(x), float(y))):
-            count += 1
+    count = sum(
+        1
+        for x, y in points
+        if prepared.contains(shapely.geometry.Point(float(x), float(y)))
+    )
     return region_feat, count, area_km2
 
 

@@ -73,7 +73,14 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
         "How the routable street network is built from OSM "
         "(travel-mode profile, topology tuning, reader)."
     ),
-    "street_network.profile": "Travel mode: walking / cycling / driving.",
+    "street_network.profile": (
+        "Travel mode: ghsci_pedestrian (published filter; default) / walking "
+        "/ cycling / driving."
+    ),
+    "street_network.intersection_count_tolerance_m": (
+        "Merge intersections within this distance in m before counting "
+        "(12 = published); null = degree>=3."
+    ),
     # --- Documentation ------------------------------------------------------
     "documentation": "Authorship / contact metadata (optional).",
 }

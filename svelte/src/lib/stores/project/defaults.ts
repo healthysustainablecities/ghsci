@@ -96,15 +96,17 @@ function defaultDraftSources(): ProjectDraftConfig['sources'] {
 	};
 }
 
-/** Default street-network settings (walking; standard simplified routable graph). */
+/** Default street-network settings (GHSCI pedestrian, published methodology;
+ *  standard simplified routable graph). */
 export function defaultStreetNetwork(): StreetNetwork {
 	return {
-		profile: 'walking',
+		profile: 'ghsci_pedestrian',
 		origin_model: 'street_sample_points',
 		simplify: true,
 		retain_all: false,
 		connection_threshold: null,
-		reader: 'overpass'
+		reader: 'overpass',
+		intersection_count_tolerance_m: 12.0
 	};
 }
 

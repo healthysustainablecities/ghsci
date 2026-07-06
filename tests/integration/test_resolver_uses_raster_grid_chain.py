@@ -222,7 +222,7 @@ def test_street_network_config_maps_to_network_params(
     args = resolve_apply_args(cfg, pb)
     np_ = args.params_by_role["network"]
 
-    assert np_["profile"] == "walking"
+    assert np_["profile"] == "ghsci_pedestrian"  # published-methodology default
     # target_crs is resolver-owned, derived from the project metric_crs.
     assert np_["target_crs"] == "EPSG:25830"
     # street_network knobs forwarded under the loader's field names.
@@ -231,6 +231,8 @@ def test_street_network_config_maps_to_network_params(
     assert np_["pbf_reader"] == "overpass"
     # The destructive routing-graph consolidation knob is gone entirely.
     assert "intersection_tolerance_m" not in np_
+    # The counting tolerance is an indicator seed, never a loader param.
+    assert "intersection_count_tolerance_m" not in np_
     # resolver-owned identity present; no 'override' dict leakage.
     assert "feature_type_id" in np_
     assert "region_record_ref" in np_
