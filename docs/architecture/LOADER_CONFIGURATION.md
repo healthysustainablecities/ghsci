@@ -230,7 +230,7 @@ typed sections (`extra="forbid"`), so no key-stripping is needed.
 | `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
 | `open_space` | `OpenSpaceLoaderParams` | `metric_crs` (resolver-wired; rest are defaults) |
 
-Accessibility/density parameters (`density_formula`, `accessibility_distance_m`,
+Accessibility/density parameters (`accessibility_distance_m`,
 `density_buffer_m`, `intersection_count_tolerance_m`, …) are **not** loader knobs —
 the accessibility computation is a set of scalar `direct` indicators, so they flow
 through the indicator-parameter channel: per-slug `indicators.overrides` →
@@ -266,7 +266,7 @@ choices, and both default to the published methodology:
   `indicators.overrides[slug]`, defaulted to the published value
   (`scoring="binary"`, `formula="sum"`, `reference="within_city"`,
   `output="percent"`, `sample_point_snap="two_node_interpolation"`,
-  `density_formula="unique_cell_mean"`, `intersection_count_tolerance_m=12`).
+  `intersection_count_tolerance_m=12`).
   There is **one slug per metric** (see
   [`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md)).
 

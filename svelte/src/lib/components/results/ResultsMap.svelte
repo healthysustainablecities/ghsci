@@ -12,6 +12,7 @@
 		MapLayerMouseEvent,
 		LngLatLike,
 		ExpressionSpecification,
+		FilterSpecification,
 		FillLayerSpecification,
 		CircleLayerSpecification
 	} from 'maplibre-gl';
@@ -40,6 +41,7 @@
 		scale,
 		grain,
 		filterToValues = false,
+		hideZeroValue = false,
 		pending = false,
 		metricLabel = 'Value',
 		metricUnit = '',
@@ -53,6 +55,9 @@
 		scale: ChoroplethScale;
 		grain: 'grid_cell' | 'sample_point';
 		filterToValues?: boolean;
+		/** Hide zero-value cells (e.g. the population-density map hides empty cells:
+		 *  0 density ⟺ 0 population). Display-only; the data keeps every cell. */
+		hideZeroValue?: boolean;
 		/** A newer metric is loading; dim the choropleth — the previous frame stays
 		 *  painted until the new values arrive, then swaps. */
 		pending?: boolean;
@@ -174,6 +179,12 @@
 	const circlePaint = $derived<CircleLayerSpecification['paint']>(
 		choroplethCirclePaint(ATTR, scale, 0.85, 4, zoomScaling)
 	);
+
+	// Display-only filter: on the population-density map, hide 0-value (0-population)
+	// cells (0 density ⟺ 0 population). `undefined` = show every cell.
+	const mapFilter = $derived<FilterSpecification | undefined>(
+		hideZeroValue ? ['>', ['to-number', ['get', ATTR]], 0] : undefined
+	);
 	const tooltipDescriptor = $derived<TooltipDescriptor>({
 		title: metricLabel,
 		fields: [
@@ -254,10 +265,11 @@
 				<FillLayer
 					id={`${grain}:fill`}
 					paint={fillPaint}
+					filter={mapFilter}
 					onmousemove={onMove}
 					onmouseleave={onLeave}
 				/>
-				<LineLayer id={`${grain}:outline`} paint={fillBase.outline} />
+				<LineLayer id={`${grain}:outline`} paint={fillBase.outline} filter={mapFilter} />
 			{/if}
 		</GeoJSONSource>
 	{/if}
