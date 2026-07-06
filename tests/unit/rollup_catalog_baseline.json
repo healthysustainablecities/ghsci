@@ -13,7 +13,7 @@
       "name": "Regional intersection count",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` clusters), so the covariate count matches the published\nreference. ``None`` (opt-in) counts every degree\u22653 node.",
+        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` cluster centroids counted directly, never snapped to\nnodes), so the covariate count matches the published reference. ``None``\n(opt-in) counts every degree\u22653 node. Seeded from\n``street_network.intersection_count_tolerance_m``; a per-slug\n``indicators.overrides`` entry wins.",
         "properties": {
           "intersection_count_tolerance_m": {
             "anyOf": [
@@ -53,7 +53,7 @@
       "name": "Regional intersection density",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` clusters), so the covariate count matches the published\nreference. ``None`` (opt-in) counts every degree\u22653 node.",
+        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` cluster centroids counted directly, never snapped to\nnodes), so the covariate count matches the published reference. ``None``\n(opt-in) counts every degree\u22653 node. Seeded from\n``street_network.intersection_count_tolerance_m``; a per-slug\n``indicators.overrides`` entry wins.",
         "properties": {
           "intersection_count_tolerance_m": {
             "anyOf": [

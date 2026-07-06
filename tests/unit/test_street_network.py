@@ -330,6 +330,32 @@ def test_loader_pyrosm_resolves_profile(
 
 
 @pytest.mark.unit
+def test_loader_pyrosm_empty_exclude_override_beats_profile_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit EMPTY ``edge_filter_overrides`` means "exclude nothing" and
+    must reach pyrosm as ``[]`` — not silently fall back to ghsci_pedestrian's
+    non-empty profile default (Codex review: falsy-``or`` trap)."""
+    captured = _capture_pyrosm_read(monkeypatch)
+    params = NetworkLoaderParams(
+        feature_type_id=str(uuid4()),
+        profile="ghsci_pedestrian",
+        pbf_reader="pyrosm",
+        edge_filter_overrides=[],
+        target_crs="EPSG:3857",
+    )
+    with pytest.raises(_Stop):
+        NetworkLoader()._build_graph(
+            pbf_path=Path("x.pbf"),
+            region_polygon=sg.box(0.0, 0.0, 1.0, 1.0),
+            params=params,
+            target_crs="EPSG:3857",
+        )
+
+    assert captured["edge_excludes"] == []
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("profile", "expected_filter", "expected_type"),
     [

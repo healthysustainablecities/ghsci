@@ -1196,7 +1196,7 @@
         "retain_all": false,
         "simplify": true
       },
-      "description": "How the routable street network is built from OSM (travel-mode profile,\norigin model, topology tuning, reader). Replaces the former\n``sources.network_overrides``. Omitted = walking defaults (identical to\nprior behaviour)."
+      "description": "How the routable street network is built from OSM (travel-mode profile,\norigin model, topology tuning, reader). Replaces the former\n``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults\n(the published GHSCI pedestrian network)."
     },
     "target_year": {
       "maximum": 2100,

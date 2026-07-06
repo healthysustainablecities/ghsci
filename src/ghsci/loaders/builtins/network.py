@@ -534,8 +534,13 @@ class NetworkLoader:
             graph = self._read_overpass_to_graph(
                 region_polygon=region_polygon,
                 osmnx_network_type=profile_spec.osmnx_network_type,
+                # ``is not None``, not ``or``: only an ABSENT override falls
+                # back to the profile default (a falsy override like "" must
+                # not silently resurrect the profile filter).
                 custom_filter=(
-                    params.overpass_filter_override or profile_spec.overpass_filter
+                    params.overpass_filter_override
+                    if params.overpass_filter_override is not None
+                    else profile_spec.overpass_filter
                 ),
                 retain_all=params.retain_all,
                 overpass_date=params.overpass_date,
@@ -547,8 +552,13 @@ class NetworkLoader:
                 pbf_path=pbf_path,
                 region_polygon=region_polygon,
                 pyrosm_network_type=profile_spec.pyrosm_network_type,
+                # ``is not None``, not ``or``: an explicit empty list means
+                # "exclude nothing" and must not fall back to the profile's
+                # exclude list (ghsci_pedestrian ships a non-empty default).
                 edge_excludes=(
-                    params.edge_filter_overrides or profile_spec.edge_excludes
+                    params.edge_filter_overrides
+                    if params.edge_filter_overrides is not None
+                    else profile_spec.edge_excludes
                 ),
             )
             nodes_gdf, edges_gdf = self._prepare_for_osmnx(nodes_gdf, edges_gdf)

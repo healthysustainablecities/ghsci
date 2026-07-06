@@ -112,8 +112,8 @@ class ProjectConfig(BaseModel):
     street_network: StreetNetworkConfig = StreetNetworkConfig()
     """How the routable street network is built from OSM (travel-mode profile,
     origin model, topology tuning, reader). Replaces the former
-    ``sources.network_overrides``. Omitted = walking defaults (identical to
-    prior behaviour)."""
+    ``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults
+    (the published GHSCI pedestrian network)."""
 
     sample_points: SamplePointsConfig = SamplePointsConfig()
     """Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).
