@@ -170,7 +170,9 @@
 	const previewBufferGeometry = $derived(
 		(previewData?.buffer_geojson as GeoJSON.Geometry | null) ?? null
 	);
-	const previewBbox = $derived(previewData?.bbox ?? null);
+	const previewBbox = $derived(
+		(previewData?.bbox as [number, number, number, number] | null) ?? null
+	);
 	const previewLoading = $derived(regionPreview.isFetching);
 
 	// Map-data freshness → build-status word + dot (single enum→words point for the map
