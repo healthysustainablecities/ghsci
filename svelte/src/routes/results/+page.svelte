@@ -359,6 +359,7 @@
 				{scale}
 				grain={paintedGrain}
 				filterToValues={!isRegion && !!frame}
+				hideZeroValue={frame?.item.slug === 'population_per_sqkm'}
 				metricLabel={isRegion ? metricLabel : paintedLabel}
 				metricUnit={paintedUnit}
 				pending={isRegion ? false : switching}

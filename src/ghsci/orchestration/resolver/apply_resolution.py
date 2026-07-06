@@ -171,16 +171,18 @@ def _shape_apply_args(
     # configs migrate.
     pop_params.pop("cell_size_deg", None)
     # The population grid-PROCESSING knobs (grid_method, grid_size_m, grid_crs,
-    # round_value, the per-cell Filter-phase threshold) come from the typed
+    # round_value) come from the typed
     # ``project_config.population`` section, threaded by ``model_dump()`` spread —
     # the same channel as ``sample_points`` / ``open_space``. The SOURCE identity
     # (``fetch`` / ``source_path``) comes from ``pop_params`` (the SourceSelection;
     # processing keys are stripped there). Resolver-owned identity keys
     # (``feature_type_id`` / ``attribute_key`` / ``unit``) are spread LAST so they
-    # always win. The grid is built COMPLETE by default (no threshold injected);
-    # an operator enables a per-cell threshold via ``population.threshold``.
+    # always win. The grid is ALWAYS built complete — ``population.threshold`` is a
+    # VISUALISATION-only map filter (applied client-side on ``population_total``),
+    # NOT an ingest cell drop, so it is excluded from the loader params here (keeps
+    # the grid complete → aggregations stay unbiased, intersection density intact).
     raster_grid_params: dict[str, Any] = {
-        **project_config.population.model_dump(mode="json"),  # processing (typed)
+        **project_config.population.model_dump(mode="json", exclude={"threshold"}),
         "feature_type_id": str(ft["grid_cell"]),
         "attribute_key": "population_total",
         "unit": "people",

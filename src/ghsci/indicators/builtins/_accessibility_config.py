@@ -161,14 +161,6 @@ class DensityProducerParams(BaseModel):
     """Network-buffer radius for population + intersection density (metres;
     legacy + Higgs et al. 2019 default 1000 m)."""
 
-    density_formula: Literal["network_buffer_sum", "unique_cell_mean"] = (
-        "unique_cell_mean"
-    )
-    """``unique_cell_mean`` (**published GHSCI v0 parity**, the default): mean of
-    reached cells' pre-computed densities. ``network_buffer_sum`` (opt-in):
-    ``Σ(reachable_attr) / (π·buffer_km²)``. The two diverge ~55% on Las
-    Palmas."""
-
     intersection_count_tolerance_m: PositiveFloat | None = 12.0
     """``12.0`` m (**published GHSCI v0**, the default — matches every legacy
     config template's ``network.intersection_tolerance``): the centroid points

@@ -153,7 +153,6 @@ def test_stale_accessibility_draft_is_forward_migrated() -> None:
         **valid,
         "accessibility": {  # removed section from the old schema
             "accessibility_distance_m": 1500.0,
-            "density_formula": "network_buffer_sum",
         },
     }
     # Strict validation rejects the stale key …

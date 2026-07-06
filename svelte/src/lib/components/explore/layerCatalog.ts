@@ -13,7 +13,11 @@ import { paletteRamp } from './palettes';
 import { choroplethScale, type Classification } from '$lib/choropleth';
 import type { LayerStyleOverride, MapPrefs, RenderKind, ResolvedLayerStyle } from './paint';
 import type { LayerManifestEntry } from '$lib/api/layers';
+import type { FilterSpecification } from 'maplibre-gl';
 import { fmt, type TooltipDescriptor } from '$lib/components/map/tooltip';
+
+/** A `Threshold` value-object (mirrors the backend `Threshold`). */
+export type PopThreshold = { enabled?: boolean; value?: number | null };
 
 export interface LayerCatalogEntry {
 	slug: string;
@@ -224,6 +228,27 @@ export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, values: n
 				)
 			: null
 	};
+}
+
+/** MapLibre `filter` for a layer given the project's population `threshold`: on the
+ *  Population choropleth ONLY (`choropleth_attribute === 'population_total'`), hide
+ *  cells with fewer than `value` people. Purely a DISPLAY filter — the curated grid,
+ *  all indicator results, and the region/neighbourhood aggregates keep every cell.
+ *  Returns `undefined` (show every feature) when off or on a non-population layer. */
+export function layerFilter(
+	layer: LayerManifestEntry,
+	threshold?: PopThreshold
+): FilterSpecification | undefined {
+	if (layer.choropleth_attribute !== 'population_total') return undefined;
+	// Explicit threshold set → hide cells below it.
+	if (threshold?.enabled && threshold.value != null) {
+		return ['>=', ['get', 'population_total'], threshold.value];
+	}
+	// Default on the population choropleth: hide EMPTY (0-population) cells — they
+	// carry nothing to show and clutter coastal/rural extents (e.g. GHSL encodes
+	// sea as 0). The curated grid + all indicator results keep every cell; only the
+	// map hides them.
+	return ['>', ['get', 'population_total'], 0];
 }
 
 /** The deterministic MapLibre layer id(s) a layer renders as, by render kind. The

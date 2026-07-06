@@ -7,8 +7,9 @@
 	import { browser } from '$app/environment';
 	import { VectorTileSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { type LayerManifestEntry } from '$lib/api/layers';
-	import { layerPaint } from './layerCatalog';
+	import { layerPaint, layerFilter } from './layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
 
 	let { layer, version = null }: { layer: LayerManifestEntry; version?: string | null } = $props();
 
@@ -32,6 +33,10 @@
 	// geojson transport. Reading the reactive store keeps it live.
 	const values = $derived(layer.choropleth_stats?.percentiles ?? []);
 	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
+
+	// Population-threshold DISPLAY filter (same predicate as GeoJsonLayer); hides
+	// sub-threshold cells on the Population choropleth. Data stays complete.
+	const filter = $derived(layerFilter(layer, projectStore.config.population?.threshold));
 </script>
 
 {#if layer.tile_url_template}
@@ -51,11 +56,13 @@
 				id={`${layer.type_slug}:fill`}
 				sourceLayer={layer.type_slug}
 				paint={paint.choropleth?.fill ?? paint.fill.fill}
+				{filter}
 			/>
 			<LineLayer
 				id={`${layer.type_slug}:outline`}
 				sourceLayer={layer.type_slug}
 				paint={paint.choropleth?.outline ?? paint.fill.outline}
+				{filter}
 			/>
 		{:else if layer.render_as === 'line'}
 			<LineLayer id={`${layer.type_slug}:line`} sourceLayer={layer.type_slug} paint={paint.line} />

@@ -1432,7 +1432,6 @@ def test_resolver_forwards_accessibility_pipeline_sections(
                 "sp_distance_fresh_food_market_m": {"accessibility_distance_m": 500.0},
                 "sp_local_nh_avg_pop_density": {
                     "density_buffer_m": 800.0,
-                    "density_formula": "unique_cell_mean",
                     "intersection_count_tolerance_m": 12.0,
                 },
             }
@@ -1465,7 +1464,6 @@ def test_resolver_forwards_accessibility_pipeline_sections(
     )
     dens = by_slug["sp_local_nh_avg_pop_density"]
     assert dens["density_buffer_m"] == 800.0
-    assert dens["density_formula"] == "unique_cell_mean"
     assert dens["intersection_count_tolerance_m"] == 12.0
 
     poi = args.params_by_role["poi"]
