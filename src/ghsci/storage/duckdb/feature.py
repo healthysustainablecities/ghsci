@@ -31,6 +31,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_all_dicts,
     fetch_one_dict,
     placeholders,
+    retire_current_by_ids,
 )
 from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
@@ -247,27 +248,22 @@ class DuckdbFeatureRepository:
                 new_ids.append(new_id)
                 inserts.append((new_id, write))
 
-            # Bulk retire — chunk row-value IN to avoid binder blow-up.
-            # Bulk retire — group by (feature_type_id, source_id) for
-            # the same DuckDB-row-value-IN-pathology reason documented
-            # in the lookup above.
+            # Bulk retire — group by (feature_type_id, source_id) for the
+            # same DuckDB-row-value-IN pathology documented in the lookup
+            # above; retire_current_by_ids chunks the ref list per group.
             retire_groups: dict[tuple[str, str], list[str]] = defaultdict(list)
             for ftype, src, ref in retire_identities:
                 retire_groups[(ftype, src)].append(ref)
-            _RETIRE_CHUNK = 5000
             for (ftype, src), refs in retire_groups.items():
-                for start in range(0, len(refs), _RETIRE_CHUNK):
-                    chunk_refs = refs[start : start + _RETIRE_CHUNK]
-                    ph = placeholders(len(chunk_refs))
-                    self._con.execute(
-                        "UPDATE curated.feature SET valid_to = ?, "
-                        "is_current = FALSE "
-                        "WHERE is_current = TRUE "
-                        "AND feature_type_id = ? "
-                        "AND source_id = ? "
-                        f"AND source_record_ref IN ({ph})",
-                        [now, ftype, src, *chunk_refs],
-                    )
+                retire_current_by_ids(
+                    self._con,
+                    table="curated.feature",
+                    id_column="source_record_ref",
+                    ids=refs,
+                    now=now,
+                    extra_predicate="AND feature_type_id = ? AND source_id = ?",
+                    extra_params=[ftype, src],
+                )
 
             # Orphan retirement, keyed on the ingestion run. The incoming
             # batch's ingestion run is authoritative for its (feature_type_id,
