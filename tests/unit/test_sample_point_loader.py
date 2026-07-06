@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import networkx as nx
 import pytest
@@ -1199,3 +1199,135 @@ def test_derive_collapses_reciprocal_edges(
     )
     # One direction walked: points at 0, 30, 60 m → 3 (not 6).
     assert len(batch.features) == 3
+
+
+def _make_open_space_upstream(polygons_4326: list[Any]) -> LoaderRunResult:
+    """OpenSpaceLoader-shaped upstream: ``open_space`` features in canonical
+    EPSG:4326 (the loader reprojects them into the network CRS)."""
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.interfaces.feature import FeatureRow
+
+    feats = [
+        FeatureRow(
+            id=uuid4(),
+            feature_type_id=FeatureTypeId(uuid4()),
+            type_slug="open_space",
+            source_id=DataSourceId(uuid4()),
+            ingestion_run_id=IngestionRunId(uuid4()),
+            geometry_wkb_hex=shapely.wkb.dumps(poly).hex().upper(),
+            name=None,
+            source_record_ref=f"aos_{i}",
+            attributes_json={},
+            valid_from=datetime.now(UTC),
+            valid_to=None,
+            is_current=True,
+            created_at=datetime.now(UTC),
+        )
+        for i, poly in enumerate(polygons_4326)
+    ]
+    return LoaderRunResult(
+        loader_cls=type("FakeOpenSpace", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="open_space",
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": feats},
+    )
+
+
+def _derive_with_open_space(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    exclude: bool,
+    open_space_upstream: LoaderRunResult | None,
+) -> Any:
+    graph = _build_synthetic_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(UUID(int=7)),  # fixed → deterministic feature ids
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(UUID(int=9)),
+            interval_m=30.0,
+            grid_crs="EPSG:3857",
+            exclude_open_space=exclude,
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    upstreams = {
+        "region": _make_region_upstream(),
+        "network": _make_network_upstream(graph, tmp_path),
+        "raster_grid": _make_grid_upstream(num_cells=4),
+    }
+    if open_space_upstream is not None:
+        upstreams["open_space"] = open_space_upstream
+    return SamplePointLoader().derive(ctx, upstreams)
+
+
+@pytest.mark.unit
+def test_derive_excludes_points_in_open_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Legacy ``_07`` open-space delete: a point intersecting an open_space
+    polygon is dropped; every retained point keeps the exact
+    ``source_record_ref`` it had without the filter (id stability across the
+    toggle). Open-space features arrive in canonical EPSG:4326 and must be
+    reprojected into the (metric) network CRS before the intersects test."""
+    # The synthetic graph is metric (EPSG:3857). Choose a 4326 box whose
+    # 3857 projection covers ONLY the point at (30, 0): lon 30/111319.49
+    # ≈ 0.0002695° → box x∈[22.3, 39.0] m, y∈[-11.1, 11.1] m.
+    open_space = _make_open_space_upstream([sg.box(0.0002, -0.0001, 0.00035, 0.0001)])
+
+    baseline = _derive_with_open_space(
+        tmp_path, monkeypatch, exclude=False, open_space_upstream=open_space
+    )
+    filtered = _derive_with_open_space(
+        tmp_path, monkeypatch, exclude=True, open_space_upstream=open_space
+    )
+
+    assert len(baseline.features) == 16
+    assert len(filtered.features) == 15
+    baseline_refs = {f.source_record_ref for f in baseline.features}
+    filtered_refs = {f.source_record_ref for f in filtered.features}
+    # Exactly one point dropped; the survivors keep their baseline refs
+    # (the index advances for dropped points, so nothing renumbers).
+    assert filtered_refs < baseline_refs
+    (dropped_ref,) = baseline_refs - filtered_refs
+    dropped = next(f for f in baseline.features if f.source_record_ref == dropped_ref)
+    dropped_pt = shapely.wkb.loads(bytes.fromhex(dropped.geometry_wkb_hex))
+    assert (round(dropped_pt.x), round(dropped_pt.y)) == (30, 0)
+
+
+@pytest.mark.unit
+def test_exclude_open_space_requires_upstream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Enabling the filter without the ``open_space`` upstream in the chain is
+    a configuration error, not a silent no-op."""
+    with pytest.raises(ValueError, match="exclude_open_space"):
+        _derive_with_open_space(
+            tmp_path, monkeypatch, exclude=True, open_space_upstream=None
+        )
+
+
+@pytest.mark.unit
+def test_exclude_open_space_off_never_reads_upstream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default off: the upstream may be absent entirely (direct-derive callers
+    and the ``grid`` origin model never need it)."""
+    batch = _derive_with_open_space(
+        tmp_path, monkeypatch, exclude=False, open_space_upstream=None
+    )
+    assert len(batch.features) == 16

@@ -765,7 +765,7 @@
     },
     "SamplePointsConfig": {
       "additionalProperties": false,
-      "description": "Origin sampling along the street network (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``) apply only under\n``street_network.origin_model=\"street_sample_points\"``; the ``grid`` origin\nmodel places one origin per grid-cell centroid and ignores them.\n``origin_pop_threshold`` is NOT an edge knob \u2014 it filters origins by their\ncell's population and applies under **both** origin models.",
+      "description": "Origin sampling along the street network (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``, ``exclude_open_space``) apply only under\n``street_network.origin_model=\"street_sample_points\"``; the ``grid`` origin\nmodel places one origin per grid-cell centroid and ignores them.\n``origin_pop_threshold`` is NOT an edge knob \u2014 it filters origins by their\ncell's population and applies under **both** origin models.",
       "properties": {
         "clip_to_grid_cells": {
           "default": false,
@@ -777,6 +777,12 @@
           "default": false,
           "description": "When ``True``, drop geometrically-coincident sample points (the duplicate\npoints emitted where several edges share a start node). Legacy GHSCI v0\nparity (``_07``'s ``DELETE \u2026 st_equals``); opt-in so the modern default\nkeeps every interpolated point.",
           "title": "Dedup Coincident",
+          "type": "boolean"
+        },
+        "exclude_open_space": {
+          "default": false,
+          "description": "When ``True``, drop sample points inside areas of open space (points on\npaths *through* parks are not residential origins). Legacy GHSCI v0 parity\n(``_07``'s ``DELETE \u2026 USING open_space_areas``), evaluated against v2's\npublic open-space features; opt-in like the other legacy filters.",
+          "title": "Exclude Open Space",
           "type": "boolean"
         },
         "interval_m": {
@@ -1169,6 +1175,7 @@
       "default": {
         "clip_to_grid_cells": false,
         "dedup_coincident": false,
+        "exclude_open_space": false,
         "interval_m": 30.0,
         "origin_pop_threshold": {
           "enabled": true,
