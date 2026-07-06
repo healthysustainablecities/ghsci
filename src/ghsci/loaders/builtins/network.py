@@ -199,24 +199,32 @@ class NetworkLoaderParams(BaseModel):
 
     overpass_date: str | None = None
     """ISO-8601 timestamp (``YYYY-MM-DDTHH:MM:SSZ``) or just date
-    (``YYYY-MM-DD``) at which to query Overpass. ``None`` (default)
-    uses Overpass current. Translates to
-    ``osmnx.settings.overpass_settings = '[out:json][timeout:90]
-    [date:"<value>"]'`` per legacy ``_03_create_network_resources.py``.
+    (``YYYY-MM-DD``) at which to query Overpass — the strict
+    reproducibility pin. ``None`` (default) uses Overpass current.
+    Translates to ``osmnx.settings.overpass_settings =
+    '[out:json][timeout:90][date:"<value>"]'`` per legacy
+    ``_03_create_network_resources.py``.
 
     Only meaningful when ``pbf_reader="overpass"``. Ignored otherwise.
 
-    **Stale-cache hazard when left ``None``.** With
-    ``pbf_reader="overpass"`` the loader has no ``source_fingerprint``
+    With ``pbf_reader="overpass"`` the loader has no ``source_fingerprint``
     (there are no local source bytes to hash, and fingerprinting must not
     hit the network), so the runner's idempotency key is built from params
-    + upstream ids alone. A dateless Overpass config therefore yields the
-    SAME key on every apply: the first apply's graph is pinned, and a
-    re-apply months later silently reuses it instead of re-querying
-    current Overpass. Set ``overpass_date`` explicitly (changing it
-    changes the key, forcing a rebuild) — or use ``pbf_reader="pyrosm"``,
-    whose PBF bytes are fingerprinted — for reproducibility and refresh.
-    """
+    + upstream ids alone. Freshness of a dateless config is governed by
+    ``overpass_cache_window`` (derived by the resolver from
+    ``street_network.overpass_max_age_days``); only a dateless config with
+    the freshness window disabled pins the first apply's graph forever
+    (until "Refresh sources" or a config change)."""
+
+    overpass_cache_window: str | None = None
+    """Resolver-owned freshness-window token (e.g. ``"2026-06-21"`` — the
+    epoch-anchored start date of the current window derived from
+    ``street_network.overpass_max_age_days``). Participates in the ingestion
+    idempotency key ONLY — it is never sent to Overpass, so a rebuild always
+    queries *current* data. Within a window the token (and thus the key) is
+    stable → the cached graph is reused; when the window rolls the token
+    changes → the next apply rebuilds. ``None`` = no windowing (explicit
+    ``overpass_date`` set, freshness disabled, or the pyrosm reader)."""
 
     overpass_filter_override: str | None = None
     """Advanced: override the profile's Overpass-QL ``custom_filter`` for the
