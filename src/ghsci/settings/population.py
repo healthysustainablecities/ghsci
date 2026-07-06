@@ -55,9 +55,11 @@ class PopulationConfig(BaseModel):
     threshold: Threshold = Field(
         default=Threshold(), json_schema_extra={"x-ui": {"advanced": True}}
     )
-    """Drop grid cells whose population is below ``value`` (in the ingestion
-    Filter phase). Off by default — the grid is built complete. Advanced
-    setting."""
+    """VISUALISATION filter: hide grid cells with fewer than ``value`` people from
+    the population MAPS (Explore choropleth + results density). It never touches
+    the data — the curated grid, all indicator results, and the region/
+    neighbourhood aggregates keep every cell (so aggregations stay unbiased). Off
+    by default. Advanced setting."""
 
 
 __all__ = ["PopulationConfig"]

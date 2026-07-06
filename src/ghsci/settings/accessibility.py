@@ -14,7 +14,7 @@ They configure the accessibility computation end-to-end:
   (taxonomy overlays). (Open space has a fixed legacy definition and takes no
   per-project taxonomy config — see ``loaders/builtins/open_space.py``.)
 
-The accessibility *indicator* knobs (routing radius, density buffer/formula,
+The accessibility *indicator* knobs (routing radius, density buffer,
 sample-point snap, access-score thresholds) are NOT here — they are per-indicator
 and live in ``ghsci.settings.indicators.IndicatorSettings`` (the
 ``project_config.indicators`` surface), validated against each indicator's

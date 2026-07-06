@@ -8,8 +8,8 @@ its own Pydantic ``parameters`` model — see ``@indicator(parameters=...)``).
 The indicator set is unified — **one slug per metric**. Wherever v2's
 computation can diverge from the published GHSCI methodology (binary vs
 soft-threshold access, sum vs weighted-mean daily-living, within-city vs
-benchmark walkability, percent vs fraction, ``density_formula``,
-``sample_point_snap`` …) the choice is a **parameter ``override``** on that slug.
+benchmark walkability, percent vs fraction, ``sample_point_snap`` …) the choice
+is a **parameter ``override``** on that slug.
 Defaults reproduce the published methodology; the modern alternatives are opt-in
 override values. ``disabled`` simply skips a slug entirely (it is not a
 variant selector — there are no ``__legacy`` twins).

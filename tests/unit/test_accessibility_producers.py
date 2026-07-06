@@ -11,7 +11,6 @@ attrs) plus the producer kernels end-to-end (FeatureInput/ObservationInput in �
 
 from __future__ import annotations
 
-import math
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -77,8 +76,6 @@ def test_density_params_reject_zero_or_negative_buffer() -> None:
 def test_density_params_defaults() -> None:
     p = DensityProducerParams()
     assert p.density_buffer_m == 1000.0
-    # Published GHSCI v0 defaults (flipped in the indicator-unification work).
-    assert p.density_formula == "unique_cell_mean"
     assert p.intersection_count_tolerance_m == 12.0
     assert p.sample_point_snap == "two_node_interpolation"
 
@@ -389,9 +386,9 @@ def test_intersection_flag_uses_degree_ge_3() -> None:
 
 
 @pytest.mark.unit
-def test_build_density_node_attrs_splits_pop_and_flags_intersections() -> None:
-    """Population is split equally across a cell's in-cell network nodes
-    (population-preserving); degree-≥3 nodes carry intersection flag 1."""
+def test_build_density_node_attrs_maps_nodes_and_cell_density() -> None:
+    """Each in-cell network node maps to its (single) cell, and the cell carries
+    its population density (pop / area) for the ``unique_cell_mean`` path."""
     import networkx as nx
 
     graph = nx.MultiDiGraph()
@@ -405,23 +402,19 @@ def test_build_density_node_attrs_splits_pop_and_flags_intersections() -> None:
     cell_id = uuid4()
     cell = _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
 
-    pop_per_node, int_flag_per_node, _node_to_cells, cell_pop_per_sqkm, _cell_int = (
-        _build_density_node_attrs(
-            rx_graph=rx_graph,
-            kdtree=kdtree,
-            grid_cells=[cell],
-            cell_pop={cell_id: 1000.0},
-            grid_cells_crs="EPSG:3857",
-            network_crs="EPSG:3857",
-            intersection_count_tolerance_m=None,
-            graph=graph,
-        )
+    node_to_cells, cell_pop_per_sqkm, _cell_int = _build_density_node_attrs(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        grid_cells=[cell],
+        cell_pop={cell_id: 1000.0},
+        grid_cells_crs="EPSG:3857",
+        network_crs="EPSG:3857",
+        intersection_count_tolerance_m=None,
+        graph=graph,
     )
-    # 1000 people split across 5 in-cell nodes = 200 each; total preserved.
-    assert sum(pop_per_node.values()) == pytest.approx(1000.0)
-    assert all(v == pytest.approx(200.0) for v in pop_per_node.values())
-    # Only the degree-4 centre node is an intersection.
-    assert sum(int_flag_per_node.values()) == 1
+    # All 5 nodes fall in the one cell, each mapped single-valued to it.
+    assert len(node_to_cells) == 5
+    assert all(cells == [cell_id] for cells in node_to_cells.values())
     assert cell_pop_per_sqkm[cell_id] == pytest.approx(1000.0 / 0.16)
 
 
@@ -472,7 +465,7 @@ def test_cell_intersection_density_counts_centroid_points_per_cell() -> None:
     cell_a = _grid_cell_feat(cell_a_id, sg.box(-200, -200, 3, 200), area_km2=0.08)
     cell_b = _grid_cell_feat(cell_b_id, sg.box(3, -200, 200, 200), area_km2=0.08)
 
-    _pop, _flags, _n2c, _cell_pop, cell_int = _build_density_node_attrs(
+    _n2c, _cell_pop, cell_int = _build_density_node_attrs(
         rx_graph=rx_graph,
         kdtree=kdtree,
         grid_cells=[cell_a, cell_b],
@@ -509,7 +502,6 @@ def test_indicator_params_by_slug_overlays_overrides() -> None:
                     "sample_point_snap": "two_node_interpolation",
                 },
                 "sp_local_nh_avg_intersection_density": {
-                    "density_formula": "unique_cell_mean",
                     "intersection_count_tolerance_m": 12.0,
                 },
             }
@@ -528,7 +520,6 @@ def test_indicator_params_by_slug_overlays_overrides() -> None:
     assert dist["accessibility_distance_m"] == 500.0
     assert dist["sample_point_snap"] == "two_node_interpolation"
     dens = by_slug["sp_local_nh_avg_intersection_density"]
-    assert dens["density_formula"] == "unique_cell_mean"
     assert dens["intersection_count_tolerance_m"] == 12.0
     assert dens["density_buffer_m"] == 1000.0  # model default filled in
     # not overridden → published default (flipped in indicator-unification)
@@ -892,8 +883,9 @@ def test_distance_kernel_emits_null_rows_when_no_destinations(tmp_path: Path) ->
 
 @pytest.mark.unit
 def test_density_kernel_computes_population_density(tmp_path: Path) -> None:
-    """Population density producer: population split across the cell's network
-    nodes, summed over the buffer-reachable set, normalised by the disc area."""
+    """Population density producer (``unique_cell_mean``): the mean of the
+    densities of the cells reachable within the buffer. One cell of density
+    1000/0.16."""
     import networkx as nx
 
     graph = nx.MultiDiGraph()
@@ -918,15 +910,14 @@ def test_density_kernel_computes_population_density(tmp_path: Path) -> None:
             },
             DensityProducerParams(
                 density_buffer_m=200.0,
-                density_formula="network_buffer_sum",
                 intersection_count_tolerance_m=None,
             ),
             "population",
         )
     )
     assert len(rows) == 1
-    # All 5 nodes reachable within 200m → pop_sum=1000; /(π·0.2²).
-    assert rows[0].value == pytest.approx(1000 / (math.pi * 0.04), rel=0.01)
+    # The one reachable cell has density 1000/0.16 → the mean is that value.
+    assert rows[0].value == pytest.approx(1000 / 0.16, rel=0.01)
 
 
 @pytest.mark.unit
@@ -955,14 +946,14 @@ def test_density_kernel_computes_intersection_density(tmp_path: Path) -> None:
             },
             DensityProducerParams(
                 density_buffer_m=200.0,
-                density_formula="network_buffer_sum",
                 intersection_count_tolerance_m=None,
             ),
             "intersection",
         )
     )
-    # Only the degree-4 centre node is an intersection → count 1; /(π·0.2²).
-    assert rows[0].value == pytest.approx(1 / (math.pi * 0.04), rel=0.01)
+    # One reachable cell containing 1 intersection over 0.16 km² → density 1/0.16;
+    # the mean over the single reachable cell is that value.
+    assert rows[0].value == pytest.approx(1 / 0.16, rel=0.01)
 
 
 @pytest.mark.unit
@@ -1000,12 +991,9 @@ def test_density_producers_share_one_single_pass(
         "grid_cells": [cell],
         "pop": {cell_id: 1000.0},
     }
-    # Formula-agnostic test (it counts the shared buffer-Dijkstra passes), so
-    # pin to the simplest path to keep the synthetic graph out of the legacy
-    # consolidate branch.
+    # Counts the shared buffer-Dijkstra passes (independent of the density value).
     params = DensityProducerParams(
         density_buffer_m=200.0,
-        density_formula="network_buffer_sum",
         intersection_count_tolerance_m=None,
     )
 
