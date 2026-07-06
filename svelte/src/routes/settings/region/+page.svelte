@@ -135,7 +135,7 @@
 	const data = $derived(query.data);
 	const geometry = $derived((data?.geometry_geojson as GeoJSON.Geometry | null) ?? null);
 	const bufferGeometry = $derived((data?.buffer_geojson as GeoJSON.Geometry | null) ?? null);
-	const bbox = $derived(data?.bbox ?? null);
+	const bbox = $derived((data?.bbox as [number, number, number, number] | null) ?? null);
 	const provenance = $derived((data?.provenance ?? {}) as Record<string, unknown>);
 	const displayName = $derived(
 		typeof provenance.display_name === 'string' ? provenance.display_name : undefined
