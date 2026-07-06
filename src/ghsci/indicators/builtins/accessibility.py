@@ -427,26 +427,6 @@ def _intersection_points(
     return np.array(degree_ge3, dtype=np.float64).reshape(-1, 2)
 
 
-def _snap_points_to_node_flags(
-    *, points: Any, rx_graph: Any, kdtree: Any
-) -> dict[int, int]:
-    """Per-node intersection flag derived by snapping ``points`` to their
-    nearest graph node. Consumed ONLY by the opt-in ``network_buffer_sum``
-    density formula, which sums per-node attributes over a Dijkstra reach and
-    therefore needs node attribution; the polygon-count paths use the points
-    directly."""
-    import numpy as np
-
-    int_flag_per_node: dict[int, int] = dict.fromkeys(
-        (int(idx) for idx in rx_graph.node_indices()), 0
-    )
-    if len(points) > 0:
-        _, snap_idxs = kdtree.query(points, k=1)
-        for ni in np.atleast_1d(snap_idxs):
-            int_flag_per_node[int(ni)] = 1
-    return int_flag_per_node
-
-
 def _build_density_node_attrs(
     *,
     rx_graph: Any,
@@ -458,34 +438,24 @@ def _build_density_node_attrs(
     intersection_count_tolerance_m: float | None,
     graph: Any,
 ) -> tuple[
-    dict[int, float],
-    dict[int, int],
     dict[int, list[Any]],
     dict[Any, float],
     dict[Any, float],
 ]:
-    """Pre-compute per-node and per-cell attribute maps for both density
-    formulas. Ported verbatim from the former AccessibilityLoader; the only
-    change is the input shape — ``grid_cells`` are resolved feature rows and
-    ``cell_pop`` is the ``{cell_id: population}`` projection (instead of the
-    loader's upstream ``applied`` dict).
+    """Pre-compute the per-node→cell map and per-cell densities for the
+    ``unique_cell_mean`` neighbourhood density. Ported from the former
+    AccessibilityLoader; ``grid_cells`` are resolved feature rows and
+    ``cell_pop`` is the ``{cell_id: population}`` projection.
 
-    Intersection attribution is split by consumer: the per-cell density
-    (``cell_int_per_sqkm``, published ``unique_cell_mean`` path) counts the
+    The per-cell intersection density (``cell_int_per_sqkm``) counts the
     intersection POINTS contained by each cell — legacy ``ST_Contains``
-    semantics (boundary-exclusive), matching v0's
-    ``st_contains(h.geom, i.geom)`` per-cell count. The per-node flag
-    (``int_flag_per_node``) exists only for the opt-in ``network_buffer_sum``
-    formula, which needs node attribution over a Dijkstra reach."""
-    pop_per_node: dict[int, float] = {}
+    semantics (boundary-exclusive), matching v0's ``st_contains(h.geom,
+    i.geom)`` per-cell count."""
     intersection_pts = _intersection_points(
         rx_graph=rx_graph,
         kdtree=kdtree,
         intersection_count_tolerance_m=intersection_count_tolerance_m,
         graph=graph,
-    )
-    int_flag_per_node = _snap_points_to_node_flags(
-        points=intersection_pts, rx_graph=rx_graph, kdtree=kdtree
     )
 
     node_to_cells: dict[int, list[Any]] = {}
@@ -494,8 +464,6 @@ def _build_density_node_attrs(
 
     if not cell_pop:
         return (
-            pop_per_node,
-            int_flag_per_node,
             node_to_cells,
             cell_pop_per_sqkm,
             cell_int_per_sqkm,
@@ -537,23 +505,17 @@ def _build_density_node_attrs(
             cell_int_per_sqkm[cell_id] = in_cell_int_count / area_km2
         if not in_cell_node_idxs:
             continue
-        share = pop / len(in_cell_node_idxs)
         for nidx in in_cell_node_idxs:
-            pop_per_node[int(nidx)] = pop_per_node.get(int(nidx), 0.0) + share
             # Legacy v0 assigns each node exactly ONE grid_id (a single spatial
             # join). Grid cells tessellate, so a node lands in two cells only on a
             # shared boundary (``covers`` is boundary-inclusive); first cell in
-            # iteration order wins, deterministic across re-applies. Keeping the
-            # list multi-valued double-counted boundary nodes in the
-            # ``unique_cell_mean`` ``touched`` average. ``pop_per_node`` (modern
-            # ``network_buffer_sum``) is left accumulating from every covering
-            # cell — that formula is unchanged.
+            # iteration order wins, deterministic across re-applies — keeping the
+            # list single-valued avoids double-counting boundary nodes in the
+            # ``unique_cell_mean`` ``touched`` average.
             if int(nidx) not in node_to_cells:
                 node_to_cells[int(nidx)] = [cell_id]
 
     return (
-        pop_per_node,
-        int_flag_per_node,
         node_to_cells,
         cell_pop_per_sqkm,
         cell_int_per_sqkm,
@@ -562,7 +524,7 @@ def _build_density_node_attrs(
 
 # Per-sample density values, computed ONCE for both producers. The population
 # and intersection densities share the network artifact, grid cells, population,
-# intersection tolerance, buffer, and formula — so computing them together and
+# intersection tolerance, and buffer — so computing them together and
 # memoizing the result means the per-sample buffer Dijkstra runs once *total*
 # across the two density producers (matching the former single-pass loader)
 # rather than once per producer. Bounded content-addressed memo mirroring
@@ -571,7 +533,7 @@ def _build_density_node_attrs(
 # compute run.
 _DensityPerSample = dict[Any, tuple[float, float]]
 _DENSITY_PER_SAMPLE_CACHE: dict[
-    tuple[str, float, str, str, str, str], _DensityPerSample
+    tuple[str, float, str, str, str], _DensityPerSample
 ] = {}
 _DENSITY_PER_SAMPLE_CACHE_MAX = 4
 
@@ -598,7 +560,6 @@ def _density_per_sample(
     key = (
         str(ctx.sentinel.attributes_json.get("artifact_sha256", "")),
         params.density_buffer_m,
-        params.density_formula,
         repr(params.intersection_count_tolerance_m),
         params.sample_point_snap,
         cell_pop_sig,
@@ -608,8 +569,6 @@ def _density_per_sample(
         return cached
 
     (
-        pop_per_node,
-        int_flag_per_node,
         node_to_cells,
         cell_pop_per_sqkm,
         cell_int_per_sqkm,
@@ -625,7 +584,6 @@ def _density_per_sample(
     )
 
     buffer_m = params.density_buffer_m
-    buffer_area_sqkm = math.pi * (buffer_m / 1000.0) ** 2
 
     # Many sample points snap to the same network node — run the bounded buffer
     # Dijkstra once per *distinct* node, not once per sample point. The two-node
@@ -645,33 +603,19 @@ def _density_per_sample(
 
     def _node_density(node_idx: int) -> tuple[float, float]:
         """Per-node neighbourhood density (the legacy ``nodes_simple`` value):
-        mean of reached cells' densities (``unique_cell_mean``) or buffer-area
-        sums (``network_buffer_sum``). Memoized per node."""
+        the mean of the densities of the grid cells reachable within the buffer
+        (``unique_cell_mean``). Memoized per node."""
         cached = density_by_node.get(node_idx)
         if cached is not None:
             return cached
         reachable = _reach(node_idx)
-        if params.density_formula == "unique_cell_mean":
-            touched = {
-                c for n in reachable if n in node_to_cells for c in node_to_cells[n]
-            }
-            if touched:
-                pop_val = sum(cell_pop_per_sqkm.get(c, 0.0) for c in touched) / len(
-                    touched
-                )
-                int_val = sum(cell_int_per_sqkm.get(c, 0.0) for c in touched) / len(
-                    touched
-                )
-            else:
-                pop_val = 0.0
-                int_val = 0.0
+        touched = {c for n in reachable if n in node_to_cells for c in node_to_cells[n]}
+        if touched:
+            pop_val = sum(cell_pop_per_sqkm.get(c, 0.0) for c in touched) / len(touched)
+            int_val = sum(cell_int_per_sqkm.get(c, 0.0) for c in touched) / len(touched)
         else:
-            pop_val = (
-                sum(pop_per_node.get(n, 0.0) for n in reachable) / buffer_area_sqkm
-            )
-            int_val = (
-                sum(int_flag_per_node.get(n, 0) for n in reachable) / buffer_area_sqkm
-            )
+            pop_val = 0.0
+            int_val = 0.0
         result = (pop_val, int_val)
         density_by_node[node_idx] = result
         return result
@@ -725,7 +669,6 @@ def _density_kernel(
             quality_flag="ok",
             lineage_json={
                 "buffer_m": params.density_buffer_m,
-                "density_formula": params.density_formula,
             },
         )
 
@@ -750,11 +693,15 @@ def _build_density(
         slug=slug,
         name=name,
         description=(
-            f"Per-sample-point neighbourhood {attribute_kind} density within the "
-            "configured network buffer, computed by bounded Dijkstra over the "
-            "pedestrian network. Consumed by the Family-2-gc grid roll-up and "
-            "Family-3 walkability composite."
+            f"Local neighbourhood {attribute_kind} density at each sample point: "
+            f"the mean {attribute_kind} density of the grid cells reachable within "
+            "the network buffer (default 1 km, Higgs et al. 2019) by bounded "
+            "Dijkstra over the pedestrian network. Rolled up to grid_cell + "
+            "region; consumed by the walkability composite."
         ),
+        # Symmetric metric family (population vs intersection); the grid + region
+        # roll-ups inherit it via their aggregate ``grouped_by`` edges.
+        metric_family=f"neighbourhood_{attribute_kind}_density",
         category="density",
         version="1",
         computation_kind="direct",

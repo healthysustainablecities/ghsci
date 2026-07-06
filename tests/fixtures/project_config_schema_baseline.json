@@ -1080,7 +1080,7 @@
         "disabled": [],
         "overrides": {}
       },
-      "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer/formula,\nsample-point snap, access-score thresholds, etc. live here as per-slug\noverrides; modern defaults apply when omitted. See\n``ghsci.settings.indicators.IndicatorSettings``."
+      "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, access-score thresholds, etc. live here as per-slug\noverrides; modern defaults apply when omitted. See\n``ghsci.settings.indicators.IndicatorSettings``."
     },
     "metric_crs": {
       "anyOf": [

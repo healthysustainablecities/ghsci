@@ -122,7 +122,7 @@ class ProjectConfig(BaseModel):
     indicators: IndicatorSettings = IndicatorSettings()
     """Per-indicator method/parameter configuration (``overrides`` + ``disabled``)
     — a separate surface from the loader sections above because these knobs are
-    per *indicator*. Accessibility routing radius, density buffer/formula,
+    per *indicator*. Accessibility routing radius, density buffer,
     sample-point snap, access-score thresholds, etc. live here as per-slug
     overrides; modern defaults apply when omitted. See
     ``ghsci.settings.indicators.IndicatorSettings``."""

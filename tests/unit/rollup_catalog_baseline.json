@@ -1556,7 +1556,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "direct",
-      "description": "Per-sample-point neighbourhood intersection density within the configured network buffer, computed by bounded Dijkstra over the pedestrian network. Consumed by the Family-2-gc grid roll-up and Family-3 walkability composite.",
+      "description": "Local neighbourhood intersection density at each sample point: the mean intersection density of the grid cells reachable within the network buffer (default 1 km, Higgs et al. 2019) by bounded Dijkstra over the pedestrian network. Rolled up to grid_cell + region; consumed by the walkability composite.",
       "materializations_json": {
         "kinds": []
       },
@@ -1571,15 +1571,6 @@
             "exclusiveMinimum": 0,
             "title": "Density Buffer M",
             "type": "number"
-          },
-          "density_formula": {
-            "default": "unique_cell_mean",
-            "enum": [
-              "network_buffer_sum",
-              "unique_cell_mean"
-            ],
-            "title": "Density Formula",
-            "type": "string"
           },
           "intersection_count_tolerance_m": {
             "anyOf": [
@@ -1620,7 +1611,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "direct",
-      "description": "Per-sample-point neighbourhood population density within the configured network buffer, computed by bounded Dijkstra over the pedestrian network. Consumed by the Family-2-gc grid roll-up and Family-3 walkability composite.",
+      "description": "Local neighbourhood population density at each sample point: the mean population density of the grid cells reachable within the network buffer (default 1 km, Higgs et al. 2019) by bounded Dijkstra over the pedestrian network. Rolled up to grid_cell + region; consumed by the walkability composite.",
       "materializations_json": {
         "kinds": []
       },
@@ -1635,15 +1626,6 @@
             "exclusiveMinimum": 0,
             "title": "Density Buffer M",
             "type": "number"
-          },
-          "density_formula": {
-            "default": "unique_cell_mean",
-            "enum": [
-              "network_buffer_sum",
-              "unique_cell_mean"
-            ],
-            "title": "Density Formula",
-            "type": "string"
           },
           "intersection_count_tolerance_m": {
             "anyOf": [
