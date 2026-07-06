@@ -84,3 +84,34 @@ adapter-node trusts the forwarded origin (CSRF protection).
 - **Migrations** apply automatically when the API starts (`create_app_from_deployment`).
 - **OpenAPI contract:** `openapi.json` is committed; regenerate it and the typed
   frontend client with `make generate-api` whenever the API changes.
+
+## Server (hpc4ai) + auto-deploy on merge to main
+
+Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific, auto-updating deployment for
+**`ghsci.hpc4ai.unito.it`** (`130.192.212.149`):
+
+- `deploy/systemd/ghsci-api.service`, `deploy/systemd/ghsci-web.service` — the two services.
+- `deploy/nginx/ghsci.hpc4ai.unito.it.conf` — nginx vhost (single upstream → node `:3000`; SSE-safe:
+  `proxy_buffering off` + `proxy_read_timeout 3600s`; `client_max_body_size 1024m`; wildcard cert or certbot).
+- `deploy/.env.production.example` — host `.env` template.
+- `deploy/deploy.sh` + `.github/workflows/deploy.yml` — **auto-deploy**: a GitHub Actions **self-hosted runner**
+  on the box runs `deploy.sh` (pull → build → restart → health-check) on every push to `main`.
+
+**Body-size — three layers, or uploads silently `413`:** `BODY_SIZE_LIMIT=Infinity` (adapter-node, default
+512 KB) + `GHSCI_SERVER__BODY_SIZE_LIMIT_MB=1024` (API, default 10) + `client_max_body_size 1024m` (nginx).
+The `/api` proxy also disables undici's 300 s timeout (`svelte/src/hooks.server.ts`) so long SSE runs + big
+uploads aren't severed.
+
+**One-time bootstrap** (on the server): install Python 3.12+ / Node 20+ / nginx / git; `useradd -r -m -d
+/opt/ghsci ghsci`; clone (private repo) to `/opt/ghsci`; `python -m venv .venv && .venv/bin/pip install -e .`;
+`cd svelte && npm ci && npm run build`; `cp deploy/.env.production.example /opt/ghsci/.env` and fill it; install
+the two units + `systemctl enable --now ghsci-api ghsci-web`; install the nginx vhost (TLS via the `*.hpc4ai`
+wildcard or `certbot --nginx -d ghsci.hpc4ai.unito.it`); register the GitHub Actions runner as a systemd
+service (`./config.sh --url .../ghsci --labels ghsci,hpc4ai && sudo ./svc.sh install ghsci`, run as the `ghsci`
+user). Give `ghsci` a scoped sudoers entry for `systemctl restart ghsci-api ghsci-web` only.
+
+**Verify outbound egress** (HPC often restricts it): the DuckDB **spatial extension** downloads on first run —
+a blocked box won't start the API; geocoding + population/OSM data-fetch also need egress. Pre-seed or
+allowlist as needed.
+
+*(Verified locally: both processes start and the node→API proxy returns `GET /api/v1/catalog/enums`.)*

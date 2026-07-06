@@ -13,7 +13,8 @@ Consolidates two things every adapter previously hand-copied:
 from __future__ import annotations
 
 import json
-from datetime import UTC
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
@@ -63,6 +64,43 @@ def placeholders(n: int) -> str:
     are never string-interpolated into the SQL). Centralised here because the
     same one-liner was copied across ~10 adapter call sites."""
     return ",".join(["?"] * n)
+
+
+def retire_current_by_ids(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    table: str,
+    id_column: str,
+    ids: Sequence[str],
+    now: datetime,
+    extra_predicate: str = "",
+    extra_params: Sequence[Any] = (),
+    chunk_size: int = 5000,
+) -> None:
+    """SCD-2 *retire*: close the current rows of ``table`` whose ``id_column`` is in
+    ``ids`` (``valid_to = now``, ``is_current = FALSE``), chunking the ``IN`` list to
+    dodge DuckDB's row-value-``IN`` binder blow-up on large batches.
+
+    ``extra_predicate`` adds caller-owned ``AND`` conditions (e.g.
+    ``"AND scenario_id IS NULL AND relationship_kind = ?"``); its bind params go in
+    ``extra_params``, bound before each id chunk. ``table`` / ``id_column`` /
+    ``extra_predicate`` are trusted adapter literals (never user input), so the
+    f-string interpolation is injection-safe — the ids themselves are always bound.
+
+    Centralised because the ``UPDATE … SET valid_to=?, is_current=FALSE WHERE
+    is_current=TRUE …`` retire — the current-row-cardinality invariant of the SCD-2
+    temporal model — was copy-pasted across the feature / observation / relationship
+    adapters."""
+    id_list = list(ids)
+    for start in range(0, len(id_list), chunk_size):
+        chunk = id_list[start : start + chunk_size]
+        ph = placeholders(len(chunk))
+        con.execute(
+            f"UPDATE {table} SET valid_to = ?, is_current = FALSE "
+            f"WHERE is_current = TRUE {extra_predicate} "
+            f"AND {id_column} IN ({ph})",
+            [now, *extra_params, *chunk],
+        )
 
 
 def bulk_insert_arrow(

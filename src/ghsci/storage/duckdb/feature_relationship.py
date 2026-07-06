@@ -31,6 +31,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_all_dicts,
     fetch_one_dict,
     placeholders,
+    retire_current_by_ids,
     validate_feature_ids_current,
 )
 from ghsci.storage.duckdb.transactions import atomic
@@ -53,6 +54,37 @@ from ghsci.storage.scenario_overlay import (
 )
 
 _TRANSITIVE_KINDS: frozenset[RelationshipKind] = frozenset({"spatial_containment"})
+
+# The SCD-2 orphan predicate: a baseline relationship is invalid the moment either
+# endpoint feature stops being current. Shared by the per-batch sweep and the
+# standalone reconciliation so the condition lives in exactly one place.
+_ORPHAN_ENDPOINT_PREDICATE = (
+    "(parent_feature_id NOT IN "
+    "   (SELECT id FROM curated.feature WHERE is_current = TRUE) "
+    " OR child_feature_id NOT IN "
+    "   (SELECT id FROM curated.feature WHERE is_current = TRUE))"
+)
+
+
+def _retire_relationships_with_retired_endpoints(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    now: datetime,
+    kind: RelationshipKind | None = None,
+) -> None:
+    """Retire current baseline relationships whose parent OR child feature is no
+    longer current. ``kind`` scopes to one relationship_kind (the per-batch sweep
+    after a re-apply); ``None`` sweeps every kind (the standalone reconciliation)."""
+    kind_clause = "AND relationship_kind = ? " if kind is not None else ""
+    kind_params: list[Any] = [kind] if kind is not None else []
+    con.execute(
+        "UPDATE curated.feature_relationship "
+        "SET valid_to = ?, is_current = FALSE "
+        "WHERE is_current = TRUE AND scenario_id IS NULL "
+        f"{kind_clause}AND {_ORPHAN_ENDPOINT_PREDICATE}",
+        [now, *kind_params],
+    )
+
 
 _REL_COLUMNS = (
     "id, parent_feature_id, child_feature_id, relationship_kind, "
@@ -161,16 +193,8 @@ class DuckdbFeatureRelationshipRepository:
             # reads recompute over the surviving base edges — no closure to
             # sweep.)
             for kind in {w.relationship_kind for w in writes}:
-                self._con.execute(
-                    "UPDATE curated.feature_relationship "
-                    "SET valid_to = ?, is_current = FALSE "
-                    "WHERE is_current = TRUE AND scenario_id IS NULL "
-                    "AND relationship_kind = ? "
-                    "AND (parent_feature_id NOT IN "
-                    "       (SELECT id FROM curated.feature WHERE is_current = TRUE) "
-                    "     OR child_feature_id NOT IN "
-                    "       (SELECT id FROM curated.feature WHERE is_current = TRUE))",
-                    [now, kind],
+                _retire_relationships_with_retired_endpoints(
+                    self._con, now=now, kind=kind
                 )
 
         if not inserted_ids:
@@ -188,16 +212,7 @@ class DuckdbFeatureRelationshipRepository:
 
     def retire_current_for_retired_features(self) -> None:
         """Retire current baseline relationships with retired endpoints."""
-        self._con.execute(
-            "UPDATE curated.feature_relationship "
-            "SET valid_to = ?, is_current = FALSE "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND (parent_feature_id NOT IN "
-            "       (SELECT id FROM curated.feature WHERE is_current = TRUE) "
-            "     OR child_feature_id NOT IN "
-            "       (SELECT id FROM curated.feature WHERE is_current = TRUE))",
-            [datetime.now(UTC)],
-        )
+        _retire_relationships_with_retired_endpoints(self._con, now=datetime.now(UTC))
 
     # ---- Bulk transitive (containment) path ------------------------
     #
@@ -266,19 +281,15 @@ class DuckdbFeatureRelationshipRepository:
         # Containment is one-parent-per-child; retire any current
         # relationship for any child in this batch.
         if children_set:
-            _CHUNK = 5000
-            children_list = sorted(children_set)
-            for start in range(0, len(children_list), _CHUNK):
-                chunk = children_list[start : start + _CHUNK]
-                ph = placeholders(len(chunk))
-                self._con.execute(
-                    "UPDATE curated.feature_relationship "
-                    "SET valid_to = ?, is_current = FALSE "
-                    "WHERE is_current = TRUE AND scenario_id IS NULL "
-                    "AND relationship_kind = ? "
-                    f"AND child_feature_id IN ({ph})",
-                    [now, kind, *chunk],
-                )
+            retire_current_by_ids(
+                self._con,
+                table="curated.feature_relationship",
+                id_column="child_feature_id",
+                ids=sorted(children_set),
+                now=now,
+                extra_predicate="AND scenario_id IS NULL AND relationship_kind = ?",
+                extra_params=[kind],
+            )
 
         # ---- 3. Bulk INSERT into feature_relationship --------------
         # Vectorized Arrow ingestion — same pattern as observation /
@@ -377,32 +388,29 @@ class DuckdbFeatureRelationshipRepository:
             )
 
         # Retire: per (kind, metric, parent), filter children IN (...).
-        _RETIRE_CHUNK = 5000
         for (kind, metric), pairs in by_kind_metric.items():
+            metric_clause = (
+                "relationship_metric = ?"
+                if metric is not None
+                else "relationship_metric IS NULL"
+            )
+            metric_params = [metric] if metric is not None else []
             by_parent: dict[str, list[str]] = defaultdict(list)
             for p, c in pairs:
                 by_parent[p].append(c)
             for parent, children_list in by_parent.items():
-                unique_c = sorted(set(children_list))
-                for start in range(0, len(unique_c), _RETIRE_CHUNK):
-                    chunk = unique_c[start : start + _RETIRE_CHUNK]
-                    ph = placeholders(len(chunk))
-                    metric_clause = (
-                        "relationship_metric = ?"
-                        if metric is not None
-                        else "relationship_metric IS NULL"
-                    )
-                    metric_params = [metric] if metric is not None else []
-                    self._con.execute(
-                        "UPDATE curated.feature_relationship "
-                        "SET valid_to = ?, is_current = FALSE "
-                        "WHERE is_current = TRUE AND scenario_id IS NULL "
-                        "AND relationship_kind = ? "
-                        f"AND {metric_clause} "
-                        "AND parent_feature_id = ? "
-                        f"AND child_feature_id IN ({ph})",
-                        [now, kind, *metric_params, parent, *chunk],
-                    )
+                retire_current_by_ids(
+                    self._con,
+                    table="curated.feature_relationship",
+                    id_column="child_feature_id",
+                    ids=sorted(set(children_list)),
+                    now=now,
+                    extra_predicate=(
+                        "AND scenario_id IS NULL AND relationship_kind = ? "
+                        f"AND {metric_clause} AND parent_feature_id = ?"
+                    ),
+                    extra_params=[kind, *metric_params, parent],
+                )
 
         # Bulk INSERT — vectorized Arrow ingestion.
         new_ids = [str(uuid4()) for _ in writes]

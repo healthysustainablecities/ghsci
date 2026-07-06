@@ -425,6 +425,67 @@ def test_build_density_node_attrs_splits_pop_and_flags_intersections() -> None:
     assert cell_pop_per_sqkm[cell_id] == pytest.approx(1000.0 / 0.16)
 
 
+@pytest.mark.unit
+def test_intersection_points_consolidates_clusters_to_centroids() -> None:
+    """Published default: nearby intersection nodes merge into one cluster
+    CENTROID point (legacy consolidation), not two; ``None`` falls back to the
+    degree-≥3 node coordinates."""
+    from ghsci.indicators.builtins.accessibility import _intersection_points
+    from tests._support.network_graphs import two_centre_cluster_graph
+
+    graph = two_centre_cluster_graph()
+    rx_graph, _, kdtree, _ = _build_rx_network(graph)
+
+    consolidated = _intersection_points(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        intersection_count_tolerance_m=12.0,
+        graph=graph,
+    )
+    assert len(consolidated) == 1  # two centres < tolerance apart → one point
+    assert consolidated[0][0] == pytest.approx(4.0, abs=1.0)  # cluster midpoint
+    assert consolidated[0][1] == pytest.approx(0.0, abs=1.0)
+
+    degree_based = _intersection_points(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        intersection_count_tolerance_m=None,
+        graph=graph,
+    )
+    assert len(degree_based) == 2  # both centres are degree ≥ 3
+
+
+@pytest.mark.unit
+def test_cell_intersection_density_counts_centroid_points_per_cell() -> None:
+    """Legacy ``ST_Contains`` semantics: the consolidated cluster CENTROID is
+    counted in the cell that contains it — even when the cluster's member
+    nodes straddle a cell boundary. (The former snap-to-node counting could
+    misattribute the cluster to a neighbouring cell.)"""
+    from tests._support.network_graphs import two_centre_cluster_graph
+
+    graph = two_centre_cluster_graph()
+    rx_graph, _, kdtree, _ = _build_rx_network(graph)
+
+    # Boundary at x = 3: centre A (x=0) sits in cell_a, centre B (x=8) in
+    # cell_b, the cluster centroid (x≈4) in cell_b only.
+    cell_a_id, cell_b_id = uuid4(), uuid4()
+    cell_a = _grid_cell_feat(cell_a_id, sg.box(-200, -200, 3, 200), area_km2=0.08)
+    cell_b = _grid_cell_feat(cell_b_id, sg.box(3, -200, 200, 200), area_km2=0.08)
+
+    _pop, _flags, _n2c, _cell_pop, cell_int = _build_density_node_attrs(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        grid_cells=[cell_a, cell_b],
+        cell_pop={cell_a_id: 100.0, cell_b_id: 100.0},
+        grid_cells_crs="EPSG:3857",
+        network_crs="EPSG:3857",
+        intersection_count_tolerance_m=12.0,
+        graph=graph,
+    )
+    assert cell_int[cell_a_id] == pytest.approx(0.0)  # centroid not in A
+    assert cell_int[cell_b_id] == pytest.approx(1.0 / 0.08)  # one point in B
+
+
 # ---------------------------------------------------------------------
 # Per-project param channel.
 # ---------------------------------------------------------------------
@@ -434,7 +495,8 @@ def test_build_density_node_attrs_splits_pop_and_flags_intersections() -> None:
 def test_indicator_params_by_slug_overlays_overrides() -> None:
     """The generic per-indicator channel: each ``indicators.overrides[slug]`` is
     validated against the indicator's parameter model and merged over its
-    (modern) defaults; a slug without an override gets no entry."""
+    (modern) defaults; a slug without an override or thematic seed gets no
+    entry."""
     from ghsci.indicators.config import indicator_params_by_slug
     from ghsci.settings import IndicatorSettings
     from ghsci.testing import make_project_config
@@ -473,6 +535,61 @@ def test_indicator_params_by_slug_overlays_overrides() -> None:
     assert dens["sample_point_snap"] == "two_node_interpolation"
     # Slug with no override → no entry (runs on spec defaults in the worker).
     assert "population_per_sqkm" not in by_slug
+
+
+@pytest.mark.unit
+def test_indicator_params_by_slug_seeds_intersection_tolerance() -> None:
+    """``street_network.intersection_count_tolerance_m`` seeds every schedulable
+    slug whose parameters model declares the field (density producers +
+    intersection covariates) — no per-slug override required."""
+    from ghsci.indicators.config import indicator_params_by_slug
+    from ghsci.settings import StreetNetworkConfig
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(
+        street_network=StreetNetworkConfig(intersection_count_tolerance_m=None)
+    )
+    slugs = [
+        "sp_local_nh_avg_pop_density",
+        "sp_local_nh_avg_intersection_density",
+        "intersection_count",
+        "intersections_per_sqkm",
+        "sp_distance_convenience_m",  # no such field → not seeded
+        "population_per_sqkm",  # no parameters model → not seeded
+    ]
+    by_slug = indicator_params_by_slug(cfg, slugs)
+    assert set(by_slug) == {
+        "sp_local_nh_avg_pop_density",
+        "sp_local_nh_avg_intersection_density",
+        "intersection_count",
+        "intersections_per_sqkm",
+    }
+    for slug, params in by_slug.items():
+        assert params["intersection_count_tolerance_m"] is None, slug
+
+
+@pytest.mark.unit
+def test_indicator_override_wins_over_street_network_seed() -> None:
+    """An explicit per-slug ``indicators.overrides`` entry beats the
+    ``street_network`` seed for the same key."""
+    from ghsci.indicators.config import indicator_params_by_slug
+    from ghsci.settings import IndicatorSettings, StreetNetworkConfig
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(
+        street_network=StreetNetworkConfig(intersection_count_tolerance_m=30.0),
+        indicators=IndicatorSettings(
+            overrides={
+                "intersection_count": {"intersection_count_tolerance_m": 5.0},
+            }
+        ),
+    )
+    by_slug = indicator_params_by_slug(
+        cfg, ["intersection_count", "intersections_per_sqkm"]
+    )
+    assert by_slug["intersection_count"]["intersection_count_tolerance_m"] == 5.0
+    # Sibling without an override keeps the seed.
+    assert by_slug["intersections_per_sqkm"]["intersection_count_tolerance_m"] == 30.0
 
 
 @pytest.mark.unit
