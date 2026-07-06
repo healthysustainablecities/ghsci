@@ -5,8 +5,9 @@
 	// its result stays cached for instant re-show.
 	import { GeoJSONSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { layerGeojsonQuery, type LayerManifestEntry } from '$lib/api/layers';
-	import { layerPaint } from './layerCatalog';
+	import { layerPaint, layerFilter } from './layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
 
 	let { projectId, layer }: { projectId: string; layer: LayerManifestEntry } = $props();
 
@@ -28,6 +29,11 @@
 	// preference change (palette / classification) re-applies on the map live
 	// (RawLayer diffs the paint object and calls setPaintProperty).
 	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
+
+	// Population-threshold DISPLAY filter: hides sub-threshold cells on the
+	// Population choropleth only. Reads the config reactively → repaints live; the
+	// underlying data stays complete.
+	const filter = $derived(layerFilter(layer, projectStore.config.population?.threshold));
 </script>
 
 {#if features.data}
@@ -37,10 +43,15 @@
 		 controller hit-test exactly these layers (see layerCatalog.paintLayerIds). -->
 	<GeoJSONSource id={layer.type_slug} data={features.data} promoteId="_id">
 		{#if layer.render_as === 'fill'}
-			<FillLayer id={`${layer.type_slug}:fill`} paint={paint.choropleth?.fill ?? paint.fill.fill} />
+			<FillLayer
+				id={`${layer.type_slug}:fill`}
+				paint={paint.choropleth?.fill ?? paint.fill.fill}
+				{filter}
+			/>
 			<LineLayer
 				id={`${layer.type_slug}:outline`}
 				paint={paint.choropleth?.outline ?? paint.fill.outline}
+				{filter}
 			/>
 		{:else if layer.render_as === 'line'}
 			<LineLayer id={`${layer.type_slug}:line`} paint={paint.line} />

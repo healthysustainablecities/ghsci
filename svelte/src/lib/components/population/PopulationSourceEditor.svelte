@@ -191,17 +191,17 @@
 					{/if}
 				</div>
 
-				<!-- Cell filter group -->
+				<!-- Population map display filter group -->
 				<div class="space-y-4">
 					<div>
-						<h3 class="text-sm font-semibold tracking-wide">Cell filter</h3>
-						<p class="text-muted-foreground text-xs">Which cells are kept.</p>
+						<h3 class="text-sm font-semibold tracking-wide">Map display</h3>
+						<p class="text-muted-foreground text-xs">Which cells the population maps show.</p>
 					</div>
 					<ThresholdControl
 						bind:threshold={pop.threshold}
-						label="Minimum people per cell"
+						label="Hide sparsely-populated cells"
 						unit="people"
-						description="Drop grid cells with fewer than this many people. Off by default — the grid is built complete."
+						description="Empty (0-population) cells are always hidden from the population maps. Set a value here to also hide cells with fewer than that many people. All data, indicator results, and the region/neighbourhood aggregates keep the full grid."
 					/>
 					<div class="flex items-center justify-between gap-3">
 						<div>
