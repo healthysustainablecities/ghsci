@@ -40,7 +40,7 @@ class SamplePointsConfig(BaseModel):
     """Origin sampling along the street network (Layer-B intent).
 
     The per-edge knobs (``interval_m``, ``clip_to_grid_cells``,
-    ``dedup_coincident``) apply only under
+    ``dedup_coincident``, ``exclude_open_space``) apply only under
     ``street_network.origin_model="street_sample_points"``; the ``grid`` origin
     model places one origin per grid-cell centroid and ignores them.
     ``origin_pop_threshold`` is NOT an edge knob — it filters origins by their
@@ -65,6 +65,12 @@ class SamplePointsConfig(BaseModel):
     points emitted where several edges share a start node). Legacy GHSCI v0
     parity (``_07``'s ``DELETE … st_equals``); opt-in so the modern default
     keeps every interpolated point."""
+
+    exclude_open_space: bool = False
+    """When ``True``, drop sample points inside areas of open space (points on
+    paths *through* parks are not residential origins). Legacy GHSCI v0 parity
+    (``_07``'s ``DELETE … USING open_space_areas``), evaluated against v2's
+    public open-space features; opt-in like the other legacy filters."""
 
     origin_pop_threshold: Threshold = Field(
         default=Threshold(enabled=True, value=1.0, on_missing="drop"),
