@@ -147,6 +147,9 @@ export interface StreetNetwork {
 	retain_all: boolean;
 	connection_threshold: number | null;
 	reader: 'pyrosm' | 'overpass';
+	// Freshness window (days) for the Overpass-built network; null = never
+	// auto-refresh. Ignored for pyrosm or when an explicit overpass_date pins.
+	overpass_max_age_days: number | null;
 	// Consolidation tolerance (m) for intersection COUNTING (density/covariate
 	// indicators); null = count every degree>=3 node. Never touches routing.
 	intersection_count_tolerance_m: number | null;

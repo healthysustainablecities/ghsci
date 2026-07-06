@@ -178,14 +178,17 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 > from `network_profiles.NETWORK_PROFILES`. `origin_model` is forwarded by the
 > resolver into `sample_points` params (the SamplePointLoader generation path).
 >
-> **`reader="overpass"` without `overpass_date` pins the first apply's graph.**
-> The overpass reader has no `source_fingerprint` (no local bytes to hash;
-> fingerprinting must not hit the network), so the idempotency key is built
-> from params + upstream ids alone — a dateless config yields the same key on
-> every apply, and a re-apply months later silently reuses the original graph
-> instead of re-querying current Overpass. Set `overpass_date` (changing it
-> forces a rebuild) or use `reader="pyrosm"` (the PBF bytes are fingerprinted)
-> for reproducibility/refresh.
+> **OSM freshness is a windowed policy, not a hazard.** The overpass reader
+> has no `source_fingerprint` (no local bytes to hash; fingerprinting must not
+> hit the network), so the idempotency key is built from params + upstream ids
+> alone. `street_network.overpass_max_age_days` (default 30; advanced) bounds
+> staleness: the resolver derives an epoch-anchored window token
+> (`overpass_cache_window` loader param) that enters the key — re-applies
+> within a window reuse the cached graph; when the window rolls, the next
+> apply re-queries *current* Overpass. Overrides: explicit `overpass_date` =
+> strict historical pin (window disabled); `overpass_max_age_days: null` =
+> never auto-refresh (pin-forever); "Refresh sources" busts regardless via the
+> run-id salt; `reader="pyrosm"` fingerprints the PBF bytes instead.
 >
 > The routing graph is the **simplified** graph (standard routable
 > representation). NetworkLoader does **not** run
@@ -222,7 +225,7 @@ typed sections (`extra="forbid"`), so no key-stripping is needed.
 
 | Config section | Forwards to | Operator-facing keys |
 |---|---|---|
-| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold`, `reader`, `overpass_date`, `overpass_filter_override`, `edge_filter_overrides` (`intersection_count_tolerance_m` goes to the indicators — see below) |
+| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold`, `reader`, `overpass_date`, `overpass_max_age_days` (→ derived `overpass_cache_window`), `overpass_filter_override`, `edge_filter_overrides` (`intersection_count_tolerance_m` goes to the indicators — see below) |
 | `sample_points` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
 | `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
 | `open_space` | `OpenSpaceLoaderParams` | `metric_crs` (resolver-wired; rest are defaults) |

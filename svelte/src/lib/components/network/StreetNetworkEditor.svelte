@@ -2,7 +2,9 @@
 	import {
 		projectStore,
 		defaultStreetNetwork,
-		defaultOriginThreshold
+		defaultOriginThreshold,
+		DEFAULT_INTERSECTION_TOLERANCE_M,
+		DEFAULT_OVERPASS_MAX_AGE_DAYS
 	} from '$lib/stores/project.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -34,11 +36,14 @@
 		if (!cfg.sample_points.origin_pop_threshold) {
 			cfg.sample_points.origin_pop_threshold = defaultOriginThreshold();
 		}
-		// Drafts saved before the field existed: seed the backend default so the
-		// consolidation toggle binds to a concrete value (undefined would render
-		// as enabled-with-empty-input).
+		// Drafts saved before these fields existed: seed the backend defaults so
+		// the toggles bind to concrete values (undefined would render as
+		// enabled-with-empty-input).
 		if (cfg.street_network && cfg.street_network.intersection_count_tolerance_m === undefined) {
-			cfg.street_network.intersection_count_tolerance_m = 12.0;
+			cfg.street_network.intersection_count_tolerance_m = DEFAULT_INTERSECTION_TOLERANCE_M;
+		}
+		if (cfg.street_network && cfg.street_network.overpass_max_age_days === undefined) {
+			cfg.street_network.overpass_max_age_days = DEFAULT_OVERPASS_MAX_AGE_DAYS;
 		}
 	});
 	const sp = $derived(projectStore.config.sample_points);
@@ -200,53 +205,109 @@
 		</div>
 	</div>
 
-	<!-- Intersection counting (consolidation) — feeds the density/covariate
-	     indicators; never modifies the routing graph itself. -->
+	<!-- Advanced analysis knobs: OSM freshness (governs when the cached
+	     Overpass graph is re-fetched) + intersection counting (feeds the
+	     density/covariate indicators; never modifies the routing graph). -->
 	<AdvancedSection>
-		<div class="space-y-4">
-			<div>
-				<h3 class="text-sm font-semibold tracking-wide">Intersection counting</h3>
-				<p class="text-xs text-muted-foreground">
-					How street intersections are counted for density indicators.
-				</p>
-			</div>
-
-			<div class="flex items-center justify-between gap-3">
+		<div class="space-y-6">
+			<div class="space-y-4">
 				<div>
-					<span class="text-sm font-medium">Consolidate intersections</span>
+					<h3 class="text-sm font-semibold tracking-wide">OSM data freshness</h3>
 					<p class="text-xs text-muted-foreground">
-						Merge intersection nodes within the tolerance into one intersection before counting
-						(published GHSCI methodology). Off: every node where three or more streets meet counts.
+						When the downloaded OpenStreetMap network is considered stale.
 					</p>
 				</div>
-				<Switch
-					checked={sn.intersection_count_tolerance_m !== null}
-					onCheckedChange={(v) => (sn.intersection_count_tolerance_m = v ? 12.0 : null)}
-				/>
+
+				<div class="flex items-center justify-between gap-3">
+					<div>
+						<span class="text-sm font-medium">Auto-refresh stale OSM data</span>
+						<p class="text-xs text-muted-foreground">
+							Re-query Overpass when the cached network is older than the window below. Off: the
+							first build is reused until you use "Refresh sources". Setting an explicit
+							<code>overpass_date</code> in YAML pins a historical snapshot and disables this.
+						</p>
+					</div>
+					<Switch
+						checked={sn.overpass_max_age_days !== null}
+						onCheckedChange={(v) =>
+							(sn.overpass_max_age_days = v ? DEFAULT_OVERPASS_MAX_AGE_DAYS : null)}
+					/>
+				</div>
+
+				{#if sn.overpass_max_age_days !== null}
+					<div class="space-y-2">
+						<Label for="sn-osm-max-age" class="text-sm font-semibold tracking-wide"
+							>Maximum age (days)</Label
+						>
+						<Input
+							id="sn-osm-max-age"
+							type="number"
+							min="1"
+							step="1"
+							class={inputClass}
+							value={sn.overpass_max_age_days ?? ''}
+							oninput={(e) => {
+								const n = numberOrNull((e.target as HTMLInputElement).value);
+								if (n !== null && Number.isInteger(n) && n > 0) sn.overpass_max_age_days = n;
+							}}
+						/>
+						<p class="text-xs text-muted-foreground">
+							OSM changes slowly; {DEFAULT_OVERPASS_MAX_AGE_DAYS} days balances freshness against re-download
+							cost and Overpass API load.
+						</p>
+					</div>
+				{/if}
 			</div>
 
-			{#if sn.intersection_count_tolerance_m !== null}
-				<div class="space-y-2">
-					<Label for="sn-int-tolerance" class="text-sm font-semibold tracking-wide"
-						>Consolidation tolerance (m)</Label
-					>
-					<Input
-						id="sn-int-tolerance"
-						type="number"
-						min="1"
-						step="any"
-						class={inputClass}
-						value={sn.intersection_count_tolerance_m ?? ''}
-						oninput={(e) => {
-							const n = numberOrNull((e.target as HTMLInputElement).value);
-							if (n !== null && Number.isFinite(n) && n > 0) sn.intersection_count_tolerance_m = n;
-						}}
-					/>
+			<div class="space-y-4">
+				<div>
+					<h3 class="text-sm font-semibold tracking-wide">Intersection counting</h3>
 					<p class="text-xs text-muted-foreground">
-						Nodes closer than this are one intersection. Published methodology: 12&nbsp;m.
+						How street intersections are counted for density indicators.
 					</p>
 				</div>
-			{/if}
+
+				<div class="flex items-center justify-between gap-3">
+					<div>
+						<span class="text-sm font-medium">Consolidate intersections</span>
+						<p class="text-xs text-muted-foreground">
+							Merge intersection nodes within the tolerance into one intersection before counting
+							(published GHSCI methodology). Off: every node where three or more streets meet
+							counts.
+						</p>
+					</div>
+					<Switch
+						checked={sn.intersection_count_tolerance_m !== null}
+						onCheckedChange={(v) =>
+							(sn.intersection_count_tolerance_m = v ? DEFAULT_INTERSECTION_TOLERANCE_M : null)}
+					/>
+				</div>
+
+				{#if sn.intersection_count_tolerance_m !== null}
+					<div class="space-y-2">
+						<Label for="sn-int-tolerance" class="text-sm font-semibold tracking-wide"
+							>Consolidation tolerance (m)</Label
+						>
+						<Input
+							id="sn-int-tolerance"
+							type="number"
+							min="1"
+							step="any"
+							class={inputClass}
+							value={sn.intersection_count_tolerance_m ?? ''}
+							oninput={(e) => {
+								const n = numberOrNull((e.target as HTMLInputElement).value);
+								if (n !== null && Number.isFinite(n) && n > 0)
+									sn.intersection_count_tolerance_m = n;
+							}}
+						/>
+						<p class="text-xs text-muted-foreground">
+							Nodes closer than this are one intersection. Published methodology:
+							{DEFAULT_INTERSECTION_TOLERANCE_M}&nbsp;m.
+						</p>
+					</div>
+				{/if}
+			</div>
 		</div>
 	</AdvancedSection>
 

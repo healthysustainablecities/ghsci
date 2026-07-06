@@ -916,7 +916,7 @@
             }
           ],
           "default": null,
-          "description": "ISO-8601 timestamp/date to pin the Overpass snapshot. Only meaningful\nwhen ``reader=\"overpass\"``.",
+          "description": "ISO-8601 timestamp/date to pin the Overpass snapshot \u2014 the strict\nreproducibility option: the same date always rebuilds the same network.\nSetting it disables the ``overpass_max_age_days`` freshness window. Only\nmeaningful when ``reader=\"overpass\"``.",
           "title": "Overpass Date"
         },
         "overpass_filter_override": {
@@ -931,6 +931,23 @@
           "default": null,
           "description": "Advanced: override the profile's Overpass-QL filter (overpass reader\nonly). ``None`` uses the profile default.",
           "title": "Overpass Filter Override"
+        },
+        "overpass_max_age_days": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 30,
+          "description": "Freshness window (days) for the Overpass-built network. Re-applies\nwithin a window reuse the cached graph; when the window rolls, the next\napply re-queries *current* Overpass data. ``None`` = never auto-refresh\n(the first build is reused until \"Refresh sources\" or a config change).\nIgnored when an explicit ``overpass_date`` is set (strict pin wins) or\nwhen ``reader=\"pyrosm\"`` (the PBF bytes are fingerprinted instead).",
+          "title": "Overpass Max Age Days",
+          "x-ui": {
+            "advanced": true
+          }
         },
         "profile": {
           "default": "ghsci_pedestrian",
@@ -1173,6 +1190,7 @@
         "origin_model": "street_sample_points",
         "overpass_date": null,
         "overpass_filter_override": null,
+        "overpass_max_age_days": 30,
         "profile": "ghsci_pedestrian",
         "reader": "overpass",
         "retain_all": false,

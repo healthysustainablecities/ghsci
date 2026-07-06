@@ -90,8 +90,20 @@ class StreetNetworkConfig(BaseModel):
     graph-identical to OSMnx/Overpass."""
 
     overpass_date: str | None = None
-    """ISO-8601 timestamp/date to pin the Overpass snapshot. Only meaningful
-    when ``reader="overpass"``."""
+    """ISO-8601 timestamp/date to pin the Overpass snapshot — the strict
+    reproducibility option: the same date always rebuilds the same network.
+    Setting it disables the ``overpass_max_age_days`` freshness window. Only
+    meaningful when ``reader="overpass"``."""
+
+    overpass_max_age_days: PositiveInt | None = Field(
+        default=30, json_schema_extra={"x-ui": {"advanced": True}}
+    )
+    """Freshness window (days) for the Overpass-built network. Re-applies
+    within a window reuse the cached graph; when the window rolls, the next
+    apply re-queries *current* Overpass data. ``None`` = never auto-refresh
+    (the first build is reused until "Refresh sources" or a config change).
+    Ignored when an explicit ``overpass_date`` is set (strict pin wins) or
+    when ``reader="pyrosm"`` (the PBF bytes are fingerprinted instead)."""
 
     edge_filter_overrides: list[str] | None = None
     """Advanced: override the profile's pyrosm highway-exclude list. ``None``

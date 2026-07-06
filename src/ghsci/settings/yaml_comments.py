@@ -81,6 +81,10 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
         "Merge intersections within this distance in m before counting "
         "(12 = published); null = degree>=3."
     ),
+    "street_network.overpass_max_age_days": (
+        "Re-query Overpass when cached network is older than this many days; "
+        "null = never auto-refresh."
+    ),
     # --- Documentation ------------------------------------------------------
     "documentation": "Authorship / contact metadata (optional).",
 }

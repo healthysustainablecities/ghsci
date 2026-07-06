@@ -425,44 +425,15 @@ def test_build_density_node_attrs_splits_pop_and_flags_intersections() -> None:
     assert cell_pop_per_sqkm[cell_id] == pytest.approx(1000.0 / 0.16)
 
 
-def _two_centre_cluster_graph() -> Any:
-    """Two street intersections 8 m apart (each: 3 leaf spokes + the
-    connecting edge), leaves 100 m out. Under the published 12 m consolidation
-    the two centres merge into ONE intersection (cluster centroid at the
-    midpoint (4, 0)); under ``None`` they count as two degree-≥3 nodes."""
-    import networkx as nx
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:3857"
-    # street_count matters: ``consolidate_intersections(dead_ends=False)``
-    # reads the precomputed ``street_count`` node attribute (as real osmnx /
-    # parquet-round-tripped graphs carry — ``_network_io`` preserves the
-    # column) to drop dead-end nodes before clustering.
-    nodes = [
-        (0, 0.0, 0.0, 4),  # centre A
-        (1, 8.0, 0.0, 4),  # centre B — 8 m from A (< 12 m tolerance)
-        (2, -100.0, 0.0, 1),
-        (3, 0.0, 100.0, 1),
-        (4, 0.0, -100.0, 1),
-        (5, 108.0, 0.0, 1),
-        (6, 8.0, 100.0, 1),
-        (7, 8.0, -100.0, 1),
-    ]
-    for nid, x, y, sc in nodes:
-        graph.add_node(nid, x=x, y=y, street_count=sc)
-    for u, v in [(0, 1), (0, 2), (0, 3), (0, 4), (1, 5), (1, 6), (1, 7)]:
-        graph.add_edge(u, v, length=100.0)
-    return graph
-
-
 @pytest.mark.unit
 def test_intersection_points_consolidates_clusters_to_centroids() -> None:
     """Published default: nearby intersection nodes merge into one cluster
     CENTROID point (legacy consolidation), not two; ``None`` falls back to the
     degree-≥3 node coordinates."""
     from ghsci.indicators.builtins.accessibility import _intersection_points
+    from tests._support.network_graphs import two_centre_cluster_graph
 
-    graph = _two_centre_cluster_graph()
+    graph = two_centre_cluster_graph()
     rx_graph, _, kdtree, _ = _build_rx_network(graph)
 
     consolidated = _intersection_points(
@@ -490,7 +461,9 @@ def test_cell_intersection_density_counts_centroid_points_per_cell() -> None:
     counted in the cell that contains it — even when the cluster's member
     nodes straddle a cell boundary. (The former snap-to-node counting could
     misattribute the cluster to a neighbouring cell.)"""
-    graph = _two_centre_cluster_graph()
+    from tests._support.network_graphs import two_centre_cluster_graph
+
+    graph = two_centre_cluster_graph()
     rx_graph, _, kdtree, _ = _build_rx_network(graph)
 
     # Boundary at x = 3: centre A (x=0) sits in cell_a, centre B (x=8) in

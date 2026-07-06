@@ -14,6 +14,7 @@ slugs. Indicator computation is a separate ``indicator_only`` run resolved via
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -50,6 +51,20 @@ _GTFS_APPLY_WINDOW_KNOBS = (
     "interpolate_stop_times",
     "legacy_no_direction_split",
 )
+
+
+_EPOCH = date(1970, 1, 1)
+
+
+def overpass_cache_window(today: date, max_age_days: int) -> str:
+    """Epoch-anchored freshness-window token: the ISO start date of the
+    ``max_age_days``-wide window containing ``today``. Deterministic within a
+    window (same idempotency key → cached graph reused), rolls at the window
+    boundary (new key → next apply re-queries current Overpass). Absolute-
+    expiry TTL semantics implemented as a pure cache-key discriminator, per
+    the input-addressed idempotency rule (CACHING.md "key on inputs")."""
+    days = (today - _EPOCH).days
+    return (_EPOCH + timedelta(days=days - days % max_age_days)).isoformat()
 
 
 class ResolvedApplyArgs(BaseModel):
@@ -323,8 +338,21 @@ def _shape_osm_chain(
 
     # Typed street-network config → NetworkLoaderParams (direct mapping). The
     # resolver owns identity + the metric ``target_crs`` (from project
-    # ``metric_crs`` — no baked-in EPSG:3857).
+    # ``metric_crs`` — no baked-in EPSG:3857) + the derived freshness token.
     sn = project_config.street_network
+    # Freshness window: only a dateless overpass build is windowed — an
+    # explicit overpass_date is the strict pin, and pyrosm reads fingerprinted
+    # PBF bytes. overpass_max_age_days itself stays Layer-B intent (never
+    # forwarded); the loader sees only the derived token.
+    cache_window = (
+        overpass_cache_window(date.today(), sn.overpass_max_age_days)
+        if (
+            sn.reader == "overpass"
+            and sn.overpass_date is None
+            and sn.overpass_max_age_days is not None
+        )
+        else None
+    )
     params_by_role["network"] = {
         "feature_type_id": str(ft["network"]),
         "region_record_ref": acquisition_region_record_ref,
@@ -339,6 +367,7 @@ def _shape_osm_chain(
         "connection_threshold": sn.connection_threshold,
         "pbf_reader": sn.reader,
         "overpass_date": sn.overpass_date,
+        "overpass_cache_window": cache_window,
         "edge_filter_overrides": sn.edge_filter_overrides,
         "overpass_filter_override": sn.overpass_filter_override,
     }

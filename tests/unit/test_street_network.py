@@ -131,6 +131,53 @@ def test_intersection_count_tolerance_accepts_null_rejects_nonpositive() -> None
 
 
 @pytest.mark.unit
+def test_overpass_max_age_days_defaults_and_validation() -> None:
+    sn = StreetNetworkConfig()
+    assert sn.overpass_max_age_days == 30
+    assert StreetNetworkConfig(overpass_max_age_days=None).overpass_max_age_days is None
+    assert StreetNetworkConfig(overpass_max_age_days=90).overpass_max_age_days == 90
+    for bad in (0, -7):
+        with pytest.raises(ValidationError):
+            StreetNetworkConfig(overpass_max_age_days=bad)
+
+
+@pytest.mark.unit
+def test_overpass_cache_window_quantizes_to_epoch_anchored_windows() -> None:
+    """The freshness token is the ISO start date of the epoch-anchored window:
+    stable within a window (same idempotency key), rolls at the boundary."""
+    from datetime import date, timedelta
+
+    from ghsci.orchestration.resolver.apply_resolution import overpass_cache_window
+
+    # 30-day windows anchored at the epoch: days 20635..20664 share a window.
+    start = date(1970, 1, 1) + timedelta(days=20640 - 20640 % 30)
+    day_in_window = date(1970, 1, 1) + timedelta(days=20640)
+    assert overpass_cache_window(day_in_window, 30) == start.isoformat()
+    # Every day of the window maps to the same token…
+    assert overpass_cache_window(start, 30) == start.isoformat()
+    assert overpass_cache_window(start + timedelta(days=29), 30) == start.isoformat()
+    # …and the next day rolls to a new one, exactly 30 days later.
+    assert (
+        overpass_cache_window(start + timedelta(days=30), 30)
+        == (start + timedelta(days=30)).isoformat()
+    )
+    # Window width follows the policy (7-day window rolls weekly).
+    assert overpass_cache_window(start, 7) != overpass_cache_window(
+        start + timedelta(days=7), 7
+    )
+
+
+@pytest.mark.unit
+def test_network_params_accept_cache_window_token() -> None:
+    p = NetworkLoaderParams(feature_type_id=str(uuid4()))
+    assert p.overpass_cache_window is None
+    p2 = NetworkLoaderParams(
+        feature_type_id=str(uuid4()), overpass_cache_window="2026-06-21"
+    )
+    assert p2.overpass_cache_window == "2026-06-21"
+
+
+@pytest.mark.unit
 def test_config_rejects_removed_legacy_keys() -> None:
     """``extra="forbid"`` rejects the old override-style keys, so a stale
     config fails loud rather than silently ignoring them. ``intersection_tolerance_m``
@@ -213,20 +260,19 @@ def test_apply_gate_accepts_projected_metric_crs() -> None:
     validate_static_apply_config(cfg)  # UTM 28N — projected, no raise
 
 
-# --- NetworkLoader profile wiring (no hardcoded walking) ---------------------
+# --- NetworkLoader profile wiring (no hardcoded mode) -------------------------
 
 
-@pytest.mark.unit
-def test_loader_resolves_profile_to_pyrosm_network_type(
+class _Stop(Exception):
+    """Raised by the capture stubs to halt _build_graph after the read call."""
+
+
+def _capture_pyrosm_read(
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``profile="cycling"`` must reach pyrosm as ``network_type="cycling"`` —
-    proving the profile→registry→reader wiring and that no walking constant is
-    hardcoded in the build path."""
+) -> dict[str, Any]:
+    """Stub ``NetworkLoader._read_pbf_to_gdfs`` to record the resolved pyrosm
+    network_type + edge excludes, then raise ``_Stop``."""
     captured: dict[str, Any] = {}
-
-    class _Stop(Exception):
-        pass
 
     def _fake_read(
         self: NetworkLoader,
@@ -241,53 +287,33 @@ def test_loader_resolves_profile_to_pyrosm_network_type(
         raise _Stop()
 
     monkeypatch.setattr(NetworkLoader, "_read_pbf_to_gdfs", _fake_read)
-
-    params = NetworkLoaderParams(
-        feature_type_id=str(uuid4()),
-        profile="cycling",
-        pbf_reader="pyrosm",
-        target_crs="EPSG:3857",
-    )
-    with pytest.raises(_Stop):
-        NetworkLoader()._build_graph(
-            pbf_path=Path("x.pbf"),
-            region_polygon=sg.box(0.0, 0.0, 1.0, 1.0),
-            params=params,
-            target_crs="EPSG:3857",
-        )
-
-    assert captured["network_type"] == "cycling"
-    assert captured["edge_excludes"] is None  # cycling profile default
+    return captured
 
 
 @pytest.mark.unit
-def test_loader_pyrosm_ghsci_pedestrian_applies_legacy_excludes(
+@pytest.mark.parametrize(
+    ("profile", "expected_type", "expected_excludes"),
+    [
+        # No mode constant hardcoded in the build path: cycling → pyrosm
+        # built-in filter; ghsci_pedestrian → legacy-parity exclude list.
+        ("cycling", "cycling", None),
+        (
+            "ghsci_pedestrian",
+            "walking",
+            NETWORK_PROFILES["ghsci_pedestrian"].edge_excludes,
+        ),
+    ],
+)
+def test_loader_pyrosm_resolves_profile(
     monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    expected_type: str,
+    expected_excludes: list[str] | None,
 ) -> None:
-    """``ghsci_pedestrian`` under the pyrosm reader applies the legacy-parity
-    highway-exclude list (its profile default)."""
-    captured: dict[str, Any] = {}
-
-    class _Stop(Exception):
-        pass
-
-    def _fake_read(
-        self: NetworkLoader,
-        *,
-        pbf_path: Path,
-        region_polygon: Any,
-        pyrosm_network_type: str,
-        edge_excludes: list[str] | None = None,
-    ) -> tuple[Any, Any]:
-        captured["network_type"] = pyrosm_network_type
-        captured["edge_excludes"] = edge_excludes
-        raise _Stop()
-
-    monkeypatch.setattr(NetworkLoader, "_read_pbf_to_gdfs", _fake_read)
-
+    captured = _capture_pyrosm_read(monkeypatch)
     params = NetworkLoaderParams(
         feature_type_id=str(uuid4()),
-        profile="ghsci_pedestrian",
+        profile=profile,  # type: ignore[arg-type]
         pbf_reader="pyrosm",
         target_crs="EPSG:3857",
     )
@@ -299,10 +325,8 @@ def test_loader_pyrosm_ghsci_pedestrian_applies_legacy_excludes(
             target_crs="EPSG:3857",
         )
 
-    assert captured["network_type"] == "walking"
-    assert (
-        captured["edge_excludes"] == NETWORK_PROFILES["ghsci_pedestrian"].edge_excludes
-    )
+    assert captured["network_type"] == expected_type
+    assert captured["edge_excludes"] == expected_excludes
 
 
 @pytest.mark.unit
@@ -325,9 +349,6 @@ def test_loader_overpass_resolves_profile_filter(
     ``ox.graph_from_polygon(custom_filter=..., network_type='walk')``);
     walking/cycling → ``None`` → osmnx built-in filter for the mode."""
     captured: dict[str, Any] = {}
-
-    class _Stop(Exception):
-        pass
 
     def _fake_overpass(
         self: NetworkLoader,

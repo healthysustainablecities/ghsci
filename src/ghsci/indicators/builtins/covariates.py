@@ -176,11 +176,12 @@ def _count_region_intersections(
     region polygon into the network metric CRS and count only points inside
     it.
 
-    Residual documented difference vs legacy v0: legacy's region covariate
-    sums the per-grid-cell counts over cells intersecting the study region;
-    v2 clips the intersection points to the region polygon directly (no
-    grid-cell detour), so counts can differ where cells straddle the region
-    boundary."""
+    Deliberate improvement over legacy v0 (not a parity gap): legacy summed
+    per-grid-cell counts over every cell *intersecting* the study region,
+    which also counts intersections that lie in the outside portion of
+    boundary-straddling cells. v2 counts exactly the consolidated
+    intersection points inside the analysis region — the quantity the
+    covariate claims to measure."""
     from ghsci.loaders.builtins._network_io import network_crs as _net_crs
 
     region_feat = _unbuffered_region(inputs["region"])
