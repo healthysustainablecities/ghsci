@@ -96,7 +96,7 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
 | `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, origin model, topology, reader) — see §2.6. Replaces the former `sources.network_overrides`. |
 | `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
-| `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer/formula, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
+| `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
 | `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
 | `policy_review_path` | `Path \| None` | `None` | Optional path to a policy-review markdown/PDF; surfaces verbatim in the project report. |
@@ -222,7 +222,7 @@ holds **only operator-facing** knobs; resolver-owned identity (`feature_type_id`
 resolver and structurally absent from these models (`extra="forbid"`).
 
 The accessibility *indicator* knobs (routing radius `accessibility_distance_m`,
-density buffer `density_buffer_m`, `density_formula`,
+density buffer `density_buffer_m`,
 `intersection_count_tolerance_m`, `sample_point_snap`, access-score thresholds)
 are **not** here — they are per-indicator and live under
 `project_config.indicators.overrides[<slug>]` (§6), validated against each
@@ -566,7 +566,7 @@ Parses one or more GTFS feeds into `pt_stop` features with headway observations.
 > **Accessibility is no longer a loader.** The former `AccessibilityLoader`
 > (nearest-destination distances + neighbourhood densities) was reclassified as
 > scalar `direct` indicators in `src/ghsci/indicators/builtins/accessibility.py`.
-> Its knobs (`accessibility_distance_m`, `density_buffer_m`, `density_formula`,
+> Its knobs (`accessibility_distance_m`, `density_buffer_m`,
 > `intersection_count_tolerance_m`, `sample_point_snap`) are now per-indicator
 > parameters set via `project_config.indicators.overrides[<slug>]` — see §6 and
 > the producer parameter models `DistanceProducerParams` /
@@ -749,7 +749,7 @@ sample_points:
   interval_m: 30.0
   clip_to_grid_cells: true
 
-# Accessibility routing radius / density buffer / formula are per-INDICATOR
+# Accessibility routing radius / density buffer are per-INDICATOR
 # parameters now (accessibility is indicators, not a loader). Set them as
 # per-slug overrides keyed by the producer slug; unspecified params keep their
 # modern defaults.
@@ -759,11 +759,9 @@ indicators:
       accessibility_distance_m: 1500.0
     sp_local_nh_avg_pop_density:
       density_buffer_m: 1000.0
-      density_formula: "unique_cell_mean"
       intersection_count_tolerance_m: 10.0
     sp_local_nh_avg_intersection_density:
       density_buffer_m: 1000.0
-      density_formula: "unique_cell_mean"
       intersection_count_tolerance_m: 10.0
   # disabled: []   # indicator slugs to skip computing (one unified set; no legacy variants)
 
