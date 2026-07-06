@@ -23,6 +23,7 @@ from ghsci.storage.duckdb._shared import (
     coerce_json,
     fetch_all_dicts,
     placeholders,
+    retire_current_by_ids,
     validate_feature_ids_current,
 )
 from ghsci.storage.duckdb.transactions import atomic
@@ -109,19 +110,17 @@ class DuckdbObservationRepository:
             by_attr: dict[str, list[str]] = defaultdict(list)
             for w in writes:
                 by_attr[w.attribute_key].append(str(w.feature_id))
-            _RETIRE_CHUNK = 1000
             for attribute_key, feature_ids in by_attr.items():
-                for start in range(0, len(feature_ids), _RETIRE_CHUNK):
-                    chunk = feature_ids[start : start + _RETIRE_CHUNK]
-                    ph = placeholders(len(chunk))
-                    self._con.execute(
-                        f"UPDATE curated.observation "
-                        f"SET valid_to = ?, is_current = FALSE "
-                        f"WHERE attribute_key = ? "
-                        f"AND is_current = TRUE "
-                        f"AND feature_id IN ({ph})",
-                        [now, attribute_key, *chunk],
-                    )
+                retire_current_by_ids(
+                    self._con,
+                    table="curated.observation",
+                    id_column="feature_id",
+                    ids=feature_ids,
+                    now=now,
+                    extra_predicate="AND attribute_key = ?",
+                    extra_params=[attribute_key],
+                    chunk_size=1000,
+                )
 
             # Bulk INSERT via DuckDB's vectorized DataFrame ingestion.
             # The prior parameterized ``INSERT INTO ... VALUES (?,...),(?,...)``

@@ -222,7 +222,7 @@ def test_street_network_config_maps_to_network_params(
     args = resolve_apply_args(cfg, pb)
     np_ = args.params_by_role["network"]
 
-    assert np_["profile"] == "walking"
+    assert np_["profile"] == "ghsci_pedestrian"  # published-methodology default
     # target_crs is resolver-owned, derived from the project metric_crs.
     assert np_["target_crs"] == "EPSG:25830"
     # street_network knobs forwarded under the loader's field names.
@@ -231,9 +231,68 @@ def test_street_network_config_maps_to_network_params(
     assert np_["pbf_reader"] == "overpass"
     # The destructive routing-graph consolidation knob is gone entirely.
     assert "intersection_tolerance_m" not in np_
+    # The counting tolerance is an indicator seed, never a loader param.
+    assert "intersection_count_tolerance_m" not in np_
+    # Freshness: dateless overpass build with the default 30-day policy gets
+    # the resolver-derived window token; the policy field itself never leaks.
+    from datetime import date as _date
+
+    from ghsci.orchestration.resolver.apply_resolution import overpass_cache_window
+
+    assert np_["overpass_cache_window"] == overpass_cache_window(_date.today(), 30)
+    assert "overpass_max_age_days" not in np_
     # resolver-owned identity present; no 'override' dict leakage.
     assert "feature_type_id" in np_
     assert "region_record_ref" in np_
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("sn_kwargs", "expect_token"),
+    [
+        ({"overpass_date": "2026-01-01"}, False),  # strict pin wins
+        ({"overpass_max_age_days": None}, False),  # freshness disabled
+        ({"reader": "pyrosm"}, False),  # PBF bytes fingerprinted instead
+        ({"overpass_max_age_days": 7}, True),  # custom window
+    ],
+)
+def test_overpass_cache_window_interaction_matrix(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId],
+    tmp_path: Path,
+    sn_kwargs: dict[str, Any],
+    expect_token: bool,
+) -> None:
+    """The freshness token is derived only for a dateless overpass build with
+    an active policy; every other combination resolves to ``None``."""
+    from datetime import date as _date
+
+    from ghsci.orchestration.resolver.apply_resolution import overpass_cache_window
+    from ghsci.settings import StreetNetworkConfig
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = make_project_config(
+        name="test-cache-window",
+        population=make_population_source(
+            params={
+                "source_path": str(raster),
+                "attribute_key": "population_total",
+                "unit": "people",
+                "validate_as_cog": False,
+            },
+        ),
+        street_network=StreetNetworkConfig(**sn_kwargs),
+    )
+    token = resolve_apply_args(cfg, pb).params_by_role["network"][
+        "overpass_cache_window"
+    ]
+    if expect_token:
+        assert token == overpass_cache_window(
+            _date.today(), sn_kwargs["overpass_max_age_days"]
+        )
+    else:
+        assert token is None
 
 
 @pytest.mark.integration

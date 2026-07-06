@@ -296,6 +296,39 @@ def test_intersection_count_clips_to_region(tmp_path: Path) -> None:
     assert rows[0].value == 1  # only the inside degree-4 node; outside excluded
 
 
+def test_intersection_count_consolidates_cluster_centroids(tmp_path: Path) -> None:
+    """With a real tolerance the covariate counts consolidated cluster CENTROID
+    points inside the region (legacy semantics) — two nearby intersections are
+    one intersection; disabling consolidation counts both."""
+    from tests._support.network_graphs import two_centre_cluster_graph
+
+    # Offset the cluster to (10, 10) so it sits inside the reprojected region.
+    graph = two_centre_cluster_graph(origin=(10.0, 10.0))
+    sentinel = _network_sentinel(graph, tmp_path)
+    # 4326 region reprojected into the metric graph CRS by the covariate;
+    # 0.002° ≈ 222 m at the equator → covers the whole cluster.
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.002, 0.002),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    inputs = {"region": [region], "network": [sentinel]}
+
+    consolidated = list(
+        compute_intersection_count(
+            None, inputs, IntersectionCountParams(intersection_count_tolerance_m=12.0)
+        )
+    )
+    assert consolidated[0].value == 1  # merged cluster → one centroid point
+
+    degree_based = list(
+        compute_intersection_count(
+            None, inputs, IntersectionCountParams(intersection_count_tolerance_m=None)
+        )
+    )
+    assert degree_based[0].value == 2  # both degree-≥3 centres count
+
+
 def test_intersections_per_sqkm_divides_by_region_area(tmp_path: Path) -> None:
     graph = _intersection_graph()
     sentinel = _network_sentinel(graph, tmp_path)

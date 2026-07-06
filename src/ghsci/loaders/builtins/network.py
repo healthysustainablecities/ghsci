@@ -169,12 +169,14 @@ class NetworkLoaderParams(BaseModel):
     bbox bounds the pyrosm extraction. Same convention as
     ``RasterGridLoader.region_record_ref``."""
 
-    profile: NetworkProfile = "walking"
-    """Travel-mode profile the network is built for — ``walking`` (default) /
-    ``cycling`` / ``driving``. The profile drives the OSM edge filter; the
-    concrete mode-specific rules (pyrosm/osmnx network_type, edge excludes,
-    overpass filter) come from ``network_profiles.NETWORK_PROFILES``, so no
-    mode-specific constant is hardcoded in this loader."""
+    profile: NetworkProfile = "ghsci_pedestrian"
+    """Travel-mode profile the network is built for — ``ghsci_pedestrian``
+    (default; the published GHSCI methodology pedestrian filter) / ``walking``
+    / ``cycling`` / ``driving`` (OSMnx/pyrosm built-in filters). The profile
+    drives the OSM edge filter; the concrete mode-specific rules (pyrosm/osmnx
+    network_type, edge excludes, overpass filter) come from
+    ``network_profiles.NETWORK_PROFILES``, so no mode-specific constant is
+    hardcoded in this loader."""
 
     pbf_reader: Literal["overpass", "pyrosm"] = "overpass"
     """PBF reader implementation.
@@ -197,42 +199,51 @@ class NetworkLoaderParams(BaseModel):
 
     overpass_date: str | None = None
     """ISO-8601 timestamp (``YYYY-MM-DDTHH:MM:SSZ``) or just date
-    (``YYYY-MM-DD``) at which to query Overpass. ``None`` (default)
-    uses Overpass current. Translates to
-    ``osmnx.settings.overpass_settings = '[out:json][timeout:90]
-    [date:"<value>"]'`` per legacy ``_03_create_network_resources.py``.
+    (``YYYY-MM-DD``) at which to query Overpass — the strict
+    reproducibility pin. ``None`` (default) uses Overpass current.
+    Translates to ``osmnx.settings.overpass_settings =
+    '[out:json][timeout:90][date:"<value>"]'`` per legacy
+    ``_03_create_network_resources.py``.
 
     Only meaningful when ``pbf_reader="overpass"``. Ignored otherwise.
 
-    **Stale-cache hazard when left ``None``.** With
-    ``pbf_reader="overpass"`` the loader has no ``source_fingerprint``
+    With ``pbf_reader="overpass"`` the loader has no ``source_fingerprint``
     (there are no local source bytes to hash, and fingerprinting must not
     hit the network), so the runner's idempotency key is built from params
-    + upstream ids alone. A dateless Overpass config therefore yields the
-    SAME key on every apply: the first apply's graph is pinned, and a
-    re-apply months later silently reuses it instead of re-querying
-    current Overpass. Set ``overpass_date`` explicitly (changing it
-    changes the key, forcing a rebuild) — or use ``pbf_reader="pyrosm"``,
-    whose PBF bytes are fingerprinted — for reproducibility and refresh.
-    """
+    + upstream ids alone. Freshness of a dateless config is governed by
+    ``overpass_cache_window`` (derived by the resolver from
+    ``street_network.overpass_max_age_days``); only a dateless config with
+    the freshness window disabled pins the first apply's graph forever
+    (until "Refresh sources" or a config change)."""
+
+    overpass_cache_window: str | None = None
+    """Resolver-owned freshness-window token (e.g. ``"2026-06-21"`` — the
+    epoch-anchored start date of the current window derived from
+    ``street_network.overpass_max_age_days``). Participates in the ingestion
+    idempotency key ONLY — it is never sent to Overpass, so a rebuild always
+    queries *current* data. Within a window the token (and thus the key) is
+    stable → the cached graph is reused; when the window rolls the token
+    changes → the next apply rebuilds. ``None`` = no windowing (explicit
+    ``overpass_date`` set, freshness disabled, or the pyrosm reader)."""
 
     overpass_filter_override: str | None = None
     """Advanced: override the profile's Overpass-QL ``custom_filter`` for the
     ``ox.graph_from_polygon`` call. ``None`` (default) uses the profile's
-    filter from ``NETWORK_PROFILES`` (walking → the Boeing & Higgs 2022 walk
-    regex; cycling/driving → osmnx's built-in filter for that mode). Only
-    meaningful when ``pbf_reader="overpass"``."""
+    filter from ``NETWORK_PROFILES`` (ghsci_pedestrian → the Boeing & Higgs
+    2022 pedestrian regex; walking/cycling/driving → osmnx's built-in filter
+    for that mode). Only meaningful when ``pbf_reader="overpass"``."""
 
     edge_filter_overrides: list[str] | None = None
     """Advanced: override the profile's pyrosm highway-exclude list. ``None``
-    (default) uses the profile's ``edge_excludes`` from ``NETWORK_PROFILES``
-    (which for walking is ``None`` → pyrosm's built-in walking filter).
+    (default) uses the profile's ``edge_excludes`` from ``NETWORK_PROFILES``.
 
-    Legacy-parity example for ``walking``: pass the Boeing & Higgs walk list
+    ``ghsci_pedestrian`` ships the Boeing & Higgs legacy-parity list
     ``["motor","proposed","construction","abandoned","platform","raceway",
-    "motorway","motorway_link"]`` — i.e. KEEP ``cycleway`` (pedestrians walk
-    on them), which closed the Las Palmas v2-vs-legacy node-count gap from
-    −8.2% to −6.2%. Applied at runtime by patching
+    "motorway","motorway_link"]`` as its profile default — i.e. KEEP
+    ``cycleway`` (pedestrians walk on them), which closed the Las Palmas
+    v2-vs-legacy node-count gap from −8.2% to −6.2%. ``walking`` uses
+    pyrosm's built-in walking filter (``edge_excludes=None``). Applied at
+    runtime by patching
     ``pyrosm.config.Conf.network_filters[<network_type>]['highway']``."""
 
     retain_all: bool = False
@@ -523,8 +534,13 @@ class NetworkLoader:
             graph = self._read_overpass_to_graph(
                 region_polygon=region_polygon,
                 osmnx_network_type=profile_spec.osmnx_network_type,
+                # ``is not None``, not ``or``: only an ABSENT override falls
+                # back to the profile default (a falsy override like "" must
+                # not silently resurrect the profile filter).
                 custom_filter=(
-                    params.overpass_filter_override or profile_spec.overpass_filter
+                    params.overpass_filter_override
+                    if params.overpass_filter_override is not None
+                    else profile_spec.overpass_filter
                 ),
                 retain_all=params.retain_all,
                 overpass_date=params.overpass_date,
@@ -536,8 +552,13 @@ class NetworkLoader:
                 pbf_path=pbf_path,
                 region_polygon=region_polygon,
                 pyrosm_network_type=profile_spec.pyrosm_network_type,
+                # ``is not None``, not ``or``: an explicit empty list means
+                # "exclude nothing" and must not fall back to the profile's
+                # exclude list (ghsci_pedestrian ships a non-empty default).
                 edge_excludes=(
-                    params.edge_filter_overrides or profile_spec.edge_excludes
+                    params.edge_filter_overrides
+                    if params.edge_filter_overrides is not None
+                    else profile_spec.edge_excludes
                 ),
             )
             nodes_gdf, edges_gdf = self._prepare_for_osmnx(nodes_gdf, edges_gdf)

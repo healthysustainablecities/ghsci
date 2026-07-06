@@ -46,7 +46,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.orchestration.worker_ipc import WorkerJob
-from ghsci.settings import ProjectConfig
+from ghsci.settings import ProjectConfig, StreetNetworkConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.run import TERMINAL_RUN_STATUSES
 
@@ -103,7 +103,9 @@ class IndicatorListResponse(BaseModel):
     """Whether the project has a successful ingest to compute against."""
     network_mode: str
     """The travel-mode dimension the computed statuses were looked up for
-    (the last successful ingest's ``street_network.profile``)."""
+    (the last successful ingest's ``street_network.profile``; before any
+    ingest, the draft's profile — or the config default — a fresh apply
+    would use)."""
 
 
 def _indicator_identity(config_hash: str) -> str:
@@ -111,6 +113,22 @@ def _indicator_identity(config_hash: str) -> str:
     snapshot's ``config_hash`` under a distinct prefix so it can never
     collide with (or replay against) an apply identity."""
     return tagged_digest("indicator", config_hash)
+
+
+def _draft_profile_or_default(draft: dict[str, object] | None) -> str:
+    """The travel-mode profile a fresh apply would use: the saved draft's
+    ``street_network.profile`` when present and a registered profile (the
+    draft is permissive partial JSON — validate before trusting), else the
+    ``StreetNetworkConfig`` default."""
+    from typing import get_args
+
+    from ghsci.settings.street_network import NetworkProfile
+
+    section = (draft or {}).get("street_network")
+    profile = section.get("profile") if isinstance(section, dict) else None
+    if isinstance(profile, str) and profile in get_args(NetworkProfile):
+        return profile
+    return StreetNetworkConfig().profile
 
 
 @router.get("/{project_id}/indicators", status_code=status.HTTP_200_OK)
@@ -134,11 +152,17 @@ def list_indicators(
 
     analysis_service = AnalysisStateService(backend)
     ingest = analysis_service.latest_current_ingestion(pid, fingerprint=None)
-    network_mode = "walking"
+    network_mode: str
     if ingest is not None:
         snapshot = repo.get_snapshot(ingest.config_snapshot_id)
         config = ProjectConfig.model_validate_json(snapshot.config_json)
         network_mode = config.street_network.profile
+    else:
+        # No ingest yet → the mode a fresh apply WOULD use: the saved draft's
+        # profile when present and valid (the draft is permissive partial
+        # JSON), else the config default — never a hardcoded literal that can
+        # drift from StreetNetworkConfig.
+        network_mode = _draft_profile_or_default(repo.get_draft(pid))
 
     # Catalog straight from the registry (no project-DB read) so the list never
     # depends on the per-project lock.
