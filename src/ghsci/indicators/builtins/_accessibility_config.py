@@ -171,10 +171,13 @@ class DensityProducerParams(BaseModel):
 
     intersection_count_tolerance_m: PositiveFloat | None = 12.0
     """``12.0`` m (**published GHSCI v0**, the default — matches every legacy
-    config template's ``network.intersection_tolerance``): clusters from
-    ``ox.consolidate_intersections(..., tolerance=..., rebuild_graph=False,
-    dead_ends=False)`` snapped to nodes. ``None`` (opt-in): an intersection is
-    any graph node with degree ≥ 3."""
+    config template's ``network.intersection_tolerance``): the centroid points
+    of ``ox.consolidate_intersections(..., tolerance=..., rebuild_graph=False,
+    dead_ends=False)`` clusters, counted directly per grid cell (legacy
+    ``ST_Contains`` semantics — never snapped to graph nodes). ``None``
+    (opt-in): an intersection is any graph node with degree ≥ 3. Seeded from
+    ``street_network.intersection_count_tolerance_m``; a per-slug
+    ``indicators.overrides`` entry wins."""
 
     sample_point_snap: Literal["nearest_node", "two_node_interpolation"] = (
         "two_node_interpolation"

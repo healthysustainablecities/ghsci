@@ -876,8 +876,25 @@
             }
           ],
           "default": null,
-          "description": "Advanced: override the profile's pyrosm highway-exclude list. ``None``\nuses the profile default. (Legacy-parity example: the walk filter that\nkeeps ``cycleway``.)",
+          "description": "Advanced: override the profile's pyrosm highway-exclude list. ``None``\nuses the profile default (``ghsci_pedestrian`` ships the legacy-parity\nlist that keeps ``cycleway``).",
           "title": "Edge Filter Overrides"
+        },
+        "intersection_count_tolerance_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 12.0,
+          "description": "Consolidation tolerance (metres) for intersection *counting* \u2014 merge\nstreet-intersection nodes within this distance into one intersection\nbefore the density / covariate indicators count them (published GHSCI\nmethodology: 12 m). Never modifies the routing graph. ``None`` disables\nconsolidation: every node where \u2265 3 street edges meet counts. Per-slug\n``indicators.overrides`` still wins over this value.",
+          "title": "Intersection Count Tolerance M",
+          "x-ui": {
+            "advanced": true
+          }
         },
         "origin_model": {
           "default": "street_sample_points",
@@ -916,9 +933,10 @@
           "title": "Overpass Filter Override"
         },
         "profile": {
-          "default": "walking",
-          "description": "Travel mode the network is built for. Selects the OSM edge filter\n(which ways are traversable): ``walking`` (default; v1 indicators are\npedestrian) / ``cycling`` / ``driving``.",
+          "default": "ghsci_pedestrian",
+          "description": "Travel mode the network is built for. Selects the OSM edge filter\n(which ways are traversable): ``ghsci_pedestrian`` (default) is the\npublished GHSCI methodology pedestrian network \u2014 the Boeing & Higgs 2022\ncustom Overpass filter, byte-identical to legacy v0 under the ``overpass``\nreader. ``walking`` / ``cycling`` / ``driving`` use the OSMnx (overpass\nreader) or pyrosm built-in filters for that mode.",
           "enum": [
+            "ghsci_pedestrian",
             "walking",
             "cycling",
             "driving"
@@ -1151,10 +1169,11 @@
       "default": {
         "connection_threshold": null,
         "edge_filter_overrides": null,
+        "intersection_count_tolerance_m": 12.0,
         "origin_model": "street_sample_points",
         "overpass_date": null,
         "overpass_filter_override": null,
-        "profile": "walking",
+        "profile": "ghsci_pedestrian",
         "reader": "overpass",
         "retain_all": false,
         "simplify": true

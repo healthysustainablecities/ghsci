@@ -1,9 +1,10 @@
 """Tier 2 — typed street-network config + travel-mode profile registry.
 
-Covers the slice-1 surface: the declarative profile registry (walking parity),
-``StreetNetworkConfig`` validation + YAML round-trip, the apply-time
-walking-only gate, and that ``NetworkLoader`` resolves a non-walking profile to
-the right pyrosm network_type (no hardcoded walking).
+Covers the slice-1 surface: the declarative profile registry
+(``ghsci_pedestrian`` legacy parity + pure built-in modes),
+``StreetNetworkConfig`` validation + YAML round-trip, the apply-time profile
+gate, and that ``NetworkLoader`` resolves a non-default profile to the right
+pyrosm network_type (no hardcoded mode).
 """
 
 from __future__ import annotations
@@ -47,33 +48,86 @@ def test_resolve_profile_raises_on_unknown() -> None:
         resolve_profile("flying")
 
 
+# The published GHSCI street-network definition — must stay byte-identical to
+# legacy v0's ``network_analysis.pedestrian`` Overpass query (config.yml).
+_LEGACY_PEDESTRIAN_FILTER = (
+    '["highway"]["area"!~"yes"]'
+    '["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]'
+    '["foot"!~"no"]["service"!~"private"]["access"!~"private"]'
+)
+
+
 @pytest.mark.unit
-def test_walking_profile_reproduces_legacy_defaults() -> None:
-    """Walking must be byte-identical to today: pyrosm built-in filter
-    (edge_excludes=None) + the Boeing & Higgs overpass regex."""
-    walking = NETWORK_PROFILES["walking"]
-    assert walking.pyrosm_network_type == "walking"
-    assert walking.osmnx_network_type == "walk"
-    assert walking.edge_excludes is None  # pyrosm built-in
-    assert walking.overpass_filter is not None
-    assert '["foot"!~"no"]' in walking.overpass_filter  # the legacy regex
-    # cycling/driving lean on osmnx/pyrosm built-ins (no custom overpass filter).
-    assert NETWORK_PROFILES["cycling"].overpass_filter is None
-    assert NETWORK_PROFILES["driving"].overpass_filter is None
-    assert NETWORK_PROFILES["cycling"].pyrosm_network_type == "cycling"
-    assert NETWORK_PROFILES["driving"].pyrosm_network_type == "driving"
+def test_ghsci_pedestrian_profile_reproduces_legacy_defaults() -> None:
+    """``ghsci_pedestrian`` carries the published methodology: the exact
+    Boeing & Higgs 2022 overpass regex (byte-identical to legacy v0) + the
+    legacy-parity pyrosm exclude list (keeps ``cycleway``)."""
+    gp = NETWORK_PROFILES["ghsci_pedestrian"]
+    assert gp.pyrosm_network_type == "walking"
+    assert gp.osmnx_network_type == "walk"
+    assert gp.overpass_filter == _LEGACY_PEDESTRIAN_FILTER
+    assert gp.edge_excludes == [
+        "motor",
+        "proposed",
+        "construction",
+        "abandoned",
+        "platform",
+        "raceway",
+        "motorway",
+        "motorway_link",
+    ]
+    assert "cycleway" not in gp.edge_excludes  # pedestrians walk on cycleways
+
+
+@pytest.mark.unit
+def test_builtin_profiles_use_pure_osmnx_pyrosm_filters() -> None:
+    """walking/cycling/driving are the pure built-in modes: no custom overpass
+    filter, no pyrosm exclude override."""
+    for mode, pyrosm_type in (
+        ("walking", "walking"),
+        ("cycling", "cycling"),
+        ("driving", "driving"),
+    ):
+        spec = NETWORK_PROFILES[mode]
+        assert spec.overpass_filter is None, mode
+        assert spec.edge_excludes is None, mode
+        assert spec.pyrosm_network_type == pyrosm_type
+    assert NETWORK_PROFILES["walking"].osmnx_network_type == "walk"
+    assert NETWORK_PROFILES["cycling"].osmnx_network_type == "bike"
+    assert NETWORK_PROFILES["driving"].osmnx_network_type == "drive"
 
 
 # --- StreetNetworkConfig ----------------------------------------------------
 
 
 @pytest.mark.unit
-def test_config_defaults_are_walking_overpass() -> None:
+def test_config_defaults_are_ghsci_pedestrian_overpass() -> None:
     sn = StreetNetworkConfig()
-    assert sn.profile == "walking"
+    assert sn.profile == "ghsci_pedestrian"
     assert sn.reader == "overpass"
     # Industry-standard routable graph: simplify on by default.
     assert sn.simplify is True
+    # Intersection counting consolidates at the published 12 m by default.
+    assert sn.intersection_count_tolerance_m == 12.0
+
+
+@pytest.mark.unit
+def test_intersection_count_tolerance_accepts_null_rejects_nonpositive() -> None:
+    assert (
+        StreetNetworkConfig(
+            intersection_count_tolerance_m=None
+        ).intersection_count_tolerance_m
+        is None
+    )
+    assert (
+        StreetNetworkConfig(
+            intersection_count_tolerance_m=20.0
+        ).intersection_count_tolerance_m
+        == 20.0
+    )
+    for bad in (0.0, -5.0):
+        with pytest.raises(ValidationError):
+            StreetNetworkConfig(intersection_count_tolerance_m=bad)
 
 
 @pytest.mark.unit
@@ -104,7 +158,7 @@ def test_project_config_yaml_round_trip_with_street_network() -> None:
     back = project_config_from_yaml(text)
     assert back.street_network.simplify is True
     assert back.street_network.retain_all is True
-    assert back.street_network.profile == "walking"
+    assert back.street_network.profile == "ghsci_pedestrian"
 
 
 @pytest.mark.unit
@@ -125,21 +179,16 @@ def test_origin_model_round_trips_through_yaml() -> None:
     assert back.street_network.origin_model == "grid"
 
 
-# --- apply-time walking gate ------------------------------------------------
+# --- apply-time profile gate --------------------------------------------------
 
 
 @pytest.mark.unit
-def test_apply_gate_accepts_walking() -> None:
-    cfg = make_project_config(street_network=StreetNetworkConfig(profile="walking"))
-    # Should not raise on the profile check (region/sources are factory-valid).
-    validate_static_apply_config(cfg)
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("profile", ["cycling", "driving"])
-def test_apply_accepts_non_walking_profiles(profile: str) -> None:
-    """Slice 2a lifted the walking-only gate: cycling/driving now apply, with
-    results stamped by the travel-mode dimension so they coexist with walking."""
+@pytest.mark.parametrize(
+    "profile", ["ghsci_pedestrian", "walking", "cycling", "driving"]
+)
+def test_apply_accepts_every_registered_profile(profile: str) -> None:
+    """Slice 2a lifted the single-mode gate: every registered profile applies,
+    with results stamped by the travel-mode dimension so modes coexist."""
     cfg = make_project_config(street_network=StreetNetworkConfig(profile=profile))
     validate_static_apply_config(cfg)  # no raise
 
@@ -209,3 +258,105 @@ def test_loader_resolves_profile_to_pyrosm_network_type(
 
     assert captured["network_type"] == "cycling"
     assert captured["edge_excludes"] is None  # cycling profile default
+
+
+@pytest.mark.unit
+def test_loader_pyrosm_ghsci_pedestrian_applies_legacy_excludes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``ghsci_pedestrian`` under the pyrosm reader applies the legacy-parity
+    highway-exclude list (its profile default)."""
+    captured: dict[str, Any] = {}
+
+    class _Stop(Exception):
+        pass
+
+    def _fake_read(
+        self: NetworkLoader,
+        *,
+        pbf_path: Path,
+        region_polygon: Any,
+        pyrosm_network_type: str,
+        edge_excludes: list[str] | None = None,
+    ) -> tuple[Any, Any]:
+        captured["network_type"] = pyrosm_network_type
+        captured["edge_excludes"] = edge_excludes
+        raise _Stop()
+
+    monkeypatch.setattr(NetworkLoader, "_read_pbf_to_gdfs", _fake_read)
+
+    params = NetworkLoaderParams(
+        feature_type_id=str(uuid4()),
+        profile="ghsci_pedestrian",
+        pbf_reader="pyrosm",
+        target_crs="EPSG:3857",
+    )
+    with pytest.raises(_Stop):
+        NetworkLoader()._build_graph(
+            pbf_path=Path("x.pbf"),
+            region_polygon=sg.box(0.0, 0.0, 1.0, 1.0),
+            params=params,
+            target_crs="EPSG:3857",
+        )
+
+    assert captured["network_type"] == "walking"
+    assert (
+        captured["edge_excludes"] == NETWORK_PROFILES["ghsci_pedestrian"].edge_excludes
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("profile", "expected_filter", "expected_type"),
+    [
+        ("ghsci_pedestrian", _LEGACY_PEDESTRIAN_FILTER, "walk"),
+        ("walking", None, "walk"),
+        ("cycling", None, "bike"),
+    ],
+)
+def test_loader_overpass_resolves_profile_filter(
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    expected_filter: str | None,
+    expected_type: str,
+) -> None:
+    """The overpass reader receives the profile's custom_filter verbatim —
+    ``ghsci_pedestrian`` → the exact legacy regex (replicating legacy v0's
+    ``ox.graph_from_polygon(custom_filter=..., network_type='walk')``);
+    walking/cycling → ``None`` → osmnx built-in filter for the mode."""
+    captured: dict[str, Any] = {}
+
+    class _Stop(Exception):
+        pass
+
+    def _fake_overpass(
+        self: NetworkLoader,
+        *,
+        region_polygon: Any,
+        osmnx_network_type: str,
+        custom_filter: str | None,
+        retain_all: bool,
+        overpass_date: str | None,
+    ) -> Any:
+        captured["custom_filter"] = custom_filter
+        captured["network_type"] = osmnx_network_type
+        raise _Stop()
+
+    monkeypatch.setattr(NetworkLoader, "_read_overpass_to_graph", _fake_overpass)
+
+    params = NetworkLoaderParams(
+        feature_type_id=str(uuid4()),
+        profile=profile,  # type: ignore[arg-type]
+        pbf_reader="overpass",
+        target_crs="EPSG:3857",
+    )
+    with pytest.raises(_Stop):
+        NetworkLoader()._build_graph(
+            pbf_path=None,
+            region_polygon=sg.box(0.0, 0.0, 1.0, 1.0),
+            params=params,
+            target_crs="EPSG:3857",
+        )
+
+    assert captured["custom_filter"] == expected_filter
+    assert captured["network_type"] == expected_type

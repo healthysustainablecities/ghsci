@@ -169,12 +169,14 @@ class NetworkLoaderParams(BaseModel):
     bbox bounds the pyrosm extraction. Same convention as
     ``RasterGridLoader.region_record_ref``."""
 
-    profile: NetworkProfile = "walking"
-    """Travel-mode profile the network is built for — ``walking`` (default) /
-    ``cycling`` / ``driving``. The profile drives the OSM edge filter; the
-    concrete mode-specific rules (pyrosm/osmnx network_type, edge excludes,
-    overpass filter) come from ``network_profiles.NETWORK_PROFILES``, so no
-    mode-specific constant is hardcoded in this loader."""
+    profile: NetworkProfile = "ghsci_pedestrian"
+    """Travel-mode profile the network is built for — ``ghsci_pedestrian``
+    (default; the published GHSCI methodology pedestrian filter) / ``walking``
+    / ``cycling`` / ``driving`` (OSMnx/pyrosm built-in filters). The profile
+    drives the OSM edge filter; the concrete mode-specific rules (pyrosm/osmnx
+    network_type, edge excludes, overpass filter) come from
+    ``network_profiles.NETWORK_PROFILES``, so no mode-specific constant is
+    hardcoded in this loader."""
 
     pbf_reader: Literal["overpass", "pyrosm"] = "overpass"
     """PBF reader implementation.
@@ -219,20 +221,21 @@ class NetworkLoaderParams(BaseModel):
     overpass_filter_override: str | None = None
     """Advanced: override the profile's Overpass-QL ``custom_filter`` for the
     ``ox.graph_from_polygon`` call. ``None`` (default) uses the profile's
-    filter from ``NETWORK_PROFILES`` (walking → the Boeing & Higgs 2022 walk
-    regex; cycling/driving → osmnx's built-in filter for that mode). Only
-    meaningful when ``pbf_reader="overpass"``."""
+    filter from ``NETWORK_PROFILES`` (ghsci_pedestrian → the Boeing & Higgs
+    2022 pedestrian regex; walking/cycling/driving → osmnx's built-in filter
+    for that mode). Only meaningful when ``pbf_reader="overpass"``."""
 
     edge_filter_overrides: list[str] | None = None
     """Advanced: override the profile's pyrosm highway-exclude list. ``None``
-    (default) uses the profile's ``edge_excludes`` from ``NETWORK_PROFILES``
-    (which for walking is ``None`` → pyrosm's built-in walking filter).
+    (default) uses the profile's ``edge_excludes`` from ``NETWORK_PROFILES``.
 
-    Legacy-parity example for ``walking``: pass the Boeing & Higgs walk list
+    ``ghsci_pedestrian`` ships the Boeing & Higgs legacy-parity list
     ``["motor","proposed","construction","abandoned","platform","raceway",
-    "motorway","motorway_link"]`` — i.e. KEEP ``cycleway`` (pedestrians walk
-    on them), which closed the Las Palmas v2-vs-legacy node-count gap from
-    −8.2% to −6.2%. Applied at runtime by patching
+    "motorway","motorway_link"]`` as its profile default — i.e. KEEP
+    ``cycleway`` (pedestrians walk on them), which closed the Las Palmas
+    v2-vs-legacy node-count gap from −8.2% to −6.2%. ``walking`` uses
+    pyrosm's built-in walking filter (``edge_excludes=None``). Applied at
+    runtime by patching
     ``pyrosm.config.Conf.network_filters[<network_type>]['highway']``."""
 
     retain_all: bool = False

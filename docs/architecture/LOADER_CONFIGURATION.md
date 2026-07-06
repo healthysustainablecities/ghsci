@@ -165,7 +165,7 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 |---|---|---|---|
 | `feature_type_id` | str | required | network sentinel feature type |
 | `region_record_ref` | str | `"project_region"` | `"project_region"` |
-| `profile` | `"walking"`/`"cycling"`/`"driving"` | `"walking"` | `"walking"` |
+| `profile` | `"ghsci_pedestrian"`/`"walking"`/`"cycling"`/`"driving"` | `"ghsci_pedestrian"` | `"ghsci_pedestrian"` (published GHSCI pedestrian filter; the others are OSMnx/pyrosm built-ins) |
 | `retain_all` | bool | `False` (largest comp) | `False` |
 | `connection_threshold` | int \| None | `None` | `None` |
 | `target_crs` | str | resolver-set from `metric_crs` | local UTM if available (set project `metric_crs`) |
@@ -202,8 +202,10 @@ every step is gated on a parameter so configurations compose. Knobs
 are independent booleans/values rather than enums so combinations
 are unambiguous.
 
-pyrosm is the default PBF reader; an alternative reader behind a
-`pbf_reader` knob is deferred.
+`overpass` is the default `pbf_reader` (direct OSMnx path — legacy v0
+reproducibility mode; combine with `overpass_date` to pin a snapshot).
+`pyrosm` is the offline alternative for airgapped deploys; it is not
+graph-identical to OSMnx/Overpass.
 
 ---
 
@@ -220,18 +222,23 @@ typed sections (`extra="forbid"`), so no key-stripping is needed.
 
 | Config section | Forwards to | Operator-facing keys |
 |---|---|---|
-| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold` |
+| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold`, `reader`, `overpass_date`, `overpass_filter_override`, `edge_filter_overrides` (`intersection_count_tolerance_m` goes to the indicators — see below) |
 | `sample_points` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
 | `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
 | `open_space` | `OpenSpaceLoaderParams` | `metric_crs` (resolver-wired; rest are defaults) |
 
-The `accessibility` config section (`density_formula`, `accessibility_distance_m`,
-`density_buffer_m`, `intersection_count_tolerance_m`) is **not** a loader knob — the
-accessibility computation is a set of scalar `direct` indicators, so the resolver
-maps that section onto the producer indicator slugs via the indicator-parameter
-channel (`accessibility_params_by_slug` → `params_by_slug` →
-`worker.run_indicator(parameters_json=…)`), the indicator-side analogue of
-`params_by_role`. See `10_INDICATOR_EXECUTION.md`.
+Accessibility/density parameters (`density_formula`, `accessibility_distance_m`,
+`density_buffer_m`, `intersection_count_tolerance_m`, …) are **not** loader knobs —
+the accessibility computation is a set of scalar `direct` indicators, so they flow
+through the indicator-parameter channel: per-slug `indicators.overrides` →
+`indicator_params_by_slug` → `params_by_slug` →
+`worker.run_indicator(parameters_json=…)`, the indicator-side analogue of
+`params_by_role`. One thematic exception:
+`street_network.intersection_count_tolerance_m` is *seeded* by
+`indicator_params_by_slug` into every schedulable indicator whose parameters
+model declares that field (the density producers + intersection covariates);
+an explicit per-slug `indicators.overrides` entry wins over the seed. See
+`10_INDICATOR_EXECUTION.md`.
 
 `poi` is the **per-project seam for redefining which POIs count** without
 editing packaged taxonomies or code: point it at a YAML overlay (declarative

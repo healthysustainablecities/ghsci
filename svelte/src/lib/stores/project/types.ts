@@ -97,7 +97,7 @@ export type ProjectDraftConfig = {
 // Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
 // (and its unions) are exported — StreetNetworkEditor consumes them; the rest
 // have no external consumers.
-export type NetworkProfile = 'walking' | 'cycling' | 'driving';
+export type NetworkProfile = 'ghsci_pedestrian' | 'walking' | 'cycling' | 'driving';
 export type OriginModel = 'street_sample_points' | 'grid';
 
 export interface ThresholdCfg {
@@ -147,6 +147,9 @@ export interface StreetNetwork {
 	retain_all: boolean;
 	connection_threshold: number | null;
 	reader: 'pyrosm' | 'overpass';
+	// Consolidation tolerance (m) for intersection COUNTING (density/covariate
+	// indicators); null = count every degree>=3 node. Never touches routing.
+	intersection_count_tolerance_m: number | null;
 }
 
 export type OsmExtractSource = 'any' | 'Geofabrik' | 'BBBike' | 'OSMfr';

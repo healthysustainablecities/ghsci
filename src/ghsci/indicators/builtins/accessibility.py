@@ -375,31 +375,33 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
 # ---------------------------------------------------------------------
 
 
-def _compute_intersection_flags(
+def _intersection_points(
     *,
     rx_graph: Any,
     kdtree: Any,
     intersection_count_tolerance_m: float | None,
     graph: Any,
-) -> dict[int, int]:
-    """Per-node intersection flag (``1`` = intersection, ``0`` = not).
+) -> Any:
+    """Intersection locations as an ``(n, 2)`` float array in the graph CRS.
 
-    Default (``intersection_count_tolerance_m is None``): an intersection is any
-    graph node with degree ≥ 3. Published GHSCI v0 (``<float>``, default 12 m):
-    snap ``ox.consolidate_intersections(tolerance=..., rebuild_graph=False,
-    dead_ends=False)`` clusters to nodes and flag only those — a best-effort
-    legacy consolidation that falls back to the degree≥3 flag if the graph is
+    Published GHSCI v0 (``<float>``, default 12 m): the centroid points of
+    ``ox.consolidate_intersections(tolerance=..., rebuild_graph=False,
+    dead_ends=False)`` clusters — counted *directly* per polygon downstream
+    (legacy ``ST_Contains`` semantics), never snapped back to graph nodes
+    (snapping undercounts merged clusters and misattributes centroids across
+    cell boundaries). Falls back to the degree≥3 coords if the graph is
     malformed (the realistic osmnx errors only, so KeyboardInterrupt /
     SystemExit are not swallowed).
+
+    Opt-in (``intersection_count_tolerance_m is None``): the coordinates of
+    every graph node with degree ≥ 3 (Higgs et al. 2019 flag).
 
     Pure function of ``(rx_graph, kdtree, tol, graph)``; shared by the density
     producer (``_build_density_node_attrs``) and the ``intersection_count`` /
     ``intersections_per_sqkm`` region covariates so all three match the
     published reference."""
-    int_flag_per_node: dict[int, int] = {
-        int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
-        for idx in rx_graph.node_indices()
-    }
+    import numpy as np
+
     if intersection_count_tolerance_m is not None and graph is not None:
         import osmnx as ox
 
@@ -414,15 +416,34 @@ def _compute_intersection_flags(
         except (ValueError, KeyError, AttributeError, RuntimeError, ImportError):
             clusters = None
         if clusters is not None and len(clusters) > 0:
-            int_flag_per_node = dict.fromkeys(int_flag_per_node, 0)
-            import numpy as np
-
-            coords = np.array(
+            return np.array(
                 [(pt.x, pt.y) for pt in clusters.geometry], dtype=np.float64
             )
-            _, snap_idxs = kdtree.query(coords, k=1)
-            for ni in np.atleast_1d(snap_idxs):
-                int_flag_per_node[int(ni)] = 1
+    degree_ge3 = [
+        kdtree.data[int(idx)]
+        for idx in rx_graph.node_indices()
+        if rx_graph.degree(idx) >= 3
+    ]
+    return np.array(degree_ge3, dtype=np.float64).reshape(-1, 2)
+
+
+def _snap_points_to_node_flags(
+    *, points: Any, rx_graph: Any, kdtree: Any
+) -> dict[int, int]:
+    """Per-node intersection flag derived by snapping ``points`` to their
+    nearest graph node. Consumed ONLY by the opt-in ``network_buffer_sum``
+    density formula, which sums per-node attributes over a Dijkstra reach and
+    therefore needs node attribution; the polygon-count paths use the points
+    directly."""
+    import numpy as np
+
+    int_flag_per_node: dict[int, int] = dict.fromkeys(
+        (int(idx) for idx in rx_graph.node_indices()), 0
+    )
+    if len(points) > 0:
+        _, snap_idxs = kdtree.query(points, k=1)
+        for ni in np.atleast_1d(snap_idxs):
+            int_flag_per_node[int(ni)] = 1
     return int_flag_per_node
 
 
@@ -447,13 +468,24 @@ def _build_density_node_attrs(
     formulas. Ported verbatim from the former AccessibilityLoader; the only
     change is the input shape — ``grid_cells`` are resolved feature rows and
     ``cell_pop`` is the ``{cell_id: population}`` projection (instead of the
-    loader's upstream ``applied`` dict)."""
+    loader's upstream ``applied`` dict).
+
+    Intersection attribution is split by consumer: the per-cell density
+    (``cell_int_per_sqkm``, published ``unique_cell_mean`` path) counts the
+    intersection POINTS contained by each cell — legacy ``ST_Contains``
+    semantics (boundary-exclusive), matching v0's
+    ``st_contains(h.geom, i.geom)`` per-cell count. The per-node flag
+    (``int_flag_per_node``) exists only for the opt-in ``network_buffer_sum``
+    formula, which needs node attribution over a Dijkstra reach."""
     pop_per_node: dict[int, float] = {}
-    int_flag_per_node = _compute_intersection_flags(
+    intersection_pts = _intersection_points(
         rx_graph=rx_graph,
         kdtree=kdtree,
         intersection_count_tolerance_m=intersection_count_tolerance_m,
         graph=graph,
+    )
+    int_flag_per_node = _snap_points_to_node_flags(
+        points=intersection_pts, rx_graph=rx_graph, kdtree=kdtree
     )
 
     node_to_cells: dict[int, list[Any]] = {}
@@ -474,6 +506,8 @@ def _build_density_node_attrs(
     node_indices = list(rx_graph.node_indices())
     node_points = [shapely.geometry.Point(*kdtree.data[idx]) for idx in node_indices]
     node_tree = STRtree(node_points)
+    intersection_geoms = [shapely.geometry.Point(x, y) for x, y in intersection_pts]
+    intersection_tree = STRtree(intersection_geoms)
 
     for feat in grid_cells:
         if getattr(feat, "type_slug", None) != "grid_cell":
@@ -494,8 +528,11 @@ def _build_density_node_attrs(
         area_km2 = attrs.get("area_km2")
         if area_km2 and area_km2 > 0:
             cell_pop_per_sqkm[cell_id] = pop / area_km2
-            in_cell_int_count = sum(
-                1 for nidx in in_cell_node_idxs if int_flag_per_node[nidx] == 1
+            # Count intersection POINTS in the cell (legacy ST_Contains —
+            # boundary-exclusive, so a shared-boundary centroid is not
+            # double-counted), not nodes flagged by snapping.
+            in_cell_int_count = len(
+                intersection_tree.query(polygon, predicate="contains")
             )
             cell_int_per_sqkm[cell_id] = in_cell_int_count / area_km2
         if not in_cell_node_idxs:

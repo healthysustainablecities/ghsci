@@ -34,6 +34,12 @@
 		if (!cfg.sample_points.origin_pop_threshold) {
 			cfg.sample_points.origin_pop_threshold = defaultOriginThreshold();
 		}
+		// Drafts saved before the field existed: seed the backend default so the
+		// consolidation toggle binds to a concrete value (undefined would render
+		// as enabled-with-empty-input).
+		if (cfg.street_network && cfg.street_network.intersection_count_tolerance_m === undefined) {
+			cfg.street_network.intersection_count_tolerance_m = 12.0;
+		}
 	});
 	const sp = $derived(projectStore.config.sample_points);
 
@@ -46,14 +52,17 @@
 		<div class="space-y-2">
 			<Label for="sn-profile" class="text-sm font-semibold tracking-wide">Travel mode</Label>
 			<Select id="sn-profile" bind:value={sn.profile}>
-				<option value="walking">Walking</option>
-				<option value="cycling">Cycling</option>
-				<option value="driving">Driving</option>
+				<option value="ghsci_pedestrian">GHSCI pedestrian (default — published methodology)</option>
+				<option value="walking">Walking (OSMnx built-in)</option>
+				<option value="cycling">Cycling (OSMnx built-in)</option>
+				<option value="driving">Driving (OSMnx built-in)</option>
 			</Select>
 			<p class="text-xs text-muted-foreground">
 				The travel mode the routable network is built for — it selects which OpenStreetMap ways are
-				traversable. One mode per apply; results are tagged with the mode, so applying the same
-				project as walking and cycling produces side-by-side, comparable results.
+				traversable. <strong>GHSCI pedestrian</strong> replicates the published GHSCI street-network definition
+				(Boeing &amp; Higgs 2022 custom OSM filter); the other modes use OSMnx's built-in filters. One
+				mode per apply; results are tagged with the mode, so applying the same project under two modes
+				produces side-by-side, comparable results.
 			</p>
 		</div>
 
@@ -190,6 +199,56 @@
 			</p>
 		</div>
 	</div>
+
+	<!-- Intersection counting (consolidation) — feeds the density/covariate
+	     indicators; never modifies the routing graph itself. -->
+	<AdvancedSection>
+		<div class="space-y-4">
+			<div>
+				<h3 class="text-sm font-semibold tracking-wide">Intersection counting</h3>
+				<p class="text-xs text-muted-foreground">
+					How street intersections are counted for density indicators.
+				</p>
+			</div>
+
+			<div class="flex items-center justify-between gap-3">
+				<div>
+					<span class="text-sm font-medium">Consolidate intersections</span>
+					<p class="text-xs text-muted-foreground">
+						Merge intersection nodes within the tolerance into one intersection before counting
+						(published GHSCI methodology). Off: every node where three or more streets meet counts.
+					</p>
+				</div>
+				<Switch
+					checked={sn.intersection_count_tolerance_m !== null}
+					onCheckedChange={(v) => (sn.intersection_count_tolerance_m = v ? 12.0 : null)}
+				/>
+			</div>
+
+			{#if sn.intersection_count_tolerance_m !== null}
+				<div class="space-y-2">
+					<Label for="sn-int-tolerance" class="text-sm font-semibold tracking-wide"
+						>Consolidation tolerance (m)</Label
+					>
+					<Input
+						id="sn-int-tolerance"
+						type="number"
+						min="1"
+						step="any"
+						class={inputClass}
+						value={sn.intersection_count_tolerance_m ?? ''}
+						oninput={(e) => {
+							const n = numberOrNull((e.target as HTMLInputElement).value);
+							if (n !== null && Number.isFinite(n) && n > 0) sn.intersection_count_tolerance_m = n;
+						}}
+					/>
+					<p class="text-xs text-muted-foreground">
+						Nodes closer than this are one intersection. Published methodology: 12&nbsp;m.
+					</p>
+				</div>
+			{/if}
+		</div>
+	</AdvancedSection>
 
 	<p class="text-xs text-muted-foreground">
 		The metric CRS used to project the graph is auto-picked from the study area unless an explicit <strong

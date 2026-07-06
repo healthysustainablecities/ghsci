@@ -46,7 +46,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.orchestration.worker_ipc import WorkerJob
-from ghsci.settings import ProjectConfig
+from ghsci.settings import ProjectConfig, StreetNetworkConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.run import TERMINAL_RUN_STATUSES
 
@@ -134,7 +134,9 @@ def list_indicators(
 
     analysis_service = AnalysisStateService(backend)
     ingest = analysis_service.latest_current_ingestion(pid, fingerprint=None)
-    network_mode = "walking"
+    # No ingest yet → the mode a fresh apply would use (the config default),
+    # not a hardcoded literal that can drift from StreetNetworkConfig.
+    network_mode = StreetNetworkConfig().profile
     if ingest is not None:
         snapshot = repo.get_snapshot(ingest.config_snapshot_id)
         config = ProjectConfig.model_validate_json(snapshot.config_json)
