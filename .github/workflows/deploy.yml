@@ -1,0 +1,29 @@
+name: deploy
+
+# Auto-deploy main to the hpc4ai server via a self-hosted runner ON that box.
+# The runner is registered as the `ghsci` user (writes /opt/ghsci, sudo-restarts
+# the two services). No actions/checkout — deploy.sh self-updates /opt/ghsci.
+# See docs/DEPLOY.md and deploy/deploy.sh.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {} # allow manual redeploy from the Actions tab
+
+# Never run two deploys at once; let an in-flight one finish (don't cancel a
+# half-applied deploy), queue the next.
+concurrency:
+  group: deploy-hpc4ai
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Matches the labels set at `./config.sh --labels ghsci,hpc4ai`.
+    runs-on: [self-hosted, ghsci]
+    steps:
+      - name: Deploy latest main
+        run: /opt/ghsci/deploy/deploy.sh
+
+# Optional hardening (see docs/DEPLOY.md "Notes"): to deploy only GREEN code,
+# replace the `on: push` trigger with `on: workflow_run` gated on the `ci`
+# workflow concluding successfully on main.
