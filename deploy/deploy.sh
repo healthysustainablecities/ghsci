@@ -5,7 +5,9 @@
 set -euo pipefail
 
 APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
-HEALTH_URL="${GHSCI_HEALTH_URL:-http://127.0.0.1:3000/api/v1/catalog/enums}"
+# Health-check the web server on its ACTUAL port (read the host .env PORT; default 3000).
+WEBPORT="$(grep -E '^PORT=' "$APP_DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '[:space:]')"
+HEALTH_URL="${GHSCI_HEALTH_URL:-http://127.0.0.1:${WEBPORT:-3000}/api/v1/catalog/enums}"
 
 cd "$APP_DIR"
 
