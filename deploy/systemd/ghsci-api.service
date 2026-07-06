@@ -1,0 +1,22 @@
+[Unit]
+Description=GHSCI API (FastAPI/uvicorn) — single-tenant DuckDB build
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ghsci
+WorkingDirectory=/opt/ghsci
+EnvironmentFile=/opt/ghsci/.env
+# create_app_from_deployment builds the StorageManager, applies migrations, and
+# spawns apply-workers via `python -m ghsci.orchestration.worker` on the same venv
+# interpreter — WorkingDirectory + this venv let those children import `ghsci`.
+ExecStart=/opt/ghsci/.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=3
+# Long applies run in child processes; give the service room to reap them on stop.
+TimeoutStopSec=30
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target
