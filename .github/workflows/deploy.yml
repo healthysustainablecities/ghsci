@@ -46,16 +46,16 @@ jobs:
           for i in $(seq 1 30); do
             resp=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api") \
               || { echo "::warning::Frontend gate: API call failed — proceeding (deploy.sh builds the frontend)."; exit 0; }
-            total=$(printf '%s' "$resp" | grep -o '"total_count":[0-9]*' | head -1 | cut -d: -f2)
+            total=$(printf '%s' "$resp" | grep -oE '"total_count"[[:space:]]*:[[:space:]]*[0-9]+' | head -1 | grep -oE '[0-9]+$')
             if [ -z "$total" ]; then
               echo "::warning::Frontend gate: unexpected API response — proceeding."; exit 0
             fi
             if [ "$total" = "0" ]; then
               echo "Frontend did not run for $SHA (no svelte change) — OK."; exit 0
             fi
-            status=$(printf '%s' "$resp" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4)
+            status=$(printf '%s' "$resp" | grep -oE '"status"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/')
             if [ "$status" = "completed" ]; then
-              concl=$(printf '%s' "$resp" | grep -o '"conclusion":"[^"]*"' | head -1 | cut -d'"' -f4)
+              concl=$(printf '%s' "$resp" | grep -oE '"conclusion"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/')
               echo "Frontend for $SHA: $concl"
               [ "$concl" = "success" ] && exit 0
               echo "::error::Frontend build concluded '$concl' — aborting deploy."; exit 1
