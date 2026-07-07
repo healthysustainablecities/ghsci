@@ -22,6 +22,7 @@ from ghsci.bundled_data import (
     LAS_PALMAS_REGION_GEOJSON,
     bundled_data_path,
 )
+from ghsci.settings.accessibility import SamplePointsConfig
 from ghsci.settings.metadata import (
     GHS_POP_R2022A_DATASET_METADATA,
     OSM_DATASET_METADATA,
@@ -74,7 +75,14 @@ def las_palmas_example_config(
       population to Mollweide→EPSG:5635 resampling. The published number
       embeds that loss; v2's does not.
 
-    ``sample_points`` / ``accessibility`` / ``poi`` keep backend defaults.
+    - **Sample points** carry the published methodology's full filter set
+      (grid clip + coincident dedup + open-space exclusion; the population
+      threshold is already the backend default) — without them the origin
+      set runs ~27 % over the published 33.6k and every within-city z-score
+      (walkability) shifts. New projects keep the looser backend defaults;
+      these switches are part of the frozen-study reproduction.
+
+    ``accessibility`` / ``poi`` keep backend defaults.
     """
     return ProjectConfig(
         name="Las Palmas (example)",
@@ -89,6 +97,11 @@ def las_palmas_example_config(
         metric_crs=CRSReference(id="EPSG:5635"),
         street_network=StreetNetworkConfig(
             overpass_date=LAS_PALMAS_SNAPSHOT_OVERPASS_DATE,
+        ),
+        sample_points=SamplePointsConfig(
+            clip_to_grid_cells=True,
+            dedup_coincident=True,
+            exclude_open_space=True,
         ),
         sources=ProjectSources(
             # Population: Mode A on the bundled GHS-POP R2022A tile — the
