@@ -69,7 +69,7 @@ export function layerGeojsonQuery(
 /** Terminal run statuses — once reached, polling stops. */
 export const RUN_TERMINAL = new Set(['succeeded', 'partial_success', 'failed', 'cancelled']);
 
-import { roleFromNodeRef, stepLabel } from '$lib/components/explore/pipelineSteps';
+import { roleFromNodeRef, stepLabel, stepRank } from '$lib/components/explore/pipelineSteps';
 
 /** One pipeline step in run order, for the Explore "building…" checklist. */
 export type RunStep = {
@@ -110,7 +110,10 @@ export function runProgressQuery(runId: () => string | null) {
 			});
 			if (error || !data) throw new Error(problemMessage(error));
 			// While running, fetch the task list for the per-step checklist + the
-			// active step's name. Tasks come back in run (topological) order.
+			// active step's name. The backend returns tasks in run (topological)
+			// order; we normalize the DISPLAY to the declared pipeline order
+			// (STEP_ORDER) so the checklist reads as a stable pipeline regardless of
+			// created_at tie-breaks. Execution order is unaffected.
 			let currentStep: string | null = null;
 			let steps: RunStep[] = [];
 			if (!RUN_TERMINAL.has(data.status)) {
@@ -125,6 +128,8 @@ export function runProgressQuery(runId: () => string | null) {
 					const key = roleFromNodeRef(t.node_ref);
 					return { key, label: stepLabel(key), status: t.status };
 				});
+				// Stable sort — equal-rank / unknown keys keep backend order.
+				steps.sort((a, b) => stepRank(a.key) - stepRank(b.key));
 				const active = steps.find((s) => s.status === 'running');
 				if (active) currentStep = active.label;
 			}

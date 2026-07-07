@@ -7,12 +7,30 @@
 // fall back to a humanized key with no description — the checklist still
 // renders, it just omits the explanatory line.
 
+import { rankIn } from '$lib/utils';
+
 export type StepInfo = {
 	/** Short display name, e.g. "Street network". */
 	label: string;
 	/** One-line description of what the step produces. */
 	description: string;
 };
+
+/** Display order of ingest steps, top→bottom — mirrors the loader chain so the
+ *  checklist reads as a pipeline and completes ~top-to-bottom. Unknown keys
+ *  (indicator slugs, new roles) sort last, stable. This is the ingest-step
+ *  analogue of `families.ts`'s `FAMILY_ORDER`: a declaration, ranked via the
+ *  shared `rankIn` primitive. */
+export const STEP_ORDER = [
+	'region',
+	'raster_grid',
+	'osm',
+	'network',
+	'sample_points',
+	'poi',
+	'open_space',
+	'gtfs'
+] as const;
 
 export const PIPELINE_STEP_INFO: Record<string, StepInfo> = {
 	region: {
@@ -73,3 +91,8 @@ export function stepLabel(key: string): string {
 export function stepDescription(key: string): string | null {
 	return PIPELINE_STEP_INFO[key]?.description ?? null;
 }
+
+/** Presentation rank of a step key by `STEP_ORDER` (unknown keys last, stable).
+ *  Mirrors `familyRank` — the checklist's display order, independent of the
+ *  backend's topological execution order. */
+export const stepRank = (key: string): number => rankIn(STEP_ORDER, key);

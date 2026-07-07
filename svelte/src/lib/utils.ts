@@ -39,6 +39,15 @@ export function numberOrNull(value: string): number | null {
 	return trimmed === '' ? null : Number(trimmed);
 }
 
+/** Rank `key` by its position in a declarative display order; unknown keys sort
+ *  last (stable). The one presentation-ordering primitive — shared by the
+ *  indicator families (`FAMILY_ORDER`) and the ingest checklist (`STEP_ORDER`)
+ *  so both order the same way and differ only in *what* they declare. */
+export function rankIn(order: readonly string[], key: string): number {
+	const i = order.indexOf(key);
+	return i === -1 ? order.length : i;
+}
+
 export type WithoutChild<T> = T extends { child?: unknown } ? Omit<T, 'child'> : T;
 export type WithoutChildren<T> = T extends { children?: unknown } ? Omit<T, 'children'> : T;
 export type WithoutChildrenOrChild<T> = WithoutChildren<WithoutChild<T>>;
