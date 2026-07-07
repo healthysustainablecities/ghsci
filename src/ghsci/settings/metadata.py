@@ -91,3 +91,33 @@ OSM_DATASET_METADATA = DatasetMetadata(
     license="ODbL",
     citations=["OpenStreetMap"],
 )
+
+# Provenance for the bundled Las Palmas example GTFS feed — the exact feed the
+# published legacy study used (legacy region config ``gtfs_feeds``: provider
+# Guaguas, published 2023, source http://www.guaguas.com/transit/google_transit.zip).
+GTFS_GUAGUAS_2023_DATASET_METADATA = DatasetMetadata(
+    title="Guaguas GTFS feed (Las Palmas de Gran Canaria, 2023-02-22)",
+    short_name="Guaguas GTFS 2023",
+    attribution="© Guaguas Municipales, Las Palmas de Gran Canaria",
+    license="Public transit feed (see provider terms)",
+    citations=[
+        "Guaguas Municipales (2023): GTFS feed, "
+        "http://www.guaguas.com/transit/google_transit.zip (retrieved 2023-02-22)"
+    ],
+)
+
+# Provenance for the bundled Las Palmas example population raster — the GHS-POP
+# R2022A E2020 100 m Mollweide tile the published legacy study used. Deliberately
+# NOT the ``ghs_pop_2023a`` preset (that record describes the R2023A revision;
+# this tile is R2022A and the metadata must tell the truth).
+GHS_POP_R2022A_DATASET_METADATA = DatasetMetadata(
+    title="GHS-POP E2020 R2022A (100 m, Mollweide, tile R6_C17)",
+    short_name="GHS-POP R2022A",
+    attribution="© European Union, 1995-2022, Joint Research Centre (JRC)",
+    license="CC-BY-4.0",
+    citations=[
+        "Schiavina M., Freire S., MacManus K. (2022): GHS-POP R2022A - GHS "
+        "population grid multitemporal (1975-2030). European Commission, "
+        "Joint Research Centre (JRC). doi:10.2905/D6D86A90-4351-4508-99C1-CB074B022C4A"
+    ],
+)

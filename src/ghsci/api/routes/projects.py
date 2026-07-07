@@ -31,8 +31,9 @@ from ghsci.api.apply_service import (
     prepare_apply,
 )
 from ghsci.api.body import parse_project_config
+from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.api.dependencies import ProjectConfigRepoDep
-from ghsci.api.errors import DraftNotFoundError
+from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
 from ghsci.api.idempotency import (
     CachedResponse,
     IdempotencyStore,
@@ -182,12 +183,23 @@ def get_draft(
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_project(project_id: UUID, request: Request) -> Response:
+def delete_project(
+    project_id: UUID, request: Request, repo: ProjectConfigRepoDep
+) -> Response:
     """Delete a project and ALL its state — global rows (snapshots/runs/tasks),
     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
 
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-    in flight. The backend orchestrates the cross-tier + filesystem cleanup."""
+    in flight, ``403`` if it is a built-in example fixture (those are seeded +
+    reconciled by the server and can't be removed). The backend orchestrates the
+    cross-tier + filesystem cleanup.
+
+    The fixture guard lives HERE, not in ``backend.delete_project`` — factory
+    reset (``delete_all_projects``) and the startup reconcile's dedupe both call
+    the backend method directly and MUST still be able to remove the example."""
+    record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
+    if record.codename in BUILTIN_EXAMPLE_CODENAMES:
+        raise ProtectedProjectError(record.codename)
     request.app.state.backend.delete_project(ProjectId(project_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

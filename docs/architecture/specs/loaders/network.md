@@ -69,7 +69,7 @@ density is counted non-destructively in the accessibility density indicators
 | `retain_all` | `bool` | `False` | — | `False` (default) drops everything except the largest weakly-connected component. `True` keeps every island (and any mapping-error isolates). |
 | `connection_threshold` | `int \| None` | `None` | — | Drop weakly-connected components with fewer nodes than this. `None` keeps every component the largest-component / `retain_all` logic produced. |
 | `target_crs` | `str` | — (resolver-set) | always | Metric CRS for `ox.project_graph`. Set by the resolver from the project's `metric_crs` (no baked-in default). Must be metric (length metrics assume metres); `EPSG:3857` is a reasonable global default. |
-| `apply_osmnx_simplify` | `bool` | `True` | — | Run `osmnx.simplify_graph` after `graph_from_gdfs`, collapsing degree-2 chain nodes into edge geometry (intersection nodes joined by polyline edges). `True` (default) is the standard routable representation; set `False` only for the rare indicator that needs raw shape-vertex topology. |
+| `apply_osmnx_simplify` | `bool` | `True` | — | Topological simplification: collapse degree-2 chain nodes into edge geometry (intersection nodes joined by polyline edges). `True` (default) is the standard routable representation; set `False` only for the rare indicator that needs raw shape-vertex topology. Honoured at a different point per reader (see §4 step 5) — pyrosm runs `osmnx.simplify_graph` after `graph_from_gdfs`; overpass passes the flag *into* `graph_from_polygon` so osmnx simplifies before its final polygon truncation (legacy-identical boundary-node retention). |
 
 `connection_threshold` is `PositiveInt | None` (so `>= 1` when set).
 
@@ -91,11 +91,22 @@ The single `derive` step:
    `get_network` from the PBF, or `ox.graph_from_polygon` against Overpass
    when `pbf_reader="overpass"` — adapt pyrosm's columns/index to the
    OSMnx contract (`_prepare_for_osmnx`), and assemble a NetworkX graph.
-5. Apply the gated pipeline in order: `simplify_graph` (if
+5. Apply the gated pipeline in order: topological simplification (if
    `apply_osmnx_simplify`, the default), largest-component prune (if not
    `retain_all`), component-size prune (if `connection_threshold` set),
    `project_graph` to `target_crs`, and edge-geometry reprojection. The
    routing graph is never rebuilt by `consolidate_intersections`.
+   **Simplification site differs by reader**: under `pyrosm` it is an
+   external `ox.simplify_graph` on the clipped graph; under `overpass` the
+   flag is passed into `ox.graph_from_polygon`, which simplifies the
+   +500 m-buffered download and then truncates to the polygon **without
+   re-simplifying** — retaining boundary degree-2 nodes whose cross street
+   lies just outside the polygon. Legacy v0 relies on exactly this internal
+   ordering; an external post-truncation simplify on the overpass path
+   would collapse those nodes and break legacy graph parity. The overpass
+   date pin keeps osmnx's `{timeout}`/`{maxsize}` placeholders in
+   `overpass_settings` (attic queries are slow — no hardcoded short
+   timeout).
    The build + persist (steps 5–7) run inside the **Tier-2 input-addressed
    artifact cache** (`_artifact_cache.get_or_build`), keyed by
    `ctx.input_fingerprint` (the runner idempotency material: params + upstream

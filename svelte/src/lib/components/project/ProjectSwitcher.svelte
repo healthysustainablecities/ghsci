@@ -110,6 +110,12 @@
 									>current</span
 								>
 							{/if}
+							{#if p.codename === LAS_PALMAS_CODENAME}
+								<span
+									class="bg-muted text-muted-foreground ml-2 rounded-full px-2 py-0.5 text-xs font-semibold"
+									>built-in</span
+								>
+							{/if}
 						</p>
 						<p class="text-muted-foreground truncate text-xs">{fmtDate(p.created_at)}</p>
 					</div>
@@ -120,19 +126,21 @@
 						>
 							Open
 						</Button>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							class="text-muted-foreground hover:text-destructive"
-							aria-label={`Delete ${p.name}`}
-							title="Delete project"
-							onclick={() => {
-								deleteTarget = { id: p.project_id, name: p.name };
-								confirmOpen = true;
-							}}
-						>
-							<Trash2 class="size-4" />
-						</Button>
+						{#if p.codename !== LAS_PALMAS_CODENAME}
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								class="text-muted-foreground hover:text-destructive"
+								aria-label={`Delete ${p.name}`}
+								title="Delete project"
+								onclick={() => {
+									deleteTarget = { id: p.project_id, name: p.name };
+									confirmOpen = true;
+								}}
+							>
+								<Trash2 class="size-4" />
+							</Button>
+						{/if}
 					</div>
 				</li>
 			{/each}
