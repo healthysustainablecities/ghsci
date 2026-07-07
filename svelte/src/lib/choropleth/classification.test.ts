@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { classify, type ClassMethod } from './classification';
+import { classify, dedupeBreaks, type ClassMethod } from './classification';
 
 const SEQ = Array.from({ length: 100 }, (_, i) => i + 1); // 1..100
+
+describe('dedupeBreaks — isolated, swappable break post-processing', () => {
+	it('de-duplicates, drops breaks at/outside (min, max), and sorts ascending', () => {
+		// raw with dups (2), boundary hits (0 == min, 10 == max), out-of-range (-1, 11),
+		// and out-of-order (7 before 3).
+		expect(dedupeBreaks([2, 2, 0, 10, -1, 11, 7, 3], 0, 10)).toEqual([2, 3, 7]);
+	});
+
+	it('a degenerate (all-equal) raw set collapses to no interior breaks', () => {
+		expect(dedupeBreaks([5, 5, 5], 0, 10)).toEqual([5]);
+		expect(dedupeBreaks([0, 0, 0], 0, 10)).toEqual([]); // all == min → dropped
+	});
+});
 
 describe('classify — common invariants across methods', () => {
 	const methods: ClassMethod[] = ['quantile', 'equal', 'natural'];

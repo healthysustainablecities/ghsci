@@ -19,7 +19,6 @@
 	import { Button } from '$lib/components/ui/button';
 	import { LoadingState } from '$lib/components/ui/loading-state';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { choroplethScale } from '$lib/choropleth';
 	import {
 		layerGeojsonQuery,
 		layersManifestQuery,
@@ -35,8 +34,12 @@
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import LayerMap from '$lib/components/explore/LayerMap.svelte';
 	import LayerPanel from '$lib/components/explore/LayerPanel.svelte';
-	import { paletteRamp } from '$lib/components/explore/palettes';
-	import { attrLabel, resolveClassification } from '$lib/components/explore/layerCatalog';
+	import {
+		attrLabel,
+		buildChoroplethScale,
+		displayedValues,
+		resolveDisplayCutoff
+	} from '$lib/components/explore/layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 
 	// Task statuses that count as "this step is finished".
@@ -281,12 +284,13 @@
 		const layer = visibleChoroplethLayer;
 		const stats = layer?.choropleth_stats;
 		if (!layer || !stats) return null;
-		const classification = resolveClassification(layer.type_slug, prefsStore.prefs);
-		return choroplethScale(
-			stats.percentiles,
-			classification,
-			paletteRamp(prefsStore.prefs.palette, classification.classes)
-		);
+		// FILTER FIRST: the SAME resolved cutoff as the map, so the legend classifies
+		// exactly the displayed cells (and its min/max track them). `buildChoroplethScale`
+		// is filter-blind — it receives clean values and returns null for an empty
+		// displayed domain, which hides the legend.
+		const cutoff = resolveDisplayCutoff(layer, projectStore.config);
+		const values = displayedValues(stats.percentiles, cutoff);
+		return buildChoroplethScale(layer, prefsStore.prefs, values);
 	});
 	const visibleChoroplethLabel = $derived(
 		visibleChoroplethLayer?.choropleth_stats
