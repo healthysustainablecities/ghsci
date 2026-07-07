@@ -314,6 +314,12 @@ def validate_static_apply_config(
                 "uploads_dir is set but staging_dir is not — cannot "
                 "stage source_path safely."
             )
+        # ``example_asset_paths()`` = the app's own bundled example files
+        # (exact paths, never a root) — the Las Palmas example's shipped
+        # population tile, PBF, and region polygon live outside uploads_dir
+        # by design.
+        from ghsci.bundled_data import example_asset_paths
+
         # Only an uploaded raster has a local file to sandbox. A ``fetch``
         # source has no source_path here — the loader downloads it at run time.
         if "source_path" in pop_params:
@@ -322,17 +328,13 @@ def validate_static_apply_config(
                 uploads_dir=uploads_dir,
                 staging_dir=staging_dir,
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             pop_params["source_path"] = staged_pop
             staged_paths.append(staged_pop)
 
         # Stage the OSM PBF too if Mode A is in use. Mode B (auto-
         # fetch via aoi_bbox) doesn't have a local file to sandbox.
-        # ``example_asset_paths()`` = the app's own bundled example files
-        # (exact paths, not a root) — the Las Palmas example's shipped PBF
-        # and region polygon live outside uploads_dir by design.
-        from ghsci.bundled_data import example_asset_paths
-
         if "source_path" in osm_params:
             staged_osm, osm_sha256 = stage_source_file(
                 osm_params["source_path"],
