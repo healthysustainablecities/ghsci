@@ -52,10 +52,9 @@ gate" pattern).
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import yaml
@@ -64,6 +63,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
+from ghsci.loaders.builtins._poi_conflation import (
+    ConflationResult,
+    MergeRecord,
+    conflate,
+)
 from ghsci.loaders.builtins._yaml_merge import merge_by_id
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -160,6 +164,15 @@ class PoiLoaderParams(BaseModel):
     element type + element id are appended (``poi_node_12345``,
     ``poi_way_67890``)."""
 
+    conflation: Literal["evidence", "none"] = "evidence"
+    """Duplicate-handling strategy. ``evidence`` (default) merges only
+    provable same-venue twins (see ``_poi_conflation`` — containment +
+    name/identity evidence + PTv2 stop pairs; OSM conflation doctrine,
+    default keep). ``none`` emits every matched OSM element raw
+    (legacy-v0-equivalent counting; also the parity-comparison mode).
+    The strategy is a single seam in ``derive`` — swapping or removing
+    it never touches the rest of the pipeline."""
+
 
 class PoiExpectations(ExpectationSet):
     """Validation suite for ``PoiLoader``.
@@ -175,23 +188,6 @@ class PoiExpectations(ExpectationSet):
 # ---------------------------------------------------------------------
 # Helpers.
 # ---------------------------------------------------------------------
-
-
-def _haversine_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
-    """Great-circle distance in metres between two lon/lat points.
-
-    Sufficient for the urban-block-scale dedup PoiLoader does (≤30 m
-    typical). Strict metric-CRS reproject is a v1.x optimization
-    when categories with ``dedup_distance_m > 100`` show up — at that
-    scale haversine starts disagreeing with planar metric distance
-    by >1 % at high latitudes."""
-    r = 6_371_008.8  # WGS-84 mean radius
-    p1 = math.radians(lat1)
-    p2 = math.radians(lat2)
-    dp = math.radians(lat2 - lat1)
-    dl = math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return float(2 * r * math.asin(math.sqrt(a)))
 
 
 def _load_destinations(
@@ -264,6 +260,13 @@ class OsmRecord(BaseModel):
     geometry_wkb_hex: str
     centroid_lon: float
     centroid_lat: float
+    raw_geometry_wkb_hex: str | None = None
+    """The ORIGINAL source geometry (node point / way/relation polygon),
+    as opposed to ``geometry_wkb_hex`` which is the emitted representative
+    point. The evidence-based conflation's containment rule (node inside
+    polygon = same venue candidate) needs the real polygon — a
+    representative-point distance test must never stand in for containment
+    (that is exactly the discredited blind-radius rule)."""
 
 
 def _classify(
@@ -280,65 +283,58 @@ def _classify(
     return matches
 
 
-def _dedup_within_category(
-    pairs: list[tuple[_CategorySpec, OsmRecord]],
-) -> list[tuple[_CategorySpec, OsmRecord]]:
-    """Per-category dedup honoring ``prefer`` + ``dedup_distance_m``.
-
-    Algorithm: group by category id; sort each group by
-    ``prefer``-priority (winners first); for each candidate, drop any
-    later candidate within ``dedup_distance_m`` haversine metres.
-    O(n²) per category but n is in the low thousands for real cities."""
-    by_cat: dict[str, list[tuple[_CategorySpec, OsmRecord]]] = {}
-    for cat, rec in pairs:
-        by_cat.setdefault(cat.id, []).append((cat, rec))
-
-    kept: list[tuple[_CategorySpec, OsmRecord]] = []
-    for group in by_cat.values():
-        cat = group[0][0]
-        ordered = sorted(group, key=lambda gr: _prefer_priority(gr[1], cat.prefer))
-        local_kept: list[tuple[_CategorySpec, OsmRecord]] = []
-        for candidate in ordered:
-            cand_rec = candidate[1]
-            duplicate = False
-            for held in local_kept:
-                held_rec = held[1]
-                if (
-                    _haversine_m(
-                        cand_rec.centroid_lon,
-                        cand_rec.centroid_lat,
-                        held_rec.centroid_lon,
-                        held_rec.centroid_lat,
-                    )
-                    <= cat.dedup_distance_m
-                ):
-                    duplicate = True
-                    break
-            if not duplicate:
-                local_kept.append(candidate)
-        kept.extend(local_kept)
-    return kept
+def _pt_category_ids(categories: list[_CategorySpec]) -> frozenset[str]:
+    """Categories whose rules reference public-transport keys — the
+    conflation module applies the PTv2 stop-pair rules to these instead of
+    the shop rules."""
+    pt_ids: set[str] = set()
+    for cat in categories:
+        keys: set[str] = set()
+        _walk_keys(cat.rule, keys)
+        if keys & {"public_transport", "railway"}:
+            pt_ids.add(cat.id)
+    return frozenset(pt_ids)
 
 
-def _prefer_priority(record: OsmRecord, prefer: str) -> int:
-    """Lower number = higher priority (kept). ``either`` is a tie."""
-    is_polygon = record.element_type in ("way", "relation")
-    if prefer == "polygon":
-        return 0 if is_polygon else 1
-    if prefer == "node":
-        return 0 if record.element_type == "node" else 1
-    return 0  # either
+def _union_absorbed_attributes(
+    record: OsmRecord,
+    merges: list[MergeRecord],
+    records_by_ref: dict[tuple[str, str], OsmRecord],
+) -> dict[str, str]:
+    """Attribute union: fill survivor gaps (name, addr:*, opening_hours,
+    wheelchair) from absorbed twins — the merged representation should be
+    at least as informative as its best source (Codex method review #10)."""
+    unioned = dict(record.tags)
+    fill_keys = ("name", "opening_hours", "wheelchair")
+    for merge in merges:
+        absorbed = records_by_ref.get((merge.element_type, merge.element_id))
+        if absorbed is None:
+            continue
+        for key, value in absorbed.tags.items():
+            if key in fill_keys or key.startswith(("addr:", "name:")):
+                unioned.setdefault(key, value)
+    return unioned
 
 
 def _build_attributes(
-    record: OsmRecord, category: _CategorySpec
+    record: OsmRecord,
+    category: _CategorySpec,
+    *,
+    merges: list[MergeRecord] | None = None,
+    possible_duplicate_refs: list[str] | None = None,
+    records_by_ref: dict[tuple[str, str], OsmRecord] | None = None,
 ) -> tuple[str | None, dict[str, Any]]:
     """Extract the canonical name + per-POI attributes_json.
 
     Returns ``(name, attributes_json)``. ``name`` is the value of the
     ``name`` tag (``None`` when missing); attributes carry the
     category id, multilingual names (``name:<lang>``), flattened
-    address (``addr:*``), and the quality_flags."""
+    address (``addr:*``), the quality_flags, and — when conflation merged
+    twins into this survivor — the audit provenance (merged refs + rule
+    ids) plus attribute union from the absorbed records."""
+    if merges and records_by_ref is not None:
+        tags = _union_absorbed_attributes(record, merges, records_by_ref)
+        record = record.model_copy(update={"tags": tags})
     name = record.tags.get("name")
     name_languages = {
         k[len("name:") :]: v for k, v in record.tags.items() if k.startswith("name:")
@@ -365,6 +361,14 @@ def _build_attributes(
         "addr": addr,
         "quality_flags": quality_flags,
     }
+    if merges:
+        quality_flags["merged_duplicates_count"] = len(merges)
+        attributes["merged_duplicate_refs"] = [
+            f"{m.element_type}/{m.element_id}" for m in merges
+        ]
+        attributes["merge_rule_ids"] = sorted({m.rule_id for m in merges})
+    if possible_duplicate_refs:
+        attributes["possible_duplicate_refs"] = list(possible_duplicate_refs)
     return name, attributes
 
 
@@ -466,7 +470,17 @@ class PoiLoader:
         )
 
         matches = _classify(records, categories)
-        deduped = _dedup_within_category(matches)
+        # THE conflation seam (see PoiLoaderParams.conflation): one call,
+        # one gate — the strategy is removable/replaceable without touching
+        # anything else in this pipeline.
+        conflation: ConflationResult | None = None
+        if params.conflation == "evidence":
+            result = conflate(matches, pt_category_ids=_pt_category_ids(categories))
+            conflation = result
+            deduped = result.kept
+        else:
+            deduped = matches
+        records_by_ref = {(r.element_type, r.element_id): r for r in records}
 
         features: list[FeatureWrite] = []
         for category, record in deduped:
@@ -480,7 +494,16 @@ class PoiLoader:
             feature_id = feature_id_for(
                 feature_type_id, ctx.source_id, source_record_ref
             )
-            name, attributes = _build_attributes(record, category)
+            ref = (record.element_type, record.element_id)
+            name, attributes = _build_attributes(
+                record,
+                category,
+                merges=(conflation.merged.get(ref) if conflation else None),
+                possible_duplicate_refs=(
+                    conflation.possible_duplicates.get(ref) if conflation else None
+                ),
+                records_by_ref=records_by_ref,
+            )
             features.append(
                 FeatureWrite(
                     id=feature_id,
@@ -562,7 +585,8 @@ class PoiLoader:
             select_sql="""tags,
             ST_AsHEXWKB(point_geom) AS point_hex,
             ST_X(point_geom) AS lon,
-            ST_Y(point_geom) AS lat""",
+            ST_Y(point_geom) AS lat,
+            ST_AsHEXWKB(geometry) AS raw_hex""",
             derived_sql="""CASE
                     WHEN ST_GeometryType(geometry) = 'POINT'
                         THEN geometry
@@ -574,7 +598,7 @@ class PoiLoader:
             extra_where=f"AND ({key_clause})",
             where_binds=tuple(binds),
         )
-        for element_type, element_id, tags_map, point_hex, lon, lat in rows:
+        for element_type, element_id, tags_map, point_hex, lon, lat, raw_hex in rows:
             yield OsmRecord(
                 element_type=element_type,
                 element_id=element_id,
@@ -582,6 +606,9 @@ class PoiLoader:
                 geometry_wkb_hex=str(point_hex).upper(),
                 centroid_lon=float(lon),
                 centroid_lat=float(lat),
+                # Original source geometry — the conflation containment
+                # rule needs the real polygon, never a point proxy.
+                raw_geometry_wkb_hex=str(raw_hex).upper() if raw_hex else None,
             )
 
 

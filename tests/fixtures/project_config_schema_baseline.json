@@ -280,6 +280,19 @@
       "additionalProperties": false,
       "description": "Per-project redefinition of which OSM features count as destinations,\nwithout editing packaged taxonomies or code. Overlay files are\nfingerprinted, so a re-apply re-derives POIs whenever they change.",
       "properties": {
+        "conflation": {
+          "default": "evidence",
+          "description": "Duplicate handling for OSM destinations. ``evidence`` (default) merges\nonly provable same-venue twins (node-inside-polygon with compatible\nnames, exact name + identity signal, PTv2 platform\u2194stop_position pairs)\nand flags unproven suspects \u2014 spatial proximity alone never deletes a\ndestination. ``none`` counts every matched OSM element raw (the legacy\nv0 behaviour; useful for elementwise comparisons). Advanced setting.",
+          "enum": [
+            "evidence",
+            "none"
+          ],
+          "title": "Conflation",
+          "type": "string",
+          "x-ui": {
+            "advanced": true
+          }
+        },
         "id_presets_dir": {
           "anyOf": [
             {
@@ -1119,6 +1132,7 @@
     "poi": {
       "$ref": "#/$defs/PoiConfig",
       "default": {
+        "conflation": "evidence",
         "id_presets_dir": null,
         "layer2_overlay_path": null,
         "who_destinations_path": null
