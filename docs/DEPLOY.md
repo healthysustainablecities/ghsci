@@ -15,7 +15,7 @@ browser ─▶ node (SvelteKit, :3000)
 ## Prerequisites
 
 - Python venv with the package installed: `python -m venv .venv && . .venv/bin/activate && pip install -e .`
-- Node 20+ (`node`, `npm` on PATH).
+- Node 22+ (`node`, `npm` on PATH).
 - `cp .env.example .env` and edit (storage paths, geocoding User-Agent).
 
 ## Dev inner loop (fast iteration)
@@ -102,7 +102,7 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
 The `/api` proxy also disables undici's 300 s timeout (`svelte/src/hooks.server.ts`) so long SSE runs + big
 uploads aren't severed.
 
-**One-time bootstrap** (on the server): install Python 3.12+ / Node 20+ / nginx / git; `useradd -r -m -d
+**One-time bootstrap** (on the server): install Python 3.12+ / Node 22+ / nginx / git; `useradd -r -m -d
 /opt/ghsci ghsci`; clone (private repo) to `/opt/ghsci`; `python -m venv .venv && .venv/bin/pip install -e .`;
 `cd svelte && npm ci && npm run build`; `cp deploy/.env.production.example /opt/ghsci/.env` and fill it; install
 the two units + `systemctl enable --now ghsci-api ghsci-web`; install the nginx vhost (TLS via the `*.hpc4ai`
