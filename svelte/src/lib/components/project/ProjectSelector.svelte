@@ -96,8 +96,9 @@
 
 	<!-- First-run shortcut: open the fully-built Las Palmas example in one click,
 		 above the Switch/New segment so a new user never has to hunt for it. Hidden
-		 once the example is already in the list (it'd just duplicate that row). -->
-	{#if !exampleListed}
+		 only in Switch once the example is already listed there (it'd just duplicate
+		 that row); the New-project view has no list, so the invite stays. -->
+	{#if mode === 'create' || !exampleListed}
 		<div class="space-y-1.5">
 			<Button
 				size="lg"
