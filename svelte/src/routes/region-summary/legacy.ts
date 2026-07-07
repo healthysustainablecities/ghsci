@@ -15,14 +15,16 @@
 //     numbers embed a ~10.5% population loss from Mollweide->EPSG:5635
 //     resampling; v2 ingests the raster natively and conserves it exactly
 //     (census-validated). The flag means legacy is low, not v2 high.
-//   pop_daily_living ~ -3.3%, pop_walkability ~ +2.5%
-//     legacy's pt_any blends its GTFS feed ("best of GTFS/OSM"); the example
-//     project has no GTFS source, so daily-living's PT component is OSM-only.
-//   pop_pct_access_500m_pt_gtfs_* / pop_pct_access_500m_pt_any
+//   pop_walkability ~ +3.6%
+//     a within-city z-score sum; inherits the pop-density resample residual
+//     above. pop_daily_living now sits within ~0.7% (+0.2%): the example DOES
+//     ship the Guaguas GTFS feed, so its PT component is complete.
+//   pop_pct_access_500m_pt_gtfs_freq_* ~ +1.9-2.5% (pt_gtfs_any/pt_any ~ +0.4%)
 //     GTFS headways: legacy averages over its whole analysis window
-//     (20230405-20230605); v2 computes one representative service day
-//     (Wed 2023-04-19) from the same bundled Guaguas feed — close, not
-//     exact, by methodology.
+//     (20230405-20230605) with no direction split; v2 computes one
+//     representative service day (Wed 2023-04-19) and splits directions from
+//     the same bundled Guaguas feed — close, not exact, by methodology. The
+//     frequency-thresholded scores feel the headway method most.
 // Everything else (all pop_pct_access_* rows, urban_sample_point_count)
 // should sit within ~0.7% — larger deltas there mean a real regression.
 export const LEGACY_VALUES: Record<string, number> = {
