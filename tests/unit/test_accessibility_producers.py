@@ -1041,3 +1041,75 @@ def test_accessibility_core_has_no_io_or_config_imports() -> None:
     forbidden = ("_network_io", "ghsci.settings", "ghsci.indicators.idl")
     offenders = [m for m in imported if any(f in m for f in forbidden)]
     assert not offenders, f"_accessibility_core must not import: {offenders}"
+
+
+# ---------------------------------------------------------------------
+# Polygon destinations expand to boundary entry points (legacy aos_nodes).
+# ---------------------------------------------------------------------
+
+
+def _polygon_feat(polygon: Any, *, type_slug: str = "open_space") -> Any:
+    class _F:
+        pass
+
+    f = _F()
+    f.type_slug = type_slug
+    f.attributes_json = {}
+    f.geometry_wkb_hex = shapely.wkb.dumps(polygon).hex().upper()
+    f.id = uuid4()
+    return f
+
+
+@pytest.mark.unit
+def test_polygon_destination_expands_to_boundary_entry_points() -> None:
+    """Published GHSCI methodology (legacy _06 aos_nodes): a park's access
+    points are pseudo entry points every 20 m along its exterior ring — NOT
+    its centroid. A centroid collapse overstates network distance in
+    proportion to park size (Las Palmas: large-park access 0.38x legacy).
+
+    400x400 m square ring in a metric CRS = 1600 m perimeter -> 80 entry
+    points at 20 m spacing (+ the fraction-1.0 endpoint duplicating the
+    start), all ON the ring, none at the centroid."""
+    from ghsci.indicators.builtins.accessibility import _filter_destinations
+
+    square = sg.box(0.0, 0.0, 400.0, 400.0)
+    spec = _spec(type_slug="open_space", predicate_kind="all", criterion="")
+
+    pts = list(
+        _filter_destinations([_polygon_feat(square)], spec, "EPSG:3857", "EPSG:3857")
+    )
+
+    assert len(pts) == 81  # fractions 0, 20/1600, ..., 1.0 inclusive
+    ring = square.exterior
+    assert all(ring.distance(p) < 1e-6 for p in pts)
+    centroid = square.centroid
+    assert all(p.distance(centroid) > 100 for p in pts)
+
+
+@pytest.mark.unit
+def test_small_polygon_destination_yields_single_entry_point() -> None:
+    """Perimeter < spacing (legacy generate_series(0,1,step>1) = {0}) -> one
+    entry point at the ring start."""
+    from ghsci.indicators.builtins.accessibility import _filter_destinations
+
+    tiny = sg.box(0.0, 0.0, 3.0, 3.0)  # 12 m perimeter
+    spec = _spec(type_slug="open_space", predicate_kind="all", criterion="")
+
+    pts = list(
+        _filter_destinations([_polygon_feat(tiny)], spec, "EPSG:3857", "EPSG:3857")
+    )
+    assert len(pts) == 1
+    assert tiny.exterior.distance(pts[0]) < 1e-9
+
+
+@pytest.mark.unit
+def test_point_destinations_pass_through_unexpanded() -> None:
+    from ghsci.indicators.builtins.accessibility import _filter_destinations
+
+    spec = _spec(type_slug="poi", predicate_kind="all", criterion="")
+    pts = list(
+        _filter_destinations(
+            [_fake_feat(type_slug="poi", attrs={})], spec, "EPSG:3857", "EPSG:3857"
+        )
+    )
+    assert len(pts) == 1
