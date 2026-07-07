@@ -47,7 +47,7 @@ function mount(onDeleteProject = vi.fn()) {
 	return { screen, onDeleteProject, onCreateProject };
 }
 
-test('shows the example shortcut when the bundled example does not exist yet', async () => {
+test('shows the example shortcut on the landing', async () => {
 	mocks.projects = [
 		{
 			project_id: 'p1',
@@ -57,10 +57,14 @@ test('shows the example shortcut when the bundled example does not exist yet', a
 		}
 	];
 	const { screen } = mount();
-	await expect.element(screen.getByRole('button', { name: 'Open example' })).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('button', { name: 'Open the Las Palmas example' }))
+		.toBeInTheDocument();
 });
 
-test('hides the example shortcut once the bundled example is already listed', async () => {
+test('hides the example shortcut once the example is already listed', async () => {
+	// The seeded example is a normal Switch row, so the hero CTA would just
+	// duplicate it — hide the CTA when that row exists.
 	mocks.projects = [
 		{
 			project_id: 'example',
@@ -71,7 +75,7 @@ test('hides the example shortcut once the bundled example is already listed', as
 	];
 	const { screen } = mount();
 	await expect
-		.element(screen.getByRole('button', { name: 'Open example' }))
+		.element(screen.getByRole('button', { name: 'Open the Las Palmas example' }))
 		.not.toBeInTheDocument();
 });
 
@@ -171,7 +175,7 @@ test('disables the example CTA while opening is in flight (one click only)', asy
 		onOpenExample,
 		onDeleteProject: vi.fn()
 	});
-	await screen.getByRole('button', { name: 'Open example' }).click();
+	await screen.getByRole('button', { name: 'Open the Las Palmas example' }).click();
 	// Pending: label flips + button disabled, so a double-click can't re-fire it.
 	await expect.element(screen.getByRole('button', { name: 'Opening…' })).toBeDisabled();
 	expect(onOpenExample).toHaveBeenCalledTimes(1);
