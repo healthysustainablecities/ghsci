@@ -328,6 +328,11 @@ def validate_static_apply_config(
 
         # Stage the OSM PBF too if Mode A is in use. Mode B (auto-
         # fetch via aoi_bbox) doesn't have a local file to sandbox.
+        # ``example_asset_paths()`` = the app's own bundled example files
+        # (exact paths, not a root) — the Las Palmas example's shipped PBF
+        # and region polygon live outside uploads_dir by design.
+        from ghsci.bundled_data import example_asset_paths
+
         if "source_path" in osm_params:
             staged_osm, osm_sha256 = stage_source_file(
                 osm_params["source_path"],
@@ -335,6 +340,7 @@ def validate_static_apply_config(
                 staging_dir=staging_dir,
                 field_label="sources.osm.params.source_path",
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             osm_params["source_path"] = staged_osm
             staged_paths.append(staged_osm)
@@ -349,6 +355,7 @@ def validate_static_apply_config(
                 staging_dir=staging_dir,
                 field_label="region.path",
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             region_params["path"] = staged_region
             staged_paths.append(staged_region)
