@@ -120,6 +120,7 @@ def create_app(
     *,
     cors: CorsSettings | None = None,
     reconcile_at_startup: bool = True,
+    seed_builtin_examples: bool = False,
     max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
@@ -185,6 +186,16 @@ def create_app(
                 run_count,
                 task_count,
             )
+
+    # Built-in example fixtures (Las Palmas) — seed if absent, heal the draft to
+    # the frozen definition, and wipe data built from a superseded config. Runs
+    # AFTER the orphan reconcile above so no stale in-flight row blocks a
+    # ``reset_project``. Off by default (see DeploymentConfig.executor
+    # .seed_builtin_examples); production turns it on.
+    if seed_builtin_examples:
+        from ghsci.api.builtin_examples import reconcile_builtin_examples
+
+        reconcile_builtin_examples(backend)
 
     # Starlette runs the *last-added* middleware outermost, so order is:
     #   1. RequestContextMiddleware (adds request_id / traceparent)
@@ -330,6 +341,7 @@ def create_app_from_deployment(
         backend,
         cors=cors_settings,
         reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
+        seed_builtin_examples=deployment.executor.seed_builtin_examples,
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
     )
     app.router.lifespan_context = _lifespan
