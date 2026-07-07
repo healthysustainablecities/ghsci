@@ -18,10 +18,14 @@ from __future__ import annotations
 
 from ghsci.bundled_data import (
     LAS_PALMAS_OSM_PBF,
+    LAS_PALMAS_POP_TIF,
     LAS_PALMAS_REGION_GEOJSON,
     bundled_data_path,
 )
-from ghsci.settings.metadata import OSM_DATASET_METADATA
+from ghsci.settings.metadata import (
+    GHS_POP_R2022A_DATASET_METADATA,
+    OSM_DATASET_METADATA,
+)
 from ghsci.settings.project_config import (
     CountryReference,
     CRSReference,
@@ -62,11 +66,13 @@ def las_palmas_example_config(
       ``metric_crs`` unset (backend auto-picks the local UTM zone); this pin is
       Las-Palmas-specific.
 
-    One deliberate exception: population stays the modern GHSL R2023A
-    auto-fetch (zero-setup, global coverage). The published study used GHS-POP
-    R2022A — v2's raster-native ingestion is more accurate than the legacy
-    resampling either way (validated 2026-07-06), but pop-weighted numbers
-    differ from the published table by the documented product revision.
+    - **Population** = the same GHS-POP R2022A E2020 tile the published study
+      used (bundled, Mode A ``source_path``) — no product-revision noise.
+      NOTE: v2's population values still exceed the published table by ~6 %
+      BY DESIGN: v2 ingests the raster natively and conserves it exactly
+      (census-validated), while the legacy pipeline lost ~10.5 % of
+      population to Mollweide→EPSG:5635 resampling. The published number
+      embeds that loss; v2's does not.
 
     ``sample_points`` / ``accessibility`` / ``poi`` keep backend defaults.
     """
@@ -85,12 +91,14 @@ def las_palmas_example_config(
             overpass_date=LAS_PALMAS_SNAPSHOT_OVERPASS_DATE,
         ),
         sources=ProjectSources(
-            # Auto-fetch population: GHSL is global, so the example applies with
-            # no upload and no country gate (see docstring for the parity note).
+            # Population: Mode A on the bundled GHS-POP R2022A tile — the
+            # published study's own product (see docstring for the
+            # resampling-loss note). Preset-less; explicit R2022A metadata.
             population=SourceSelection(
                 loader="raster_grid_loader",
-                preset="ghsl_ghs_pop_r2023a",
-                params={"fetch": {"provider": "ghsl"}},
+                preset=None,
+                params={"source_path": str(bundled_data_path(LAS_PALMAS_POP_TIF))},
+                metadata=GHS_POP_R2022A_DATASET_METADATA,
             ),
             # OSM is mandatory; Mode A on the bundled dated extract — the
             # uploads sandbox trusts exactly this file via

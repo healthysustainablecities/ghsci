@@ -26,6 +26,7 @@ _DATA_PACKAGE = "ghsci.loaders.data"
 #: The example's shipped assets (see ``settings/examples.py``).
 LAS_PALMAS_REGION_GEOJSON = "las_palmas_urban_study_region.geojson"
 LAS_PALMAS_OSM_PBF = "las_palmas_osm_20230221.pbf"
+LAS_PALMAS_POP_TIF = "las_palmas_ghs_pop_e2020_r2022a.tif"
 
 
 def bundled_data_path(name: str) -> Path:
@@ -50,5 +51,5 @@ def example_asset_paths() -> frozenset[Path]:
     ``uploads_dir``; anything else in the data directory stays untrusted."""
     return frozenset(
         bundled_data_path(name).resolve()
-        for name in (LAS_PALMAS_REGION_GEOJSON, LAS_PALMAS_OSM_PBF)
+        for name in (LAS_PALMAS_REGION_GEOJSON, LAS_PALMAS_OSM_PBF, LAS_PALMAS_POP_TIF)
     )

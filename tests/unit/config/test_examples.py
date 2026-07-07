@@ -49,9 +49,14 @@ def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
     assert cfg.metric_crs.id == "EPSG:5635"
     # Street network pinned to the same snapshot instant as the bundled PBF.
     assert cfg.street_network.overpass_date == "2023-02-21T00:00:00Z"
-    # Population auto-fetches (GHSL) so the example applies with no upload —
-    # the one deliberate non-legacy pin (documented product-revision delta).
-    assert cfg.sources.population.params.get("fetch", {}).get("provider") == "ghsl"
+    # Population: Mode A on the bundled GHS-POP R2022A tile — the published
+    # study's own product (v2's raster-exact values still run ~6 % above the
+    # published table because legacy lost population to resampling).
+    pop_path = cfg.sources.population.params["source_path"]
+    assert pop_path.endswith("las_palmas_ghs_pop_e2020_r2022a.tif")
+    assert Path(pop_path).is_file()
+    assert "fetch" not in cfg.sources.population.params
+    assert cfg.sources.population.preset is None
     # OSM is mandatory: Mode A on the bundled dated extract.
     assert cfg.sources.osm.loader == "osm_loader"
     osm_path = cfg.sources.osm.params["source_path"]
@@ -72,7 +77,8 @@ def test_example_assets_are_the_sandbox_allowlist() -> None:
     allowlist = example_asset_paths()
     assert cfg.region.path.resolve() in allowlist
     assert Path(cfg.sources.osm.params["source_path"]).resolve() in allowlist
-    assert len(allowlist) == 2
+    assert Path(cfg.sources.population.params["source_path"]).resolve() in allowlist
+    assert len(allowlist) == 3
 
 
 @pytest.mark.unit

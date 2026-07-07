@@ -13,7 +13,9 @@ repos:
       - id: end-of-file-fixer
       - id: check-yaml
       - id: check-added-large-files
-        args: ["--maxkb=4000"]
+        # 8 MB: the bundled Las Palmas example assets include the 7.03 MB
+        # GHS-POP R2022A tile (frozen-snapshot example, deliberate).
+        args: ["--maxkb=8192"]
       - id: check-merge-conflict
       - id: check-json
         exclude: ^svelte/tsconfig\.json$ # TypeScript config supports comments (JSONC)
