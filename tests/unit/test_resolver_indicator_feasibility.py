@@ -447,3 +447,27 @@ def test_indicator_run_args_carries_network_mode_from_config(
     cfg = make_project_config(street_network=StreetNetworkConfig(profile="cycling"))
     args = resolve_indicator_run_args(cfg, empty_backend)
     assert args.network_mode == "cycling"
+
+
+def test_catalog_execution_order_places_producers_before_dependents() -> None:
+    """The catalog run order covers every slug once and puts each indicator
+    strictly after every indicator it reads via ``IndicatorResultInput`` (the
+    order the worker computes them in, and now the order the UI displays them in)."""
+    import ghsci.indicators.builtins  # noqa: F401  — register the builtin catalog
+    from ghsci.indicators.idl import IndicatorResultInput
+    from ghsci.indicators.planner import catalog_execution_order
+    from ghsci.indicators.registry import indicator_registry
+
+    order = catalog_execution_order()
+    rank = {slug: i for i, slug in enumerate(order)}
+    assert set(order) == {s.slug for s in indicator_registry.all_specs()}
+    assert len(order) == len(rank)  # no duplicates
+
+    for spec in indicator_registry.all_specs():
+        for inp in spec.inputs.values():
+            if isinstance(inp, IndicatorResultInput):
+                dep = inp.dependency_indicator_slug
+                if dep in rank:
+                    assert rank[dep] < rank[spec.slug], (
+                        f"{dep} must run before {spec.slug}"
+                    )

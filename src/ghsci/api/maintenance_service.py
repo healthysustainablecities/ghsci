@@ -216,9 +216,19 @@ def clear_scratch(deployment: DeploymentConfig | None) -> None:
 def factory_reset(backend: GlobalBackend, deployment: DeploymentConfig | None) -> None:
     """Return the system to first-run state: delete every project (DB tiers +
     per-project dirs, via ``backend.delete_all_projects``) THEN clear the
-    cross-project download cache + scratch. ``delete_all_projects`` raises
-    ``ProjectInUseError`` (→ 409) if any run is in flight, so the fs clears only
-    run once the DB wipe is known safe. Idempotent — safe to re-run."""
+    cross-project download cache + scratch, THEN re-seed the built-in example
+    fixtures. ``delete_all_projects`` raises ``ProjectInUseError`` (→ 409) if any
+    run is in flight, so the fs clears + re-seed only run once the DB wipe is known
+    safe. Idempotent — safe to re-run.
+
+    Re-seeding mirrors app startup (``create_app``) so "first-run state" genuinely
+    includes the built-in example, gated on the SAME
+    ``executor.seed_builtin_examples`` flag — otherwise a factory reset leaves the
+    example missing until the next server restart."""
     backend.delete_all_projects()
     clear_downloads(deployment)
     clear_scratch(deployment)
+    if deployment is not None and deployment.executor.seed_builtin_examples:
+        from ghsci.api.builtin_examples import reconcile_builtin_examples
+
+        reconcile_builtin_examples(backend)

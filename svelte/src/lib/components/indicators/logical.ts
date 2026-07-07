@@ -82,7 +82,9 @@ export function groupByFamily(items: IndicatorListItem[]): FamilyGroup[] {
 	}
 	return [...groups.entries()]
 		.map(([key, rows]) => {
-			rows.sort((a, b) => a.name.localeCompare(b.name));
+			// Run order: producers before the composites/rollups that consume them
+			// (backend `execution_order`), tie-broken by name.
+			rows.sort((a, b) => a.execution_order - b.execution_order || a.name.localeCompare(b.name));
 			return { key, label: familyLabel(key), icon: familyIcon(key), rows };
 		})
 		.sort((a, b) => familyRank(a.key) - familyRank(b.key) || a.label.localeCompare(b.label));
@@ -147,8 +149,17 @@ export function groupByMetricFamily(
 
 	return [...groups.entries()]
 		.map(([key, metrics]) => {
-			metrics.sort((a, b) => a.name.localeCompare(b.name));
+			// Run order: a metric's position is when its earliest grain runs (min
+			// member `execution_order`), so producers sort before their rollups.
+			metrics.sort(
+				(a, b) => execOrder(a.members) - execOrder(b.members) || a.name.localeCompare(b.name)
+			);
 			return { key, label: familyLabel(key), icon: familyIcon(key), metrics };
 		})
 		.sort((a, b) => familyRank(a.key) - familyRank(b.key) || a.label.localeCompare(b.label));
+}
+
+/** A metric family's run position — the earliest execution order among its grains. */
+function execOrder(members: IndicatorListItem[]): number {
+	return Math.min(...members.map((m) => m.execution_order));
 }

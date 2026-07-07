@@ -74,7 +74,13 @@ export interface paths {
          *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
          *
          *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-         *     in flight. The backend orchestrates the cross-tier + filesystem cleanup.
+         *     in flight, ``403`` if it is a built-in example fixture (those are seeded +
+         *     reconciled by the server and can't be removed). The backend orchestrates the
+         *     cross-tier + filesystem cleanup.
+         *
+         *     The fixture guard lives HERE, not in ``backend.delete_project`` — factory
+         *     reset (``delete_all_projects``) and the startup reconcile's dedupe both call
+         *     the backend method directly and MUST still be able to remove the example.
          */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
@@ -1439,6 +1445,8 @@ export interface components {
             value_type: string;
             /** Unit */
             unit?: string | null;
+            /** Execution Order */
+            execution_order: number;
             /**
              * Parameters Schema
              * @default {}

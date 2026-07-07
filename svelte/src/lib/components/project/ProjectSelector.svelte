@@ -1,13 +1,16 @@
 <script lang="ts">
+	import { ArrowLeft, ArrowRight, Compass } from '@lucide/svelte';
 	import { catalogEnumsQuery, projectsQuery } from '$lib/api/queries';
 	import ProjectCreateWizard from '$lib/components/project/ProjectCreateWizard.svelte';
 	import ProjectSwitcher, { type ProjectRow } from '$lib/components/project/ProjectSwitcher.svelte';
-	import { Button } from '$lib/components/ui/button';
+	import { buttonVariants } from '$lib/components/ui/button';
+	import { LoadingState } from '$lib/components/ui/loading-state';
 	import {
 		SegmentedControl,
 		type SegmentedControlItem
 	} from '$lib/components/ui/segmented-control';
 	import { LAS_PALMAS_CODENAME, type ProjectCreateInput } from '$lib/stores/project.svelte';
+	import { cn } from '$lib/utils';
 
 	// Self-contained project picker: fetches its own list (cached/deduped via the
 	// query layer) and emits the chosen action. The parent wires these to the
@@ -43,9 +46,10 @@
 	const query = projectsQuery();
 	const enumsQuery = catalogEnumsQuery();
 	const projects = $derived((query.data ?? []) as ProjectRow[]);
-	// The seeded example shows up as a normal row in Switch, so the hero CTA is a
-	// duplicate once it's listed — hide it then (still shown on a fresh, empty list).
-	const exampleListed = $derived(projects.some((p) => p.codename === LAS_PALMAS_CODENAME));
+	// First run = nothing but the built-in example. The Switch/New tabs add no value
+	// with a single row, so we lead with the example hero + a "create your own" path,
+	// and only show the tabbed switcher once the user has a project of their own.
+	const hasUserProjects = $derived(projects.some((p) => p.codename !== LAS_PALMAS_CODENAME));
 	const countries = $derived(
 		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
 			[]) as { code: string; name: string }[]
@@ -78,11 +82,49 @@
 			lastInitialMode = initialMode;
 		}
 	});
-
-	$effect(() => {
-		if (status === 'ok' && projects.length === 0) mode = 'create';
-	});
 </script>
+
+<!-- The fully-built Las Palmas example, presented as the primary first-run action.
+	 Matches WelcomeDialog's visual language (icon chip + subtle accent + arrow button). -->
+{#snippet exampleHero()}
+	<div class="bg-card relative overflow-hidden rounded-2xl border p-6 shadow-sm">
+		<div
+			class="pointer-events-none absolute inset-x-0 top-0 h-24"
+			style="
+				background: radial-gradient(120% 120% at 85% -30%, color-mix(in oklch, var(--primary) 14%, transparent), transparent 60%);
+				mask-image: linear-gradient(to bottom, black, transparent);"
+			aria-hidden="true"
+		></div>
+		<div class="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div class="flex items-start gap-3.5">
+				<div
+					class="bg-foreground/[0.06] ring-border inline-flex size-11 shrink-0 items-center justify-center rounded-xl ring-1"
+				>
+					<Compass class="size-5" />
+				</div>
+				<div class="space-y-1">
+					<p class="text-muted-foreground text-[0.7rem] font-semibold tracking-[0.18em] uppercase">
+						New here?
+					</p>
+					<h2 class="text-base font-semibold tracking-tight">Explore the Las Palmas example</h2>
+					<p class="text-muted-foreground max-w-prose text-sm leading-relaxed">
+						A fully-built project — open it to see the tool working instantly.
+					</p>
+				</div>
+			</div>
+			<button
+				type="button"
+				class={cn(buttonVariants({ size: 'lg' }), 'group/button shrink-0 gap-1.5')}
+				onclick={runExample}
+				disabled={examplePending}
+				aria-busy={examplePending}
+			>
+				{examplePending ? 'Opening…' : 'Open example'}
+				<ArrowRight class="size-4 transition-transform group-hover/button:translate-x-0.5" />
+			</button>
+		</div>
+	</div>
+{/snippet}
 
 <main class="mx-auto max-w-2xl space-y-8 px-6 py-20">
 	<div class="space-y-2">
@@ -91,29 +133,12 @@
 		>
 			GHSCI
 		</h1>
-		<p class="text-muted-foreground">Choose a project to open, or create a new one.</p>
+		<p class="text-muted-foreground">
+			{hasUserProjects
+				? 'Choose a project to open, or create a new one.'
+				: 'Open the example to see the tool in action, or start your own project.'}
+		</p>
 	</div>
-
-	<!-- First-run shortcut: open the fully-built Las Palmas example in one click,
-		 above the Switch/New segment so a new user never has to hunt for it. Hidden
-		 only in Switch once the example is already listed there (it'd just duplicate
-		 that row); the New-project view has no list, so the invite stays. -->
-	{#if mode === 'create' || !exampleListed}
-		<div class="space-y-1.5">
-			<Button
-				size="lg"
-				class="w-full sm:w-auto"
-				onclick={runExample}
-				disabled={examplePending}
-				aria-busy={examplePending}
-			>
-				{examplePending ? 'Opening…' : 'Open the Las Palmas example'}
-			</Button>
-			<p class="text-muted-foreground text-sm">
-				New here? Explore a fully-built example project to see the tool working instantly.
-			</p>
-		</div>
-	{/if}
 
 	{#if error}
 		<div
@@ -124,16 +149,49 @@
 		</div>
 	{/if}
 
-	<SegmentedControl
-		bind:value={mode}
-		items={modes}
-		label="Project actions"
-		class="sm:grid-cols-2"
-	/>
-
-	{#if mode === 'switch'}
-		<ProjectSwitcher {currentId} {projects} {status} {onOpenProject} {onDeleteProject} />
+	{#if status === 'loading'}
+		<LoadingState size="inline" message="Loading projects…" />
+	{:else if status === 'error'}
+		<p class="text-destructive text-sm">Could not reach the API. Is the backend running?</p>
+	{:else if !hasUserProjects}
+		<!-- First run: lead with the example, no Switch/New tabs (a single row needs none). -->
+		{#if mode === 'create'}
+			<div class="space-y-4">
+				<button
+					type="button"
+					class={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'gap-1.5')}
+					onclick={() => (mode = 'switch')}
+				>
+					<ArrowLeft class="size-4" /> Back
+				</button>
+				<ProjectCreateWizard {countries} {onCreateProject} />
+			</div>
+		{:else}
+			{@render exampleHero()}
+			<div class="text-center">
+				<button
+					type="button"
+					class={cn(buttonVariants({ variant: 'ghost', size: 'sm' }))}
+					onclick={() => (mode = 'create')}
+				>
+					Create your own project
+				</button>
+			</div>
+		{/if}
 	{:else}
-		<ProjectCreateWizard {countries} {onCreateProject} />
+		<!-- Returning: the tabbed switcher; the example is a "built-in" row in Switch. -->
+		<SegmentedControl
+			bind:value={mode}
+			items={modes}
+			label="Project actions"
+			class="sm:grid-cols-2"
+		/>
+
+		{#if mode === 'switch'}
+			<ProjectSwitcher {currentId} {projects} {status} {onOpenProject} {onDeleteProject} />
+		{:else}
+			{@render exampleHero()}
+			<ProjectCreateWizard {countries} {onCreateProject} />
+		{/if}
 	{/if}
 </main>

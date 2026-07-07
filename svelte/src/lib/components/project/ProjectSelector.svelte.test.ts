@@ -35,6 +35,15 @@ vi.mock('$lib/api/queries', () => ({
 
 import ProjectSelector from './ProjectSelector.svelte';
 
+const EXAMPLE_ONLY = [
+	{
+		project_id: 'example',
+		codename: 'las-palmas-example',
+		name: 'Las Palmas (example)',
+		created_at: '2026-06-06T00:00:00Z'
+	}
+];
+
 function mount(onDeleteProject = vi.fn()) {
 	const onCreateProject = vi.fn();
 	const screen = render(ProjectSelector, {
@@ -47,54 +56,25 @@ function mount(onDeleteProject = vi.fn()) {
 	return { screen, onDeleteProject, onCreateProject };
 }
 
-test('shows the example shortcut on the landing', async () => {
-	mocks.projects = [
-		{
-			project_id: 'p1',
-			codename: 'turin',
-			name: 'Turin',
-			created_at: '2026-06-06T00:00:00Z'
-		}
-	];
+test('first run (only the example): leads with the hero and no Switch/New tabs', async () => {
+	// A single built-in example needs no Switch/New segmented control — lead with the
+	// example hero instead.
+	mocks.projects = EXAMPLE_ONLY;
 	const { screen } = mount();
+	await expect.element(screen.getByRole('button', { name: 'Open example' })).toBeInTheDocument();
 	await expect
-		.element(screen.getByRole('button', { name: 'Open the Las Palmas example' }))
-		.toBeInTheDocument();
-});
-
-test('hides the example shortcut once the example is already listed', async () => {
-	// The seeded example is a normal Switch row, so the hero CTA would just
-	// duplicate it — hide the CTA when that row exists.
-	mocks.projects = [
-		{
-			project_id: 'example',
-			codename: 'las-palmas-example',
-			name: 'Las Palmas (example)',
-			created_at: '2026-06-06T00:00:00Z'
-		}
-	];
-	const { screen } = mount();
-	await expect
-		.element(screen.getByRole('button', { name: 'Open the Las Palmas example' }))
+		.element(screen.getByRole('radio', { name: 'Switch project' }))
 		.not.toBeInTheDocument();
+	await expect.element(screen.getByRole('radio', { name: 'New project' })).not.toBeInTheDocument();
 });
 
-test('keeps the example invite in New-project mode even when it is listed', async () => {
-	// The dedup only applies to Switch (where the example row shows). New project
-	// has no list, so the first-run invite must stay visible there.
-	mocks.projects = [
-		{
-			project_id: 'example',
-			codename: 'las-palmas-example',
-			name: 'Las Palmas (example)',
-			created_at: '2026-06-06T00:00:00Z'
-		}
-	];
+test('first run: "Create your own project" reveals the wizard, and Back returns', async () => {
+	mocks.projects = EXAMPLE_ONLY;
 	const { screen } = mount();
-	await screen.getByRole('radio', { name: 'New project' }).click();
-	await expect
-		.element(screen.getByRole('button', { name: 'Open the Las Palmas example' }))
-		.toBeInTheDocument();
+	await screen.getByRole('button', { name: 'Create your own project' }).click();
+	await expect.element(screen.getByLabelText('Project name')).toBeInTheDocument();
+	await screen.getByRole('button', { name: 'Back' }).click();
+	await expect.element(screen.getByRole('button', { name: 'Open example' })).toBeInTheDocument();
 });
 
 test('trash → confirm fires onDeleteProject with the project id + name', async () => {
@@ -130,6 +110,7 @@ test('shows an inline error when the parent reports a failed open/create', async
 test('creates projects from required name, country and year details', async () => {
 	mocks.projects = [];
 	const { screen, onCreateProject } = mount();
+	await screen.getByRole('button', { name: 'Create your own project' }).click();
 	await screen.getByLabelText('Project name').fill('Turin Mobility');
 	await screen.getByLabelText('Country code').click();
 	await screen.getByPlaceholder('Search country or code...').fill('Italy');
@@ -144,7 +125,7 @@ test('creates projects from required name, country and year details', async () =
 	});
 });
 
-test('uses separate switch and create modes', async () => {
+test('returning (a user project): separate switch and create modes via the tabs', async () => {
 	mocks.projects = [
 		{
 			project_id: 'p1',
@@ -166,19 +147,13 @@ test('uses separate switch and create modes', async () => {
 test('does not expose internal codenames in the creation flow', async () => {
 	mocks.projects = [];
 	const { screen } = mount();
+	await screen.getByRole('button', { name: 'Create your own project' }).click();
 	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
 	await expect.element(screen.getByRole('button', { name: 'Review' })).not.toBeInTheDocument();
 });
 
 test('disables the example CTA while opening is in flight (one click only)', async () => {
-	mocks.projects = [
-		{
-			project_id: 'p1',
-			codename: 'turin',
-			name: 'Turin',
-			created_at: '2026-06-06T00:00:00Z'
-		}
-	];
+	mocks.projects = EXAMPLE_ONLY;
 	let release: () => void = () => {};
 	const onOpenExample = vi.fn(
 		(): Promise<void> =>
@@ -193,7 +168,7 @@ test('disables the example CTA while opening is in flight (one click only)', asy
 		onOpenExample,
 		onDeleteProject: vi.fn()
 	});
-	await screen.getByRole('button', { name: 'Open the Las Palmas example' }).click();
+	await screen.getByRole('button', { name: 'Open example' }).click();
 	// Pending: label flips + button disabled, so a double-click can't re-fire it.
 	await expect.element(screen.getByRole('button', { name: 'Opening…' })).toBeDisabled();
 	expect(onOpenExample).toHaveBeenCalledTimes(1);
