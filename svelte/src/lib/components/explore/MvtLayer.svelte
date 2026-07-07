@@ -7,7 +7,7 @@
 	import { browser } from '$app/environment';
 	import { VectorTileSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { type LayerManifestEntry } from '$lib/api/layers';
-	import { layerPaint, layerFilter } from './layerCatalog';
+	import { layerPaint, layerFilter, displayedValues, resolveDisplayCutoff } from './layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 
@@ -26,17 +26,16 @@
 			: []
 	);
 
-	// Same shared `layerPaint` builder as GeoJsonLayer. MVT tiles bake each feature's
-	// choropleth value in under `attribute` for the `step` paint, but a tile is a
-	// viewport SUBSET — so classification breaks come from the layer's global value
-	// summary on the manifest (`choropleth_stats.percentiles`), exactly as for the
-	// geojson transport. Reading the reactive store keeps it live.
-	const values = $derived(layer.choropleth_stats?.percentiles ?? []);
+	// FILTER FIRST, THEN CLASSIFY (same pipeline as GeoJsonLayer). One resolved cutoff
+	// drives both twins: `displayedValues` filters the manifest's global value summary
+	// (`choropleth_stats.percentiles`) BEFORE classification, `layerFilter` hides the
+	// same cells on the tiles. MVT tiles bake each feature's value for the `step` paint,
+	// but a tile is a viewport SUBSET — so breaks come from the global summary, exactly
+	// as for geojson. `layerPaint` is FILTER-BLIND. Reactive config → live.
+	const cutoff = $derived(resolveDisplayCutoff(layer, projectStore.config));
+	const values = $derived(displayedValues(layer.choropleth_stats?.percentiles ?? [], cutoff));
 	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
-
-	// Population-threshold DISPLAY filter (same predicate as GeoJsonLayer); hides
-	// sub-threshold cells on the Population choropleth. Data stays complete.
-	const filter = $derived(layerFilter(layer, projectStore.config.population?.threshold));
+	const filter = $derived(layerFilter(layer, cutoff));
 </script>
 
 {#if layer.tile_url_template}
