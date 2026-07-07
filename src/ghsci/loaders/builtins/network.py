@@ -73,13 +73,24 @@ Steps run only if their gate is enabled:
      runs — pyrosm output is not directly osmnx-compatible.
   3. **Build NetworkX graph** (``ox.graph_from_gdfs``). Always
      runs.
-  4. **Simplify** (``ox.simplify_graph``) — gated on
-     ``apply_osmnx_simplify`` (default ``True``). Collapses
-     degree-2 chain nodes (shape vertices along straight street
-     segments) into edge geometry, leaving true intersection
-     nodes joined by polyline edges. This is the standard
-     routable representation; leave ``True`` unless an indicator
-     specifically needs raw shape-vertex topology.
+  4. **Simplify** — gated on ``apply_osmnx_simplify`` (default
+     ``True``). Collapses degree-2 chain nodes (shape vertices
+     along straight street segments) into edge geometry, leaving
+     true intersection nodes joined by polyline edges. This is the
+     standard routable representation; leave ``True`` unless an
+     indicator specifically needs raw shape-vertex topology.
+     **Two simplify sites, one per reader** — the flag is honoured
+     at different points because ordering matters:
+
+     - ``pyrosm``: external ``ox.simplify_graph`` on the clipped
+       graph (this step).
+     - ``overpass``: passed INTO ``ox.graph_from_polygon``, which
+       simplifies the +500 m-buffered download and then truncates
+       to the polygon *without re-simplifying* — deliberately
+       retaining boundary degree-2 nodes whose cross street lies
+       just outside the polygon (legacy v0 relies on exactly this
+       internal ordering; an external post-truncation simplify
+       collapses those nodes and breaks graph parity).
   5. **Largest-component prune** — gated on ``retain_all=False``
      (default). Drop everything except the largest weakly-
      connected component.
@@ -544,6 +555,10 @@ class NetworkLoader:
                 ),
                 retain_all=params.retain_all,
                 overpass_date=params.overpass_date,
+                # Simplify INSIDE graph_from_polygon (legacy-identical
+                # ordering: simplify the buffered download, then truncate
+                # without re-simplifying). See _read_overpass_to_graph.
+                simplify=params.apply_osmnx_simplify,
             )
         else:
             if pbf_path is None:
@@ -574,11 +589,15 @@ class NetworkLoader:
         if graph.number_of_nodes() == 0:
             return graph
 
-        if params.apply_osmnx_simplify:
+        if params.pbf_reader == "pyrosm" and params.apply_osmnx_simplify:
             # Collapse degree-2 chain nodes (shape vertices along
             # straight street segments) into edge geometry. Raw pyrosm
             # output carries every non-orphan node; simplified graphs
             # only carry true intersection nodes.
+            # pyrosm path ONLY: the overpass path simplifies inside
+            # graph_from_polygon (pre-truncation, legacy-identical) —
+            # re-simplifying here would collapse the boundary degree-2
+            # nodes osmnx deliberately retains.
             graph = ox.simplify_graph(graph)
             # simplify can collapse a pathologically tiny graph to
             # nothing; re-check before the prune/project steps (``max()``
@@ -724,13 +743,23 @@ class NetworkLoader:
         custom_filter: str | None,
         retain_all: bool,
         overpass_date: str | None,
+        simplify: bool,
     ) -> Any:
         """Legacy reader path: query Overpass via osmnx.graph_from_polygon.
 
         Mirrors ``_03_create_network_resources.py:109-114``. Requires
-        internet connectivity at apply time. The returned graph is
-        in EPSG:4326 (geographic) and not yet simplified — the
-        existing pipeline (simplify → prune → project) runs on top.
+        internet connectivity at apply time. The returned graph is in
+        EPSG:4326 (geographic).
+
+        ``simplify`` is passed THROUGH to ``graph_from_polygon`` rather
+        than running ``ox.simplify_graph`` afterwards: osmnx simplifies
+        the +500 m-buffered download and then truncates to the polygon
+        WITHOUT re-simplifying, deliberately retaining boundary degree-2
+        nodes whose other street continues just outside the polygon
+        ("don't simplify again" in osmnx ``graph_from_polygon``). An
+        external post-truncation simplify collapses those nodes and
+        rebuilds boundary edge geometries — diverging from legacy v0,
+        which relies on the internal ordering.
 
         Held in its own method as a test seam: unit tests
         monkeypatch this to return synthetic graphs without hitting
@@ -751,11 +780,14 @@ class NetworkLoader:
             saved_overpass_settings = ox.settings.overpass_settings
             try:
                 if overpass_date is not None:
-                    # Pin the Overpass query to a historical snapshot.
-                    # Translates to overpass_settings ``[date:"..."]``. Per
-                    # osmnx 2.x convention.
+                    # Pin the Overpass query to a historical snapshot via
+                    # ``[date:"..."]``. Keep osmnx's ``{timeout}``/``{maxsize}``
+                    # placeholders (osmnx substitutes them per request) —
+                    # matching legacy ``_03:30-32``. Attic (historical) queries
+                    # are slow; a hardcoded short timeout risks spurious 504s.
                     ox.settings.overpass_settings = (
-                        f'[out:json][timeout:90][date:"{overpass_date}"]'
+                        f'[out:json][timeout:{{timeout}}][date:"{overpass_date}"]'
+                        "{maxsize}"
                     )
 
                 return ox.graph_from_polygon(
@@ -763,7 +795,7 @@ class NetworkLoader:
                     custom_filter=custom_filter,
                     retain_all=retain_all,
                     network_type=osmnx_network_type,
-                    simplify=False,
+                    simplify=simplify,
                 )
             finally:
                 ox.settings.overpass_settings = saved_overpass_settings

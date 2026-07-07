@@ -116,7 +116,7 @@ class SamplePointLoaderParams(BaseModel):
     interpolates points every ``interval_m`` along the network;
     ``grid`` emits one origin at each grid-cell centroid (1:1 containment).
     Under ``grid`` the per-edge knobs (``interval_m``, ``clip_to_grid_cells``,
-    ``source_record_ref_prefix``) do not apply."""
+    ``exclude_open_space``, ``source_record_ref_prefix``) do not apply."""
 
     interval_m: float = 30.0
     """Spacing between consecutive sample points along each network
@@ -179,6 +179,20 @@ class SamplePointLoaderParams(BaseModel):
     ``DELETE … st_equals``); opt-in like ``clip_to_grid_cells`` so the modern
     default leaves every interpolated point in place."""
 
+    exclude_open_space: bool = False
+    """When ``True``, drop sample points whose geometry intersects an upstream
+    ``open_space`` feature (points along paths *through* parks are not
+    residential origins). Legacy GHSCI v0 parity
+    (``_07_locate_origins_destinations`` ``DELETE … USING open_space_areas …
+    ST_Intersects``); opt-in like the other legacy filters.
+
+    Scope note: v2's ``OpenSpaceLoader`` emits **public** areas of open space
+    only, while legacy's ``open_space_areas`` table also carries not-public and
+    linear branches — so this filter reproduces the legacy step over the public
+    surface (the accessibility-relevant one), not byte-exactly. Measured on Las
+    Palmas the residual is immaterial; revisit only if a parity run proves
+    otherwise."""
+
     origin_pop_threshold: Threshold = Threshold()
     """Minimum population of an origin's containing grid cell. Applied in the
     ingestion Filter phase: origins whose cell holds fewer than ``value`` people
@@ -212,7 +226,7 @@ class SamplePointExpectations(ExpectationSet):
 @source_loader(
     provider="derived",
     integration_role="sample_points",
-    upstream_loaders=["region", "network", "raster_grid"],
+    upstream_loaders=["region", "network", "raster_grid", "open_space"],
     transformation_steps=["derive"],
     standardized_contract="vector_v1",
     produces_feature_types=["sample_point"],
@@ -301,6 +315,29 @@ class SamplePointLoader:
             upstreams, params.analysis_region_record_ref, network_crs
         )
 
+        # Open-space exclusion (legacy ``DELETE … USING open_space_areas``):
+        # polygons are canonical EPSG:4326 (like grid cells) → reproject into
+        # the network CRS where sample points live. Only loaded when enabled so
+        # the knob costs nothing off and the upstream result is not required
+        # by direct-derive callers that never enable it.
+        open_space_polygons: list[BaseGeometry] = []
+        open_space_tree: Any | None = None
+        if params.exclude_open_space:
+            open_space_result = upstreams.get("open_space")
+            if open_space_result is None:
+                raise ValueError(
+                    "SamplePointLoader: exclude_open_space=True requires the "
+                    "'open_space' upstream loader in the apply chain."
+                )
+            open_space_polygons = [
+                _reproject_to(polygon, src_crs="EPSG:4326", dst_crs=network_crs)
+                for polygon in self._load_open_space_polygons(open_space_result)
+            ]
+            if open_space_polygons:
+                from shapely.strtree import STRtree
+
+                open_space_tree = STRtree(open_space_polygons)
+
         cell_polygons = [(cell_id, polygon) for cell_id, _ref, polygon in reprojected]
         # Build an STRtree over the reprojected cell polygons for
         # fast O(log n) point-in-polygon queries. Replaces the
@@ -376,6 +413,15 @@ class SamplePointLoader:
                     if coord_key in seen_coords:
                         continue
                     seen_coords.add(coord_key)
+                # Open-space exclusion AFTER dedup — the legacy sequence
+                # (dedup → open-space delete → pop threshold), so a junction
+                # point consumed by dedup still shadows its duplicates even
+                # when it is itself dropped here. Boundary-inclusive
+                # ``intersects`` like legacy ``ST_Intersects``.
+                if open_space_tree is not None and self._intersects_any(
+                    sub_point, open_space_tree, open_space_polygons
+                ):
+                    continue
                 n1_distance = abs(dist_along - llp_u)
                 n2_distance = abs(dist_along - llp_v)
                 # Containment: point-in-polygon via the STRtree.
@@ -592,6 +638,31 @@ class SamplePointLoader:
             if pop is not None:
                 out[feat.id] = float(pop)
         return out
+
+    def _load_open_space_polygons(
+        self, open_space_result: LoaderRunResult
+    ) -> Iterable[BaseGeometry]:
+        """Yield the upstream ``open_space`` polygons (canonical EPSG:4326)
+        from OpenSpaceLoader's applied features — the exclusion surface for
+        ``exclude_open_space`` (mirrors ``_load_grid_cells``)."""
+        for feat in open_space_result.applied.get("features", []):
+            if feat.type_slug != "open_space":
+                continue
+            yield decode_wkb_hex(feat.geometry_wkb_hex)
+
+    @staticmethod
+    def _intersects_any(
+        point: shapely.geometry.Point,
+        tree: Any,
+        polygons: list[BaseGeometry],
+    ) -> bool:
+        """True when any indexed polygon intersects the point. STRtree's
+        ``predicate="intersects"`` is symmetric (unlike ``covers`` — see
+        ``_find_container_via_tree``), so candidates ARE matches; the explicit
+        re-check is a cheap guard against bbox-only candidates on older
+        shapely."""
+        candidates = tree.query(point, predicate="intersects")
+        return any(polygons[int(i)].intersects(point) for i in candidates)
 
     def _load_region_polygon(
         self, region_result: LoaderRunResult, record_ref: str

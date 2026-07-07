@@ -11,7 +11,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: PoiLoaderParams
 parameters_fields:
-  [feature_type_id, id_presets_dir, layer2_overlay_path, region_record_ref, source_record_ref_prefix, who_destinations_path]
+  [conflation, feature_type_id, id_presets_dir, layer2_overlay_path, region_record_ref, source_record_ref_prefix, who_destinations_path]
 expectation_set: PoiExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -69,8 +69,41 @@ The single `derive` step:
    carrying at least one tag key any rule references, and non-point
    sources are reduced to a representative point clipped to the AOI.
 5. Classify records against every category (one OSM object may match
-   multiple categories), then dedup within each category honoring
-   `dedup_distance_m` + `prefer` via a haversine distance test.
+   multiple categories), then apply the **conflation strategy**
+   (`params.conflation`; a single removable seam in `derive`):
+   - `evidence` (default) — `_poi_conflation.conflate`: merge ONLY provable
+     same-venue twins. R1: a node whose ORIGINAL geometry lies inside a
+     same-category polygon AND names are compatible (exact normalized
+     equality, one side unnamed, or a shared strong identifier —
+     `wikidata`/website/phone/`ref`; substring is NOT identity). R2: exact
+     normalized name equality within `dedup_distance_m` PLUS a second
+     identity signal (same `addr:street`+`housenumber`, `brand`+`branch`,
+     website/phone); exact name alone only flags `possible_duplicate`.
+     R3 (PT categories, detected via `public_transport`/`railway` rule
+     keys): platform ↔ stop_position ≤10 m merge (PTv2: one stop, two
+     descriptions), 10–30 m only with equal name/`ref`; same-kind pairs
+     NEVER merge (opposite-direction stops are distinct); stations/ferry
+     terminals never absorb or merge. Deterministic: canonical ordering +
+     precomputed evidence edges + direct-edge absorption only (no
+     transitive chains); survivors carry audit provenance
+     (`merged_duplicate_refs`, `merge_rule_ids`,
+     `quality_flags.merged_duplicates_count`, `possible_duplicate_refs`)
+     and union missing name/`addr:*`/`opening_hours`/`wheelchair` from
+     absorbed twins. Default is KEEP — for nearest-destination
+     accessibility, deleting a real venue is strictly worse than keeping a
+     true twin. Rationale + SOTA grounding: POI-conflation literature
+     (arXiv:2310.15320, arXiv:2109.06073 — multi-attribute matching,
+     never distance alone) and OSM Conflation doctrine (flag, don't
+     auto-delete). Replaces the earlier blind-radius dedup, which measured
+     on Las Palmas deleted mostly REAL venues (32/40 dropped shops had
+     different names; 72/105 dropped PT elements were opposite-direction
+     stop pairs) — legacy v0 (no dedup) instead double-counts true twins.
+     `public_transport=stop_area` relation grouping is accepted as pair
+     evidence when a membership resolver supplies it (QuackOSM's parquet
+     carries no relation members, so the v1 pipeline uses the geometric
+     fallback).
+   - `none` — emit every matched element raw (legacy-v0-equivalent
+     counting; the parity-comparison mode).
 6. Emit one `poi` `FeatureWrite` per surviving (category, record)
    pair with a deterministic `uuid5` id, the representative-point
    WKB geometry, and an `attributes_json` carrying the category,

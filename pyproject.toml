@@ -84,7 +84,11 @@ include = ["ghsci*"]
 "" = "src"
 
 [tool.setuptools.package-data]
-"ghsci" = ["migrations/v1/global/*.sql", "migrations/v1/project/*.sql"]
+"ghsci" = [
+    "loaders/data/*",
+    "migrations/v1/global/*.sql",
+    "migrations/v1/project/*.sql",
+]
 
 # --- ruff: lint + formatter --------------------------------------------------
 # Architectural lint rules per docs/architecture/15_TESTING.md and

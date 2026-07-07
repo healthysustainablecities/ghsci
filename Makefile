@@ -5,7 +5,7 @@
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations
-.PHONY: lint type-check install-dev py shell
+.PHONY: lint type-check install-dev py shell reseed-examples
 .PHONY: dev run stop dump-openapi generate-api
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
@@ -117,6 +117,13 @@ py:
 # Open an interactive subshell with the venv activated (python/pip = the venv's).
 shell:
 	@. .venv/bin/activate && exec $${SHELL:-bash}
+
+# Force a reconcile of the built-in example fixtures (Las Palmas) into the local
+# DB — seed if absent, heal the draft to the frozen definition, wipe data built
+# from a superseded config. Run after editing the example's code. Stop any API
+# against the same data_dir first (DuckDB is single-writer per file).
+reseed-examples:
+	@$(PY) scripts/reseed_examples.py
 
 # --- run / deploy (vertical-slice walking skeleton) -------------------------
 # Prereqs: an active venv (`pip install -e .`) and Node on PATH.

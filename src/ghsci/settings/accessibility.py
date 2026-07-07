@@ -29,6 +29,8 @@ here.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat
 
 from ghsci.settings.threshold import Threshold
@@ -40,7 +42,7 @@ class SamplePointsConfig(BaseModel):
     """Origin sampling along the street network (Layer-B intent).
 
     The per-edge knobs (``interval_m``, ``clip_to_grid_cells``,
-    ``dedup_coincident``) apply only under
+    ``dedup_coincident``, ``exclude_open_space``) apply only under
     ``street_network.origin_model="street_sample_points"``; the ``grid`` origin
     model places one origin per grid-cell centroid and ignores them.
     ``origin_pop_threshold`` is NOT an edge knob — it filters origins by their
@@ -65,6 +67,12 @@ class SamplePointsConfig(BaseModel):
     points emitted where several edges share a start node). Legacy GHSCI v0
     parity (``_07``'s ``DELETE … st_equals``); opt-in so the modern default
     keeps every interpolated point."""
+
+    exclude_open_space: bool = False
+    """When ``True``, drop sample points inside areas of open space (points on
+    paths *through* parks are not residential origins). Legacy GHSCI v0 parity
+    (``_07``'s ``DELETE … USING open_space_areas``), evaluated against v2's
+    public open-space features; opt-in like the other legacy filters."""
 
     origin_pop_threshold: Threshold = Field(
         default=Threshold(enabled=True, value=1.0, on_missing="drop"),
@@ -116,3 +124,14 @@ class PoiConfig(BaseModel):
     id_presets_dir: str | None = None
     """Directory of vendored ``openstreetmap/id-tagging-schema`` presets for
     ``select_preset`` rules. ``None`` if no preset rules are used."""
+
+    conflation: Literal["evidence", "none"] = Field(
+        default="evidence",
+        json_schema_extra={"x-ui": {"advanced": True}},
+    )
+    """Duplicate handling for OSM destinations. ``evidence`` (default) merges
+    only provable same-venue twins (node-inside-polygon with compatible
+    names, exact name + identity signal, PTv2 platform↔stop_position pairs)
+    and flags unproven suspects — spatial proximity alone never deletes a
+    destination. ``none`` counts every matched OSM element raw (the legacy
+    v0 behaviour; useful for elementwise comparisons). Advanced setting."""
