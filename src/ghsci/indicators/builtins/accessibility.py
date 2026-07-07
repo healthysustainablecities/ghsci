@@ -212,22 +212,58 @@ def _load_sample_point_endpoints(
     return out
 
 
+#: Spacing of pseudo entry points along a polygon destination's boundary —
+#: the published GHSCI methodology (legacy v0 ``_06``: "Generate a point every
+#: 20m along a park outlines", ``ST_LineInterpolatePoint`` over the exterior
+#: ring). Access to a park is access to its EDGE, not its centroid: a
+#: centroid/representative-point collapse overstates distances in proportion
+#: to park size (measured on Las Palmas: large-park access 0.38× legacy).
+_POLYGON_ENTRY_INTERVAL_M = 20.0
+
+
+def _polygon_entry_points(
+    geom: Any, interval_m: float = _POLYGON_ENTRY_INTERVAL_M
+) -> Iterable[shapely.geometry.Point]:
+    """Pseudo entry points every ``interval_m`` along each exterior ring of a
+    (Multi)Polygon — the legacy ``aos_nodes`` construction (per-part
+    ``ST_ExteriorRing`` + interpolation at fractions ``0, s, 2s, … ≤ 1``;
+    interior rings/holes deliberately ignored, as in legacy). The caller's
+    multi-source Dijkstra takes the min over all of them, so "distance to the
+    park" becomes distance to its nearest boundary point."""
+    parts = getattr(geom, "geoms", [geom])
+    for part in parts:
+        ring = getattr(part, "exterior", None)
+        if ring is None or ring.length == 0:
+            yield part.representative_point()
+            continue
+        length = ring.length
+        step = interval_m / length
+        fraction = 0.0
+        while fraction <= 1.0:
+            yield ring.interpolate(fraction, normalized=True)
+            fraction += step
+
+
 def _filter_destinations(
     destination_rows: list[Any], dest: _DestSpec, src_crs: str, network_crs: str
 ) -> Iterable[shapely.geometry.Point]:
     """Yield destination points (in network CRS) matching the category
-    criterion. POIs/pt_stops are points; open_space polygons collapse to
-    ``representative_point`` for the network-distance computation (matches
-    legacy v0's polygon-centroid handling)."""
+    criterion. POIs/pt_stops are points; polygon destinations (open_space)
+    expand to pseudo entry points every 20 m along their exterior rings —
+    the published GHSCI methodology (legacy ``aos_nodes``). Entry points are
+    generated in the METRIC network CRS (the 20 m spacing must be metres, and
+    the stored open_space polygons are geographic 4326)."""
     for feat in destination_rows:
         if feat.type_slug != dest.type_slug:
             continue
         if not _matches_predicate(feat, dest):
             continue
         geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        if geom.geom_type != "Point":
-            geom = geom.representative_point()
-        yield _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
+        if geom.geom_type == "Point":
+            yield _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
+            continue
+        metric_geom = _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
+        yield from _polygon_entry_points(metric_geom)
 
 
 def _matches_predicate(feat: Any, dest: _DestSpec) -> bool:

@@ -1,26 +1,33 @@
 """Tier 2 — PoiLoader pure-Python categorization core.
 
-Covers the categorization + dedup + attribute-build logic without
+Covers the categorization + conflation + attribute-build logic without
 DuckDB or QuackOSM. The runner-level + DuckDB-spatial-read paths
 are exercised in ``tests/contract/test_poi_loader_contract.py``."""
 
 from __future__ import annotations
 
+import random
 from pathlib import Path
 
 import pytest
+import shapely.geometry as sg
+import shapely.wkb
 import yaml
 
+from ghsci.loaders.builtins._poi_conflation import (
+    _haversine_m,
+    conflate,
+    normalize_name,
+)
 from ghsci.loaders.builtins.poi import (
     OsmRecord,
     _build_attributes,
     _CategorySpec,
     _classify,
     _collect_rule_keys,
-    _dedup_within_category,
     _DestinationsConfig,
-    _haversine_m,
     _load_destinations,
+    _pt_category_ids,
 )
 from ghsci.loaders.taxonomies.match_expression import (
     And,
@@ -157,93 +164,237 @@ def test_classifier_emits_one_pair_per_matching_category() -> None:
     assert "fresh_food_market" in matched_ids
 
 
-@pytest.mark.unit
-def test_dedup_keeps_polygon_when_prefer_polygon() -> None:
-    """fresh_food_market sets prefer=polygon. A node + a containing
-    way of the same supermarket within 25 m → keep the way (polygon)."""
-    cats = _load_destinations(
+# ---------------------------------------------------------------------
+# Evidence-based conflation (see _poi_conflation.py). One test per rule
+# plus one per measured attack case from the Las Palmas investigation.
+# ---------------------------------------------------------------------
+
+
+def _cats() -> list[_CategorySpec]:
+    return _load_destinations(
         base_path=PACKAGED_YAML, overlay_path=None, preset_registry=None
     )
-    fresh_food = next(c for c in cats if c.id == "fresh_food_market")
 
-    # Two records ~5 m apart (≪ 25 m dedup distance):
-    node = OsmRecord(
+
+def _cat(cat_id: str) -> _CategorySpec:
+    return next(c for c in _cats() if c.id == cat_id)
+
+
+def _node(eid: str, lon: float, lat: float, tags: dict[str, str]) -> OsmRecord:
+    point = sg.Point(lon, lat)
+    return OsmRecord(
         element_type="node",
-        element_id="100",
-        tags={"shop": "supermarket"},
-        geometry_wkb_hex="aa",
-        centroid_lon=12.5000,
-        centroid_lat=45.0000,
+        element_id=eid,
+        tags=tags,
+        geometry_wkb_hex=shapely.wkb.dumps(point).hex().upper(),
+        centroid_lon=lon,
+        centroid_lat=lat,
+        raw_geometry_wkb_hex=shapely.wkb.dumps(point).hex().upper(),
     )
-    way = OsmRecord(
+
+
+def _way(
+    eid: str, lon: float, lat: float, tags: dict[str, str], half_deg: float = 0.0002
+) -> OsmRecord:
+    poly = sg.box(lon - half_deg, lat - half_deg, lon + half_deg, lat + half_deg)
+    centroid = poly.centroid
+    return OsmRecord(
         element_type="way",
-        element_id="200",
-        tags={"shop": "supermarket"},
-        geometry_wkb_hex="bb",
-        centroid_lon=12.50005,  # ~4 m east
-        centroid_lat=45.00000,
+        element_id=eid,
+        tags=tags,
+        geometry_wkb_hex=shapely.wkb.dumps(centroid).hex().upper(),
+        centroid_lon=centroid.x,
+        centroid_lat=centroid.y,
+        raw_geometry_wkb_hex=shapely.wkb.dumps(poly).hex().upper(),
     )
-    deduped = _dedup_within_category([(fresh_food, node), (fresh_food, way)])
-    assert len(deduped) == 1
-    kept = deduped[0][1]
-    assert kept.element_type == "way", "prefer=polygon should keep the way"
 
 
 @pytest.mark.unit
-def test_dedup_keeps_node_when_prefer_node() -> None:
-    """pt_any sets prefer=node. A node + a way both tagged as
-    public_transport=platform within 30 m → keep the node."""
-    cats = _load_destinations(
-        base_path=PACKAGED_YAML, overlay_path=None, preset_registry=None
-    )
-    pt_any = next(c for c in cats if c.id == "pt_any")
-    node = OsmRecord(
-        element_type="node",
-        element_id="1",
-        tags={"highway": "bus_stop"},
-        geometry_wkb_hex="aa",
-        centroid_lon=12.5000,
-        centroid_lat=45.0000,
-    )
-    way = OsmRecord(
-        element_type="way",
-        element_id="2",
-        tags={"highway": "platform"},
-        geometry_wkb_hex="bb",
-        centroid_lon=12.50005,
-        centroid_lat=45.00000,
-    )
-    deduped = _dedup_within_category([(pt_any, node), (pt_any, way)])
-    assert len(deduped) == 1
-    assert deduped[0][1].element_type == "node"
+def test_conflation_merges_unnamed_node_inside_named_polygon() -> None:
+    """R1 classic twin: an unnamed supermarket node inside the named
+    supermarket building polygon is ONE venue; prefer=polygon keeps the
+    way and records audit provenance."""
+    fresh_food = _cat("fresh_food_market")
+    way = _way("200", 12.5, 45.0, {"shop": "supermarket", "name": "Spar"})
+    node = _node("100", 12.5, 45.0, {"shop": "supermarket"})
+
+    result = conflate([(fresh_food, node), (fresh_food, way)])
+
+    assert len(result.kept) == 1
+    kept = result.kept[0][1]
+    assert kept.element_type == "way"
+    merges = result.merged[("way", "200")]
+    assert [(m.element_type, m.element_id) for m in merges] == [("node", "100")]
+    assert merges[0].rule_id == "containment_twin"
 
 
 @pytest.mark.unit
-def test_dedup_does_not_collapse_distant_pois() -> None:
-    """Two cafes 500 m apart stay as two separate POIs (≫ 25 m
-    dedup distance)."""
-    cats = _load_destinations(
-        base_path=PACKAGED_YAML, overlay_path=None, preset_registry=None
+def test_conflation_keeps_named_different_node_inside_polygon() -> None:
+    """Measured attack case ('Dino Shop' node inside 'BP Guanarteme'
+    fuel-station polygon): containment WITHOUT name compatibility is two
+    venues — both kept."""
+    convenience = _cat("convenience")
+    way = _way("525687907", 12.5, 45.0, {"amenity": "fuel", "name": "BP Guanarteme"})
+    node = _node("5448796505", 12.5, 45.0, {"shop": "convenience", "name": "Dino Shop"})
+
+    result = conflate([(convenience, node), (convenience, way)])
+
+    assert len(result.kept) == 2
+    assert result.merged == {}
+
+
+@pytest.mark.unit
+def test_conflation_keeps_brand_and_brand_express_apart() -> None:
+    """'Spar' vs 'Spar Express' 4 m apart are distinct franchise formats —
+    substring is NOT identity, both kept."""
+    fresh_food = _cat("fresh_food_market")
+    a = _node("1", 12.5000, 45.0, {"shop": "supermarket", "name": "Spar"})
+    b = _node("2", 12.50005, 45.0, {"shop": "supermarket", "name": "Spar Express"})
+
+    result = conflate([(fresh_food, a), (fresh_food, b)])
+
+    assert len(result.kept) == 2
+
+
+@pytest.mark.unit
+def test_conflation_flags_exact_name_without_second_signal() -> None:
+    """Two 'Relay' kiosks 10 m apart in a station: exact name alone is
+    brand identity, not venue identity — both kept, flagged
+    possible_duplicate for review (OSM conflation doctrine)."""
+    convenience = _cat("convenience")
+    a = _node("1", 12.5000, 45.0, {"shop": "kiosk", "name": "Relay"})
+    b = _node("2", 12.500127, 45.0, {"shop": "kiosk", "name": "Relay"})
+
+    result = conflate([(convenience, a), (convenience, b)])
+
+    assert len(result.kept) == 2
+    assert ("node", "1") in result.possible_duplicates
+
+
+@pytest.mark.unit
+def test_conflation_merges_exact_name_with_identity_signal() -> None:
+    """R2: exact name PLUS a shared strong identifier (wikidata) IS venue
+    identity — merged."""
+    fresh_food = _cat("fresh_food_market")
+    a = _node(
+        "1",
+        12.5000,
+        45.0,
+        {"shop": "supermarket", "name": "Mercado Central", "wikidata": "Q42"},
     )
-    cafe = next(c for c in cats if c.id == "cafe")
-    a = OsmRecord(
-        element_type="node",
-        element_id="1",
-        tags={"amenity": "cafe"},
-        geometry_wkb_hex="aa",
-        centroid_lon=12.5000,
-        centroid_lat=45.0000,
+    b = _node(
+        "2",
+        12.50005,
+        45.0,
+        {"shop": "supermarket", "name": "Mercado Central", "wikidata": "Q42"},
     )
-    b = OsmRecord(
-        element_type="node",
-        element_id="2",
-        tags={"amenity": "cafe"},
-        geometry_wkb_hex="bb",
-        centroid_lon=12.5060,  # ~500 m east at 45° N
-        centroid_lat=45.0000,
+
+    result = conflate([(fresh_food, a), (fresh_food, b)])
+
+    assert len(result.kept) == 1
+    assert result.merged[("node", "1")][0].rule_id == "name_identity_twin"
+
+
+@pytest.mark.unit
+def test_conflation_merges_ptv2_platform_stop_position_pair() -> None:
+    """R3: platform + stop_position ≤10 m = ONE stop per the PTv2 schema;
+    prefer=node keeps the node."""
+    pt_any = _cat("pt_any")
+    platform = _node("1", 12.5, 45.0, {"public_transport": "platform", "bus": "yes"})
+    stop_pos = _node(
+        "2", 12.50008, 45.0, {"public_transport": "stop_position", "bus": "yes"}
     )
-    deduped = _dedup_within_category([(cafe, a), (cafe, b)])
-    assert len(deduped) == 2
+
+    result = conflate(
+        [(pt_any, platform), (pt_any, stop_pos)],
+        pt_category_ids=frozenset({"pt_any"}),
+    )
+
+    assert len(result.kept) == 1
+    (key,) = result.merged
+    assert result.merged[key][0].rule_id == "pt_pair_10m"
+
+
+@pytest.mark.unit
+def test_conflation_keeps_same_kind_pt_pair() -> None:
+    """Two platforms 20 m apart = opposite-direction stops — NEVER merged
+    (the measured 72/105 false-deletion class)."""
+    pt_any = _cat("pt_any")
+    a = _node("1", 12.5000, 45.0, {"highway": "bus_stop"})
+    b = _node("2", 12.500254, 45.0, {"highway": "bus_stop"})
+
+    result = conflate([(pt_any, a), (pt_any, b)], pt_category_ids=frozenset({"pt_any"}))
+
+    assert len(result.kept) == 2
+    assert result.merged == {}
+
+
+@pytest.mark.unit
+def test_conflation_station_never_absorbs_platform() -> None:
+    pt_any = _cat("pt_any")
+    station = _way("10", 12.5, 45.0, {"public_transport": "station"})
+    platform = _node("1", 12.5, 45.0, {"public_transport": "platform"})
+
+    result = conflate(
+        [(pt_any, station), (pt_any, platform)],
+        pt_category_ids=frozenset({"pt_any"}),
+    )
+
+    assert len(result.kept) == 2
+
+
+@pytest.mark.unit
+def test_conflation_keeps_distant_pois() -> None:
+    """Two cafes 500 m apart stay separate (baseline sanity)."""
+    cafe = _cat("cafe")
+    a = _node("1", 12.5000, 45.0, {"amenity": "cafe", "name": "A"})
+    b = _node("2", 12.5060, 45.0, {"amenity": "cafe", "name": "A"})
+
+    result = conflate([(cafe, a), (cafe, b)])
+
+    assert len(result.kept) == 2
+
+
+@pytest.mark.unit
+def test_conflation_is_deterministic_under_input_shuffle() -> None:
+    """Input order can never change survivors or provenance."""
+    fresh_food = _cat("fresh_food_market")
+    records = [
+        _way("200", 12.5, 45.0, {"shop": "supermarket", "name": "Spar"}),
+        _node("100", 12.5, 45.0, {"shop": "supermarket"}),
+        _node("300", 12.501, 45.0, {"shop": "bakery", "name": "Europan"}),
+        _node("400", 12.50101, 45.0, {"shop": "bakery", "name": "Udaco"}),
+    ]
+    baseline = None
+    for seed in range(6):
+        shuffled = records[:]
+        random.Random(seed).shuffle(shuffled)
+        result = conflate([(fresh_food, r) for r in shuffled])
+        signature = (
+            sorted((r.element_type, r.element_id) for _, r in result.kept),
+            {
+                k: [(m.element_type, m.element_id, m.rule_id) for m in v]
+                for k, v in result.merged.items()
+            },
+        )
+        if baseline is None:
+            baseline = signature
+        assert signature == baseline
+
+
+@pytest.mark.unit
+def test_pt_category_detection_via_rule_keys() -> None:
+    cats = _cats()
+    pt_ids = _pt_category_ids(cats)
+    assert "pt_any" in pt_ids
+    assert "fresh_food_market" not in pt_ids
+    assert "convenience" not in pt_ids
+
+
+@pytest.mark.unit
+def test_normalize_name_strips_accents_and_case() -> None:
+    assert normalize_name("  Frutería  ROBERTO ") == "fruteria roberto"
+    assert normalize_name(None) == ""
 
 
 @pytest.mark.unit
