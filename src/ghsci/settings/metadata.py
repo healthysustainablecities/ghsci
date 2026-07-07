@@ -92,6 +92,20 @@ OSM_DATASET_METADATA = DatasetMetadata(
     citations=["OpenStreetMap"],
 )
 
+# Provenance for the bundled Las Palmas example GTFS feed — the exact feed the
+# published legacy study used (legacy region config ``gtfs_feeds``: provider
+# Guaguas, published 2023, source http://www.guaguas.com/transit/google_transit.zip).
+GTFS_GUAGUAS_2023_DATASET_METADATA = DatasetMetadata(
+    title="Guaguas GTFS feed (Las Palmas de Gran Canaria, 2023-02-22)",
+    short_name="Guaguas GTFS 2023",
+    attribution="© Guaguas Municipales, Las Palmas de Gran Canaria",
+    license="Public transit feed (see provider terms)",
+    citations=[
+        "Guaguas Municipales (2023): GTFS feed, "
+        "http://www.guaguas.com/transit/google_transit.zip (retrieved 2023-02-22)"
+    ],
+)
+
 # Provenance for the bundled Las Palmas example population raster — the GHS-POP
 # R2022A E2020 100 m Mollweide tile the published legacy study used. Deliberately
 # NOT the ``ghs_pop_2023a`` preset (that record describes the R2023A revision;

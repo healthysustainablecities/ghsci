@@ -593,6 +593,6 @@ def test_bundled_example_stages_region_and_osm_in_uploads_mode(
     assert staged_pop.is_relative_to(staging)
     assert staged_pop.stat().st_size > 0
 
-    # Region + OSM PBF + population tile — all three bundled assets staged.
-    assert len(result.staged_paths) == 3
+    # Region + OSM PBF + population tile + GTFS feed — all four staged.
+    assert len(result.staged_paths) == 4
     assert result.content_sha256 is not None
