@@ -4,7 +4,12 @@
 	import { api } from '$lib/api/client';
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
-	import { catalogEnumsQuery, regionPreviewQuery, type RegionInput } from '$lib/api/queries';
+	import {
+		catalogEnumsQuery,
+		fetchProjects,
+		regionPreviewQuery,
+		type RegionInput
+	} from '$lib/api/queries';
 	import { layersManifestQuery } from '$lib/api/layers';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
@@ -22,7 +27,11 @@
 	import { computeSignals } from '$lib/onboarding/signals';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { getProjectReadiness } from '$lib/settings/readiness';
-	import { projectStore, type ProjectCreateInput } from '$lib/stores/project.svelte';
+	import {
+		LAS_PALMAS_CODENAME,
+		projectStore,
+		type ProjectCreateInput
+	} from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { CalendarDays, Globe2, MapPin } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
@@ -57,6 +66,12 @@
 			projectSelectorMode = 'switch';
 			browsing = true;
 			replaceState('/', {});
+		} else if (page.url.searchParams.has('example')) {
+			// The welcome dialog lands here to open the example directly (an action,
+			// not a view). Consume the one-shot before opening so a reload can't
+			// re-trigger it.
+			replaceState('/', {});
+			void openExample();
 		}
 	});
 
@@ -360,10 +375,21 @@
 		} else selectorError = res.message;
 	}
 
-	// Find-or-create: pass the existing example identity (the selector knows it) so
-	// we reuse the row instead of minting a duplicate. Idempotent in the store.
-	async function openExample(existing?: { id: string; name: string; codename: string }) {
+	// The single "open the example" operation every entry point funnels to (hero CTA,
+	// welcome dialog via ?example). Load the projects list FIRST (ensureQueryData →
+	// cached-or-fetch) so we resolve the server-seeded row instead of minting a
+	// duplicate — codename is UNIQUE, so a fresh uuid would become
+	// `las-palmas-example_2`. A miss (dev with seeding off) correctly mints it.
+	async function openExample() {
 		selectorError = null;
+		const list = await queryClient.ensureQueryData({
+			queryKey: queryKeys.projects(),
+			queryFn: fetchProjects
+		});
+		const row = list.find((p) => p.codename === LAS_PALMAS_CODENAME);
+		const existing = row
+			? { id: row.project_id, name: row.name, codename: row.codename }
+			: undefined;
 		const res = await projectStore.ensureExampleProject(existing);
 		if (res.ok) {
 			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
