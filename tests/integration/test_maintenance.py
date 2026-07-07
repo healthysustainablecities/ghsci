@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -20,6 +21,7 @@ from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
+from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
@@ -259,35 +261,56 @@ def test_delete_indicator_results_keeps_features(
     assert pb.feature.list_current_features()
 
 
-@pytest.mark.integration
-def test_analysis_state_recomputes_after_deleting_results(
-    backend: DuckdbBackend, tmp_path: Path
-) -> None:
-    """After Maintenance deletes indicator results, analysis state must leave
-    "current" so the reconciler recomputes. The succeeded ``indicator_only`` run
-    row survives the delete, but the results it produced don't — a run-history-only
-    check would report "current" forever and refuse to recompute."""
-    from ghsci.api.analysis_state import AnalysisStateService
+def _seed_computable_project(
+    backend: DuckdbBackend, tmp_path: Path, *, codename: str
+) -> tuple[ProjectId, Any, list[str]]:
+    """An applied project seeded with just enough curated state (a grid_cell with a
+    ``population_total`` observation) that the real planner finds work to schedule.
+    Returns ``(pid, project_backend, schedulable_slugs)`` — the slugs a reconcile
+    would plan against this state, in topological order."""
+    from ghsci.indicators.planner import resolve_indicator_run_args
+    from ghsci.indicators.registry import indicator_registry
 
-    cfg = make_project_config(codename="astate")
-    pid = _seed_applied_project(backend, tmp_path, codename="astate")
+    cfg = make_project_config(codename=codename)
+    pid = _seed_applied_project(backend, tmp_path, codename=codename)
     # State reads the draft; make it the applied config so fingerprints match.
     backend.project_config.save_draft(
         pid, name=cfg.name, codename=cfg.codename, config=cfg.model_dump(mode="json")
     )
     pb = backend.open_project_backend(pid)
-    _seed_indicator(pb)
-    feat_id, *_ = _seed_feature(pb)
+    pb.indicator_catalog.sync(indicator_registry.to_manifest())
+    feat_id, _ftype_id, source_id, run_id = _seed_feature(pb)
+    pb.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=feat_id,
+                source_id=source_id,
+                ingestion_run_id=run_id,
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=1234.0,
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    schedulable = resolve_indicator_run_args(cfg, pb).indicator_slugs
+    assert schedulable, "seed must make at least one real indicator schedulable"
+    return pid, pb, schedulable
+
+
+def _seed_succeeded_result(
+    pb: Any, slug: str, feat_id: Any, *, network_mode: str
+) -> None:
     rs = pb.indicator_result.open_result_set(
-        indicator_slug="pop_per_sqkm",
+        indicator_slug=slug,
         task_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
         parameters_json={},
-        input_fingerprint="fp",
+        input_fingerprint=f"fp-{slug}",
         code_version="t",
-        network_mode=cfg.street_network.profile,
+        network_mode=network_mode,
     )
     pb.indicator_result.write_indicator_results(
         rs.id,
@@ -304,7 +327,11 @@ def test_analysis_state_recomputes_after_deleting_results(
     pb.indicator_result.complete_result_set(
         rs.id, status="succeeded", completed_at=datetime.now(UTC)
     )
-    # A succeeded indicator_only run against the same config → indicators "current".
+
+
+def _seed_succeeded_indicator_run(
+    backend: DuckdbBackend, pid: ProjectId, cfg: Any
+) -> None:
     snap = backend.project_config.create_snapshot(
         pid, cfg, source="api", code_version="t"
     )
@@ -319,6 +346,28 @@ def test_analysis_state_recomputes_after_deleting_results(
     )
     backend.run.complete_run(ir.id, status="succeeded", completed_at=datetime.now(UTC))
 
+
+@pytest.mark.integration
+def test_analysis_state_recomputes_after_deleting_results(
+    backend: DuckdbBackend, tmp_path: Path
+) -> None:
+    """After Maintenance deletes indicator results, analysis state must leave
+    "current" so the reconciler recomputes. The succeeded ``indicator_only`` run
+    row survives the delete, but the results it produced don't — a run-history-only
+    check would report "current" forever and refuse to recompute."""
+    from ghsci.api.analysis_state import AnalysisStateService
+
+    cfg = make_project_config(codename="astate-del")
+    pid, pb, schedulable = _seed_computable_project(
+        backend, tmp_path, codename="astate-del"
+    )
+    feat_id = pb.feature.list_current_features()[0].id
+    for slug in schedulable:  # everything the planner would schedule is computed
+        _seed_succeeded_result(
+            pb, slug, feat_id, network_mode=cfg.street_network.profile
+        )
+    _seed_succeeded_indicator_run(backend, pid, cfg)
+
     state_svc = AnalysisStateService(backend)
     assert state_svc.get_state(pid).indicators.status == "current"
 
@@ -326,6 +375,37 @@ def test_analysis_state_recomputes_after_deleting_results(
 
     state = state_svc.get_state(pid)
     assert state.indicators.status == "missing"  # not "current" → reconciler recomputes
+    assert state.overall_status != "current"
+    assert "missing_indicator_results" in state.indicators.reason_codes
+
+
+@pytest.mark.integration
+def test_analysis_state_not_current_after_partial_indicator_run(
+    backend: DuckdbBackend, tmp_path: Path
+) -> None:
+    """A partial/interrupted indicator run (some slugs computed, the rest orphaned)
+    must NOT read "current" just because an earlier run row is succeeded — the
+    reconciler needs to schedule the uncomputed remainder (the 8/52 "already up to
+    date" bug)."""
+    from ghsci.api.analysis_state import AnalysisStateService
+
+    cfg = make_project_config(codename="astate-partial")
+    pid, pb, schedulable = _seed_computable_project(
+        backend, tmp_path, codename="astate-partial"
+    )
+    feat_id = pb.feature.list_current_features()[0].id
+    mode = cfg.street_network.profile
+    # A partial sweep: SOME results landed (an already-computed producer), but a
+    # schedulable indicator is still uncomputed (the orphaned remainder). This is
+    # the 8/52 shape — result sets exist, yet work remains. A presence-only check
+    # ("any result exists → current") wrongly reads current here; the schedulable-
+    # vs-computed check must not.
+    assert schedulable and "pop_per_sqkm" not in schedulable  # left uncomputed below
+    _seed_succeeded_result(pb, "pop_per_sqkm", feat_id, network_mode=mode)
+    _seed_succeeded_indicator_run(backend, pid, cfg)
+
+    state = AnalysisStateService(backend).get_state(pid)
+    assert state.indicators.status == "stale"  # results exist, but schedulable remains
     assert state.overall_status != "current"
     assert "missing_indicator_results" in state.indicators.reason_codes
 
