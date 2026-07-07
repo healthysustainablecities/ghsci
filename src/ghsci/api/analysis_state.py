@@ -252,19 +252,35 @@ class AnalysisStateService:
             return AnalysisComponentState(
                 status="stale", reason_codes=["missing_indicator_results"]
             )
-        # "Current" requires BOTH a matching-fingerprint indicator run AND the
-        # result sets it produced still existing in the project DB. Maintenance
-        # ("Delete indicator results") wipes the results but leaves the run-history
-        # row, so a run-history-only check would report "current" forever and the
-        # reconciler would refuse to recompute.
-        has_results = self._has_current_indicator_results(project_id, built_run)
+        # "Current" requires that every indicator a reconcile WOULD schedule is
+        # already computed — not merely that some results exist. Two ways the two
+        # diverge, both of which must leave "current" so the reconciler recomputes:
+        #   * Maintenance "Delete indicator results" wipes the results but leaves
+        #     the succeeded run-history row.
+        #   * An interrupted indicator run (dev-server restart, kill) computes the
+        #     direct producers, then its remaining tasks are reconciled to failed;
+        #     8/52 land while the run row that preceded it still reads succeeded.
+        # So compare the schedulable set (what /indicators/run would plan) against
+        # the result sets actually present.
+        computed, pending = self._indicator_progress(project_id, built_run)
         indicator_run = self.latest_current_indicator_results(
             project_id, current.indicators
         )
-        if indicator_run is not None and has_results:
+        if not pending and indicator_run is not None:
             return AnalysisComponentState(
                 status="current", run_id=str(indicator_run.id)
             )
+        # Work remains: schedulable indicators without a current result set. Report
+        # non-current so the reconciler launches an indicator_only run for the rest
+        # ("missing" when nothing is computed, "stale" for a partial sweep).
+        if pending:
+            return AnalysisComponentState(
+                status="stale" if computed else "missing",
+                run_id=str(indicator_run.id) if indicator_run is not None else None,
+                reason_codes=["missing_indicator_results"],
+            )
+        # Nothing left to schedule, but no succeeded run matches the current
+        # indicator settings → a failed retry, or settings changed since compute.
         failed = self._latest_failed_current_run(
             project_id, current.indicators, map_phase=False
         )
@@ -274,11 +290,6 @@ class AnalysisStateService:
                 run_id=str(failed.id),
                 reason_codes=["previous_run_failed"],
             )
-        if not has_results:
-            return AnalysisComponentState(
-                status="missing", reason_codes=["missing_indicator_results"]
-            )
-        # Results exist, but under different indicator settings than the draft.
         any_indicator_run = self.latest_current_indicator_results(project_id, None)
         return AnalysisComponentState(
             status="stale",
@@ -286,27 +297,38 @@ class AnalysisStateService:
             reason_codes=["indicator_settings_changed"],
         )
 
-    def _has_current_indicator_results(
+    def _indicator_progress(
         self, project_id: ProjectId, built_run: Any
-    ) -> bool:
-        """Whether the project DB actually holds current succeeded indicator
-        result sets — the same presence signal ``GET /indicators`` trusts. The
-        run-history fingerprint alone can't see a maintenance "Delete indicator
-        results" that wiped the results but kept the run row."""
+    ) -> tuple[bool, set[str]]:
+        """``(any_computed, pending)`` for the ingest's travel mode, where
+        ``pending`` is the schedulable indicator slugs that have no current
+        succeeded result set. Mirrors exactly what an ``indicator_only`` reconcile
+        would plan (``resolve_indicator_run_args`` against the ingest config) minus
+        what is already computed (``current_succeeded_sets_by_slug`` — the same
+        presence signal ``GET /indicators`` trusts)."""
+        from ghsci.indicators.planner import resolve_indicator_run_args
+
         config = self._config_for_run(built_run)
         if config is None:
-            return False
+            return (False, set())
         try:
             project_backend = self._backend.open_project_backend(project_id)
-            sets = project_backend.indicator_result.current_succeeded_sets_by_slug(
-                network_mode=config.street_network.profile,
-                scenario_id=None,
+            computed = set(
+                project_backend.indicator_result.current_succeeded_sets_by_slug(
+                    network_mode=config.street_network.profile,
+                    scenario_id=None,
+                )
+            )
+            schedulable = set(
+                resolve_indicator_run_args(config, project_backend).indicator_slugs
             )
         except Exception:
-            # A read-model must never raise (it powers a GET); an absent/locked
-            # project DB → treat as "no results" so the reconciler can recompute.
-            return False
-        return len(sets) > 0
+            # A read model must never raise (it powers a GET). An absent/locked
+            # project DB → report no pending work so we fall back to the run-history
+            # verdict rather than flapping the UI (the in-flight branch already
+            # short-circuits the active-run case before we get here).
+            return (False, set())
+        return (bool(computed), schedulable - computed)
 
     def _latest_failed_current_run(
         self, project_id: ProjectId, fingerprint: str, *, map_phase: bool
