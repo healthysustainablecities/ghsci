@@ -260,6 +260,77 @@ def test_delete_indicator_results_keeps_features(
 
 
 @pytest.mark.integration
+def test_analysis_state_recomputes_after_deleting_results(
+    backend: DuckdbBackend, tmp_path: Path
+) -> None:
+    """After Maintenance deletes indicator results, analysis state must leave
+    "current" so the reconciler recomputes. The succeeded ``indicator_only`` run
+    row survives the delete, but the results it produced don't — a run-history-only
+    check would report "current" forever and refuse to recompute."""
+    from ghsci.api.analysis_state import AnalysisStateService
+
+    cfg = make_project_config(codename="astate")
+    pid = _seed_applied_project(backend, tmp_path, codename="astate")
+    # State reads the draft; make it the applied config so fingerprints match.
+    backend.project_config.save_draft(
+        pid, name=cfg.name, codename=cfg.codename, config=cfg.model_dump(mode="json")
+    )
+    pb = backend.open_project_backend(pid)
+    _seed_indicator(pb)
+    feat_id, *_ = _seed_feature(pb)
+    rs = pb.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp",
+        code_version="t",
+        network_mode=cfg.street_network.profile,
+    )
+    pb.indicator_result.write_indicator_results(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=1.0,
+                computed_at=datetime.now(UTC),
+            )
+        ],
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    # A succeeded indicator_only run against the same config → indicators "current".
+    snap = backend.project_config.create_snapshot(
+        pid, cfg, source="api", code_version="t"
+    )
+    ir = backend.run.open_run(
+        project_id=pid,
+        config_snapshot_id=snap.id,
+        kind="indicator_only",
+        intent_json={},
+        scenario_id=None,
+        created_by="t",
+        code_version="t",
+    )
+    backend.run.complete_run(ir.id, status="succeeded", completed_at=datetime.now(UTC))
+
+    state_svc = AnalysisStateService(backend)
+    assert state_svc.get_state(pid).indicators.status == "current"
+
+    backend.delete_indicator_results(pid)
+
+    state = state_svc.get_state(pid)
+    assert state.indicators.status == "missing"  # not "current" → reconciler recomputes
+    assert state.overall_status != "current"
+    assert "missing_indicator_results" in state.indicators.reason_codes
+
+
+@pytest.mark.integration
 def test_delete_indicator_results_guards(
     backend: DuckdbBackend, tmp_path: Path
 ) -> None:
