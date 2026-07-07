@@ -135,7 +135,7 @@
           "projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight. The backend orchestrates the cross-tier + filesystem cleanup.",
+        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight, ``403`` if it is a built-in example fixture (those are seeded +\nreconciled by the server and can't be removed). The backend orchestrates the\ncross-tier + filesystem cleanup.\n\nThe fixture guard lives HERE, not in ``backend.delete_project`` \u2014 factory\nreset (``delete_all_projects``) and the startup reconcile's dedupe both call\nthe backend method directly and MUST still be able to remove the example.",
         "operationId": "delete_project_api_v1_projects__project_id__delete",
         "parameters": [
           {
@@ -3015,6 +3015,10 @@
             ],
             "title": "Unit"
           },
+          "execution_order": {
+            "type": "integer",
+            "title": "Execution Order"
+          },
           "parameters_schema": {
             "additionalProperties": true,
             "type": "object",
@@ -3069,6 +3073,7 @@
           "result_grain",
           "computation_kind",
           "value_type",
+          "execution_order",
           "computed"
         ],
         "title": "IndicatorListItem",

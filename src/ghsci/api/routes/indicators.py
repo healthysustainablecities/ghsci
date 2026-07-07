@@ -43,6 +43,7 @@ from ghsci.api.run_launcher import (
 )
 from ghsci.code_version import code_version
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.planner import catalog_execution_order
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.orchestration.worker_ipc import WorkerJob
@@ -85,6 +86,10 @@ class IndicatorListItem(BaseModel):
     computation_kind: str
     value_type: str
     unit: str | None = None
+    execution_order: int
+    """This indicator's position in the run (topological) order — producers before
+    the composites/rollups that consume them. The UI sorts by this so the displayed
+    order matches the order indicators actually compute in."""
     parameters_schema: dict[str, Any] = {}
     """JSON Schema (2020-12) of the indicator's parameter model — empty ``{}``
     for indicators that take no parameters. The UI generates a config form from
@@ -169,6 +174,9 @@ def list_indicators(
     defs = [
         d for d in indicator_registry.to_manifest().definitions if d.status == "active"
     ]
+    # slug → run-order rank, so the UI can sort by execution order (producers before
+    # the composites/rollups that consume them) instead of alphabetically.
+    exec_rank = {slug: i for i, slug in enumerate(catalog_execution_order())}
 
     # Computed status needs the per-project DB. Read it whenever the DB is readable —
     # i.e. unless a SUBPROCESS (ingest) holds it. An in-process compute shares the
@@ -206,6 +214,7 @@ def list_indicators(
                 computation_kind=d.computation_kind,
                 value_type=d.value_type,
                 unit=d.unit,
+                execution_order=exec_rank.get(d.slug, len(exec_rank)),
                 parameters_schema=d.parameters_json,
                 computed=rs is not None,
                 result_set_id=rs.id if rs is not None else None,

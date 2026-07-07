@@ -44,6 +44,42 @@ class IndicatorRunArgs(BaseModel):
     for indicators that take only spec defaults."""
 
 
+def catalog_execution_order() -> tuple[str, ...]:
+    """Every registered indicator slug in execution (run) order.
+
+    Topological over ``IndicatorResultInput`` edges — a producer sorts before the
+    composites/rollups that consume it — via ``graphlib.TopologicalSorter``, which
+    yields predecessors before dependents (consistent with ``loaders/dag.py``). This
+    is the order the worker runs indicators in, and the order the UI displays them in.
+
+    Deliberately NOT memoised: tests register indicators dynamically and the topo
+    sort of the (small) catalog is sub-millisecond, so a cache would only risk
+    silently dropping a late-registered slug.
+    """
+    from ghsci.indicators.idl import IndicatorResultInput
+
+    specs_by_slug = {s.slug: s for s in indicator_registry.all_specs()}
+
+    def _deps(slug: str) -> set[str]:
+        # Only edges to registered indicators participate in the ordering; an input
+        # pointing at an unregistered slug can never be schedulable anyway.
+        return {
+            inp.dependency_indicator_slug
+            for inp in specs_by_slug[slug].inputs.values()
+            if isinstance(inp, IndicatorResultInput)
+            and inp.dependency_indicator_slug in specs_by_slug
+        }
+
+    sorter = graphlib.TopologicalSorter({slug: _deps(slug) for slug in specs_by_slug})
+    try:
+        return tuple(sorter.static_order())
+    except graphlib.CycleError as exc:
+        cycle = exc.args[1] if len(exc.args) > 1 else exc.args
+        raise UnresolvableConfigError(
+            f"indicator dependency cycle detected: {cycle}"
+        ) from exc
+
+
 def _resolve_schedulable_indicator_slugs(
     *,
     loader_classes: list[type],
@@ -102,35 +138,10 @@ def _resolve_schedulable_indicator_slugs(
     # project state are issued lazily inside the feasibility loop below — one
     # short query per declared input via the protocol's existing read methods.
 
-    # ---- 2. Topo-sort indicator specs by IndicatorResultInput edges -
+    # ---- 2. Execution (topological) order over IndicatorResultInput edges -
 
     specs_by_slug = {s.slug: s for s in indicator_registry.all_specs()}
-
-    def _deps(slug: str) -> set[str]:
-        spec = specs_by_slug[slug]
-        # Only edges to registered indicators participate in the ordering; an
-        # input pointing at an unregistered slug fails the feasibility pass
-        # below (it can never be ``schedulable``).
-        return {
-            inp.dependency_indicator_slug
-            for inp in spec.inputs.values()
-            if isinstance(inp, IndicatorResultInput)
-            and inp.dependency_indicator_slug in specs_by_slug
-        }
-
-    # ``graphlib.TopologicalSorter({node: predecessors})`` yields nodes with
-    # predecessors before dependents — i.e. deps before the indicators that
-    # consume them — and raises ``CycleError`` on a dependency cycle (sync-time
-    # validation should already reject those; defend in depth). Consistent with
-    # ``loaders/dag.py``, which also uses stdlib ``graphlib``.
-    sorter = graphlib.TopologicalSorter({slug: _deps(slug) for slug in specs_by_slug})
-    try:
-        ordered: list[str] = list(sorter.static_order())
-    except graphlib.CycleError as exc:
-        cycle = exc.args[1] if len(exc.args) > 1 else exc.args
-        raise UnresolvableConfigError(
-            f"indicator dependency cycle detected: {cycle}"
-        ) from exc
+    ordered = list(catalog_execution_order())
 
     # ---- 3. Feasibility pass (in topo order) ----------------------
 
@@ -273,5 +284,6 @@ def resolve_indicator_run_args(
 
 __all__ = [
     "IndicatorRunArgs",
+    "catalog_execution_order",
     "resolve_indicator_run_args",
 ]
