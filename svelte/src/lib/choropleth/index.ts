@@ -5,6 +5,7 @@
 // `components/explore/paint` — both consume the `ChoroplethScale` produced here.
 export {
 	classify,
+	dedupeBreaks,
 	DEFAULT_CLASSIFICATION,
 	MIN_CLASSES,
 	MAX_CLASSES,
