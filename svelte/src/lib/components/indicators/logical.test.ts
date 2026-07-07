@@ -9,6 +9,7 @@ function item(partial: Partial<IndicatorListItem> & { slug: string }): Indicator
 		category: null,
 		result_grain: 'grid_cell',
 		unit: null,
+		execution_order: 0,
 		computed: false,
 		result_set_id: null,
 		completed_at: null,
@@ -74,6 +75,26 @@ describe('groupByMetricFamily', () => {
 		];
 		const cards = groupByMetricFamily(families, [item({ slug: 'a' }), item({ slug: 'b' })]);
 		expect(cards.map((c) => c.key)).toEqual(['population', 'accessibility']); // FAMILY_ORDER
+	});
+
+	it('orders metrics within a family by run order, not alphabetically', () => {
+		// A grid-cell rollup ("Grid-cell mean…") whose name sorts BEFORE its
+		// sample-point producer ("Local neighbourhood…") must still render AFTER it,
+		// because the producer runs first (lower execution_order).
+		const families = [
+			family({ key: 'roll', category: 'density', grains: [{ grain: 'grid_cell', slug: 'roll' }] }),
+			family({
+				key: 'prod',
+				category: 'density',
+				grains: [{ grain: 'sample_point', slug: 'prod' }]
+			})
+		];
+		const items = [
+			item({ slug: 'roll', name: 'Grid-cell mean density', execution_order: 20 }),
+			item({ slug: 'prod', name: 'Local neighbourhood density', execution_order: 3 })
+		];
+		const cards = groupByMetricFamily(families, items);
+		expect(cards[0].metrics.map((m) => m.key)).toEqual(['prod', 'roll']);
 	});
 
 	it('skips members the listing does not carry, and drops empty families', () => {

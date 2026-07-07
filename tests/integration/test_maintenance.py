@@ -174,6 +174,33 @@ def test_factory_reset_deletes_all_projects_and_clears_fs(
 
 
 @pytest.mark.integration
+def test_factory_reset_reseeds_builtin_example_when_enabled(tmp_path: Path) -> None:
+    """Factory reset returns the system to first-run state — which, when built-in
+    seeding is enabled (as in production), re-seeds the Las Palmas example. Without
+    this it would vanish from the project list until the next server restart."""
+    from ghsci.settings.examples import LAS_PALMAS_EXAMPLE_CODENAME
+
+    dep = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            },
+            "executor": {"seed_builtin_examples": True},
+        }
+    )
+    b = DuckdbBackend(dep)
+    try:
+        _seed_applied_project(b, tmp_path, codename="alpha")
+        svc.factory_reset(b, dep)
+        codenames = [p.codename for p in b.project_config.list_projects()]
+        assert codenames == [LAS_PALMAS_EXAMPLE_CODENAME]  # only the re-seeded example
+    finally:
+        b.close()
+
+
+@pytest.mark.integration
 def test_factory_reset_blocked_by_in_flight_run(
     backend: DuckdbBackend, deployment: DeploymentConfig, tmp_path: Path
 ) -> None:
