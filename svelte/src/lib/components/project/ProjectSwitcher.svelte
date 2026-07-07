@@ -12,29 +12,22 @@
 		created_at: string;
 	};
 
-	type Identity = { id: string; name: string; codename: string };
-
 	let {
 		currentId = '',
 		projects = [],
 		status = 'ok',
 		onOpenProject,
-		onOpenExample,
 		onDeleteProject
 	}: {
 		currentId?: string;
 		projects?: ProjectRow[];
 		status?: 'loading' | 'error' | 'ok';
 		onOpenProject: (id: string, identity: { name: string; codename: string }) => void;
-		onOpenExample: (existing?: Identity) => void | Promise<void>;
 		onDeleteProject: (id: string, name: string) => void | Promise<void>;
 	} = $props();
 
 	let deleteTarget = $state<{ id: string; name: string } | null>(null);
 	let confirmOpen = $state(false);
-	let examplePending = $state(false);
-
-	const exampleProject = $derived(projects.find((p) => p.codename === LAS_PALMAS_CODENAME));
 
 	$effect(() => {
 		if (!confirmOpen && deleteTarget !== null) deleteTarget = null;
@@ -46,44 +39,14 @@
 			month: 'short',
 			day: 'numeric'
 		});
-
-	async function openExample() {
-		if (examplePending) return;
-		examplePending = true;
-		try {
-			await onOpenExample(
-				exampleProject
-					? {
-							id: exampleProject.project_id,
-							name: exampleProject.name,
-							codename: exampleProject.codename
-						}
-					: undefined
-			);
-		} finally {
-			examplePending = false;
-		}
-	}
 </script>
 
 <section class="bg-card text-card-foreground space-y-4 rounded-2xl border p-6 shadow-sm">
-	<div class="flex items-start justify-between gap-4">
-		<div>
-			<h2 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">Projects</h2>
-			<p class="text-muted-foreground mt-1 text-sm">
-				Open an existing project or remove one you no longer need.
-			</p>
-		</div>
-		{#if !exampleProject}
-			<Button
-				variant="outline"
-				onclick={openExample}
-				disabled={examplePending}
-				aria-busy={examplePending}
-			>
-				{examplePending ? 'Opening…' : 'Open example'}
-			</Button>
-		{/if}
+	<div>
+		<h2 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">Projects</h2>
+		<p class="text-muted-foreground mt-1 text-sm">
+			Open an existing project or remove one you no longer need.
+		</p>
 	</div>
 
 	{#if status === 'loading'}

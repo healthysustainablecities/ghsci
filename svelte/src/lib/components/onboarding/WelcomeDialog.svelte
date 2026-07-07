@@ -38,13 +38,9 @@
 	// dashboard. The deep-link into a Settings section is intentional: that step
 	// is the genuine first task.
 	const next = $derived(hasProject ? nextStep(signals) : null);
-	const primaryLabel = $derived(
-		!hasProject
-			? m.welcome_cta_create()
-			: next
-				? (m[next.ctaKey] as () => string)()
-				: m.welcome_cta_done()
-	);
+	// Only used once a project exists — the single next action. A brand-new user gets
+	// the explicit example/create CTAs below instead.
+	const primaryLabel = $derived(next ? (m[next.ctaKey] as () => string)() : m.welcome_cta_done());
 
 	// Any close (Escape / overlay / Skip / CTA) marks the welcome as seen.
 	function onOpenChange(nextOpen: boolean) {
@@ -52,10 +48,19 @@
 		if (!nextOpen) onboardingStore.welcomeSeen = true;
 	}
 
-	function primary() {
+	// First run leads with the fully-built example — one click to a working app; the
+	// root route consumes `?example` and opens it. "Create your own" is secondary.
+	function openExample() {
 		onOpenChange(false);
-		if (!hasProject) goto('/?new-project');
-		else goto(next ? next.href(signals) : '/');
+		goto('/?example');
+	}
+	function createProject() {
+		onOpenChange(false);
+		goto('/?new-project');
+	}
+	function continueNext() {
+		onOpenChange(false);
+		goto(next ? next.href(signals) : '/');
 	}
 </script>
 
@@ -144,14 +149,36 @@
 						>
 							{m.welcome_skip()}
 						</button>
-						<button
-							type="button"
-							onclick={primary}
-							class={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'gap-1.5')}
-						>
-							{primaryLabel}
-							<ArrowRight class="size-4 transition-transform group-hover/button:translate-x-0.5" />
-						</button>
+						{#if !hasProject}
+							<button
+								type="button"
+								onclick={createProject}
+								class={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
+							>
+								{m.welcome_cta_create()}
+							</button>
+							<button
+								type="button"
+								onclick={openExample}
+								class={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'gap-1.5')}
+							>
+								{m.welcome_cta_example()}
+								<ArrowRight
+									class="size-4 transition-transform group-hover/button:translate-x-0.5"
+								/>
+							</button>
+						{:else}
+							<button
+								type="button"
+								onclick={continueNext}
+								class={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'gap-1.5')}
+							>
+								{primaryLabel}
+								<ArrowRight
+									class="size-4 transition-transform group-hover/button:translate-x-0.5"
+								/>
+							</button>
+						{/if}
 					</div>
 				</footer>
 			</div>

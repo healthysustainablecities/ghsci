@@ -252,10 +252,16 @@ class AnalysisStateService:
             return AnalysisComponentState(
                 status="stale", reason_codes=["missing_indicator_results"]
             )
+        # "Current" requires BOTH a matching-fingerprint indicator run AND the
+        # result sets it produced still existing in the project DB. Maintenance
+        # ("Delete indicator results") wipes the results but leaves the run-history
+        # row, so a run-history-only check would report "current" forever and the
+        # reconciler would refuse to recompute.
+        has_results = self._has_current_indicator_results(project_id, built_run)
         indicator_run = self.latest_current_indicator_results(
             project_id, current.indicators
         )
-        if indicator_run is not None:
+        if indicator_run is not None and has_results:
             return AnalysisComponentState(
                 status="current", run_id=str(indicator_run.id)
             )
@@ -268,16 +274,39 @@ class AnalysisStateService:
                 run_id=str(failed.id),
                 reason_codes=["previous_run_failed"],
             )
-        any_indicator_run = self.latest_current_indicator_results(project_id, None)
-        if any_indicator_run is None:
+        if not has_results:
             return AnalysisComponentState(
                 status="missing", reason_codes=["missing_indicator_results"]
             )
+        # Results exist, but under different indicator settings than the draft.
+        any_indicator_run = self.latest_current_indicator_results(project_id, None)
         return AnalysisComponentState(
             status="stale",
-            run_id=str(any_indicator_run.id),
+            run_id=str(any_indicator_run.id) if any_indicator_run else None,
             reason_codes=["indicator_settings_changed"],
         )
+
+    def _has_current_indicator_results(
+        self, project_id: ProjectId, built_run: Any
+    ) -> bool:
+        """Whether the project DB actually holds current succeeded indicator
+        result sets — the same presence signal ``GET /indicators`` trusts. The
+        run-history fingerprint alone can't see a maintenance "Delete indicator
+        results" that wiped the results but kept the run row."""
+        config = self._config_for_run(built_run)
+        if config is None:
+            return False
+        try:
+            project_backend = self._backend.open_project_backend(project_id)
+            sets = project_backend.indicator_result.current_succeeded_sets_by_slug(
+                network_mode=config.street_network.profile,
+                scenario_id=None,
+            )
+        except Exception:
+            # A read-model must never raise (it powers a GET); an absent/locked
+            # project DB → treat as "no results" so the reconciler can recompute.
+            return False
+        return len(sets) > 0
 
     def _latest_failed_current_run(
         self, project_id: ProjectId, fingerprint: str, *, map_phase: bool

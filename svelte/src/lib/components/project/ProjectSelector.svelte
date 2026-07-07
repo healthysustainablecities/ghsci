@@ -2,17 +2,17 @@
 	import { catalogEnumsQuery, projectsQuery } from '$lib/api/queries';
 	import ProjectCreateWizard from '$lib/components/project/ProjectCreateWizard.svelte';
 	import ProjectSwitcher, { type ProjectRow } from '$lib/components/project/ProjectSwitcher.svelte';
+	import { Button } from '$lib/components/ui/button';
 	import {
 		SegmentedControl,
 		type SegmentedControlItem
 	} from '$lib/components/ui/segmented-control';
-	import { type ProjectCreateInput } from '$lib/stores/project.svelte';
+	import { LAS_PALMAS_CODENAME, type ProjectCreateInput } from '$lib/stores/project.svelte';
 
 	// Self-contained project picker: fetches its own list (cached/deduped via the
 	// query layer) and emits the chosen action. The parent wires these to the
 	// project store (open / create / example / delete) — the component stays
 	// store-agnostic.
-	type Identity = { id: string; name: string; codename: string };
 	type ProjectMode = 'switch' | 'create';
 
 	let {
@@ -31,10 +31,10 @@
 		initialMode?: ProjectMode;
 		onOpenProject: (id: string, identity: { name: string; codename: string }) => void;
 		onCreateProject: (input: ProjectCreateInput) => void;
-		/** Open-or-create the example; receives the existing identity (if the example
-		 *  is already in the list) so the store reuses it. May be async — awaited to
-		 *  drive the CTA's pending state. */
-		onOpenExample: (existing?: Identity) => void | Promise<void>;
+		/** Open the bundled example. Self-resolving in the parent (it loads the list
+		 *  and reuses the seeded row), so no identity is passed. May be async —
+		 *  awaited to drive the CTA's pending state. */
+		onOpenExample: () => void | Promise<void>;
 		/** May be async — awaited before the confirm dialog closes, so the
 		 *  target's name stays available to the dialog for the whole delete. */
 		onDeleteProject: (id: string, name: string) => void | Promise<void>;
@@ -43,6 +43,9 @@
 	const query = projectsQuery();
 	const enumsQuery = catalogEnumsQuery();
 	const projects = $derived((query.data ?? []) as ProjectRow[]);
+	// The seeded example shows up as a normal row in Switch, so the hero CTA is a
+	// duplicate once it's listed — hide it then (still shown on a fresh, empty list).
+	const exampleListed = $derived(projects.some((p) => p.codename === LAS_PALMAS_CODENAME));
 	const countries = $derived(
 		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
 			[]) as { code: string; name: string }[]
@@ -55,6 +58,19 @@
 
 	let mode = $state<ProjectMode>('switch');
 	let lastInitialMode = $state<ProjectMode>('switch');
+
+	// Prominent first-run path: open the fully-built example in one click, without
+	// entering the Switch panel. Parent self-resolves the seeded row.
+	let examplePending = $state(false);
+	async function runExample() {
+		if (examplePending) return;
+		examplePending = true;
+		try {
+			await onOpenExample();
+		} finally {
+			examplePending = false;
+		}
+	}
 
 	$effect(() => {
 		if (mode !== initialMode && initialMode !== lastInitialMode) {
@@ -78,6 +94,26 @@
 		<p class="text-muted-foreground">Choose a project to open, or create a new one.</p>
 	</div>
 
+	<!-- First-run shortcut: open the fully-built Las Palmas example in one click,
+		 above the Switch/New segment so a new user never has to hunt for it. Hidden
+		 once the example is already in the list (it'd just duplicate that row). -->
+	{#if !exampleListed}
+		<div class="space-y-1.5">
+			<Button
+				size="lg"
+				class="w-full sm:w-auto"
+				onclick={runExample}
+				disabled={examplePending}
+				aria-busy={examplePending}
+			>
+				{examplePending ? 'Opening…' : 'Open the Las Palmas example'}
+			</Button>
+			<p class="text-muted-foreground text-sm">
+				New here? Explore a fully-built example project to see the tool working instantly.
+			</p>
+		</div>
+	{/if}
+
 	{#if error}
 		<div
 			role="alert"
@@ -95,14 +131,7 @@
 	/>
 
 	{#if mode === 'switch'}
-		<ProjectSwitcher
-			{currentId}
-			{projects}
-			{status}
-			{onOpenProject}
-			{onOpenExample}
-			{onDeleteProject}
-		/>
+		<ProjectSwitcher {currentId} {projects} {status} {onOpenProject} {onDeleteProject} />
 	{:else}
 		<ProjectCreateWizard {countries} {onCreateProject} />
 	{/if}

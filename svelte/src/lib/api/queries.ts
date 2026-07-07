@@ -66,12 +66,18 @@ export function regionPreviewQuery(region: () => RegionInput | null) {
 	}));
 }
 
+/** Imperative fetch of all projects — shared by projectsQuery and callers that need
+ *  the list on demand (e.g. queryClient.ensureQueryData before opening the example). */
+export async function fetchProjects() {
+	return unwrap(await api.GET('/api/v1/projects'));
+}
+
 /** All projects — powers the selector. Short stale time; invalidated on create. */
 export function projectsQuery() {
 	return createQuery(() => ({
 		queryKey: queryKeys.projects(),
 		enabled: browser,
-		queryFn: async () => unwrap(await api.GET('/api/v1/projects'))
+		queryFn: fetchProjects
 	}));
 }
 
