@@ -2,7 +2,7 @@
 // for the cross-section navigation (mirrors `settings/sections.ts` for the
 // settings sub-nav). Adding a section = add one entry here.
 import type { Component } from 'svelte';
-import { Map, BarChart3, Calculator, Database, Settings } from '@lucide/svelte';
+import { Map, BarChart3, Calculator, Database, Settings, Scale } from '@lucide/svelte';
 
 export type NavSection = {
 	/** Where the link navigates. */
@@ -19,6 +19,8 @@ export const navSections: NavSection[] = [
 	{ href: '/indicators', label: 'Indicators', icon: Calculator, match: '/indicators' },
 	{ href: '/results', label: 'Results', icon: BarChart3, match: '/results' },
 	{ href: '/data', label: 'Data', icon: Database, match: '/data' },
+	// TEMP: region-level indicator values vs legacy. Remove with src/routes/region-summary/.
+	{ href: '/region-summary', label: 'Region check', icon: Scale, match: '/region-summary' },
 	{ href: '/settings/general', label: 'Settings', icon: Settings, match: '/settings' }
 ];
 
