@@ -49,6 +49,13 @@ def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
     assert cfg.metric_crs.id == "EPSG:5635"
     # Street network pinned to the same snapshot instant as the bundled PBF.
     assert cfg.street_network.overpass_date == "2023-02-21T00:00:00Z"
+    # Published-methodology sample-point filter set (origin count parity;
+    # without these the origin set runs ~27 % over the published 33.6k and
+    # within-city z-scores shift).
+    assert cfg.sample_points.clip_to_grid_cells is True
+    assert cfg.sample_points.dedup_coincident is True
+    assert cfg.sample_points.exclude_open_space is True
+    assert cfg.sample_points.origin_pop_threshold.enabled is True
     # Population: Mode A on the bundled GHS-POP R2022A tile — the published
     # study's own product (v2's raster-exact values still run ~6 % above the
     # published table because legacy lost population to resampling).
