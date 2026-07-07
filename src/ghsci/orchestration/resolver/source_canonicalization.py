@@ -120,12 +120,15 @@ def _canonical_gtfs_source_params(
         # A fetch entry carries no local path — GtfsLoader.resolve_runtime_params
         # downloads it at apply. Only uploaded paths go through the sandbox.
         if path and uploads_dir is not None:
+            from ghsci.bundled_data import example_asset_paths
+
             staged_gtfs, gtfs_sha = stage_source_file(
                 path,
                 uploads_dir=uploads_dir,
                 staging_dir=staging_dir,
                 field_label=f"sources.gtfs[{idx}].params.source_path",
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             entry_params["source_path"] = staged_gtfs
             staged.append(staged_gtfs)

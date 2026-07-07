@@ -17,6 +17,7 @@ Explore" reproduces the published outputs rather than drifting with the map.
 from __future__ import annotations
 
 from ghsci.bundled_data import (
+    LAS_PALMAS_GTFS_ZIP,
     LAS_PALMAS_OSM_PBF,
     LAS_PALMAS_POP_TIF,
     LAS_PALMAS_REGION_GEOJSON,
@@ -25,6 +26,7 @@ from ghsci.bundled_data import (
 from ghsci.settings.accessibility import SamplePointsConfig
 from ghsci.settings.metadata import (
     GHS_POP_R2022A_DATASET_METADATA,
+    GTFS_GUAGUAS_2023_DATASET_METADATA,
     OSM_DATASET_METADATA,
 )
 from ghsci.settings.project_config import (
@@ -123,5 +125,21 @@ def las_palmas_example_config(
                 params={"source_path": str(bundled_data_path(LAS_PALMAS_OSM_PBF))},
                 metadata=OSM_DATASET_METADATA,
             ),
+            # GTFS: the published study's own Guaguas feed (bundled, retrieved
+            # 2023-02-22). ``representative_date`` = a midweek Wednesday inside
+            # the legacy analysis window (20230405-20230605); legacy averaged
+            # headways over the whole window, v2 computes one representative
+            # service day — GTFS-family numbers are expected CLOSE, not exact.
+            gtfs=[
+                SourceSelection(
+                    loader="gtfs_loader",
+                    preset=None,
+                    params={
+                        "source_path": str(bundled_data_path(LAS_PALMAS_GTFS_ZIP)),
+                        "representative_date": "20230419",
+                    },
+                    metadata=GTFS_GUAGUAS_2023_DATASET_METADATA,
+                )
+            ],
         ),
     )

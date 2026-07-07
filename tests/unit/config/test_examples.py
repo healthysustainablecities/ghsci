@@ -71,6 +71,13 @@ def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
     assert Path(osm_path).is_file()
     # URL/provider discovery keys are dead under Mode A.
     assert "osm_extract_source" not in cfg.sources.osm.params
+    # GTFS: the published study's own Guaguas feed, bundled; representative
+    # date inside the legacy analysis window (20230405-20230605).
+    assert len(cfg.sources.gtfs) == 1
+    gtfs_path = cfg.sources.gtfs[0].params["source_path"]
+    assert gtfs_path.endswith("las_palmas_gtfs_guaguas_20230222.zip")
+    assert Path(gtfs_path).is_file()
+    assert cfg.sources.gtfs[0].params["representative_date"] == "20230419"
 
 
 @pytest.mark.unit
@@ -85,7 +92,8 @@ def test_example_assets_are_the_sandbox_allowlist() -> None:
     assert cfg.region.path.resolve() in allowlist
     assert Path(cfg.sources.osm.params["source_path"]).resolve() in allowlist
     assert Path(cfg.sources.population.params["source_path"]).resolve() in allowlist
-    assert len(allowlist) == 3
+    assert Path(cfg.sources.gtfs[0].params["source_path"]).resolve() in allowlist
+    assert len(allowlist) == 4
 
 
 @pytest.mark.unit

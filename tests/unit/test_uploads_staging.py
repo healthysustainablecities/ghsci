@@ -203,13 +203,19 @@ def test_bundled_example_assets_ship_and_resolve() -> None:
     """Packaging smoke: all example assets resolve via importlib.resources
     (guards renames; a wheel-build check would be the full guarantee)."""
     from ghsci.bundled_data import (
+        LAS_PALMAS_GTFS_ZIP,
         LAS_PALMAS_OSM_PBF,
         LAS_PALMAS_POP_TIF,
         LAS_PALMAS_REGION_GEOJSON,
         bundled_data_path,
     )
 
-    for name in (LAS_PALMAS_REGION_GEOJSON, LAS_PALMAS_OSM_PBF, LAS_PALMAS_POP_TIF):
+    for name in (
+        LAS_PALMAS_REGION_GEOJSON,
+        LAS_PALMAS_OSM_PBF,
+        LAS_PALMAS_POP_TIF,
+        LAS_PALMAS_GTFS_ZIP,
+    ):
         path = bundled_data_path(name)
         assert path.is_file()
         assert path.stat().st_size > 0
