@@ -29,6 +29,8 @@ here.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat
 
 from ghsci.settings.threshold import Threshold
@@ -122,3 +124,14 @@ class PoiConfig(BaseModel):
     id_presets_dir: str | None = None
     """Directory of vendored ``openstreetmap/id-tagging-schema`` presets for
     ``select_preset`` rules. ``None`` if no preset rules are used."""
+
+    conflation: Literal["evidence", "none"] = Field(
+        default="evidence",
+        json_schema_extra={"x-ui": {"advanced": True}},
+    )
+    """Duplicate handling for OSM destinations. ``evidence`` (default) merges
+    only provable same-venue twins (node-inside-polygon with compatible
+    names, exact name + identity signal, PTv2 platform↔stop_position pairs)
+    and flags unproven suspects — spatial proximity alone never deletes a
+    destination. ``none`` counts every matched OSM element raw (the legacy
+    v0 behaviour; useful for elementwise comparisons). Advanced setting."""
