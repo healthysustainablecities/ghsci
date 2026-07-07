@@ -1,10 +1,25 @@
 # Las Palmas legacy↔v2 parity — 2026-07-07
 
-**Verdict: PASS.** The shipped Las Palmas example, run **as-is** from HEAD (no parity-only
-overrides), reproduces the published legacy v0 outputs across all four layers. Every
-residual is understood and attributable to a *documented, intentional* difference (a more
-accurate population product, a different grid tessellation, or a documented GTFS headway
-method) — none to a v2 defect.
+> **⚠️ CORRECTION (2026-07-07, later same day).** The reference below is the local
+> `ghsci-example/` output, which is legacy **v4.12.1 (pandana accessibility engine)** —
+> NOT the canonical current output. Since then upstream legacy rewrote its accessibility
+> engine to **pgRouting `pgr_drivingDistance` + `build_dest_node_lookup`** (#612/#653,
+> shipped in v4.13/v4.14). **Decision: the parity target is now the current/next-gen
+> legacy** (pgRouting), so the numbers below re-baseline. v2 today reproduces v4.12.1
+> exactly; against the next-gen reference the open gaps are: **`open_space_large` +16.7%**
+> (v2 48.96 vs current 41.95 — the pandana→pgRouting swap; open-space *definition* is
+> byte-identical, so this is the engine, not the geometry), plus `convenience` +1.7%,
+> `open_space_any` +2.9%, `pt_gtfs_freq_*` +2.6–3.1%. Population-density deltas (+5–9%)
+> stay a v2-is-more-accurate residual (raster conserved vs Mollweide→5635 resample loss).
+> **Next: re-target v2's accessibility kernel to the pgRouting destination-node method.**
+> The region-check route (`svelte …/region-summary`) already compares against the current
+> reference. The layer-by-layer results below remain valid **as a v4.12.1 reproduction**.
+
+**Verdict: PASS vs legacy v4.12.1** (pandana engine). The shipped Las Palmas example, run
+**as-is** from HEAD (no parity-only overrides), reproduces the v4.12.1 outputs across all
+four layers; residuals there are documented + intentional (population product, grid
+tessellation, GTFS headway method) — none a v2 defect. Re-targeting to the next-gen
+(pgRouting) reference is the open task (see correction above).
 
 - **Legacy** = `healthysustainablecities/global-indicators` (v4.x), outputs at
   `ghsci-example/example_ES_Las_Palmas_2023/`.

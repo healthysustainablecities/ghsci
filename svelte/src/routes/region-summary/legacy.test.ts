@@ -12,8 +12,8 @@ describe('pctDelta', () => {
 });
 
 describe('LEGACY_VALUES', () => {
-	it('holds the Las Palmas region reference values', () => {
-		expect(LEGACY_VALUES.pop_per_sqkm).toBe(5288);
-		expect(LEGACY_VALUES.pop_pct_access_500m_pt_any_score).toBe(92.699);
+	it('holds the official Las Palmas region reference values', () => {
+		expect(LEGACY_VALUES.pop_per_sqkm).toBe(5261);
+		expect(LEGACY_VALUES.pop_pct_access_500m_pt_any_score).toBe(92.074126);
 	});
 });
