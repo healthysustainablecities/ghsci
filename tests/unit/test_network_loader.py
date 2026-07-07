@@ -664,6 +664,65 @@ def test_apply_osmnx_simplify_false_skips_simplify_graph(
     assert called["n"] == 0
 
 
+def _overpass_synthetic_graph() -> Any:
+    """Minimal osmnx-compatible graph a fake ``graph_from_polygon`` returns:
+    2 connected nodes with x/y attrs (project_graph needs them) in 4326."""
+    import networkx as nx
+
+    g = nx.MultiDiGraph(crs="EPSG:4326")
+    g.add_node(1, x=12.500, y=45.000)
+    g.add_node(2, x=12.501, y=45.000)
+    g.add_edge(1, 2, 0, length=78.6)
+    return g
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("simplify_flag", [True, False])
+def test_overpass_reader_simplifies_inside_graph_from_polygon(
+    monkeypatch: pytest.MonkeyPatch,
+    simplify_flag: bool,
+) -> None:
+    """Legacy graph-parity regression (osmnx simplify ordering).
+
+    The overpass path must pass ``apply_osmnx_simplify`` INTO
+    ``ox.graph_from_polygon`` — osmnx simplifies the +500 m-buffered
+    download and then truncates WITHOUT re-simplifying, deliberately
+    retaining boundary degree-2 nodes. It must NEVER run the external
+    ``ox.simplify_graph`` afterwards: post-truncation simplify collapses
+    those boundary nodes and breaks node/edge parity with legacy v0."""
+    import osmnx as ox
+
+    captured: dict[str, Any] = {}
+
+    def fake_graph_from_polygon(polygon: Any, **kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return _overpass_synthetic_graph()
+
+    external_simplify_calls = {"n": 0}
+
+    def _spy(*args: Any, **kwargs: Any) -> Any:
+        external_simplify_calls["n"] += 1
+        return args[0]
+
+    monkeypatch.setattr(ox, "graph_from_polygon", fake_graph_from_polygon)
+    monkeypatch.setattr(ox, "simplify_graph", _spy)
+
+    graph = NetworkLoader()._build_graph(
+        pbf_path=None,
+        region_polygon=sg.box(12.490, 44.990, 12.510, 45.010),
+        params=_net_params(
+            feature_type_id=str(uuid4()),
+            pbf_reader="overpass",
+            apply_osmnx_simplify=simplify_flag,
+        ),
+        target_crs="EPSG:3857",
+    )
+
+    assert captured["simplify"] is simplify_flag
+    assert external_simplify_calls["n"] == 0
+    assert graph.number_of_nodes() == 2
+
+
 @pytest.mark.unit
 def test_derive_never_consolidates_intersections(
     tmp_path: Path,
@@ -810,9 +869,15 @@ def test_read_overpass_serializes_settings_mutation(
         custom_filter=None,
         retain_all=False,
         overpass_date="2023-01-01",
+        simplify=True,
     )
     assert seen["locked"] is True
     assert '[date:"2023-01-01"]' in seen["settings"]
+    # The pin must keep osmnx's substitution placeholders (legacy _03 does):
+    # {timeout} — attic queries are slow, no hardcoded short timeout — and
+    # {maxsize} for the server memory hint.
+    assert "[timeout:{timeout}]" in seen["settings"]
+    assert seen["settings"].endswith("{maxsize}")
     assert ox.settings.overpass_settings == saved  # snapshot restored
     assert not network_module._OVERPASS_SETTINGS_LOCK.locked()  # released
 

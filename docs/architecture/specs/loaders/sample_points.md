@@ -5,13 +5,13 @@ integration_role: sample_points
 provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
-upstream_loaders: [network, raster_grid, region]
+upstream_loaders: [network, open_space, raster_grid, region]
 produces_feature_types: [sample_point]
 produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: SamplePointLoaderParams
 parameters_fields:
-  [analysis_region_record_ref, clip_to_grid_cells, dedup_coincident, feature_type_id, grid_crs, interval_m, origin_model, origin_pop_threshold, region_record_ref, source_record_ref_prefix]
+  [analysis_region_record_ref, clip_to_grid_cells, dedup_coincident, exclude_open_space, feature_type_id, grid_crs, interval_m, origin_model, origin_pop_threshold, region_record_ref, source_record_ref_prefix]
 expectation_set: SamplePointExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -48,7 +48,10 @@ downstream indicator graph identical — the indicators stay input-agnostic:
 - **Integration role** — `sample_points`
 - **Provider** — `derived` (no external fetch; consumes upstream loader output)
 - **Standardized contract** — `vector_v1`
-- **Required upstreams** — `region`, `network`, `raster_grid`
+- **Required upstreams** — `region`, `network`, `raster_grid`, `open_space`
+  (the open-space features are read only when `exclude_open_space=True`, but
+  the upstream is declared unconditionally — OpenSpaceLoader is in every
+  default apply chain, and a static declaration keeps ordering deterministic)
 - **Optional upstreams** — none
 - **Produces** — feature type `sample_point`; relationship kind `spatial_containment`; no observations
 
@@ -67,6 +70,7 @@ downstream indicator graph identical — the indicators stay input-agnostic:
 | `source_record_ref_prefix` | `str` | `sp` | — | Prefix for synthesized `source_record_ref` values — a zero-padded point index is appended (`sp_00000123`). |
 | `clip_to_grid_cells` | `bool` | `False` | — | When `True`, emit only sample points that fall inside at least one grid cell. When `False` (default), emit every point along every edge regardless of grid_cell coverage. |
 | `dedup_coincident` | `bool` | `False` | — | When `True`, drop geometrically-coincident sample points (the duplicate points emitted where several edges share a start node). GHSCI v0 behaviour (`_07`'s `DELETE … st_equals`); opt-in so the modern default keeps every interpolated point. |
+| `exclude_open_space` | `bool` | `False` | — | When `True`, drop sample points whose geometry intersects an upstream `open_space` feature (points along paths *through* parks are not residential origins). GHSCI v0 behaviour (`_07`'s `DELETE … USING open_space_areas … ST_Intersects`), evaluated against v2's **public** open-space surface (legacy's table also carries not-public/linear branches — measured immaterial). Applied after dedup (the legacy sequence), boundary-inclusive `intersects`. Raises when enabled without the `open_space` upstream in the chain. |
 | `origin_pop_threshold` | `Threshold` | `{enabled:false}` (param-model); resolver sets `{enabled:true, value:1.0}` via `SamplePointsConfig` | — | Drop origins whose containing grid cell holds fewer than `value` people (compared against `round(cell_population)`). Applied in the ingestion **Filter phase** for BOTH origin models — don't sample accessibility where it is uncertain anyone lives (legacy `pop_min_threshold`). On at 1 by default in production (the config default); advanced setting. |
 
 ## 4. Behavior
@@ -109,9 +113,12 @@ The single `derive` step:
    against the reprojected grid cells (`covers`, lowest-index match
    wins). When `clip_to_grid_cells` is set and no cell contains the
    point, skip it. When `dedup_coincident` is set, skip a point whose
-   (mm-rounded) coordinates were already emitted. Both decisions happen
-   after the point index advances, so toggling either flag never shifts a
-   retained point's deterministic id.
+   (mm-rounded) coordinates were already emitted. When `exclude_open_space`
+   is set, skip a point intersecting any upstream `open_space` polygon
+   (reprojected 4326 → network CRS; STRtree-backed; applied after dedup —
+   the legacy `_07` sequence). All decisions happen after the point index
+   advances, so toggling any flag never shifts a retained point's
+   deterministic id.
 7. Emit one `sample_point` `FeatureWrite` per retained point with a
    deterministic `uuid5` id, WKB geometry, and an `attributes_json`
    recording the edge endpoints (`edge_u`/`edge_v`), the point index, and

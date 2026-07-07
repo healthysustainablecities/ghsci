@@ -280,6 +280,19 @@
       "additionalProperties": false,
       "description": "Per-project redefinition of which OSM features count as destinations,\nwithout editing packaged taxonomies or code. Overlay files are\nfingerprinted, so a re-apply re-derives POIs whenever they change.",
       "properties": {
+        "conflation": {
+          "default": "evidence",
+          "description": "Duplicate handling for OSM destinations. ``evidence`` (default) merges\nonly provable same-venue twins (node-inside-polygon with compatible\nnames, exact name + identity signal, PTv2 platform\u2194stop_position pairs)\nand flags unproven suspects \u2014 spatial proximity alone never deletes a\ndestination. ``none`` counts every matched OSM element raw (the legacy\nv0 behaviour; useful for elementwise comparisons). Advanced setting.",
+          "enum": [
+            "evidence",
+            "none"
+          ],
+          "title": "Conflation",
+          "type": "string",
+          "x-ui": {
+            "advanced": true
+          }
+        },
         "id_presets_dir": {
           "anyOf": [
             {
@@ -765,7 +778,7 @@
     },
     "SamplePointsConfig": {
       "additionalProperties": false,
-      "description": "Origin sampling along the street network (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``) apply only under\n``street_network.origin_model=\"street_sample_points\"``; the ``grid`` origin\nmodel places one origin per grid-cell centroid and ignores them.\n``origin_pop_threshold`` is NOT an edge knob \u2014 it filters origins by their\ncell's population and applies under **both** origin models.",
+      "description": "Origin sampling along the street network (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``, ``exclude_open_space``) apply only under\n``street_network.origin_model=\"street_sample_points\"``; the ``grid`` origin\nmodel places one origin per grid-cell centroid and ignores them.\n``origin_pop_threshold`` is NOT an edge knob \u2014 it filters origins by their\ncell's population and applies under **both** origin models.",
       "properties": {
         "clip_to_grid_cells": {
           "default": false,
@@ -777,6 +790,12 @@
           "default": false,
           "description": "When ``True``, drop geometrically-coincident sample points (the duplicate\npoints emitted where several edges share a start node). Legacy GHSCI v0\nparity (``_07``'s ``DELETE \u2026 st_equals``); opt-in so the modern default\nkeeps every interpolated point.",
           "title": "Dedup Coincident",
+          "type": "boolean"
+        },
+        "exclude_open_space": {
+          "default": false,
+          "description": "When ``True``, drop sample points inside areas of open space (points on\npaths *through* parks are not residential origins). Legacy GHSCI v0 parity\n(``_07``'s ``DELETE \u2026 USING open_space_areas``), evaluated against v2's\npublic open-space features; opt-in like the other legacy filters.",
+          "title": "Exclude Open Space",
           "type": "boolean"
         },
         "interval_m": {
@@ -1113,6 +1132,7 @@
     "poi": {
       "$ref": "#/$defs/PoiConfig",
       "default": {
+        "conflation": "evidence",
         "id_presets_dir": null,
         "layer2_overlay_path": null,
         "who_destinations_path": null
@@ -1169,6 +1189,7 @@
       "default": {
         "clip_to_grid_cells": false,
         "dedup_coincident": false,
+        "exclude_open_space": false,
         "interval_m": 30.0,
         "origin_pop_threshold": {
           "enabled": true,
