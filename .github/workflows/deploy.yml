@@ -1,23 +1,21 @@
 name: deploy
 
 # Auto-deploy main to the hpc4ai server via a self-hosted runner ON that box.
-# Runs ONLY AFTER the CI workflow succeeds on main — so a red build never ships.
-# The runner is registered as the `ghsci` user (writes /opt/ghsci, sudo-restarts
-# the two services). No actions/checkout — deploy.sh self-updates /opt/ghsci.
+# Gated: deploy only after CI passes on main AND (when it ran for the commit) the
+# Frontend build passes. No actions/checkout — deploy.sh self-updates /opt/ghsci.
 # See docs/DEPLOY.md and deploy/deploy.sh.
 #
-# NOTE: workflow_run uses the deploy.yml from the DEFAULT branch (main), so this
-# gating only takes effect once merged to main.
+# NOTE: workflow_run uses the deploy.yml from the DEFAULT branch (main), so gating
+# changes only take effect once merged to main.
 
 on:
   workflow_run:
-    workflows: ["CI"] # the `name:` of .github/workflows/ci.yml (runs on every push to main)
+    workflows: ["CI"] # CI runs on every push to main → the reliable trigger
     types: [completed]
     branches: [main]
   workflow_dispatch: {} # manual redeploy from the Actions tab (bypasses the gate)
 
-# Never run two deploys at once; let an in-flight one finish (don't cancel a
-# half-applied deploy), queue the next.
+# Never run two deploys at once; let an in-flight one finish, queue the next.
 concurrency:
   group: deploy-hpc4ai
   cancel-in-progress: false
@@ -26,8 +24,35 @@ jobs:
   deploy:
     # Deploy only when CI concluded successfully (or on a manual dispatch).
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
-    # Matches the labels set at `./config.sh --labels ghsci,hpc4ai`.
     runs-on: [self-hosted, ghsci]
     steps:
+      # Frontend is path-filtered (svelte/**) and slower than CI, so it may still be
+      # running (or absent) when CI triggers this. Wait for it, require success if it
+      # ran; proceed if it didn't run for this commit (backend-only change).
+      - name: Require Frontend build to pass (when it ran for this commit)
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          api="https://api.github.com/repos/$REPO/actions/workflows/frontend.yml/runs?head_sha=$SHA&per_page=1"
+          for i in $(seq 1 30); do
+            resp=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api")
+            total=$(printf '%s' "$resp" | grep -o '"total_count":[0-9]*' | head -1 | cut -d: -f2)
+            if [ "${total:-0}" = "0" ]; then
+              echo "Frontend did not run for $SHA (no svelte change) — OK."; exit 0
+            fi
+            status=$(printf '%s' "$resp" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4)
+            if [ "$status" = "completed" ]; then
+              concl=$(printf '%s' "$resp" | grep -o '"conclusion":"[^"]*"' | head -1 | cut -d'"' -f4)
+              echo "Frontend for $SHA: $concl"
+              [ "$concl" = "success" ] && exit 0
+              echo "::error::Frontend build concluded '$concl' — aborting deploy."; exit 1
+            fi
+            echo "Frontend still '$status' — waiting ($i/30)…"; sleep 10
+          done
+          echo "::error::Timed out waiting for Frontend to finish — aborting deploy."; exit 1
+
       - name: Deploy latest main
         run: /opt/ghsci/deploy/deploy.sh
