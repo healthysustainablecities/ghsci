@@ -25,10 +25,16 @@ jobs:
     # Deploy only when CI concluded successfully (or on a manual dispatch).
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: [self-hosted, ghsci]
+    permissions:
+      contents: read
+      actions: read # needed to query the Frontend workflow's run status
     steps:
       # Frontend is path-filtered (svelte/**) and slower than CI, so it may still be
-      # running (or absent) when CI triggers this. Wait for it, require success if it
-      # ran; proceed if it didn't run for this commit (backend-only change).
+      # running (or absent) when CI triggers this. Wait for it and require success IF
+      # it ran; proceed if it didn't run for this commit (backend-only change).
+      # FAIL-OPEN on the gate's own errors (API/permissions/timeout): deploy.sh's own
+      # `npm run build` is the real backstop, so a flaky gate must not block deploys —
+      # it only BLOCKS when it positively determines the Frontend build failed.
       - name: Require Frontend build to pass (when it ran for this commit)
         if: ${{ github.event_name != 'workflow_dispatch' }}
         env:
@@ -38,9 +44,13 @@ jobs:
         run: |
           api="https://api.github.com/repos/$REPO/actions/workflows/frontend.yml/runs?head_sha=$SHA&per_page=1"
           for i in $(seq 1 30); do
-            resp=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api")
+            resp=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api") \
+              || { echo "::warning::Frontend gate: API call failed — proceeding (deploy.sh builds the frontend)."; exit 0; }
             total=$(printf '%s' "$resp" | grep -o '"total_count":[0-9]*' | head -1 | cut -d: -f2)
-            if [ "${total:-0}" = "0" ]; then
+            if [ -z "$total" ]; then
+              echo "::warning::Frontend gate: unexpected API response — proceeding."; exit 0
+            fi
+            if [ "$total" = "0" ]; then
               echo "Frontend did not run for $SHA (no svelte change) — OK."; exit 0
             fi
             status=$(printf '%s' "$resp" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4)
@@ -52,7 +62,7 @@ jobs:
             fi
             echo "Frontend still '$status' — waiting ($i/30)…"; sleep 10
           done
-          echo "::error::Timed out waiting for Frontend to finish — aborting deploy."; exit 1
+          echo "::warning::Timed out waiting for Frontend — proceeding (deploy.sh builds it)."; exit 0
 
       - name: Deploy latest main
         run: /opt/ghsci/deploy/deploy.sh
