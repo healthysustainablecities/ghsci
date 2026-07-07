@@ -79,6 +79,24 @@ test('hides the example shortcut once the example is already listed', async () =
 		.not.toBeInTheDocument();
 });
 
+test('keeps the example invite in New-project mode even when it is listed', async () => {
+	// The dedup only applies to Switch (where the example row shows). New project
+	// has no list, so the first-run invite must stay visible there.
+	mocks.projects = [
+		{
+			project_id: 'example',
+			codename: 'las-palmas-example',
+			name: 'Las Palmas (example)',
+			created_at: '2026-06-06T00:00:00Z'
+		}
+	];
+	const { screen } = mount();
+	await screen.getByRole('radio', { name: 'New project' }).click();
+	await expect
+		.element(screen.getByRole('button', { name: 'Open the Las Palmas example' }))
+		.toBeInTheDocument();
+});
+
 test('trash → confirm fires onDeleteProject with the project id + name', async () => {
 	mocks.projects = [
 		{
