@@ -558,3 +558,37 @@ def test_uploads_dir_rejects_gtfs_source_path_outside_sandbox(tmp_path: Path) ->
     )
     with pytest.raises(UnresolvableConfigError, match="outside"):
         validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
+
+
+@pytest.mark.unit
+def test_bundled_example_stages_region_and_osm_in_uploads_mode(
+    tmp_path: Path,
+) -> None:
+    """Production uploads mode + the bundled Las Palmas example: BOTH the
+    shipped region polygon and the shipped dated PBF live OUTSIDE uploads_dir
+    but are exact-file allowlisted (``bundled_data.example_asset_paths``), so
+    they stage normally — canonical params point at staging copies with real
+    content hashes. This is the production-path guarantee behind "Open
+    example → Explore" (Codex plan-review #2/#3)."""
+    from ghsci.settings.examples import las_palmas_example_config
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    staging = tmp_path / "staging"
+    staging.mkdir()
+
+    cfg = las_palmas_example_config()
+    result = validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
+
+    assert result.canonical_region_params is not None
+    staged_region = Path(result.canonical_region_params["path"])
+    assert staged_region.is_relative_to(staging)
+    assert staged_region.stat().st_size > 0
+
+    staged_osm = Path(result.canonical_osm_params["source_path"])
+    assert staged_osm.is_relative_to(staging)
+    assert staged_osm.stat().st_size > 0
+
+    # Population is fetch-mode (no file) → exactly the two staged copies.
+    assert len(result.staged_paths) == 2
+    assert result.content_sha256 is not None
