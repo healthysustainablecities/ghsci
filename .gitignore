@@ -91,6 +91,11 @@ wheels/
 working/
 working/*
 
+# Parity-check working dir: a scratch global.duckdb + staged rasters/geojson +
+# generated parity reports (hundreds of MB). Local-only; the region-summary
+# route bakes in the reference numbers it needs, so none of this is source.
+data_parity/
+
 # Las Palmas script runtime artifacts (kept locally for inspection,
 # not committed). Only summary.json + population_observations.csv land
 # in git as the script's audit trail.
