@@ -4,6 +4,7 @@
 // so ordering/labels live in one place (not scattered across the page markup).
 import { Users, LayoutGrid, MapPin, Footprints, Layers, Boxes } from '@lucide/svelte';
 import type { Component } from 'svelte';
+import { rankIn } from '$lib/utils';
 
 /** Display order of families, top to bottom. Unknown categories fall through to
  *  the `other` bucket, rendered last. */
@@ -54,7 +55,4 @@ export function familyIcon(key: string): Component {
 }
 
 /** Sort keys by FAMILY_ORDER, with anything unlisted (incl. `other`) last. */
-export function familyRank(key: string): number {
-	const i = (FAMILY_ORDER as readonly string[]).indexOf(key);
-	return i === -1 ? FAMILY_ORDER.length : i;
-}
+export const familyRank = (key: string): number => rankIn(FAMILY_ORDER, key);
