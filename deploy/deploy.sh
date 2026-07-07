@@ -29,6 +29,16 @@ fi
 echo "==> Building frontend (adapter-node)"
 ( cd svelte && npm ci && npm run build )
 
+# Ensure the built-in example fixture (Las Palmas) is seeded + drift-reconciled
+# on API startup. The flag lives in the hand-maintained .env, so guarantee it
+# here every deploy rather than relying on a one-time manual edit — this is what
+# makes a future example-config change self-apply (deploy restarts the API, which
+# reconciles). Add-if-missing, so an operator who sets it False is still honoured.
+if ! grep -q '^GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=' "$APP_DIR/.env" 2>/dev/null; then
+  echo "==> Enabling built-in example seeding (adding GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=true to .env)"
+  echo 'GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=true' >> "$APP_DIR/.env"
+fi
+
 echo "==> Restarting services (API first — migrations apply on startup)"
 sudo systemctl restart ghsci-api
 sudo systemctl restart ghsci-web
