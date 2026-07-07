@@ -5,7 +5,7 @@
 	// its result stays cached for instant re-show.
 	import { GeoJSONSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { layerGeojsonQuery, type LayerManifestEntry } from '$lib/api/layers';
-	import { layerPaint, layerFilter } from './layerCatalog';
+	import { layerPaint, layerFilter, displayedValues, resolveDisplayCutoff } from './layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 
@@ -16,24 +16,20 @@
 		() => layer.type_slug
 	);
 
-	// A choropleth layer classifies CLIENT-side from the layer's global value
-	// distribution summary (`choropleth_stats.percentiles`) carried on the manifest —
-	// transport-agnostic, so geojson + MVT classify identically (the loaded geometry
-	// carries per-feature values only for the `step` paint + tooltip, not the global
-	// set). `layerPaint` builds the scale (method + class count + palette) the map
-	// paints — the SAME scale the legend derives from the same summary.
-	const values = $derived(layer.choropleth_stats?.percentiles ?? []);
+	// FILTER FIRST, THEN CLASSIFY. The display cutoff (per-layer policy + live config)
+	// is resolved ONCE and drives both twins: `displayedValues` filters the manifest's
+	// global value summary (`choropleth_stats.percentiles`) BEFORE classification, and
+	// `layerFilter` hides the same cells on the map — so the classified domain and the
+	// rendered domain always agree. Classification stays CLIENT-side + transport-agnostic
+	// (geojson + MVT classify identically). Reading the config reactively means editing
+	// the threshold re-classifies + re-filters live; the underlying data stays complete.
+	const cutoff = $derived(resolveDisplayCutoff(layer, projectStore.config));
+	const values = $derived(displayedValues(layer.choropleth_stats?.percentiles ?? [], cutoff));
 
-	// All paint comes from the shared `layerPaint` builder (the same derivation
-	// drives MvtLayer). Reading the reactive store inside the $derived means a
-	// preference change (palette / classification) re-applies on the map live
-	// (RawLayer diffs the paint object and calls setPaintProperty).
+	// All paint comes from the shared `layerPaint` builder (same derivation drives
+	// MvtLayer). It is FILTER-BLIND — it classifies whatever `values` it is handed.
 	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
-
-	// Population-threshold DISPLAY filter: hides sub-threshold cells on the
-	// Population choropleth only. Reads the config reactively → repaints live; the
-	// underlying data stays complete.
-	const filter = $derived(layerFilter(layer, projectStore.config.population?.threshold));
+	const filter = $derived(layerFilter(layer, cutoff));
 </script>
 
 {#if features.data}
