@@ -53,11 +53,21 @@ const METHODS: Record<ClassMethod, BreakFn> = {
 	}
 };
 
+/** Post-process raw method breaks into valid, strictly-increasing MapLibre `step`
+ *  stops: de-duplicate, drop any at/outside the (min, max) interior, sort ascending.
+ *  A near-constant metric collapses to fewer classes HERE rather than emitting
+ *  equal/duplicate breaks. Isolated + swappable — change the collapse policy in this
+ *  one function; `classify`'s method dispatch and every downstream stage
+ *  (`choroplethScale`, paint, legend) are untouched. */
+export function dedupeBreaks(raw: number[], min: number, max: number): number[] {
+	return [...new Set(raw)].filter((b) => b > min && b < max).sort((a, b) => a - b);
+}
+
 /** Interior class breaks (count ≤ `classes - 1`) for `values` under `method`.
- *  Always strictly increasing and strictly inside (min, max), de-duplicated — so the
- *  MapLibre `step` stops are valid and a near-constant metric collapses to fewer
- *  classes rather than emitting equal/duplicate breaks. Empty or single-valued input
- *  → `[]` (one class). Non-finite values are dropped. */
+ *  Always strictly increasing and strictly inside (min, max), de-duplicated (via
+ *  `dedupeBreaks`) — so the MapLibre `step` stops are valid and a near-constant
+ *  metric collapses to fewer classes rather than emitting equal/duplicate breaks.
+ *  Empty or single-valued input → `[]` (one class). Non-finite values are dropped. */
 export function classify(values: number[], { method, classes }: Classification): number[] {
 	const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
 	const n = sorted.length;
@@ -65,6 +75,5 @@ export function classify(values: number[], { method, classes }: Classification):
 	const min = sorted[0];
 	const max = sorted[n - 1];
 	if (min === max) return [];
-	const raw = METHODS[method](sorted, classes);
-	return [...new Set(raw)].filter((b) => b > min && b < max).sort((a, b) => a - b);
+	return dedupeBreaks(METHODS[method](sorted, classes), min, max);
 }

@@ -10,14 +10,18 @@
 // display concern and live only here.
 import { choroplethFillPaint, circlePaint, fillPaint, linePaint } from './paint';
 import { paletteRamp } from './palettes';
-import { choroplethScale, type Classification } from '$lib/choropleth';
+import { choroplethScale, type Classification, type ChoroplethScale } from '$lib/choropleth';
 import type { LayerStyleOverride, MapPrefs, RenderKind, ResolvedLayerStyle } from './paint';
 import type { LayerManifestEntry } from '$lib/api/layers';
 import type { FilterSpecification } from 'maplibre-gl';
+import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
 import { fmt, type TooltipDescriptor } from '$lib/components/map/tooltip';
 
-/** A `Threshold` value-object (mirrors the backend `Threshold`). */
-export type PopThreshold = { enabled?: boolean; value?: number | null };
+/** The resolved display cutoff for a choropleth layer: show cells whose value is
+ *  `> min` (inclusive=false) or `>= min` (inclusive=true). Produced by
+ *  `resolveDisplayCutoff`, consumed identically by the data twin (`displayedValues`)
+ *  and the render twin (`layerFilter`) — one object, so the two can never drift. */
+export type DisplayCutoff = { min: number; inclusive: boolean };
 
 export interface LayerCatalogEntry {
 	slug: string;
@@ -208,47 +212,88 @@ export function resolveLayerStyle(
  *  legend renders. No server breaks: a viz change repaints live with no round-trip.
  *  Reading `prefs` here keeps it reactive at the call site. Lives in layerCatalog
  *  (not paint.ts) so it can use `resolveLayerStyle` without a paint↔catalog cycle. */
+/** Classify ALREADY-FILTERED values into the ChoroplethScale the map + legend render.
+ *  Filter-BLIND: it neither knows nor applies any display filter — callers pass
+ *  `displayedValues(...)`. The single scale implementation, so `layerPaint` (map) and
+ *  the legend cannot drift. `null` when the layer is not a choropleth OR the displayed
+ *  domain is empty (e.g. a threshold above the max) — the legend then hides and paint
+ *  falls back to a flat fill, rather than a misleading 0–0 scale over an empty map. */
+export function buildChoroplethScale(
+	layer: LayerManifestEntry,
+	prefs: MapPrefs,
+	values: number[]
+): ChoroplethScale | null {
+	if (!layer.choropleth_attribute) return null;
+	if (values.length === 0) return null;
+	const cls = resolveClassification(layer.type_slug, prefs);
+	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes));
+}
+
 export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, values: number[] = []) {
 	const style = resolveLayerStyle(layer.type_slug, layer.color, prefs);
 	const attr = layer.choropleth_attribute;
+	const scale = buildChoroplethScale(layer, prefs, values);
 	return {
 		fill: fillPaint(style, prefs.zoomScaling),
 		line: linePaint(style, prefs.zoomScaling),
 		circle: circlePaint(style, prefs.zoomScaling),
-		choropleth: attr
-			? choroplethFillPaint(
-					attr,
-					choroplethScale(
-						values,
-						resolveClassification(layer.type_slug, prefs),
-						paletteRamp(prefs.palette, resolveClassification(layer.type_slug, prefs).classes)
-					),
-					style.opacity,
-					prefs.zoomScaling
-				)
-			: null
+		choropleth:
+			attr && scale ? choroplethFillPaint(attr, scale, style.opacity, prefs.zoomScaling) : null
 	};
 }
 
-/** MapLibre `filter` for a layer given the project's population `threshold`: on the
- *  Population choropleth ONLY (`choropleth_attribute === 'population_total'`), hide
- *  cells with fewer than `value` people. Purely a DISPLAY filter — the curated grid,
- *  all indicator results, and the region/neighbourhood aggregates keep every cell.
- *  Returns `undefined` (show every feature) when off or on a non-population layer. */
+/** Per-layer display-filter policy: given the live project config, the display cutoff
+ *  for this attribute (or null = show everything). ADD A FILTERABLE LAYER = add one
+ *  entry here; the pipeline (`displayedValues`, `layerFilter`, `buildChoroplethScale`,
+ *  `layerPaint`) is untouched. */
+type DisplayFilterPolicy = (config: ProjectDraftConfig) => DisplayCutoff | null;
+
+const CHOROPLETH_DISPLAY_FILTERS: Record<string, DisplayFilterPolicy> = {
+	population_total: (config) => {
+		// Empty (0) cells are ALWAYS hidden (GHSL encodes sea/empty as 0). An explicit
+		// threshold is an ADDITIONAL floor; a threshold of 0/unset collapses to the
+		// default hide-empty and never re-admits zeros.
+		const t = config.population?.threshold;
+		if (t?.enabled && t.value != null && t.value > 0) return { min: t.value, inclusive: true };
+		return { min: 0, inclusive: false };
+	}
+};
+
+/** THE single display-rule source: resolve a layer's cutoff from its registered policy
+ *  + the live config. Feeds BOTH `displayedValues` (data) and `layerFilter` (render) as
+ *  one object, so the two twins cannot drift. A layer with no registered policy (or no
+ *  choropleth attribute) → null → unfiltered. */
+export function resolveDisplayCutoff(
+	layer: LayerManifestEntry,
+	config: ProjectDraftConfig
+): DisplayCutoff | null {
+	const attr = layer.choropleth_attribute;
+	if (!attr) return null;
+	return CHOROPLETH_DISPLAY_FILTERS[attr]?.(config) ?? null;
+}
+
+/** The values a choropleth ACTUALLY shows: raw stats filtered by the resolved cutoff.
+ *  Hand its output to `buildChoroplethScale` so hidden cells never skew the breaks.
+ *  Pure + GENERIC — no layer, no config, no attribute; just numbers + a cutoff (null =
+ *  passthrough). The SAME cutoff object drives `layerFilter`, so the classified domain
+ *  and the rendered domain always agree. */
+export function displayedValues(values: number[], cutoff: DisplayCutoff | null): number[] {
+	if (!cutoff) return values;
+	return values.filter((v) => (cutoff.inclusive ? v >= cutoff.min : v > cutoff.min));
+}
+
+/** MapLibre `filter` (the render twin) for a choropleth layer given its resolved
+ *  display cutoff. Purely a DISPLAY filter — the curated grid, all indicator results,
+ *  and the region/neighbourhood aggregates keep every cell. Returns `undefined` (show
+ *  every feature) for a non-choropleth layer or a null cutoff. Layer-agnostic: uses the
+ *  layer's own `choropleth_attribute`. */
 export function layerFilter(
 	layer: LayerManifestEntry,
-	threshold?: PopThreshold
+	cutoff: DisplayCutoff | null
 ): FilterSpecification | undefined {
-	if (layer.choropleth_attribute !== 'population_total') return undefined;
-	// Explicit threshold set → hide cells below it.
-	if (threshold?.enabled && threshold.value != null) {
-		return ['>=', ['get', 'population_total'], threshold.value];
-	}
-	// Default on the population choropleth: hide EMPTY (0-population) cells — they
-	// carry nothing to show and clutter coastal/rural extents (e.g. GHSL encodes
-	// sea as 0). The curated grid + all indicator results keep every cell; only the
-	// map hides them.
-	return ['>', ['get', 'population_total'], 0];
+	const attr = layer.choropleth_attribute;
+	if (!attr || !cutoff) return undefined;
+	return [cutoff.inclusive ? '>=' : '>', ['get', attr], cutoff.min];
 }
 
 /** The deterministic MapLibre layer id(s) a layer renders as, by render kind. The
