@@ -147,6 +147,7 @@ def _resolve_run_phases(
             "sources": {},
             "params_by_role": {},
             "params_by_slug": ind_args.params_by_slug,
+            "disabled_slugs": set(ind_args.disabled_slugs),
             "network_mode": ind_args.network_mode,
         }
     args = _resolve_worker_apply_args(deployment, config, project_backend, job)
@@ -156,6 +157,7 @@ def _resolve_run_phases(
         "sources": args.sources,
         "params_by_role": args.params_by_role,
         "params_by_slug": {},
+        "disabled_slugs": set(),
         "network_mode": args.network_mode,
     }
 
@@ -287,6 +289,7 @@ def main() -> int:
             sources=phases["sources"],
             params_by_role=phases["params_by_role"],
             params_by_slug=phases["params_by_slug"],
+            disabled_slugs=phases["disabled_slugs"],
             network_mode=phases["network_mode"],
             force_refresh=job.run_kind == "apply" and job.force_refresh,
             created_by=job.created_by,

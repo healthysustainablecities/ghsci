@@ -449,6 +449,198 @@ def test_indicator_run_args_carries_network_mode_from_config(
     assert args.network_mode == "cycling"
 
 
+def test_disabled_producer_cascades_to_dependent_composite(
+    empty_backend: Any,
+) -> None:
+    """``indicators.disabled`` participates in feasibility, not a post-filter:
+    disabling a producer drops its required dependents too — even when a prior
+    succeeded result_set for the producer exists (a frozen result the project
+    turned off is not a satisfaction path). Control: with nothing disabled the
+    same pair is fully schedulable."""
+    from datetime import UTC, datetime
+
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+        ObservationInput,
+    )
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.settings import IndicatorSettings, StreetNetworkConfig
+    from ghsci.storage.ids import ConfigSnapshotId, TaskId
+    from ghsci.testing import make_project_config
+
+    def _fresh_kernel() -> Any:
+        def _k(ctx: IndicatorContext, inputs: dict, params: Any) -> Any:
+            yield IndicatorResultRow(feature_id=None, value=0.0)  # pragma: no cover
+
+        return _k
+
+    registered: list[str] = []
+    try:
+        indicator(
+            slug="distest_producer",
+            name="producer",
+            computation_kind="direct",
+            result_grain="sample_point",
+            value_type="numeric",
+            aggregation_method="mean",
+            # Optional input → always schedulable when not disabled.
+            inputs={
+                "x": ObservationInput(
+                    attribute_key="never_produced_key",
+                    feature_type_slug="sample_point",
+                    required=False,
+                )
+            },
+        )(_fresh_kernel())
+        registered.append("distest_producer")
+        indicator(
+            slug="distest_composite",
+            name="composite",
+            computation_kind="composite",
+            result_grain="sample_point",
+            value_type="numeric",
+            aggregation_method="mean",
+            inputs={
+                "up": IndicatorResultInput(dependency_indicator_slug="distest_producer")
+            },
+        )(_fresh_kernel())
+        registered.append("distest_composite")
+
+        # Mixed-epoch bait: a prior succeeded result_set for the producer under
+        # the run's travel mode — without the disabled check in
+        # ``_result_input_ok`` this would keep the composite schedulable.
+        empty_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        rs = empty_backend.indicator_result.open_result_set(
+            indicator_slug="distest_producer",
+            task_id=TaskId(uuid4()),
+            scenario_id=None,
+            network_mode=StreetNetworkConfig().profile,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="fp",
+            parameters_json={},
+            input_fingerprint="fp",
+            code_version="v1",
+        )
+        empty_backend.indicator_result.complete_result_set(
+            rs.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+        baseline = resolve_indicator_run_args(make_project_config(), empty_backend)
+        assert {"distest_producer", "distest_composite"} <= set(
+            baseline.indicator_slugs
+        )
+
+        cfg = make_project_config(
+            indicators=IndicatorSettings(disabled=["distest_producer"])
+        )
+        args = resolve_indicator_run_args(cfg, empty_backend)
+        assert "distest_producer" not in args.indicator_slugs
+        assert "distest_composite" not in args.indicator_slugs, (
+            "composite must cascade out with its disabled producer, not fail "
+            "at compute or consume the producer's frozen prior result"
+        )
+    finally:
+        for slug in registered:
+            indicator_registry.unregister(slug)
+
+
+def test_disabled_unknown_slug_raises(empty_backend: Any) -> None:
+    """A typo in ``indicators.disabled`` fails plan-time (it would otherwise
+    silently keep computing the slug it meant to disable)."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.settings import IndicatorSettings
+    from ghsci.storage.errors import UnresolvableConfigError
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(
+        indicators=IndicatorSettings(disabled=["not_a_real_slug"])
+    )
+    with pytest.raises(UnresolvableConfigError, match="unknown slug"):
+        resolve_indicator_run_args(cfg, empty_backend)
+
+
+def test_disabled_optional_dep_keeps_consumer_schedulable(
+    empty_backend: Any,
+) -> None:
+    """Disabling a producer that a consumer reads via an OPTIONAL input does
+    NOT cascade the consumer out — it stays schedulable and resolves that input
+    to the absent-fallback at compute time (the ``sp_access_pt_any_score``
+    OSM-only shape). The run args also carry the disabled set for the
+    resolver's ``unavailable_upstreams`` invariant."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+        ObservationInput,
+    )
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.settings import IndicatorSettings
+    from ghsci.testing import make_project_config
+
+    def _fresh_kernel() -> Any:
+        def _k(ctx: IndicatorContext, inputs: dict, params: Any) -> Any:
+            yield IndicatorResultRow(feature_id=None, value=0.0)  # pragma: no cover
+
+        return _k
+
+    registered: list[str] = []
+    try:
+        indicator(
+            slug="optdistest_producer",
+            name="producer",
+            computation_kind="direct",
+            result_grain="sample_point",
+            value_type="numeric",
+            aggregation_method="mean",
+            inputs={
+                "x": ObservationInput(
+                    attribute_key="never_produced_key",
+                    feature_type_slug="sample_point",
+                    required=False,
+                )
+            },
+        )(_fresh_kernel())
+        registered.append("optdistest_producer")
+        indicator(
+            slug="optdistest_consumer",
+            name="consumer with optional input",
+            computation_kind="composite",
+            result_grain="sample_point",
+            value_type="numeric",
+            aggregation_method="mean",
+            inputs={
+                "up": IndicatorResultInput(
+                    dependency_indicator_slug="optdistest_producer",
+                    required=False,
+                )
+            },
+        )(_fresh_kernel())
+        registered.append("optdistest_consumer")
+
+        cfg = make_project_config(
+            indicators=IndicatorSettings(disabled=["optdistest_producer"])
+        )
+        args = resolve_indicator_run_args(cfg, empty_backend)
+        assert "optdistest_producer" not in args.indicator_slugs
+        assert "optdistest_consumer" in args.indicator_slugs, (
+            "optional input on a disabled producer must not cascade the "
+            "consumer out — it computes via the absent-fallback"
+        )
+        assert args.disabled_slugs == ["optdistest_producer"]
+    finally:
+        for slug in registered:
+            indicator_registry.unregister(slug)
+
+
 def test_catalog_execution_order_places_producers_before_dependents() -> None:
     """The catalog run order covers every slug once and puts each indicator
     strictly after every indicator it reads via ``IndicatorResultInput`` (the
