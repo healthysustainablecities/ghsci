@@ -187,6 +187,13 @@ class IndicatorSpec(BaseModel):
                     f"weight_input={weight_alias!r} must be an ObservationInput, "
                     f"got {type(sibling).__name__}"
                 )
+            if sibling.feature_type_slug is None:
+                raise IndicatorDefinitionError(
+                    f"slug={self.slug!r}, input {alias!r}: "
+                    f"weight_input={weight_alias!r} must declare "
+                    "feature_type_slug (the weighted-mean join needs the weight "
+                    "observations' feature type)"
+                )
         return self
 
 
