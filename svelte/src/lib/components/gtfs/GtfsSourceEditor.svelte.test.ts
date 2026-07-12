@@ -415,7 +415,11 @@ test('warning preflight allows feed and displays warning state', async () => {
 				data: {
 					status: 'warning',
 					errors: [],
-					warnings: ['Active trips have no usable direction_id values.'],
+					// Verbatim from `_gtfs_preflight.py` — a mock that invents its own copy is a test
+					// that passes while documenting a message the API cannot emit.
+					warnings: [
+						'Some active trips have no direction_id; direction splitting will be disabled and headways pooled across directions. (Splitting would make gtfs-kit discard those trips entirely, losing the stops they serve.)'
+					],
 					suggested_dates: [],
 					summary: preflightSummary({
 						feed_title: 'Warning Feed',
@@ -451,6 +455,96 @@ test('warning preflight allows feed and displays warning state', async () => {
 	await expect.poll(() => gtfs()?.length).toBe(1);
 	await expect.poll(() => document.body.textContent?.includes('Warnings')).toBe(true);
 	await expect
-		.poll(() => document.body.textContent?.includes('Active trips have no usable direction_id'))
+		.poll(() => document.body.textContent?.includes('Some active trips have no direction_id'))
 		.toBe(true);
+});
+
+test('a feed added AFTER the window was set inherits it — else the project cannot apply', async () => {
+	// Regression. `time_window` / `date_range` / `service_days` are per-entry in the
+	// config but the resolver REQUIRES every feed to declare the same value
+	// (`_GTFS_APPLY_WINDOW_KNOBS`) and raises UnresolvableConfigError otherwise. A feed
+	// added after the window was chosen carried NO window, so the second feed made the
+	// whole project unapplyable — silently, until apply.
+	//
+	// `date_range` is in here on purpose: the editor does not surface it, but the
+	// bundled example and any YAML-authored project carry one, so it must be inherited
+	// from the existing feeds rather than from this editor's controls.
+	projectStore.config.sources.gtfs = [
+		seededFeed({
+			params: {
+				source_path: '/uploads/a.zip',
+				representative_date: '20240515',
+				time_window: { start: '06:30:00', end: '20:00:00' },
+				date_range: ['20240401', '20240601']
+			}
+		})
+	];
+
+	const screen = mount();
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
+	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+	const file = new File([new Uint8Array([80, 75, 3, 4])], 'second.zip', {
+		type: 'application/zip'
+	});
+	Object.defineProperty(input, 'files', { value: [file], configurable: true });
+	input.dispatchEvent(new Event('change', { bubbles: true }));
+
+	await expect.poll(() => gtfs()?.length).toBe(2);
+	const added = gtfs()![1];
+	expect(added.params.time_window).toEqual({ start: '06:30:00', end: '20:00:00' });
+	expect(added.params.date_range).toEqual(['20240401', '20240601']);
+	expect(added.params.representative_date).toBe('20240515');
+});
+
+test('a freshly uploaded FIRST feed carries the window the control is displaying', async () => {
+	// Regression (F3). Omitting `time_window` is a valid config — the backend defaults it
+	// — but `readiness.ts` then reports "Some GTFS feeds need attention" for a feed whose
+	// window the control is showing right next to the warning, and it never clears unless
+	// the user actively touches the select. Persist what we display.
+	const screen = mount();
+	expect(gtfs()).toEqual([]);
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+	const file = new File([new Uint8Array([80, 75, 3, 4])], 'tfl-gtfs.zip', {
+		type: 'application/zip'
+	});
+	Object.defineProperty(input, 'files', { value: [file], configurable: true });
+	input.dispatchEvent(new Event('change', { bubbles: true }));
+
+	await expect.poll(() => gtfs()?.length).toBe(1);
+	expect(gtfs()![0].params.time_window).toBe('weekday_am_peak');
+});
+
+test('a discovered feed is re-preflighted against the config it INHERITS, not the one it was found with', async () => {
+	// Regression (round-5 D1). `onAddCandidate` used to cache the DISCOVERY preflight under
+	// `feedKey(feed)`. But the added feed inherits the project-wide knobs (`date_range`,
+	// `route_types`, ...) via `inheritedWindowParams()`, and `feedKey` INCLUDES them — so
+	// the seeded key matched, the $effect skipped the feed as "already checked", and a GREEN
+	// badge computed under different params was cached permanently. With the shipped example
+	// (which carries a `date_range`), a discovered feed showed "Ready" for a config the
+	// backend rejects with "No GTFS service runs on ANY date in [...]" — zero pt_stops.
+	projectStore.config.sources.gtfs = [
+		seededFeed({
+			params: {
+				source_path: '/uploads/a.zip',
+				representative_date: '20240515',
+				date_range: ['20240401', '20240601']
+			}
+		})
+	];
+	post.mockClear();
+
+	mount();
+	await expect.poll(() => post.mock.calls.length).toBeGreaterThan(0);
+
+	// Every preflight the editor issues must carry the feed's REAL date_range.
+	const preflightCalls = post.mock.calls.filter((c) => String(c[0]).includes('/gtfs/preflight'));
+	expect(preflightCalls.length).toBeGreaterThan(0);
+	for (const call of preflightCalls) {
+		expect((call[1] as { body: { date_range?: unknown } }).body.date_range).toEqual([
+			'20240401',
+			'20240601'
+		]);
+	}
 });

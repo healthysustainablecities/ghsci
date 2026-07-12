@@ -486,14 +486,14 @@ def test_canonical_gtfs_params_carry_merged_entry_params(tmp_path: Path) -> None
         population=make_population_source(
             params={"source_path": str(pop), "validate_as_cog": False}
         ),
-        gtfs=[_gtfs_source(feed, threshold_class="frequent_30")],
+        gtfs=[_gtfs_source(feed, legacy_no_direction_split=True)],
     )
     result = validate_static_apply_config(cfg)
     assert len(result.canonical_gtfs_params) == 1
     entry = result.canonical_gtfs_params[0]
     assert entry["source_path"] == str(feed)
     assert entry["representative_date"] == "20240515"
-    assert entry["threshold_class"] == "frequent_30"
+    assert entry["legacy_no_direction_split"] is True
     assert result.staged_paths == []  # no staging without uploads_dir
 
 

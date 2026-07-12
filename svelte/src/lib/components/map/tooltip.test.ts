@@ -34,15 +34,35 @@ describe('fmt', () => {
 		expect(fmt.count(12345.6)).toBe((12346).toLocaleString());
 		expect(fmt.count(999)).toBe((999).toLocaleString());
 	});
-	it('formats booleans + lists', () => {
-		expect(fmt.check(true)).toBe('✓');
-		expect(fmt.check(false)).toBe('✗');
+	it('formats lists', () => {
 		expect(fmt.list(['bus', 'rail'])).toBe('bus, rail');
 	});
 	it('maps coded values, passing unknown codes through', () => {
 		const m = fmt.map({ OA: 'Public', RA: 'Restricted' });
 		expect(m('OA')).toBe('Public');
 		expect(m('ZZ')).toBe('ZZ');
+	});
+
+	// The transit-stop frequency label. It is derived HERE from `headway_min` because a
+	// cutoff is a view of the headway, not a fact about the stop — the loader used to bake
+	// a `passes_threshold` boolean into the DB against a configured `threshold_class`, a
+	// knob that drove no indicator. The bands are the two the app actually publishes
+	// (≤20 min and ≤30 min), matching the `sp_distance_pt_stop_headway_le_{20,30}_m` gates.
+	it('classifies a headway against the two published frequency thresholds', () => {
+		expect(fmt.headwayClass(8)).toBe('Frequent (≤20 min)');
+		expect(fmt.headwayClass(20)).toBe('Frequent (≤20 min)'); // inclusive, like the gate
+		expect(fmt.headwayClass(20.1)).toBe('≤30 min');
+		expect(fmt.headwayClass(30)).toBe('≤30 min'); // inclusive
+		expect(fmt.headwayClass(45)).toBe('Infrequent (>30 min)');
+	});
+
+	it('renders no frequency label when the headway is unmeasurable', () => {
+		// A stop with zero in-window trips carries headway_min=null. It must NOT read as
+		// frequent: an "infinite" headway is the worst case, not the best. An empty string
+		// makes `fieldRow` drop the row entirely.
+		expect(fmt.headwayClass(null)).toBe('');
+		expect(fmt.headwayClass(undefined)).toBe('');
+		expect(fmt.headwayClass('n/a')).toBe('');
 	});
 });
 

@@ -583,8 +583,9 @@ class GtfsLoaderParams(BaseModel):
     fetch_feeds: list[dict] = []             # service-fetch specs (Mode B)
     fetch_cache_dir: str | None = None       # where fetched feeds are cached
     representative_date: str                 # "YYYYMMDD" service day
-    time_window: TCQSMTimeWindow = "weekday_am_peak"
-    threshold_class: NACTOFrequencyClass = "frequent_20"
+    time_window: TimeWindow = "weekday_am_peak"   # TCQSM bucket OR {"start","end"}
+    date_range: tuple[str, str] | None = None    # end-exclusive YYYYMMDD span
+    service_days: tuple[DayOfWeek, ...] | None = None  # None = what time_window implies
     route_types: list[RouteType] | None = None   # None = all modes
     agency_ids: list[str] | None = None          # None = all agencies
     interpolate_stop_times: bool = False
