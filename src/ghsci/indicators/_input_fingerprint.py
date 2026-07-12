@@ -77,7 +77,14 @@ def _module_source_hash(module_name: str) -> str:
     """SHA-256 of one module's source bytes (the per-module level). A module
     without a resolvable source file (dynamically exec'd code) hashes to a
     constant sentinel — for such kernels only the manual ``version`` label and
-    the shared level govern code identity."""
+    the shared level govern code identity.
+
+    Deployment constraint (Codex review of d70f4f4): the sentinel makes the
+    fingerprint deployment-format dependent — a bytecode-only / zipapp install
+    would hash ``"no-source"`` while a source install hashes real bytes, so
+    API-vs-worker processes MUST run from the same install format. v1 always
+    does (one venv, source install; the worker subprocess spawns from it), and
+    the failure mode is a benign cache miss (recompute), never stale reuse."""
     spec = importlib.util.find_spec(module_name)
     if spec is None or spec.origin is None or not Path(spec.origin).is_file():
         return "no-source"
