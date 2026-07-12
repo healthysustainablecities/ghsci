@@ -302,7 +302,7 @@ class SamplePointLoader:
         # ``params.grid_crs`` (typ. EPSG:4326). Reproject the grid cells INTO
         # the network CRS so containment runs in a single coordinate space
         # (a no-op when the CRSes match — pyproj short-circuits identity).
-        from ghsci.loaders.builtins._network_io import network_crs as _net_crs
+        from ghsci.spatial.network_io import network_crs as _net_crs
 
         graph = self._load_network_graph(upstreams["network"])
         network_crs = _net_crs(graph)
@@ -575,14 +575,14 @@ class SamplePointLoader:
     def _load_network_graph(self, network_result: LoaderRunResult) -> Any:
         """Rebuild the osmnx graph from the network sentinel's GeoArrow
         GeoParquet nodes+edges (shared read path in ``_network_io``)."""
-        from ghsci.loaders.builtins._network_io import load_network_graph
+        from ghsci.loaders.builtins._network_result import load_network_graph
 
         return load_network_graph(network_result)
 
     def _network_target_crs(self, network_result: LoaderRunResult) -> str:
         """Read the network's metric CRS from the sentinel without rebuilding
         the graph (used by the ``grid`` origin model, which needs only the CRS)."""
-        from ghsci.loaders.builtins._network_io import read_network_target_crs
+        from ghsci.loaders.builtins._network_result import read_network_target_crs
 
         return read_network_target_crs(network_result)
 
@@ -809,7 +809,7 @@ class SamplePointLoader:
 def _reproject_to(geom: BaseGeometry, *, src_crs: str, dst_crs: str) -> BaseGeometry:
     """Reproject a shapely geometry (delegates to the shared ``_geo.reproject``
     — the single general-reproject impl)."""
-    from ghsci.loaders.builtins._geo import reproject
+    from ghsci.spatial.geo import reproject
 
     return reproject(geom, src_crs=src_crs, dst_crs=dst_crs)  # type: ignore[no-any-return]
 

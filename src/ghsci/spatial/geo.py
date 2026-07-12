@@ -1,10 +1,10 @@
-"""Shared geometry helpers for builtin loaders.
+"""Shared geometry helpers (spatial core).
 
 The general reproject is the same three lines (cached pyproj Transformer +
-``shapely.ops.transform`` + a same-CRS short-circuit) in every loader that moves
-geometry between the storage CRS (EPSG:4326) and the network's metric CRS. It
-lives here once so the CRS semantics can't drift between the population / sample
-/ accessibility paths that must agree.
+``shapely.ops.transform`` + a same-CRS short-circuit) in every consumer that
+moves geometry between the storage CRS (EPSG:4326) and the network's metric
+CRS. It lives here once so the CRS semantics can't drift between the population
+/ sample / accessibility paths that must agree.
 """
 
 from __future__ import annotations

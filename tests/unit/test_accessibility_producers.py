@@ -695,7 +695,7 @@ def _grid_cell_feat(
 
 
 def _network_sentinel(graph: Any, tmp_path: Path) -> FeatureRow:
-    from ghsci.loaders.builtins._network_io import write_network_parquet
+    from ghsci.spatial.network_io import write_network_parquet
 
     nodes_path = tmp_path / "nodes.parquet"
     edges_path = tmp_path / "edges.parquet"

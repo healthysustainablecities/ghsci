@@ -1,13 +1,18 @@
-"""Sequential in-process orchestrator.
+"""In-process orchestrator: sequential loader chain + parallel indicator phase.
 
-Per ``12_ORCHESTRATION.md`` "Execution semantics". Slice 1 ships the
-minimum-viable dispatch path:
+Per ``12_ORCHESTRATION.md`` "Execution semantics":
 
 1. ``open_run`` writes a ``pending`` row, builds the DAG, persists
    the ``tasks`` rows, marks the run ``running``.
 2. ``dispatch`` walks loaders in topological order via the existing
-   ``LoaderRunner`` (preserving its upstream-result sharing), then
-   computes each indicator via ``IndicatorWorker``.
+   ``LoaderRunner`` (preserving its upstream-result sharing), then runs the
+   indicator phase over a bounded thread pool with ready-set scheduling
+   (``_dispatch_indicators`` — ``deployment.executor.indicator_workers`` wide;
+   1 = sequential). Threads are the right pool here, not processes: kernels
+   are native-heavy (rustworkx/geopandas release the GIL for the hot parts)
+   and share one read-only network graph, while the per-project DuckDB file
+   allows a single writer process — its ``ThreadSafeConnection`` serializes
+   statements across threads.
 3. Each task row is transitioned through ``ready → running →
    succeeded|failed``. The cross-DB ``ingestion_run_id`` /
    ``indicator_result_set_id`` is recorded on the matching task row
@@ -23,17 +28,16 @@ minimum-viable dispatch path:
    loader failure skips the whole indicator phase.
 
 Deferred (per ``12_ORCHESTRATION.md`` and the M6 slice plan):
-- asyncio + ProcessPoolExecutor worker pools (slice 5+)
-- SSE event emission (slice 3)
-- Cooperative cancellation token (slice 3)
 - Duplicate-run guard at task dispatch / resume-after-failure (slice 4)
-- OpenLineage emission (slice 5)
 - Per-task ``is_critical`` (slice 4 alongside resume drills)
 """
 
 from __future__ import annotations
 
+import concurrent.futures as _cf
+import graphlib
 import logging
+from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -99,6 +103,7 @@ class Orchestrator:
         params_by_role: dict[str, dict[str, Any]] | None = None,
         params_by_slug: dict[str, dict[str, Any]] | None = None,
         disabled_slugs: set[str] | None = None,
+        indicator_max_workers: int = 1,
         scenario_id: ScenarioId | None = None,
         network_mode: str | None = None,
         created_by: str = "api",
@@ -149,6 +154,12 @@ class Orchestrator:
         # result_set is never consumed (optional inputs fall back to the
         # absent container instead).
         self._disabled_slugs = disabled_slugs or set()
+        # Indicator-phase thread-pool width (``deployment.executor.
+        # indicator_workers`` in production; 1 = sequential). Kernels run
+        # concurrently; project-DB statements stay serialized by
+        # ``ThreadSafeConnection``, and the ready-set scheduler only submits a
+        # slug once every ``IndicatorResultInput`` dependency is terminal.
+        self._indicator_max_workers = max(1, indicator_max_workers)
         self._scenario_id = scenario_id
         self._network_mode = network_mode
         self._created_by = created_by
@@ -473,62 +484,11 @@ class Orchestrator:
             code_version=self._code_version,
         )
 
-        indicators_succeeded = 0
-        # Dependency-aware failure handling, mirroring the loader phase: a
-        # failed indicator blocks its transitive dependents. Without the skip,
-        # a composite whose producer failed THIS run would resolve
-        # ``find_current_succeeded_result_set`` to the PREVIOUS run's result
-        # set and land a "succeeded" composite mixing data epochs (e.g. new
-        # ingest distances for two components, pre-ingest for the third).
-        # The cascade covers OPTIONAL dependencies too: scheduled-and-failed is
-        # an incident (skip, don't mix epochs), unlike the not-scheduled case
-        # optionality models (no edge → absent-fallback still applies). Skipped
-        # slugs propagate into the set so the block cascades; the same set +
-        # ``disabled_slugs`` feeds the resolver's ``unavailable_upstreams``
-        # invariant, so even a dispatcher bug cannot serve a stale result_set.
-        failed_slugs: set[str] = set()
-        for idx, (slug, tid) in enumerate(
-            zip(plan.indicator_slugs, plan.indicator_task_ids, strict=True)
-        ):
-            if self._is_cancelled(run_id):
-                cancelled = True
-                self._cancel_remaining(plan.indicator_task_ids[idx:])
-                break
-
-            # Block only on IN-RUN incidents. Disabled deps are deliberately
-            # NOT blocking here: the planner schedules a consumer whose
-            # disabled dep is optional precisely so it computes via the
-            # absent-fallback — the resolver's ``unavailable_upstreams`` check
-            # guarantees the frozen result_set is never served (and raises if
-            # a required-disabled dep ever reaches dispatch via a stale plan).
-            blocking_slugs = result_dependency_slugs(slug) & failed_slugs
-            if blocking_slugs:
-                any_failed = True
-                failed_slugs.add(slug)
-                self._complete(
-                    tid,
-                    "skipped",
-                    error=f"upstream indicator failed: {sorted(blocking_slugs)}",
-                )
-                continue
-
-            self._transition_ready(tid)
-            self._mark_running(tid)
-            try:
-                rs = worker.run_indicator(
-                    slug,
-                    task_id=tid,
-                    scenario_id=self._scenario_id,
-                    network_mode=self._network_mode,
-                    parameters_json=self._params_by_slug.get(slug),
-                    unavailable_upstreams=self._disabled_slugs | failed_slugs,
-                )
-                self._complete(tid, "succeeded", indicator_result_set_id=rs.id)
-                indicators_succeeded += 1
-            except Exception as exc:
-                any_failed = True
-                failed_slugs.add(slug)
-                self._complete(tid, "failed", error=str(exc))
+        indicators_succeeded, indicators_failed, cancelled = self._dispatch_indicators(
+            run_id, plan, worker
+        )
+        if indicators_failed:
+            any_failed = True
 
         if cancelled:
             return "cancelled"
@@ -540,6 +500,136 @@ class Orchestrator:
                 return "failed"
             return "partial_success"
         return "succeeded"
+
+    def _dispatch_indicators(
+        self, run_id: RunId, plan: ApplyDagPlan, worker: IndicatorWorker
+    ) -> tuple[int, bool, bool]:
+        """Indicator phase: ready-set scheduling over a bounded thread pool.
+
+        Returns ``(succeeded_count, any_failed, cancelled)``.
+
+        - **Ordering**: ``graphlib.TopologicalSorter`` releases a slug only when
+          every ``IndicatorResultInput`` dependency scheduled in this run is
+          terminal — so a consumer's ``unavailable_upstreams`` snapshot at
+          submission is final for its own dependencies, and independent slugs
+          run concurrently (up to ``indicator_max_workers``).
+        - **Threading model**: worker threads run ONLY ``worker.run_indicator``
+          (the project backend is a per-thread-cursor ``ThreadSafeConnection``;
+          statements serialize, kernels parallelize). Every task-row transition
+          + SSE publish stays on this dispatch thread.
+        - **Failure cascade**: a failed/skipped slug blocks its dependents
+          (required AND optional edges — scheduled-and-failed is an incident,
+          not the "absent" case optionality models). Disabled deps do NOT block
+          (the planner schedules optional consumers for the absent-fallback);
+          they are enforced by the resolver's ``unavailable_upstreams``.
+        - **Cancellation**: polled between scheduling steps (the per-task
+          boundary, same budget as sequential dispatch). In-flight kernels
+          finish and their outcomes are recorded truthfully; never-submitted
+          tasks transition to ``cancelled``.
+        """
+        tid_by_slug = dict(
+            zip(plan.indicator_slugs, plan.indicator_task_ids, strict=True)
+        )
+        run_slugs = set(plan.indicator_slugs)
+
+        sorter: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter()
+        for slug in plan.indicator_slugs:
+            sorter.add(slug, *sorted(result_dependency_slugs(slug) & run_slugs))
+        sorter.prepare()
+
+        max_workers = max(
+            1, min(self._indicator_max_workers, len(plan.indicator_slugs) or 1)
+        )
+
+        succeeded = 0
+        any_failed = False
+        cancelled = False
+        failed_slugs: set[str] = set()
+        terminal: set[str] = set()
+        ready: deque[str] = deque()
+        in_flight: dict[_cf.Future[Any], str] = {}
+
+        def _settle(fut: _cf.Future[Any], slug: str) -> None:
+            """Record one finished future's outcome (dispatch thread only)."""
+            nonlocal succeeded, any_failed
+            try:
+                rs = fut.result()
+                self._complete(
+                    tid_by_slug[slug], "succeeded", indicator_result_set_id=rs.id
+                )
+                succeeded += 1
+            except Exception as exc:  # noqa: BLE001 — task-scoped failure
+                any_failed = True
+                failed_slugs.add(slug)
+                self._complete(tid_by_slug[slug], "failed", error=str(exc))
+            terminal.add(slug)
+            sorter.done(slug)
+
+        with _cf.ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="indicator"
+        ) as pool:
+            while sorter.is_active() or ready or in_flight:
+                if self._is_cancelled(run_id):
+                    cancelled = True
+                    break
+                ready.extend(sorter.get_ready())
+                while ready and len(in_flight) < max_workers:
+                    slug = ready.popleft()
+                    blocking = result_dependency_slugs(slug) & failed_slugs
+                    if blocking:
+                        any_failed = True
+                        failed_slugs.add(slug)
+                        terminal.add(slug)
+                        self._complete(
+                            tid_by_slug[slug],
+                            "skipped",
+                            error=(f"upstream indicator failed: {sorted(blocking)}"),
+                        )
+                        sorter.done(slug)
+                        continue
+                    tid = tid_by_slug[slug]
+                    self._transition_ready(tid)
+                    self._mark_running(tid)
+                    # Snapshot is final for THIS slug: all its in-run deps are
+                    # already terminal (the sorter released it), so later
+                    # failures of unrelated slugs can't affect it.
+                    unavailable = set(self._disabled_slugs | failed_slugs)
+                    in_flight[
+                        pool.submit(
+                            worker.run_indicator,
+                            slug,
+                            task_id=tid,
+                            scenario_id=self._scenario_id,
+                            network_mode=self._network_mode,
+                            parameters_json=self._params_by_slug.get(slug),
+                            unavailable_upstreams=unavailable,
+                        )
+                    ] = slug
+                if not in_flight:
+                    if not ready:
+                        # Defensive: acyclic + prepared graphs always yield
+                        # ready or in-flight work while active.
+                        break
+                    continue
+                done, _ = _cf.wait(set(in_flight), return_when=_cf.FIRST_COMPLETED)
+                for fut in done:
+                    _settle(fut, in_flight.pop(fut))
+
+            # Drain: submitted kernels are all actively running (submission is
+            # capacity-bounded), so let them finish and record their outcomes.
+            for fut, slug in list(in_flight.items()):
+                _settle(fut, slug)
+            in_flight.clear()
+
+        if cancelled:
+            self._cancel_remaining(
+                [
+                    tid_by_slug[slug]
+                    for slug in plan.indicator_slugs
+                    if slug not in terminal
+                ]
+            )
+        return succeeded, any_failed, cancelled
 
     # ---- helpers that emit SSE events on transitions ----------------
 

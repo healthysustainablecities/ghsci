@@ -81,7 +81,7 @@ The single `derive` step:
 2. Rebuild the OSMnx graph from the upstream `network` sentinel
    feature's GeoArrow GeoParquet `nodes.parquet` + `edges.parquet`
    (`attributes_json["nodes_path"]` / `["edges_path"]`), via the shared
-   `_network_io.load_network_graph` helper.
+   `_network_result.load_network_graph` helper (over `ghsci.spatial.network_io`).
 3. Load grid_cell features from the upstream `raster_grid` loader
    (raises if zero), then reproject each cell polygon from `grid_crs`
    into the network's CRS (the network CRS is read from the graph and

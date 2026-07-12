@@ -58,7 +58,6 @@ from shapely.strtree import STRtree
 from ghsci.loaders.builtins import _open_space_def as osdef
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
-from ghsci.loaders.builtins._geo import reproject
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
 from ghsci.loaders.decorator import source_loader
@@ -67,6 +66,7 @@ from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
 from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.settings.threshold import Threshold
+from ghsci.spatial.geo import reproject
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
