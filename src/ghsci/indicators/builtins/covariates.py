@@ -191,7 +191,7 @@ def _count_region_intersections(
     sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
     if sentinel is None:
         return None
-    graph, rx_graph, _coords, kdtree, _nid_to_idx = _routing_structures(sentinel)
+    graph, rx_graph, kdtree, _nid_to_idx, _edge_index = _routing_structures(sentinel)
     if kdtree is None:
         return None
     points = _intersection_points(
