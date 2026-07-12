@@ -665,3 +665,252 @@ def test_indicator_only_run_with_all_indicators_failed_is_failed(
     )
     tasks = global_backend.task.list_for_run(final.id)
     assert [t.status for t in tasks] == ["failed"]
+
+
+@pytest.mark.integration
+def test_failed_producer_skips_dependent_composite(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """A composite whose required ``IndicatorResultInput`` producer failed in
+    THIS run is skipped — it must not fall back to the producer's result_set
+    from a PREVIOUS run and land a "succeeded" composite mixing data epochs.
+    Also verifies the producer→composite task edge is persisted on the DAG."""
+    from collections.abc import Iterator as _Iterator
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        FeatureInput,
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+    )
+    from ghsci.storage.ids import TaskId
+
+    global_backend, project_backend, project_id = backends
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    project_backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+
+    composite_ran = False
+
+    @indicator(
+        slug="orchtest_producer",
+        name="producer that raises",
+        computation_kind="direct",
+        result_grain="region",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={"region": FeatureInput(feature_type_slug="region")},
+    )
+    def _producer(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        raise RuntimeError("forced producer failure")
+
+    @indicator(
+        slug="orchtest_dependent",
+        name="composite on the failing producer",
+        computation_kind="composite",
+        result_grain="region",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={
+            "up": IndicatorResultInput(dependency_indicator_slug="orchtest_producer")
+        },
+    )
+    def _dependent(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        nonlocal composite_ran
+        composite_ran = True
+        return iter(())
+
+    try:
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        # Mixed-epoch bait: a prior succeeded producer result_set. Without the
+        # skip cascade, the composite's input resolution would find it and the
+        # composite would "succeed" against the stale epoch.
+        prior = project_backend.indicator_result.open_result_set(
+            indicator_slug="orchtest_producer",
+            task_id=TaskId(_uuid4()),
+            scenario_id=None,
+            config_snapshot_id=snap.id,
+            parameters_hash="prior",
+            parameters_json={},
+            input_fingerprint="prior",
+            code_version="test",
+        )
+        project_backend.indicator_result.complete_result_set(
+            prior.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[],
+            indicator_slugs=["orchtest_producer", "orchtest_dependent"],
+            sources={},
+            params_by_role={},
+        )
+        final = orch.run()
+    finally:
+        indicator_registry.unregister("orchtest_producer")
+        indicator_registry.unregister("orchtest_dependent")
+
+    assert final.status == "failed"
+    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    assert tasks["orchtest_producer"].status == "failed"
+    dependent = tasks["orchtest_dependent"]
+    assert dependent.status == "skipped"
+    assert "upstream indicator failed" in (dependent.error or "")
+    assert dependent.indicator_result_set_id is None
+    # Producer→composite edge persisted on the task DAG.
+    assert tasks["orchtest_producer"].id in dependent.depends_on_task_ids
+    # The composite kernel never executed and no result_set was opened for it.
+    assert not composite_ran
+    assert (
+        project_backend.indicator_result.find_current_succeeded_result_set(
+            indicator_slug="orchtest_dependent", scenario_id=None
+        )
+        is None
+    )
+
+
+@pytest.mark.integration
+def test_failed_optional_producer_skips_dependent_consumer(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """The skip cascade covers OPTIONAL ``IndicatorResultInput`` deps too: a
+    scheduled-and-failed optional producer (the ``sp_access_pt_any_score.gtfs``
+    shape) skips its consumer instead of letting it consume the producer's
+    PREVIOUS-run result_set — the optional-path epoch-mixing residual. The
+    absent-fallback still applies only when the producer isn't scheduled."""
+    from collections.abc import Iterator as _Iterator
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        FeatureInput,
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+    )
+    from ghsci.storage.ids import TaskId
+
+    global_backend, project_backend, project_id = backends
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    project_backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+
+    consumer_ran = False
+
+    @indicator(
+        slug="orchtest_opt_producer",
+        name="optional producer that raises",
+        computation_kind="direct",
+        result_grain="region",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={"region": FeatureInput(feature_type_slug="region")},
+    )
+    def _opt_producer(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        raise RuntimeError("forced optional-producer failure")
+
+    @indicator(
+        slug="orchtest_opt_consumer",
+        name="consumer with an optional input on the failing producer",
+        computation_kind="composite",
+        result_grain="region",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={
+            "up": IndicatorResultInput(
+                dependency_indicator_slug="orchtest_opt_producer",
+                required=False,
+            )
+        },
+    )
+    def _opt_consumer(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        nonlocal consumer_ran
+        consumer_ran = True
+        return iter(())
+
+    try:
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        # Mixed-epoch bait: without the optional-dep cascade the consumer would
+        # resolve this prior result_set and "succeed" against the stale epoch.
+        prior = project_backend.indicator_result.open_result_set(
+            indicator_slug="orchtest_opt_producer",
+            task_id=TaskId(_uuid4()),
+            scenario_id=None,
+            config_snapshot_id=snap.id,
+            parameters_hash="prior",
+            parameters_json={},
+            input_fingerprint="prior",
+            code_version="test",
+        )
+        project_backend.indicator_result.complete_result_set(
+            prior.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[],
+            indicator_slugs=["orchtest_opt_producer", "orchtest_opt_consumer"],
+            sources={},
+            params_by_role={},
+        )
+        final = orch.run()
+    finally:
+        indicator_registry.unregister("orchtest_opt_producer")
+        indicator_registry.unregister("orchtest_opt_consumer")
+
+    assert final.status == "failed"
+    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    assert tasks["orchtest_opt_producer"].status == "failed"
+    consumer = tasks["orchtest_opt_consumer"]
+    assert consumer.status == "skipped"
+    assert "upstream indicator failed" in (consumer.error or "")
+    # The optional edge is persisted on the task DAG too.
+    assert tasks["orchtest_opt_producer"].id in consumer.depends_on_task_ids
+    assert not consumer_ran

@@ -23,11 +23,29 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.indicators import indicator_registry
 from ghsci.loaders import loader_registry
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.registry import LoaderRegistry
 from ghsci.storage.ids import RunId, TaskId
 from ghsci.storage.interfaces.task import TaskKind, TaskWrite
+
+
+def result_dependency_slugs(slug: str) -> set[str]:
+    """Slugs this indicator reads via ``IndicatorResultInput`` (required AND
+    optional) — the producer→composite dependency edges. Persisted on the task
+    rows here and used by the orchestrator's skip cascade at dispatch. Optional
+    deps are included deliberately: a *scheduled-and-failed* optional producer
+    is an incident (skip the consumer, don't mix epochs), while a *not-scheduled*
+    one produces no edge/no skip because callers intersect with the run's
+    contents — preserving the absent-fallback path (e.g. no-GTFS pt_any)."""
+    from ghsci.indicators.idl import IndicatorResultInput
+
+    return {
+        inp.dependency_indicator_slug
+        for inp in indicator_registry.get_spec(slug).inputs.values()
+        if isinstance(inp, IndicatorResultInput)
+    }
 
 
 class ApplyDagPlan(BaseModel):
@@ -68,14 +86,15 @@ def build_apply_dag(
     against ``registry`` to expand the closure. Pass the global
     ``loader_registry`` (default) to resolve those upstreams.
 
-    Edges (slice 1):
+    Edges:
     - Each loader_step depends on the preceding loader_step in
       topological order. (This is conservative; the architecture's
       stricter edges based on ``upstream_loaders`` are equivalent
       for v1's linear chain region → grid → ghs_pop.)
-    - Each indicator_compute depends on every loader_step. (Also
-      conservative; the per-input dependency walk lands when the
-      catalog has more than one indicator.)
+    - Each indicator_compute depends on every loader_step (conservative),
+      plus the task of every ``IndicatorResultInput`` dependency (required
+      and optional) scheduled in the same run (the producer→composite edges
+      the orchestrator's skip cascade enforces at dispatch).
     """
     ordered = topological_order(loader_classes, registry=registry or loader_registry)
 
@@ -100,14 +119,24 @@ def build_apply_dag(
             )
         )
 
+    # Producer→composite edges: an indicator additionally depends on the task
+    # of every IndicatorResultInput dependency scheduled in this run
+    # (indicator_slugs is topologically ordered, so the producer's tid exists
+    # by the time its consumer is built).
+    tid_by_slug = dict(zip(indicator_slugs, indicator_task_ids, strict=True))
     for slug, tid in zip(indicator_slugs, indicator_task_ids, strict=True):
+        dep_tids = [
+            tid_by_slug[dep]
+            for dep in sorted(result_dependency_slugs(slug))
+            if dep in tid_by_slug
+        ]
         tasks.append(
             TaskWrite(
                 id=tid,
                 run_id=run_id,
                 kind=_INDICATOR,
                 node_ref=slug,
-                depends_on_task_ids=list(loader_task_ids),
+                depends_on_task_ids=list(loader_task_ids) + dep_tids,
             )
         )
 
