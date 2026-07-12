@@ -1143,6 +1143,193 @@ def test_indicator_code_version_is_stable_and_hex() -> None:
     assert all(c in "0123456789abcdef" for c in v1)
 
 
+def test_code_version_covers_shared_helper_modules() -> None:
+    """The code-identity hash folds in the cross-package helpers the kernels
+    import (accessibility graph I/O + reprojection under
+    ``ghsci.loaders.builtins``) — editing those must bust the result cache like
+    an in-package edit. The resolver fails loud on a moved/renamed module so
+    the list can't rot silently."""
+    files = dict(_input_fingerprint._shared_helper_files())  # noqa: SLF001
+    assert "ghsci.loaders.builtins._network_io" in files
+    assert "ghsci.loaders.builtins._geo" in files
+    assert all(path.is_file() for path in files.values())
+
+
+def test_kernel_error_not_masked_by_failed_completion(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the kernel raises AND marking the result_set failed also raises,
+    the kernel's exception must propagate (the task row records the root
+    cause) — not the cleanup failure."""
+    backend, project_id, snap_id = project_backend
+    indicator_registry.clear()
+
+    @indicator(
+        slug="m10test_boom",
+        name="kernel that raises",
+        computation_kind="direct",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={
+            "obs": ObservationInput(attribute_key="raw", feature_type_slug="grid_cell")
+        },
+    )
+    def _boom(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        raise RuntimeError("kernel boom")
+
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    def _cleanup_raises(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("db exploded during cleanup")
+
+    monkeypatch.setattr(
+        backend.indicator_result, "complete_result_set", _cleanup_raises
+    )
+    with pytest.raises(RuntimeError, match="kernel boom"):
+        worker.run_indicator("m10test_boom")
+
+
+# ---- unavailable_upstreams (run-scoped consistency invariant) -----------
+
+
+def test_unavailable_optional_upstream_resolves_to_empty_fallback(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    """An OPTIONAL dependency named in ``unavailable_upstreams`` (disabled, or
+    failed earlier in the run) resolves to the same empty fallback container as
+    a never-ran one — its frozen prior result_set is never served — and the
+    fingerprint differs from the healthy run so the cache flips correctly on
+    disable/re-enable."""
+    backend, project_id, snap_id = project_backend
+    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grids[i].id,
+                attribute_key="raw",
+                value_type="numeric",
+                value_numeric=float(10 * (i + 1)),
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+            for i in range(2)
+        ]
+    )
+
+    _register_test_indicators()
+
+    @indicator(
+        slug="m10test_opt_consumer",
+        name="consumer with an optional upstream",
+        computation_kind="composite",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=10000.0,
+        aggregation_method="mean",
+        inputs={
+            "up": IndicatorResultInput(
+                dependency_indicator_slug="m10test_upstream",
+                required=False,
+            ),
+        },
+    )
+    def _opt_consumer(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        for r in inputs["up"]:
+            yield IndicatorResultRow(
+                feature_id=r.feature_id, value=float(r.value_numeric)
+            )
+
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    up_rs = worker.run_indicator("m10test_upstream")
+    assert up_rs.status == "succeeded"
+
+    # Healthy control: the prior upstream result_set IS consumed.
+    healthy = worker.run_indicator("m10test_opt_consumer")
+    assert healthy.status == "succeeded"
+    assert len(backend.indicator_result.list_results(healthy.id)) == 2
+
+    # Unavailable upstream → empty fallback, never the frozen result_set;
+    # distinct fingerprint → a NEW result_set, not a cache hit on ``healthy``.
+    degraded = worker.run_indicator(
+        "m10test_opt_consumer",
+        unavailable_upstreams={"m10test_upstream"},
+    )
+    assert degraded.status == "succeeded"
+    assert degraded.id != healthy.id
+    assert degraded.input_fingerprint != healthy.input_fingerprint
+    assert backend.indicator_result.list_results(degraded.id) == []
+
+
+def test_unavailable_required_upstream_raises_instead_of_serving_stale(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    """A REQUIRED dependency named in ``unavailable_upstreams`` raises loud —
+    even when a prior succeeded result_set exists — instead of silently mixing
+    a live consumer with dead upstream data (the planner/skip-cascade should
+    have prevented scheduling; direct calls must not bypass the guard)."""
+    backend, project_id, snap_id = project_backend
+    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grids[0].id,
+                attribute_key="raw",
+                value_type="numeric",
+                value_numeric=10.0,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+        ]
+    )
+    _register_test_indicators()
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+    up_rs = worker.run_indicator("m10test_upstream")
+    assert up_rs.status == "succeeded"
+
+    from ghsci.indicators.worker import IndicatorWorkerError
+
+    with pytest.raises(IndicatorWorkerError, match="unavailable this run"):
+        worker.run_indicator(
+            "m10test_composite",
+            unavailable_upstreams={"m10test_upstream"},
+        )
+
+
 def test_worker_recomputes_when_indicator_code_version_changes(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
     monkeypatch: pytest.MonkeyPatch,

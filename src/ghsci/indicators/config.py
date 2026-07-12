@@ -18,10 +18,12 @@ if TYPE_CHECKING:
     from ghsci.settings.project_config import ProjectConfig
 
 
-def filter_disabled(slugs: list[str], project_config: ProjectConfig) -> list[str]:
-    """Drop slugs the project turned off via ``indicators.disabled`` (variant
-    selection). Order preserved. Validates that every disabled slug is real
-    (a typo would silently keep computing the slug otherwise)."""
+def disabled_slugs(project_config: ProjectConfig) -> set[str]:
+    """Validated ``indicators.disabled`` set. The planner treats these as
+    unschedulable, so composites whose required dependency is disabled cascade
+    out of the run instead of failing at compute (or silently consuming a
+    frozen prior result). Validates that every disabled slug is real (a typo
+    would silently keep computing the slug otherwise)."""
     from ghsci.indicators import indicator_registry
 
     disabled = set(project_config.indicators.disabled)
@@ -31,7 +33,7 @@ def filter_disabled(slugs: list[str], project_config: ProjectConfig) -> list[str
             raise UnresolvableConfigError(
                 f"indicators.disabled references unknown slug(s) {sorted(unknown)}"
             )
-    return [s for s in slugs if s not in disabled]
+    return disabled
 
 
 # Thematic config values seeded into every schedulable indicator whose

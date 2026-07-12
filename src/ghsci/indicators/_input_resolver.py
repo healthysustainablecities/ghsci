@@ -90,6 +90,7 @@ class InputResolver:
         *,
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
+        unavailable_upstreams: set[str] | None = None,
     ) -> dict[str, _ResolvedInput]:
         """Resolve every declared input through the project backend's repository
         ports.
@@ -100,7 +101,19 @@ class InputResolver:
         depth=1) and ``data`` becomes ``dict[parent_feature_id, list[Row]]``.
         Sidecar fields capture the relationship rows + upstream result_set so the
         fingerprint reflects them.
+
+        ``unavailable_upstreams`` is the run-scoped consistency invariant: slugs
+        whose result_sets must NOT be served this run — indicators the project
+        disabled plus indicators that failed/skipped earlier in the same run.
+        This is the single compute-path consumption point for upstream results,
+        so enforcing it here holds for any dispatcher (sequential, the future
+        parallel pool, direct worker calls). An unavailable *optional* dependency
+        resolves to the same empty fallback container as a never-ran one; an
+        unavailable *required* dependency raises (the planner/skip-cascade should
+        have prevented scheduling — consuming a frozen prior result would
+        silently mix data epochs).
         """
+        unavailable = unavailable_upstreams or set()
         # Slice 3: when an IndicatorResultInput declares
         # aggregation='weighted_mean' + weight_input=<alias>, the sibling
         # ObservationInput is consumed BY the weighted-mean aggregation (the SQL
@@ -160,6 +173,20 @@ class InputResolver:
                 child_type_slug = input_obj.feature_type_slug
                 upstream_rs = None
             elif isinstance(input_obj, IndicatorResultInput):
+                if input_obj.dependency_indicator_slug in unavailable:
+                    if not input_obj.required:
+                        # Same fallback shape as a never-ran optional dependency
+                        # — the kernel's absent-input path, never the frozen
+                        # prior result_set.
+                        out[alias] = _ResolvedInput(data=_empty_ir_container(input_obj))
+                        continue
+                    raise IndicatorWorkerError(
+                        f"IndicatorResultInput {alias!r} on indicator "
+                        f"{spec.slug!r}: dependency "
+                        f"{input_obj.dependency_indicator_slug!r} is unavailable "
+                        "this run (disabled or failed upstream); refusing to "
+                        "serve its prior result_set (stale-epoch guard)"
+                    )
                 upstream_rs = (
                     self._backend.indicator_result.find_current_succeeded_result_set(
                         indicator_slug=input_obj.dependency_indicator_slug,
