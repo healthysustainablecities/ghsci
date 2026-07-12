@@ -74,9 +74,12 @@ from ghsci.indicators.builtins._accessibility_config import (
 )
 from ghsci.indicators.builtins._accessibility_core import (
     _batch_nearest_distance,
+    _build_edge_index,
     _build_rx_network,
+    _EdgeIndex,
     _interpolate_density,
     _interpolate_distance,
+    _points_near_network,
     _reachable_nodes,
     _reproject,
     _snap_points_to_nodes,
@@ -97,34 +100,47 @@ from ghsci.indicators.idl import (
 
 def _routing_structures(
     sentinel_feature: Any,
-) -> tuple[Any, Any, Any, Any, dict[Any, int]]:
-    """``(osmnx_graph, rx_graph, node_coords, kdtree, nid_to_idx)`` for the
-    network the sentinel feature points at.
+) -> tuple[Any, Any, Any, dict[Any, int], _EdgeIndex]:
+    """``(osmnx_graph, rx_graph, kdtree, nid_to_idx, edge_index)`` for the network the
+    sentinel feature points at.
+
+    ``_build_rx_network`` no longer returns a node-coordinate array at all — nobody
+    consumed it, and ``kdtree.data`` already exposes the same coordinates.
+
+    The KDTree snaps ORIGINS (sample points, which sit on the network); the edge index
+    snaps DESTINATIONS to their nearest edge so the walk along the street to the door can
+    be charged (see ``_batch_nearest_distance``).
 
     The osmnx graph is loaded via ``_network_io.load_network_graph_from_feature``
     — which is memoized at the artifact-content level (one parquet read +
     ``graph_from_gdfs`` per network artifact, reused across the sibling
     producers in this process). The rustworkx ``PyGraph`` + KDTree are rebuilt
-    per call (O(V+E), cheap) over that shared graph; the expensive part is the
-    memoized load, not this rebuild.
+    per call (O(V+E), cheap) over that shared graph. The edge index is NOT cheap
+    (~0.35 s of STRtree build on a city network) and is memoized on the graph
+    itself — see ``_build_edge_index``.
     """
     from ghsci.loaders.builtins._network_io import load_network_graph_from_feature
 
     graph = load_network_graph_from_feature(sentinel_feature)
-    rx_graph, coords, kdtree, nid_to_idx = _build_rx_network(graph)
-    return graph, rx_graph, coords, kdtree, nid_to_idx
+    rx_graph, kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
+    return graph, rx_graph, kdtree, nid_to_idx, edge_index
 
 
 @dataclass(frozen=True)
 class _RoutingCtx:
     """The shared inputs every accessibility producer needs: the network
-    sentinel + rebuilt routing structures + snapped sample points + CRS."""
+    sentinel + rebuilt routing structures + snapped sample points + CRS.
+
+    The raw ``[(sp_id, Point), …]`` list is deliberately NOT carried: producers consume
+    sample points only as ``sp_node_ids`` / ``sp_endpoints`` (already snapped to the
+    graph), so holding the un-snapped points too was a field nothing read."""
 
     sentinel: Any
     graph: Any
     rx_graph: Any
     kdtree: Any
-    sample_points: list[tuple[Any, shapely.geometry.Point]]
+    edge_index: _EdgeIndex
     sp_node_ids: list[tuple[Any, int]]
     sp_endpoints: dict[Any, _SPEndpoints]
     net_crs: str
@@ -141,7 +157,7 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
     sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
     if sentinel is None:
         return None
-    graph, rx_graph, _coords, kdtree, nid_to_idx = _routing_structures(sentinel)
+    graph, rx_graph, kdtree, nid_to_idx, edge_index = _routing_structures(sentinel)
     if kdtree is None:
         return None
     sample_points = _load_sample_points(inputs["sample_points"])
@@ -152,7 +168,7 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
         graph=graph,
         rx_graph=rx_graph,
         kdtree=kdtree,
-        sample_points=sample_points,
+        edge_index=edge_index,
         sp_node_ids=_map_sample_points_to_nodes(kdtree, sample_points),
         sp_endpoints=_load_sample_point_endpoints(inputs["sample_points"], nid_to_idx),
         net_crs=_net_crs(graph),
@@ -220,6 +236,12 @@ def _load_sample_point_endpoints(
 #: to park size (measured on Las Palmas: large-park access 0.38× legacy).
 _POLYGON_ENTRY_INTERVAL_M = 20.0
 
+#: A polygon entry point further than this from any street is not a usable entrance.
+#: Legacy's open-space gate (``_06``: ``ST_DWithin(n.geom, l.geom, 30)``, whence the
+#: ``aos_public_*_nodes_30m_line`` table names). Without it, a boundary point in the middle
+#: of a ravine still snaps to *some* edge and lets the park be "reached" from there.
+_POLYGON_ENTRY_NETWORK_GATE_M = 30.0
+
 
 def _polygon_entry_points(
     geom: Any, interval_m: float = _POLYGON_ENTRY_INTERVAL_M
@@ -245,14 +267,28 @@ def _polygon_entry_points(
 
 
 def _filter_destinations(
-    destination_rows: list[Any], dest: _DestSpec, src_crs: str, network_crs: str
+    destination_rows: list[Any],
+    dest: _DestSpec,
+    src_crs: str,
+    network_crs: str,
+    *,
+    edge_index: _EdgeIndex,
 ) -> Iterable[shapely.geometry.Point]:
-    """Yield destination points (in network CRS) matching the category
-    criterion. POIs/pt_stops are points; polygon destinations (open_space)
-    expand to pseudo entry points every 20 m along their exterior rings —
-    the published GHSCI methodology (legacy ``aos_nodes``). Entry points are
-    generated in the METRIC network CRS (the 20 m spacing must be metres, and
-    the stored open_space polygons are geographic 4326)."""
+    """Yield destination points (in network CRS) matching the category criterion.
+
+    POIs/pt_stops are points and pass through unconditionally — legacy snaps them with no
+    proximity gate. Polygon destinations (open_space) expand to pseudo entry points every
+    20 m along their exterior rings (legacy ``aos_nodes``), and those entry points are then
+    **gated to within 30 m of a street** (legacy ``_06``'s ``ST_DWithin(...,30)``, whence
+    ``aos_public_*_nodes_30m_line``). Ungated, a boundary point stranded in a ravine still
+    snaps to some edge and lets the park be "reached" from there.
+
+    ``edge_index`` is REQUIRED, not defaulted: an optional gate is a gate that silently
+    stops running when a caller forgets it, and this one is the difference between 732 and
+    748 reachable Las Palmas parks.
+
+    Entry points are generated in the METRIC network CRS (the 20 m spacing and the 30 m gate
+    must be metres; the stored open_space polygons are geographic 4326)."""
     for feat in destination_rows:
         if feat.type_slug != dest.type_slug:
             continue
@@ -263,7 +299,11 @@ def _filter_destinations(
             yield _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
             continue
         metric_geom = _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
-        yield from _polygon_entry_points(metric_geom)
+        yield from _points_near_network(
+            edge_index,
+            list(_polygon_entry_points(metric_geom)),
+            _POLYGON_ENTRY_NETWORK_GATE_M,
+        )
 
 
 def _matches_predicate(feat: Any, dest: _DestSpec) -> bool:
@@ -306,7 +346,13 @@ def _distance_kernel(
         return
 
     destinations = list(
-        _filter_destinations(inputs["destinations"], dest, _CURATED_CRS, ctx.net_crs)
+        _filter_destinations(
+            inputs["destinations"],
+            dest,
+            _CURATED_CRS,
+            ctx.net_crs,
+            edge_index=ctx.edge_index,
+        )
     )
     if not destinations:
         # No destinations of this category in the AOI (e.g. a no-GTFS project
@@ -317,7 +363,7 @@ def _distance_kernel(
 
     distances = _batch_nearest_distance(
         rx_graph=ctx.rx_graph,
-        kdtree=ctx.kdtree,
+        edge_index=ctx.edge_index,
         destinations=destinations,
         max_distance_m=params.accessibility_distance_m,
     )
