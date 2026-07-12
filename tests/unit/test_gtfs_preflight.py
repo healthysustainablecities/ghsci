@@ -230,3 +230,235 @@ def test_missing_stop_times_values_warns_about_interpolation(tmp_path: Path) -> 
 
     assert result.status == "warning"
     assert any("neither arrival_time nor departure_time" in w for w in result.warnings)
+
+
+# ---- Preflight and the loader must agree on the analysed service days ----
+#
+# The preflight's whole promise (its module docstring) is: "can the configured feed be
+# ingested by GtfsLoader for the chosen service day and time window?" A day constraint
+# that only the LOADER enforces breaks that promise — the settings UI reports a green
+# feed and apply then refuses it, and every date it suggests fails too. Both resolve the
+# days through the shared `resolve_service_days`, and these lock that.
+
+
+@pytest.mark.unit
+def test_a_representative_date_outside_the_analysed_days_is_an_error(
+    tmp_path: Path,
+) -> None:
+    """2024-01-17 is a Wednesday; `saturday_daytime` analyses Saturdays. The loader
+    rejects this — so preflight must too, rather than green-lighting it."""
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(feed)
+
+    result = preflight_gtfs_feed(_request(feed, time_window="saturday_daytime"))
+
+    assert result.status == "error"
+    assert any("wednesday" in e and "saturday" in e for e in result.errors), (
+        result.errors
+    )
+
+
+@pytest.mark.unit
+def test_suggested_dates_are_only_dates_the_loader_will_accept(tmp_path: Path) -> None:
+    """Suggesting a Wednesday for a Saturday analysis walks the user into a wall: they
+    take the suggestion, and apply rejects it for the same reason."""
+    from datetime import datetime
+
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(feed)
+
+    result = preflight_gtfs_feed(_request(feed, time_window="saturday_daytime"))
+
+    assert all(
+        datetime.strptime(d, "%Y%m%d").weekday() == 5  # noqa: PLR2004
+        for d in result.suggested_dates
+    ), result.suggested_dates
+
+
+@pytest.mark.unit
+def test_explicit_service_days_override_the_window_in_preflight_too(
+    tmp_path: Path,
+) -> None:
+    """`service_days` is on the request precisely so preflight resolves the SAME days the
+    loader will. An explicit override must win here exactly as it does there."""
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(feed)
+
+    # A Wednesday date under a Saturday window: rejected by default (see the test
+    # above), but the operator overrode the analysed days to include Wednesday — so the
+    # DAY complaint must disappear. (The fixture still has no trips in
+    # saturday_daytime's 09:00-18:00 band, which is a separate, legitimate error — this
+    # asserts on the day check specifically, not on a clean bill of health.)
+    without = preflight_gtfs_feed(_request(feed, time_window="saturday_daytime"))
+    with_override = preflight_gtfs_feed(
+        _request(feed, time_window="saturday_daytime", service_days=("wednesday",))
+    )
+
+    assert any("wednesday" in e and "saturday" in e for e in without.errors)
+    assert not any("is a wednesday" in e for e in with_override.errors), (
+        with_override.errors
+    )
+
+
+@pytest.mark.unit
+def test_preflight_accepts_an_explicit_time_band(tmp_path: Path) -> None:
+    """The whole point of opening the vocabulary: a band TCQSM does not name must work
+    through the preflight path too, not just the loader."""
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(feed)
+
+    result = preflight_gtfs_feed(
+        _request(feed, time_window={"start": "06:30:00", "end": "20:00:00"})
+    )
+
+    assert result.status == "ok", result.errors
+    assert result.summary.in_window_trip_count > 0
+
+
+@pytest.mark.unit
+def test_a_date_range_outside_the_feeds_calendar_is_an_error(tmp_path: Path) -> None:
+    """The headway is averaged over EVERY analysis date, not just representative_date. A
+    range landing outside the feed's calendar yields dates with no active service: every
+    stop gets a null headway and the apply emits ZERO pt_stops — the public-transport
+    layer silently vanishes while preflight reports the feed as fine.
+
+    The loader cannot catch this (it cannot tell "wrong dates" from "no transit here"),
+    so the preflight must."""
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(feed)
+
+    result = preflight_gtfs_feed(
+        _request(
+            feed, date_range=("20990101", "20990201")
+        )  # long after the fixture ends
+    )
+
+    assert result.status == "error"
+    assert any("No GTFS service runs on ANY date" in e for e in result.errors), (
+        result.errors
+    )
+
+
+@pytest.mark.unit
+def test_a_date_range_inside_the_feeds_calendar_is_accepted(tmp_path: Path) -> None:
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(feed)
+
+    result = preflight_gtfs_feed(_request(feed, date_range=("20240115", "20240120")))
+
+    assert not any("No GTFS service runs" in e for e in result.errors), result.errors
+
+
+@pytest.mark.unit
+def test_feed_times_the_headway_engine_cannot_read_are_reported(tmp_path: Path) -> None:
+    """The gate parses feed times with pandas; the engine uses gtfs-kit's stricter
+    int(HH):int(MM):int(SS). A row like "0730" is admitted by one and dropped by the
+    other, so a stop served only by such trips is emitted with a NULL headway and reads
+    as "no frequent service" — silently.
+
+    We keep the stop (it exists; its frequency is genuinely unknown), but the operator
+    must be TOLD. Silence is the defect, not the retention."""
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(
+        feed,
+        {
+            "stop_times.txt": (
+                "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+                # "0730" has no colons: pandas parses it, gtfs-kit does not.
+                "t1,0730,0730,s1,1\n"
+                "t1,08:00:00,08:00:00,s1,2\n"
+            )
+        },
+    )
+
+    result = preflight_gtfs_feed(_request(feed))
+
+    assert any("headway engine cannot read" in w for w in result.warnings), (
+        result.warnings
+    )
+
+
+# ---------------------------------------------------------------------
+# The preflight must report the methodology the LOADER will actually use.
+# ---------------------------------------------------------------------
+
+
+def test_partially_populated_direction_id_reports_the_split_as_unusable(
+    tmp_path: Path,
+) -> None:
+    """A feed where SOME active trips carry ``direction_id`` and some do not.
+
+    The loader requires EVERY active trip to carry one (``direction_ids_complete``),
+    because gtfs-kit DISCARDS null-direction trips when splitting — so a partial feed
+    would lose every trip on the routes that left the field blank, and the stops served
+    only by those. The loader therefore downgrades to pooled headways.
+
+    The preflight used to accept ANY non-blank value, so it rendered "Direction split:
+    Available" for exactly this feed while the run silently pooled. A preflight that
+    reports a methodology the apply does not use is worse than no preflight — and it is
+    the drift class ``_gtfs_calendar`` exists to prevent."""
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(
+        feed,
+        {
+            "trips.txt": (
+                "route_id,service_id,trip_id,direction_id\n"
+                "r1,wk,t1,0\n"
+                "r1,wk,t2,\n"  # blank — routine on merged feeds / loop routes
+            )
+        },
+    )
+
+    result = preflight_gtfs_feed(_request(feed))
+
+    assert result.summary.direction_split_usable is False
+    assert any("direction_id" in w for w in result.warnings), result.warnings
+
+
+def test_fully_populated_direction_id_still_reports_the_split_as_usable(
+    tmp_path: Path,
+) -> None:
+    """The other side of the rule — the base fixture populates every trip."""
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(feed)
+
+    result = preflight_gtfs_feed(_request(feed))
+
+    assert result.summary.direction_split_usable is True
+    assert not any("direction_id" in w for w in result.warnings), result.warnings
+
+
+def test_suggested_dates_from_calendar_dates_respect_the_service_days(
+    tmp_path: Path,
+) -> None:
+    """``calendar_dates.txt`` alone is a valid feed, and its suggestions were UNFILTERED.
+
+    A Saturday analysis of such a feed got a list of weekdays — which
+    ``GtfsLoaderParams._representative_date_is_a_service_day`` then rejects. The preflight
+    was handing the user dates guaranteed to fail, which is the exact loop ``service_days``
+    was added to break. (The ``calendar.txt`` branch already filtered; only this one did
+    not, so the bug needed a calendar-less feed to surface.)
+
+    2024-01-15..19 are Mon–Fri; 2024-01-20 is a Saturday."""
+    feed = tmp_path / "feed.zip"
+    _write_gtfs(
+        feed,
+        {
+            "calendar.txt": None,  # calendar_dates-only feed
+            "calendar_dates.txt": (
+                "service_id,date,exception_type\n"
+                "wk,20240115,1\n"  # Monday
+                "wk,20240116,1\n"  # Tuesday
+                "wk,20240120,1\n"  # SATURDAY
+            ),
+        },
+    )
+
+    # A Saturday analysis, with a weekday representative_date -> rejected, and the
+    # suggestions offered must all be Saturdays.
+    result = preflight_gtfs_feed(
+        _request(feed, representative_date="20240117", time_window="saturday_daytime")
+    )
+
+    assert result.status == "error"
+    assert result.suggested_dates == ["20240120"], result.suggested_dates

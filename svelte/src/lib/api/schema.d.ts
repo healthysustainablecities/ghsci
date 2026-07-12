@@ -1357,9 +1357,15 @@ export interface components {
             /**
              * Time Window
              * @default weekday_am_peak
-             * @enum {string}
              */
-            time_window: "weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime";
+            time_window: ("weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime") | components["schemas"]["TimeOfDayWindow"];
+            /** Date Range */
+            date_range?: [
+                string,
+                string
+            ] | null;
+            /** Service Days */
+            service_days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[] | null;
             /** Route Types */
             route_types?: (0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 11 | 12)[] | null;
             /** Agency Ids */
@@ -1397,9 +1403,15 @@ export interface components {
             /**
              * Time Window
              * @default weekday_am_peak
-             * @enum {string}
              */
-            time_window: "weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime";
+            time_window: ("weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime") | components["schemas"]["TimeOfDayWindow"];
+            /** Date Range */
+            date_range?: [
+                string,
+                string
+            ] | null;
+            /** Service Days */
+            service_days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[] | null;
             /** Country Code */
             country_code?: string | null;
             /** Route Types */
@@ -1923,6 +1935,33 @@ export interface components {
             created_at: string;
             /** Error */
             error: string | null;
+        };
+        /**
+         * TimeOfDayWindow
+         * @description An explicit ``HH:MM:SS`` measurement band — for every window TCQSM does
+         *     not name (e.g. a 06:30–20:00 service day).
+         *
+         *     Two rules, both enforced by the validator, both there because breaking either
+         *     yields **null headways and 0% frequent-service access with no error**:
+         *
+         *     1. ``HH:MM:SS`` only — the grammar gtfs-kit's ``compute_stop_stats`` actually reads.
+         *        ``end`` may exceed 24 h (GTFS encodes a post-midnight departure on the previous
+         *        service day as ``25:30:00``), but nothing looser parses.
+         *     2. **A window crossing midnight uses that >24h notation** (``22:00:00`` →
+         *        ``30:00:00``, as ``weekday_night`` does), **never a wrap-around**
+         *        (``22:00:00`` → ``06:00:00``).
+         *
+         *     NOTE for future edits: do NOT validate these with ``pd.to_timedelta``. The rest of
+         *     the GTFS path parses *feed* times with pandas, and it is tempting to reuse it here —
+         *     but pandas' grammar is strictly wider than the engine's, and that gap is a silent
+         *     data-loss bug (it accepts ``"7h"``, ``"0"``, ``"07:00:00.5"``). The bounds must be
+         *     parsed by whatever computes the headway.
+         */
+        TimeOfDayWindow: {
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
         };
         /**
          * UploadProfileInfo

@@ -11,7 +11,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: GtfsLoaderParams
 parameters_fields:
-  [agency_ids, feature_type_id, feed_paths, fetch_cache_dir, fetch_feeds, interpolate_stop_times, legacy_no_direction_split, region_record_ref, representative_date, route_types, source_record_ref_prefix, threshold_class, time_window, transitland_api_key]
+  [agency_ids, date_range, feature_type_id, feed_paths, fetch_cache_dir, fetch_feeds, interpolate_stop_times, legacy_no_direction_split, region_record_ref, representative_date, route_types, service_days, source_record_ref_prefix, time_window, transitland_api_key]
 expectation_set: GtfsExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -28,8 +28,10 @@ service headway within a time-of-day window via `gtfs-kit`, and emits one
 full provenance in `attributes_json`. The GTFS configuration surface is
 small enough that no Layer 2 YAML cascade is needed — operator overrides
 land on `GtfsLoaderParams` directly, with Layer 1 vocabularies (TCQSM
-time windows, NACTO frequency thresholds, GTFS route_types) pinned in
-`ghsci.loaders.taxonomies.gtfs_vocab`.
+time windows, GTFS route_types, GTFS weekday names) pinned in
+`ghsci.loaders.taxonomies.gtfs_vocab`. That vocabulary holds STANDARDS only —
+there is deliberately no frequency-threshold vocabulary in it (see the
+`threshold_class` note under *Produced types*).
 
 ## 2. Identity
 
@@ -56,9 +58,10 @@ time windows, NACTO frequency thresholds, GTFS route_types) pinned in
 | `fetch_feeds` | `list[dict]` | `[]` | one of † | Mode B (service-fetch): per-feed `GtfsFetchSpec` dicts (provider + feed_id + download_url) selected from an aggregator. `resolve_runtime_params` downloads each into `fetch_cache_dir` and appends its local path to `feed_paths` before `source_fingerprint` runs — so `derive` then sees uploads and fetched feeds uniformly. |
 | `fetch_cache_dir` | `str \| None` | `None` | when `fetch_feeds` set | Cross-project cache root for fetched feeds, injected by the resolver from `DeploymentConfig.cache.dir_for("gtfs")`. |
 | `transitland_api_key` | `str \| None` | `None` | Transitland feeds only | Transitland API key, injected by the resolver from `DeploymentConfig.gtfs.transitland_api_key` (the single config source). Mobility Database feeds need none. |
-| `representative_date` | `str` | — | always | `YYYYMMDD` service day for the headway computation. No auto-pick — the loader fails loud if the feed doesn't run on this date. |
-| `time_window` | `TCQSMTimeWindow` | `weekday_am_peak` | — | TCQSM time-of-day bucket. Default matches the legacy GHSCI v0 paper window (weekday AM peak 07:00-10:00). |
-| `threshold_class` | `NACTOFrequencyClass` | `frequent_20` | — | NACTO frequency-class threshold; stops with `headway_min` ≤ this pass the indicator gate. `frequent_30` is a 30-min headway class (Boeing & Higgs 2022). |
+| `representative_date` | `str` | — | always | `YYYYMMDD` service day for the headway computation. No auto-pick — the loader fails loud if the feed doesn't run on this date. Still required when `date_range` is set: it stays the date the preflight liveness checks run against. (The direction-split probe is NOT single-date — it spans every analysis date.) |
+| `date_range` | `tuple[str, str] \| None` | `None` | — | Optional `(start, end)` `YYYYMMDD` window, **end-exclusive**. When set, the per-stop headway is the MEAN of the per-date headways across every **weekday** date in the window — the published GHSCI v0 temporal reduction (v0 `get_hlc_stop_frequency` enumerates Mon–Fri dates in `start_date_mmdd`…`end_date_mmdd` and averages per-date headways). `None` keeps the cheaper single-representative-day reduction. Governs WHICH DATES are reduced, not how one date's headway is derived, nor the across-direction reduction. |
+| `time_window` | `TimeWindow` | `weekday_am_peak` | — | The time-of-day band the headway is measured within: a named TCQSM bucket (TCRP 165) **or** an explicit `{"start": "06:30:00", "end": "20:00:00"}` band for anything TCQSM does not name. The vocabulary holds standards only: a project's own band goes in its config, stated explicitly. Two rules, both enforced at param-validation time because breaking either yields **null headways and 0 % frequent-service access with no error**: (a) times are parsed with gtfs-kit's own `timestr_to_seconds` (`int(HH):int(MM):int(SS)`), so `"7h"` / `"07:00"` / fractional seconds are REJECTED — pandas would accept them and the engine would not; (b) **a band crossing midnight MUST use GTFS `>24h` notation** (`22:00:00` → `30:00:00`, as `weekday_night` does) — a wrap-around (`22:00` → `06:00`) is REJECTED, because `compute_stop_stats` filters `start <= t <= end` and a wrapped band matches nothing. |
+| `service_days` | `tuple[DayOfWeek, ...] \| None` | `None` | — | Which weekdays the `date_range` reduction counts. `None` = **the days the `time_window` implies** — a TCQSM bucket is day-scoped by construction (`saturday_daytime` → Saturday, `weekday_*` → Mon–Fri), and an explicit band defaults to Mon–Fri (v0's `dow`). Deriving the default from the window is what stops `saturday_daytime` from silently measuring weekday service. Set explicitly to override. |
 | `route_types` | `list[RouteType] \| None` | `None` | — | Filter trips to these GTFS `route_type` codes. `None` keeps all 10 supported types. |
 | `agency_ids` | `list[str] \| None` | `None` | — | Filter trips to these `agency_id`s. `None` keeps all agencies. |
 | `interpolate_stop_times` | `bool` | `False` | — | When `True`, linearly interpolate null `stop_times` arrival/departure times per trip. Opt-in for older feeds; clean post-2018 feeds don't need it. |
@@ -67,7 +70,18 @@ time windows, NACTO frequency thresholds, GTFS route_types) pinned in
 
 `feed_paths` is rejected when empty; `representative_date` is rejected
 unless it is exactly 8 digits (`gtfs-kit` consumes the no-separator
-`YYYYMMDD` shape).
+`YYYYMMDD` shape). A `date_range` that is malformed, backwards, or contains no
+service day is rejected at param-validation time rather than averaging over an
+empty set.
+
+**The settings preflight enforces the same contract.** `GtfsPreflightRequest`
+carries `date_range` and `service_days` and resolves both through the same shared
+primitives the loader uses (`resolve_service_days`, `analysis_dates_in_range`), so it
+cannot green-light a config apply then rejects. Specifically it errors when
+`representative_date` falls outside the analysed service days, and when **no** analysis
+date has active service (a `date_range` outside the feed's calendar would otherwise
+emit zero `pt_stop` features silently). Its suggested dates are filtered to the analysed
+days, so it never offers a date the loader will refuse.
 
 ## 4. Behavior
 
@@ -96,9 +110,16 @@ The single `derive` step:
 6. Emit one `pt_stop` point `FeatureWrite` per served stop intersecting
    the region polygon, with a deterministic UUID5 feature id and an
    `attributes_json` recording `headway_min`, `num_trips` (the in-window
-   count), `route_types`, `agency_ids`, `time_window`, `threshold_class`
-   / `threshold_min`, `passes_threshold`, `interpolated`, and
+   count), `route_types`, `agency_ids`, `time_window`, `interpolated`, and
    `split_directions`.
+
+   **No frequency cutoff is applied and none is recorded.** Every stop is emitted with
+   its measured `headway_min`; the threshold belongs to the consumer. The producers
+   that gate on frequency (`sp_distance_pt_stop_headway_le_{20,30}_m`) carry their own
+   slug-encoded cutoff, and the map classifies client-side. A `threshold_class` param
+   plus `threshold_min` / `passes_threshold` attributes used to exist here; they drove
+   no indicator (this doc claimed they "pass the indicator gate" — they did not), so
+   they were removed rather than made configurable.
 
 **Tier-2 stats cache.** The expensive part (steps 2–5: `gtfs_kit.read_feed` +
 `compute_stop_stats` across all feeds, region-clipped) runs inside the shared

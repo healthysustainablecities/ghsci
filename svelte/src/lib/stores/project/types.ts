@@ -218,7 +218,14 @@ export interface GtfsSource {
 	params: {
 		source_path?: string;
 		representative_date?: string;
-		time_window?: string;
+		// A TCQSM preset name, or an explicit `{start, end}` band. Structural union —
+		// see `TimeWindow` in `$lib/api/gtfs` (kept as an inline shape here to avoid a
+		// store<->api import cycle, same reason `fetch.provider` is a bare string).
+		time_window?: string | { start: string; end: string };
+		// End-exclusive YYYYMMDD span; headway is averaged over its service days.
+		date_range?: [string, string];
+		// Which weekdays `date_range` counts. Omitted = the days `time_window` implies.
+		service_days?: string[];
 		route_types?: number[] | null;
 		agency_ids?: string[] | null;
 		interpolate_stop_times?: boolean;

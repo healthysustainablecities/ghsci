@@ -2740,18 +2740,69 @@
             "title": "Representative Date"
           },
           "time_window": {
-            "type": "string",
-            "enum": [
-              "weekday_am_peak",
-              "weekday_midday",
-              "weekday_pm_peak",
-              "weekday_evening",
-              "weekday_night",
-              "saturday_daytime",
-              "sunday_daytime"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "weekday_am_peak",
+                  "weekday_midday",
+                  "weekday_pm_peak",
+                  "weekday_evening",
+                  "weekday_night",
+                  "saturday_daytime",
+                  "sunday_daytime"
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/TimeOfDayWindow"
+              }
             ],
             "title": "Time Window",
             "default": "weekday_am_peak"
+          },
+          "date_range": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Range"
+          },
+          "service_days": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "monday",
+                    "tuesday",
+                    "wednesday",
+                    "thursday",
+                    "friday",
+                    "saturday",
+                    "sunday"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Days"
           },
           "route_types": {
             "anyOf": [
@@ -2869,18 +2920,69 @@
             "title": "Representative Date"
           },
           "time_window": {
-            "type": "string",
-            "enum": [
-              "weekday_am_peak",
-              "weekday_midday",
-              "weekday_pm_peak",
-              "weekday_evening",
-              "weekday_night",
-              "saturday_daytime",
-              "sunday_daytime"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "weekday_am_peak",
+                  "weekday_midday",
+                  "weekday_pm_peak",
+                  "weekday_evening",
+                  "weekday_night",
+                  "saturday_daytime",
+                  "sunday_daytime"
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/TimeOfDayWindow"
+              }
             ],
             "title": "Time Window",
             "default": "weekday_am_peak"
+          },
+          "date_range": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Range"
+          },
+          "service_days": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "monday",
+                    "tuesday",
+                    "wednesday",
+                    "thursday",
+                    "friday",
+                    "saturday",
+                    "sunday"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Days"
           },
           "country_code": {
             "anyOf": [
@@ -4240,6 +4342,26 @@
           "error"
         ],
         "title": "TaskResponse"
+      },
+      "TimeOfDayWindow": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "TimeOfDayWindow",
+        "description": "An explicit ``HH:MM:SS`` measurement band \u2014 for every window TCQSM does\nnot name (e.g. a 06:30\u201320:00 service day).\n\nTwo rules, both enforced by the validator, both there because breaking either\nyields **null headways and 0% frequent-service access with no error**:\n\n1. ``HH:MM:SS`` only \u2014 the grammar gtfs-kit's ``compute_stop_stats`` actually reads.\n   ``end`` may exceed 24 h (GTFS encodes a post-midnight departure on the previous\n   service day as ``25:30:00``), but nothing looser parses.\n2. **A window crossing midnight uses that >24h notation** (``22:00:00`` \u2192\n   ``30:00:00``, as ``weekday_night`` does), **never a wrap-around**\n   (``22:00:00`` \u2192 ``06:00:00``).\n\nNOTE for future edits: do NOT validate these with ``pd.to_timedelta``. The rest of\nthe GTFS path parses *feed* times with pandas, and it is tempting to reuse it here \u2014\nbut pandas' grammar is strictly wider than the engine's, and that gap is a silent\ndata-loss bug (it accepts ``\"7h\"``, ``\"0\"``, ``\"07:00:00.5\"``). The bounds must be\nparsed by whatever computes the headway."
       },
       "UploadProfileInfo": {
         "properties": {
