@@ -42,6 +42,11 @@ class IndicatorRunArgs(BaseModel):
     ``parameters_json``. Populated from ``project_config.indicators.overrides``
     (validated + merged over each indicator's parameter-model defaults). Empty
     for indicators that take only spec defaults."""
+    disabled_slugs: list[str] = Field(default_factory=list)
+    """Validated ``indicators.disabled`` (sorted). Threaded into the
+    orchestrator → resolver ``unavailable_upstreams`` invariant so a disabled
+    producer's frozen prior result_set is never consumed by a scheduled
+    consumer (optional inputs fall back to the absent container instead)."""
 
 
 def catalog_execution_order() -> tuple[str, ...]:
@@ -86,6 +91,7 @@ def _resolve_schedulable_indicator_slugs(
     project_backend: Any,
     params_by_role: dict[str, dict[str, Any]] | None = None,
     network_mode: str | None = None,
+    disabled_slugs: set[str] | None = None,
 ) -> list[str]:
     """Filter the registered indicator catalog to those whose declared inputs
     are satisfiable in this run (see module docstring).
@@ -94,6 +100,14 @@ def _resolve_schedulable_indicator_slugs(
     composites strictly after their dependencies. Indicators whose inputs
     cannot be satisfied are omitted (not failed): scheduling an unrunnable
     indicator is a planner error to avoid, not a worker error to report.
+
+    ``disabled_slugs`` (``indicators.disabled``) are treated as unschedulable
+    *inside* the feasibility pass, so the cascade the config promises falls out
+    of the existing clause-c logic: a composite whose required dependency is
+    disabled (and has no other satisfaction path) drops out of the run instead
+    of failing at compute — and a disabled producer's *prior* result_set is not
+    a valid dependency target either (a composite must not keep consuming a
+    frozen result the project explicitly turned off).
     """
     from ghsci.indicators.idl import (
         AssetInput,
@@ -125,18 +139,11 @@ def _resolve_schedulable_indicator_slugs(
             if isinstance(instance_attr_key, str):
                 produced_observation_keys.add(instance_attr_key)
 
-    # Project state from prior applies. Reads are best-effort — missing
-    # list/list_attribute_keys methods are treated as "nothing prior".
-    available_feature_types: set[str] = set()
-    try:
-        for ft in project_backend.feature_type.list():
-            available_feature_types.add(ft.type_slug)
-    except (AttributeError, NotImplementedError):
-        pass
+    # Per-input lookups against prior project state are issued lazily inside
+    # the feasibility loop below — one short query per declared input via the
+    # protocol's existing read methods.
 
-    # Per-ObservationInput / per-IndicatorResultInput lookups against prior
-    # project state are issued lazily inside the feasibility loop below — one
-    # short query per declared input via the protocol's existing read methods.
+    disabled = disabled_slugs or set()
 
     # ---- 2. Execution (topological) order over IndicatorResultInput edges -
 
@@ -147,15 +154,38 @@ def _resolve_schedulable_indicator_slugs(
 
     schedulable: set[str] = set()
 
+    # Prior-state feature probe, cached per type (many slugs share the same
+    # feature inputs — network / sample_point / grid_cell). Probes actual
+    # current features, NOT ``feature_type`` rows: apply provisioning upserts
+    # every type row on each apply (including e.g. ``pt_stop`` in a no-GTFS
+    # project), so type presence says nothing about data presence.
+    _feature_presence: dict[str, bool] = {}
+
+    def _features_present_in_prior_state(feature_type_slug: str) -> bool:
+        cached = _feature_presence.get(feature_type_slug)
+        if cached is not None:
+            return cached
+        try:
+            rows = project_backend.feature.list_current_features(
+                feature_type_slug=feature_type_slug,
+                scenario_id=None,
+                # Presence probe only — fetch one row, not the whole layer.
+                limit=1,
+            )
+        except (AttributeError, NotImplementedError):
+            rows = []
+        present = bool(rows)
+        _feature_presence[feature_type_slug] = present
+        return present
+
     def _feature_input_ok(inp: FeatureInput) -> bool:
         # An optional input (``required=False``) never blocks scheduling — its
         # feature type may legitimately be absent (e.g. a no-GTFS project has no
         # ``pt_stop`` features); the kernel handles the empty set.
         if not inp.required:
             return True
-        return (
-            inp.feature_type_slug in produced_feature_types
-            or inp.feature_type_slug in available_feature_types
+        return inp.feature_type_slug in produced_feature_types or (
+            _features_present_in_prior_state(inp.feature_type_slug)
         )
 
     def _observation_present_in_prior_state(
@@ -206,6 +236,12 @@ def _resolve_schedulable_indicator_slugs(
     def _result_input_ok(inp: IndicatorResultInput) -> bool:
         if not inp.required:
             return True
+        # A disabled dependency is never a satisfaction path — not via this
+        # run (it won't be scheduled) and not via a prior result_set (the
+        # project turned the producer off; consuming its frozen output would
+        # silently mix a live composite with dead upstream data).
+        if inp.dependency_indicator_slug in disabled:
+            return False
         # Either the upstream is scheduled to run in this apply (clause c —
         # transitive feasibility), OR a current succeeded result_set already
         # exists from a prior apply (clause b — prior project state).
@@ -214,6 +250,8 @@ def _resolve_schedulable_indicator_slugs(
         return _upstream_result_present_in_prior_state(inp.dependency_indicator_slug)
 
     for slug in ordered:
+        if slug in disabled:
+            continue
         spec = specs_by_slug[slug]
         ok = True
         for alias, inp in spec.inputs.items():
@@ -260,16 +298,18 @@ def resolve_indicator_run_args(
     produced. Callers must have verified an ingest succeeded (else the result
     is ``[]``).
     """
-    from ghsci.indicators.config import filter_disabled, indicator_params_by_slug
+    from ghsci.indicators.config import disabled_slugs, indicator_params_by_slug
 
+    disabled = disabled_slugs(project_config)
     slugs = _resolve_schedulable_indicator_slugs(
         loader_classes=[],
         project_backend=project_backend,
         params_by_role=None,
         network_mode=project_config.street_network.profile,
+        # ``indicators.disabled`` participates in feasibility (not a
+        # post-filter) so disabling a producer cascades to its dependents.
+        disabled_slugs=disabled,
     )
-    # Drop slugs the project turned off via ``indicators.disabled``.
-    slugs = filter_disabled(slugs, project_config)
     # Per-indicator parameter overrides (the indicator analogue of the loaders'
     # ``params_by_role``): each ``indicators.overrides[slug]`` is validated
     # against that indicator's parameter schema and merged over the model
@@ -279,6 +319,7 @@ def resolve_indicator_run_args(
         indicator_slugs=slugs,
         network_mode=project_config.street_network.profile,
         params_by_slug=params_by_slug,
+        disabled_slugs=sorted(disabled),
     )
 
 

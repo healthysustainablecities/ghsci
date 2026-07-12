@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import importlib.util
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
@@ -19,6 +20,31 @@ from ghsci._hashing import canonical_digest
 from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.storage.ids import IngestionRunId, ScenarioId
+
+# Algorithm-bearing helpers OUTSIDE ``ghsci.indicators`` that kernels import
+# (accessibility graph build/load + reprojection live with the loaders). Folded
+# into the code-identity hash so editing them busts the result cache exactly
+# like an in-package edit; ``_shared_helper_files`` fails loud if one moves so
+# the list can't rot silently.
+_SHARED_HELPER_MODULES = (
+    "ghsci.loaders.builtins._geo",
+    "ghsci.loaders.builtins._network_io",
+)
+
+
+def _shared_helper_files() -> list[tuple[str, Path]]:
+    """``(module_name, source_path)`` for every shared helper hashed into
+    :func:`indicator_code_version`."""
+    out: list[tuple[str, Path]] = []
+    for module_name in _SHARED_HELPER_MODULES:
+        spec = importlib.util.find_spec(module_name)
+        if spec is None or spec.origin is None:
+            raise RuntimeError(
+                f"code-version hash: shared helper module {module_name!r} not "
+                "found — update _SHARED_HELPER_MODULES to match the move/rename"
+            )
+        out.append((module_name, Path(spec.origin)))
+    return out
 
 
 @functools.cache
@@ -45,9 +71,14 @@ def indicator_code_version() -> str:
     operation (no code edits) it is constant so re-running indicators on the same
     data still hits the cache. Within a single process it is computed once
     (``functools.cache``), so the "same inputs ⇒ same fingerprint ⇒ reuse"
-    contract holds inside a run. The residual case it does NOT catch — an edit to
-    a shared helper *outside* this package — falls back to the manual ``version``
-    label (the Dagster transitive-helper caveat).
+    contract holds inside a run.
+
+    Known cross-package helpers the kernels import (``_SHARED_HELPER_MODULES``:
+    the accessibility graph I/O + reprojection under ``ghsci.loaders.builtins``)
+    are hashed alongside the package, so editing them busts the cache too. The
+    residual case NOT caught — an edit to an *unlisted* helper outside this
+    package — falls back to the manual ``version`` label (the Dagster
+    transitive-helper caveat).
     """
     pkg_dir = Path(__file__).resolve().parent
     digest = hashlib.sha256()
@@ -55,6 +86,11 @@ def indicator_code_version() -> str:
         digest.update(py.relative_to(pkg_dir).as_posix().encode())
         digest.update(b"\0")
         digest.update(py.read_bytes())
+        digest.update(b"\0")
+    for module_name, path in _shared_helper_files():
+        digest.update(module_name.encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
         digest.update(b"\0")
     return digest.hexdigest()
 

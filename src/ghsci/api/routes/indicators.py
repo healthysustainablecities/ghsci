@@ -348,6 +348,7 @@ async def run_indicators(
             sources={},
             params_by_role={},
             params_by_slug=ind_args.params_by_slug,
+            disabled_slugs=set(ind_args.disabled_slugs),
             network_mode=ind_args.network_mode,
             created_by="api",
             trace_context=request.state.traceparent,

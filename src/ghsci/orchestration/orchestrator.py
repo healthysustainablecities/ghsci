@@ -41,7 +41,11 @@ from typing import Any
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
-from ghsci.orchestration.dag import ApplyDagPlan, build_apply_dag
+from ghsci.orchestration.dag import (
+    ApplyDagPlan,
+    build_apply_dag,
+    result_dependency_slugs,
+)
 from ghsci.orchestration.events import (
     OrchestrationEventBus,
     publish_run_status,
@@ -94,6 +98,7 @@ class Orchestrator:
         sources: dict[str, DataSourceId],
         params_by_role: dict[str, dict[str, Any]] | None = None,
         params_by_slug: dict[str, dict[str, Any]] | None = None,
+        disabled_slugs: set[str] | None = None,
         scenario_id: ScenarioId | None = None,
         network_mode: str | None = None,
         created_by: str = "api",
@@ -139,6 +144,11 @@ class Orchestrator:
         # density buffer / destination criteria) reach its kernel. Empty for
         # indicators with no project overrides → spec-default params.
         self._params_by_slug = params_by_slug or {}
+        # ``indicators.disabled`` for this run — folded into the resolver's
+        # ``unavailable_upstreams`` so a disabled producer's frozen prior
+        # result_set is never consumed (optional inputs fall back to the
+        # absent container instead).
+        self._disabled_slugs = disabled_slugs or set()
         self._scenario_id = scenario_id
         self._network_mode = network_mode
         self._created_by = created_by
@@ -464,6 +474,19 @@ class Orchestrator:
         )
 
         indicators_succeeded = 0
+        # Dependency-aware failure handling, mirroring the loader phase: a
+        # failed indicator blocks its transitive dependents. Without the skip,
+        # a composite whose producer failed THIS run would resolve
+        # ``find_current_succeeded_result_set`` to the PREVIOUS run's result
+        # set and land a "succeeded" composite mixing data epochs (e.g. new
+        # ingest distances for two components, pre-ingest for the third).
+        # The cascade covers OPTIONAL dependencies too: scheduled-and-failed is
+        # an incident (skip, don't mix epochs), unlike the not-scheduled case
+        # optionality models (no edge → absent-fallback still applies). Skipped
+        # slugs propagate into the set so the block cascades; the same set +
+        # ``disabled_slugs`` feeds the resolver's ``unavailable_upstreams``
+        # invariant, so even a dispatcher bug cannot serve a stale result_set.
+        failed_slugs: set[str] = set()
         for idx, (slug, tid) in enumerate(
             zip(plan.indicator_slugs, plan.indicator_task_ids, strict=True)
         ):
@@ -471,6 +494,23 @@ class Orchestrator:
                 cancelled = True
                 self._cancel_remaining(plan.indicator_task_ids[idx:])
                 break
+
+            # Block only on IN-RUN incidents. Disabled deps are deliberately
+            # NOT blocking here: the planner schedules a consumer whose
+            # disabled dep is optional precisely so it computes via the
+            # absent-fallback — the resolver's ``unavailable_upstreams`` check
+            # guarantees the frozen result_set is never served (and raises if
+            # a required-disabled dep ever reaches dispatch via a stale plan).
+            blocking_slugs = result_dependency_slugs(slug) & failed_slugs
+            if blocking_slugs:
+                any_failed = True
+                failed_slugs.add(slug)
+                self._complete(
+                    tid,
+                    "skipped",
+                    error=f"upstream indicator failed: {sorted(blocking_slugs)}",
+                )
+                continue
 
             self._transition_ready(tid)
             self._mark_running(tid)
@@ -481,11 +521,13 @@ class Orchestrator:
                     scenario_id=self._scenario_id,
                     network_mode=self._network_mode,
                     parameters_json=self._params_by_slug.get(slug),
+                    unavailable_upstreams=self._disabled_slugs | failed_slugs,
                 )
                 self._complete(tid, "succeeded", indicator_result_set_id=rs.id)
                 indicators_succeeded += 1
             except Exception as exc:
                 any_failed = True
+                failed_slugs.add(slug)
                 self._complete(tid, "failed", error=str(exc))
 
         if cancelled:

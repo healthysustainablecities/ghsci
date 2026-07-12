@@ -235,7 +235,7 @@
       "description": "Per-indicator method/parameter configuration.",
       "properties": {
         "disabled": {
-          "description": "Indicator slugs to NOT compute. A disabled slug (and anything that depends\nonly on it) is dropped from the schedulable set. (Not a variant selector \u2014\nthe catalog is one unified set with no ``__legacy`` twins.)",
+          "description": "Indicator slugs to NOT compute. A disabled slug never schedules, and its\nprior result_sets are never consumed: an indicator that *requires* it is\ncascaded out of the run at plan time; an indicator whose input on it is\n*optional* still computes, resolving that input to the absent-fallback\n(e.g. ``sp_access_pt_any_score`` falls back to OSM-only) \u2014 never to the\ndisabled slug's frozen prior results. (Not a variant selector \u2014 the catalog\nis one unified set with no ``__legacy`` twins.)",
           "items": {
             "type": "string"
           },
