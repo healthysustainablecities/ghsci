@@ -37,7 +37,9 @@ dependencies = [
     "pyproj>=3.7.2",                   # CRS transforms (M3+)
     "geopandas>=1.1.0",                # M3 vector I/O via pyogrio
     "pyogrio>=0.12.0",                 # M3 vector I/O (geopandas backend)
-    "pyarrow>=20.0.0",                 # M3 GeoParquet (>=20 for compat with rasterio etc.)
+    "pyarrow>=25.0.0",                 # M3 GeoParquet. Floor is 25 so local == CI:
+                                       # 25 DROPPED its py.typed marker, and a venv on 24
+                                       # (typed) vs CI on 25 (untyped) type-checks differently.
     "rasterio>=1.5.0",                 # M5 raster I/O
     "rio-cogeo>=7.0.0",                # M5 COG production + validation
     "exactextract>=0.2.0",             # M7 zonal statistics (pixel-area-weighted)
@@ -186,5 +188,10 @@ module = [
     # fiona is an optional geopandas engine extra — absent in CI (import-not-found)
     # but present locally (import-untyped). Treat as Any either way.
     "fiona.*",
+    # pyarrow SHIPPED py.typed through 24.x and DROPPED it in 25.0.0, so mypy went from
+    # analyzing it to erroring `import-untyped` on every import line. Nothing in our code
+    # changed. Treat it as Any like the rest — and see the >=25 floor above, which stops a
+    # stale venv from type-checking differently than CI.
+    "pyarrow.*",
 ]
 ignore_missing_imports = true

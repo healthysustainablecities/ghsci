@@ -584,7 +584,7 @@ class OsmLoader:
         # full materialization just for a row-count.
         import pyarrow.parquet as pq
 
-        pq_meta = pq.read_metadata(result_path)  # type: ignore[no-untyped-call]
+        pq_meta = pq.read_metadata(result_path)
         record_count = pq_meta.num_rows
 
         # CRS gate (M7 slice 3 pattern). QuackOSM writes a PROJJSON
