@@ -42,7 +42,11 @@ def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
     assert cfg.region.kind == "file"
     assert cfg.region.path.is_file()
     assert cfg.region.path.name == "las_palmas_urban_study_region.geojson"
-    assert cfg.region.buffer_m == 1600.0
+    # 5000 m — the buffered analysis extent of the legacy run this example
+    # reproduces. Edge-effect only: origins are clipped back to the unbuffered
+    # region, and the in-region network is buffer-invariant (verified by
+    # re-deriving at 1600 m and 5000 m: identical nodes, edges, and length).
+    assert cfg.region.buffer_m == 5000.0
     # Legacy analysis CRS — buffers/areas match the published geometry.
     # (Las-Palmas-specific pin; NEW projects should leave metric_crs unset.)
     assert cfg.metric_crs is not None
@@ -78,6 +82,20 @@ def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
     assert gtfs_path.endswith("las_palmas_gtfs_guaguas_20230222.zip")
     assert Path(gtfs_path).is_file()
     assert cfg.sources.gtfs[0].params["representative_date"] == "20230419"
+    # Same TEMPORAL REDUCTION as the legacy run: headway averaged over the
+    # weekdays of the legacy config's 20230405-20230605 window (end-exclusive),
+    # measured across its 07:00-19:00 ``analysis_period`` — not a single day at
+    # the TCQSM AM peak. Restores the legacy stop count (788) and the <=20 min
+    # frequent-stop count (448) exactly.
+    #
+    # The band is stated EXPLICITLY, not as a named vocabulary member: 07:00-19:00
+    # is one project's number, not a published standard, so it belongs here and not
+    # in the shared ``gtfs_vocab`` taxonomy.
+    assert cfg.sources.gtfs[0].params["date_range"] == ["20230405", "20230605"]
+    assert cfg.sources.gtfs[0].params["time_window"] == {
+        "start": "07:00:00",
+        "end": "19:00:00",
+    }
 
 
 @pytest.mark.unit

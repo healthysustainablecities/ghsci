@@ -555,8 +555,9 @@ Parses one or more GTFS feeds into `pt_stop` features with headway observations.
 | `region_record_ref` | `str` | `"project_region"` | Upstream region. |
 | `feed_paths` | `list[str]` | required (≥1) | One or more GTFS `.zip` paths. Multi-feed regions merge at feature level via `stop_id` namespacing. |
 | `representative_date` | `str` | required | `YYYYMMDD` date used for headway computation. Loader fails loud if the feed doesn't run on that date. |
-| `time_window` | `TCQSMTimeWindow` | `"weekday_am_peak"` | TCQSM time-of-day bucket (default = legacy paper's weekday AM peak 07:00–10:00). |
-| `threshold_class` | `NACTOFrequencyClass` | `"frequent_20"` | NACTO frequency-class threshold. Stops with `headway_min ≤ class` pass. Use `"frequent_30"` for a 30-min headway class (Boeing & Higgs 2022). |
+| `time_window` | `TimeWindow` | `"weekday_am_peak"` | The time-of-day band: a named TCQSM bucket **or** an explicit `{"start": "06:30:00", "end": "20:00:00"}` band for anything TCQSM does not name. A band crossing midnight uses GTFS `>24h` notation (`22:00:00` → `30:00:00`); a wrap-around is rejected. |
+| `date_range` | `tuple[str, str] \| None` | `None` | Optional end-exclusive `YYYYMMDD` span. When set, headway is the MEAN of the per-date headways across the span's service days (the published v0 temporal reduction). |
+| `service_days` | `tuple[DayOfWeek, ...] \| None` | `None` | Which weekdays `date_range` counts. `None` = the days the `time_window` implies (`saturday_daytime` → Saturday; an explicit band → Mon–Fri). |
 | `route_types` | `list[RouteType] \| None` | `None` | GTFS route_type filter (codes 0/1/2/3/4/5/6/7/11/12). `None` keeps all. |
 | `agency_ids` | `list[str] \| None` | `None` | Agency-id filter. |
 | `interpolate_stop_times` | `bool` | `False` | Fill nulls in `arrival_time` / `departure_time` via gtfs-kit interpolation. Opt-in for older feeds. |
@@ -733,7 +734,6 @@ sources:
       params:
         representative_date: "20230315"
         time_window: "weekday_am_peak"
-        threshold_class: "frequent_30"
 
 # Top-level sections (siblings of `sources`) — how the network is built and
 # how the accessibility pipeline runs. CRS/identity plumbing is resolver-owned

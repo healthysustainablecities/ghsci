@@ -903,7 +903,7 @@ def test_resolver_wires_gtfs_when_feed_configured(
                 params={
                     "source_path": str(gtfs_zip),
                     "representative_date": "20240515",
-                    "threshold_class": "frequent_30",
+                    "legacy_no_direction_split": True,
                 },
             ),
         ],
@@ -924,7 +924,7 @@ def test_resolver_wires_gtfs_when_feed_configured(
     gtfs_params = args.params_by_role["gtfs"]
     assert gtfs_params["feed_paths"] == [str(gtfs_zip)]
     assert gtfs_params["representative_date"] == "20240515"
-    assert gtfs_params["threshold_class"] == "frequent_30"
+    assert gtfs_params["legacy_no_direction_split"] is True
     assert "feature_type_id" in gtfs_params
 
 
@@ -1214,16 +1214,19 @@ def test_gtfs_loader_source_fingerprint_changes_when_bytes_change(
 
 
 @pytest.mark.integration
-def test_gtfs_rejects_divergent_threshold_class_across_feeds(
+def test_gtfs_rejects_a_divergent_apply_window_knob_across_feeds(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """Round-4 GTFS optional-knob divergence: apply-window knobs
-    (time_window, threshold_class, route_types, agency_ids,
-    interpolate_stop_times, legacy_no_direction_split) must match
-    across entries. v1 runs ONE GtfsLoader invocation across every
-    feed; entry #1 setting threshold_class='frequent_30' while entry
-    #2 sets 'frequent_20' was silently dropping entry #2's value.
-    Now it raises."""
+    """Round-4 GTFS optional-knob divergence: the apply-window knobs
+    (time_window, date_range, service_days, route_types, agency_ids,
+    interpolate_stop_times, legacy_no_direction_split) must match across
+    entries. v1 runs ONE GtfsLoader invocation over every feed, taking the
+    knobs from entry #1 — so a divergent value on entry #2 was being silently
+    dropped. Now it raises.
+
+    The guard is generic over ``_GTFS_APPLY_WINDOW_KNOBS``; ``time_window``
+    stands in for all of them here. (It used to be exercised via
+    ``threshold_class``, which has since been deleted as a no-op.)"""
     from ghsci.orchestration.resolver import UnresolvableConfigError
 
     _backend, pb, _pid, _snap = project_backend
@@ -1236,7 +1239,7 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
     feed_a.write_bytes(b"a")
     feed_b.write_bytes(b"b")
 
-    def _gtfs(path: Path, threshold: str) -> SourceSelection:
+    def _gtfs(path: Path, window: str) -> SourceSelection:
         from ghsci.settings import DatasetMetadata as _DM
 
         return SourceSelection(
@@ -1251,23 +1254,23 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
             params={
                 "source_path": str(path),
                 "representative_date": "20240515",
-                "threshold_class": threshold,
+                "time_window": window,
             },
         )
 
     cfg = make_project_config(
-        name="multi-threshold",
-        codename="multi-threshold",
+        name="multi-window",
+        codename="multi-window",
         population=make_population_source(
             params={"source_path": str(raster), "validate_as_cog": False},
         ),
         osm=make_osm_source(params={"source_path": str(pbf)}),
         gtfs=[
-            _gtfs(feed_a, "frequent_30"),
-            _gtfs(feed_b, "frequent_20"),  # divergent
+            _gtfs(feed_a, "weekday_am_peak"),
+            _gtfs(feed_b, "weekday_pm_peak"),  # divergent
         ],
     )
-    with pytest.raises(UnresolvableConfigError, match="threshold_class"):
+    with pytest.raises(UnresolvableConfigError, match="time_window"):
         resolve_apply_args(cfg, pb)
 
 
@@ -1481,3 +1484,45 @@ def test_resolver_forwards_accessibility_pipeline_sections(
     # Resolver-owned keys are structurally unreachable from the typed config.
     with pytest.raises(ValidationError):
         PoiConfig(feature_type_id="HACK")  # type: ignore[call-arg]
+
+
+@pytest.mark.integration
+def test_gtfs_window_knobs_that_mean_the_same_thing_do_not_block_apply() -> None:
+    """The cross-feed agreement check compares raw values, so IDENTICAL configs raised
+    UnresolvableConfigError: `service_days` is semantically a SET (consumed as
+    `weekday_column(d) in days`), and a sequence arrives as a tuple from a Python-authored
+    config but as a list from a JSON snapshot round-trip. Neither difference means anything
+    to the loader, so neither may block an apply."""
+    from ghsci.orchestration.resolver.apply_resolution import _comparable_knob
+
+    # A reordered service_days is the same analysis.
+    assert _comparable_knob("service_days", ["monday", "tuesday"]) == _comparable_knob(
+        "service_days", ["tuesday", "monday"]
+    )
+    # ...and so is a reordered route_types / agency_ids. Both are consumed as pure
+    # membership tests (`routes["route_type"].isin(...)`, gtfs-kit's
+    # `restrict_to_agencies`), so order carries no meaning — yet only `service_days` was
+    # registered as set-valued, and two feeds declaring [3, 0] and [0, 3] raised.
+    assert _comparable_knob("route_types", [3, 0]) == _comparable_knob(
+        "route_types", [0, 3]
+    )
+    assert _comparable_knob("agency_ids", ["b", "a"]) == _comparable_knob(
+        "agency_ids", ["a", "b"]
+    )
+    # A tuple and a JSON list are the same range.
+    assert _comparable_knob("date_range", ("20230405", "20230605")) == _comparable_knob(
+        "date_range", ["20230405", "20230605"]
+    )
+    # But genuinely different values still differ.
+    assert _comparable_knob("service_days", ["monday"]) != _comparable_knob(
+        "service_days", ["tuesday"]
+    )
+    assert _comparable_knob("route_types", [3]) != _comparable_knob("route_types", [0])
+    # date_range is an ORDERED pair, not a set — swapping its ends is a different
+    # (invalid) window and must still be caught.
+    assert _comparable_knob("date_range", ["20230405", "20230605"]) != _comparable_knob(
+        "date_range", ["20230605", "20230405"]
+    )
+    assert _comparable_knob("date_range", ["20230405", "20230605"]) != _comparable_knob(
+        "date_range", ["20230405", "20230606"]
+    )

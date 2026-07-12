@@ -8,6 +8,7 @@
 		preflightGtfs,
 		type GtfsPreflightResponse,
 		type GtfsProvider,
+		type TimeWindow,
 		type GtfsVerifiedCandidate,
 		type GtfsVerifiedDiscoveryResponse
 	} from '$lib/api/gtfs';
@@ -16,6 +17,7 @@
 	import GtfsDiscoveryPanel from './GtfsDiscoveryPanel.svelte';
 	import GtfsFeedList from './GtfsFeedList.svelte';
 	import GtfsServiceDateControl from './GtfsServiceDateControl.svelte';
+	import GtfsAnalysisWindowControl from './GtfsAnalysisWindowControl.svelte';
 	import GtfsSourceModeControl from './GtfsSourceModeControl.svelte';
 	import GtfsUploadPanel from './GtfsUploadPanel.svelte';
 
@@ -71,6 +73,27 @@
 		return { ...feed, params: { ...feed.params, representative_date: date || undefined } };
 	}
 
+	// The reduction knobs the preflight/discovery ENDPOINTS accept, read off a feed's
+	// params. All three callers below need the identical six, and spelling them out three
+	// times is how one of them ends up sending `weekday_am_peak` while the project measures
+	// Saturdays — which is exactly the bug `runVerifiedDiscovery` had.
+	//
+	// NOT `APPLY_WINDOW_KNOBS`: that list is the seven the RESOLVER requires feeds to agree
+	// on, and it includes `legacy_no_direction_split`, which neither request body declares.
+	// Both bodies are `extra="forbid"` (api/routes/gtfs.py), so spreading the apply knobs
+	// into a request would 422 — and since `inheritedWindowParams()` returns
+	// `Record<string, unknown>`, TypeScript would not catch it. Two lists, on purpose.
+	function endpointWindowParams(params: GtfsSource['params'] | undefined) {
+		return {
+			time_window: params?.time_window ?? 'weekday_am_peak',
+			date_range: params?.date_range ?? null,
+			service_days: params?.service_days ?? null,
+			route_types: params?.route_types ?? null,
+			agency_ids: params?.agency_ids ?? null,
+			interpolate_stop_times: params?.interpolate_stop_times ?? false
+		};
+	}
+
 	function feedKey(feed: GtfsSource): string {
 		const params = feed.params;
 		const source = params.source_path
@@ -78,14 +101,12 @@
 			: params.fetch
 				? { fetch: params.fetch }
 				: { title: feed.metadata.title };
+		// Spread LAST: key order is preserved byte-for-byte, so cached keys don't churn.
 		return JSON.stringify({
 			source,
 			representative_date: params.representative_date ?? serviceDate,
 			bbox: bbox ?? null,
-			time_window: params.time_window ?? 'weekday_am_peak',
-			route_types: params.route_types ?? null,
-			agency_ids: params.agency_ids ?? null,
-			interpolate_stop_times: params.interpolate_stop_times ?? false
+			...endpointWindowParams(params)
 		});
 	}
 
@@ -118,16 +139,29 @@
 				...(feed.params.source_path ? { source_path: feed.params.source_path } : {}),
 				...(feed.params.fetch ? { fetch: feed.params.fetch } : {}),
 				representative_date: feed.params.representative_date ?? serviceDate,
-				time_window: feed.params.time_window ?? 'weekday_am_peak',
-				route_types: feed.params.route_types ?? null,
-				agency_ids: feed.params.agency_ids ?? null,
-				interpolate_stop_times: feed.params.interpolate_stop_times ?? false,
+				...endpointWindowParams(feed.params),
 				...(bbox ? { bbox } : {})
 			});
 			if (requestSequences[key] === sequence) {
 				preflights = { ...preflights, [key]: result };
 			}
 			return result;
+		} catch (e) {
+			// `preflightGtfs` THROWS on a non-2xx. Without this catch the rejection was
+			// unhandled and `preflights[key]` kept its PREVIOUS (green) result — so a
+			// window the backend 422s on left the feed badge reading "Ready" and readiness
+			// reading "Configured.", right up until Apply failed. Surface the failure.
+			const failed: GtfsPreflightResponse = {
+				status: 'error',
+				errors: [e instanceof Error ? e.message : 'GTFS preflight failed.'],
+				warnings: [],
+				suggested_dates: [],
+				summary: emptyPreflightSummary()
+			};
+			if (requestSequences[key] === sequence) {
+				preflights = { ...preflights, [key]: failed };
+			}
+			return failed;
 		} finally {
 			if (requestSequences[key] === sequence) {
 				setPending(key, false);
@@ -135,19 +169,38 @@
 		}
 	}
 
+	function emptyPreflightSummary(): GtfsPreflightResponse['summary'] {
+		return {
+			feed_title: null,
+			agency_names: [],
+			service_start_date: null,
+			service_end_date: null,
+			active_service_count: 0,
+			active_trip_count: 0,
+			in_window_trip_count: 0,
+			stop_count: 0,
+			usable_stop_count: 0,
+			usable_stop_count_in_aoi: 0,
+			served_stop_count: 0,
+			served_stop_count_in_aoi: 0,
+			in_window_trip_count_in_aoi: 0,
+			route_types: [],
+			agencies: [],
+			direction_split_usable: false
+		};
+	}
+
+	// No try/catch: `runPreflight` swallows the throw and returns a `failed` result whose
+	// `errors[0]` IS the message this used to build from the exception. Nothing outside its
+	// try/catch can throw, so a catch here is dead.
 	async function runPreflightAndAllow(feed: GtfsSource): Promise<boolean> {
-		try {
-			const result = await runPreflight(feed);
-			if (result.status === 'error') {
-				addError = result.errors[0] ?? 'This GTFS feed cannot be used for the selected date.';
-				return false;
-			}
-			addError = null;
-			return true;
-		} catch (e) {
-			addError = e instanceof Error ? e.message : 'GTFS preflight failed.';
+		const result = await runPreflight(feed);
+		if (result.status === 'error') {
+			addError = result.errors[0] ?? 'This GTFS feed cannot be used for the selected date.';
 			return false;
 		}
+		addError = null;
+		return true;
 	}
 
 	async function onAddFile(file: File): Promise<void> {
@@ -160,7 +213,11 @@
 			const feed: GtfsSource = {
 				loader: LOADER,
 				preset: null,
-				params: { source_path: r.path, representative_date: serviceDate },
+				params: {
+					source_path: r.path,
+					representative_date: serviceDate,
+					...inheritedWindowParams()
+				},
 				metadata: {
 					title,
 					attribution: title,
@@ -191,7 +248,8 @@
 					feed_id: c.id,
 					...(c.download_url ? { download_url: c.download_url } : {})
 				},
-				representative_date: serviceDate
+				representative_date: serviceDate,
+				...inheritedWindowParams()
 			},
 			metadata: {
 				title: c.name,
@@ -202,7 +260,12 @@
 		};
 		try {
 			writeFeeds([...feeds, feed]);
-			preflights = { ...preflights, [feedKey(feed)]: c.preflight };
+			// Do NOT seed `preflights[feedKey(feed)]` with the discovery result. The added
+			// feed INHERITS the project-wide knobs (date_range, route_types, ...) via
+			// `inheritedWindowParams()`, and `feedKey` includes them — so the seeded key
+			// matched, the $effect below skipped the feed as "already checked", and a
+			// GREEN badge computed under different params was cached permanently. The feed
+			// is re-preflighted against its real params instead.
 			addError = null;
 		} finally {
 			setCandidatePending(c.id, false);
@@ -219,11 +282,13 @@
 				provider,
 				bbox,
 				representative_date: serviceDate,
-				time_window: 'weekday_am_peak',
-				country_code: region?.country_code ?? null,
-				route_types: null,
-				agency_ids: null,
-				interpolate_stop_times: false
+				// The CONFIGURED knobs, not hardcoded defaults. Discovery preflights each
+				// candidate, so verifying against `weekday_am_peak` / no date_range while the
+				// project measures (say) Saturdays over a date span marks feeds "verified"
+				// that the loader then rejects. These are the values the added feed will
+				// inherit, so verify against them.
+				...endpointWindowParams(feeds[0]?.params),
+				country_code: region?.country_code ?? null
 			});
 			verifiedDiscovery = result;
 			lastSearchKey = discoveryKey;
@@ -242,6 +307,49 @@
 		writeFeeds(
 			feeds.map((f, idx) => (idx === i ? { ...f, metadata: { ...f.metadata, ...meta } } : f))
 		);
+	}
+
+	// The apply-window knobs are per-entry in the backend but logically PROJECT-WIDE:
+	// the resolver requires every feed to declare the same value and raises
+	// UnresolvableConfigError otherwise (`_GTFS_APPLY_WINDOW_KNOBS`). So a feed added
+	// LATER must inherit whatever the existing feeds already carry — otherwise setting
+	// a window and then adding a second feed makes the project unapplyable.
+	//
+	// Deliberately keyed off the BACKEND's list, not this editor's controls: a project
+	// authored in YAML (or the bundled example) may carry `date_range`, `route_types`
+	// etc. that this editor never surfaces, and those must be inherited too.
+	// Mirrors `_GTFS_APPLY_WINDOW_KNOBS` in `orchestration/resolver/apply_resolution.py`.
+	const APPLY_WINDOW_KNOBS = [
+		'time_window',
+		'date_range',
+		'service_days',
+		'route_types',
+		'agency_ids',
+		'interpolate_stop_times',
+		'legacy_no_direction_split'
+	] as const;
+
+	function inheritedWindowParams(): Record<string, unknown> {
+		const first = feeds[0]?.params as Record<string, unknown> | undefined;
+		// The FIRST feed: persist the window the control is already displaying. Omitting
+		// it is a valid config (the backend defaults to weekday_am_peak) but readiness
+		// then reports "needs attention" for a feed whose window the UI is showing right
+		// next to the warning — so write what we display.
+		if (!first) return { time_window: timeWindow };
+		return Object.fromEntries(
+			APPLY_WINDOW_KNOBS.filter((k) => first[k] !== undefined).map((k) => [k, first[k]])
+		);
+	}
+
+	const timeWindow = $derived(feeds[0]?.params.time_window ?? 'weekday_am_peak');
+
+	function setTimeWindow(next: TimeWindow): void {
+		const updated = feeds.map((f) => ({
+			...f,
+			params: { ...f.params, time_window: next }
+		}));
+		writeFeeds(updated);
+		for (const feed of updated) void runPreflight(feed);
 	}
 
 	function setRepDate(iso: string): void {
@@ -307,6 +415,10 @@
 		error={addError && !hasServiceDate ? addError : null}
 		onchange={setRepDate}
 	/>
+
+	{#if feeds.length > 0}
+		<GtfsAnalysisWindowControl value={timeWindow} onchange={setTimeWindow} />
+	{/if}
 
 	{#if mode === 'upload'}
 		<GtfsUploadPanel

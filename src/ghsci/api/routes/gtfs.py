@@ -27,7 +27,7 @@ from ghsci.loaders.builtins._gtfs_preflight import (
     GtfsPreflightSummary,
     preflight_gtfs_feed,
 )
-from ghsci.loaders.taxonomies.gtfs_vocab import RouteType, TCQSMTimeWindow
+from ghsci.loaders.taxonomies.gtfs_vocab import DayOfWeek, RouteType, TimeWindow
 
 router = APIRouter(prefix="/api/v1/gtfs", tags=["gtfs"])
 
@@ -38,7 +38,9 @@ class GtfsPreflightBody(BaseModel):
     source_path: str | None = None
     fetch: dict[str, Any] | None = None
     representative_date: str
-    time_window: TCQSMTimeWindow = "weekday_am_peak"
+    time_window: TimeWindow = "weekday_am_peak"
+    date_range: tuple[str, str] | None = None
+    service_days: tuple[DayOfWeek, ...] | None = None
     route_types: list[RouteType] | None = None
     agency_ids: list[str] | None = None
     interpolate_stop_times: bool = False
@@ -51,7 +53,9 @@ class GtfsVerifiedDiscoveryBody(BaseModel):
     provider: GtfsProvider = "mobilitydatabase"
     bbox: tuple[float, float, float, float]
     representative_date: str
-    time_window: TCQSMTimeWindow = "weekday_am_peak"
+    time_window: TimeWindow = "weekday_am_peak"
+    date_range: tuple[str, str] | None = None
+    service_days: tuple[DayOfWeek, ...] | None = None
     country_code: str | None = None
     route_types: list[RouteType] | None = None
     agency_ids: list[str] | None = None
@@ -119,6 +123,8 @@ def preflight_gtfs(body: GtfsPreflightBody, request: Request) -> Any:
                 source_path=source_path,
                 representative_date=body.representative_date,
                 time_window=body.time_window,
+                date_range=body.date_range,
+                service_days=body.service_days,
                 route_types=body.route_types,
                 agency_ids=body.agency_ids,
                 interpolate_stop_times=body.interpolate_stop_times,
@@ -251,6 +257,8 @@ def _verify_candidates(
                     source_path=str(source_path),
                     representative_date=body.representative_date,
                     time_window=body.time_window,
+                    date_range=body.date_range,
+                    service_days=body.service_days,
                     route_types=body.route_types,
                     agency_ids=body.agency_ids,
                     interpolate_stop_times=body.interpolate_stop_times,

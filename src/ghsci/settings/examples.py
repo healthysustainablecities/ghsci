@@ -57,7 +57,13 @@ def las_palmas_example_config(
 
     - **Region** = the exact legacy ``urban_study_region`` polygon (municipal
       boundary ∩ GHS urban centre, 62.99 km²), bundled as package data — not a
-      bbox. ``buffer_m=1600`` is the published edge-effect buffer.
+      bbox. ``buffer_m=5000`` matches the buffered analysis extent of the
+      legacy run this example reproduces. It is an *edge-effect* buffer only:
+      origins are clipped back to the unbuffered region
+      (``SamplePointLoader.analysis_region_record_ref``), and the in-region
+      network is provably buffer-invariant (re-derived at 1600 m and 5000 m —
+      identical node set, edge set, and total length to 2 dp). A wider buffer
+      costs ingest time and buys edge fairness; it does not move the numbers.
     - **OSM** = the legacy project's dated 2023-02-21 extract (bundled, Mode A
       ``source_path``) — destinations/open space come from the same map the
       published outputs used.
@@ -94,7 +100,7 @@ def las_palmas_example_config(
         country=CountryReference(code="ES"),
         region=RegionFromFile(
             path=bundled_data_path(LAS_PALMAS_REGION_GEOJSON),
-            buffer_m=1600.0,
+            buffer_m=5000.0,
         ),
         metric_crs=CRSReference(id="EPSG:5635"),
         street_network=StreetNetworkConfig(
@@ -126,17 +132,41 @@ def las_palmas_example_config(
                 metadata=OSM_DATASET_METADATA,
             ),
             # GTFS: the published study's own Guaguas feed (bundled, retrieved
-            # 2023-02-22). ``representative_date`` = a midweek Wednesday inside
-            # the legacy analysis window (20230405-20230605); legacy averaged
-            # headways over the whole window, v2 computes one representative
-            # service day — GTFS-family numbers are expected CLOSE, not exact.
+            # 2023-02-22), reduced over the SAME temporal window as the legacy
+            # run — ``date_range`` = the legacy config's 20230405-20230605
+            # (end-exclusive), averaged over its weekday service dates, measured
+            # across legacy's 07:00-19:00 ``analysis_period``.
+            #
+            # The band is stated EXPLICITLY rather than hidden behind a named
+            # vocabulary member. 07:00-19:00 is one project's number, not a
+            # published standard (the TCQSM buckets are), so it belongs in this
+            # project's config, not in the shared ``gtfs_vocab`` taxonomy — and a
+            # reader sees the hours here instead of having to go look a name up.
+            # ``service_days`` is omitted: an explicit band defaults to Mon-Fri,
+            # which is exactly legacy's ``dow``.
+            #
+            # Two axes still differ from legacy and are NOT temporal, so they are
+            # deliberately left alone: the across-direction reduction (we take MIN
+            # per R5/OTP; legacy takes the mean — see ``legacy_no_direction_split``)
+            # and the single-date headway formula (gtfs-kit's mean gap between
+            # departures vs legacy's ``round(window_minutes / departures)``).
             gtfs=[
                 SourceSelection(
                     loader="gtfs_loader",
                     preset=None,
                     params={
                         "source_path": str(bundled_data_path(LAS_PALMAS_GTFS_ZIP)),
+                        # A midweek Wednesday inside the window — the date the
+                        # preflight liveness checks run against. (The direction-split
+                        # probe is NOT single-date: it spans every analysis date.)
                         "representative_date": "20230419",
+                        # LISTS, not tuples: ``SourceSelection.params`` is a JSON
+                        # blob (it round-trips through the immutable config
+                        # snapshot), and a tuple comes back as a list. Pydantic
+                        # coerces both into their declared tuple types at
+                        # loader-param validation.
+                        "date_range": ["20230405", "20230605"],
+                        "time_window": {"start": "07:00:00", "end": "19:00:00"},
                     },
                     metadata=GTFS_GUAGUAS_2023_DATASET_METADATA,
                 )

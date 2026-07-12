@@ -22,11 +22,24 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from ghsci.api.routes.indicators import _indicator_identity
 from ghsci.settings import RegionFromBounds
+from ghsci.settings.street_network import StreetNetworkConfig
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+
+#: The street-network profile this test's project PINS, and the ``network_mode`` every
+#: assertion below expects. ``network_mode`` is derived from ``street_network.profile``
+#: (``planner.py``), so pinning a NON-DEFAULT profile here is what makes those assertions
+#: mean something: they prove the configured profile reaches the result set and the API,
+#: rather than restating whatever the default happens to be.
+#:
+#: They used to assert the bare string "walking" against an UNPINNED config, which passed
+#: only because "walking" was also the default — so when 1ae4db5 moved the default to
+#: ``ghsci_pedestrian``, both tests went red and stayed red without pointing at any real
+#: defect. Pinned, a future default change cannot break them again.
+_NETWORK_PROFILE = "walking"
 
 
 def _payload() -> dict:
@@ -35,6 +48,7 @@ def _payload() -> dict:
         codename="mini",
         region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
         target_year=2024,
+        street_network=StreetNetworkConfig(profile=_NETWORK_PROFILE),
     ).model_dump(mode="json", by_alias=True)
 
 
@@ -155,7 +169,7 @@ def test_indicator_run_end_to_end(client: TestClient, stub_apply_chain) -> None:
     rs = pb.indicator_result.find_current_succeeded_result_set(
         indicator_slug="population_per_sqkm",
         scenario_id=None,
-        network_mode="walking",
+        network_mode=_NETWORK_PROFILE,
     )
     assert rs is not None
     assert pb.indicator_result.list_results(rs.id)
@@ -269,7 +283,7 @@ def test_indicator_listing_reflects_computed_status(
     assert before.status_code == 200, before.text
     before_body = before.json()
     assert before_body["ingested"] is True
-    assert before_body["network_mode"] == "walking"
+    assert before_body["network_mode"] == _NETWORK_PROFILE
     by_slug = {i["slug"]: i for i in before_body["items"]}
     assert "population_per_sqkm" in by_slug
     assert not any(i["computed"] for i in before_body["items"])
@@ -297,7 +311,7 @@ def test_indicator_listing_reflects_computed_status(
     assert item["computed"] is True
     assert item["result_set_id"]
     assert item["completed_at"]
-    assert item["network_mode"] == "walking"
+    assert item["network_mode"] == _NETWORK_PROFILE
 
 
 @pytest.mark.e2e

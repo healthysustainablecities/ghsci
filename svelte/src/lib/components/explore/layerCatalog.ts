@@ -111,7 +111,9 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			fields: [
 				{ key: 'stop_id', label: 'Stop' },
 				{ key: 'headway_min', label: 'Headway', format: fmt.minutes },
-				{ key: 'passes_threshold', label: 'Frequent', format: fmt.check }
+				// Same key, classified — the loader no longer ships a `passes_threshold`
+				// boolean, because a cutoff is a view of the headway, not a fact about it.
+				{ key: 'headway_min', label: 'Service', format: fmt.headwayClass }
 			]
 		}
 	},

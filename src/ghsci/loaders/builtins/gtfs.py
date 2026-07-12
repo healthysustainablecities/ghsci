@@ -4,15 +4,27 @@ supplied GTFS feeds (M9).
 Per ``docs/architecture/M9_PLAN.md`` (research-validated): the GTFS
 configuration surface is small enough that NO Layer 2 YAML cascade
 is needed — operator overrides land on ``GtfsLoaderParams``
-directly. Layer 1 vocabularies (TCQSM time windows, NACTO
-frequency thresholds, GTFS-spec route_types) are pinned in
-``ghsci.loaders.taxonomies.gtfs_vocab``.
+directly. Layer 1 vocabularies (TCQSM time-window buckets, GTFS-spec
+route_types) are pinned in ``ghsci.loaders.taxonomies.gtfs_vocab``. That
+vocabulary holds STANDARDS only: a window TCQSM does not name is stated as an
+explicit band in the project's own config, never added to the shared taxonomy.
+
+(M9_PLAN is a frozen milestone record and still describes a ``threshold_class`` /
+``NACTOFrequencyClass`` knob. It was deleted: the loader emits every stop and
+applies no frequency cutoff — see below.)
 
 Workflow (linear, no cascade):
 1. Read each operator-supplied GTFS .zip via ``gtfs_kit.read_feed``.
-2. ``compute_stop_stats(dates=[representative_date], headway_start,
+2. ``compute_stop_stats(dates=analysis_dates(params), headway_start,
    headway_end, split_directions=...)`` — gtfs-kit replaces ~240 LOC
-   of legacy custom headway math.
+   of legacy custom headway math. ``analysis_dates`` is
+   ``[representative_date]`` by default, or every ``service_days`` date
+   in ``date_range`` when set (the published GHSCI v0 temporal
+   reduction); multi-date runs then average the per-date headways per
+   stop. The temporal reduction is three orthogonal knobs —
+   ``time_window`` (which hours), ``date_range`` (which dates),
+   ``service_days`` (which weekdays) — each an open value space, none
+   a closed enum.
 3. When ``split_directions=True`` (the v2 default), aggregate to
    one row per stop by taking the MIN of per-direction mean_headway
    (Conveyal R5 / OpenTripPlanner convention). Operators wanting
@@ -23,8 +35,14 @@ Workflow (linear, no cascade):
    indicator's 400m buffer naturally unions nearby stops.
 5. Emit one ``pt_stop`` point feature per stop with
    ``attributes_json`` carrying full provenance (headway_min,
-   threshold_class minutes, route_types observed at this stop,
-   agency_ids, feed_id, time_window, interpolated, ...).
+   route_types observed at this stop, agency_ids, feed_id,
+   time_window, interpolated, ...).
+
+EVERY stop is emitted, with its measured ``headway_min``. This loader applies no
+frequency cutoff: ``sp_distance_pt_stop_m`` needs all stops, and the producers that
+DO gate on frequency (``sp_distance_pt_stop_headway_le_{20,30}_m``) carry their own
+slug-encoded threshold. Measuring the headway is this loader's job; classifying it
+is the consumer's.
 """
 
 from __future__ import annotations
@@ -32,6 +50,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -46,17 +65,22 @@ from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._gtfs_calendar import (
     active_service_ids,
+    analysis_dates_in_range,
+    direction_ids_complete,
+    engine_unparseable_times,
     fill_arrival_departure,
     in_window_stop_times,
+    weekday_column,
 )
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.taxonomies.gtfs_vocab import (
-    NACTOFrequencyClass,
+    DayOfWeek,
     RouteType,
-    TCQSMTimeWindow,
-    threshold_class_to_minutes,
+    TimeWindow,
+    resolve_service_days,
     time_window_to_hhmm,
+    time_window_to_json,
 )
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -112,18 +136,55 @@ class GtfsLoaderParams(BaseModel):
     heuristic added 100 LOC of magic that v2 deliberately deletes.
     Operators pick a typical service day (typ. midweek Wed) per
     feed; if the feed doesn't run on that date the loader fails
-    loud rather than silently using a different one."""
+    loud rather than silently using a different one.
 
-    time_window: TCQSMTimeWindow = "weekday_am_peak"
-    """TCQSM time-of-day bucket. Default matches the legacy GHSCI
-    v0 paper's chosen window (weekday AM peak 07:00-10:00)."""
+    Stays required when ``date_range`` is set: it anchors the preflight liveness checks,
+    and the cross-field validators bind it to the analysed service days. (The
+    direction-split probe is NOT single-date — it spans every analysis date; see
+    ``_feed_has_usable_direction_ids_across``.)"""
 
-    threshold_class: NACTOFrequencyClass = "frequent_20"
-    """NACTO frequency-class threshold. Stops with ``headway_min``
-    ≤ this many minutes pass the indicator's gate. Default is
-    ``frequent_20`` (WHO Healthy Cities lean); set
-    ``frequent_30`` for bit-exact Boeing & Higgs (2022) GHSCI v0
-    parity."""
+    date_range: tuple[str, str] | None = None
+    """Optional ``(start, end)`` ``YYYYMMDD`` window, **end-exclusive**. When
+    set, the per-stop headway is the MEAN of the per-date headways across every
+    service date in the window (see ``service_days``), instead of the single-date
+    reading on ``representative_date``.
+
+    This is the published GHSCI v0 temporal reduction: ``get_hlc_stop_frequency``
+    (v0 ``_gtfs_utils.py``) enumerates the dates in the region config's
+    ``start_date_mmdd``…``end_date_mmdd`` range, derives a headway per
+    ``(stop, direction, date)``, then averages across dates. ``None`` (default)
+    keeps the single representative-day reduction, which is the cheaper modern
+    choice and adequate for feeds with a stable weekday timetable.
+
+    NOTE: this governs WHICH DATES are reduced, not HOW a single date's headway
+    is derived — gtfs-kit computes the mean gap between consecutive departures,
+    where v0 computed ``round(window_minutes / departures)``. Nor does it change
+    the across-direction reduction (see ``legacy_no_direction_split``)."""
+
+    time_window: TimeWindow = "weekday_am_peak"
+    """The time-of-day band the headway is measured within: a named TCQSM bucket
+    (``weekday_am_peak`` = 07:00–10:00, the default) **or** an explicit
+    ``{"start": "06:30:00", "end": "20:00:00"}`` band for anything TCQSM does not
+    name. A band crossing midnight uses GTFS >24h notation (``22:00:00`` →
+    ``30:00:00``); a wrap-around is rejected — see ``TimeOfDayWindow``."""
+
+    service_days: tuple[DayOfWeek, ...] | None = None
+    """Which days of the week the ``date_range`` reduction counts.
+
+    ``None`` (default) = **the days the ``time_window`` implies.** A TCQSM bucket
+    is day-scoped by construction, so the day comes from the standard:
+    ``saturday_daytime`` → Saturday, ``weekday_*`` → Mon–Fri. An explicit band
+    names no day and defaults to Mon–Fri (the standard service-frequency
+    convention, and v0's ``dow=['monday'…'friday']``).
+
+    Deriving the default from the window is what stops
+    ``time_window="saturday_daytime"`` from silently measuring **weekday** service
+    — the failure this field was added to fix. Set it explicitly to override (e.g.
+    an all-week average, or a custom band measured on Sundays)."""
+
+    # NO frequency-threshold param. This loader emits EVERY stop with its
+    # ``headway_min``; the cutoff belongs to whoever consumes it. See the note in
+    # ``taxonomies/gtfs_vocab`` for why the old ``threshold_class`` was a no-op.
 
     route_types: list[RouteType] | None = None
     """Filter trips to these GTFS route_type codes. ``None``
@@ -172,6 +233,71 @@ class GtfsLoaderParams(BaseModel):
             )
         return value
 
+    @model_validator(mode="after")
+    def _service_days_not_empty(self) -> GtfsLoaderParams:
+        if self.service_days is not None and not self.service_days:
+            raise ValueError(
+                "service_days cannot be empty — the headway would average over no "
+                "dates at all. Omit it to use the days the time_window implies."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _representative_date_is_a_service_day(self) -> GtfsLoaderParams:
+        # The preflight liveness checks are SINGLE-DATE and run on representative_date,
+        # not across the analysis dates — so a Saturday analysis whose representative_date
+        # is a Wednesday would be validated against weekday service. Bind them together
+        # rather than leaving the coupling implicit. (The direction-split probe used to be
+        # single-date too; it now spans every analysis date, but this binding is still
+        # earned by the preflight half.)
+        day = weekday_column(
+            datetime.strptime(self.representative_date, "%Y%m%d").date()
+        )
+        days = effective_service_days(self)
+        if day not in days:
+            raise ValueError(
+                f"representative_date {self.representative_date!r} is a {day}, which "
+                f"is not among the service days being analysed ({', '.join(days)}). "
+                "It is the date the preflight liveness checks run on, so it must be "
+                "a day the analysis actually covers — pick a date "
+                "on one of those days, or set service_days explicitly."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _date_range_yields_at_least_one_date(self) -> GtfsLoaderParams:
+        if self.date_range is None:
+            return self
+        if not analysis_dates(self):
+            days = ", ".join(effective_service_days(self))
+            raise ValueError(
+                f"date_range {self.date_range!r} contains no {days} dates — the "
+                "headway would average over nothing. Note it is END-EXCLUSIVE: "
+                "('20230405', '20230605') covers 5 April up to but not including "
+                "5 June."
+            )
+        return self
+
+
+def effective_service_days(params: GtfsLoaderParams) -> tuple[DayOfWeek, ...]:
+    """The days the reduction actually counts. Thin adapter over the shared
+    ``resolve_service_days`` — the settings preflight resolves the same two values
+    through the same primitive, so the two cannot drift (a preflight that computed
+    the days differently would green-light a config this loader then rejects)."""
+    return resolve_service_days(params.time_window, params.service_days)
+
+
+def analysis_dates(params: GtfsLoaderParams) -> list[str]:
+    """The ``YYYYMMDD`` dates the per-stop headway is averaged over. Thin adapter over
+    the shared ``analysis_dates_in_range`` — the settings preflight enumerates the same
+    dates through the same primitive, so it cannot green-light a ``date_range`` that
+    lands outside the feed's calendar and leaves the apply emitting zero stops."""
+    return analysis_dates_in_range(
+        params.representative_date,
+        params.date_range,
+        effective_service_days(params),
+    )
+
 
 class GtfsExpectations(ExpectationSet):
     expected_min_features: int = 0
@@ -194,9 +320,22 @@ class _StopRecord(BaseModel):
     raw_stop_id: str
     geometry: BaseGeometry
     headway_min: float | None
-    """``None`` when the stop has zero in-window trips. The
-    indicator-side gate naturally drops these via the threshold
-    comparison."""
+    """``None`` when gtfs-kit could not derive a headway for the stop — NOT when it has
+    zero in-window trips (``served_stops`` only admits ``count > 0``, so that state is
+    unreachable). Every remaining cause, and each is REPORTED rather than silent:
+
+    - the stop has exactly ONE in-window departure (a headway needs two, to form a gap);
+    - its departure times are ones the headway engine cannot parse — see
+      ``_gtfs_calendar.engine_unparseable_times`` (preflight warns, loader logs).
+
+    A third cause used to exist and no longer can: when ``direction_id`` was populated on
+    only SOME trips, gtfs-kit's split DISCARDED the rest, so stops served only by those
+    trips lost their headway (and in fact vanished entirely). The split now requires the
+    field on EVERY active trip — see ``_gtfs_calendar.direction_ids_complete``.
+
+    The stop is still emitted — it exists, and belongs in ``pt_gtfs_any``. The
+    indicator-side frequency gate drops it via the threshold comparison, so it correctly
+    reads as "present but not frequent"."""
     num_trips: int
     route_types: list[int]
     agency_ids: list[str]
@@ -379,7 +518,6 @@ class GtfsLoader:
         ]
 
         # Emit one pt_stop feature per stop record.
-        threshold_min = threshold_class_to_minutes(params.threshold_class)
         time_start, time_end = time_window_to_hhmm(params.time_window)
 
         features: list[FeatureWrite] = []
@@ -409,16 +547,20 @@ class GtfsLoader:
                         "route_types": rec.route_types,
                         "agency_ids": rec.agency_ids,
                         "interpolated": rec.interpolated,
-                        "time_window": params.time_window,
+                        # JSON-safe: the DuckDB adapter serialises attributes with a
+                        # plain json.dumps, which cannot encode a Pydantic model —
+                        # persisting an explicit TimeOfDayWindow raw raises TypeError
+                        # and kills the apply. (The RESOLVED band is the two fields
+                        # below; this one is provenance — which spelling was used.)
+                        "time_window": time_window_to_json(params.time_window),
                         "time_window_start": time_start,
                         "time_window_end": time_end,
-                        "threshold_class": params.threshold_class,
-                        "threshold_min": threshold_min,
                         "representative_date": params.representative_date,
-                        "passes_threshold": (
-                            rec.headway_min is not None
-                            and rec.headway_min <= threshold_min
-                        ),
+                        # No threshold_class / threshold_min / passes_threshold: a
+                        # frequency cutoff is a VIEW of headway_min, not a fact about the
+                        # stop, and baking one in froze a viz choice into the data while
+                        # driving no indicator. The consumers classify (indicators on
+                        # their own slug-encoded cutoff; the map via fmt.headwayClass).
                         "split_directions": (
                             rec.split_directions
                             if rec.split_directions is not None
@@ -486,22 +628,48 @@ class GtfsLoader:
         if params.interpolate_stop_times:
             feed, interpolated = _interpolate_stop_times(feed)
 
+        # See _gtfs_calendar.engine_unparseable_times: the served-stops gate reads times
+        # with pandas, the headway engine with gtfs-kit's stricter grammar. Stops served
+        # only by rows the engine cannot read are emitted with a null headway and read as
+        # "no frequent service". We keep them — but we say so rather than failing quietly.
+        unparseable = engine_unparseable_times(feed.stop_times)
+        if unparseable:
+            _LOG.warning(
+                "GTFS feed %s: %d stop_times rows have a departure_time the headway "
+                "engine cannot read (GTFS requires HH:MM:SS). Stops served only by those "
+                "trips will carry no headway and will not count as frequent service.",
+                feed_path,
+                unparseable,
+            )
+
         # Headway computation.
         time_start, time_end = time_window_to_hhmm(params.time_window)
+        dates = analysis_dates(params)
+        # Probe EVERY analysis date, not just representative_date: gtfs-kit raises for any
+        # single date whose active trips all have a blank direction_id, so a verdict taken
+        # on one date and applied to a 43-date range crashes the entire ingest the first
+        # time a holiday timetable inside the range omits the field.
         split_directions = (
             not params.legacy_no_direction_split
-            and _feed_has_usable_direction_ids(feed, params.representative_date)
+            and _feed_has_usable_direction_ids_across(feed, dates)
         )
         if not params.legacy_no_direction_split and not split_directions:
+            # Say WHICH problem it is. "No usable direction_id" is a lie for the far more
+            # common partial case, and the two have different remedies.
             _LOG.warning(
-                "GTFS feed %s has no usable direction_id values for %s; "
-                "computing stop headways without direction split.",
+                "GTFS feed %s: direction_id is not populated on every active trip across "
+                "the %d analysis date(s) from %s, so headways are computed WITHOUT the "
+                "direction split (pooled across directions, not the min per direction). "
+                "Splitting would have made gtfs-kit DISCARD the trips missing the field, "
+                "leaving the stops they serve with no headway at all — a methodology "
+                "change is preferable to losing stops.",
                 feed_path,
+                len(dates),
                 params.representative_date,
             )
         try:
             stats = feed.compute_stop_stats(
-                dates=[params.representative_date],
+                dates=dates,
                 headway_start_time=time_start,
                 headway_end_time=time_end,
                 split_directions=split_directions,
@@ -509,10 +677,20 @@ class GtfsLoader:
         except Exception as exc:
             raise ValueError(
                 f"GtfsLoader: gtfs-kit compute_stop_stats failed on "
-                f"feed {feed_path!s} for date "
-                f"{params.representative_date!r}: {type(exc).__name__}: "
-                f"{exc}"
+                f"feed {feed_path!s} for {len(dates)} date(s) "
+                f"({dates[0]}…{dates[-1]}): {type(exc).__name__}: {exc}"
             ) from exc
+
+        # Multi-date (``date_range``) → collapse the per-date rows by taking the
+        # MEAN headway across dates, per (stop[, direction]). Mirrors v0
+        # ``get_hlc_stop_frequency``'s ``groupby(['stop_id','direction_id']).mean()``
+        # over its date-service table. A stop with no service on a given date has
+        # no row for it, so — as in v0 — the mean is over SERVED dates only.
+        if len(dates) > 1 and "date" in stats.columns:
+            keys = ["stop_id"]
+            if split_directions and "direction_id" in stats.columns:
+                keys.append("direction_id")
+            stats = stats.groupby(keys, as_index=False)["mean_headway"].mean()
 
         # Per-direction split → aggregate mean_headway to one row per
         # stop by taking MIN across directions (Conveyal R5 /
@@ -540,7 +718,7 @@ class GtfsLoader:
         # relevant count, not gtfs-kit's all-day reading).
         in_window_counts = _compute_in_window_trip_counts(
             feed=feed,
-            representative_date=params.representative_date,
+            dates=dates,
             time_start=time_start,
             time_end=time_end,
         )
@@ -596,31 +774,68 @@ class GtfsLoader:
             )
 
 
-def _feed_has_usable_direction_ids(feed: Any, representative_date: str) -> bool:
-    """Whether ``compute_stop_stats(split_directions=True)`` is safe.
-
-    Real-world GTFS feeds often omit ``direction_id`` or leave it blank for every
-    active trip. gtfs-kit raises in that case, but the feed is still useful for
-    stop/headway inventory without direction splitting.
-    """
+def _active_trips_on(feed: Any, date: str) -> Any:
+    """The feed's trips active on ``date`` — or ``None`` when the feed has no service
+    that day. Distinguishing "no service" from "service without direction_id" is what
+    lets ``_feed_has_usable_direction_ids_across`` skip empty days instead of reading
+    them as unusable."""
     trips = getattr(feed, "trips", None)
-    if trips is None or trips.empty or "direction_id" not in trips.columns:
-        return False
+    if trips is None or trips.empty:
+        return None
+    if "service_id" not in trips.columns:
+        return trips
+    try:
+        active_services = feed.get_active_services(date)
+    except Exception:
+        active_services = _active_services_fallback(feed, date)
+    if active_services is None or len(active_services) == 0:
+        return None
+    relevant = trips[trips["service_id"].isin(active_services)]
+    return None if relevant.empty else relevant
 
-    relevant = trips
-    if "service_id" in trips.columns:
-        try:
-            active_services = feed.get_active_services(representative_date)
-        except Exception:
-            active_services = _active_services_fallback(feed, representative_date)
-        if active_services is None or len(active_services) == 0:
-            return False
-        relevant = trips[trips["service_id"].isin(active_services)]
-        if relevant.empty:
-            return False
 
-    values = relevant["direction_id"].dropna().astype(str).str.strip()
-    return bool(values.ne("").any())
+def _feed_has_usable_direction_ids_across(feed: Any, dates: list[str]) -> bool:
+    """Whether ``compute_stop_stats(split_directions=True)`` is safe across **every date
+    the headway is computed over** — the only question the loader ever asks. (There is no
+    single-date variant: it was exactly this function with a one-element list, so it was
+    deleted rather than maintained twice.)
+
+    **The rule is EVERY active trip carries a ``direction_id``, not any.** The difference
+    is data loss. When splitting, gtfs-kit **discards** null-direction trips outright::
+
+        # gtfs_kit/stops.py, compute_stop_stats_0
+        f = f.loc[lambda x: x.direction_id.notnull()]
+
+    ``direction_id`` is an OPTIONAL GTFS field and partial population is routine (merged
+    multi-operator feeds, loop routes). Under an "any non-blank" rule, one route populating
+    it enables the split — and every trip on the routes that did NOT is thrown away. A stop
+    served only by those was still emitted (the gate ignores direction) with
+    ``num_trips > 0`` and ``headway_min=None``, so it read as "present but not frequent"
+    and vanished from every frequency-gated transit indicator. Silently.
+
+    Requiring full population instead costs the split for such a feed — headways are pooled
+    across directions rather than taken as the min of each — a METHODOLOGY difference, not
+    a data loss. Losing a methodology beats losing stops. ``_compute_one_feed`` logs the
+    downgrade so the operator knows why. The predicate itself lives in
+    ``_gtfs_calendar.direction_ids_complete`` because the settings PREFLIGHT must answer it
+    identically off raw CSV tables, or it reports a split the run never performed.
+
+    **Across every date, not just the representative one.** gtfs-kit raises
+    ``ValueError("At least one trip direction ID value must be non-NaN.")`` for ANY date
+    whose active trips all carry a blank ``direction_id``. Taking the verdict from
+    ``representative_date`` alone and then handing ``compute_stop_stats`` a 43-date
+    ``date_range`` therefore **crashes the whole GTFS ingest** the first time a holiday
+    timetable inside that range omits the field — and real feeds do that routinely (a
+    public-holiday replacement service is the classic case). The bundled Las Palmas feed
+    carries ``direction_id`` every day, so the shipped example hides this entirely.
+
+    Dates with NO active service are SKIPPED rather than counted as unusable: they
+    contribute nothing to the headway, and reading an empty day as "no direction ids"
+    would needlessly disable splitting for the entire feed. Each served date's trips are
+    resolved ONCE — re-deriving them per date would double the ``get_active_services`` +
+    ``isin`` scans (88 where 44 suffice, on the shipped example's 44-weekday range)."""
+    served = [t for d in dates if (t := _active_trips_on(feed, d)) is not None]
+    return bool(served) and all(direction_ids_complete(t) for t in served)
 
 
 def _fill_arrival_departure_fallback(feed: Any) -> Any:
@@ -657,13 +872,18 @@ def _fill_arrival_departure_fallback(feed: Any) -> Any:
 def _compute_in_window_trip_counts(
     *,
     feed: Any,
-    representative_date: str,
+    dates: list[str],
     time_start: str,
     time_end: str,
 ) -> dict[str, int]:
-    """Per-stop count of trips whose service is active on
-    ``representative_date`` AND whose departure_time at the stop
-    falls within ``[time_start, time_end)``.
+    """Per-stop count of trips whose service is active on an analysis date AND
+    whose departure_time at the stop falls within ``[time_start, time_end)``.
+
+    Over several ``dates`` (a ``date_range`` reduction) the per-date counts are
+    folded with MAX — the busiest analysis day's in-window trip count. Max, not
+    sum (a 44-day total is not a per-day service level) and not mean (a stop
+    served on 1 of 44 dates would round to 0 and be gated out, where v0 keeps it
+    and averages over its one served date).
 
     Distinct from gtfs-kit's ``compute_stop_stats(...).num_trips``,
     which counts all-day trips on the date and would over-include
@@ -676,11 +896,29 @@ def _compute_in_window_trip_counts(
     comparing in seconds (not lexicographically) stays correct for both
     >24h times and feeds that omit zero-padding ("9:30:00").
     """
+    folded: dict[str, int] = {}
+    for date in dates:
+        for stop_id, count in _in_window_trip_counts_on_date(
+            feed=feed, date=date, time_start=time_start, time_end=time_end
+        ).items():
+            if count > folded.get(stop_id, 0):
+                folded[stop_id] = count
+    return folded
+
+
+def _in_window_trip_counts_on_date(
+    *,
+    feed: Any,
+    date: str,
+    time_start: str,
+    time_end: str,
+) -> dict[str, int]:
+    """Single-date in-window trip count per stop. See the caller."""
     try:
-        active_services = feed.get_active_services(representative_date)
+        active_services = feed.get_active_services(date)
     except Exception:
         # Fallback: union calendar + calendar_dates manually (shared primitive).
-        active_services = _active_services_fallback(feed, representative_date)
+        active_services = _active_services_fallback(feed, date)
     if active_services is None or len(active_services) == 0:
         return {}
     active = {str(s) for s in active_services}

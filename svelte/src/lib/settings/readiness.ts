@@ -1,3 +1,4 @@
+import { representativeDateIsAnalysed, timeWindowIsValid } from '$lib/api/gtfs';
 import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
 import { settingsHref } from './sections';
 
@@ -123,7 +124,24 @@ function gtfsStatus(config: ProjectDraftConfig): Pick<ReadinessSection, 'status'
 	const invalid = feeds.some((feed) => {
 		const params = feed.params ?? {};
 		const hasSource = hasText(params.source_path) || !!params.fetch?.feed_id;
-		return !hasSource || !hasText(params.representative_date) || !hasText(params.time_window);
+		// Mirror the backend's GTFS rules, not just one of them. A window is a problem only
+		// when PRESENT AND MALFORMED (omitting it is valid — the backend defaults it), and
+		// `representative_date` must fall on a day the analysis actually covers, or Apply
+		// 422s while this sidebar still reads "Configured."
+		//
+		// No separate `hasText(representative_date)` check: `representativeDateIsAnalysed`
+		// already subsumes it (it returns false for a non-string, and `/^\d{8}$/` cannot
+		// match a blank), and is strictly stronger — it also rejects "2023", which `hasText`
+		// happily passes.
+		return (
+			!hasSource ||
+			!timeWindowIsValid(params.time_window) ||
+			!representativeDateIsAnalysed(
+				params.representative_date,
+				params.time_window,
+				params.service_days
+			)
+		);
 	});
 	if (invalid) return { status: 'warning', message: 'Some GTFS feeds need attention.' };
 	return { status: 'complete', message: 'Configured.' };
