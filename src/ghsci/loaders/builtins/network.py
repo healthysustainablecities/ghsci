@@ -376,7 +376,7 @@ class NetworkLoader:
         import json
 
         from ghsci.loaders import _artifact_cache as ac
-        from ghsci.loaders.builtins._network_io import write_network_parquet
+        from ghsci.spatial.network_io import write_network_parquet
         from ghsci.storage.errors import ExpectationSuiteFailed
 
         if ctx.artifact_dir is None:

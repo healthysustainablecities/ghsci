@@ -79,6 +79,17 @@ class ExecutorSettings(BaseModel):
     cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
     io_concurrency: int = 16
     apply_concurrency_per_project: int = 1
+    indicator_workers: int = Field(
+        default_factory=lambda: max(1, min(4, (os.cpu_count() or 2) - 1))
+    )
+    """Max indicator kernels computed concurrently within one indicator run
+    (the orchestrator's thread pool). Kernels are CPU-bound (rustworkx Dijkstra,
+    geopandas) and share one read-only network graph; project-DB statements are
+    serialized by ``ThreadSafeConnection`` regardless, so this parallelizes
+    compute, not storage. ``1`` restores strictly sequential dispatch. Capped at
+    4 by default — per-kernel routing structures (rustworkx graph + KDTree +
+    edge index) are rebuilt per task, so peak memory grows with each concurrent
+    worker."""
     reconcile_orphaned_at_startup: bool = True
     """Run the global-tier reconciliation pass on app construction.
 

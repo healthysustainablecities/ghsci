@@ -69,7 +69,7 @@ flowchart TD
 | **Task** | One unit of work inside a run. In current v1, either one loader invocation or one indicator computation. One row in `tasks`. Carries a foreign key to its produced canonical record (`ingestion_run_id` or `indicator_result_set_id`). |
 | **DAG** | The directed graph of tasks for a run, derived at apply time from typed loader/indicator declarations. |
 | **Orchestrator** | The component that owns the lifecycle of a run: builds the DAG, dispatches ready tasks, aggregates status, emits events, handles cancellation. Implements the orchestrator port. |
-| **Worker** | An execution slot that runs one task at a time. v1 has two worker pools (asyncio for I/O-bound, ProcessPool for CPU-bound). |
+| **Worker** | An execution slot that runs one task at a time. v1 runs the apply (loader chain) in an isolated subprocess and the indicator phase over a bounded in-process thread pool (`executor.indicator_workers`; ready-set scheduling over the producer→composite edges — see `10_INDICATOR_EXECUTION.md` "Failure semantics"). |
 
 ## Run model
 

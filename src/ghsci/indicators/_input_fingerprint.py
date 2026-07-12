@@ -21,77 +21,107 @@ from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.storage.ids import IngestionRunId, ScenarioId
 
-# Algorithm-bearing helpers OUTSIDE ``ghsci.indicators`` that kernels import
-# (accessibility graph build/load + reprojection live with the loaders). Folded
-# into the code-identity hash so editing them busts the result cache exactly
-# like an in-package edit; ``_shared_helper_files`` fails loud if one moves so
-# the list can't rot silently.
-_SHARED_HELPER_MODULES = (
-    "ghsci.loaders.builtins._geo",
-    "ghsci.loaders.builtins._network_io",
-)
 
+def _shared_core_files() -> list[Path]:
+    """Source files whose edit busts EVERY indicator's cache (the shared level
+    of the two-level code hash):
 
-def _shared_helper_files() -> list[tuple[str, Path]]:
-    """``(module_name, source_path)`` for every shared helper hashed into
-    :func:`indicator_code_version`."""
-    out: list[tuple[str, Path]] = []
-    for module_name in _SHARED_HELPER_MODULES:
-        spec = importlib.util.find_spec(module_name)
-        if spec is None or spec.origin is None:
-            raise RuntimeError(
-                f"code-version hash: shared helper module {module_name!r} not "
-                "found — update _SHARED_HELPER_MODULES to match the move/rename"
-            )
-        out.append((module_name, Path(spec.origin)))
-    return out
+    - the engine itself: ``ghsci/indicators/*.py`` (IDL, decorator, registry,
+      planner, worker, resolver, this module, …)
+    - shared builtin helpers: ``ghsci/indicators/builtins/_*.py`` +
+      ``builtins/__init__.py`` (kernel formula library, factory, param models,
+      accessibility core/config, generated rollup table)
+    - the spatial core: the whole ``ghsci.spatial`` package (graph I/O +
+      reprojection — consumed by the accessibility kernels)
+
+    Convention (load-bearing): a **public** module in ``builtins/`` (e.g.
+    ``accessibility.py``, ``covariates.py``) is a *family* module — its edits
+    bust only the slugs it defines (the per-module level). An **underscore**
+    module in ``builtins/`` is shared plumbing — its edits bust everything.
+    ``_rollups.py`` defines slugs AND sits in the shared bucket; its edits are
+    table-wide by nature, so bust-all is the correct grain there.
+    """
+    ind_dir = Path(__file__).resolve().parent
+    spatial_spec = importlib.util.find_spec("ghsci.spatial")
+    if spatial_spec is None or spatial_spec.origin is None:
+        raise RuntimeError(
+            "code-version hash: ghsci.spatial package not found — the spatial "
+            "core is hashed into every indicator's cache identity"
+        )
+    spatial_dir = Path(spatial_spec.origin).resolve().parent
+
+    files = [p for p in ind_dir.glob("*.py")]
+    files += [
+        p
+        for p in (ind_dir / "builtins").glob("*.py")
+        if p.name.startswith("_") or p.name == "__init__.py"
+    ]
+    files += list(spatial_dir.rglob("*.py"))
+    return sorted(files)
 
 
 @functools.cache
-def indicator_code_version() -> str:
-    """SHA-256 over the source of the whole ``ghsci.indicators`` package.
-
-    Folded into every indicator's ``input_fingerprint`` so that **changing the
-    computation code invalidates the cache** — closing the silent-stale-results
-    hole where editing a kernel formula (or a shared helper) without bumping the
-    manual ``version`` label would reuse the prior result_set unchanged. This is
-    the automatic code-identity term a software-defined-asset engine (Dagster
-    code versions, dbt compiled-SQL diff) treats as non-optional.
-
-    **Why package-wide, not per-kernel ``inspect.getsource(fn)``.** The catalog's
-    formula logic is centralised in shared modules (``builtins/_kernels.py``,
-    ``builtins/_network_io.py``) and most kernels are table-generated thin
-    wrappers (``builtins/_factory.py``), so a per-function source hash would miss
-    the edits that matter most. Hashing the package captures kernel bodies,
-    shared helpers, the resolver, and this fingerprint module alike.
-
-    **Granularity trade-off (intentional).** Any edit under ``ghsci/indicators/``
-    busts every indicator's cache on the next run — but it does *not* change on
-    unrelated deploys (frontend/API edits leave it constant), and in normal
-    operation (no code edits) it is constant so re-running indicators on the same
-    data still hits the cache. Within a single process it is computed once
-    (``functools.cache``), so the "same inputs ⇒ same fingerprint ⇒ reuse"
-    contract holds inside a run.
-
-    Known cross-package helpers the kernels import (``_SHARED_HELPER_MODULES``:
-    the accessibility graph I/O + reprojection under ``ghsci.loaders.builtins``)
-    are hashed alongside the package, so editing them busts the cache too. The
-    residual case NOT caught — an edit to an *unlisted* helper outside this
-    package — falls back to the manual ``version`` label (the Dagster
-    transitive-helper caveat).
-    """
-    pkg_dir = Path(__file__).resolve().parent
+def _shared_core_hash() -> str:
+    """SHA-256 over the shared level (see ``_shared_core_files``)."""
     digest = hashlib.sha256()
-    for py in sorted(pkg_dir.rglob("*.py")):
-        digest.update(py.relative_to(pkg_dir).as_posix().encode())
+    for py in _shared_core_files():
+        digest.update(py.name.encode())
         digest.update(b"\0")
         digest.update(py.read_bytes())
         digest.update(b"\0")
-    for module_name, path in _shared_helper_files():
-        digest.update(module_name.encode())
-        digest.update(b"\0")
-        digest.update(path.read_bytes())
-        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+@functools.lru_cache(maxsize=256)
+def _module_source_hash(module_name: str) -> str:
+    """SHA-256 of one module's source bytes (the per-module level). A module
+    without a resolvable source file (dynamically exec'd code) hashes to a
+    constant sentinel — for such kernels only the manual ``version`` label and
+    the shared level govern code identity.
+
+    Deployment constraint (Codex review of d70f4f4): the sentinel makes the
+    fingerprint deployment-format dependent — a bytecode-only / zipapp install
+    would hash ``"no-source"`` while a source install hashes real bytes, so
+    API-vs-worker processes MUST run from the same install format. v1 always
+    does (one venv, source install; the worker subprocess spawns from it), and
+    the failure mode is a benign cache miss (recompute), never stale reuse."""
+    spec = importlib.util.find_spec(module_name)
+    if spec is None or spec.origin is None or not Path(spec.origin).is_file():
+        return "no-source"
+    return hashlib.sha256(Path(spec.origin).read_bytes()).hexdigest()
+
+
+def indicator_code_version(spec: IndicatorSpec) -> str:
+    """Two-level code-identity term for one indicator, folded into its
+    ``input_fingerprint`` so that **changing the computation code invalidates
+    the cache** — the automatic term a software-defined-asset engine (Dagster
+    ``code_version``, dbt compiled-SQL diff) treats as non-optional, without
+    requiring authors to bump the manual ``version`` label.
+
+    Composition: ``shared-core hash ⊕ defining-module hash`` —
+
+    - the **shared level** (``_shared_core_files``: engine + underscore builtin
+      helpers + ``ghsci.spatial``) busts every slug when the machinery or a
+      shared formula changes;
+    - the **per-module level** (the source file of ``spec.implementation_ref``'s
+      module) busts only the slugs a family module defines — editing
+      ``covariates.py`` no longer forces the ~13-minute accessibility Dijkstras
+      to recompute.
+
+    Residual (accepted): a family module importing another *family* module
+    would not see the importee's edits at this level — keep cross-family
+    imports out of ``builtins/`` (shared code goes in underscore modules; the
+    convention is stated in ``_shared_core_files``). Within one process both
+    levels are cached, so "same code + same inputs ⇒ same fingerprint ⇒ reuse"
+    holds inside a run.
+    """
+    module_name = spec.implementation_ref.split(":", 1)[0]
+    digest = hashlib.sha256()
+    digest.update(_shared_core_hash().encode())
+    digest.update(b"\0")
+    digest.update(module_name.encode())
+    digest.update(b"\0")
+    digest.update(_module_source_hash(module_name).encode())
     return digest.hexdigest()
 
 
@@ -138,17 +168,20 @@ def compute_input_fingerprint(
     sorted relationship lineage tuples, and for ``weighted_mean`` inputs the
     sorted weight-observation lineage tuples.
 
-    ``code_version`` (the hash of the indicator package source) is what makes a
-    kernel/helper edit invalidate the cache; the weight-observation lineage is
-    what makes a population (weight) re-ingest invalidate Family-5 weighted means.
+    ``code_version`` (two-level: shared engine/helper hash ⊕ the slug's
+    defining-module hash) is what makes a kernel/helper edit invalidate the
+    cache; the weight-observation lineage is what makes a population (weight)
+    re-ingest invalidate Family-5 weighted means.
     """
     payload: dict[str, Any] = {
         "slug": spec.slug,
         "version": spec.version,
-        # Automatic code-identity term: a kernel/helper edit changes this, so a
-        # forgotten manual ``version`` bump can no longer silently reuse a stale
-        # result. Constant when no indicator code changed (full reuse preserved).
-        "code_version": indicator_code_version(),
+        # Automatic code-identity term (two-level: shared core ⊕ defining
+        # module), so a kernel/helper edit invalidates the cache without a
+        # manual ``version`` bump — and an edit to one family module no longer
+        # busts every other family's results. Constant when no indicator code
+        # changed (full reuse preserved).
+        "code_version": indicator_code_version(spec),
         "scenario_id": str(scenario_id) if scenario_id else None,
         # Travel mode is a run dimension: a network-agnostic indicator (e.g.
         # population_per_sqkm) has identical inputs across modes, so without this

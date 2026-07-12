@@ -401,7 +401,7 @@ def _seed_synthetic_network(
 
     import networkx as nx
 
-    from ghsci.loaders.builtins._network_io import write_network_parquet
+    from ghsci.spatial.network_io import write_network_parquet
 
     graph: Any = nx.MultiDiGraph()
     graph.graph["crs"] = _SYNTH_CRS

@@ -125,7 +125,7 @@ The single `derive` step:
    inside the cached build, so no useless artifact lands on disk.
 7. Persist the graph: write `nodes.parquet` (osmid, x, y, Point) and
    `edges.parquet` (u, v, key, length, LineString) as GeoArrow-encoded
-   GeoParquet (shared writer `_network_io.write_network_parquet`), SHA-256 the
+   GeoParquet (shared writer `ghsci.spatial.network_io.write_network_parquet`), SHA-256 the
    combined bytes into `meta.json`, and let `get_or_build` atomically promote
    the staging dir to the input-addressed landing.
 8. Emit one sentinel `network` `FeatureWrite` — geometry = the AOI

@@ -1131,28 +1131,59 @@ def test_family4_5_aggregation_runs_under_scenario(
 
 
 def test_indicator_code_version_is_stable_and_hex() -> None:
-    """P0a: the indicator-package source hash is a stable 64-char hex digest.
+    """P0a: the per-slug code-identity term is a stable 64-char hex digest.
 
-    It is ``functools.cache``d, so within one process it is constant — which is
+    Both levels are cached, so within one process it is constant — which is
     what preserves the "same code + same inputs ⇒ same fingerprint ⇒ reuse"
     contract during a normal run (only a code edit changes it)."""
-    v1 = _input_fingerprint.indicator_code_version()
-    v2 = _input_fingerprint.indicator_code_version()
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.indicators import indicator_registry as _reg
+
+    spec = _reg.get_spec("population_per_sqkm")
+    v1 = _input_fingerprint.indicator_code_version(spec)
+    v2 = _input_fingerprint.indicator_code_version(spec)
     assert v1 == v2
     assert len(v1) == 64
     assert all(c in "0123456789abcdef" for c in v1)
 
 
-def test_code_version_covers_shared_helper_modules() -> None:
-    """The code-identity hash folds in the cross-package helpers the kernels
-    import (accessibility graph I/O + reprojection under
-    ``ghsci.loaders.builtins``) — editing those must bust the result cache like
-    an in-package edit. The resolver fails loud on a moved/renamed module so
-    the list can't rot silently."""
-    files = dict(_input_fingerprint._shared_helper_files())  # noqa: SLF001
-    assert "ghsci.loaders.builtins._network_io" in files
-    assert "ghsci.loaders.builtins._geo" in files
-    assert all(path.is_file() for path in files.values())
+def test_code_version_is_per_defining_module() -> None:
+    """Two-level granularity: slugs defined in the SAME family module share a
+    code version; slugs defined in DIFFERENT family modules differ — so editing
+    ``covariates.py`` cannot bust the accessibility producers' cache (T2)."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.indicators import indicator_registry as _reg
+
+    dist_a = _reg.get_spec("sp_distance_fresh_food_market_m")
+    dist_b = _reg.get_spec("sp_distance_convenience_m")
+    pop = _reg.get_spec("population_per_sqkm")
+    assert (
+        dist_a.implementation_ref.split(":")[0]
+        == (dist_b.implementation_ref.split(":")[0])
+    )
+    assert _input_fingerprint.indicator_code_version(
+        dist_a
+    ) == _input_fingerprint.indicator_code_version(dist_b)
+    assert _input_fingerprint.indicator_code_version(
+        dist_a
+    ) != _input_fingerprint.indicator_code_version(pop)
+
+
+def test_shared_core_covers_engine_helpers_and_spatial() -> None:
+    """The shared level of the code hash covers the engine modules, the
+    underscore builtin helpers (formula library / factory / rollup table), and
+    the whole ``ghsci.spatial`` package (graph I/O + reprojection the
+    accessibility kernels import) — editing any of those busts every slug."""
+    names = {p.name for p in _input_fingerprint._shared_core_files()}  # noqa: SLF001
+    # Engine
+    assert {"worker.py", "_input_resolver.py", "_input_fingerprint.py"} <= names
+    # Shared builtin helpers (underscore convention)
+    assert {"_kernels.py", "_factory.py", "_rollups.py"} <= names
+    # Spatial core
+    assert {"network_io.py", "geo.py"} <= names
+    # Family modules are per-slug, NOT shared — the T2 granularity win.
+    assert "covariates.py" not in names
+    assert "accessibility.py" not in names
 
 
 def test_kernel_error_not_masked_by_failed_completion(
@@ -1372,11 +1403,11 @@ def test_worker_recomputes_when_indicator_code_version_changes(
     rs1_again = worker.run_indicator("m10test_sp_metric_fast")
     assert rs1_again.id == rs1.id
 
-    # Simulate an indicator-code edit: the package source hash changes.
+    # Simulate an indicator-code edit: the code-identity term changes.
     monkeypatch.setattr(
         _input_fingerprint,
         "indicator_code_version",
-        lambda: "deadbeef" * 8,
+        lambda spec: "deadbeef" * 8,
     )
     rs2 = worker.run_indicator("m10test_sp_metric_fast")
     assert rs2.id != rs1.id

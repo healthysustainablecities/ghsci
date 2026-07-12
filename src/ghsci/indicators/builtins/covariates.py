@@ -54,9 +54,9 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
-from ghsci.loaders.builtins._network_io import _require_target_crs
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.roi._geometry import geodesic_area_km2
+from ghsci.spatial.network_io import require_target_crs
 
 # Region features are canonical EPSG:4326 (per 06_CANONICAL_DATA_MODEL.md);
 # reprojected into the network metric CRS for the node/sample-point clip.
@@ -182,7 +182,7 @@ def _count_region_intersections(
     boundary-straddling cells. v2 counts exactly the consolidated
     intersection points inside the analysis region — the quantity the
     covariate claims to measure."""
-    from ghsci.loaders.builtins._network_io import network_crs as _net_crs
+    from ghsci.spatial.network_io import network_crs as _net_crs
 
     region_feat = _unbuffered_region(inputs["region"])
     if region_feat is None:
@@ -334,7 +334,7 @@ def compute_urban_sample_point_count(
     # Sample points are stored in the network's metric CRS (the sample_point CRS
     # gotcha); read that CRS straight off the sentinel (no graph load needed) and
     # reproject the region polygon to match.
-    net_crs = _require_target_crs(sentinel.attributes_json)
+    net_crs = require_target_crs(sentinel.attributes_json)
     sample_points = _load_sample_points(inputs["sample_points"])
     if not sample_points:
         return

@@ -146,7 +146,7 @@ def _make_network_upstream(backend: Any, tmp_path: Path) -> LoaderRunResult:
             "citations": ["x"],
         },
     )
-    from ghsci.loaders.builtins._network_io import write_network_parquet
+    from ghsci.spatial.network_io import write_network_parquet
 
     graph = _build_synthetic_graph()
     nodes_path = tmp_path / "nodes.parquet"

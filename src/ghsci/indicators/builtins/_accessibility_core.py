@@ -3,7 +3,7 @@
 Split out of ``accessibility.py`` so the routing math (the hardest-to-port part,
 ported verbatim from the former ``AccessibilityLoader``) is unit-testable in
 isolation with hand-built graphs. **Zero I/O and zero config**: no
-``_network_io`` / ``settings`` / ``idl`` imports, no feature-row parsing — the
+network-IO (``ghsci.spatial.network_io``) / ``settings`` / ``idl`` imports, no feature-row parsing — the
 kernel layer (``accessibility``) owns loading + snapping feature rows and hands
 this module plain graphs, KDTrees, and shapely points.
 
@@ -159,7 +159,7 @@ def _build_edge_index(graph: Any, nid_to_idx: dict[Any, int]) -> _EdgeIndex:
     **Memoized on the graph.** ``_routing_structures`` runs once per producer (~10 of
     them share one compute run), and an STRtree over a city's ~62k edges costs ~0.35 s to
     build — 3.5 s of pure rebuild on a 56 s indicator run. The graph object is already
-    memoized at the artifact-content level (``_network_io``), and the node indices
+    memoized at the artifact-content level (``ghsci.spatial.network_io``), and the node indices
     ``_build_rx_network`` assigns are deterministic (``graph.nodes()`` iteration order),
     so one index stays valid for every rebuild over that graph."""
     cached = graph.graph.get(_EDGE_INDEX_CACHE_KEY)
@@ -181,7 +181,7 @@ def _build_edge_index(graph: Any, nid_to_idx: dict[Any, int]) -> _EdgeIndex:
         v_xy = (graph.nodes[v]["x"], graph.nodes[v]["y"])
         geom = data.get("geometry")
         # A multi-part geometry has no ``.coords`` (osmnx's
-        # ``consolidate_intersections`` can emit MultiLineString — ``_network_io`` already
+        # ``consolidate_intersections`` can emit MultiLineString — ``spatial.network_io`` already
         # guards its WRITE path against the same shape), so fall back to the straight u→v
         # line exactly as for a missing or degenerate geometry.
         if geom is None or geom.geom_type != "LineString" or geom.length == 0:
@@ -409,8 +409,8 @@ def _bounded_dijkstra_distances(
 
 def _reproject(geom: BaseGeometry, *, src_crs: str, dst_crs: str) -> Any:
     """Reproject a shapely geometry (cached Transformer per CRS pair; no-op when
-    the CRSes match) — the single shared impl in ``loaders.builtins._geo``."""
-    from ghsci.loaders.builtins._geo import reproject
+    the CRSes match) — the single shared impl in ``ghsci.spatial.geo``."""
+    from ghsci.spatial.geo import reproject
 
     return reproject(geom, src_crs=src_crs, dst_crs=dst_crs)
 
