@@ -45,12 +45,41 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 # thresholds.
 _GTFS_APPLY_WINDOW_KNOBS = (
     "time_window",
-    "threshold_class",
+    "date_range",
+    "service_days",
     "route_types",
     "agency_ids",
     "interpolate_stop_times",
     "legacy_no_direction_split",
 )
+
+#: Knobs whose value is semantically a SET — order carries no meaning, so a reordering
+#: must not be read as a divergence. Every one is consumed as a pure membership test:
+#: ``service_days`` as ``weekday_column(d) in days``, ``route_types`` as
+#: ``routes["route_type"].isin(...)``, ``agency_ids`` as gtfs-kit's
+#: ``restrict_to_agencies`` (itself an ``.isin``). So ``[3, 0]`` and ``[0, 3]`` are the
+#: SAME analysis and must not raise.
+#:
+#: ``date_range`` is deliberately NOT here: it is an ordered ``(start, end)`` pair, and
+#: swapping its elements is a genuinely different (indeed invalid) window.
+_GTFS_SET_VALUED_KNOBS = frozenset({"service_days", "route_types", "agency_ids"})
+
+
+def _comparable_knob(key: str, value: Any) -> Any:
+    """Normalise an apply-window knob for the cross-feed agreement check.
+
+    Comparing raw values makes IDENTICAL configs raise ``UnresolvableConfigError``:
+    ``["monday","tuesday"]`` != ``["tuesday","monday"]`` though the analysis is the same,
+    and a sequence arrives as a ``tuple`` from a Python-authored config but as a ``list``
+    from a JSON snapshot round-trip. Neither difference means anything to the loader, so
+    neither should block an apply.
+
+    Scalars (and ``None``) pass through unchanged — they are already comparable."""
+    if key in _GTFS_SET_VALUED_KNOBS and isinstance(value, list | tuple):
+        return frozenset(value)
+    if isinstance(value, list | tuple):
+        return tuple(value)
+    return value
 
 
 _EPOCH = date(1970, 1, 1)
@@ -478,11 +507,14 @@ def _shape_osm_chain(
         first_value = first.get(optional_key)
         if first_value is not None:
             gtfs_params[optional_key] = first_value
+        first_cmp = _comparable_knob(optional_key, first_value)
         for idx, entry_params in enumerate(gtfs_canonical[1:], start=2):
             entry_value = entry_params.get(optional_key)
             if entry_value is None and first_value is None:
                 continue  # both omit — uniform
-            if entry_value != first_value:
+            # Compare NORMALISED values: raw comparison rejects configs that mean the
+            # same thing (a reordered service_days, a tuple vs a JSON list).
+            if _comparable_knob(optional_key, entry_value) != first_cmp:
                 raise UnresolvableConfigError(
                     f"GTFS source entry #{idx} declares "
                     f"{optional_key}={entry_value!r} but entry #1 "

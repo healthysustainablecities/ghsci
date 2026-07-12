@@ -18,12 +18,18 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.loaders.builtins._gtfs_calendar import (
     active_service_ids,
+    analysis_dates_in_range,
+    direction_ids_complete,
+    engine_unparseable_times,
     fill_arrival_departure,
     in_window_stop_times,
+    weekday_column,
 )
 from ghsci.loaders.taxonomies.gtfs_vocab import (
+    DayOfWeek,
     RouteType,
-    TCQSMTimeWindow,
+    TimeWindow,
+    resolve_service_days,
     time_window_to_hhmm,
 )
 
@@ -51,7 +57,17 @@ class GtfsPreflightRequest(BaseModel):
 
     source_path: str
     representative_date: str
-    time_window: TCQSMTimeWindow = "weekday_am_peak"
+    time_window: TimeWindow = "weekday_am_peak"
+    #: Mirrors ``GtfsLoaderParams.date_range``. Without it, preflight only checks that
+    #: ``representative_date`` is live and reports a green feed for a range that lands
+    #: entirely outside the feed's calendar — the apply then emits ZERO pt_stops and the
+    #: public-transport layer silently vanishes.
+    date_range: tuple[str, str] | None = None
+    #: Mirrors ``GtfsLoaderParams.service_days``. Preflight must resolve the SAME days
+    #: the loader will (via the shared ``resolve_service_days``) — otherwise it
+    #: green-lights a representative_date the loader then rejects, and its suggested
+    #: dates are ones that will also fail.
+    service_days: tuple[DayOfWeek, ...] | None = None
     route_types: list[RouteType] | None = None
     agency_ids: list[str] | None = None
     interpolate_stop_times: bool = False
@@ -95,7 +111,8 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
     errors: list[str] = []
     warnings: list[str] = []
     path = Path(request.source_path)
-    if _parse_representative_date(request.representative_date) is None:
+    rep = _parse_representative_date(request.representative_date)
+    if rep is None:
         return _result(
             errors=["representative_date must be YYYYMMDD and a real calendar date."],
             warnings=[],
@@ -113,6 +130,60 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
     if errors:
         return _result(errors=errors, warnings=warnings)
 
+    # The days this analysis actually covers, resolved through the SAME primitive the
+    # loader uses. Every suggested date is filtered to these, so the settings UI never
+    # offers a date the loader will then reject.
+    service_days = resolve_service_days(request.time_window, request.service_days)
+
+    # ``GtfsLoaderParams`` REJECTS a representative_date outside those days — it is the
+    # date these very liveness checks run on. Catch it here, or the UI reports a green
+    # feed that apply refuses (and hands the user a list of dates that would all fail too).
+    rep_day = weekday_column(
+        rep
+    )  # `rep` is non-None: the early return above guarantees it
+    if rep_day not in service_days:
+        return _result(
+            errors=[
+                f"{request.representative_date} is a {rep_day}, but this "
+                f"analysis covers {', '.join(service_days)}. Pick a date on one of "
+                "those days, or change the analysis window."
+            ],
+            warnings=warnings,
+            suggested_dates=_suggest_dates(tables, service_days),
+            summary=_summary(tables),
+        )
+
+    # The headway is averaged over EVERY analysis date, not just representative_date.
+    # A date_range that lands outside the feed's calendar yields dates with no active
+    # service at all: gtfs-kit returns nothing, every stop gets a null headway, and the
+    # apply emits zero pt_stops. Catch it here — the loader cannot distinguish "wrong
+    # dates" from "this region has no public transport".
+    try:
+        dates = analysis_dates_in_range(
+            request.representative_date, request.date_range, service_days
+        )
+    except ValueError as exc:
+        return _result(
+            errors=[str(exc)],
+            warnings=warnings,
+            suggested_dates=_suggest_dates(tables, service_days),
+            summary=_summary(tables),
+        )
+    if request.date_range is not None and not any(
+        _active_services(tables, d) for d in dates
+    ):
+        return _result(
+            errors=[
+                f"No GTFS service runs on ANY date in {list(request.date_range)!r} "
+                f"({len(dates)} dates analysed). The feed's calendar does not cover "
+                "that range, so every stop would get a null headway and the public "
+                "transport layer would be empty."
+            ],
+            warnings=warnings,
+            suggested_dates=_suggest_dates(tables, service_days),
+            summary=_summary(tables),
+        )
+
     _validate_required_columns(tables, errors)
     if not errors:
         _validate_nonblank_values(tables, errors)
@@ -120,7 +191,7 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
         return _result(
             errors=errors,
             warnings=warnings,
-            suggested_dates=_suggest_dates(tables),
+            suggested_dates=_suggest_dates(tables, service_days),
             summary=_summary(tables),
         )
     _validate_references(tables, errors)
@@ -128,7 +199,7 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
         return _result(
             errors=errors,
             warnings=warnings,
-            suggested_dates=_suggest_dates(tables),
+            suggested_dates=_suggest_dates(tables, service_days),
             summary=_summary(tables),
         )
 
@@ -150,7 +221,7 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
         return _result(
             errors=errors,
             warnings=warnings,
-            suggested_dates=_suggest_dates(tables),
+            suggested_dates=_suggest_dates(tables, service_days),
             summary=_summary(tables, trips=trips),
         )
 
@@ -179,19 +250,43 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
                 f"{msg} Enable interpolation only if the feed has timing points."
             )
 
+    # The gate reads feed times with pandas; the headway ENGINE reads them with
+    # gtfs-kit's stricter int(HH):int(MM):int(SS). A row like "0730" is admitted by one
+    # and dropped by the other, so a stop served only by such trips is emitted with NO
+    # headway and silently reads as "no frequent service". We keep the stop (it exists),
+    # but we refuse to be silent about why it has no frequency.
+    unparseable = engine_unparseable_times(stop_times)
+    if unparseable:
+        warnings.append(
+            f"{unparseable} stop_times rows have a departure_time the headway engine "
+            "cannot read — GTFS requires HH:MM:SS (hours may exceed 24), so values like "
+            "'0730' or fractional seconds do not parse. Stops served only by those trips "
+            "will be emitted with no headway and will not count as frequent service."
+        )
+
     usable_stops = _usable_stops(stops)
     if usable_stops.empty:
         errors.append("No stops have usable WGS84 coordinates.")
 
-    in_window_st = _in_window_stop_times(
+    # Resolve the hours ONCE: the gate needs them, and so does the error message below.
+    # `in_window_stop_times` is the SHARED primitive (the loader's
+    # `_compute_in_window_trip_counts` filters with the same one) and already
+    # short-circuits on an empty trip set.
+    window_start, window_end = time_window_to_hhmm(request.time_window)
+    in_window_st = in_window_stop_times(
         stop_times,
-        active_trips,
-        request.time_window,
+        set(active_trips["trip_id"].astype(str)),
+        start_hhmmss=window_start,
+        end_hhmmss=window_end,
     )
     in_window_trip_ids = set(in_window_st["trip_id"].astype(str))
     if active_services and active_trips is not None and len(in_window_trip_ids) == 0:
+        # Report the RESOLVED HOURS, not the window value. Interpolating the value
+        # renders a preset as its name (which the reader must go look up) and an
+        # explicit band as a Pydantic repr (``start='06:30:00' end='20:00:00'``) — both
+        # in a message shown in the settings UI. The hours are what the operator needs.
         errors.append(
-            f"No trips run inside the {request.time_window} analysis window "
+            f"No trips run inside the {window_start}-{window_end} analysis window "
             f"on {request.representative_date}."
         )
 
@@ -219,9 +314,16 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
         warnings.append(
             "trips.txt has no direction_id column; direction splitting will be disabled."
         )
-    elif active_trips["direction_id"].replace("", pd.NA).dropna().empty:
+    elif not direction_ids_complete(active_trips):
+        # ANY blank disables the split, not just all-blank: gtfs-kit DISCARDS
+        # null-direction trips when splitting, so a partially-populated feed would lose
+        # every trip on the routes that left the field empty. The loader downgrades to
+        # pooled headways for exactly this reason — say so, rather than reporting a split
+        # the run will not perform.
         warnings.append(
-            "Active trips have no usable direction_id values; direction splitting will be disabled."
+            "Some active trips have no direction_id; direction splitting will be "
+            "disabled and headways pooled across directions. (Splitting would make "
+            "gtfs-kit discard those trips entirely, losing the stops they serve.)"
         )
 
     summary = _summary(
@@ -239,7 +341,7 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
     return _result(
         errors=errors,
         warnings=warnings,
-        suggested_dates=_suggest_dates(tables),
+        suggested_dates=_suggest_dates(tables, service_days),
         summary=summary,
     )
 
@@ -410,25 +512,6 @@ def _fill_time_fallbacks(stop_times: pd.DataFrame) -> pd.DataFrame:
     return fill_arrival_departure(stop_times)
 
 
-def _in_window_stop_times(
-    stop_times: pd.DataFrame,
-    active_trips: pd.DataFrame,
-    window: TCQSMTimeWindow,
-) -> pd.DataFrame:
-    """Stop_times inside the TCQSM ``window`` for active trips. Delegates to the
-    shared ``in_window_stop_times`` (the loader's
-    ``_compute_in_window_trip_counts`` filters with the same primitive)."""
-    if active_trips.empty:
-        return stop_times.iloc[0:0].copy()
-    start, end = time_window_to_hhmm(window)
-    return in_window_stop_times(
-        stop_times,
-        set(active_trips["trip_id"].astype(str)),
-        start_hhmmss=start,
-        end_hhmmss=end,
-    )
-
-
 def _usable_stops(stops: pd.DataFrame) -> pd.DataFrame:
     lat = pd.to_numeric(stops["stop_lat"], errors="coerce")
     lon = pd.to_numeric(stops["stop_lon"], errors="coerce")
@@ -444,7 +527,22 @@ def _stops_in_bbox(stops: pd.DataFrame, bbox: BBox | None) -> pd.DataFrame:
     return stops[(lon >= west) & (lon <= east) & (lat >= south) & (lat <= north)]
 
 
-def _suggest_dates(tables: dict[str, pd.DataFrame], limit: int = 5) -> list[str]:
+def _suggest_dates(
+    tables: dict[str, pd.DataFrame],
+    service_days: tuple[DayOfWeek, ...],
+    limit: int = 5,
+) -> list[str]:
+    """Dates the feed actually runs on — restricted to the analysed ``service_days``,
+    so a Saturday analysis is never handed a list of Wednesdays the loader will reject.
+
+    The filter must be applied to BOTH sources. ``calendar_dates.txt`` alone is a valid
+    feed (``_read_tables`` accepts one), and its added-service dates were being suggested
+    unfiltered — so a Saturday analysis of such a feed got a list of weekdays that
+    ``_representative_date_is_a_service_day`` then rejected, which is the very loop
+    ``service_days`` exists to break.
+
+    ``service_days`` is required, not defaulted: every caller knows the analysed days, and
+    a default here would silently re-open that loop for whichever one forgot."""
     if not tables:
         return []
     dates: list[str] = []
@@ -461,7 +559,8 @@ def _suggest_dates(tables: dict[str, pd.DataFrame], limit: int = 5) -> list[str]
                 if current > stop:
                     break
                 ymd = current.strftime("%Y%m%d")
-                if row.get(_weekday_name(current), "") == "1" and ymd not in dates:
+                col = weekday_column(current)
+                if row.get(col, "") == "1" and col in service_days and ymd not in dates:
                     dates.append(ymd)
                 if len(dates) >= limit:
                     return dates
@@ -474,6 +573,9 @@ def _suggest_dates(tables: dict[str, pd.DataFrame], limit: int = 5) -> list[str]
             .sort_values()
         )
         for ymd in added:
+            parsed = _parse_representative_date(ymd)
+            if parsed is None or weekday_column(parsed) not in service_days:
+                continue
             if ymd not in dates:
                 dates.append(ymd)
             if len(dates) >= limit:
@@ -561,11 +663,14 @@ def _service_bound(
 def _direction_split_usable(
     trips: pd.DataFrame, active_trips: pd.DataFrame | None = None
 ) -> bool:
-    if "direction_id" not in trips.columns:
-        return False
-    frame = active_trips if active_trips is not None else trips
-    values = frame["direction_id"].replace("", pd.NA).dropna().astype(str)
-    return not values.empty
+    """Whether the LOADER will actually split headways by direction for this feed.
+
+    Delegates to the shared rule (``direction_ids_complete``) rather than re-deciding it:
+    this used to accept **any** non-blank ``direction_id`` while the loader requires
+    **every** trip to carry one, so a partially-populated feed showed "Direction split:
+    Available" in the settings UI and was then silently pooled by the run. A preflight that
+    reports a methodology the apply does not use is worse than no preflight."""
+    return direction_ids_complete(active_trips if active_trips is not None else trips)
 
 
 def _agency_names(tables: dict[str, pd.DataFrame]) -> list[str]:
@@ -580,18 +685,6 @@ def _agency_names(tables: dict[str, pd.DataFrame]) -> list[str]:
             .tolist()
         }
     )
-
-
-def _weekday_name(d: date) -> str:
-    return [
-        "monday",
-        "tuesday",
-        "wednesday",
-        "thursday",
-        "friday",
-        "saturday",
-        "sunday",
-    ][d.weekday()]
 
 
 def _parse_representative_date(value: str) -> date | None:
