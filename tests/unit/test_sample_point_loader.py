@@ -286,8 +286,8 @@ def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
     GeoParquet files (nodes + edges) at tmp_path, exactly as
     NetworkLoader persists them. The unit tests mostly monkey-patch
     _load_network_graph, but contract tests use this."""
-    from ghsci.loaders.builtins._network_io import write_network_parquet
     from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.spatial.network_io import write_network_parquet
     from ghsci.storage.interfaces.feature import FeatureRow
 
     nodes_path = tmp_path / "nodes.parquet"

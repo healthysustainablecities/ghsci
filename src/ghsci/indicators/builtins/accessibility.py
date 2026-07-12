@@ -37,7 +37,7 @@ the generic ``ghsci.indicators.config.indicator_params_by_slug`` overlays
 defaults (the indicator analogue of the loaders' ``params_by_role``).
 
 **Graph build** is memoized at the artifact level by
-``_network_io._build_graph_cached`` (keyed on the network artifact's content
+``ghsci.spatial.network_io._build_graph_cached`` (keyed on the network artifact's content
 hash), so the ~10 producers that run sequentially in one worker process rebuild
 the osmnx graph **once** and reuse it. The cheap per-producer rebuild of the
 rustworkx ``PyGraph`` + KDTree over that shared graph is left un-cached (O(V+E),
@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -111,7 +112,7 @@ def _routing_structures(
     snaps DESTINATIONS to their nearest edge so the walk along the street to the door can
     be charged (see ``_batch_nearest_distance``).
 
-    The osmnx graph is loaded via ``_network_io.load_network_graph_from_feature``
+    The osmnx graph is loaded via ``ghsci.spatial.network_io.load_network_graph_from_feature``
     — which is memoized at the artifact-content level (one parquet read +
     ``graph_from_gdfs`` per network artifact, reused across the sibling
     producers in this process). The rustworkx ``PyGraph`` + KDTree are rebuilt
@@ -119,7 +120,7 @@ def _routing_structures(
     (~0.35 s of STRtree build on a city network) and is memoized on the graph
     itself — see ``_build_edge_index``.
     """
-    from ghsci.loaders.builtins._network_io import load_network_graph_from_feature
+    from ghsci.spatial.network_io import load_network_graph_from_feature
 
     graph = load_network_graph_from_feature(sentinel_feature)
     rx_graph, kdtree, nid_to_idx = _build_rx_network(graph)
@@ -152,7 +153,7 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
     snap the sample points, resolve the network CRS. Returns ``None`` when the
     sentinel, the network nodes, or the sample points are absent — the producer
     then yields nothing (its result_set is empty-but-succeeded)."""
-    from ghsci.loaders.builtins._network_io import network_crs as _net_crs
+    from ghsci.spatial.network_io import network_crs as _net_crs
 
     sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
     if sentinel is None:
@@ -610,7 +611,7 @@ def _build_density_node_attrs(
 # memoizing the result means the per-sample buffer Dijkstra runs once *total*
 # across the two density producers (matching the former single-pass loader)
 # rather than once per producer. Bounded content-addressed memo mirroring
-# ``_network_io._build_graph_cached`` (``lru_cache`` can't be used — the inputs
+# ``spatial.network_io._build_graph_cached`` (``lru_cache`` can't be used — the inputs
 # are unhashable); the cache only needs to span the sibling producers of one
 # compute run.
 _DensityPerSample = dict[Any, tuple[float, float]]
@@ -618,6 +619,12 @@ _DENSITY_PER_SAMPLE_CACHE: dict[
     tuple[str, float, str, str, str], _DensityPerSample
 ] = {}
 _DENSITY_PER_SAMPLE_CACHE_MAX = 4
+# The two density producers can run CONCURRENTLY under the parallel indicator
+# dispatcher; without the lock both would miss the cold cache and each run the
+# full per-node buffer Dijkstra (the single most expensive kernel section) in
+# duplicate. First caller computes under the lock, the sibling then hits the
+# cache. Reentrancy is not needed (the body never re-enters the memo).
+_DENSITY_PER_SAMPLE_LOCK = threading.Lock()
 
 
 def _density_per_sample(
@@ -628,9 +635,9 @@ def _density_per_sample(
     params: DensityProducerParams,
 ) -> _DensityPerSample:
     """``{sample_point_id: (pop_density, intersection_density)}`` — both metrics
-    in a single pass, memoized so the two density producers share it. The network
-    artifact pins the sample-point set (they're derived from it), so the key need
-    not enumerate sample points."""
+    in a single pass, memoized (thread-safely) so the two density producers share
+    it. The network artifact pins the sample-point set (they're derived from it),
+    so the key need not enumerate sample points."""
     # Content-address the population by sha256 (not ``hash()`` — that is
     # PYTHONHASHSEED-randomised and collision-prone as a key element). Within a
     # run ``artifact_sha256`` already pins the inputs; the cell_pop signature
@@ -646,10 +653,25 @@ def _density_per_sample(
         params.sample_point_snap,
         cell_pop_sig,
     )
-    cached = _DENSITY_PER_SAMPLE_CACHE.get(key)
-    if cached is not None:
-        return cached
+    with _DENSITY_PER_SAMPLE_LOCK:
+        cached = _DENSITY_PER_SAMPLE_CACHE.get(key)
+        if cached is not None:
+            return cached
+        return _compute_density_per_sample(
+            ctx, key=key, grid_cells=grid_cells, cell_pop=cell_pop, params=params
+        )
 
+
+def _compute_density_per_sample(
+    ctx: _RoutingCtx,
+    *,
+    key: tuple[str, float, str, str, str],
+    grid_cells: list[Any],
+    cell_pop: dict[Any, float],
+    params: DensityProducerParams,
+) -> _DensityPerSample:
+    """Cold-cache body of :func:`_density_per_sample` — runs under
+    ``_DENSITY_PER_SAMPLE_LOCK`` and stores its result under ``key``."""
     (
         node_to_cells,
         cell_pop_per_sqkm,

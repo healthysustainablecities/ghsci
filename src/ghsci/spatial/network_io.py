@@ -1,11 +1,13 @@
-"""Shared read/write path for the NetworkLoader artifact.
+"""Network-artifact read/write (spatial core).
 
 NetworkLoader persists the routable network as two GeoParquet files
 (``nodes.parquet`` = osmid/x/y/Point, ``edges.parquet`` =
 u/v/key/[length]/LineString[+]) referenced from the ``network`` sentinel
-feature. SamplePointLoader (loader-result entry point) and the accessibility
-indicators (feature-row entry point) rebuild the in-memory osmnx graph from
-them, so the rebuild lives here once (DRY).
+feature. SamplePointLoader (via ``loaders/builtins/_network_result.py``) and
+the accessibility indicators (``load_network_graph_from_feature``) rebuild the
+in-memory osmnx graph from them, so the rebuild lives here once (DRY) — in the
+neutral spatial core, because both the ingest and compute sides consume it and
+the indicator code-identity hash must cover it (see ``ghsci.spatial``).
 
 Encoding: **GeoArrow** when the geometry column is homogeneous (the common case —
 nodes are always Point, edges usually all LineString), which gives zero-copy
@@ -24,11 +26,18 @@ trip is lossless for the node coords + edge length/geometry the consumers use.
 from __future__ import annotations
 
 import math
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from ghsci.loaders.result import LoaderRunResult
+# Serializes cold graph builds. ``lru_cache`` alone is thread-safe for the
+# cache dict but does NOT prevent concurrent callers from BOTH running the
+# body on a cold key — with the parallel indicator dispatcher that would mean
+# N simultaneous parquet reads + ``graph_from_gdfs`` builds of the same
+# city-sized graph (minutes of duplicate work and N× peak memory). The lock
+# makes the first caller build while the rest wait and then hit the cache.
+_GRAPH_BUILD_LOCK = threading.Lock()
 
 
 def _write_geoparquet(gdf: Any, path: Path) -> None:
@@ -103,20 +112,7 @@ def write_network_parquet(graph: Any, nodes_path: Path, edges_path: Path) -> Non
     _write_geoparquet(edges_flat, edges_path)
 
 
-def _sentinel(network_result: LoaderRunResult, *, purpose: str) -> Any:
-    """The upstream ``network`` sentinel feature, or raise a ``ValueError``
-    naming what the caller needed it for. Shared by every sentinel consumer
-    in this module so the lookup + error text live in one place."""
-    feats = network_result.applied.get("features", [])
-    sentinel = next((f for f in feats if f.type_slug == "network"), None)
-    if sentinel is None:
-        raise ValueError(
-            f"upstream 'network' loader produced no sentinel feature; cannot {purpose}."
-        )
-    return sentinel
-
-
-def _require_target_crs(attributes_json: dict[str, Any]) -> str:
+def require_target_crs(attributes_json: dict[str, Any]) -> str:
     """The sentinel's ``target_crs``, or raise. The network is stored in its
     metric ``target_crs`` (NOT EPSG:4326 — see the sample_point CRS gotcha in
     CLAUDE.md): silently assuming a default CRS here would make every spatial
@@ -133,21 +129,10 @@ def _require_target_crs(attributes_json: dict[str, Any]) -> str:
     return str(crs)
 
 
-def read_network_target_crs(network_result: LoaderRunResult) -> str:
-    """Read the network's metric ``target_crs`` from the upstream ``network``
-    sentinel's ``attributes_json`` — without deserialising the GeoParquet or
-    rebuilding the graph. Use this when only the CRS is needed (e.g. the
-    ``grid`` origin model reprojects grid-cell centroids into the network's
-    metric space but never walks edges). Raises if the sentinel or its
-    ``target_crs`` is missing."""
-    sentinel = _sentinel(network_result, purpose="read the network CRS")
-    return _require_target_crs(sentinel.attributes_json)
-
-
 def network_crs(graph: Any) -> str:
     """The CRS a rebuilt graph is stored in (``graph.graph["crs"]``, which
-    ``load_network_graph`` stamps from the sentinel). The single reader of the
-    in-memory graph's CRS, shared by the sample-point and accessibility
+    the sentinel build path stamps from ``target_crs``). The single reader of
+    the in-memory graph's CRS, shared by the sample-point and accessibility
     consumers. Raises when the attribute is absent — the graph is in its metric
     ``target_crs``, and assuming a default would silently break every spatial
     match downstream (see the sample_point CRS gotcha in CLAUDE.md)."""
@@ -177,7 +162,10 @@ def _build_graph_cached(
     state. The bound prevents unbounded growth in the long-lived API process.
 
     Consumers treat the returned graph as **read-only** (the rustworkx/KDTree
-    build and edge walks never mutate it), so sharing one instance is safe.
+    build and edge walks never mutate it — the edge-index memo stamped onto the
+    graph is an idempotent, GIL-atomic dict write), so sharing one instance is
+    safe across the parallel indicator dispatcher's worker threads. Cold builds
+    are serialized by ``_GRAPH_BUILD_LOCK`` (see its comment).
     """
     import geopandas as gpd
     import osmnx as ox
@@ -191,7 +179,7 @@ def _build_graph_cached(
     return ox.graph_from_gdfs(nodes_gdf, edges_gdf, graph_attrs={"crs": target_crs})
 
 
-def _graph_from_sentinel_attrs(attrs: dict[str, Any]) -> Any:
+def graph_from_sentinel_attrs(attrs: dict[str, Any]) -> Any:
     """Load the routing graph from a network sentinel's ``attributes_json``
     (``nodes_path``/``edges_path``/``target_crs``/``artifact_sha256``). The
     single build path shared by the loader-result and feature-row entry points.
@@ -202,21 +190,14 @@ def _graph_from_sentinel_attrs(attrs: dict[str, Any]) -> Any:
     for part in (nodes_path, edges_path):
         if not part.is_file():
             raise FileNotFoundError(f"network artifact {part!s} missing on disk.")
-    target_crs = _require_target_crs(attrs)
-    return _build_graph_cached(
-        str(nodes_path),
-        str(edges_path),
-        target_crs,
-        str(attrs.get("artifact_sha256", "")),
-    )
-
-
-def load_network_graph(network_result: LoaderRunResult) -> Any:
-    """Rebuild the osmnx graph from the upstream ``network`` sentinel's
-    GeoParquet nodes+edges (loader-result entry point — SamplePointLoader).
-    Raises if the sentinel, its ``target_crs``, or either file is missing."""
-    sentinel = _sentinel(network_result, purpose="load the routing graph")
-    return _graph_from_sentinel_attrs(sentinel.attributes_json)
+    target_crs = require_target_crs(attrs)
+    with _GRAPH_BUILD_LOCK:
+        return _build_graph_cached(
+            str(nodes_path),
+            str(edges_path),
+            target_crs,
+            str(attrs.get("artifact_sha256", "")),
+        )
 
 
 def load_network_graph_from_feature(sentinel_feature: Any) -> Any:
@@ -229,4 +210,4 @@ def load_network_graph_from_feature(sentinel_feature: Any) -> Any:
             "expected a 'network' sentinel feature to load the routing graph; "
             f"got type_slug={getattr(sentinel_feature, 'type_slug', None)!r}."
         )
-    return _graph_from_sentinel_attrs(sentinel_feature.attributes_json)
+    return graph_from_sentinel_attrs(sentinel_feature.attributes_json)
