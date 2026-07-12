@@ -376,6 +376,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `cpu_workers` | `int` | `max(1, (os.cpu_count() or 2) - 1)` | Worker thread count. |
 | `io_concurrency` | `int` | `16` | Max concurrent I/O operations. |
 | `apply_concurrency_per_project` | `int` | `1` | Parallel applies per project. Defaults to 1 for single-tenant safety. |
+| `indicator_workers` | `int` | `max(1, min(4, cpu-1))` | Max indicator kernels computed concurrently within one indicator run (orchestrator thread pool). `1` = sequential dispatch. Parallelizes kernel compute; project-DB statements stay serialized. |
 | `reconcile_orphaned_at_startup` | `bool` | `True` | Run orphan reconciliation pass during app construction. **Set `False`** for multi-worker uvicorn deployments to avoid split-brain. |
 
 ### 4.4 `ServerSettings`
@@ -664,6 +665,7 @@ delimiter `__`. Examples:
 | `GHSCI_STORAGE__GLOBAL_DB_PATH` | `storage.global_db_path` |
 | `GHSCI_STORAGE__UPLOADS_DIR` | `storage.uploads_dir` |
 | `GHSCI_EXECUTOR__CPU_WORKERS` | `executor.cpu_workers` |
+| `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `executor.indicator_workers` |
 | `GHSCI_SERVER__HOST` | `server.host` |
 | `GHSCI_SERVER__PORT` | `server.port` |
 | `GHSCI_CORS__ALLOW_ORIGINS` | `cors.allow_origins` (comma-separated list) |

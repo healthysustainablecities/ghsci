@@ -290,6 +290,7 @@ def main() -> int:
             params_by_role=phases["params_by_role"],
             params_by_slug=phases["params_by_slug"],
             disabled_slugs=phases["disabled_slugs"],
+            indicator_max_workers=deployment.executor.indicator_workers,
             network_mode=phases["network_mode"],
             force_refresh=job.run_kind == "apply" and job.force_refresh,
             created_by=job.created_by,

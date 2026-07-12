@@ -314,7 +314,7 @@ def test_persisted_network_geoparquet_is_loadable_and_carries_expected_topology(
 ) -> None:
     import pyarrow.parquet as pq
 
-    from ghsci.loaders.builtins._network_io import load_network_graph
+    from ghsci.loaders.builtins._network_result import load_network_graph
 
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")

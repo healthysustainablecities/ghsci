@@ -668,13 +668,179 @@ def test_indicator_only_run_with_all_indicators_failed_is_failed(
 
 
 @pytest.mark.integration
-def test_failed_producer_skips_dependent_composite(
+def test_parallel_dispatch_runs_independent_producers_concurrently_then_composite(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """T3: with ``indicator_max_workers=2`` two independent producers execute
+    CONCURRENTLY (each kernel blocks until the other has started — sequential
+    dispatch would deadlock into the timeout), and the composite that requires
+    both still runs strictly after them (ready-set ordering), consuming both
+    result sets."""
+    import threading
+    from collections.abc import Iterator as _Iterator
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        FeatureInput,
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+    )
+    from ghsci.storage.ids import IngestionRunId
+    from ghsci.storage.interfaces.feature import FeatureWrite
+
+    global_backend, project_backend, project_id = backends
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+
+    region_type = project_backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+    src = project_backend.source_catalog.register_or_get_source(
+        slot_name="seed",
+        provider="x",
+        storage_type="vector",
+        integration_role="region",
+        loader="x",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "x",
+            "attribution": "x",
+            "license": "CC0-1.0",
+            "citations": ["x"],
+        },
+    )
+    [region] = project_backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=region_type.id,
+                type_slug="region",
+                source_id=src.id,
+                ingestion_run_id=IngestionRunId(_uuid4()),
+                geometry_wkb_hex=(
+                    "0103000000010000000500000000000000000000000000000000000000"
+                    "00000000000000000000000000000040"
+                    "0000000000004000000000000000400000000000000040"
+                    "00000000000000000000000000000000"
+                    "00000000000000000000000000000000"
+                ),
+                source_record_ref="region-1",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+
+    started_a = threading.Event()
+    started_b = threading.Event()
+
+    def _producer_kernel(
+        my_event: threading.Event, other_event: threading.Event, value: float
+    ) -> Any:
+        def _k(
+            ctx: IndicatorContext, inputs: dict, params: Any
+        ) -> _Iterator[IndicatorResultRow]:
+            my_event.set()
+            # Concurrency proof: block until the sibling producer has ALSO
+            # started. Sequential dispatch never starts the sibling → timeout.
+            assert other_event.wait(timeout=20), (
+                "sibling producer never started — dispatch is not parallel"
+            )
+            yield IndicatorResultRow(feature_id=region.id, value=value)
+
+        return _k
+
+    indicator(
+        slug="orchpar_producer_a",
+        name="parallel producer A",
+        computation_kind="direct",
+        result_grain="region",
+        value_type="numeric",
+        aggregation_method="mean",
+        inputs={"region": FeatureInput(feature_type_slug="region")},
+    )(_producer_kernel(started_a, started_b, 1.0))
+    indicator(
+        slug="orchpar_producer_b",
+        name="parallel producer B",
+        computation_kind="direct",
+        result_grain="region",
+        value_type="numeric",
+        aggregation_method="mean",
+        inputs={"region": FeatureInput(feature_type_slug="region")},
+    )(_producer_kernel(started_b, started_a, 2.0))
+
+    @indicator(
+        slug="orchpar_composite",
+        name="composite over both producers",
+        computation_kind="composite",
+        result_grain="region",
+        value_type="numeric",
+        aggregation_method="mean",
+        inputs={
+            "a": IndicatorResultInput(dependency_indicator_slug="orchpar_producer_a"),
+            "b": IndicatorResultInput(dependency_indicator_slug="orchpar_producer_b"),
+        },
+    )
+    def _composite(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        total = sum(r.value_numeric for r in inputs["a"]) + sum(
+            r.value_numeric for r in inputs["b"]
+        )
+        yield IndicatorResultRow(feature_id=region.id, value=total)
+
+    try:
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[],
+            indicator_slugs=[
+                "orchpar_producer_a",
+                "orchpar_producer_b",
+                "orchpar_composite",
+            ],
+            sources={},
+            params_by_role={},
+            indicator_max_workers=2,
+        )
+        final = orch.run()
+    finally:
+        for slug in (
+            "orchpar_producer_a",
+            "orchpar_producer_b",
+            "orchpar_composite",
+        ):
+            indicator_registry.unregister(slug)
+
+    assert final.status == "succeeded"
+    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    assert all(t.status == "succeeded" for t in tasks.values())
+    comp_rs = tasks["orchpar_composite"].indicator_result_set_id
+    [row] = project_backend.indicator_result.list_results(comp_rs)
+    assert row.value_numeric == 3.0
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("workers", [1, 4])
+def test_failed_producer_skips_dependent_composite(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path, workers: int
 ) -> None:
     """A composite whose required ``IndicatorResultInput`` producer failed in
     THIS run is skipped — it must not fall back to the producer's result_set
     from a PREVIOUS run and land a "succeeded" composite mixing data epochs.
-    Also verifies the producer→composite task edge is persisted on the DAG."""
+    Also verifies the producer→composite task edge is persisted on the DAG.
+    Parametrized over sequential and parallel dispatch (the cascade must hold
+    under the thread-pool scheduler too)."""
     from collections.abc import Iterator as _Iterator
     from datetime import UTC, datetime
     from uuid import uuid4 as _uuid4
@@ -769,6 +935,7 @@ def test_failed_producer_skips_dependent_composite(
             indicator_slugs=["orchtest_producer", "orchtest_dependent"],
             sources={},
             params_by_role={},
+            indicator_max_workers=workers,
         )
         final = orch.run()
     finally:

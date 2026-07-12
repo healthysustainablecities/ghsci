@@ -14,12 +14,11 @@ import networkx as nx
 import pytest
 from shapely.geometry import LineString, MultiLineString
 
-from ghsci.loaders.builtins._network_io import (
+from ghsci.loaders.builtins._network_result import (
     load_network_graph,
-    network_crs,
     read_network_target_crs,
-    write_network_parquet,
 )
+from ghsci.spatial.network_io import network_crs, write_network_parquet
 
 
 def _graph(*, mixed: bool = False) -> nx.MultiDiGraph:

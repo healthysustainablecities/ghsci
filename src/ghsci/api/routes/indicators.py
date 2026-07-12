@@ -349,6 +349,9 @@ async def run_indicators(
             params_by_role={},
             params_by_slug=ind_args.params_by_slug,
             disabled_slugs=set(ind_args.disabled_slugs),
+            indicator_max_workers=(
+                deployment.executor.indicator_workers if deployment else 1
+            ),
             network_mode=ind_args.network_mode,
             created_by="api",
             trace_context=request.state.traceparent,
