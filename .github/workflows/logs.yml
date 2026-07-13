@@ -22,10 +22,23 @@ jobs:
           set -uo pipefail
           out="$RUNNER_TEMP/ghsci-logs"
           mkdir -p "$out"
+          { echo "runner user: $(whoami)"; id; } > "$out/_runner.txt"
           for u in ghsci-api ghsci-web ghsci-watchdog; do
-            sudo journalctl -u "$u" --since "${{ inputs.since }}" -n "${{ inputs.lines }}" --no-pager \
-              > "$out/$u.log" 2>&1 || echo "journalctl $u failed (sudo/journal perms?)" >> "$out/$u.log"
-            systemctl status "$u" --no-pager -l > "$out/$u.status.txt" 2>&1 || true
+            # Try WITHOUT sudo first (works if the runner is in the systemd-journal/adm
+            # group), then non-interactive sudo (-n, never prompts). Note in the file if
+            # neither works so the fix is obvious.
+            if journalctl -u "$u" --since "${{ inputs.since }}" -n "${{ inputs.lines }}" --no-pager \
+                 > "$out/$u.log" 2>/dev/null && [ -s "$out/$u.log" ]; then
+              :
+            elif sudo -n journalctl -u "$u" --since "${{ inputs.since }}" -n "${{ inputs.lines }}" --no-pager \
+                 > "$out/$u.log" 2>>"$out/$u.log"; then
+              :
+            else
+              echo "Could not read $u journal. Fix: add the runner user to the systemd-journal" \
+                   "group (sudo usermod -aG systemd-journal $(whoami)) OR grant NOPASSWD journalctl." \
+                   > "$out/$u.log"
+            fi
+            systemctl status "$u" --no-pager -l -n 50 > "$out/$u.status.txt" 2>&1 || true
           done
           ls -la "$out"
       - name: Upload logs artifact
