@@ -16,7 +16,7 @@
 # Test and demo outputs
 # Virtual environments
 # Working directory contents (but keep the working directory)
-# uv.lock
+uv.lock
 *.duckdb
 *.egg-info
 *.plan.md
