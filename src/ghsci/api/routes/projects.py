@@ -328,6 +328,7 @@ async def apply(
             )
 
     backend = request.app.state.backend
+    gate = request.app.state.db_gate
     project_pid = ProjectId(project_id)
     # Bound up-front so the post-try dispatch block (and the cleanup
     # closures) can never hit an UnboundLocalError; exactly one of
@@ -374,14 +375,17 @@ async def apply(
         # cleanup on every non-owner exit; the route keeps idempotency (the store
         # is request-scoped: a different-identity conflict or any error is
         # discarded by the ``except`` below) and dispatch.
-        outcome = prepare_apply(
-            config=config,
-            paths=paths,
-            backend=backend,
-            repo=repo,
-            project_pid=project_pid,
-            force_refresh=force_refresh,
-            trace_context=request.state.traceparent,
+        outcome = await gate.run(
+            lambda: prepare_apply(
+                config=config,
+                paths=paths,
+                backend=backend,
+                repo=repo,
+                project_pid=project_pid,
+                force_refresh=force_refresh,
+                trace_context=request.state.traceparent,
+            ),
+            label="apply:prepare",
         )
         if isinstance(outcome, ExistingApply):
             return _existing_run_response(outcome.existing_run, outcome.existing_snap)
@@ -400,7 +404,10 @@ async def apply(
         # move. Drop any materialized Explore manifest as soon as this apply owns
         # the project; the next /layers read will rebuild from the freshly
         # ingested project DB.
-        backend.project_layers_manifest.delete(project_pid)
+        await gate.run(
+            lambda: backend.project_layers_manifest.delete(project_pid),
+            label="apply:manifest-delete",
+        )
 
         use_worker = should_use_worker(deployment, run_kind="apply")
 
@@ -480,15 +487,18 @@ async def apply(
         # ---- Phase 5: launch (worker or in-process). The branch + best-effort
         # fail-marking is shared with the indicator-run route via
         # run_launcher.launch_run so the two paths can never drift. ----
-        orch, handle, run_row = launch_run(
-            request=request,
-            backend=backend,
-            run_row=run_row,
-            use_worker=use_worker,
-            project_id=project_pid,
-            build_job=_build_job,
-            build_orch=_build_orch,
-            cleanup=lambda: cleanup_staged(staged_paths),
+        orch, handle, run_row = await gate.run(
+            lambda: launch_run(
+                request=request,
+                backend=backend,
+                run_row=run_row,
+                use_worker=use_worker,
+                project_id=project_pid,
+                build_job=_build_job,
+                build_orch=_build_orch,
+                cleanup=lambda: cleanup_staged(staged_paths),
+            ),
+            label="apply:launch",
         )
     except Exception:
         if cache_key is not None:
@@ -507,6 +517,7 @@ async def apply(
         orch=orch,
         backend=backend,
         wait_s=wait_s,
+        gate=gate,
     )
 
     payload = _build_apply_payload(snapshot, run_row.id, final_status)

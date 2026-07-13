@@ -241,27 +241,39 @@ async def stream_events(run_id: UUID, request: Request) -> EventSourceResponse:
     """
     backend = _backend(request)
     bus = _event_bus(request)
+    gate = request.app.state.db_gate
     rid = RunId(run_id)
     # Validate the run exists before we open a stream — 404 stays a
     # clean problem+json, doesn't get wrapped in SSE noise.
-    backend.run.get(rid)
+    await gate.run(lambda: backend.run.get(rid), label="sse:exists")
 
     loop = asyncio.get_running_loop()
     sq = bus.subscribe(rid, loop)
+    # Snapshot AFTER subscribe (receiver-idempotent: an event firing between the two is
+    # both reflected here and replayed from the queue), off the loop via the gate. Done
+    # in the handler coroutine, NOT inside the async generator — the thread-offload /
+    # cancel-scope interacts badly with sse-starlette there. Unsubscribe on snapshot
+    # failure so a raise here can't leak the subscriber.
+    try:
+        snap_run, snap_tasks = await gate.run(
+            lambda: (backend.run.get(rid), backend.task.list_for_run(rid)),
+            label="sse:snapshot",
+        )
+    except BaseException:
+        bus.unsubscribe(rid, sq)
+        raise
 
     async def gen() -> AsyncIterator[ServerSentEvent]:
         try:
-            run = backend.run.get(rid)
-            tasks = backend.task.list_for_run(rid)
             yield _event(
                 "run_status",
-                make_run_status_event(rid, run.status).model_dump(mode="json"),
+                make_run_status_event(rid, snap_run.status).model_dump(mode="json"),
             )
-            for t in tasks:
+            for t in snap_tasks:
                 yield _event(
                     "task_status", make_task_status_event(t).model_dump(mode="json")
                 )
-            if run.status in TERMINAL_RUN_STATUSES:
+            if snap_run.status in TERMINAL_RUN_STATUSES:
                 return
 
             while True:

@@ -248,13 +248,17 @@ async def run_indicators(
       registered indicator's inputs (no run row is opened).
     """
     backend = request.app.state.backend
+    gate = request.app.state.db_gate
     pid = ProjectId(project_id)
-    repo.get_project(pid)  # → 404 not_found if absent
 
-    ingest = backend.run.latest_succeeded(pid, kind="apply")
-    if ingest is None:
-        raise IngestRequiredError(str(pid))
-    snapshot = repo.get_snapshot(ingest.config_snapshot_id)
+    def _load() -> Any:
+        repo.get_project(pid)  # → 404 not_found if absent
+        ingest = backend.run.latest_succeeded(pid, kind="apply")
+        if ingest is None:
+            raise IngestRequiredError(str(pid))
+        return repo.get_snapshot(ingest.config_snapshot_id)
+
+    snapshot = await gate.run(_load, label="indicators:load")
     config = ProjectConfig.model_validate_json(snapshot.config_json)
     identity = _indicator_identity(snapshot.config_hash)
 
@@ -280,7 +284,10 @@ async def run_indicators(
         )
 
     # Pre-flight in-flight check (cheap; the atomic open below re-checks).
-    existing = backend.run.find_in_flight(pid, scenario_id=None)
+    existing = await gate.run(
+        lambda: backend.run.find_in_flight(pid, scenario_id=None),
+        label="indicators:preflight",
+    )
     if existing is not None:
         return _check_in_flight(existing)
 
@@ -289,25 +296,31 @@ async def run_indicators(
     # against the project DB (safe — no run is in flight).
     deployment = getattr(request.app.state, "deployment", None)
     paths = resolve_paths(request, pid)
-    project_backend = backend.open_project_backend(pid)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    ind_args = resolve_indicator_run_args(config, project_backend)
-    if not ind_args.indicator_slugs:
-        raise NoSchedulableIndicatorsError(str(pid))
 
-    run_row, was_opened = backend.run.open_run_if_none_in_flight(
-        project_id=pid,
-        config_snapshot_id=snapshot.id,
-        kind="indicator_only",
-        intent_json={
-            "source": "api",
-            "identity_hash": identity,
-            "indicator_slugs": list(ind_args.indicator_slugs),
-        },
-        scenario_id=None,
-        created_by="api",
-        code_version=code_version(),
-        trace_context=request.state.traceparent,
+    def _resolve_and_open() -> tuple[Any, Any, Any, bool]:
+        project_backend = backend.open_project_backend(pid)
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        ind_args = resolve_indicator_run_args(config, project_backend)
+        if not ind_args.indicator_slugs:
+            raise NoSchedulableIndicatorsError(str(pid))
+        run_row, was_opened = backend.run.open_run_if_none_in_flight(
+            project_id=pid,
+            config_snapshot_id=snapshot.id,
+            kind="indicator_only",
+            intent_json={
+                "source": "api",
+                "identity_hash": identity,
+                "indicator_slugs": list(ind_args.indicator_slugs),
+            },
+            scenario_id=None,
+            created_by="api",
+            code_version=code_version(),
+            trace_context=request.state.traceparent,
+        )
+        return project_backend, ind_args, run_row, was_opened
+
+    project_backend, ind_args, run_row, was_opened = await gate.run(
+        _resolve_and_open, label="indicators:resolve-open"
     )
     if not was_opened:
         # Race loser: someone opened a run between the pre-flight and here.
@@ -364,14 +377,17 @@ async def run_indicators(
     # apply route (run_launcher.launch_run) so the two paths can't drift. An
     # indicator_only run uses the in-process path (shared API connection) by
     # default; ``should_use_worker`` returns False for this kind.
-    orch, handle, run_row = launch_run(
-        request=request,
-        backend=backend,
-        run_row=run_row,
-        use_worker=use_worker,
-        project_id=pid,
-        build_job=_build_job,
-        build_orch=_build_orch,
+    orch, handle, run_row = await gate.run(
+        lambda: launch_run(
+            request=request,
+            backend=backend,
+            run_row=run_row,
+            use_worker=use_worker,
+            project_id=pid,
+            build_job=_build_job,
+            build_orch=_build_orch,
+        ),
+        label="indicators:launch",
     )
 
     # ---- Dispatch + optional Prefer: wait (mirrors apply) ----
@@ -383,6 +399,7 @@ async def run_indicators(
         orch=orch,
         backend=backend,
         wait_s=wait_s,
+        gate=gate,
     )
 
     response = _run_response(
