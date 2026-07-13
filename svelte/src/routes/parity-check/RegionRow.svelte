@@ -5,7 +5,7 @@
 	// called inside an {#each}. Route-local (deleted with the temp page).
 	import { resultValuesQuery } from '$lib/api/results';
 	import type { IndicatorListItem } from '$lib/api/indicators';
-	import { LEGACY_VALUES, pctDelta } from './legacy';
+	import { LEGACY_VALUES, legacyColumn, pctDelta } from './legacy';
 
 	let {
 		projectId,
@@ -51,7 +51,19 @@
 </script>
 
 <tr class={flagged ? 'bg-amber-50 dark:bg-amber-950/30' : ''}>
-	<td class="px-3 py-1.5 font-mono text-xs">{item.slug}</td>
+	<td class="px-3 py-1.5">
+		<div class="font-mono text-xs">{item.slug}</div>
+		<div class="text-[10px] leading-tight">
+			{#if legacyColumn(item.slug) === item.slug}
+				<span class="text-muted-foreground" title="v2 slug matches the legacy gpkg column name"
+					>gpkg column: matches</span
+				>
+			{:else}
+				<span class="text-muted-foreground">gpkg column:</span>
+				<span class="font-mono text-amber-600 dark:text-amber-400">{legacyColumn(item.slug)}</span>
+			{/if}
+		</div>
+	</td>
 	<td class="text-muted-foreground px-3 py-1.5 text-xs">{item.name}</td>
 	<td class="px-3 py-1.5 text-right tabular-nums">
 		{#if !item.result_set_id}<span class="text-muted-foreground" title="Not computed yet">—</span>
@@ -60,6 +72,10 @@
 	</td>
 	<td class="text-muted-foreground px-3 py-1.5 text-right text-xs">{item.unit ?? ''}</td>
 	<td class="px-3 py-1.5 text-right tabular-nums">{num(legacyValue)}</td>
-	<td class="px-3 py-1.5 text-right tabular-nums" class:text-amber-600={flagged}>{pct(delta)}</td>
-	<td class="px-2 py-1.5 text-center">{flagged ? '⚠' : ''}</td>
+	<td
+		class="py-1.5 pr-4 pl-3 text-right tabular-nums whitespace-nowrap"
+		class:text-amber-600={flagged}
+		class:text-emerald-600={delta !== null && !flagged}
+		>{pct(delta)}{#if delta !== null}<span class="ml-1.5">{flagged ? '⚠' : '✓'}</span>{/if}</td
+	>
 </tr>

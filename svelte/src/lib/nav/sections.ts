@@ -19,8 +19,8 @@ export const navSections: NavSection[] = [
 	{ href: '/indicators', label: 'Indicators', icon: Calculator, match: '/indicators' },
 	{ href: '/results', label: 'Results', icon: BarChart3, match: '/results' },
 	{ href: '/data', label: 'Data', icon: Database, match: '/data' },
-	// TEMP: region-level indicator values vs legacy. Remove with src/routes/region-summary/.
-	{ href: '/region-summary', label: 'Region check', icon: Scale, match: '/region-summary' },
+	// TEMP: region-level indicator values vs legacy. Remove with src/routes/parity-check/.
+	{ href: '/parity-check', label: 'Parity', icon: Scale, match: '/parity-check' },
 	{ href: '/settings/general', label: 'Settings', icon: Settings, match: '/settings' }
 ];
 

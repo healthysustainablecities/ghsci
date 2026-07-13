@@ -1,5 +1,25 @@
 {
   "defs": {
+    "grid_sample_point_count": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Number of sample-point origins contained in each grid cell \u2014 the grid-grain twin of ``urban_sample_point_count``. Cells with no sample point emit ``0`` (they are not omitted).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample point count per grid cell",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "intersection_count": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -779,6 +799,46 @@
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "region_area_sqkm": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Geodesic area of the unbuffered analysis region in km\u00b2 (``pyproj.Geod`` over the WGS84 polygon; legacy ``Area (sqkm)``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional area",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "region_population": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "population",
+      "computation_kind": "direct",
+      "description": "Modelled population inside the unbuffered analysis region: the coverage-weighted sum of grid-cell ``population_total`` \u2014 each cell's population times its ``analysis_region_overlap_fraction`` \u2014 so a boundary cell contributes only the people who live inside the region (legacy ``Population estimate``). Equals ``pop_per_sqkm \u00d7 region_area_sqkm``.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional population estimate",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "people",
       "valid_max": null,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -2060,6 +2120,34 @@
     ]
   },
   "inputs": {
+    "grid_sample_point_count": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "pts",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "intersection_count": [
       {
         "asset_role": null,
@@ -2944,6 +3032,62 @@
         "input_kind": "observation",
         "metadata_json": {},
         "observation_attribute_key": "population_total",
+        "required": true
+      }
+    ],
+    "region_area_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "region_population": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "pop",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
         "required": true
       }
     ],
