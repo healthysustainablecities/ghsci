@@ -23,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
 from ghsci.api.body import JsonParseError
+from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.errors import (
     ProblemError,
     idempotency_error_handler,
@@ -56,6 +57,7 @@ from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.gtfs import router as gtfs_router
+from ghsci.api.routes.health import router as health_router
 from ghsci.api.routes.indicator_results import router as indicator_results_router
 from ghsci.api.routes.indicators import router as indicators_router
 from ghsci.api.routes.layers import router as layers_router
@@ -122,6 +124,8 @@ def create_app(
     reconcile_at_startup: bool = True,
     seed_builtin_examples: bool = False,
     max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
+    db_max_pending_requests: int = 16,
+    db_admission_timeout_s: float = 2.0,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -159,6 +163,12 @@ def create_app(
     # write would clobber the first's in-flight reservation, defeating the
     # duplicate-request guard). get_store() then only reads it.
     app.state.idempotency_store = IdempotencyStore()
+    # Process-serialized DuckDB execution gate: bounds admitted+queued DB requests and
+    # keeps synchronous DB work off the event loop (ghsci.api.db_gate).
+    app.state.db_gate = DbExecutionGate(
+        max_pending=db_max_pending_requests,
+        admission_timeout_s=db_admission_timeout_s,
+    )
     # Reconciliation pass per 12_ORCHESTRATION.md "Failure
     # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
     # and transaction policy". Marks runs/tasks left in non-terminal
@@ -249,6 +259,7 @@ def create_app(
     app.add_exception_handler(StorageError, storage_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
+    app.include_router(health_router)
     app.include_router(projects_router)
     app.include_router(regions_router)
     app.include_router(project_regions_router)
@@ -343,6 +354,8 @@ def create_app_from_deployment(
         reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
         seed_builtin_examples=deployment.executor.seed_builtin_examples,
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
+        db_max_pending_requests=deployment.server.db_max_pending_requests,
+        db_admission_timeout_s=deployment.server.db_admission_timeout_s,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
