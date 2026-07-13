@@ -10,6 +10,7 @@ application-level, not enforced at the DB layer.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -189,20 +190,39 @@ class DuckdbScenarioRepository:
         scenario_id: ScenarioId,
         delta: ScenarioDelta,
     ) -> None:
+        self.add_deltas(scenario_id, [delta])
+
+    def add_deltas(
+        self,
+        scenario_id: ScenarioId,
+        deltas: Sequence[ScenarioDelta],
+    ) -> None:
+        """Append deltas as ONE unit: all of them land, or none of them do.
+
+        Some deltas are only meaningful together. A scenario-added ``grid_cell`` and
+        the ``spatial_containment`` edge that puts it in the region are one change: a
+        cell without its edge is invisible to every regional aggregate, so a
+        half-written pair is not a smaller version of the change, it is a different and
+        wrong one. Appending them through two separate calls left exactly that state
+        behind whenever the second write failed.
+        """
+        if not deltas:
+            return
         existing = self._con.execute(
             "SELECT 1 FROM catalog.scenario WHERE id = ?",
             [str(scenario_id)],
         ).fetchone()
         if existing is None:
             raise NotFoundError(str(scenario_id))
-        if delta.scenario_id != scenario_id:
-            raise PreconditionFailedError(
-                "delta.scenario_id does not match the scenario_id argument",
-                context={
-                    "expected": str(scenario_id),
-                    "actual": str(delta.scenario_id),
-                },
-            )
+        for delta in deltas:
+            if delta.scenario_id != scenario_id:
+                raise PreconditionFailedError(
+                    "delta.scenario_id does not match the scenario_id argument",
+                    context={
+                        "expected": str(scenario_id),
+                        "actual": str(delta.scenario_id),
+                    },
+                )
         # Immutability: any indicator_result_set referencing this
         # scenario locks future delta appends.
         locked = self._con.execute(
@@ -216,25 +236,27 @@ class DuckdbScenarioRepository:
                 context={"scenario_id": str(scenario_id)},
             )
 
-        self._con.execute(
-            f"INSERT INTO curated.scenario_delta ({_DELTA_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                str(delta.id),
-                str(delta.scenario_id),
-                delta.delta_kind,
-                delta.target_feature_type_slug,
-                str(delta.target_feature_id)
-                if delta.target_feature_id is not None
-                else None,
-                delta.target_attribute_key,
-                json.dumps(delta.payload_json or {}),
-                str(delta.derived_from_ingestion_run_id)
-                if delta.derived_from_ingestion_run_id is not None
-                else None,
-                delta.created_at,
-            ],
-        )
+        with atomic(self._con):
+            for delta in deltas:
+                self._con.execute(
+                    f"INSERT INTO curated.scenario_delta ({_DELTA_COLUMNS}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        str(delta.id),
+                        str(delta.scenario_id),
+                        delta.delta_kind,
+                        delta.target_feature_type_slug,
+                        str(delta.target_feature_id)
+                        if delta.target_feature_id is not None
+                        else None,
+                        delta.target_attribute_key,
+                        json.dumps(delta.payload_json or {}),
+                        str(delta.derived_from_ingestion_run_id)
+                        if delta.derived_from_ingestion_run_id is not None
+                        else None,
+                        delta.created_at,
+                    ],
+                )
 
     def list_deltas(self, scenario_id: ScenarioId) -> list[ScenarioDelta]:
         existing = self._con.execute(

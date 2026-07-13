@@ -22,6 +22,11 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
+from ghsci.indicators._weights import (
+    ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+    validated_multiplier,
+    validated_population_weight,
+)
 from ghsci.indicators.idl import IndicatorContext, IndicatorResultRow
 
 # ---- Pattern A: binary access score (Family 1 default) -------------
@@ -555,60 +560,64 @@ def grouped_mean(
 def grouped_population_weighted_mean(
     value_grouped: dict[Any, list[Any]],
     weight_grouped: dict[Any, list[Any]],
+    multiplier_by_feature: dict[Any, float | None] | None = None,
+    *,
+    multiplier_attribute_key: str = ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
 ) -> Iterable[IndicatorResultRow]:
-    """Per group_id present in BOTH dicts, emit the
-    population-weighted mean ``Σ(v · w) / Σw``.
+    """Per group_id, the population-weighted mean ``Σ(v·w·m) / Σ(w·m)``.
 
-    The two grouped inputs share the same grouping key (e.g. region
-    id). Within each group, values and weights are aligned by their
-    ``feature_id`` (e.g. grid_cell id). Pairs missing from either
-    side are dropped from the sum.
+    This is the **scenario** path. The baseline runs the same arithmetic as a DuckDB
+    pushdown (``aggregate_weighted_by_parent``); both obey the rules stated in
+    ``ghsci.indicators._weights``, which is the single reference for them. Keep the two
+    in step — a scenario whose city number silently disagrees with its baseline is a
+    very expensive bug to notice.
 
-    Numeric corruption guard: weights that are negative, NaN, or Inf
-    are rejected as data corruption (a population count cannot be
-    negative or non-finite). Values that are non-finite are dropped
-    silently — they would otherwise poison the regional mean.
+    ``multiplier_by_feature`` is each child's ``analysis_region_overlap_fraction``: the
+    share of the cell that lies inside the unbuffered analysis region. Population is
+    extensive, so a cell half inside brings half its people. ``None`` (no multiplier
+    declared) reduces to the plain ``Σ(v·w)/Σw``.
 
-    5 callers: Family 5 ``pop_pct_access_*`` and ``pop_walkability``
-    (city-grain population-weighted aggregations of grid-cell
-    indicators, weighted by ``population_total_<year>``).
+    Participation, and therefore what is checked: a child counts only if it has both a
+    finite indicator value and a containment edge into the group. A non-finite value
+    excludes it from numerator *and* denominator, and its population is then nobody's
+    business. But a child that *does* count and has no population — or no coverage
+    fraction — raises. Dropping it (which this function used to do) would quietly
+    shrink the city.
     """
     for group_id, value_rows in value_grouped.items():
-        weight_rows = weight_grouped.get(group_id, [])
-        weight_by_feature: dict[Any, float] = {}
-        for w in weight_rows:
-            v = w.value_numeric
-            if v is None:
-                continue
-            fv = float(v)
-            if not math.isfinite(fv):
-                raise ValueError(
-                    f"grouped_population_weighted_mean: non-finite "
-                    f"weight {fv!r} for feature_id={w.feature_id!r} "
-                    f"in group_id={group_id!r} (population weights "
-                    "must be finite)"
-                )
-            if fv < 0:
-                raise ValueError(
-                    f"grouped_population_weighted_mean: negative "
-                    f"weight {fv!r} for feature_id={w.feature_id!r} "
-                    f"in group_id={group_id!r} (population weights "
-                    "must be non-negative)"
-                )
-            weight_by_feature[w.feature_id] = fv
+        context = (
+            f"grouped_population_weighted_mean (scenario path), group_id={group_id!r}"
+        )
+        weight_by_feature: dict[Any, float | None] = {
+            w.feature_id: w.value_numeric for w in weight_grouped.get(group_id, [])
+        }
         numerator = 0.0
         denominator = 0.0
         for v_row in value_rows:
             if v_row.value_numeric is None:
                 continue
-            fv = float(v_row.value_numeric)
-            if not math.isfinite(fv):
+            value = float(v_row.value_numeric)
+            if not math.isfinite(value):
                 continue
-            w = weight_by_feature.get(v_row.feature_id)
-            if w is None:
-                continue
-            numerator += fv * w
-            denominator += w
+            # Participating: from here on, missing inputs are errors, not skips.
+            # Note the two branches are NOT "multiplier or 1.0" — a *declared*
+            # multiplier that resolves to None is a missing attribute and must raise,
+            # so the undeclared case is distinguished by the dict being absent, never
+            # by a lookup coming back empty.
+            weight = validated_population_weight(
+                weight_by_feature.get(v_row.feature_id),
+                feature_id=v_row.feature_id,
+                context=context,
+            )
+            if multiplier_by_feature is not None:
+                weight *= validated_multiplier(
+                    multiplier_by_feature.get(v_row.feature_id),
+                    feature_id=v_row.feature_id,
+                    attribute_key=multiplier_attribute_key,
+                    context=context,
+                )
+            numerator += value * weight
+            denominator += weight
         if denominator > 0:
             yield IndicatorResultRow(
                 feature_id=group_id,

@@ -490,7 +490,8 @@ source modes".
 | `unit` | `str` | `"raster_unit"` | Observation `unit`. |
 | `nodata` | `float \| None` | `None` | Override raster's embedded NoData. `None` honours metadata. NoData pixels emit no row. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `"intersect"` | `"intersect"`: every pixel whose geometry touches the region (modern). `"centroid"`: only pixels whose centroid is inside (legacy v0 convention; faster). |
-| `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose region-intersection coverage < this fraction (0–1). Legacy v0 uses `0.1` (10 %). Each emitted cell carries `attributes_json.area_intersection_pct`. |
+| `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose **acquisition**-region coverage < this fraction (0–1). An acquisition-side filter — *not* a boundary-weighting rule. Analytical boundary treatment is fractional and automatic: every cell carries `attributes_json.analysis_region_overlap_fraction` and contributes its population in proportion to it. The old all-or-nothing 10 % membership test is gone. |
+| `nodata_policy` | `Literal["zero","error","missing"]` | `error` | What the source product's NoData *means*: `zero` (unpopulated — ocean/outside the modelled extent; only where the product documents it, as the shipped population presets do), `error` (safe default — refuse to guess), `missing` (unknown; the cell is emitted with a null observation and the regional aggregate refuses). |
 | `threshold` | `Threshold` | `{enabled:false}` | Drop cells whose stamped value (after optional rounding) is below `value`, in the ingestion Filter phase. Off by default (grid built complete). Set `{enabled:true, value:1.0}` to drop sub-1-person cells. |
 | `round_value` | `bool` | `False` | When `True`, emit `round(raw)` as the value (whole-person counts). |
 | `grid_method` | `Literal["raster_pixels","metric_regular"]` | `"raster_pixels"` | Grid construction strategy. See table below. |

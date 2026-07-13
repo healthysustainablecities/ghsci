@@ -159,6 +159,7 @@
   asset_role	VARCHAR	NULL
   cardinality	VARCHAR	NOT NULL
   dependency_indicator_slug	VARCHAR	NULL
+  feature_attribute_key	VARCHAR	NULL
   feature_type_slug	VARCHAR	NULL
   filters_json	JSON	NOT NULL
   indicator_slug	VARCHAR	NOT NULL
@@ -519,6 +520,7 @@
   asset_role	VARCHAR	NULL
   cardinality	VARCHAR	NOT NULL
   dependency_indicator_slug	VARCHAR	NULL
+  feature_attribute_key	VARCHAR	NULL
   feature_type_slug	VARCHAR	NULL
   filters_json	JSON	NOT NULL
   indicator_slug	VARCHAR	NOT NULL

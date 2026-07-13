@@ -136,7 +136,7 @@ re-applies and sibling projects. See `specs/loaders/raster_grid.md` §4.
 ### Output
 
 For each pixel that survives the filters, the loader emits:
-- One `grid_cell` feature: geometry = pixel polygon (reprojected to EPSG:4326), `attributes_json` carrying `row`, `col`, `area_intersection_pct`
+- One `grid_cell` feature: geometry = the pixel's densified EPSG:4326 footprint, `attributes_json` carrying `row`, `col`, `area_km2`, `acquisition_region_overlap_fraction` (planar, vs the buffered acquisition polygon — a diagnostic) and `analysis_region_overlap_fraction` (geodesic, vs the unbuffered `project_region` — the analytical quantity every regional population number is weighted by)
 - One observation: `value_numeric` = pixel value (optionally rounded), `attribute_key`/`unit` from params, `lineage_json` recording source raster + band + (row, col)
 - One `spatial_containment` relationship: region → pixel cell
 

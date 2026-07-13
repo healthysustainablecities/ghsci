@@ -286,7 +286,11 @@ def _shape_apply_args(
         else REGION_SOURCE_RECORD_REF
     )
     raster_grid_params["region_record_ref"] = acquisition_region_record_ref
-    raster_grid_params["relationship_region_record_ref"] = REGION_SOURCE_RECORD_REF
+    # The unbuffered region is what "inside the study area" means: it drives each
+    # cell's analysis_region_overlap_fraction, its containment edge, and therefore
+    # every regional aggregate. The buffered polygon above only says how far out to
+    # reach for data.
+    raster_grid_params["analysis_region_record_ref"] = REGION_SOURCE_RECORD_REF
 
     loader_classes: list[type] = [RegionLoader, RasterGridLoader]
     params_by_role: dict[str, dict[str, Any]] = {
