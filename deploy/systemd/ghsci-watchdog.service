@@ -1,5 +1,5 @@
 [Unit]
-Description=GHSCI API liveness watchdog (restart ghsci-api if its event loop hangs)
+Description=GHSCI API liveness watchdog (restart ghsci-api on wedged loop; log-only readiness)
 After=ghsci-api.service
 
 [Service]
