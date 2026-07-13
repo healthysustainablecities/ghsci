@@ -1,0 +1,36 @@
+name: Collect logs
+# Dump the ghsci-api / ghsci-web / ghsci-watchdog systemd journals as a downloadable
+# artifact. Runs on the self-hosted runner (which lives ON the server), so logs can be
+# pulled WITHOUT SSH. Trigger: Actions tab -> "Collect logs" -> Run workflow, or
+# `gh workflow run logs.yml -f since='2 hours ago'`. Download with `gh run download`.
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "journalctl --since (e.g. '2 hours ago' or '2026-07-13 21:00')"
+        default: "2 hours ago"
+      lines:
+        description: "max lines per unit"
+        default: "5000"
+
+jobs:
+  collect:
+    runs-on: [self-hosted, ghsci]
+    steps:
+      - name: Dump journals + service status
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/ghsci-logs"
+          mkdir -p "$out"
+          for u in ghsci-api ghsci-web ghsci-watchdog; do
+            sudo journalctl -u "$u" --since "${{ inputs.since }}" -n "${{ inputs.lines }}" --no-pager \
+              > "$out/$u.log" 2>&1 || echo "journalctl $u failed (sudo/journal perms?)" >> "$out/$u.log"
+            systemctl status "$u" --no-pager -l > "$out/$u.status.txt" 2>&1 || true
+          done
+          ls -la "$out"
+      - name: Upload logs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghsci-logs
+          path: ${{ runner.temp }}/ghsci-logs/
+          retention-days: 7
