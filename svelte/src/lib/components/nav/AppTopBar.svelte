@@ -8,7 +8,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { DropdownMenu } from 'bits-ui';
-	import { ChevronDown, FolderOpen, Plus, SlidersHorizontal, X } from '@lucide/svelte';
+	import { ChevronDown, FolderOpen, Plus, Scale, SlidersHorizontal, X } from '@lucide/svelte';
 	import { cn } from '$lib/utils';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectsQuery } from '$lib/api/queries';
@@ -185,6 +185,21 @@
 				/>
 			{/if}
 			{@render topbar.current?.()}
+			<!-- TEMP legacy-parity view — discreet icon-only link (not a labelled nav tab). -->
+			<a
+				href="/parity-check"
+				aria-label="Parity check"
+				title="Parity check — v2 vs legacy"
+				aria-current={page.url.pathname === '/parity-check' ? 'page' : undefined}
+				class={cn(
+					'inline-flex size-7 items-center justify-center rounded-md',
+					page.url.pathname === '/parity-check'
+						? 'bg-primary text-primary-foreground'
+						: 'text-muted-foreground hover:bg-muted hover:text-foreground'
+				)}
+			>
+				<Scale class="size-4" />
+			</a>
 			<a
 				href="/preferences"
 				aria-label="Preferences"
