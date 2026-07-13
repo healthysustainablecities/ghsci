@@ -1,9 +1,10 @@
 """Tier 2 — region-grain reporting covariates (indicator-unification Phase 3).
 
-Covers the four ``covariates.py`` indicators (``pop_per_sqkm``,
-``intersection_count``, ``intersections_per_sqkm``, ``urban_sample_point_count``)
-and pins the **final unified catalog count = 52**. The covariates clip to the
-unbuffered analysis region; these tests exercise that clip directly.
+Covers the ``covariates.py`` indicators (``pop_per_sqkm``, ``region_population``,
+``region_area_sqkm``, ``intersection_count``, ``intersections_per_sqkm``,
+``urban_sample_point_count``, and the grid-grain ``grid_sample_point_count``) and pins
+the **final unified catalog count = 55**. The region covariates clip to the unbuffered
+analysis region; these tests exercise that clip directly.
 """
 
 from __future__ import annotations
@@ -23,9 +24,12 @@ import shapely.wkb
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins.covariates import (
     IntersectionCountParams,
+    compute_grid_sample_point_count,
     compute_intersection_count,
     compute_intersections_per_sqkm,
     compute_pop_per_sqkm,
+    compute_region_area_sqkm,
+    compute_region_population,
     compute_urban_sample_point_count,
 )
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
@@ -130,11 +134,13 @@ def _all_specs() -> list[Any]:
     return indicator_registry.all_specs()
 
 
-def test_final_unified_catalog_count_is_52() -> None:
+def test_final_unified_catalog_count_is_55() -> None:
     """The unified catalog: 34 (post-Phase-1) + 14 grid/city promotions
-    (Phase 2) + 4 region covariates (Phase 3) = 52, with zero ``__legacy``."""
+    (Phase 2) + 4 region covariates (Phase 3) + 3 legacy-parity adds
+    (``region_population``, ``region_area_sqkm``, ``grid_sample_point_count``)
+    = 55, with zero ``__legacy``."""
     specs = _all_specs()
-    assert len(specs) == 52
+    assert len(specs) == 55
     assert not [s for s in specs if "__legacy" in s.slug]
 
 
@@ -142,6 +148,8 @@ def test_covariates_register_region_grain() -> None:
     _all_specs()
     expected = {
         "pop_per_sqkm": "people_per_km2",
+        "region_population": "people",
+        "region_area_sqkm": "km2",
         "intersection_count": "count",
         "intersections_per_sqkm": "intersections_per_km2",
         "urban_sample_point_count": "count",
@@ -154,6 +162,23 @@ def test_covariates_register_region_grain() -> None:
         # Every covariate reads the region feature so it can clip to the
         # unbuffered analysis region.
         assert "region" in spec.inputs
+
+
+def test_grid_sample_point_count_registers_grid_grain_in_shared_family() -> None:
+    _all_specs()
+    spec = indicator_registry.get_spec("grid_sample_point_count")
+    assert spec.result_grain == "grid_cell"
+    assert spec.computation_kind == "direct"
+    assert spec.unit == "count"
+    # Grouped by the materialised sample_point -> grid_cell containment edge; no network
+    # input, so no reprojection.
+    assert spec.inputs["pts"].grouped_by == "grid_cell"
+    assert "network" not in spec.inputs
+    # One concept at two grains: shares its metric_family with the region twin.
+    assert spec.metric_family == "sample_point_count"
+    assert indicator_registry.get_spec("urban_sample_point_count").metric_family == (
+        "sample_point_count"
+    )
 
 
 def test_intersection_covariates_default_to_legacy_tolerance() -> None:
@@ -455,3 +480,86 @@ def test_intersections_per_sqkm_divides_by_region_area(tmp_path: Path) -> None:
     assert len(rows) == 1
     assert rows[0].value == pytest.approx(1 / area_km2)
     assert math.isfinite(rows[0].value)
+
+
+# ---- region_area_sqkm ------------------------------------------------
+
+
+def test_region_area_sqkm_is_geodesic_area_of_unbuffered_region() -> None:
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    expected = geodesic_area_km2(
+        shapely.wkb.loads(bytes.fromhex(region.geometry_wkb_hex))
+    )
+    rows = list(compute_region_area_sqkm(None, {"region": [region]}, None))
+    assert len(rows) == 1
+    assert rows[0].feature_id == region.id
+    assert rows[0].value == pytest.approx(expected)
+
+
+# ---- region_population + the pop_per_sqkm invariant ------------------
+
+
+def _pop_region_inputs() -> tuple[FeatureRow, dict[str, Any]]:
+    """A region with one wholly-inside cell (1.0) and one boundary cell (0.3)."""
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    inside, boundary = uuid4(), uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        "pop": {region.id: [_Obs(1000.0, inside), _Obs(1000.0, boundary)]},
+        "cell_overlap": {region.id: {inside: 1.0, boundary: 0.3}},
+    }
+    return region, inputs
+
+
+def test_region_population_is_coverage_weighted_sum() -> None:
+    region, inputs = _pop_region_inputs()
+    rows = list(compute_region_population(None, inputs, None))
+    assert len(rows) == 1
+    assert rows[0].feature_id == region.id
+    assert rows[0].value == pytest.approx(1000.0 * 1.0 + 1000.0 * 0.3)
+
+
+def test_region_population_over_area_equals_pop_per_sqkm() -> None:
+    """Load-bearing invariant: region_population / region_area_sqkm == pop_per_sqkm
+    (all three share the coverage-weighted numerator)."""
+    region, inputs = _pop_region_inputs()
+    pop_total = list(compute_region_population(None, inputs, None))[0].value
+    area = list(compute_region_area_sqkm(None, {"region": [region]}, None))[0].value
+    density = list(compute_pop_per_sqkm(None, inputs, None))[0].value
+    assert pop_total / area == pytest.approx(density)
+
+
+def test_region_population_emits_no_row_when_no_contained_cells() -> None:
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    inputs = {"region": [region], "pop": {}, "cell_overlap": {}}
+    assert list(compute_region_population(None, inputs, None)) == []
+
+
+# ---- grid_sample_point_count ----------------------------------------
+
+
+def test_grid_sample_point_count_emits_zero_for_empty_cells() -> None:
+    """Every current cell yields a row; an empty cell (absent from the grouped dict)
+    must emit ``0``, not be omitted."""
+    full = _feat("grid_cell", sg.box(0.0, 0.0, 0.01, 0.01))
+    empty = _feat("grid_cell", sg.box(0.01, 0.0, 0.02, 0.01))
+    # grouped_by="grid_cell" resolves to a dict keyed ONLY by cells with ≥1 child.
+    pts = {full.id: [object(), object(), object()]}
+    inputs = {"cells": [full, empty], "pts": pts}
+    rows = {
+        r.feature_id: r.value
+        for r in compute_grid_sample_point_count(None, inputs, None)
+    }
+    assert rows == {full.id: 3, empty.id: 0}
