@@ -15,7 +15,10 @@
 # keep blocking work off the async loop — see deploy/README / the journal logs.
 set -uo pipefail
 
-URL="${GHSCI_WATCHDOG_URL:-http://127.0.0.1:8000/api/v1/catalog/enums}"
+# Probe a DB-backed route (lists projects): the 2026-07-13 hang showed cached routes
+# like /api/v1/catalog/enums kept returning 200 while DB-backed ones hung under compute
+# contention — so probe the path that actually wedges, not a static one.
+URL="${GHSCI_WATCHDOG_URL:-http://127.0.0.1:8000/api/v1/projects}"
 TIMEOUT="${GHSCI_WATCHDOG_TIMEOUT:-8}"   # seconds per probe
 RETRIES="${GHSCI_WATCHDOG_RETRIES:-3}"   # consecutive failures before restart (anti-flap)
 GAP="${GHSCI_WATCHDOG_GAP:-3}"           # seconds between retries
