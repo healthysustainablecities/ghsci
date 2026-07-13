@@ -21,6 +21,7 @@ from ghsci._hashing import canonical_digest
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
     AssetInput,
+    FeatureAttributeInput,
     FeatureInput,
     IndicatorResultInput,
     ObservationInput,
@@ -43,6 +44,7 @@ class IndicatorRegistryError(LookupError):
 
 _INPUT_KIND_BY_TYPE: dict[type, InputKind] = {
     FeatureInput: "feature",
+    FeatureAttributeInput: "feature_attribute",
     ObservationInput: "observation",
     IndicatorResultInput: "indicator_result",
     AssetInput: "asset",
@@ -176,6 +178,14 @@ class IndicatorRegistry:
 
             for alias, input_obj in sorted(spec.inputs.items()):
                 kind = _input_kind_for(input_obj)
+                # ``attribute_key`` is spelled the same on ObservationInput and
+                # FeatureAttributeInput but means a different thing: a key in
+                # curated.observation vs one in curated.feature.attributes_json. Route
+                # it by kind — a blanket getattr would file every overlap fraction as
+                # an observation key, and the catalog would then be quietly lying
+                # about where to find it.
+                attribute_key = getattr(input_obj, "attribute_key", None)
+                is_feature_attribute = isinstance(input_obj, FeatureAttributeInput)
                 # Each input has a base set of fields; extras are
                 # discriminator-specific. Pull them by attribute.
                 spec_inputs.append(
@@ -185,8 +195,11 @@ class IndicatorRegistry:
                         input_kind=kind,
                         required=input_obj.required,
                         feature_type_slug=getattr(input_obj, "feature_type_slug", None),
-                        observation_attribute_key=getattr(
-                            input_obj, "attribute_key", None
+                        observation_attribute_key=(
+                            None if is_feature_attribute else attribute_key
+                        ),
+                        feature_attribute_key=(
+                            attribute_key if is_feature_attribute else None
                         ),
                         dependency_indicator_slug=getattr(
                             input_obj, "dependency_indicator_slug", None
@@ -204,6 +217,16 @@ class IndicatorRegistry:
                                 {"weight": getattr(input_obj, "weight", None)}
                                 if isinstance(input_obj, IndicatorResultInput)
                                 and input_obj.weight is not None
+                                else {}
+                            ),
+                            **(
+                                {
+                                    "weight_multiplier_input": (
+                                        input_obj.weight_multiplier_input
+                                    )
+                                }
+                                if isinstance(input_obj, IndicatorResultInput)
+                                and input_obj.weight_multiplier_input is not None
                                 else {}
                             ),
                             **(

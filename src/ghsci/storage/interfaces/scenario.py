@@ -8,6 +8,7 @@ reference. Bounded ancestor chain (max depth 5).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -105,6 +106,23 @@ class ScenarioRepository(Protocol):
     ) -> None:
         """Append one delta. Rejects if any ``indicator_result_set`` already
         references the scenario (raises ``ScenarioImmutabilityError``)."""
+
+    def add_deltas(
+        self,
+        scenario_id: ScenarioId,
+        deltas: Sequence[ScenarioDelta],
+    ) -> None:
+        """Append several deltas as ONE unit: all of them land, or none of them do.
+
+        Some deltas are only meaningful together — a scenario-added ``grid_cell`` and
+        the ``spatial_containment`` edge that puts it in the region are one change, and
+        a cell without its edge is invisible to every regional aggregate. Callers with
+        such a group MUST use this rather than looping over ``add_delta``, which leaves
+        exactly that half-written state behind when a later write fails.
+
+        Same rejections as ``add_delta`` (unknown scenario, mismatched
+        ``scenario_id``, ``ScenarioImmutabilityError``), evaluated once for the batch.
+        """
 
     def list_deltas(self, scenario_id: ScenarioId) -> list[ScenarioDelta]:
         """All deltas for a scenario in append order (insertion-stable)."""

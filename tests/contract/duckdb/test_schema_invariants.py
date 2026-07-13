@@ -309,6 +309,10 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "required",
         "feature_type_slug",
         "observation_attribute_key",
+        # A 'feature_attribute' input names a key in curated.feature.attributes_json
+        # (e.g. analysis_region_overlap_fraction). Its own column, not a second tenant
+        # of observation_attribute_key — the two name keys in different tables.
+        "feature_attribute_key",
         "dependency_indicator_slug",
         "asset_role",
         "cardinality",

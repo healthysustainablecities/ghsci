@@ -19,6 +19,7 @@ from typing import Any, Protocol
 from ghsci._hashing import canonical_digest
 from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators.decorator import IndicatorSpec
+from ghsci.indicators.idl import FeatureAttributeInput
 from ghsci.storage.ids import IngestionRunId, ScenarioId
 
 
@@ -194,6 +195,27 @@ def compute_input_fingerprint(
     }
     for alias, resolved in resolved_inputs.items():
         entry: dict[str, Any] = {}
+        declared = spec.inputs.get(alias)
+        # ``FeatureAttributeInput`` is dispatched on its **declared type**, not on the
+        # runtime shape of ``resolved.data``. Shape-sniffing is what made this branch
+        # fragile in the first place: the ``elif`` below admits a dict only when every
+        # value is numeric, so a grouped attribute (``dict[parent, dict[child, value]]``)
+        # fell through to the row path, which yields nothing for a dict-of-dicts — the
+        # attribute contributed *silently nothing* to the fingerprint, and changing an
+        # overlap fraction would not have invalidated the result that was weighted by
+        # it. Shape is also ambiguous at the edges: an empty grouped dict is
+        # indistinguishable from an empty projection dict. Handling BOTH attribute
+        # shapes by type here means neither can ever reach the shape tests.
+        if isinstance(declared, FeatureAttributeInput):
+            entry["attribute_values"] = _attribute_fingerprint_items(
+                resolved.data, grouped=declared.grouped_by is not None
+            )
+            if resolved.relationships:
+                entry["relationships"] = sorted(
+                    _relationship_lineage_tuple(r) for r in resolved.relationships
+                )
+            payload["inputs"][alias] = entry
+            continue
         # For ``IndicatorResultInput``, identity is fully covered by
         # ``upstream_result_set: (id, input_fingerprint)`` — the upstream
         # result_set id changes whenever its rows do (recomputing always produces
@@ -243,8 +265,58 @@ def compute_input_fingerprint(
             entry["weights"] = sorted(
                 _row_lineage_tuple(r) for r in resolved.weight_observations
             )
+        if resolved.weight_multipliers:
+            # The coverage multipliers (each cell's analysis_region_overlap_fraction)
+            # behind a weighted_mean. These are *values*, not row lineage: the
+            # multiplier lives in curated.feature.attributes_json, so a re-derivation
+            # that changes a fraction leaves row ids and ingestion runs looking
+            # untouched — only the number moves. Fingerprinting the numbers is
+            # therefore the only thing that makes "changing only the overlap fraction"
+            # invalidate every population-weighted regional result.
+            #
+            # Conservatively the WHOLE current set, not just the cells that
+            # participated: the pushdown returns aggregates, so the resolver cannot
+            # know which children the SQL actually touched without another query. Over-
+            # invalidation is safe; under-invalidation serves stale science.
+            #
+            # `float(m)` alone would crash here — the repository deliberately preserves
+            # a missing attribute as None (distinct from 0.0), so None must survive
+            # into the payload rather than blow up on the way in.
+            entry["weight_multipliers"] = sorted(
+                (
+                    (str(feature_id), float(m) if m is not None else None)
+                    for feature_id, m in resolved.weight_multipliers.items()
+                ),
+                key=lambda t: t[0],
+            )
         payload["inputs"][alias] = entry
     return canonical_digest(payload)
+
+
+def _attribute_fingerprint_items(
+    data: Any, *, grouped: bool
+) -> list[tuple[str, float | None]] | list[tuple[str, str, float | None]]:
+    """A ``FeatureAttributeInput``'s resolved values, as sorted identity tuples.
+
+    Flat: ``(feature_id, value)``. Grouped: ``(parent_id, feature_id, value)``.
+
+    ``None`` survives into the payload rather than being coerced — the repository
+    deliberately keeps a *missing* attribute distinct from ``0.0``, and the fingerprint
+    must keep them distinct too, or a cell losing its coverage fraction would look
+    identical to a cell legitimately outside the region."""
+    if grouped:
+        return sorted(
+            (
+                (str(parent_id), str(child_id), None if v is None else float(v))
+                for parent_id, children in data.items()
+                for child_id, v in children.items()
+            ),
+            key=lambda t: (t[0], t[1]),
+        )
+    return sorted(
+        ((str(k), None if v is None else float(v)) for k, v in data.items()),
+        key=lambda t: t[0],
+    )
 
 
 def _iter_rows_for_fingerprint(data: Any) -> Iterator[HasLineage]:

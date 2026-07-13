@@ -181,10 +181,67 @@ Both v2 strategies conserve raster mass and land ~+7 % over legacy — i.e. they
 
 ## Documented residuals (expected, not defects)
 
-1. **Population product / resample (+6–8 %).** Legacy resamples GHS-POP Mollweide→EPSG:5635
-   and loses ~10.5 % of population; v2 ingests the raster natively and conserves it
-   (census-validated, `examples.py:74-81`). v2 is *more* accurate. Drives pop_per_sqkm,
-   pop_nh_pop_density, and (downstream) walkability.
+1. **Population: legacy's warp lattice (+6–8 %).** *Corrected 2026-07-13 — the earlier text
+   here claimed a "~10.5 % Mollweide→EPSG:5635 resampling loss, census-validated". That was
+   **wrong**: it cited `examples.py`, which cited nothing, and no census artifact exists. Both
+   CRSs are equal-area, so the warp itself cannot lose mass (~0.4 %).*
+
+   The real mechanism is a **cell-size mismatch with unrescaled counts**. Legacy calls
+   `calculate_default_transform(...)` with **no `resolution=`** (`_utils.py:2745-2781`,
+   `origin/cycling-2025`), so GDAL picks its own output lattice: **104.63 m**, not the source's
+   100 m. `Resampling.nearest` then assigns each 104.63 m cell the person-count of one 100 m
+   pixel and never rescales it — each cell carries the people of 10 000 m² while covering
+   10 948 m²:
+
+   ```
+   10000 / 10947.58 = 0.9134   →   ~8.7 % of the population evaporates
+   ```
+
+   **Measured, not asserted.** Replaying legacy's chain on its own lattice reproduces **98 %**
+   of its published population grid *cell-for-cell* (3 668 / 3 742 cells with an identical
+   integer count) — `data_parity/test_legacy_population_replication.py`. The published *total*
+   is still 0.81 % out, because GDAL's `Translate(projWin=…)` window snapping is not reproduced;
+   that is a bit-exactness gap, not a mechanism gap. Rescaling the counts by the cell-area ratio
+   recovers the mass, confirming the cause from the other direction.
+
+   v2 reads the raster natively and carries each count intact, so **v2 is the more accurate
+   side**.
+
+   > **RESOLVED 2026-07-13 — the boundary over-count is gone.** This paragraph used to
+   > record that v2 was "not *exactly* conservative: ~+0.7 % above a true zonal sum,
+   > because a pixel ≥10 % inside the region contributes fully". That all-or-nothing
+   > membership rule has been replaced by **coverage-weighted allocation**: every grid
+   > cell carries a geodesic `analysis_region_overlap_fraction`, and regional quantities
+   > weight by `population_total × fraction`. Population is extensive, so a boundary cell
+   > now contributes its *share*.
+   >
+   > Re-measured on this same example (bundled GHS-POP tile, real unbuffered region,
+   > 62.988 km²), the shipped grid has **906 boundary cells**, and the old rule mishandled
+   > both sides of its own threshold:
+   >
+   > | | cells | cell population | coverage-weighted estimate | old rule allocated |
+   > |---|---|---|---|---|
+   > | below 10 % overlap | 338 | 6 546.5 | **32.0** | 0 — *dropped* |
+   > | at or above 10 % | 568 | 10 230.6 | **7 577.9** | 10 230.6 — *in full* |
+   >
+   > Net, **relative to fractional areal weighting**: the old rule *over-allocated* 2 652.7
+   > at the ≥10 % cells and *under-allocated* 32.0 in the sub-10 % slivers, a **+2 620.7
+   > over-allocation** — exactly the observed difference. Regional population moves
+   > 354 434.67 → **351 813.98** (−0.739 %), and `pop_per_sqkm` 5 627.02 → **5 585.41**
+   > people/km².
+   >
+   > **What this establishes, and what it does not.** The decomposition closing validates
+   > *implementation consistency* — the code follows the fractional formula, and the
+   > difference is fully accounted for by the two boundary buckets. It does **not**
+   > establish that the new figure is ground truth. The GHS-POP surface is a model, and
+   > apportioning a boundary cell assumes population is uniform within it
+   > (`boundary_allocation_assumption` in result lineage). Fractional areal weighting is a
+   > standard, defensible estimator, and strictly better founded than an all-or-nothing
+   > threshold — but it remains an estimate.
+   >
+   > The direction was not targeted and the magnitude was not assumed; both fall out of the
+   > method. Legacy numerical parity is not a goal — only internal consistency and
+   > scientific correctness.
 2. **Grid tessellation / registration.** raster_pixels ≈half-pixel offset from legacy;
    metric_regular is a distinct fishnet. Judge grid indicators at region grain + per-point,
    not per-cell. (v2 grid cells span the buffered region: 15 968 / 15 931 vs legacy's

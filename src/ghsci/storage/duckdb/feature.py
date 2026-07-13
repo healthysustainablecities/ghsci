@@ -64,6 +64,18 @@ _READ_COLUMNS = (
 )
 
 
+def _numeric_attribute(value: Any) -> float | None:
+    """An ``attributes_json`` value as a float, or ``None`` if it isn't one.
+
+    Mirrors what ``TRY_CAST(attributes_json ->> ? AS DOUBLE)`` does on the baseline
+    path, so the scenario overlay and the SQL projection agree about what "absent"
+    means. Booleans are rejected: ``float(True)`` is 1.0, which would silently make a
+    flag look like full coverage."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
 def _row_from_dict(d: dict[str, Any]) -> FeatureRow:
     return FeatureRow(
         id=FeatureId(d["id"]),
@@ -438,6 +450,42 @@ class DuckdbFeatureRepository:
         if limit is not None:
             rows = rows[: int(limit)]
         return rows
+
+    def list_current_feature_attribute(
+        self,
+        *,
+        feature_type_slug: str,
+        attribute_key: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[FeatureId, float | None]:
+        if scenario_id is None:
+            # Baseline: straight to the JSON column, id + scalar only, no WKB. This is
+            # the hot path — it backs the coverage multiplier on every regional
+            # weighted mean, once per grid cell in the project.
+            #
+            # `->>` yields NULL when the key is absent; TRY_CAST yields NULL when the
+            # value is not a number. Both surface as None, and the aggregation guard
+            # raises on either — which is right, since neither is a usable fraction.
+            # What matters is that NULL never quietly becomes 0.0.
+            rows = self._fetchall(
+                "SELECT id, TRY_CAST(attributes_json ->> ? AS DOUBLE) "
+                "FROM curated.feature "
+                "WHERE is_current = TRUE AND type_slug = ?",
+                [f"$.{attribute_key}", feature_type_slug],
+            )
+            return {
+                FeatureId(r[0]): (None if r[1] is None else float(r[1])) for r in rows
+            }
+        # Scenario: the overlay adds and removes whole features, and a scenario-added
+        # cell carries its attributes in the delta payload — so the resolved set has to
+        # come from the overlay, which works in FeatureRow terms. Pay the WKB here; a
+        # scenario's delta set is small, and correctness beats the projection win.
+        return {
+            feature.id: _numeric_attribute(feature.attributes_json.get(attribute_key))
+            for feature in self.list_current_features(
+                feature_type_slug=feature_type_slug, scenario_id=scenario_id
+            )
+        }
 
     def count_current_features_by_type(
         self,

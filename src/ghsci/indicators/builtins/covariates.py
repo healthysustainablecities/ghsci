@@ -15,10 +15,14 @@ region (legacy ``urban_study_region``). A flat count of all features would
 wrongly include buffer-only ones, so each kernel resolves the unbuffered region
 feature (``source_record_ref == REGION_SOURCE_RECORD_REF``) and clips:
 
-- ``pop_per_sqkm`` inherits the grid-cell clip — its ``population_total``
-  observation is grouped to the region via the unbuffered grid_cell→region
-  containment edge (same edge Family 5 uses), so summing the group already
-  excludes buffer-only cells. No geometric clip needed.
+- ``pop_per_sqkm`` iterates the **containment set** — the grid cells with an edge to
+  the unbuffered region (same edge Family 5 uses) — and weights each one's
+  ``population_total`` by its ``analysis_region_overlap_fraction``. Membership excludes
+  buffer-only cells; the fraction then apportions a boundary cell's *modelled*
+  population rather than admitting or rejecting the whole cell. No geometric clip
+  needed. Driving the loop from the edges rather than from the observations is what
+  lets a contained cell with a missing population be *seen*, and refused, instead of
+  silently dropping out of the sum.
 - ``intersection_count`` / ``intersections_per_sqkm`` / ``urban_sample_point_count``
   reproject the unbuffered region polygon (EPSG:4326) into the network's metric
   CRS and count only nodes / sample points geometrically inside it
@@ -31,7 +35,6 @@ Region area is geodesic (``pyproj.Geod`` over the WGS84 polygon), reusing the
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterable
 from typing import Any, cast
 
@@ -40,6 +43,10 @@ import shapely.prepared
 import shapely.wkb
 from pydantic import BaseModel, ConfigDict, PositiveFloat
 
+from ghsci.indicators._weights import (
+    ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+    effective_population_weight,
+)
 from ghsci.indicators.builtins._accessibility_config import _CURATED_CRS
 from ghsci.indicators.builtins._accessibility_core import _reproject
 from ghsci.indicators.builtins.accessibility import (
@@ -49,6 +56,7 @@ from ghsci.indicators.builtins.accessibility import (
 )
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
+    FeatureAttributeInput,
     FeatureInput,
     IndicatorContext,
     IndicatorResultRow,
@@ -102,9 +110,12 @@ def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
     slug="pop_per_sqkm",
     name="Regional population density",
     description=(
-        "Analysis-region population density in people/km²: the sum of grid-cell "
-        "population_total observations (grouped to the region via the unbuffered "
-        "grid_cell→region containment edge) divided by the region's geodesic area."
+        "Analysis-region population density in people/km²: the coverage-weighted sum "
+        "of grid-cell population — each cell's population_total times its "
+        "analysis_region_overlap_fraction — divided by the region's geodesic area. A "
+        "cell straddling the boundary contributes its estimated population share under "
+        "the documented uniform-within-cell allocation assumption; the fraction "
+        "apportions the cell's modelled population, it does not locate residents."
     ),
     category="population",
     metric_family="population_density",
@@ -122,6 +133,11 @@ def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
             feature_type_slug="grid_cell",
             grouped_by="region",
         ),
+        "cell_overlap": FeatureAttributeInput(
+            feature_type_slug="grid_cell",
+            attribute_key=ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+            grouped_by="region",
+        ),
     },
 )
 def compute_pop_per_sqkm(
@@ -135,28 +151,44 @@ def compute_pop_per_sqkm(
     _polygon, area_km2 = _region_polygon_and_area_km2(region_feat)
     if area_km2 <= 0:
         return
-    # ``pop`` is grouped_by="region" → dict[region_id, list[obs]] keyed by the
-    # unbuffered region id (the grid_cell→region containment edge), so the sum
-    # already excludes buffer-only cells.
-    obs_rows = inputs["pop"].get(region_feat.id, [])
-    total = 0.0
-    seen = False
-    for obs in obs_rows:
-        v = obs.value_numeric
-        if v is None:
-            continue
-        fv = float(v)
-        if not math.isfinite(fv):
-            continue
-        total += fv
-        seen = True
-    if not seen:
+    # Iterate the CONTAINMENT SET, not the observations.
+    #
+    # ``cell_overlap`` is grouped_by="region", so it carries every cell with an edge
+    # into this region — including cells whose population observation is missing or was
+    # removed by a scenario. Iterating ``pop`` instead (as this did) meant a removed
+    # observation simply never appeared, and was indistinguishable from a cell that was
+    # never in the region: the kernel would quietly shrink the city rather than refuse.
+    # Membership comes from the edges; the fraction then apportions each cell's
+    # modelled population.
+    overlap_by_cell = inputs["cell_overlap"].get(region_feat.id, {})
+    if not overlap_by_cell:
         return
+    pop_by_cell = {
+        obs.feature_id: obs.value_numeric
+        for obs in inputs["pop"].get(region_feat.id, [])
+    }
+    context = f"pop_per_sqkm, region_id={region_feat.id!r}"
+    # A missing population or a missing fraction RAISES here — missing is not zero.
+    total = sum(
+        effective_population_weight(
+            pop_by_cell.get(cell_id),
+            fraction,
+            feature_id=cell_id,
+            context=context,
+        )
+        for cell_id, fraction in overlap_by_cell.items()
+    )
     yield IndicatorResultRow(
         feature_id=region_feat.id,
         value=total / area_km2,
         quality_flag="ok",
-        lineage_json={"method": "geodesic_area_via_pyproj_Geod_WGS84"},
+        lineage_json={
+            "method": "geodesic_area_via_pyproj_Geod_WGS84",
+            "population_boundary_method": "geodesic_fractional_cell_coverage",
+            "boundary_allocation_assumption": (
+                "uniform_population_distribution_within_analysis_grid_cell"
+            ),
+        },
     )
 
 

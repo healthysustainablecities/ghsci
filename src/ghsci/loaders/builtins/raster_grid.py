@@ -101,12 +101,16 @@ class RasterGridLoaderParams(BaseModel):
     """``source_record_ref`` of the upstream region feature whose
     polygon clips the raster."""
 
-    relationship_region_record_ref: str | None = None
-    """Optional ``source_record_ref`` for the region relationship written for
-    emitted cells. When ``region_record_ref`` points at a buffered acquisition
-    polygon, this stays on ``project_region`` so downstream reporting can filter
-    results back to the unbuffered analysis region. ``None`` means "same as
-    ``region_record_ref``"."""
+    analysis_region_record_ref: str | None = None
+    """``source_record_ref`` of the **unbuffered analysis region** — the polygon that
+    defines what is analytically inside the study area.
+
+    Everything analytical is measured against it: each cell's
+    ``analysis_region_overlap_fraction``, the ``spatial_containment`` edge, and
+    therefore all regional grouping and population weighting. When
+    ``region_record_ref`` points at a buffered *acquisition* polygon (the normal
+    case), this stays on ``project_region``. ``None`` means "same as
+    ``region_record_ref``" — an unbuffered project."""
 
     band: int = 1
     """1-indexed raster band carrying the value to attribute. Most
@@ -126,8 +130,29 @@ class RasterGridLoaderParams(BaseModel):
 
     nodata: float | None = None
     """Override the raster's embedded NoData value. ``None``
-    (default) honours the raster's own metadata. Pixels at the
-    NoData value emit no observation row (no cell either)."""
+    (default) honours the raster's own metadata. What happens to a NoData pixel is
+    ``nodata_policy``'s decision, not this field's."""
+
+    nodata_policy: Literal["zero", "error", "missing"] = "error"
+    """What a NoData pixel *means* — a property of the **source product**, not a
+    universal rule. NoData can mark ocean or outside-model-coverage (no people there),
+    but it can equally mark missing or corrupted data (unknown people there), and those
+    are not the same claim.
+
+    - ``"error"`` (default, safe): a NoData pixel contributing to a cell with positive
+      analysis-region overlap fails ingestion. Forces the operator to state what their
+      raster's NoData means instead of inheriting a guess.
+    - ``"zero"``: NoData means zero population. Valid **only** where the product's
+      documentation says so — cite it in the preset. The shipped population presets
+      set this.
+    - ``"missing"``: NoData means unknown. The cell is emitted with a *null* population
+      observation, which makes the regional aggregate raise rather than quietly
+      understate itself.
+
+    Under ``"zero"`` and ``"missing"`` the cell is still **emitted**, with its
+    containment edge. Silently dropping it is not equivalent to a zero-population cell:
+    a dropped cell also vanishes from the choropleth, from the region's containment
+    descendants, and from the grid-grain density results."""
 
     pixel_inclusion: Literal["intersect", "centroid"] = "intersect"
     """How to decide which pixels are "in" the region.
@@ -144,13 +169,16 @@ class RasterGridLoaderParams(BaseModel):
     """
 
     min_intersection_pct: float | None = None
-    """When set (0.0–1.0), drop pixels whose region-intersection
-    covers less than this fraction of the pixel's area. Reproduces
-    the legacy ``ST_Area(intersection)/ST_Area(pixel) >= 0.1``
-    filter. Only meaningful when ``pixel_inclusion="intersect"``.
-    Each emitted cell carries
-    ``attributes_json["area_intersection_pct"]`` regardless of
-    whether the filter is active."""
+    """When set (0.0–1.0), drop pixels whose **acquisition**-region intersection covers
+    less than this fraction of the pixel's area. Only meaningful when
+    ``pixel_inclusion="intersect"``.
+
+    This is an *acquisition-side* filter — it decides which pixels are worth
+    vectorising at all — and it is **not** a boundary-weighting rule. Analytical
+    boundary treatment is fractional and automatic: every emitted cell carries
+    ``attributes_json["analysis_region_overlap_fraction"]`` and contributes its
+    population in proportion to it. Do not reach for this field expecting the old
+    all-or-nothing 10% membership test; that test is gone."""
 
     threshold: Threshold = Threshold()
     """Minimum-value filter on the cell's stamped value (the
@@ -178,7 +206,16 @@ class RasterGridLoaderParams(BaseModel):
     the raster pixels it covers. A uniform, mass-conserving analysis grid decoupled
     from the raster's resolution — useful when you want square metric cells of a
     fixed size, comparable across regions and rasters. Requires ``grid_size_m`` +
-    ``grid_crs``. (Matches the legacy GHSCI v0 100 m grid + area-weighted assignment.)
+    ``grid_crs``.
+
+    NOTE: this does **not** reproduce the legacy GHSCI v0 grid, and an earlier version
+    of this docstring wrongly claimed it did. Legacy has **no area weighting anywhere**:
+    it warps the raster with ``Resampling.nearest`` onto a lattice GDAL chooses for it
+    (**104.63 m**, not 100 m — ``calculate_default_transform`` is called with no
+    ``resolution=``), so each cell inherits one source pixel's raw person-count and
+    ~8.7 % of the population is lost. Mass-conserving assignment is precisely how we
+    *differ* from legacy — see ``settings/examples.py`` and
+    ``data_parity/test_legacy_population_replication.py``.
     """
 
     grid_size_m: float | None = None
@@ -484,24 +521,24 @@ class RasterGridLoader:
         )
         region_polygon_4326 = _upstreams.decode_wkb_hex(region_feat.geometry_wkb_hex)
         region_id: FeatureId = region_feat.id
-        relationship_region_record_ref = (
-            params.relationship_region_record_ref or params.region_record_ref
+        analysis_region_record_ref = (
+            params.analysis_region_record_ref or params.region_record_ref
         )
-        relationship_region_feat = (
+        analysis_region_feat = (
             region_feat
-            if relationship_region_record_ref == params.region_record_ref
+            if analysis_region_record_ref == params.region_record_ref
             else _upstreams.region_feature(
                 region_result,
-                relationship_region_record_ref,
+                analysis_region_record_ref,
                 loader_name="RasterGridLoader",
             )
         )
-        relationship_region_polygon_4326 = (
+        analysis_region_polygon_4326 = (
             region_polygon_4326
-            if relationship_region_feat.id == region_feat.id
-            else _upstreams.decode_wkb_hex(relationship_region_feat.geometry_wkb_hex)
+            if analysis_region_feat.id == region_feat.id
+            else _upstreams.decode_wkb_hex(analysis_region_feat.geometry_wkb_hex)
         )
-        relationship_region_id: FeatureId = relationship_region_feat.id
+        analysis_region_id: FeatureId = analysis_region_feat.id
 
         if params.grid_method == "metric_regular":
             cells, observations, relationships = emit_metric_regular_grid(
@@ -510,8 +547,8 @@ class RasterGridLoader:
                 region_polygon_4326,
                 feature_type_id,
                 region_id,
-                relationship_region_polygon_4326=relationship_region_polygon_4326,
-                relationship_region_id=relationship_region_id,
+                analysis_region_polygon_4326=analysis_region_polygon_4326,
+                analysis_region_id=analysis_region_id,
             )
         else:
             cells, observations, relationships = iterate_pixels(
@@ -520,8 +557,8 @@ class RasterGridLoader:
                 region_polygon_4326,
                 feature_type_id,
                 region_id,
-                relationship_region_polygon_4326=relationship_region_polygon_4326,
-                relationship_region_id=relationship_region_id,
+                analysis_region_polygon_4326=analysis_region_polygon_4326,
+                analysis_region_id=analysis_region_id,
             )
         return CuratedWriteBatch(
             features=cells,

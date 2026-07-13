@@ -67,12 +67,17 @@ for _preset in (
     DatasetPreset(
         id="ghs_pop_2023a",
         loader="raster_grid_loader",
-        # No loader params: GHS-POP is supplied as an uploaded/operator raster
-        # (``source_path``), and grid/attribute params are resolver-owned. The
-        # preset's value is the provenance metadata below. ``resolution_m`` /
-        # ``year`` were leftovers from the removed GhsPopLoader and are not
-        # ``RasterGridLoaderParams`` fields (which is ``extra="forbid"``).
-        default_params={},
+        # GHS-POP is supplied as an uploaded/operator raster (``source_path``); grid
+        # and attribute params are resolver-owned. The preset's value is the
+        # provenance metadata below, plus the one thing only the *product* can tell
+        # us: what its NoData means. ``resolution_m`` / ``year`` were leftovers from
+        # the removed GhsPopLoader and are not ``RasterGridLoaderParams`` fields
+        # (which is ``extra="forbid"``).
+        #
+        # nodata_policy="zero": GHS-POP is a modelled *count* surface whose NoData
+        # marks area outside the modelled land grid (ocean), i.e. no residents — not
+        # unknown residents. Cited: JRC GHSL Data Package 2023, GHS-POP R2023A.
+        default_params={"nodata_policy": "zero"},
         metadata=DatasetMetadata(
             title="Global Human Settlement Population (GHS-POP) 2023A",
             short_name="GHS-POP",
@@ -100,7 +105,15 @@ for _preset in (
         # the loader downloads the per-country raster + windows the AOI at run
         # time. Constrained R2025A (2015-2030, 100 m); unconstrained falls back
         # to the 2000-2020 product (R2025A has no unconstrained 100 m).
-        default_params={"fetch": {"provider": "worldpop", "variant": "constrained"}},
+        #
+        # nodata_policy="zero": WorldPop's per-country population-count rasters carry
+        # NoData outside the country's mapped land area (sea, and beyond the national
+        # boundary), which is unpopulated by construction rather than unmeasured.
+        # Cited: WorldPop Global High Resolution Population Denominators, R2025A.
+        default_params={
+            "fetch": {"provider": "worldpop", "variant": "constrained"},
+            "nodata_policy": "zero",
+        },
         metadata=DatasetMetadata(
             title="WorldPop Global Population (R2025A, 100 m)",
             short_name="WorldPop",
@@ -124,7 +137,11 @@ for _preset in (
         # Auto-fetch GHSL GHS-POP 3 arc-second (~90 m) WGS84 tiles for the AOI
         # (Mode B). The resolver injects ``year`` (snapped to the nearest GHSL
         # epoch); the loader downloads the covering 10° tile(s), mosaics + clips.
-        default_params={"fetch": {"provider": "ghsl"}},
+        #
+        # nodata_policy="zero": same product as ``ghs_pop_2023a``, in its 3-arcsec
+        # WGS84 tiling — NoData is unmodelled (ocean) area, not unknown population.
+        # Cited: JRC GHSL Data Package 2023, GHS-POP R2023A.
+        default_params={"fetch": {"provider": "ghsl"}, "nodata_policy": "zero"},
         metadata=DatasetMetadata(
             title="GHSL GHS-POP R2023A (3 arc-second, ~90 m)",
             short_name="GHS-POP",
