@@ -32,7 +32,7 @@ from ghsci.api.apply_service import (
 )
 from ghsci.api.body import parse_project_config
 from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
-from ghsci.api.dependencies import ProjectConfigRepoDep
+from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
 from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
 from ghsci.api.idempotency import (
     CachedResponse,
@@ -138,16 +138,22 @@ class ApplyResponse(BaseModel):
 
 
 @router.get("", status_code=status.HTTP_200_OK)
-def list_projects(repo: ProjectConfigRepoDep) -> list[ProjectSummary]:
+async def list_projects(
+    repo: ProjectConfigRepoDep, gate: DbGateDep
+) -> list[ProjectSummary]:
     """All projects, newest-first — powers the web project selector."""
-    return [ProjectSummary.from_record(record) for record in repo.list_projects()]
+    return await gate.run(
+        lambda: [ProjectSummary.from_record(r) for r in repo.list_projects()],
+        label="projects:list",
+    )
 
 
 @router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
-def save_draft(
+async def save_draft(
     project_id: UUID,
     draft: DraftBody,
     repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
 ) -> ProjectSummary:
     """Persist the project's work-in-progress draft config.
 
@@ -155,19 +161,24 @@ def save_draft(
     a **partial** config object and stores it verbatim. Only ``name`` /
     ``codename`` are required (for the ``projects`` identity row); every
     other section is optional. Completeness is validated only at apply."""
-    record = repo.save_draft(
-        ProjectId(project_id),
-        name=draft.name,
-        codename=draft.codename,
-        config=draft.model_dump(),
-    )
-    return ProjectSummary.from_record(record)
+
+    def _save() -> ProjectSummary:
+        record = repo.save_draft(
+            ProjectId(project_id),
+            name=draft.name,
+            codename=draft.codename,
+            config=draft.model_dump(),
+        )
+        return ProjectSummary.from_record(record)
+
+    return await gate.run(_save, label="projects:save-draft")
 
 
 @router.get("/{project_id}/draft", status_code=status.HTTP_200_OK)
-def get_draft(
+async def get_draft(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
 ) -> dict[str, Any]:
     """The project's current draft config. 404s distinguish an unknown
     project (``not_found``) from a project that has no draft yet
@@ -175,15 +186,19 @@ def get_draft(
 
     YAML rendering is served by the stateless ``POST /api/v1/config/annotate``
     (which renders the *current* client config, not the persisted draft)."""
-    repo.get_project(ProjectId(project_id))  # → 404 not_found if absent
-    draft = repo.get_draft(ProjectId(project_id))
-    if draft is None:
-        raise DraftNotFoundError(str(project_id))
-    return draft
+
+    def _get() -> dict[str, Any]:
+        repo.get_project(ProjectId(project_id))  # → 404 not_found if absent
+        draft = repo.get_draft(ProjectId(project_id))
+        if draft is None:
+            raise DraftNotFoundError(str(project_id))
+        return draft
+
+    return await gate.run(_get, label="projects:get-draft")
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_project(
+async def delete_project(
     project_id: UUID, request: Request, repo: ProjectConfigRepoDep
 ) -> Response:
     """Delete a project and ALL its state — global rows (snapshots/runs/tasks),
@@ -197,15 +212,19 @@ def delete_project(
     The fixture guard lives HERE, not in ``backend.delete_project`` — factory
     reset (``delete_all_projects``) and the startup reconcile's dedupe both call
     the backend method directly and MUST still be able to remove the example."""
-    record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
-    if record.codename in BUILTIN_EXAMPLE_CODENAMES:
-        raise ProtectedProjectError(record.codename)
-    request.app.state.backend.delete_project(ProjectId(project_id))
+
+    def _delete() -> None:
+        record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
+        if record.codename in BUILTIN_EXAMPLE_CODENAMES:
+            raise ProtectedProjectError(record.codename)
+        request.app.state.backend.delete_project(ProjectId(project_id))
+
+    await request.app.state.db_gate.run(_delete, label="projects:delete")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{project_id}/reset", status_code=status.HTTP_204_NO_CONTENT)
-def reset_project(project_id: UUID, request: Request) -> Response:
+async def reset_project(project_id: UUID, request: Request) -> Response:
     """Reset a project's DATA but KEEP its config — wipes features/observations/
     indicator results + derived artifacts and the project's runs/tasks, leaving
     the project identity, draft, and config snapshots so a re-apply rebuilds it
@@ -213,7 +232,10 @@ def reset_project(project_id: UUID, request: Request) -> Response:
 
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
     in flight. The backend orchestrates the cross-tier + filesystem wipe."""
-    request.app.state.backend.reset_project(ProjectId(project_id))
+    await request.app.state.db_gate.run(
+        lambda: request.app.state.backend.reset_project(ProjectId(project_id)),
+        label="projects:reset",
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -575,13 +597,16 @@ class SnapshotSummary(BaseModel):
 
 
 @router.get("/{project_id}/snapshots", status_code=status.HTTP_200_OK)
-def list_snapshots(
+async def list_snapshots(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
     limit: int = Query(default=50, ge=1, le=200),
     page_token: str | None = Query(default=None),
 ) -> PageEnvelope[SnapshotSummary]:
-    snapshots = repo.list_snapshots(ProjectId(project_id))  # newest-first
+    snapshots = await gate.run(
+        lambda: repo.list_snapshots(ProjectId(project_id)), label="projects:snapshots"
+    )  # newest-first
 
     start = 0
     if page_token is not None:

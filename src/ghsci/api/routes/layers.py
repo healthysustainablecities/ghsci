@@ -18,6 +18,7 @@ from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import ValidationError
 
 from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
+from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.layer_registry import LAYER_REGISTRY
@@ -218,7 +219,7 @@ def get_layers_manifest(
 
 
 @router.get("/{project_id}/layers/{type_slug}/geojson", status_code=status.HTTP_200_OK)
-def get_layer_geojson(
+async def get_layer_geojson(
     project_id: UUID,
     type_slug: str,
     request: Request,
@@ -232,19 +233,23 @@ def get_layer_geojson(
         )
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
-    project_backend = open_project_backend_or_404(request, project_id)
     cap = int(limit) if limit is not None else DEFAULT_FEATURE_CAP
     # A choropleth layer (e.g. grid_cell coloured by population_total) carries its
     # observation value as a per-feature property so the frontend can build a
     # data-driven ramp + matching legend; flat-fill layers request none.
     choropleth_attr = LAYER_REGISTRY[type_slug].choropleth_attribute
-    # Fetch cap+1 so the response can flag truncation honestly.
-    rows = project_backend.feature.list_current_features_geojson(
-        feature_type_slug=type_slug,
-        scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
-        limit=cap + 1,
-        include_observations=[choropleth_attr] if choropleth_attr else None,
-    )
+
+    def _read() -> Any:
+        project_backend = open_project_backend_or_404(request, project_id)
+        # Fetch cap+1 so the response can flag truncation honestly.
+        return project_backend.feature.list_current_features_geojson(
+            feature_type_slug=type_slug,
+            scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
+            limit=cap + 1,
+            include_observations=[choropleth_attr] if choropleth_attr else None,
+        )
+
+    rows = await get_db_gate(request).run(_read, label="layers:geojson")
     payload = feature_collection(rows, cap=cap).model_dump(mode="json")
     return etagged_json(payload, request, cache_control=_LAYERS_CACHE_CONTROL)
 

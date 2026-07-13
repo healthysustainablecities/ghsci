@@ -24,7 +24,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.analysis_state import AnalysisState, AnalysisStateService
-from ghsci.api.dependencies import BackendDep, ProjectConfigRepoDep
+from ghsci.api.dependencies import BackendDep, DbGateDep, ProjectConfigRepoDep
 from ghsci.api.routes.indicators import run_indicators
 from ghsci.api.routes.projects import apply
 from ghsci.storage.ids import ProjectId, RunId
@@ -58,8 +58,13 @@ class AnalysisRunResponse(BaseModel):
     status_code=status.HTTP_200_OK,
     response_model=AnalysisState,
 )
-def get_analysis_state(project_id: UUID, backend: BackendDep) -> AnalysisState:
-    return AnalysisStateService(backend).get_state(ProjectId(project_id))
+async def get_analysis_state(
+    project_id: UUID, backend: BackendDep, gate: DbGateDep
+) -> AnalysisState:
+    return await gate.run(
+        lambda: AnalysisStateService(backend).get_state(ProjectId(project_id)),
+        label="analysis:state",
+    )
 
 
 @router.post(
