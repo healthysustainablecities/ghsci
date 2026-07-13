@@ -76,12 +76,35 @@ def las_palmas_example_config(
       Las-Palmas-specific.
 
     - **Population** = the same GHS-POP R2022A E2020 tile the published study
-      used (bundled, Mode A ``source_path``) — no product-revision noise.
-      NOTE: v2's population values still exceed the published table by ~6 %
-      BY DESIGN: v2 ingests the raster natively and conserves it exactly
-      (census-validated), while the legacy pipeline lost ~10.5 % of
-      population to Mollweide→EPSG:5635 resampling. The published number
-      embeds that loss; v2's does not.
+      used (bundled, Mode A ``source_path``; SHA256-identical to the study's own
+      copy) — so the ~+7 % v2-vs-published gap is **not** a product difference.
+
+      It is a **cell-size mismatch with unrescaled counts** in the legacy chain.
+      Legacy warps the raster to the project CRS via
+      ``rasterio.warp.calculate_default_transform(...)`` with **no ``resolution=``
+      argument**, so GDAL picks its own output lattice: **104.63 m**, not the
+      source's 100 m. ``Resampling.nearest`` then hands each 104.63 m cell the
+      person-count of ONE 100 m pixel and never rescales it — every cell carries
+      the people of 10 000 m² while covering 10 948 m²::
+
+          10000 / 10947.58 = 0.9134   →   ~8.7 % of the population evaporates
+
+      v2 reads the raster natively (no warp) and carries each count intact, so it
+      keeps that population. **v2 is the more accurate side.**
+
+      Measured, not asserted: replaying legacy's chain on its own lattice
+      reproduces **98 %** of its published population grid cell-for-cell (same
+      cell, same integer count) — see
+      ``data_parity/test_legacy_population_replication.py``. The CRS change itself
+      cannot lose mass (Mollweide and EPSG:5635 are both equal-area; the warp
+      costs ~0.4 %).
+
+      The v2-side boundary artifact noted here previously (~+0.7 % above a true
+      zonal sum, because a pixel ≥10 % inside the region contributed fully) is
+      **fixed**: boundary cells are now weighted by a geodesic
+      ``analysis_region_overlap_fraction`` rather than admitted or rejected whole.
+      Regional population is a coverage-weighted estimate under a uniform-within-cell
+      allocation assumption — see ``docs/parity/LAS_PALMAS_PARITY_2026-07-07.md``.
 
     - **Sample points** carry the published methodology's full filter set
       (grid clip + coincident dedup + open-space exclusion; the population
@@ -118,7 +141,17 @@ def las_palmas_example_config(
             population=SourceSelection(
                 loader="raster_grid_loader",
                 preset=None,
-                params={"source_path": str(bundled_data_path(LAS_PALMAS_POP_TIF))},
+                params={
+                    "source_path": str(bundled_data_path(LAS_PALMAS_POP_TIF)),
+                    # Las Palmas is an island: the tile's NoData is ocean. GHS-POP is
+                    # a modelled population *count* surface whose NoData marks area
+                    # outside the modelled land grid — no residents, not unknown
+                    # residents — so it is sound to count it as zero. Preset-less
+                    # sources must say this themselves; the loader's default is
+                    # ``"error"`` precisely so nobody inherits the assumption by
+                    # accident. Cited: JRC GHSL Data Package 2023.
+                    "nodata_policy": "zero",
+                },
                 metadata=GHS_POP_R2022A_DATASET_METADATA,
             ),
             # OSM is mandatory; Mode A on the bundled dated extract — the

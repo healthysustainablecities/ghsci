@@ -22,19 +22,42 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.indicators._weights import ANALYSIS_REGION_OVERLAP_ATTRIBUTE
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
 from ghsci.indicators.builtins._params import AggregationOutputParams
 from ghsci.indicators.idl import (
+    FeatureAttributeInput,
     IndicatorContext,
     IndicatorResultInput,
     IndicatorResultRow,
     ObservationInput,
 )
 
-# Catalog v1 weights region aggregations by ``population_total`` — the
-# year-agnostic key ``RasterGridLoader.produces_observation_keys`` declares.
+# Region aggregations are weighted by each cell's population — but by the population
+# that is actually *in the region*, not the population of the whole cell. A grid cell
+# straddling the boundary is only partly inside, and population is extensive, so it
+# brings only its share: ``population_total × analysis_region_overlap_fraction``.
+#
+# The two factors are multiplied at compute time, never stored pre-multiplied. A
+# coverage-adjusted population observation would go stale the moment a scenario
+# overrode ``population_total`` or swapped a cell.
 _POPULATION_WEIGHT_ATTRIBUTE_KEY = "population_total"
+_COVERAGE_MULTIPLIER_ATTRIBUTE_KEY = ANALYSIS_REGION_OVERLAP_ATTRIBUTE
+
+_BOUNDARY_LINEAGE = {
+    "population_boundary_method": "geodesic_fractional_cell_coverage",
+    "boundary_allocation_assumption": (
+        "uniform_population_distribution_within_analysis_grid_cell"
+    ),
+}
+"""How a boundary cell's people were apportioned, recorded on every region-grain row.
+
+The assumption is named for what it actually is: population is taken to be spread
+evenly *within an analysis grid cell*. Not "within the source cell" — under
+``metric_regular`` the raster's pixels have already been redistributed into the
+analysis grid before this point, so the source pixel is no longer the unit being
+assumed uniform."""
 
 
 def _city_weighted_mean_kernel(
@@ -43,12 +66,17 @@ def _city_weighted_mean_kernel(
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
     """Region rollup kernel: the worker delivers ``inputs['cell_value']`` already
-    population-weighted-aggregated as ``dict[region_id, mean_value]`` via the
-    SQL-pushdown path declared by ``IndicatorResultInput(aggregation='weighted_mean',
-    weight_input='cell_population')``. Emit one row per (region, value). (Moved
-    verbatim from the former ``city_aggregations.py``.)"""
+    coverage-weighted-aggregated as ``dict[region_id, mean_value]``, via the
+    ``IndicatorResultInput(aggregation='weighted_mean', weight_input='cell_population',
+    weight_multiplier_input='cell_overlap')`` declaration below — a SQL pushdown on the
+    baseline, the same arithmetic in Python under a scenario. Emit one row per
+    (region, value), stamping how the boundary was handled."""
     for region_id, weighted_mean in inputs["cell_value"].items():
-        yield IndicatorResultRow(feature_id=region_id, value=float(weighted_mean))
+        yield IndicatorResultRow(
+            feature_id=region_id,
+            value=float(weighted_mean),
+            lineage_json=dict(_BOUNDARY_LINEAGE),
+        )
 
 
 class Rollup(BaseModel):
@@ -118,12 +146,15 @@ def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
             kwargs["parameters"] = AggregationOutputParams
         return kwargs, aggregated_mean_passthrough
 
-    # region: population-weighted mean of the grid base.
+    # region: coverage-weighted-population mean of the grid base.
     kwargs = dict(
         **common,
         description=(
             f"Per-region population-weighted mean of upstream {r.base_slug!r}, "
-            f"weighted by grid-cell {_POPULATION_WEIGHT_ATTRIBUTE_KEY!r} observations."
+            f"weighted by each grid cell's {_POPULATION_WEIGHT_ATTRIBUTE_KEY!r} times "
+            f"its {_COVERAGE_MULTIPLIER_ATTRIBUTE_KEY!r} — so a cell straddling the "
+            "analysis-region boundary contributes its people in proportion to how "
+            "much of it lies inside."
         ),
         inputs={
             "cell_value": IndicatorResultInput(
@@ -131,11 +162,16 @@ def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
                 grouped_by="region",
                 aggregation="weighted_mean",
                 weight_input="cell_population",
+                weight_multiplier_input="cell_overlap",
             ),
             "cell_population": ObservationInput(
                 attribute_key=_POPULATION_WEIGHT_ATTRIBUTE_KEY,
                 feature_type_slug="grid_cell",
                 grouped_by="region",
+            ),
+            "cell_overlap": FeatureAttributeInput(
+                feature_type_slug="grid_cell",
+                attribute_key=_COVERAGE_MULTIPLIER_ATTRIBUTE_KEY,
             ),
         },
     )

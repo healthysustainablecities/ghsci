@@ -1354,7 +1354,7 @@ def test_buffer_points_acquisition_loaders_at_buffered_region(
         == REGION_BUFFERED_SOURCE_RECORD_REF
     )
     assert (
-        args.params_by_role["raster_grid"]["relationship_region_record_ref"]
+        args.params_by_role["raster_grid"]["analysis_region_record_ref"]
         == REGION_SOURCE_RECORD_REF
     )
 
@@ -1397,7 +1397,7 @@ def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
         == REGION_SOURCE_RECORD_REF
     )
     assert (
-        args.params_by_role["raster_grid"]["relationship_region_record_ref"]
+        args.params_by_role["raster_grid"]["analysis_region_record_ref"]
         == REGION_SOURCE_RECORD_REF
     )
     assert args.params_by_role["osm"].get("aoi_bbox") is None

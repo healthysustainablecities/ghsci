@@ -29,6 +29,8 @@ from ghsci.indicators.builtins.covariates import (
     compute_urban_sample_point_count,
 )
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+from ghsci.roi._geometry import geodesic_area_km2
+from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.ids import (
     DataSourceId,
     FeatureTypeId,
@@ -78,10 +80,11 @@ def _feat(
 
 
 class _Obs:
-    """Minimal observation row — the kernel reads ``.value_numeric`` only."""
+    """Minimal observation row — the kernel reads ``.value_numeric`` and, to look up
+    the cell's coverage fraction, ``.feature_id``."""
 
-    def __init__(self, value_numeric: float | None) -> None:
-        self.feature_id = uuid4()
+    def __init__(self, value_numeric: float | None, feature_id: Any = None) -> None:
+        self.feature_id = feature_id or uuid4()
         self.value_numeric = value_numeric
 
 
@@ -177,15 +180,112 @@ def test_pop_per_sqkm_sums_grouped_population_over_region_area() -> None:
         )
         / 1_000_000.0
     )
+    c0, c1 = uuid4(), uuid4()
     inputs = {
         "region": [region],
         # grouped_by="region" → dict[region_id, list[obs]].
-        "pop": {region.id: [_Obs(600.0), _Obs(400.0), _Obs(None)]},
+        "pop": {region.id: [_Obs(600.0, c0), _Obs(400.0, c1)]},
+        # cell_overlap is ALSO grouped_by="region": it is the containment set, so it
+        # names every cell in the region. Both lie wholly inside, so the coverage
+        # weighting is a no-op and the regional population is the plain sum.
+        "cell_overlap": {region.id: {c0: 1.0, c1: 1.0}},
     }
     rows = list(compute_pop_per_sqkm(None, inputs, None))
     assert len(rows) == 1
     assert rows[0].feature_id == region.id
     assert rows[0].value == pytest.approx(1000.0 / area_km2)
+
+
+def test_pop_per_sqkm_weights_boundary_cells_by_coverage() -> None:
+    """Regional population is Σ(population_total × analysis_region_overlap_fraction).
+
+    A cell 30 % inside the region brings 30 % of its people — not all of them (the old
+    rule, for anything ≥10 %), and not none of them (the old rule, below 10 %)."""
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    area_km2 = geodesic_area_km2(
+        shapely.wkb.loads(bytes.fromhex(region.geometry_wkb_hex))
+    )
+    inside, boundary, sliver = uuid4(), uuid4(), uuid4()
+    inputs = {
+        "region": [region],
+        "pop": {
+            region.id: [
+                _Obs(1000.0, inside),
+                _Obs(1000.0, boundary),
+                _Obs(1000.0, sliver),
+            ]
+        },
+        "cell_overlap": {region.id: {inside: 1.0, boundary: 0.3, sliver: 0.05}},
+    }
+    rows = list(compute_pop_per_sqkm(None, inputs, None))
+    # 1000·1.0 + 1000·0.3 + 1000·0.05 = 1350 people, NOT 3000 (all-in) and NOT 1300
+    # (the 5 % sliver silently dropped).
+    assert rows[0].value == pytest.approx(1350.0 / area_km2)
+    assert rows[0].lineage_json["population_boundary_method"] == (
+        "geodesic_fractional_cell_coverage"
+    )
+
+
+def test_pop_per_sqkm_raises_when_a_contributing_cell_has_no_coverage() -> None:
+    """A cell whose overlap fraction is missing cannot be apportioned. Treating the
+    absence as 1.0 would over-count it; as 0.0 would erase it. Neither is a guess worth
+    making silently."""
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    cell = uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        "pop": {region.id: [_Obs(1000.0, cell)]},
+        # The cell IS in the region (it has an edge) but carries no fraction.
+        "cell_overlap": {region.id: {cell: None}},
+    }
+    with pytest.raises(PreconditionFailedError, match="no usable"):
+        list(compute_pop_per_sqkm(None, inputs, None))
+
+
+def test_pop_per_sqkm_raises_when_a_contained_cell_has_no_population() -> None:
+    """A scenario ``observation_remove`` must not quietly shrink the city.
+
+    This is the case the old kernel *structurally could not see*: it iterated the
+    observations it had, so a removed observation simply never appeared, and looked
+    exactly like a cell that was never in the region. Driving the loop from the
+    containment set means the cell is present, its population is absent, and that is an
+    error — missing is not zero.
+    """
+    region = _feat(
+        "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
+    )
+    present, removed = uuid4(), uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        # `removed` is in the region (it has an edge) but its observation is gone.
+        "pop": {region.id: [_Obs(600.0, present)]},
+        "cell_overlap": {region.id: {present: 1.0, removed: 1.0}},
+    }
+    with pytest.raises(PreconditionFailedError, match="no population observation"):
+        list(compute_pop_per_sqkm(None, inputs, None))
+
+
+def test_pop_per_sqkm_raises_on_a_null_population() -> None:
+    """A null population observation is unknown, not zero — the old kernel skipped it."""
+    region = _feat(
+        "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
+    )
+    cell = uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        "pop": {region.id: [_Obs(None, cell)]},
+        "cell_overlap": {region.id: {cell: 1.0}},
+    }
+    with pytest.raises(PreconditionFailedError, match="no population observation"):
+        list(compute_pop_per_sqkm(None, inputs, None))
 
 
 def test_pop_per_sqkm_picks_unbuffered_region_only() -> None:
@@ -195,9 +295,11 @@ def test_pop_per_sqkm_picks_unbuffered_region_only() -> None:
     buffered = _feat(
         "region", sg.box(-1, -1, 1, 1), source_record_ref="project_region_buffered"
     )
+    c_in, c_buf = uuid4(), uuid4()
     inputs = {
         "region": [buffered, unbuffered],
-        "pop": {unbuffered.id: [_Obs(500.0)], buffered.id: [_Obs(9999.0)]},
+        "pop": {unbuffered.id: [_Obs(500.0, c_in)], buffered.id: [_Obs(9999.0, c_buf)]},
+        "cell_overlap": {unbuffered.id: {c_in: 1.0}, buffered.id: {c_buf: 1.0}},
     }
     rows = list(compute_pop_per_sqkm(None, inputs, None))
     assert len(rows) == 1
@@ -208,7 +310,7 @@ def test_pop_per_sqkm_emits_nothing_when_no_population() -> None:
     region = _feat(
         "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
     )
-    inputs: dict[str, Any] = {"region": [region], "pop": {}}
+    inputs: dict[str, Any] = {"region": [region], "pop": {}, "cell_overlap": {}}
     assert list(compute_pop_per_sqkm(None, inputs, None)) == []
 
 

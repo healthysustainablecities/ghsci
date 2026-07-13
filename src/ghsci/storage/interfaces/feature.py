@@ -131,6 +131,30 @@ class FeatureRepository(Protocol):
     ) -> FeatureRow:
         """Single-row scenario-aware fetch. Raises ``NotFoundError``."""
 
+    def list_current_feature_attribute(
+        self,
+        *,
+        feature_type_slug: str,
+        attribute_key: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[FeatureId, float | None]:
+        """One numeric scalar out of ``attributes_json``, per current feature.
+
+        For kernels and aggregations that need a per-feature number the loader already
+        derived (``analysis_region_overlap_fraction``, ``area_km2``) and nothing else.
+        Reads the id and the scalar only — pulling whole ``FeatureRow``s would drag a
+        city's worth of WKB polygons through Pydantic to fetch one float per cell.
+
+        Scenario-resolved: honours ``feature_add`` and ``feature_remove``, so an added
+        cell brings its attribute and a removed one takes its attribute away.
+
+        ``None`` means the attribute is **absent** (or not a number), and callers must
+        keep that distinct from ``0.0``. A missing coverage fraction is an error — the
+        cell's share of the region is unknown — whereas a zero one is a perfectly
+        good weight of nothing.
+        """
+        ...
+
     def list_current_features(
         self,
         *,

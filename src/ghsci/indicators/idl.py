@@ -36,9 +36,16 @@ class _InputCommon(BaseModel):
     cardinality: Literal["one", "many"] = "many"
     filters: dict[str, Any] = {}
     grouped_by: str | None = None
-    """Cross-grain aggregation hint (transitive containment only).
-    Per ``08_INDICATOR_AUTHORING.md`` "Scope of grouped_by"; only
-    meaningful on ``ObservationInput`` / ``IndicatorResultInput``."""
+    """Cross-grain aggregation hint (direct containment only).
+    Per ``08_INDICATOR_AUTHORING.md`` "Scope of grouped_by".
+
+    Meaningful on ``ObservationInput``, ``IndicatorResultInput`` and
+    ``FeatureAttributeInput``. On the last of these it is what lets a kernel iterate the
+    **containment set** rather than the rows it happens to have received: the grouping
+    is driven by the edges, so every contained child is present, and one whose value is
+    missing arrives as ``None`` instead of vanishing. A kernel that cannot see the
+    difference between "not in the region" and "in the region but its data is gone" will
+    silently under-count."""
 
 
 class FeatureInput(_InputCommon):
@@ -46,6 +53,29 @@ class FeatureInput(_InputCommon):
 
     input_kind: Literal["feature"] = "feature"
     feature_type_slug: str
+
+
+class FeatureAttributeInput(_InputCommon):
+    """Kernel needs one scalar attribute off a feature type — no geometry, no rows.
+
+    ``curated.feature.attributes_json`` holds per-feature scalars the loader derived
+    while it had the geometry in hand (``area_km2``,
+    ``analysis_region_overlap_fraction``). A kernel that only needs one of them should
+    not have to pull whole ``FeatureRow``s — dragging a city's worth of WKB polygons
+    through Pydantic to read one float per cell.
+
+    Resolves to ``dict[FeatureId, float | None]``. ``None`` means the attribute is
+    *absent*, which is kept distinct from ``0.0``: a missing coverage fraction is an
+    error, a zero one is a legitimate weight of nothing.
+
+    Declared as a first-class input (rather than read behind the kernel's back) so it
+    lands in the catalog, the planner's feasibility pass, and the fingerprint like any
+    other dependency — changing an overlap fraction has to invalidate the results that
+    were weighted by it."""
+
+    input_kind: Literal["feature_attribute"] = "feature_attribute"
+    feature_type_slug: str
+    attribute_key: str
 
 
 class ObservationInput(_InputCommon):
@@ -113,6 +143,30 @@ class IndicatorResultInput(_InputCommon):
     contribution is captured by the upstream observation lineage in
     the indicator's fingerprint."""
 
+    weight_multiplier_input: str | None = None
+    """Optional alias of a sibling ``FeatureAttributeInput`` whose per-feature scalar
+    multiplies ``weight_input``, giving the *effective* weight::
+
+        effective_weight = weight_observation x multiplier_attribute
+
+    This is how boundary coverage enters a regional aggregate. Population is
+    extensive, so a grid cell only half inside the analysis region should bring half
+    its people to the city's population-weighted mean — the multiplier is that cell's
+    ``analysis_region_overlap_fraction``, and the resulting weighted mean is
+    ``Σ(v·w·m) / Σ(w·m)``.
+
+    Deliberately *not* a coverage-adjusted population observation materialised at
+    ingest: such a row goes stale the moment a scenario overrides ``population_total``
+    or swaps a cell, and would quietly oblige scenario authors to maintain a second
+    derived observation by hand. Resolving both factors live means every scenario
+    delta flows through for free.
+
+    Both factors are validated per participating child: a missing, non-finite,
+    negative or greater-than-one multiplier raises rather than degrading the mean.
+    Like ``weight_input``, the alias is consumed by the aggregation and is not
+    delivered to the kernel — but its resolved values ARE folded into the
+    fingerprint, so changing only an overlap fraction still invalidates the result."""
+
     projection: Literal["values", "values_with_nulls"] | None = None
     """Per-feature values pushdown — skips Pydantic
     ``IndicatorResultRow`` materialisation.
@@ -155,6 +209,22 @@ class IndicatorResultInput(_InputCommon):
             )
         return self
 
+    @model_validator(mode="after")
+    def _multiplier_requires_a_weight(self) -> IndicatorResultInput:
+        # A multiplier scales a weight, so there must be a weight to scale. Whether
+        # the named alias exists, is a FeatureAttributeInput, doesn't point back at
+        # this input, and agrees on feature type are cross-input questions — the
+        # decorator checks those, since only it sees the whole `inputs` mapping.
+        if self.weight_multiplier_input is None:
+            return self
+        if self.aggregation != "weighted_mean" or self.weight_input is None:
+            raise ValueError(
+                "weight_multiplier_input requires aggregation='weighted_mean' and a "
+                "weight_input: it multiplies the weight observation, so on its own it "
+                "has nothing to multiply."
+            )
+        return self
+
 
 class AssetInput(_InputCommon):
     """Kernel needs to read a registered file asset directly."""
@@ -175,6 +245,7 @@ class ParameterInput(_InputCommon):
 # concrete subtype via the literal field tag.
 InputBase = Annotated[
     FeatureInput
+    | FeatureAttributeInput
     | ObservationInput
     | IndicatorResultInput
     | AssetInput
@@ -283,6 +354,7 @@ def value_type_python_types(value_type: ValueType) -> tuple[type, ...]:
 
 __all__ = [
     "AssetInput",
+    "FeatureAttributeInput",
     "FeatureInput",
     "IndicatorContext",
     "IndicatorResultInput",

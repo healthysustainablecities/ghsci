@@ -11,7 +11,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: RasterGridLoaderParams
 parameters_fields:
-  [attribute_key, band, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, pixel_inclusion, region_record_ref, relationship_region_record_ref, round_value, source_path, threshold, unit, validate_as_cog]
+  [analysis_region_record_ref, attribute_key, band, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, region_record_ref, round_value, source_path, threshold, unit, validate_as_cog]
 expectation_set: RasterGridExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -53,13 +53,14 @@ ARE raster pixels).
 | `fetch_country_alpha2` | `str \| None` | `None` | — | Resolver-injected project ISO 3166-1 alpha-2 country code; WorldPop selects its per-country raster by this. |
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for `grid_cell`. |
 | `region_record_ref` | `str` | `project_region` | — | `source_record_ref` of the upstream region feature whose polygon clips the raster. |
-| `relationship_region_record_ref` | `str \| None` | `None` | — | `source_record_ref` for the per-cell region containment relationship. When `region_record_ref` points at a buffered acquisition polygon, set this to the unbuffered analysis region so downstream reporting can filter results back to it. `None` means "same as `region_record_ref`". |
+| `analysis_region_record_ref` | `str \| None` | `None` | — | `source_record_ref` of the **unbuffered analysis region** — the polygon that defines what is analytically inside the study area. Everything analytical is measured against it: each cell's `analysis_region_overlap_fraction`, its `spatial_containment` edge, and therefore all regional grouping and population weighting. When `region_record_ref` points at a buffered *acquisition* polygon (the normal case), leave this on `project_region`. `None` means "same as `region_record_ref`" (an unbuffered project). |
 | `band` | `int` | `1` | — | 1-indexed raster band carrying the value to attribute. |
 | `attribute_key` | `str` | `raster_value` | — | Observation `attribute_key` for each pixel value (e.g. `population_total`, `elevation_m`, `ndvi`). |
 | `unit` | `str` | `raster_unit` | — | Observation `unit` (e.g. `people`, `metres`, `index_-1_to_1`). |
-| `nodata` | `float \| None` | `None` | — | Override the raster's embedded NoData value. `None` honours the raster's own metadata. NoData pixels emit no cell and no observation. |
+| `nodata` | `float \| None` | `None` | — | Override the raster's embedded NoData value. `None` honours the raster's own metadata. What a NoData pixel *means* is `nodata_policy`'s decision, not this field's. |
+| `nodata_policy` | `Literal["zero","error","missing"]` | `error` | — | What NoData **means** — a property of the source *product*, not a universal rule. It may mark ocean or outside-model-coverage (no people), or missing/corrupted data (unknown people), and those are not the same claim. `error` (default, safe): a NoData pixel contributing to a cell with positive analysis-region overlap fails ingestion. `zero`: NoData means zero population — valid **only** where the product's documentation says so (cite it in the preset; the three shipped population presets do). `missing`: the cell is emitted with a *null* observation, which makes the regional aggregate raise rather than quietly understate itself. Under `zero` and `missing` the cell is still **emitted, with its containment edge** — silently dropping it is not equivalent to a zero-population cell, since a dropped cell also vanishes from the choropleth, from the region's containment descendants, and from the grid-grain density results. NoData with *no* analysis overlap (the ocean around a coastal city) is never an error and is simply skipped. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `intersect` | — | `intersect`: every pixel touching the region polygon. `centroid`: only pixels whose centroid is inside the region — faster, binary in/out, matches legacy v0's `urban_sample_point_count` convention. |
-| `min_intersection_pct` | `float \| None` | `None` | — | Drop pixels whose region-intersection covers less than this fraction (0.0–1.0) of the pixel area. Only meaningful with `pixel_inclusion="intersect"`. Reproduces the legacy `ST_Area(intersection)/ST_Area(pixel) >= 0.1` filter. Regardless of whether the filter is active (and regardless of `grid_method`), every emitted cell records the computed fraction in `attributes_json["area_intersection_pct"]` — centroid inclusion records `1.0` (binary in/out). |
+| `min_intersection_pct` | `float \| None` | `None` | — | Drop pixels whose **acquisition**-region intersection covers less than this fraction (0.0–1.0) of the pixel area. Only meaningful with `pixel_inclusion="intersect"`. This is an *acquisition-side* filter — it decides which pixels are worth vectorising at all — and it is **not** a boundary-weighting rule. Analytical boundary treatment is fractional and automatic (see §4). Do not reach for this expecting the old all-or-nothing 10 % membership test; that test is gone. |
 | `threshold` | `Threshold` | `{enabled:false}` | — | Minimum-value filter on the cell's stamped value (the `attribute_key` observation, e.g. `population_total`). Applied in the ingestion **Filter phase** (not during the pixel read), so the grid is built complete then sub-threshold cells are dropped. Off by default. |
 | `round_value` | `bool` | `False` | — | Emit `round(raw)` as the observation value (whole-person counts). |
 | `grid_method` | `Literal["raster_pixels","metric_regular"]` | `raster_pixels` | — | Grid construction strategy. `raster_pixels` (default): each pixel is a cell — native, fast, lossless. `metric_regular`: a regular `grid_size_m` metric fishnet with area-weighted pixel sums — a uniform, mass-conserving analysis grid decoupled from raster resolution. |
@@ -106,19 +107,80 @@ The single `derive` step:
      `grid_size_m` fishnet over the region in `grid_crs`, read the raster
      window once, and assign each cell an **area-weighted** sum of
      intersecting pixels via an `STRtree` query.
-5. For each surviving pixel/cell, apply the `nodata` skip, optional
-   `round_value`, and the `pixel_inclusion` / `min_intersection_pct`
-   boundary policy; stamp the value on `attributes_json[attribute_key]`
-   (so the Filter phase can threshold on it); derive a
-   deterministic UUID5 id from a raster-global `(row, col)` record ref
-   (`px_*` / `mr_*` / `rt_*`); compute geodesic `area_km2` and the
-   cell∩region `area_intersection_pct` (in the mode's working CRS) for
-   `attributes_json`; reproject the geometry to EPSG:4326; and emit one
-   `grid_cell` `FeatureWrite`, one `ObservationWrite` (with raster-path
-   lineage), and one `spatial_containment` `RelationshipWrite` from the
-   region to the cell.
+5. For each pixel/cell: resolve NoData per `nodata_policy`; apply optional
+   `round_value` and the acquisition-side `pixel_inclusion` /
+   `min_intersection_pct` policy; stamp the value on
+   `attributes_json[attribute_key]` (so the Filter phase can threshold on
+   it); derive a deterministic UUID5 id from the record ref (`px_{row}_{col}`
+   raster-global, or `mr_{row}_{col}` off the fixed `(0, 0)` lattice origin
+   of `grid_crs`); project the footprint to EPSG:4326, **densified** (see
+   below); stamp geodesic `area_km2` plus the **two** overlap fractions; and
+   emit one `grid_cell` `FeatureWrite`, one `ObservationWrite` (with
+   raster-path + `nodata_policy` lineage), and — **if and only if
+   `analysis_region_overlap_fraction > 0`** — one `spatial_containment`
+   `RelationshipWrite` from the analysis region to the cell.
 6. Return a `CuratedWriteBatch` carrying all cells, observations, and
    relationships.
+
+### Boundary treatment: fractional, not a threshold
+
+Population is an **extensive** quantity, so a cell straddling the analysis-region
+boundary owes the region its *share* of the people, not all of them and not none:
+
+```
+analysis_region_overlap_fraction
+    = geodesic_area(cell INTERSECT project_region) / geodesic_area(cell)
+```
+
+Every cell with any positive overlap gets a containment edge; downstream, regional
+population and every population-weighted regional indicator multiply the cell's
+`population_total` by this fraction. There is **no membership threshold**. The
+previous rule admitted a cell at ≥10 % overlap and dropped it below, so a cell 9.9 %
+inside contributed nothing while one 10.1 % inside contributed its entire population —
+a whole cell's people turning on a 0.2 % boundary nudge.
+
+`population_total` itself is never boundary-adjusted: it is the **complete** cell's
+population, under both `grid_method`s (the `metric_regular` value is not clipped to any
+region). Grid-cell `population_per_sqkm` accordingly stays full-cell population over
+full-cell area. Apportioning is the *aggregation's* job, not the cell's.
+
+### The two overlap fractions are different things
+
+| Attribute | Measured against | How | What it is for |
+| --------- | ---------------- | --- | -------------- |
+| `acquisition_region_overlap_fraction` | the **buffered acquisition** polygon (`region_record_ref`) | planar, in the mode's working CRS | a diagnostic: how much of the pixel the vectoriser reached for. With a buffer it is ~1.0 for essentially every cell and carries **no** boundary information. |
+| `analysis_region_overlap_fraction` | the **unbuffered `project_region`** (`analysis_region_record_ref`) | **geodesic** | *the* analytical quantity — the containment edge, all regional grouping, all population weighting. |
+
+The old `area_intersection_pct` was the former under a name that sounded like the
+latter. It is removed outright, not aliased.
+
+### Densified footprints
+
+A pixel is a rectangle in the **raster's** CRS (Mollweide for GHS-POP) and a fishnet
+cell is a square in `grid_crs` (a local UTM) — but in EPSG:4326 their edges **curve**.
+Transforming only the four corners therefore measures a slightly different polygon than
+the cell actually is. `densify_segment_length_m` measures how finely the edges must be
+subdivided for the transformed cell's geodesic area to converge (relative tolerance
+`1e-7`), decides it **once per raster**, and `to_4326_densified` applies it. For a 100 m
+cell under any sane projection — and for every geographic source — the corners already
+converge and nothing is subdivided, so the common case costs nothing.
+
+The densified polygon is the cell's **footprint of record**: it is what is stored as
+`geometry_wkb_hex`, what `area_km2` measures, and what the overlap fraction intersects.
+Stored polygon, stored area and stored fraction therefore all describe one shape.
+Geodesic areas here are a **bounded approximation, not exact**, and the bound is the
+convergence criterion above.
+
+### Raster coverage is an error, never a short count
+
+The read window is derived from the complete candidate-cell extent (not the region's),
+clamped to the raster, so every pixel that can contribute to a candidate cell is read.
+A cell with `analysis_region_overlap_fraction > 0` that is **not fully inside the
+raster's valid extent fails ingestion** — the population product does not cover the
+study area, and counting the missing part as zero people would understate the region
+silently. (A `quality_flag` would not help: every consumer that did not explicitly
+filter on it would still sum the short count.) Cells with zero analysis overlap may
+extend past the raster; they contribute nothing analytically.
 
 `source_fingerprint` stream-hashes the raster bytes with SHA-256 so the
 runner's ingestion idempotency key tracks content identity — a re-apply
@@ -137,10 +199,13 @@ the row at ingest time (see `05_DATA_PIPELINE.md` "Raw-zone inventory").
 `RasterGridExpectations` sets `expected_min_features = 1`,
 `expected_min_observations = 1`, and `expected_min_relationships = 1` —
 at least one cell with one observation, else the run is empty (the region
-does not intersect the raster, or a filter is too strict). Because
-containment edges are one-per-cell, the relationship floor is redundant
-with the feature floor. `suite_failure_threshold` keeps its
-`ExpectationSet` default (`0.2`).
+does not intersect the raster, or a filter is too strict).
+
+Containment edges are **not** one-per-cell: a buffered apply emits cells across the
+whole acquisition polygon, and only those with positive analysis-region overlap get an
+edge. The relationship floor is therefore an independent check — it catches a grid that
+was built but landed entirely outside the analysis region. `suite_failure_threshold`
+keeps its `ExpectationSet` default (`0.2`).
 
 ## 6. Error conditions
 
