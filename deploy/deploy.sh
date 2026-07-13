@@ -45,4 +45,17 @@ sudo systemctl restart ghsci-web
 
 echo "==> Health check: $HEALTH_URL"
 curl -fsS --retry 15 --retry-delay 2 --retry-connrefused "$HEALTH_URL" >/dev/null
+
+# Liveness watchdog: install/refresh the units that restart ghsci-api if its event
+# loop HANGS (Restart=on-failure only catches crashes, not hangs). Idempotent, and
+# non-fatal — a watchdog hiccup must not fail an otherwise-good deploy.
+echo "==> Ensuring API liveness watchdog is installed + enabled"
+if sudo install -m 0644 deploy/systemd/ghsci-watchdog.service deploy/systemd/ghsci-watchdog.timer /etc/systemd/system/ \
+	&& sudo systemctl daemon-reload \
+	&& sudo systemctl enable --now ghsci-watchdog.timer; then
+	echo "    watchdog timer active"
+else
+	echo "    WARN: watchdog install failed (non-fatal) — check 'journalctl -u ghsci-watchdog'"
+fi
+
 echo "==> Deploy OK ($NEW)"

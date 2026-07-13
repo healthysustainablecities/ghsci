@@ -1,0 +1,8 @@
+[Unit]
+Description=GHSCI API liveness watchdog (restart ghsci-api if its event loop hangs)
+After=ghsci-api.service
+
+[Service]
+Type=oneshot
+# Runs as root (no User=) so it can `systemctl restart ghsci-api`.
+ExecStart=/opt/ghsci/deploy/systemd/ghsci-watchdog.sh
