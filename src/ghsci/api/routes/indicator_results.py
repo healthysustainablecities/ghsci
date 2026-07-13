@@ -7,8 +7,8 @@ returns them, as a thin wrapper over
 ``IndicatorResultRepository.list_values_for_set`` (no new storage code).
 
 A ``succeeded`` result_set is immutable (its ``input_fingerprint`` pins its
-inputs), so responses are ETag-cached like the layers reads. Sync ``def`` so
-FastAPI runs the DuckDB read in its threadpool.
+inputs), so responses are ETag-cached like the layers reads. ``async def``: the
+DuckDB reads run through the app-owned DB execution gate (off the loop, bounded).
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
@@ -37,14 +38,18 @@ _CACHE_CONTROL = "private, max-age=0, must-revalidate"
 @router.delete(
     "/{project_id}/indicator-results", status_code=status.HTTP_204_NO_CONTENT
 )
-def delete_indicator_results(project_id: UUID, request: Request) -> Response:
+async def delete_indicator_results(project_id: UUID, request: Request) -> Response:
     """Delete ALL computed indicator results for one project, keeping its
     ingested features/observations and config. Lets you recompute indicators
     without a full re-ingest (Settings → Maintenance).
 
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in
     flight. No-op (still ``204``) when the project has no results."""
-    request.app.state.backend.delete_indicator_results(ProjectId(project_id))
+    backend = request.app.state.backend
+    await get_db_gate(request).run(
+        lambda: backend.delete_indicator_results(ProjectId(project_id)),
+        label="indicator-results:delete",
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -110,7 +115,7 @@ class IndicatorValuesResponse(BaseModel):
     status_code=status.HTTP_200_OK,
     response_model=IndicatorValuesResponse,
 )
-def get_indicator_result_values(
+async def get_indicator_result_values(
     project_id: UUID,
     result_set_id: UUID,
     request: Request,
@@ -128,22 +133,26 @@ def get_indicator_result_values(
     """
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
-    project_backend = open_project_backend_or_404(request, project_id)
-    rsid = IndicatorResultSetId(result_set_id)
-    rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
-    values = project_backend.indicator_result.list_values_for_set(
-        rsid, include_nulls=include_nulls
-    )
-    grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
-    values = _filter_values_to_reporting_scope(
-        values, project_backend=project_backend, grain=grain
-    )
-    payload = IndicatorValuesResponse(
-        result_set_id=result_set_id,
-        indicator_slug=rs.indicator_slug,
-        count=len(values),
-        values={str(fid): v for fid, v in values.items()},
-    )
+
+    def _read() -> IndicatorValuesResponse:
+        project_backend = open_project_backend_or_404(request, project_id)
+        rsid = IndicatorResultSetId(result_set_id)
+        rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
+        values = project_backend.indicator_result.list_values_for_set(
+            rsid, include_nulls=include_nulls
+        )
+        grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
+        values = _filter_values_to_reporting_scope(
+            values, project_backend=project_backend, grain=grain
+        )
+        return IndicatorValuesResponse(
+            result_set_id=result_set_id,
+            indicator_slug=rs.indicator_slug,
+            count=len(values),
+            values={str(fid): v for fid, v in values.items()},
+        )
+
+    payload = await get_db_gate(request).run(_read, label="indicator-results:values")
     return etagged_json(
         payload.model_dump(mode="json"), request, cache_control=_CACHE_CONTROL
     )
@@ -153,7 +162,7 @@ def get_indicator_result_values(
     "/{project_id}/indicator-results/{result_set_id}/export",
     status_code=status.HTTP_200_OK,
 )
-def export_indicator_result(
+async def export_indicator_result(
     project_id: UUID,
     result_set_id: UUID,
     request: Request,
@@ -171,57 +180,61 @@ def export_indicator_result(
     """
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
-    project_backend = open_project_backend_or_404(request, project_id)
-    rsid = IndicatorResultSetId(result_set_id)
-    rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
-    # include_nulls: an export is a faithful dump within the reporting scope —
-    # keep NULL-valued analysis-region features.
-    values = project_backend.indicator_result.list_values_for_set(
-        rsid, include_nulls=True
-    )
-    grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
-    values = _filter_values_to_reporting_scope(
-        values, project_backend=project_backend, grain=grain
-    )
-    values_by_str = {str(fid): v for fid, v in values.items()}
-    stem = f"{rs.indicator_slug}_{result_set_id}"
 
-    if fmt == "csv":
-        buf = io.StringIO()
-        writer = csv.writer(buf)
-        writer.writerow(["feature_id", "value"])
-        for fid, v in values_by_str.items():
-            writer.writerow([fid, "" if v is None else v])
+    def _export() -> Response:
+        project_backend = open_project_backend_or_404(request, project_id)
+        rsid = IndicatorResultSetId(result_set_id)
+        rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
+        # include_nulls: an export is a faithful dump within the reporting scope —
+        # keep NULL-valued analysis-region features.
+        values = project_backend.indicator_result.list_values_for_set(
+            rsid, include_nulls=True
+        )
+        grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
+        values = _filter_values_to_reporting_scope(
+            values, project_backend=project_backend, grain=grain
+        )
+        values_by_str = {str(fid): v for fid, v in values.items()}
+        stem = f"{rs.indicator_slug}_{result_set_id}"
+
+        if fmt == "csv":
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(["feature_id", "value"])
+            for fid, v in values_by_str.items():
+                writer.writerow([fid, "" if v is None else v])
+            return Response(
+                content=buf.getvalue(),
+                media_type="text/csv",
+                headers={"Content-Disposition": f'attachment; filename="{stem}.csv"'},
+            )
+
+        # GeoJSON: join the values onto the result grain's feature geometry.
+        rows = project_backend.feature.list_current_features_geojson(
+            feature_type_slug=grain
+        )
+        features: list[dict[str, Any]] = [
+            {
+                "type": "Feature",
+                "id": str(row.id),
+                "geometry": row.geometry,
+                "properties": {
+                    "feature_id": str(row.id),
+                    "indicator_slug": rs.indicator_slug,
+                    "value": values_by_str.get(str(row.id)),
+                },
+            }
+            for row in rows
+            if str(row.id) in values_by_str
+        ]
+        collection = {"type": "FeatureCollection", "features": features}
         return Response(
-            content=buf.getvalue(),
-            media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="{stem}.csv"'},
+            content=json.dumps(collection),
+            media_type="application/geo+json",
+            headers={"Content-Disposition": f'attachment; filename="{stem}.geojson"'},
         )
 
-    # GeoJSON: join the values onto the result grain's feature geometry.
-    rows = project_backend.feature.list_current_features_geojson(
-        feature_type_slug=grain
-    )
-    features: list[dict[str, Any]] = [
-        {
-            "type": "Feature",
-            "id": str(row.id),
-            "geometry": row.geometry,
-            "properties": {
-                "feature_id": str(row.id),
-                "indicator_slug": rs.indicator_slug,
-                "value": values_by_str.get(str(row.id)),
-            },
-        }
-        for row in rows
-        if str(row.id) in values_by_str
-    ]
-    collection = {"type": "FeatureCollection", "features": features}
-    return Response(
-        content=json.dumps(collection),
-        media_type="application/geo+json",
-        headers={"Content-Disposition": f'attachment; filename="{stem}.geojson"'},
-    )
+    return await get_db_gate(request).run(_export, label="indicator-results:export")
 
 
 __all__ = ["router"]

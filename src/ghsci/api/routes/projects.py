@@ -244,8 +244,8 @@ async def reset_project(project_id: UUID, request: Request) -> Response:
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
 )
-def audit_project_curated_integrity(
-    project_id: UUID, request: Request
+async def audit_project_curated_integrity(
+    project_id: UUID, request: Request, gate: DbGateDep
 ) -> CuratedIntegrityAudit:
     """Audit current curated dependent rows for one project.
 
@@ -255,12 +255,16 @@ def audit_project_curated_integrity(
     """
     backend = request.app.state.backend
     pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)
-    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
-    if in_flight is not None:
-        raise ProjectInUseError(str(pid))
-    project_backend = backend.open_project_backend(pid)
-    return audit_curated_integrity(project_backend)
+
+    def _audit() -> CuratedIntegrityAudit:
+        backend.project_config.get_project(pid)
+        in_flight = backend.run.find_in_flight(pid, scenario_id=None)
+        if in_flight is not None:
+            raise ProjectInUseError(str(pid))
+        project_backend = backend.open_project_backend(pid)
+        return audit_curated_integrity(project_backend)
+
+    return await gate.run(_audit, label="curated-integrity:audit")
 
 
 @router.post(
@@ -268,8 +272,8 @@ def audit_project_curated_integrity(
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
 )
-def repair_project_curated_integrity(
-    project_id: UUID, request: Request
+async def repair_project_curated_integrity(
+    project_id: UUID, request: Request, gate: DbGateDep
 ) -> CuratedIntegrityAudit:
     """Retire invalid current dependent rows and invalidate layer cache.
 
@@ -279,14 +283,18 @@ def repair_project_curated_integrity(
     """
     backend = request.app.state.backend
     pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)
-    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
-    if in_flight is not None:
-        raise ProjectInUseError(str(pid))
-    project_backend = backend.open_project_backend(pid)
-    audit = repair_curated_integrity(project_backend)
-    backend.project_layers_manifest.delete(pid)
-    return audit
+
+    def _repair() -> CuratedIntegrityAudit:
+        backend.project_config.get_project(pid)
+        in_flight = backend.run.find_in_flight(pid, scenario_id=None)
+        if in_flight is not None:
+            raise ProjectInUseError(str(pid))
+        project_backend = backend.open_project_backend(pid)
+        audit = repair_curated_integrity(project_backend)
+        backend.project_layers_manifest.delete(pid)
+        return audit
+
+    return await gate.run(_repair, label="curated-integrity:repair")
 
 
 def _build_apply_payload(
@@ -641,13 +649,17 @@ async def list_snapshots(
     "/{project_id}/snapshots/{snapshot_id}",
     status_code=status.HTTP_200_OK,
 )
-def get_snapshot(
+async def get_snapshot(
     project_id: UUID,
     snapshot_id: UUID,
     repo: ProjectConfigRepoDep,
     request: Request,
+    gate: DbGateDep,
 ) -> Response:
-    snapshot = repo.get_snapshot(ConfigSnapshotId(snapshot_id))
+    snapshot = await gate.run(
+        lambda: repo.get_snapshot(ConfigSnapshotId(snapshot_id)),
+        label="snapshots:get",
+    )
     if snapshot.project_id != project_id:
         # Snapshot exists but belongs to a different project; surface as
         # 404 to avoid leaking cross-project ids via timing.

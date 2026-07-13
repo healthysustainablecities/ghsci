@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
 from ghsci.api.analysis_state import AnalysisStateService
-from ghsci.api.dependencies import ProjectConfigRepoDep
+from ghsci.api.dependencies import ProjectConfigRepoDep, get_db_gate
 from ghsci.api.errors import (
     InFlightConfigConflictError,
     IngestRequiredError,
@@ -137,7 +137,7 @@ def _draft_profile_or_default(draft: dict[str, object] | None) -> str:
 
 
 @router.get("/{project_id}/indicators", status_code=status.HTTP_200_OK)
-def list_indicators(
+async def list_indicators(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
     request: Request,
@@ -151,82 +151,90 @@ def list_indicators(
     During a run the DB is locked, so ``computed`` reads ``false`` and the run's
     live task progress conveys status instead — the listing never 409s (reading
     the catalog must not depend on the compute being idle)."""
-    backend = request.app.state.backend
-    pid = ProjectId(project_id)
-    repo.get_project(pid)  # → 404 not_found if absent
 
-    analysis_service = AnalysisStateService(backend)
-    ingest = analysis_service.latest_current_ingestion(pid, fingerprint=None)
-    network_mode: str
-    if ingest is not None:
-        snapshot = repo.get_snapshot(ingest.config_snapshot_id)
-        config = ProjectConfig.model_validate_json(snapshot.config_json)
-        network_mode = config.street_network.profile
-    else:
-        # No ingest yet → the mode a fresh apply WOULD use: the saved draft's
-        # profile when present and valid (the draft is permissive partial
-        # JSON), else the config default — never a hardcoded literal that can
-        # drift from StreetNetworkConfig.
-        network_mode = _draft_profile_or_default(repo.get_draft(pid))
+    def _build() -> IndicatorListResponse:
+        backend = request.app.state.backend
+        pid = ProjectId(project_id)
+        repo.get_project(pid)  # → 404 not_found if absent
 
-    # Catalog straight from the registry (no project-DB read) so the list never
-    # depends on the per-project lock.
-    defs = [
-        d for d in indicator_registry.to_manifest().definitions if d.status == "active"
-    ]
-    # slug → run-order rank, so the UI can sort by execution order (producers before
-    # the composites/rollups that consume them) instead of alphabetically.
-    exec_rank = {slug: i for i, slug in enumerate(catalog_execution_order())}
+        analysis_service = AnalysisStateService(backend)
+        ingest = analysis_service.latest_current_ingestion(pid, fingerprint=None)
+        network_mode: str
+        if ingest is not None:
+            snapshot = repo.get_snapshot(ingest.config_snapshot_id)
+            config = ProjectConfig.model_validate_json(snapshot.config_json)
+            network_mode = config.street_network.profile
+        else:
+            # No ingest yet → the mode a fresh apply WOULD use: the saved draft's
+            # profile when present and valid (the draft is permissive partial
+            # JSON), else the config default — never a hardcoded literal that can
+            # drift from StreetNetworkConfig.
+            network_mode = _draft_profile_or_default(repo.get_draft(pid))
 
-    # Computed status needs the per-project DB. Read it whenever the DB is readable —
-    # i.e. unless a SUBPROCESS (ingest) holds it. An in-process compute shares the
-    # API connection (MVCC), so we read its committed result-sets as it progresses;
-    # only during an apply is status momentarily unknown (the catalog still lists).
-    result_sets: dict[str, Any] = {}
-    # ``computed`` reflects whether a current succeeded result_set EXISTS for the
-    # indicator (under the last ingest's travel mode) — independent of draft
-    # freshness. (Draft-vs-snapshot staleness is a separate, project-level concern
-    # surfaced by AnalysisStateService; gating ``computed`` on it wrongly read
-    # ``false`` for an apply-only flow that never saved a draft, even though the
-    # result_sets were persisted.) Read whenever there is an ingest to have
-    # computed against and the DB is readable — an ingest subprocess holds the
-    # lock; an in-process compute shares the API connection (MVCC).
-    if ingest is not None and not project_db_locked(request, project_id):
-        project_backend = open_project_backend_or_404(request, project_id)
-        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        # One query over the deduped serving view (was an N+1 per-slug loop) — cheap
-        # enough to poll live, so the frontend can track computed status during a run.
-        result_sets = project_backend.indicator_result.current_succeeded_sets_by_slug(
-            network_mode=network_mode,
-            scenario_id=None,
-        )
+        # Catalog straight from the registry (no project-DB read) so the list never
+        # depends on the per-project lock.
+        defs = [
+            d
+            for d in indicator_registry.to_manifest().definitions
+            if d.status == "active"
+        ]
+        # slug → run-order rank, so the UI can sort by execution order (producers before
+        # the composites/rollups that consume them) instead of alphabetically.
+        exec_rank = {slug: i for i, slug in enumerate(catalog_execution_order())}
 
-    items: list[IndicatorListItem] = []
-    for d in defs:
-        rs = result_sets.get(d.slug)
-        items.append(
-            IndicatorListItem(
-                slug=d.slug,
-                name=d.name,
-                description=d.description,
-                category=d.category,
-                result_grain=d.result_grain,
-                computation_kind=d.computation_kind,
-                value_type=d.value_type,
-                unit=d.unit,
-                execution_order=exec_rank.get(d.slug, len(exec_rank)),
-                parameters_schema=d.parameters_json,
-                computed=rs is not None,
-                result_set_id=rs.id if rs is not None else None,
-                completed_at=rs.completed_at if rs is not None else None,
-                network_mode=rs.network_mode if rs is not None else None,
+        # Computed status needs the per-project DB. Read it whenever the DB is readable —
+        # i.e. unless a SUBPROCESS (ingest) holds it. An in-process compute shares the
+        # API connection (MVCC), so we read its committed result-sets as it progresses;
+        # only during an apply is status momentarily unknown (the catalog still lists).
+        result_sets: dict[str, Any] = {}
+        # ``computed`` reflects whether a current succeeded result_set EXISTS for the
+        # indicator (under the last ingest's travel mode) — independent of draft
+        # freshness. (Draft-vs-snapshot staleness is a separate, project-level concern
+        # surfaced by AnalysisStateService; gating ``computed`` on it wrongly read
+        # ``false`` for an apply-only flow that never saved a draft, even though the
+        # result_sets were persisted.) Read whenever there is an ingest to have
+        # computed against and the DB is readable — an ingest subprocess holds the
+        # lock; an in-process compute shares the API connection (MVCC).
+        if ingest is not None and not project_db_locked(request, project_id):
+            project_backend = open_project_backend_or_404(request, project_id)
+            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+            # One query over the deduped serving view (was an N+1 per-slug loop) — cheap
+            # enough to poll live, so the frontend can track computed status during a run.
+            result_sets = (
+                project_backend.indicator_result.current_succeeded_sets_by_slug(
+                    network_mode=network_mode,
+                    scenario_id=None,
+                )
             )
+
+        items: list[IndicatorListItem] = []
+        for d in defs:
+            rs = result_sets.get(d.slug)
+            items.append(
+                IndicatorListItem(
+                    slug=d.slug,
+                    name=d.name,
+                    description=d.description,
+                    category=d.category,
+                    result_grain=d.result_grain,
+                    computation_kind=d.computation_kind,
+                    value_type=d.value_type,
+                    unit=d.unit,
+                    execution_order=exec_rank.get(d.slug, len(exec_rank)),
+                    parameters_schema=d.parameters_json,
+                    computed=rs is not None,
+                    result_set_id=rs.id if rs is not None else None,
+                    completed_at=rs.completed_at if rs is not None else None,
+                    network_mode=rs.network_mode if rs is not None else None,
+                )
+            )
+        return IndicatorListResponse(
+            items=items,
+            ingested=ingest is not None,
+            network_mode=network_mode,
         )
-    return IndicatorListResponse(
-        items=items,
-        ingested=ingest is not None,
-        network_mode=network_mode,
-    )
+
+    return await get_db_gate(request).run(_build, label="indicators:list")
 
 
 @router.post(
