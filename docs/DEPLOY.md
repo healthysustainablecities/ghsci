@@ -141,3 +141,15 @@ systemctl restart ghsci-api             # last resort — may drop in-flight app
 
 A future change (Part B) adds an independent run-progress signal so DB-deadlock recovery can be automated safely
 (restart only on readiness failure **and** verified absence of progress).
+
+**Corrupted global DuckDB.** If the journal shows `database has been invalidated because of a previous fatal
+error ... must be restarted` (every write 500s while reads still work), the on-disk `global.duckdb` is corrupt
+and a plain restart won't fix it — the file must be replaced. Run the committed reset script on the box:
+
+```
+sudo /opt/ghsci/deploy/reset-db.sh            # type-to-confirm; --yes to skip
+```
+
+It stops the services, deletes the DuckDB files + derived caches/uploads under `GHSCI_STORAGE__DATA_DIR`, and
+restarts; the API rebuilds a fresh DB and re-seeds the example → first-run state. **Irreversible** — all projects,
+runs, and uploads are destroyed.
