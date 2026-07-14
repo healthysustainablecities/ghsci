@@ -17,10 +17,10 @@ from pathlib import PurePath
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.dependencies import ReadableProjectBackendDep
+from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.file_asset import FileAssetZone
 
@@ -58,64 +58,70 @@ class AssetListResponse(BaseModel):
 
 
 @router.get("/{project_id}/assets", status_code=status.HTTP_200_OK)
-def list_assets(
+async def list_assets(
     project_id: UUID,
     project_backend: ReadableProjectBackendDep,
+    request: Request,
     zone: Annotated[FileAssetZone | None, Query()] = None,
 ) -> AssetListResponse:
     """The project's file-asset inventory, newest-first; ``zone`` filters to
     one medallion zone. 409 ``pipeline_running`` while a run holds the
     project DB."""
-    # Show the CURRENT sources, not the full ingest history. ``list_assets`` is
-    # newest-first, and each apply / "Refresh sources" run records a fresh asset
-    # row per source whenever its content-addressed path changes (e.g. a new
-    # WorldPop raster or GTFS feed version). So keep only the latest ingestion
-    # run per source (its assets back the live data); drop superseded runs. Rows
-    # with no source/run identity fall back to de-duping by storage_uri.
-    latest_run_for_source: dict[Any, Any] = {}
-    seen_uris: set[str] = set()
-    items: list[AssetItem] = []
-    for row in project_backend.file_asset.list_assets(zone=zone):
-        if row.source_id is not None and row.ingestion_run_id is not None:
-            latest = latest_run_for_source.setdefault(
-                row.source_id, row.ingestion_run_id
+
+    def _build() -> list[AssetItem]:
+        # Show the CURRENT sources, not the full ingest history. ``list_assets`` is
+        # newest-first, and each apply / "Refresh sources" run records a fresh asset
+        # row per source whenever its content-addressed path changes (e.g. a new
+        # WorldPop raster or GTFS feed version). So keep only the latest ingestion
+        # run per source (its assets back the live data); drop superseded runs. Rows
+        # with no source/run identity fall back to de-duping by storage_uri.
+        latest_run_for_source: dict[Any, Any] = {}
+        seen_uris: set[str] = set()
+        items: list[AssetItem] = []
+        for row in project_backend.file_asset.list_assets(zone=zone):
+            if row.source_id is not None and row.ingestion_run_id is not None:
+                latest = latest_run_for_source.setdefault(
+                    row.source_id, row.ingestion_run_id
+                )
+                if row.ingestion_run_id != latest:
+                    continue  # an older ingestion of this source — superseded
+            else:
+                if row.storage_uri in seen_uris:
+                    continue
+                seen_uris.add(row.storage_uri)
+            source: Any = None
+            if row.source_id is not None:
+                try:
+                    source = project_backend.source_catalog.get(row.source_id)
+                except NotFoundError:
+                    source = None  # dangling source ref: show file facts alone
+            file_name = (
+                str(row.metadata_json.get("original_name"))
+                if row.metadata_json.get("original_name")
+                else PurePath(row.storage_uri).name
             )
-            if row.ingestion_run_id != latest:
-                continue  # an older ingestion of this source — superseded
-        else:
-            if row.storage_uri in seen_uris:
-                continue
-            seen_uris.add(row.storage_uri)
-        source: Any = None
-        if row.source_id is not None:
-            try:
-                source = project_backend.source_catalog.get(row.source_id)
-            except NotFoundError:
-                source = None  # dangling source ref: show the file facts alone
-        file_name = (
-            str(row.metadata_json.get("original_name"))
-            if row.metadata_json.get("original_name")
-            else PurePath(row.storage_uri).name
-        )
-        items.append(
-            AssetItem(
-                id=row.id,
-                zone=row.zone,
-                file_name=file_name,
-                storage_uri=row.storage_uri,
-                format=row.format,
-                sha256=row.sha256,
-                size_bytes=row.size_bytes,
-                retrieved_at=row.created_at,
-                provider=source.provider if source is not None else None,
-                title=source.title if source is not None else None,
-                license=source.license if source is not None else None,
-                attribution=source.attribution if source is not None else None,
-                source_slot=source.slot_name if source is not None else None,
-                ingestion_run_id=row.ingestion_run_id,
-                metadata=dict(row.metadata_json),
+            items.append(
+                AssetItem(
+                    id=row.id,
+                    zone=row.zone,
+                    file_name=file_name,
+                    storage_uri=row.storage_uri,
+                    format=row.format,
+                    sha256=row.sha256,
+                    size_bytes=row.size_bytes,
+                    retrieved_at=row.created_at,
+                    provider=source.provider if source is not None else None,
+                    title=source.title if source is not None else None,
+                    license=source.license if source is not None else None,
+                    attribution=source.attribution if source is not None else None,
+                    source_slot=source.slot_name if source is not None else None,
+                    ingestion_run_id=row.ingestion_run_id,
+                    metadata=dict(row.metadata_json),
+                )
             )
-        )
+        return items
+
+    items = await get_db_gate(request).run(_build, label="assets:list")
     return AssetListResponse(items=items)
 
 

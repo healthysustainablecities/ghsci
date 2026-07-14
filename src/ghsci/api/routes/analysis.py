@@ -24,7 +24,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.analysis_state import AnalysisState, AnalysisStateService
-from ghsci.api.dependencies import BackendDep, ProjectConfigRepoDep
+from ghsci.api.dependencies import BackendDep, DbGateDep, ProjectConfigRepoDep
 from ghsci.api.routes.indicators import run_indicators
 from ghsci.api.routes.projects import apply
 from ghsci.storage.ids import ProjectId, RunId
@@ -58,8 +58,13 @@ class AnalysisRunResponse(BaseModel):
     status_code=status.HTTP_200_OK,
     response_model=AnalysisState,
 )
-def get_analysis_state(project_id: UUID, backend: BackendDep) -> AnalysisState:
-    return AnalysisStateService(backend).get_state(ProjectId(project_id))
+async def get_analysis_state(
+    project_id: UUID, backend: BackendDep, gate: DbGateDep
+) -> AnalysisState:
+    return await gate.run(
+        lambda: AnalysisStateService(backend).get_state(ProjectId(project_id)),
+        label="analysis:state",
+    )
 
 
 @router.post(
@@ -80,9 +85,13 @@ async def run_analysis(
     current or config incomplete → launch nothing.
     """
     pid = ProjectId(project_id)
-    repo.get_project(pid)  # → 404 not_found if absent
+    gate = request.app.state.db_gate
 
-    state = AnalysisStateService(backend).get_state(pid)
+    def _load_state() -> AnalysisState:
+        repo.get_project(pid)  # → 404 not_found if absent
+        return AnalysisStateService(backend).get_state(pid)
+
+    state = await gate.run(_load_state, label="analysis:load")
 
     # Nothing to launch: already current, or blocked on incomplete config.
     if state.overall_status in _NO_LAUNCH_STATUS:
@@ -92,8 +101,12 @@ async def run_analysis(
 
     # A run is already advancing the project — return it so the client tracks the
     # same run (level-triggered: convergence is driven by re-reading state).
-    if state.active_run_id is not None:
-        run = backend.run.get(RunId(UUID(state.active_run_id)))
+    active_run_id = state.active_run_id
+    if active_run_id is not None:
+        run = await gate.run(
+            lambda: backend.run.get(RunId(UUID(active_run_id))),
+            label="analysis:active-run",
+        )
         return _analysis_response(
             project_id=project_id,
             run_id=run.id,
@@ -103,7 +116,8 @@ async def run_analysis(
             headers={"Location": f"/api/v1/runs/{run.id}"},
         )
 
-    # Launch the single next canonical run, reusing the standalone handlers.
+    # Launch the single next canonical run, reusing the standalone handlers (which gate
+    # their own DB work). The awaits stay on the loop.
     if state.map_layers.status != "current":
         delegated = await apply(project_id, repo, request)
         run_kind = "apply"
@@ -112,7 +126,9 @@ async def run_analysis(
         run_kind = "indicator_only"
 
     run_id = _run_id_from(delegated)
-    fresh = AnalysisStateService(backend).get_state(pid)
+    fresh = await gate.run(
+        lambda: AnalysisStateService(backend).get_state(pid), label="analysis:refresh"
+    )
     location = delegated.headers.get("location")
     return _analysis_response(
         project_id=project_id,

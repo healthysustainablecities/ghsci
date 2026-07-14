@@ -32,7 +32,7 @@ from ghsci.api.apply_service import (
 )
 from ghsci.api.body import parse_project_config
 from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
-from ghsci.api.dependencies import ProjectConfigRepoDep
+from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
 from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
 from ghsci.api.idempotency import (
     CachedResponse,
@@ -138,16 +138,22 @@ class ApplyResponse(BaseModel):
 
 
 @router.get("", status_code=status.HTTP_200_OK)
-def list_projects(repo: ProjectConfigRepoDep) -> list[ProjectSummary]:
+async def list_projects(
+    repo: ProjectConfigRepoDep, gate: DbGateDep
+) -> list[ProjectSummary]:
     """All projects, newest-first — powers the web project selector."""
-    return [ProjectSummary.from_record(record) for record in repo.list_projects()]
+    return await gate.run(
+        lambda: [ProjectSummary.from_record(r) for r in repo.list_projects()],
+        label="projects:list",
+    )
 
 
 @router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
-def save_draft(
+async def save_draft(
     project_id: UUID,
     draft: DraftBody,
     repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
 ) -> ProjectSummary:
     """Persist the project's work-in-progress draft config.
 
@@ -155,19 +161,24 @@ def save_draft(
     a **partial** config object and stores it verbatim. Only ``name`` /
     ``codename`` are required (for the ``projects`` identity row); every
     other section is optional. Completeness is validated only at apply."""
-    record = repo.save_draft(
-        ProjectId(project_id),
-        name=draft.name,
-        codename=draft.codename,
-        config=draft.model_dump(),
-    )
-    return ProjectSummary.from_record(record)
+
+    def _save() -> ProjectSummary:
+        record = repo.save_draft(
+            ProjectId(project_id),
+            name=draft.name,
+            codename=draft.codename,
+            config=draft.model_dump(),
+        )
+        return ProjectSummary.from_record(record)
+
+    return await gate.run(_save, label="projects:save-draft")
 
 
 @router.get("/{project_id}/draft", status_code=status.HTTP_200_OK)
-def get_draft(
+async def get_draft(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
 ) -> dict[str, Any]:
     """The project's current draft config. 404s distinguish an unknown
     project (``not_found``) from a project that has no draft yet
@@ -175,15 +186,19 @@ def get_draft(
 
     YAML rendering is served by the stateless ``POST /api/v1/config/annotate``
     (which renders the *current* client config, not the persisted draft)."""
-    repo.get_project(ProjectId(project_id))  # → 404 not_found if absent
-    draft = repo.get_draft(ProjectId(project_id))
-    if draft is None:
-        raise DraftNotFoundError(str(project_id))
-    return draft
+
+    def _get() -> dict[str, Any]:
+        repo.get_project(ProjectId(project_id))  # → 404 not_found if absent
+        draft = repo.get_draft(ProjectId(project_id))
+        if draft is None:
+            raise DraftNotFoundError(str(project_id))
+        return draft
+
+    return await gate.run(_get, label="projects:get-draft")
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_project(
+async def delete_project(
     project_id: UUID, request: Request, repo: ProjectConfigRepoDep
 ) -> Response:
     """Delete a project and ALL its state — global rows (snapshots/runs/tasks),
@@ -197,15 +212,19 @@ def delete_project(
     The fixture guard lives HERE, not in ``backend.delete_project`` — factory
     reset (``delete_all_projects``) and the startup reconcile's dedupe both call
     the backend method directly and MUST still be able to remove the example."""
-    record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
-    if record.codename in BUILTIN_EXAMPLE_CODENAMES:
-        raise ProtectedProjectError(record.codename)
-    request.app.state.backend.delete_project(ProjectId(project_id))
+
+    def _delete() -> None:
+        record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
+        if record.codename in BUILTIN_EXAMPLE_CODENAMES:
+            raise ProtectedProjectError(record.codename)
+        request.app.state.backend.delete_project(ProjectId(project_id))
+
+    await request.app.state.db_gate.run(_delete, label="projects:delete")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{project_id}/reset", status_code=status.HTTP_204_NO_CONTENT)
-def reset_project(project_id: UUID, request: Request) -> Response:
+async def reset_project(project_id: UUID, request: Request) -> Response:
     """Reset a project's DATA but KEEP its config — wipes features/observations/
     indicator results + derived artifacts and the project's runs/tasks, leaving
     the project identity, draft, and config snapshots so a re-apply rebuilds it
@@ -213,7 +232,10 @@ def reset_project(project_id: UUID, request: Request) -> Response:
 
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
     in flight. The backend orchestrates the cross-tier + filesystem wipe."""
-    request.app.state.backend.reset_project(ProjectId(project_id))
+    await request.app.state.db_gate.run(
+        lambda: request.app.state.backend.reset_project(ProjectId(project_id)),
+        label="projects:reset",
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -222,8 +244,8 @@ def reset_project(project_id: UUID, request: Request) -> Response:
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
 )
-def audit_project_curated_integrity(
-    project_id: UUID, request: Request
+async def audit_project_curated_integrity(
+    project_id: UUID, request: Request, gate: DbGateDep
 ) -> CuratedIntegrityAudit:
     """Audit current curated dependent rows for one project.
 
@@ -233,12 +255,16 @@ def audit_project_curated_integrity(
     """
     backend = request.app.state.backend
     pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)
-    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
-    if in_flight is not None:
-        raise ProjectInUseError(str(pid))
-    project_backend = backend.open_project_backend(pid)
-    return audit_curated_integrity(project_backend)
+
+    def _audit() -> CuratedIntegrityAudit:
+        backend.project_config.get_project(pid)
+        in_flight = backend.run.find_in_flight(pid, scenario_id=None)
+        if in_flight is not None:
+            raise ProjectInUseError(str(pid))
+        project_backend = backend.open_project_backend(pid)
+        return audit_curated_integrity(project_backend)
+
+    return await gate.run(_audit, label="curated-integrity:audit")
 
 
 @router.post(
@@ -246,8 +272,8 @@ def audit_project_curated_integrity(
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
 )
-def repair_project_curated_integrity(
-    project_id: UUID, request: Request
+async def repair_project_curated_integrity(
+    project_id: UUID, request: Request, gate: DbGateDep
 ) -> CuratedIntegrityAudit:
     """Retire invalid current dependent rows and invalidate layer cache.
 
@@ -257,14 +283,18 @@ def repair_project_curated_integrity(
     """
     backend = request.app.state.backend
     pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)
-    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
-    if in_flight is not None:
-        raise ProjectInUseError(str(pid))
-    project_backend = backend.open_project_backend(pid)
-    audit = repair_curated_integrity(project_backend)
-    backend.project_layers_manifest.delete(pid)
-    return audit
+
+    def _repair() -> CuratedIntegrityAudit:
+        backend.project_config.get_project(pid)
+        in_flight = backend.run.find_in_flight(pid, scenario_id=None)
+        if in_flight is not None:
+            raise ProjectInUseError(str(pid))
+        project_backend = backend.open_project_backend(pid)
+        audit = repair_curated_integrity(project_backend)
+        backend.project_layers_manifest.delete(pid)
+        return audit
+
+    return await gate.run(_repair, label="curated-integrity:repair")
 
 
 def _build_apply_payload(
@@ -328,6 +358,7 @@ async def apply(
             )
 
     backend = request.app.state.backend
+    gate = request.app.state.db_gate
     project_pid = ProjectId(project_id)
     # Bound up-front so the post-try dispatch block (and the cleanup
     # closures) can never hit an UnboundLocalError; exactly one of
@@ -374,14 +405,17 @@ async def apply(
         # cleanup on every non-owner exit; the route keeps idempotency (the store
         # is request-scoped: a different-identity conflict or any error is
         # discarded by the ``except`` below) and dispatch.
-        outcome = prepare_apply(
-            config=config,
-            paths=paths,
-            backend=backend,
-            repo=repo,
-            project_pid=project_pid,
-            force_refresh=force_refresh,
-            trace_context=request.state.traceparent,
+        outcome = await gate.run(
+            lambda: prepare_apply(
+                config=config,
+                paths=paths,
+                backend=backend,
+                repo=repo,
+                project_pid=project_pid,
+                force_refresh=force_refresh,
+                trace_context=request.state.traceparent,
+            ),
+            label="apply:prepare",
         )
         if isinstance(outcome, ExistingApply):
             return _existing_run_response(outcome.existing_run, outcome.existing_snap)
@@ -400,7 +434,10 @@ async def apply(
         # move. Drop any materialized Explore manifest as soon as this apply owns
         # the project; the next /layers read will rebuild from the freshly
         # ingested project DB.
-        backend.project_layers_manifest.delete(project_pid)
+        await gate.run(
+            lambda: backend.project_layers_manifest.delete(project_pid),
+            label="apply:manifest-delete",
+        )
 
         use_worker = should_use_worker(deployment, run_kind="apply")
 
@@ -480,15 +517,18 @@ async def apply(
         # ---- Phase 5: launch (worker or in-process). The branch + best-effort
         # fail-marking is shared with the indicator-run route via
         # run_launcher.launch_run so the two paths can never drift. ----
-        orch, handle, run_row = launch_run(
-            request=request,
-            backend=backend,
-            run_row=run_row,
-            use_worker=use_worker,
-            project_id=project_pid,
-            build_job=_build_job,
-            build_orch=_build_orch,
-            cleanup=lambda: cleanup_staged(staged_paths),
+        orch, handle, run_row = await gate.run(
+            lambda: launch_run(
+                request=request,
+                backend=backend,
+                run_row=run_row,
+                use_worker=use_worker,
+                project_id=project_pid,
+                build_job=_build_job,
+                build_orch=_build_orch,
+                cleanup=lambda: cleanup_staged(staged_paths),
+            ),
+            label="apply:launch",
         )
     except Exception:
         if cache_key is not None:
@@ -507,6 +547,7 @@ async def apply(
         orch=orch,
         backend=backend,
         wait_s=wait_s,
+        gate=gate,
     )
 
     payload = _build_apply_payload(snapshot, run_row.id, final_status)
@@ -564,13 +605,16 @@ class SnapshotSummary(BaseModel):
 
 
 @router.get("/{project_id}/snapshots", status_code=status.HTTP_200_OK)
-def list_snapshots(
+async def list_snapshots(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
     limit: int = Query(default=50, ge=1, le=200),
     page_token: str | None = Query(default=None),
 ) -> PageEnvelope[SnapshotSummary]:
-    snapshots = repo.list_snapshots(ProjectId(project_id))  # newest-first
+    snapshots = await gate.run(
+        lambda: repo.list_snapshots(ProjectId(project_id)), label="projects:snapshots"
+    )  # newest-first
 
     start = 0
     if page_token is not None:
@@ -605,13 +649,17 @@ def list_snapshots(
     "/{project_id}/snapshots/{snapshot_id}",
     status_code=status.HTTP_200_OK,
 )
-def get_snapshot(
+async def get_snapshot(
     project_id: UUID,
     snapshot_id: UUID,
     repo: ProjectConfigRepoDep,
     request: Request,
+    gate: DbGateDep,
 ) -> Response:
-    snapshot = repo.get_snapshot(ConfigSnapshotId(snapshot_id))
+    snapshot = await gate.run(
+        lambda: repo.get_snapshot(ConfigSnapshotId(snapshot_id)),
+        label="snapshots:get",
+    )
     if snapshot.project_id != project_id:
         # Snapshot exists but belongs to a different project; surface as
         # 404 to avoid leaking cross-project ids via timing.

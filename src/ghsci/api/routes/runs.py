@@ -25,6 +25,7 @@ from fastapi import APIRouter, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
+from ghsci.api.dependencies import get_db_gate
 from ghsci.api.pagination import PageEnvelope
 from ghsci.orchestration.events import (
     OrchestrationEventBus,
@@ -172,36 +173,45 @@ def _to_task_response(task: Any) -> TaskResponse:
 
 
 @runs_router.get("/{run_id}", status_code=status.HTTP_200_OK)
-def get_run(run_id: UUID, request: Request) -> RunResponse:
-    backend = _backend(request)
-    run = backend.run.get(RunId(run_id))
-    tasks = backend.task.list_for_run(run.id)
-    return _to_run_response(run, tasks)
+async def get_run(run_id: UUID, request: Request) -> RunResponse:
+    def _get() -> RunResponse:
+        backend = _backend(request)
+        run = backend.run.get(RunId(run_id))
+        tasks = backend.task.list_for_run(run.id)
+        return _to_run_response(run, tasks)
+
+    return await get_db_gate(request).run(_get, label="runs:get")
 
 
 @runs_router.get("/{run_id}/tasks", status_code=status.HTTP_200_OK)
-def list_tasks(
+async def list_tasks(
     run_id: UUID,
     request: Request,
     limit: int = Query(default=100, ge=1, le=500),
 ) -> PageEnvelope[TaskResponse]:
-    backend = _backend(request)
-    # Touch the run row first so a missing run produces 404, not an
-    # empty page (which is harder to debug).
-    backend.run.get(RunId(run_id))
-    tasks = backend.task.list_for_run(RunId(run_id))
-    items = [_to_task_response(t) for t in tasks[:limit]]
-    return PageEnvelope[TaskResponse](items=items, next_page_token=None)
+    def _list() -> PageEnvelope[TaskResponse]:
+        backend = _backend(request)
+        # Touch the run row first so a missing run produces 404, not an
+        # empty page (which is harder to debug).
+        backend.run.get(RunId(run_id))
+        tasks = backend.task.list_for_run(RunId(run_id))
+        items = [_to_task_response(t) for t in tasks[:limit]]
+        return PageEnvelope[TaskResponse](items=items, next_page_token=None)
+
+    return await get_db_gate(request).run(_list, label="runs:tasks")
 
 
 @runs_router.get("/{run_id}/tasks/{task_id}", status_code=status.HTTP_200_OK)
-def get_task(run_id: UUID, task_id: UUID, request: Request) -> TaskResponse:
-    backend = _backend(request)
-    backend.run.get(RunId(run_id))  # 404 mapping for unknown run
-    task = backend.task.get(TaskId(task_id))
-    if task.run_id != RunId(run_id):
-        raise NotFoundError(f"task {task_id} not found in run {run_id}")
-    return _to_task_response(task)
+async def get_task(run_id: UUID, task_id: UUID, request: Request) -> TaskResponse:
+    def _get() -> TaskResponse:
+        backend = _backend(request)
+        backend.run.get(RunId(run_id))  # 404 mapping for unknown run
+        task = backend.task.get(TaskId(task_id))
+        if task.run_id != RunId(run_id):
+            raise NotFoundError(f"task {task_id} not found in run {run_id}")
+        return _to_task_response(task)
+
+    return await get_db_gate(request).run(_get, label="runs:task")
 
 
 def _event(event_name: str, payload: dict[str, Any]) -> ServerSentEvent:
@@ -241,27 +251,39 @@ async def stream_events(run_id: UUID, request: Request) -> EventSourceResponse:
     """
     backend = _backend(request)
     bus = _event_bus(request)
+    gate = get_db_gate(request)
     rid = RunId(run_id)
     # Validate the run exists before we open a stream — 404 stays a
     # clean problem+json, doesn't get wrapped in SSE noise.
-    backend.run.get(rid)
+    await gate.run(lambda: backend.run.get(rid), label="sse:exists")
 
     loop = asyncio.get_running_loop()
     sq = bus.subscribe(rid, loop)
+    # Snapshot AFTER subscribe (receiver-idempotent: an event firing between the two is
+    # both reflected here and replayed from the queue), off the loop via the gate. Done
+    # in the handler coroutine, NOT inside the async generator — the thread-offload /
+    # cancel-scope interacts badly with sse-starlette there. Unsubscribe on snapshot
+    # failure so a raise here can't leak the subscriber.
+    try:
+        snap_run, snap_tasks = await gate.run(
+            lambda: (backend.run.get(rid), backend.task.list_for_run(rid)),
+            label="sse:snapshot",
+        )
+    except BaseException:
+        bus.unsubscribe(rid, sq)
+        raise
 
     async def gen() -> AsyncIterator[ServerSentEvent]:
         try:
-            run = backend.run.get(rid)
-            tasks = backend.task.list_for_run(rid)
             yield _event(
                 "run_status",
-                make_run_status_event(rid, run.status).model_dump(mode="json"),
+                make_run_status_event(rid, snap_run.status).model_dump(mode="json"),
             )
-            for t in tasks:
+            for t in snap_tasks:
                 yield _event(
                     "task_status", make_task_status_event(t).model_dump(mode="json")
                 )
-            if run.status in TERMINAL_RUN_STATUSES:
+            if snap_run.status in TERMINAL_RUN_STATUSES:
                 return
 
             while True:
@@ -303,7 +325,7 @@ class CancelResponse(BaseModel):
 
 
 @runs_router.post("/{run_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
-def cancel_run(run_id: UUID, request: Request) -> CancelResponse:
+async def cancel_run(run_id: UUID, request: Request) -> CancelResponse:
     """Request cooperative cancellation of a run. Returns 202 if
     the run exists; the orchestrator polls the cancellation flag
     between tasks and transitions remaining ones to ``cancelled``
@@ -318,7 +340,9 @@ def cancel_run(run_id: UUID, request: Request) -> CancelResponse:
     backend = _backend(request)
     bus = _event_bus(request)
     rid = RunId(run_id)
-    run = backend.run.get(rid)  # 404 mapping for unknown run
+    run = await get_db_gate(request).run(
+        lambda: backend.run.get(rid), label="runs:cancel-get"
+    )  # 404 mapping for unknown run
     if run.status in TERMINAL_RUN_STATUSES:
         return CancelResponse(run_id=run_id, status="already_terminal")
     # Subprocess apply: SIGTERM the worker, whose handler flips the cancel flag
@@ -330,7 +354,7 @@ def cancel_run(run_id: UUID, request: Request) -> CancelResponse:
 
 
 @project_runs_router.get("/{project_id}/runs", status_code=status.HTTP_200_OK)
-def list_project_runs(
+async def list_project_runs(
     project_id: UUID,
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
@@ -340,30 +364,38 @@ def list_project_runs(
     ≤30 tasks per run = ≤6k row reads); when run history grows,
     ``TaskRepository`` should expose a ``count_for_run_by_status``
     aggregator that uses GROUP BY on the DB side."""
-    backend = _backend(request)
-    pid = ProjectId(project_id)
-    # 404 guard (Codex M6 review #5): without this, an unknown
-    # project_id silently returns 200 with an empty page —
-    # masking typos and weakening the project boundary semantics.
-    # Same pattern as compare endpoint.
-    backend.project_config.get_project(pid)
-    runs = backend.run.list_for_project(pid, limit=limit)
-    items = [_to_run_response(r, backend.task.list_for_run(r.id)) for r in runs]
-    return PageEnvelope[RunResponse](items=items, next_page_token=None)
+
+    def _list() -> PageEnvelope[RunResponse]:
+        backend = _backend(request)
+        pid = ProjectId(project_id)
+        # 404 guard (Codex M6 review #5): without this, an unknown
+        # project_id silently returns 200 with an empty page —
+        # masking typos and weakening the project boundary semantics.
+        # Same pattern as compare endpoint.
+        backend.project_config.get_project(pid)
+        runs = backend.run.list_for_project(pid, limit=limit)
+        items = [_to_run_response(r, backend.task.list_for_run(r.id)) for r in runs]
+        return PageEnvelope[RunResponse](items=items, next_page_token=None)
+
+    return await get_db_gate(request).run(_list, label="runs:list-project")
 
 
 @project_runs_router.get("/{project_id}/runs/in-flight", status_code=status.HTTP_200_OK)
-def get_in_flight_run(project_id: UUID, request: Request) -> RunResponse | None:
+async def get_in_flight_run(project_id: UUID, request: Request) -> RunResponse | None:
     """The run (of ANY kind — apply / indicator_only / report_only) currently
     pending or running for this project, or ``null`` when idle. The web app calls
     this on load / project-open to **re-attach** its cross-route run tracker to a
     job already in flight (the durable run keeps executing in its worker
     regardless of the UI — this just lets the UI find it again). Runs are
     serialized per project, so there is at most one."""
-    backend = _backend(request)
-    pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)  # 404 for unknown project
-    run = backend.run.find_in_flight(pid, None)
-    if run is None:
-        return None
-    return _to_run_response(run, backend.task.list_for_run(run.id))
+
+    def _get() -> RunResponse | None:
+        backend = _backend(request)
+        pid = ProjectId(project_id)
+        backend.project_config.get_project(pid)  # 404 for unknown project
+        run = backend.run.find_in_flight(pid, None)
+        if run is None:
+            return None
+        return _to_run_response(run, backend.task.list_for_run(run.id))
+
+    return await get_db_gate(request).run(_get, label="runs:in-flight")
