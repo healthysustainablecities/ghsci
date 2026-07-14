@@ -45,7 +45,8 @@ def _free_port() -> int:
 
 def test_real_server_liveness_and_readiness_under_locked_db(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend)
+        # execution=1: this test occupies the single slot to prove readiness bounding.
+        app = create_app(backend, db_max_concurrent_execution=1)
         gate = app.state.db_gate
         port = _free_port()
         config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")

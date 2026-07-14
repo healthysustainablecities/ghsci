@@ -126,6 +126,7 @@ def create_app(
     max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
     db_max_pending_requests: int = 16,
     db_admission_timeout_s: float = 2.0,
+    db_max_concurrent_execution: int = 8,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -168,6 +169,7 @@ def create_app(
     app.state.db_gate = DbExecutionGate(
         max_pending=db_max_pending_requests,
         admission_timeout_s=db_admission_timeout_s,
+        max_concurrent_execution=db_max_concurrent_execution,
     )
     # Reconciliation pass per 12_ORCHESTRATION.md "Failure
     # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
@@ -356,6 +358,7 @@ def create_app_from_deployment(
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
         db_max_pending_requests=deployment.server.db_max_pending_requests,
         db_admission_timeout_s=deployment.server.db_admission_timeout_s,
+        db_max_concurrent_execution=deployment.server.db_max_concurrent_execution,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment

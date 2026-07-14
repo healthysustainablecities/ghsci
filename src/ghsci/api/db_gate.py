@@ -11,9 +11,19 @@ The gate is a thin AnyIO integration (no custom queue/scheduler/thread managemen
 - **Bounded, non-blocking admission.** At most ``max_pending`` requests are admitted
   (active + queued) via ``acquire_nowait()``; excess → HTTP 503 immediately, so nothing
   waits *outside* the bound.
-- **Serialized execution.** At most one DuckDB call runs at a time (DuckDB is
-  process-serialized), via a ``CapacityLimiter(1)``.
-- **Bounded admission wait.** Waiting for the execution slot is bounded by
+- **Bounded off-loop execution.** Admitted callables run in a worker thread pool of at
+  most ``max_concurrent_execution`` threads (a ``CapacityLimiter``). This bound is a
+  *resource* cap on worker threads, NOT the DuckDB-safety serializer: DuckDB is already
+  serialized process-wide by ``_GLOBAL_LOCK`` **per statement**
+  (``storage/duckdb/transactions.py``), which every read/spatial statement acquires. The
+  gate must NOT re-serialize at whole-handler granularity — doing so (a ``limiter`` of 1)
+  lets one slow multi-statement handler (e.g. the Explore layers manifest build) hold the
+  only slot for its entire duration and starve every other concurrent DB request into a
+  503, even though ``_GLOBAL_LOCK`` would have let them interleave between statements. So
+  the limiter is > 1: handlers run concurrently in threads and interleave on
+  ``_GLOBAL_LOCK`` exactly as they did in Starlette's threadpool before the gate — just
+  off the event loop and admission-bounded.
+- **Bounded admission wait.** Waiting for a worker-thread slot is bounded by
   ``admission_timeout_s``. If the deadline fires *before the callable starts*, the
   queued call is cancelled and a 503 is returned. Once the callable has started it runs
   with ``abandon_on_cancel=False`` — shielded to completion — so a mutation always
@@ -62,16 +72,29 @@ class DbExecutionGate:
     non-reentrant double-acquire deadlock.
     """
 
-    def __init__(self, *, max_pending: int, admission_timeout_s: float) -> None:
+    def __init__(
+        self,
+        *,
+        max_pending: int,
+        admission_timeout_s: float,
+        max_concurrent_execution: int = 1,
+    ) -> None:
         if max_pending < 1:
             raise ValueError("max_pending must be >= 1")
+        if max_concurrent_execution < 1:
+            raise ValueError("max_concurrent_execution must be >= 1")
+        if max_concurrent_execution > max_pending:
+            raise ValueError("max_concurrent_execution must be <= max_pending")
         # Bounds active+queued. acquire_nowait() → excess rejected immediately; this is
         # the correctness bound (not the counters below).
         self._pending = anyio.Semaphore(max_pending, max_value=max_pending)
-        # DuckDB is process-serialized: exactly one execution at a time.
-        self._execution = anyio.CapacityLimiter(1)
+        # Worker-thread pool cap (a RESOURCE bound, not the DuckDB serializer — that is
+        # _GLOBAL_LOCK, per statement). > 1 so slow handlers don't starve others; see
+        # the module docstring. Defaults to 1 for tests that assert admission semantics.
+        self._execution = anyio.CapacityLimiter(max_concurrent_execution)
         self._admission_timeout_s = admission_timeout_s
         self._max_pending = max_pending
+        self._max_concurrent_execution = max_concurrent_execution
         # Log-only snapshot counters — never used for admission decisions.
         self._in_gate = 0
 
@@ -80,6 +103,7 @@ class DbExecutionGate:
         """Cheap, lock-free view for readiness/observability (advisory counters)."""
         return {
             "max_pending": self._max_pending,
+            "max_concurrent_execution": self._max_concurrent_execution,
             "in_gate": self._in_gate,
             "available_pending": int(self._pending.value),
             "admission_timeout_s": self._admission_timeout_s,
