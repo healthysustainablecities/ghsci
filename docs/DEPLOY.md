@@ -115,3 +115,29 @@ a blocked box won't start the API; geocoding + population/OSM data-fetch also ne
 allowlist as needed.
 
 *(Verified locally: both processes start and the node→API proxy returns `GET /api/v1/catalog/enums`.)*
+
+## Liveness / readiness watchdog
+
+`ghsci-api` runs a **single** uvicorn worker (one event loop). If blocking work ever runs on that loop every
+request hangs while the process stays alive, so systemd's crash-only `Restart=` never fires. `deploy/systemd/`
+ships a timer (`ghsci-watchdog.timer`, every 30 s) that runs `ghsci-watchdog.sh` with two independent probes:
+
+- **Liveness → `GET /api/v1/health`** (restart signal). Dependency-free — no DB, no shared threadpool — so it
+  answers whenever the loop can schedule it. Repeated timeout ⇒ the loop is wedged ⇒ `systemctl restart
+  ghsci-api`. It deliberately does **not** hit a DB route: the DB execution gate now returns `503` under
+  contention, so a DB probe would restart a **healthy** API mid-analysis.
+- **Readiness → `GET /api/v1/ready`** (log-only, **never restarts**). One bounded DB probe through the gate.
+  Persistent failure is logged to journald under tag `ghsci-readiness` and nothing else.
+
+**Manual DB-deadlock recovery (temporary).** A readiness failure cannot yet be told apart from a legitimately
+busy DB (a long apply holds the process-wide DuckDB lock), so it is **not** auto-restarted. If `/health` is green
+but `/ready` fails persistently and no run is making progress, recover by hand:
+
+```
+journalctl -t ghsci-readiness -n 20     # confirm persistent readiness failure
+journalctl -u ghsci-api -n 100          # look for an in-flight apply / stuck run
+systemctl restart ghsci-api             # last resort — may drop in-flight apply work
+```
+
+A future change (Part B) adds an independent run-progress signal so DB-deadlock recovery can be automated safely
+(restart only on readiness failure **and** verified absence of progress).

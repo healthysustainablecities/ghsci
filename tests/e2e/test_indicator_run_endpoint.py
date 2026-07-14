@@ -21,7 +21,9 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.api.routes.indicators import _indicator_identity
+from ghsci.indicators import indicator_registry
 from ghsci.settings import RegionFromBounds
+from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.street_network import StreetNetworkConfig
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
@@ -42,13 +44,14 @@ from tests._support.duckdb_backend import duckdb_backend
 _NETWORK_PROFILE = "walking"
 
 
-def _payload() -> dict:
+def _payload(**extra: Any) -> dict:
     return make_project_config(
         name="Mini",
         codename="mini",
         region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
         target_year=2024,
         street_network=StreetNetworkConfig(profile=_NETWORK_PROFILE),
+        **extra,
     ).model_dump(mode="json", by_alias=True)
 
 
@@ -58,11 +61,13 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         yield TestClient(create_app(backend))
 
 
-def _ingest(client: TestClient, pid: str) -> dict[str, Any]:
-    """Drive a (stubbed) ingest apply to terminal success."""
+def _ingest(client: TestClient, pid: str, **payload_extra: Any) -> dict[str, Any]:
+    """Drive a (stubbed) ingest apply to terminal success. ``payload_extra`` is
+    threaded into the applied config (and thus the snapshot the indicator run
+    plans against) — e.g. ``indicators=`` to pin an ``indicators.disabled`` set."""
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(),
+        json=_payload(**payload_extra),
         headers={"Prefer": "wait=10"},
     )
     assert response.status_code == 202, response.text
@@ -251,10 +256,18 @@ def test_in_flight_endpoint_unknown_project_is_404(client: TestClient) -> None:
 def test_indicator_run_without_schedulable_indicators_is_422(
     client: TestClient, stub_apply_chain
 ) -> None:
-    """The stub ingest writes features but no observations — no registered
-    indicator's inputs are satisfiable, and no run row is opened."""
+    """When the planner resolves zero schedulable indicators, the endpoint is a
+    client-visible 422 and no run row is opened.
+
+    The stub ingest writes features (region + grid cells) but no observations.
+    That alone no longer starves the planner — ``region_area_sqkm`` needs only a
+    ``region`` feature, so a bare-region project has one schedulable indicator.
+    To exercise the empty-set branch we disable the entire catalog via
+    ``indicators.disabled`` (gathered from the registry so a new indicator can't
+    silently reintroduce a schedulable slug and un-cover this path)."""
     pid = str(uuid4())
-    _ingest(client, pid)
+    all_slugs = [spec.slug for spec in indicator_registry.all_specs()]
+    _ingest(client, pid, indicators=IndicatorSettings(disabled=all_slugs))
 
     response = client.post(f"/api/v1/projects/{pid}/indicators/run")
     assert response.status_code == 422, response.text

@@ -14,6 +14,7 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 
+from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.storage.ids import ProjectId
@@ -36,6 +37,14 @@ def get_backend(request: Request) -> Any:
 
 
 BackendDep = Annotated[Any, Depends(get_backend)]
+
+
+def get_db_gate(request: Request) -> DbExecutionGate:
+    """The per-app DuckDB execution gate off ``app.state`` (ghsci.api.db_gate)."""
+    return request.app.state.db_gate  # type: ignore[no-any-return]
+
+
+DbGateDep = Annotated[DbExecutionGate, Depends(get_db_gate)]
 
 
 def get_event_bus(request: Request) -> Any:
@@ -70,18 +79,24 @@ def get_lineage_emitter(request: Request) -> Any:
 LineageEmitterDep = Annotated[Any, Depends(get_lineage_emitter)]
 
 
-def load_project_or_404(project_id: UUID, request: Request) -> Any:
+async def load_project_or_404(project_id: UUID, request: Request) -> Any:
     """The project record for ``project_id``, or RFC-9457 404 if absent.
 
     Use for existence checks that do NOT open the per-project DB.
     """
-    return request.app.state.backend.project_config.get_project(ProjectId(project_id))
+    gate = request.app.state.db_gate
+    return await gate.run(
+        lambda: request.app.state.backend.project_config.get_project(
+            ProjectId(project_id)
+        ),
+        label="dep:load-project",
+    )
 
 
 ProjectDep = Annotated[Any, Depends(load_project_or_404)]
 
 
-def open_readable_project_backend(project_id: UUID, request: Request) -> Any:
+async def open_readable_project_backend(project_id: UUID, request: Request) -> Any:
     """Guard against an in-flight INGEST (→ ``pipeline_running``), then open the
     per-project backend (→ 404 if the project is absent).
 
@@ -94,7 +109,11 @@ def open_readable_project_backend(project_id: UUID, request: Request) -> Any:
     """
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
-    return open_project_backend_or_404(request, project_id)
+    gate = request.app.state.db_gate
+    return await gate.run(
+        lambda: open_project_backend_or_404(request, project_id),
+        label="dep:open-readable",
+    )
 
 
 ReadableProjectBackendDep = Annotated[Any, Depends(open_readable_project_backend)]

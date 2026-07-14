@@ -144,6 +144,12 @@ class ServerSettings(BaseModel):
     timeout_graceful_shutdown_s: int = 10
     request_timeout_default_s: int = 30
     body_size_limit_mb: int = 10
+    # API-request admission to the process-serialized DuckDB execution gate
+    # (ghsci.api.db_gate). These govern request admission, not the executor.
+    db_max_pending_requests: int = 16
+    """Max DB requests admitted+queued at the gate; excess → 503 immediately."""
+    db_admission_timeout_s: float = 2.0
+    """Bounded wait for an execution slot; exceeded-before-start → 503."""
 
 
 class CorsSettings(BaseModel):

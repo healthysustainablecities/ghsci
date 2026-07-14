@@ -138,6 +138,7 @@ async def dispatch_and_wait(
     orch: Any,
     backend: GlobalBackend,
     wait_s: float,
+    gate: Any,
 ) -> str:
     """Dispatch the prepared run off the event loop and optionally block up to
     ``wait_s`` seconds for a terminal status (RFC 7240 ``Prefer: wait``).
@@ -158,7 +159,10 @@ async def dispatch_and_wait(
                 final_status = handle.terminal_status
             else:
                 try:
-                    final_status = backend.run.get(run_row.id).status
+                    run = await gate.run(
+                        lambda: backend.run.get(run_row.id), label="dispatch:refresh"
+                    )
+                    final_status = run.status
                 except Exception:
                     pass
     else:
