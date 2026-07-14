@@ -150,6 +150,12 @@ class ServerSettings(BaseModel):
     """Max DB requests admitted+queued at the gate; excess → 503 immediately."""
     db_admission_timeout_s: float = 2.0
     """Bounded wait for an execution slot; exceeded-before-start → 503."""
+    db_max_concurrent_execution: int = 8
+    """Worker threads the gate runs DB callables in. A RESOURCE cap, not the DuckDB
+    serializer (that is _GLOBAL_LOCK, per statement). >1 so one slow handler (e.g. the
+    layers manifest build) can't hold the only slot and starve concurrent DB requests
+    into 503s — they interleave on _GLOBAL_LOCK as they did pre-gate. Must be <=
+    db_max_pending_requests."""
 
 
 class CorsSettings(BaseModel):

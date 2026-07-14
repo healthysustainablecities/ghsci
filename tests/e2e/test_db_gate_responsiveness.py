@@ -33,7 +33,10 @@ async def _wait_event(ev: threading.Event) -> None:
 async def test_health_responds_while_db_gate_is_occupied(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         # Short admission deadline so the blocked DB route resolves to 503 quickly.
-        app = create_app(backend, db_admission_timeout_s=0.5)
+        # execution=1: this test occupies the single slot to prove admission bounding.
+        app = create_app(
+            backend, db_admission_timeout_s=0.5, db_max_concurrent_execution=1
+        )
         gate = app.state.db_gate
 
         started = threading.Event()
@@ -91,10 +94,13 @@ async def test_saturation_rejects_excess_with_503_at_http(tmp_path: Path) -> Non
     ASGI stack, not just the gate unit.
     """
     with duckdb_backend(tmp_path) as backend:
-        # 3 admission slots, generous deadline so admitted requests WAIT (not time
-        # out) until the blocker releases the single execution slot.
+        # 3 admission slots, single execution slot, generous deadline so admitted
+        # requests WAIT (not time out) until the blocker releases the execution slot.
         app = create_app(
-            backend, db_max_pending_requests=3, db_admission_timeout_s=_BOUND
+            backend,
+            db_max_pending_requests=3,
+            db_admission_timeout_s=_BOUND,
+            db_max_concurrent_execution=1,
         )
         gate = app.state.db_gate
 
