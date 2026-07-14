@@ -50,6 +50,9 @@ T = TypeVar("T")
 
 _UNSET: Any = object()
 
+# A DuckDB call slower than this is logged (query cost, distinct from admission wait).
+_SLOW_EXECUTION_S = 1.0
+
 
 class DbAdmissionError(HTTPException):
     """503 — the DB gate could not admit the request (pending full, or the admission
@@ -133,11 +136,21 @@ class DbExecutionGate:
 
         self._in_gate += 1
         t0 = time.monotonic()
+        # The worker records when the callable ACTUALLY starts executing, so we can
+        # separate the two very different costs: waiting for a worker slot (admission)
+        # vs the DuckDB query running (execution). Conflating them (logging t0→done as
+        # "admission") hid slow queries behind a misleading "slow admission" line.
+        started_at: list[float] = []
         result: Any = _UNSET
+
+        def _timed(*call_args: Any) -> T:
+            started_at.append(time.monotonic())
+            return func(*call_args)
+
         try:
             with anyio.move_on_after(deadline):
                 result = await anyio.to_thread.run_sync(
-                    func, *args, limiter=self._execution, abandon_on_cancel=False
+                    _timed, *args, limiter=self._execution, abandon_on_cancel=False
                 )
             # ``result`` stays _UNSET only if the deadline fired before the callable
             # started (run_sync shields once started, so a started call always sets
@@ -147,9 +160,22 @@ class DbExecutionGate:
                     "db gate admission timeout (%.2fs) for %s", deadline, label
                 )
                 raise DbAdmissionError("admission_timeout")
-            admitted = time.monotonic() - t0
-            if admitted > deadline * 0.5:
-                _log.info("db gate slow admission %.3fs for %s", admitted, label)
+            done = time.monotonic()
+            wait_s = (started_at[0] - t0) if started_at else (done - t0)
+            exec_s = (done - started_at[0]) if started_at else 0.0
+            if wait_s > deadline * 0.5:
+                _log.info(
+                    "db gate slow admission wait %.3fs for %s (waiting for a worker "
+                    "slot; raise db_max_concurrent_execution if persistent)",
+                    wait_s,
+                    label,
+                )
+            if exec_s > _SLOW_EXECUTION_S:
+                _log.info(
+                    "db gate slow execution %.3fs for %s (the DuckDB query itself)",
+                    exec_s,
+                    label,
+                )
             return result  # type: ignore[no-any-return]
         finally:
             self._in_gate -= 1

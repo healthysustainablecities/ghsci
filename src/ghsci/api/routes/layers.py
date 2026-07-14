@@ -12,6 +12,7 @@ analysis run can't wedge or starve these reads.
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -41,6 +42,8 @@ from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
 
 router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
+
+_log = logging.getLogger(__name__)
 
 _LAYERS_CACHE_CONTROL = "private, max-age=0, must-revalidate"
 
@@ -170,6 +173,24 @@ async def get_layers_manifest(
                 return etagged_json(
                     payload, request, cache_control=_LAYERS_CACHE_CONTROL
                 )
+            # Cache MISS — this forces the slow (~15-25s) per-project rebuild that
+            # holds _GLOBAL_LOCK and slows every concurrent request. Log why, so a
+            # perpetual miss (the manifest should serve from cache after the first
+            # build) is diagnosable in production instead of silently rebuilding.
+            miss_reason = (
+                "no_row"
+                if cached is None
+                else "version_mismatch"
+                if cached.get("version") != version
+                else "shape_invalid"
+            )
+            _log.info(
+                "layers manifest cache MISS (%s) for project %s version %s — rebuilding",
+                miss_reason,
+                pid,
+                version,
+                extra={"cached_version": (cached or {}).get("version")},
+            )
 
         # Cache miss/stale AND a SUBPROCESS holds the project DB — we can't open it to
         # rebuild now. Serve a minimal manifest flagged compute_running so the UI waits.
