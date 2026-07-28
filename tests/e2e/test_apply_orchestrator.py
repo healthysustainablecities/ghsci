@@ -684,15 +684,18 @@ def test_prepare_marks_run_failed_when_scratch_mkdir_raises(
 
 
 @pytest.mark.e2e
-def test_concurrent_applies_create_at_most_one_active_run(
+@pytest.mark.asyncio
+async def test_concurrent_applies_create_at_most_one_active_run(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     stub_apply_chain,
 ) -> None:
     """Regression (Codex M6 review #8): the find-then-open window
-    must be atomic. Fire many concurrent ``POST /apply`` calls
-    against the same project from threads; assert exactly one new
-    run was created across all of them.
+    must be atomic. Fire many concurrent ``POST /apply`` calls through
+    an async ASGI client; assert exactly one new run was created across
+    all of them. A shared synchronous ``TestClient`` is deliberately not
+    used here: its per-request blocking portals deadlock under threaded use
+    before the requests reach the application.
 
     The earlier code path used ``find_in_flight`` then later
     ``open_run`` with no transaction between, relying on single-
@@ -710,8 +713,10 @@ def test_concurrent_applies_create_at_most_one_active_run(
     the slowdown, the population apply terminates in <100ms and
     later requests legitimately see "no in-flight" between waves,
     masking the bug we're protecting against."""
-    import concurrent.futures
+    import asyncio
     import time as _time
+
+    import httpx
 
     from ghsci.orchestration import Orchestrator
 
@@ -728,11 +733,28 @@ def test_concurrent_applies_create_at_most_one_active_run(
 
     n = 8
 
-    def _fire() -> dict:
-        return client.post(f"/api/v1/projects/{pid}/apply", json=payload).json()
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-        bodies = list(pool.map(lambda _: _fire(), range(n)))
+    transport = httpx.ASGITransport(app=client.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+    ) as async_client:
+        responses = await asyncio.gather(
+            *(
+                async_client.post(
+                    f"/api/v1/projects/{pid}/apply",
+                    json=payload,
+                    # Wait for the winning dispatch to finish before the backend fixture
+                    # closes. Losing requests return the shared in-flight run
+                    # immediately; all requests are launched together by gather.
+                    headers={"Prefer": "wait=2"},
+                )
+                for _ in range(n)
+            )
+        )
+    assert all(response.status_code == 202 for response in responses), [
+        (response.status_code, response.text) for response in responses
+    ]
+    bodies = [response.json() for response in responses]
 
     # All N concurrent requests must converge on ONE run_id —
     # the first wins ``open_run_if_none_in_flight``, the rest see

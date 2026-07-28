@@ -199,7 +199,7 @@ Both v2 strategies conserve raster mass and land ~+7 % over legacy — i.e. they
 
    **Measured, not asserted.** Replaying legacy's chain on its own lattice reproduces **98 %**
    of its published population grid *cell-for-cell* (3 668 / 3 742 cells with an identical
-   integer count) — `data_parity/test_legacy_population_replication.py`. The published *total*
+   integer count) — `data_parity/legacy_population_replication.py`. The published *total*
    is still 0.81 % out, because GDAL's `Translate(projWin=…)` window snapping is not reproduced;
    that is a bit-exactness gap, not a mechanism gap. Rescaling the counts by the cell-area ratio
    recovers the mass, confirming the cause from the other direction.

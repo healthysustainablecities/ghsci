@@ -472,7 +472,7 @@ Defines the **project's analysis region** as one feature row of type `region`.
 
 `src/ghsci/loaders/builtins/raster_grid.py`
 
-Vectorises a raster (typically population) into `grid_cell` features and emits
+Allocates a raster (typically population) to the selected grid representation and emits
 one observation per cell. The population raster is either uploaded (`source_path`)
 or auto-fetched for the AOI (`fetch`) — see `LOADER_CONFIGURATION.md` "Population
 source modes".
@@ -488,23 +488,28 @@ source modes".
 | `band` | `int` | `1` | 1-indexed band. |
 | `attribute_key` | `str` | `"raster_value"` | Observation `attribute_key`. Use `"population_total"` for GHS-POP, `"elevation_m"` for DEMs, etc. |
 | `unit` | `str` | `"raster_unit"` | Observation `unit`. |
-| `nodata` | `float \| None` | `None` | Override raster's embedded NoData. `None` honours metadata. NoData pixels emit no row. |
+| `nodata` | `float \| None` | `None` | Override raster's embedded NoData. `None` honours metadata. Emission follows `nodata_policy`; participating cells are never silently dropped. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `"intersect"` | `"intersect"`: every pixel whose geometry touches the region (modern). `"centroid"`: only pixels whose centroid is inside (legacy v0 convention; faster). |
 | `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose **acquisition**-region coverage < this fraction (0–1). An acquisition-side filter — *not* a boundary-weighting rule. Analytical boundary treatment is fractional and automatic: every cell carries `attributes_json.analysis_region_overlap_fraction` and contributes its population in proportion to it. The old all-or-nothing 10 % membership test is gone. |
 | `nodata_policy` | `Literal["zero","error","missing"]` | `error` | What the source product's NoData *means*: `zero` (unpopulated — ocean/outside the modelled extent; only where the product documents it, as the shipped population presets do), `error` (safe default — refuse to guess), `missing` (unknown; the cell is emitted with a null observation and the regional aggregate refuses). |
 | `threshold` | `Threshold` | `{enabled:false}` | Drop cells whose stamped value (after optional rounding) is below `value`, in the ingestion Filter phase. Off by default (grid built complete). Set `{enabled:true, value:1.0}` to drop sub-1-person cells. |
-| `round_value` | `bool` | `False` | When `True`, emit `round(raw)` as the value (whole-person counts). |
-| `grid_method` | `Literal["raster_pixels","metric_regular"]` | `"raster_pixels"` | Grid construction strategy. See table below. |
+| `round_value` | `bool` | `False` | Raster-pixel compatibility option. Allocated grids reject it because rounding breaks count conservation. |
+| `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | `"raster_pixels"` | Grid construction strategy. See table below. |
+| `active_grid_name` | `str \| None` | `None` | Required by canonical mode; immutable grid-registry name such as `g1_mollweide_100m`. |
+| `dataset_id` | `str \| None` | `None` | Required by canonical mode; certified dataset identity, or `custom:<lowercase SHA-256>` for an operator declaration bound to the source bytes. |
+| `value_semantics` | `Literal["count","density"] \| None` | `None` | Metric and canonical allocation accept only explicit `count`; never inferred from filename or unit. |
 | `grid_size_m` | `float \| None` | `None` | Fishnet cell size in metres. Required when `grid_method="metric_regular"` (common default `100.0`). |
-| `grid_crs` | `str \| None` | `None` | Metric CRS the `metric_regular` fishnet is built in. Falls back to `ProjectConfig.metric_crs`. Should be equal-area (e.g. `"EPSG:5635"` for Europe). |
+| `grid_crs` | `str \| None` | `None` | Projected, metre-based CRS for `metric_regular`; geographic and non-metre CRSs are rejected. When unset, the region selects its local UTM CRS. |
 | `validate_as_cog` | `bool` | `True` | Run `rio-cogeo` COG-validation before reading. Set `False` for dev workflows with plain GeoTIFFs. |
+| `stac_metadata` | `dict \| None` | `None` | Optional authoritative STAC asset metadata; canonical mode validates Projection/Raster extension fields against the opened raster and records absence as a provenance warning. |
 
 **`grid_method` comparison:**
 
 | Method | What it does | Use when |
 |---|---|---|
 | `"raster_pixels"` | One `grid_cell` per raster pixel in the raster's native CRS (typically Mollweide for GHS-POP) | Default / modern v2. Fastest. |
-| `"metric_regular"` | Tessellate a fishnet in `grid_crs` at `grid_size_m`; area-weight pixels into cells | Uniform metric analysis grid (mass-conserving), decoupled from raster resolution |
+| `"metric_regular"` | Tessellate a project-local fishnet in `grid_crs` at `grid_size_m`; area-weight pixels into cells | Uniform metric grid within a project; not the retired v0 warp |
+| `"canonical"` | Allocate certified population counts to a registered, content-addressed equal-area lattice; enforce local and global conservation | Opt-in stable scientific cell identity and governed population accounting |
 
 ### 5.3 `NetworkLoaderParams`
 

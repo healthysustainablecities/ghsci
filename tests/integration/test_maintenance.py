@@ -1,5 +1,4 @@
-"""Tier 4 — ``DuckdbBackend.reset_project`` / ``delete_all_projects`` + the
-``maintenance_service.factory_reset`` filesystem composition.
+"""Tier 4 — ``DuckdbBackend.reset_project`` and online factory-reset composition.
 
 Exercises the real two-tier + filesystem paths the Memory-backed e2e cannot:
 per-project DB/artifact removal, cached-connection eviction, the in-flight 409
@@ -15,8 +14,9 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 
-from ghsci.api import maintenance_service as svc
+from ghsci.api import create_app
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
@@ -161,7 +161,13 @@ def test_factory_reset_deletes_all_projects_and_clears_fs(
     dl.write_bytes(b"osm")
     assert len(backend.project_config.list_projects()) == 2
 
-    svc.factory_reset(backend, deployment)
+    app = create_app(backend)
+    app.state.deployment = deployment
+    response = TestClient(app).post(
+        "/api/v1/system/reset",
+        json={"reseed_builtin_examples": False},
+    )
+    assert response.status_code == 204, response.text
 
     assert backend.project_config.list_projects() == []
     for pid in (pid_a, pid_b):
@@ -193,7 +199,10 @@ def test_factory_reset_reseeds_builtin_example_when_enabled(tmp_path: Path) -> N
     b = DuckdbBackend(dep)
     try:
         _seed_applied_project(b, tmp_path, codename="alpha")
-        svc.factory_reset(b, dep)
+        app = create_app(b)
+        app.state.deployment = dep
+        response = TestClient(app).post("/api/v1/system/reset")
+        assert response.status_code == 204, response.text
         codenames = [p.codename for p in b.project_config.list_projects()]
         assert codenames == [LAS_PALMAS_EXAMPLE_CODENAME]  # only the re-seeded example
     finally:
@@ -223,8 +232,10 @@ def test_factory_reset_blocked_by_in_flight_run(
     dl.parent.mkdir(parents=True, exist_ok=True)
     dl.write_bytes(b"osm")
 
-    with pytest.raises(ProjectInUseError):
-        svc.factory_reset(backend, deployment)
+    app = create_app(backend, reconcile_at_startup=False)
+    app.state.deployment = deployment
+    response = TestClient(app).post("/api/v1/system/reset")
+    assert response.status_code == 409, response.text
     # Guard fired BEFORE any deletion or fs clear.
     assert backend.project_config.get_project(pid).id == pid
     assert dl.exists()

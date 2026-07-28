@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -99,6 +99,9 @@ class CuratedWriteBatch(BaseModel):
     features: list[FeatureWrite] = []
     observations: list[ObservationWrite] = []
     relationships: list[RelationshipWrite] = []
+    # Run-level diagnostics/provenance. Persisted on ingestion_run, never copied
+    # into every feature or observation.
+    details_json: dict[str, Any] = Field(default_factory=dict)
 
 
 class LoaderContext(BaseModel):
@@ -149,6 +152,18 @@ class LoaderContext(BaseModel):
     # ``_artifact_cache.durable_base(..., tier=1)``. ``None`` (legacy
     # callers / tests) degrades to per-run scratch (re-download each run).
     cache_dir: Path | None = None
+
+    # ``DeploymentConfig.cache.enabled`` — the global caching kill switch. Threaded
+    # here so a loader that manages a process-global cache (the NetworkLoader's osmnx
+    # HTTP cache) can honour it independently of ``cache_dir`` being set (production
+    # passes a cache root regardless). ``True`` (default) preserves current behaviour;
+    # population/GTFS ignore this field, so their shared ``cache_dir`` contract is
+    # unchanged.
+    cache_enabled: bool = True
+
+    # SHA-256 of the external source bytes when the loader declares a source
+    # fingerprint. Threaded from the runner so provenance does not re-read the file.
+    source_content_sha256: str | None = None
 
     # Per-loader input fingerprint = the runner's idempotency material
     # (params + upstream ingestion ids + source content). The default

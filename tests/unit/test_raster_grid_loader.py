@@ -142,6 +142,16 @@ def test_params_min_intersection_pct_range() -> None:
 
 
 @pytest.mark.unit
+def test_stac_metadata_is_not_silently_ignored_by_legacy_modes() -> None:
+    with pytest.raises(ValidationError, match="validated and persisted only"):
+        RasterGridLoaderParams(
+            source_path="/x.tif",
+            feature_type_id=str(uuid4()),
+            stac_metadata={},
+        )
+
+
+@pytest.mark.unit
 def test_params_centroid_mode_rejects_min_intersection() -> None:
     """Centroid inclusion is binary — min_intersection_pct is meaningless."""
     with pytest.raises(ValidationError, match="centroid"):
@@ -875,6 +885,7 @@ def test_metric_regular_cells_carry_both_overlap_fractions(tmp_path: Path) -> No
         unit="people",
         nodata_policy="zero",
         grid_method="metric_regular",
+        value_semantics="count",
         grid_size_m=100_000.0,
         grid_crs="EPSG:3857",
     )
@@ -892,9 +903,120 @@ def test_metric_regular_cells_carry_both_overlap_fractions(tmp_path: Path) -> No
     assert any(0.0 < frac < 0.999 for frac in fractions)
     feat = batch.features[0]
     assert feat.attributes_json["grid_method"] == "metric_regular"
+    grid_id = feat.attributes_json["grid_id"]
+    assert len(grid_id) == 64
+    assert feat.attributes_json["cell_key"].startswith(f"{grid_id}:")
+    assert feat.source_record_ref.startswith(f"m{grid_id}_")
     assert "acquisition_region_overlap_fraction" in feat.attributes_json
     assert "area_km2" in feat.attributes_json
     assert "area_intersection_pct" not in feat.attributes_json
+
+
+@pytest.mark.unit
+def test_metric_regular_cell_key_names_the_emitted_geometry(tmp_path: Path) -> None:
+    """The durable key and footprint must use the same southward-row convention."""
+    import pyproj
+    import shapely.ops as sops
+
+    from ghsci.loaders.builtins._grid_registry import GridDefinition
+
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.arange(1, 17, dtype="float32").reshape(4, 4),
+    )
+    grid_crs = "EPSG:3857"
+    grid_size_m = 100_000.0
+    params = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        attribute_key="population_total",
+        unit="people",
+        nodata_policy="zero",
+        grid_method="metric_regular",
+        value_semantics="count",
+        grid_size_m=grid_size_m,
+        grid_crs=grid_crs,
+    )
+    batch = RasterGridLoader().derive(
+        _make_ctx(params.model_dump(), tmp_path),
+        {"region": _make_region_upstream(box(0.5, 0.5, 3.5, 3.5))},
+    )
+    grid = GridDefinition(crs=grid_crs, cell_size_m=grid_size_m)
+    to_grid = pyproj.Transformer.from_crs(
+        "EPSG:4326", grid_crs, always_xy=True
+    ).transform
+    for feature in batch.features:
+        row = int(feature.attributes_json["row"])
+        col = int(feature.attributes_json["col"])
+        assert feature.attributes_json["cell_key"] == grid.cell_key(row, col)
+        footprint = sops.transform(
+            to_grid, shapely.wkb.loads(bytes.fromhex(feature.geometry_wkb_hex))
+        )
+        assert footprint.bounds == pytest.approx(grid.cell_bounds(row, col), abs=1e-6)
+
+
+@pytest.mark.unit
+def test_metric_regular_identity_changes_with_grid_definition(tmp_path: Path) -> None:
+    """Row/col alone cannot identify a cell when CRS or grain changes."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.arange(1, 17, dtype="float32").reshape(4, 4),
+    )
+    region = _make_region_upstream(box(1.5, 1.5, 2.5, 2.5))
+    feature_type_id = str(uuid4())
+
+    def refs(size_m: float) -> tuple[str, set[str]]:
+        params = RasterGridLoaderParams(
+            source_path=str(src_tif),
+            feature_type_id=feature_type_id,
+            attribute_key="population_total",
+            unit="people",
+            nodata_policy="zero",
+            grid_method="metric_regular",
+            value_semantics="count",
+            grid_size_m=size_m,
+            grid_crs="EPSG:3857",
+        )
+        batch = RasterGridLoader().derive(
+            _make_ctx(params.model_dump(), tmp_path), {"region": region}
+        )
+        grid_ids = {str(f.attributes_json["grid_id"]) for f in batch.features}
+        assert len(grid_ids) == 1
+        return grid_ids.pop(), {f.source_record_ref for f in batch.features}
+
+    grid_50, refs_50 = refs(50_000.0)
+    grid_60, refs_60 = refs(60_000.0)
+    assert grid_50 != grid_60
+    assert refs_50.isdisjoint(refs_60)
+
+
+@pytest.mark.unit
+def test_metric_regular_rejects_an_unbounded_candidate_lattice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.loaders.builtins import _raster_grid_strategies as strategies
+
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.arange(1, 17, dtype="float32").reshape(4, 4),
+    )
+    params = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        grid_method="metric_regular",
+        value_semantics="count",
+        grid_size_m=100_000.0,
+        grid_crs="EPSG:3857",
+    )
+    monkeypatch.setattr(strategies, "MAX_MATERIALIZED_GRID_CELLS", 1)
+    with pytest.raises(ValueError, match="city-scale ceiling"):
+        RasterGridLoader().derive(
+            _make_ctx(params.model_dump(), tmp_path),
+            {"region": _make_region_upstream(box(0.5, 0.5, 3.5, 3.5))},
+        )
 
 
 @pytest.mark.unit
@@ -932,6 +1054,7 @@ def test_metric_regular_full_cell_population_is_invariant_to_buffer(
             unit="people",
             nodata_policy="zero",
             grid_method="metric_regular",
+            value_semantics="count",
             grid_size_m=40_000.0,
             grid_crs="EPSG:32631",
         )
@@ -982,13 +1105,52 @@ def test_metric_regular_fails_when_a_cell_outruns_the_raster(tmp_path: Path) -> 
         unit="people",
         nodata_policy="zero",
         grid_method="metric_regular",
+        value_semantics="count",
         grid_size_m=60_000.0,
         grid_crs="EPSG:32631",
     )
-    with pytest.raises(ValueError, match="does not cover the analysis region"):
+    with pytest.raises(ValueError, match="extends beyond the source raster"):
         RasterGridLoader().derive(
             _make_ctx(p.model_dump(), tmp_path),
             {"region": _make_region_upstream(region_polygon)},
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"round_value": True},
+        {"pixel_inclusion": "centroid"},
+        {"min_intersection_pct": 0.5},
+    ],
+)
+def test_metric_regular_rejects_raster_pixel_only_options(
+    overrides: dict[str, Any],
+) -> None:
+    with pytest.raises(ValidationError, match="metric_regular|raster_pixels"):
+        RasterGridLoaderParams(
+            source_path="/x.tif",
+            feature_type_id=str(uuid4()),
+            grid_method="metric_regular",
+            value_semantics="count",
+            grid_size_m=100.0,
+            **overrides,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("semantics", [None, "density"])
+def test_metric_regular_requires_extensive_count_semantics(
+    semantics: str | None,
+) -> None:
+    with pytest.raises(ValidationError, match="value_semantics='count'"):
+        RasterGridLoaderParams(
+            source_path="/x.tif",
+            feature_type_id=str(uuid4()),
+            grid_method="metric_regular",
+            grid_size_m=100.0,
+            value_semantics=semantics,  # type: ignore[arg-type]
         )
 
 
@@ -1011,6 +1173,7 @@ def test_metric_regular_without_grid_crs_uses_auto_utm(tmp_path: Path) -> None:
         attribute_key="population_total",
         unit="people",
         grid_method="metric_regular",
+        value_semantics="count",
         grid_size_m=100_000.0,
         # grid_crs intentionally omitted
     )
@@ -1023,6 +1186,60 @@ def test_metric_regular_without_grid_crs_uses_auto_utm(tmp_path: Path) -> None:
     assert all(
         f.attributes_json["grid_method"] == "metric_regular" for f in batch.features
     )
+
+
+@pytest.mark.unit
+def test_metric_regular_runs_against_a_projected_raster(tmp_path: Path) -> None:
+    """``metric_regular`` over a raster in a PROJECTED CRS — the shipped population case.
+
+    Regression: the strategy passed a bare ``Polygon`` to ``densify_segment_length_m``,
+    which iterates its samples, so any projected raster raised ``TypeError: 'Polygon'
+    object is not iterable``. Nothing caught it because a geographic raster returns early
+    via ``_is_epsg_4326`` before the loop, and every other ``metric_regular`` test here
+    uses EPSG:4326 — so the entire corpus was blind to the one CRS class that reaches it.
+    GHS-POP, the product this mode exists to grid, is ESRI:54009.
+    """
+    import pyproj
+    import shapely.ops as sops
+
+    src_tif = tmp_path / "mollweide.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.arange(1, 65, dtype="float32").reshape(8, 8),
+        origin=(0.0, 8000.0),
+        pixel_size=1000.0,
+        crs="ESRI:54009",
+    )
+    to_4326 = pyproj.Transformer.from_crs(
+        "ESRI:54009", "EPSG:4326", always_xy=True
+    ).transform
+    # A small region in the middle of the raster, with margin on every side: the fishnet
+    # is anchored to the auto-UTM origin, so its cells do NOT nest in the Mollweide
+    # raster and a boundary cell can reach a full cell-width past the region. Without
+    # the margin the extent guard fires — correctly — and masks what this test is for.
+    region_polygon = sops.transform(to_4326, box(3000.0, 3000.0, 5000.0, 5000.0))
+
+    params = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        attribute_key="population_total",
+        unit="people",
+        grid_method="metric_regular",
+        value_semantics="count",
+        grid_size_m=1000.0,
+    )
+    batch = RasterGridLoader().derive(
+        _make_ctx(params.model_dump(), tmp_path),
+        {"region": _make_region_upstream(region_polygon)},
+    )
+    assert batch.features
+    assert all(
+        f.attributes_json["grid_method"] == "metric_regular" for f in batch.features
+    )
+    # Area weighting still conserves: the fishnet covers only part of the raster, so the
+    # allocated total must be positive and no more than the source's.
+    allocated = sum(obs.value_numeric or 0.0 for obs in batch.observations)
+    assert 0.0 < allocated <= sum(range(1, 65)) + 1e-9
 
 
 # ---- external_file_reports (raw-zone inventory hook) ----------------------
@@ -1082,6 +1299,7 @@ def _mixed_nodata_metric_batch(tmp_path: Path, policy: str) -> Any:
         unit="people",
         nodata_policy=policy,  # type: ignore[arg-type]
         grid_method="metric_regular",
+        value_semantics="count",
         grid_size_m=200_000.0,
         grid_crs="EPSG:32631",
     )
@@ -1124,3 +1342,305 @@ def test_missing_nodata_policy_nulls_a_partially_covered_cell(tmp_path: Path) ->
 def test_error_nodata_policy_rejects_a_partially_covered_cell(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="nodata_policy"):
         _mixed_nodata_metric_batch(tmp_path, "error")
+
+
+@pytest.mark.unit
+def test_derive_rejects_rotated_sheared_raster(tmp_path: Path) -> None:
+    # pixel_box builds cells from the pixel size + origin only, so a rotated/sheared
+    # (non-north-up) affine would silently mis-cell. The loader must fail loud.
+    path = tmp_path / "rotated.tif"
+    pixels = np.array([[1.0, 2.0], [3.0, 4.0]], dtype="float64")
+    sheared = rasterio.Affine(1.0, 0.1, 0.0, 0.1, -1.0, 4.0)  # b=0.1, d=0.1
+    profile: dict[str, Any] = {
+        "driver": "GTiff",
+        "height": pixels.shape[0],
+        "width": pixels.shape[1],
+        "count": 1,
+        "dtype": pixels.dtype,
+        "crs": "EPSG:4326",
+        "transform": sheared,
+    }
+    with rasterio.open(path, "w", **profile) as dst:
+        dst.write(pixels, 1)
+
+    region = box(0.0, 0.0, 2.0, 2.0)
+    ctx = _make_ctx(
+        {
+            "source_path": str(path),
+            "feature_type_id": str(FeatureTypeId(uuid4())),
+            "attribute_key": "population_total",
+            "unit": "people",
+            "nodata_policy": "zero",
+        },
+        tmp_path,
+    )
+    with pytest.raises(ValueError, match="rotated/sheared"):
+        RasterGridLoader().derive(ctx, {"region": _make_region_upstream(region)})
+
+
+# ---- Track A: vectorised == scalar byte-parity -----------------------
+
+
+def _call_scalar_and_vectorized(
+    params: Any, ctx: LoaderContext, region_4326: Any
+) -> tuple[Any, Any]:
+    from ghsci.loaders.builtins._raster_grid_core import (
+        _iterate_pixels_scalar_reference,
+        iterate_pixels_vectorized,
+    )
+    from ghsci.storage.ids import FeatureId
+
+    ft = FeatureTypeId(uuid4())
+    rid = FeatureId(uuid4())
+    scalar = _iterate_pixels_scalar_reference(ctx, params, region_4326, ft, rid)
+    vector = iterate_pixels_vectorized(ctx, params, region_4326, ft, rid)
+    return scalar, vector
+
+
+def _projected_raster_and_region(tmp_path: Path) -> tuple[Path, Any]:
+    """A small EPSG:32628 (UTM 28N) raster near Las Palmas + a 4326 region that,
+    reprojected into the raster, straddles it — exercises densified reprojection."""
+    import pyproj
+    import shapely.ops
+
+    path = tmp_path / "utm.tif"
+    pixels = np.array(
+        [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0], [70.0, 80.0, 90.0]], dtype="float64"
+    )
+    _make_synthetic_raster(
+        path,
+        pixels=pixels,
+        origin=(456000.0, 3100000.0),
+        pixel_size=100.0,
+        crs="EPSG:32628",
+    )
+    with rasterio.open(path) as src:
+        bounds = src.bounds
+        to_4326 = pyproj.Transformer.from_crs(
+            src.crs, "EPSG:4326", always_xy=True
+        ).transform
+    footprint = shapely.ops.transform(to_4326, box(*bounds))
+    # Shrink toward the centroid so some cells fall on the region boundary.
+    region = footprint.intersection(footprint.centroid.buffer(0.0011))
+    return path, region
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("pixel_inclusion", ["intersect", "centroid"])
+@pytest.mark.parametrize("nodata_policy", ["zero", "missing"])
+@pytest.mark.parametrize("round_value", [False, True])
+def test_vectorized_iterate_pixels_is_byte_identical_4326(
+    tmp_path: Path, pixel_inclusion: str, nodata_policy: str, round_value: bool
+) -> None:
+    path = tmp_path / "r.tif"
+    pixels = np.array(
+        [
+            [1.4, 2.6, -999.0, 4.0],
+            [5.5, 6.5, 7.0, 8.0],
+            [9.0, 10.0, 11.0, 12.0],
+            [13.0, 14.0, 15.0, 16.0],
+        ],
+        dtype="float64",
+    )
+    _make_synthetic_raster(path, pixels=pixels, nodata=-999.0)
+    region = box(0.6, 0.6, 3.4, 3.4)  # interior + boundary cells
+    params = RasterGridLoaderParams.model_validate(
+        {
+            "source_path": str(path),
+            "feature_type_id": str(FeatureTypeId(uuid4())),
+            "attribute_key": "population_total",
+            "unit": "people",
+            "nodata_policy": nodata_policy,
+            "pixel_inclusion": pixel_inclusion,
+            "round_value": round_value,
+        }
+    )
+    ctx = _make_ctx(params.model_dump(), tmp_path)
+    scalar, vector = _call_scalar_and_vectorized(params, ctx, region)
+    assert scalar == vector
+    assert len(scalar[0]) > 0  # actually emitted something
+
+
+@pytest.mark.unit
+def test_vectorized_iterate_pixels_is_byte_identical_projected(tmp_path: Path) -> None:
+    path, region = _projected_raster_and_region(tmp_path)
+    params = RasterGridLoaderParams.model_validate(
+        {
+            "source_path": str(path),
+            "feature_type_id": str(FeatureTypeId(uuid4())),
+            "attribute_key": "population_total",
+            "unit": "people",
+            "nodata_policy": "zero",
+        }
+    )
+    ctx = _make_ctx(params.model_dump(), tmp_path)
+    scalar, vector = _call_scalar_and_vectorized(params, ctx, region)
+    assert scalar == vector
+    assert len(scalar[0]) > 0
+
+
+@pytest.mark.unit
+def test_vectorized_iterate_pixels_min_intersection_pct_parity(tmp_path: Path) -> None:
+    path = tmp_path / "r.tif"
+    pixels = np.arange(1, 17, dtype="float64").reshape(4, 4)
+    _make_synthetic_raster(path, pixels=pixels)
+    region = box(0.6, 0.6, 3.4, 3.4)
+    params = RasterGridLoaderParams.model_validate(
+        {
+            "source_path": str(path),
+            "feature_type_id": str(FeatureTypeId(uuid4())),
+            "attribute_key": "population_total",
+            "unit": "people",
+            "nodata_policy": "zero",
+            "min_intersection_pct": 0.5,
+        }
+    )
+    ctx = _make_ctx(params.model_dump(), tmp_path)
+    scalar, vector = _call_scalar_and_vectorized(params, ctx, region)
+    assert scalar == vector
+
+
+@pytest.mark.unit
+def test_vectorized_iterate_pixels_error_policy_parity(tmp_path: Path) -> None:
+    # Both paths must raise identically on a NoData pixel inside the analysis region.
+    path = tmp_path / "r.tif"
+    pixels = np.array([[1.0, -999.0], [3.0, 4.0]], dtype="float64")
+    _make_synthetic_raster(path, pixels=pixels, nodata=-999.0)
+    region = box(0.0, 2.0, 2.0, 4.0)  # covers the whole raster
+    params = RasterGridLoaderParams.model_validate(
+        {
+            "source_path": str(path),
+            "feature_type_id": str(FeatureTypeId(uuid4())),
+            "attribute_key": "population_total",
+            "unit": "people",
+            "nodata_policy": "error",
+        }
+    )
+    ctx = _make_ctx(params.model_dump(), tmp_path)
+    from ghsci.loaders.builtins._raster_grid_core import (
+        _iterate_pixels_scalar_reference,
+        iterate_pixels_vectorized,
+    )
+    from ghsci.storage.ids import FeatureId
+
+    ft = FeatureTypeId(uuid4())
+    rid = FeatureId(uuid4())
+    with pytest.raises(ValueError, match="no data"):
+        _iterate_pixels_scalar_reference(ctx, params, region, ft, rid)
+    with pytest.raises(ValueError, match="no data"):
+        iterate_pixels_vectorized(ctx, params, region, ft, rid)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("pixel_inclusion", ["intersect", "centroid"])
+@pytest.mark.parametrize("nodata_policy", ["zero", "missing"])
+def test_vectorized_multi_stripe_is_byte_identical_and_row_major(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pixel_inclusion: str,
+    nodata_policy: str,
+) -> None:
+    # Force many stripes so the stripe loop is genuinely exercised: output must stay
+    # byte-identical to the single-read scalar path AND globally row-major.
+    from ghsci.loaders.builtins import _raster_grid_core as core
+
+    path = tmp_path / "r.tif"
+    pixels = np.arange(1, 65, dtype="float64").reshape(8, 8)
+    pixels[3, 3] = -999.0  # NoData inside the region
+    _make_synthetic_raster(path, pixels=pixels, origin=(0.0, 8.0), nodata=-999.0)
+    region = box(0.5, 0.5, 7.5, 7.5)
+    params = RasterGridLoaderParams.model_validate(
+        {
+            "source_path": str(path),
+            "feature_type_id": str(FeatureTypeId(uuid4())),
+            "attribute_key": "population_total",
+            "unit": "people",
+            "nodata_policy": nodata_policy,
+            "pixel_inclusion": pixel_inclusion,
+        }
+    )
+    ctx = _make_ctx(params.model_dump(), tmp_path)
+    from ghsci.storage.ids import FeatureId
+
+    ft = FeatureTypeId(uuid4())
+    rid = FeatureId(uuid4())
+
+    scalar = core._iterate_pixels_scalar_reference(ctx, params, region, ft, rid)
+    monkeypatch.setattr(core, "_MAX_STRIPE_PIXELS", 8)  # 1 row per stripe
+    vector = core.iterate_pixels_vectorized(ctx, params, region, ft, rid)
+
+    assert scalar == vector, "multi-stripe output diverged from the scalar reference"
+    rows_cols = [
+        (f.attributes_json["row"], f.attributes_json["col"]) for f in vector[0]
+    ]
+    assert rows_cols == sorted(rows_cols), "emission is not globally row-major"
+
+
+@pytest.mark.unit
+def test_vectorized_multi_stripe_error_policy_raises_on_first_row_major_pixel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two NoData pixels in different stripes: the error must name the FIRST in
+    # row-major order, not whichever stripe happens to be processed.
+    from ghsci.loaders.builtins import _raster_grid_core as core
+
+    path = tmp_path / "r.tif"
+    pixels = np.arange(1, 65, dtype="float64").reshape(8, 8)
+    pixels[2, 5] = -999.0  # earlier in row-major order
+    pixels[6, 1] = -999.0
+    _make_synthetic_raster(path, pixels=pixels, origin=(0.0, 8.0), nodata=-999.0)
+    region = box(0.0, 0.0, 8.0, 8.0)
+    params = RasterGridLoaderParams.model_validate(
+        {
+            "source_path": str(path),
+            "feature_type_id": str(FeatureTypeId(uuid4())),
+            "attribute_key": "population_total",
+            "unit": "people",
+            "nodata_policy": "error",
+        }
+    )
+    ctx = _make_ctx(params.model_dump(), tmp_path)
+    from ghsci.storage.ids import FeatureId
+
+    monkeypatch.setattr(core, "_MAX_STRIPE_PIXELS", 8)  # 1 row per stripe
+    with pytest.raises(ValueError, match=r"px_2_5"):
+        core.iterate_pixels_vectorized(
+            ctx, params, region, FeatureTypeId(uuid4()), FeatureId(uuid4())
+        )
+
+
+@pytest.mark.unit
+def test_stripe_height_aligns_to_block_height_and_covers_window(
+    tmp_path: Path,
+) -> None:
+    from rasterio.windows import Window
+
+    from ghsci.loaders.builtins._raster_grid_core import (
+        iter_region_stripes,
+        stripe_height,
+    )
+
+    path = tmp_path / "r.tif"
+    _make_synthetic_raster(
+        path, pixels=np.arange(1, 65, dtype="float64").reshape(8, 8), origin=(0.0, 8.0)
+    )
+    params = RasterGridLoaderParams.model_validate(
+        {
+            "source_path": str(path),
+            "feature_type_id": str(FeatureTypeId(uuid4())),
+            "attribute_key": "population_total",
+            "unit": "people",
+        }
+    )
+    with rasterio.open(path) as src:
+        window = Window(0, 0, 8, 8)
+        block_h = src.block_shapes[0][0]
+        # A tiny budget still yields at least one whole block row.
+        assert stripe_height(src, window, max_stripe_pixels=1) == block_h
+        # Stripes tile the window exactly, in increasing row order, full width.
+        stripes = list(iter_region_stripes(src, params, window, max_stripe_pixels=16))
+        offs = [int(s.row_off) for _, s, _ in stripes]
+        assert offs == sorted(offs)
+        assert all(int(s.width) == 8 for _, s, _ in stripes)
+        assert sum(int(s.height) for _, s, _ in stripes) == 8
+        assert sum(d.shape[0] * d.shape[1] for d, _, _ in stripes) == 64

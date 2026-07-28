@@ -95,7 +95,7 @@ def las_palmas_example_config(
       Measured, not asserted: replaying legacy's chain on its own lattice
       reproduces **98 %** of its published population grid cell-for-cell (same
       cell, same integer count) — see
-      ``data_parity/test_legacy_population_replication.py``. The CRS change itself
+      ``data_parity/legacy_population_replication.py``. The CRS change itself
       cannot lose mass (Mollweide and EPSG:5635 are both equal-area; the warp
       costs ~0.4 %).
 

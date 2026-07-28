@@ -43,21 +43,50 @@ BUILTIN_EXAMPLE_CODENAMES: frozenset[str] = frozenset(
 )
 
 
-def reconcile_builtin_examples(backend: GlobalBackend) -> None:
+def reconcile_builtin_examples(backend: GlobalBackend, *, strict: bool = False) -> None:
     """Reconcile every built-in example fixture against its frozen definition.
 
-    Safe to run on every startup: a current fixture costs one no-op
-    ``save_draft`` + one read; a drifted or absent one is healed. Each fixture is
-    isolated in its own try/except so a single broken factory never crashes boot.
+    ``strict=False`` (startup): safe to run on every boot — a current fixture costs one
+    no-op ``save_draft`` + one read; a drifted/absent one is healed; each fixture is
+    isolated so a single broken factory never crashes boot.
+
+    ``strict=True`` (factory reset): attempt every fixture, then RAISE an aggregate if
+    any failed OR any expected fixture is still absent — so a reset that asked to
+    re-seed never reports success while the example is missing. ``ProjectInUseError``
+    (swallowed at startup) also propagates here.
     """
+    failures: list[Exception] = []
     for factory in BUILTIN_EXAMPLES:
         try:
-            _reconcile_one(backend, factory())
-        except Exception:  # noqa: BLE001 - a fixture must never crash startup
-            _log.exception("failed to reconcile a built-in example fixture")
+            _reconcile_one(backend, factory(), strict=strict)
+        except Exception as exc:  # noqa: BLE001 - a fixture must never crash startup
+            if strict:
+                failures.append(exc)
+            else:
+                _log.exception("failed to reconcile a built-in example fixture")
+    if not strict:
+        return
+    if failures:
+        raise BuiltinExampleReseedError(
+            f"strict built-in example reseed failed: {failures!r}"
+        )
+    present = {p.codename for p in backend.project_config.list_projects()}
+    missing = BUILTIN_EXAMPLE_CODENAMES - present
+    if missing:
+        raise BuiltinExampleReseedError(
+            f"strict reseed left built-in example(s) missing: {sorted(missing)}"
+        )
 
 
-def _reconcile_one(backend: GlobalBackend, desired: ProjectConfig) -> None:
+class BuiltinExampleReseedError(RuntimeError):
+    """A strict (factory-reset) built-in-example reseed did not converge — at least
+    one fixture failed or is still absent. The caller reports the reset as failed and
+    safely retryable."""
+
+
+def _reconcile_one(
+    backend: GlobalBackend, desired: ProjectConfig, *, strict: bool = False
+) -> None:
     desired_hash = hash_project_config(desired)[1]
     # Same serialization the ``GET /config/example`` endpoint serves, so a
     # re-hydrated draft round-trips identically.
@@ -114,7 +143,10 @@ def _reconcile_one(backend: GlobalBackend, desired: ProjectConfig) -> None:
         )
     except ProjectInUseError:
         # A run is advancing this project right now; wiping it out would corrupt
-        # state. Leave it — the next startup heals it.
+        # state. At startup we skip (the next startup heals it); under a strict
+        # factory-reset reseed this must surface so the reset is reported failed.
+        if strict:
+            raise
         _log.warning(
             "built-in example %r drifted but a run is in flight; "
             "skipping data reset (heals next startup)",

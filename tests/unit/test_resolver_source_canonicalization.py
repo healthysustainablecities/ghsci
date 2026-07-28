@@ -56,13 +56,16 @@ def _uploaded_pop() -> Any:
 
 
 @pytest.mark.unit
-def test_population_citation_uses_resolved_preset_metadata(
+def test_population_catalog_row_is_a_stable_logical_slot(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    """A WorldPop-preset population source must register WorldPop provenance.
-    The raw selection carries no metadata (it lives on the preset), and the
-    old code fell back to a hardcoded "GHS-POP"/"© JRC" citation — wrong
-    provenance for WorldPop."""
+    """The mutable/current source group must not impersonate one product.
+
+    Canonical product provenance is immutable on each ingestion-run allocation
+    manifest. Keeping the catalog row generic allows the source-scoped orphan
+    sweep to retire the previous active grid when a project switches products,
+    without rewriting or freezing historical citations.
+    """
     cfg = make_project_config(
         population=make_population_source(
             preset="worldpop_r2025a",
@@ -71,9 +74,9 @@ def test_population_citation_uses_resolved_preset_metadata(
     )
     resolve_apply_args(cfg, project_backend, population_cache_dir=tmp_path / "cache")
     row = _source_row(project_backend, "population")
-    assert row.title == "WorldPop Global Population (R2025A, 100 m)"
-    assert row.attribution == "© WorldPop, University of Southampton"
-    assert any("worldpop" in c.lower() for c in row.citations_json)
+    assert row.title == "Project population raster slot"
+    assert row.attribution == "See ingestion-run allocation manifest"
+    assert row.provider == "population-slot"
 
 
 @pytest.mark.unit

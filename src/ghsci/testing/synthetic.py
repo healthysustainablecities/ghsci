@@ -217,6 +217,14 @@ def seed_synthetic_city(
                         x0, y0, x0 + cell_size, y0 + cell_size
                     ),
                     source_record_ref=f"synth_cell_{i}_{j}",
+                    # The synthetic lattice tiles the analysis region exactly: every
+                    # cell is wholly internal. Production population rollups require
+                    # this explicit multiplier and correctly refuse to guess when it is
+                    # absent; benchmark fixtures must exercise the same contract.
+                    attributes_json={
+                        "acquisition_region_overlap_fraction": 1.0,
+                        "analysis_region_overlap_fraction": 1.0,
+                    },
                     valid_from=now,
                 )
             )

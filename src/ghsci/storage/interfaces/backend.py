@@ -163,6 +163,18 @@ class GlobalBackend(Protocol):
     def delete_indicator_results(self, project_id: ProjectId) -> int: ...
     def delete_all_indicator_results(self) -> int: ...
 
+    def purge_global_state(self) -> None:
+        """Delete every global application row (preserving schema + migrations) — the
+        online factory reset's logical wipe. Refuses (``ProjectInUseError`` → 409) if a
+        run is in flight; closes cached project backends first. Retryable on partial
+        failure. See ``DuckdbBackend.purge_global_state``."""
+        ...
+
+    def close_all_project_backends(self) -> None:
+        """Close + evict every cached per-project handle (release all project-DB file
+        locks). Idempotent."""
+        ...
+
     def unit_of_work(self) -> AbstractContextManager[None]:
         """Open an application-level **Unit of Work** over the global DB: writes
         inside the ``with`` block commit together, or roll back on exception

@@ -18,6 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci._hashing import canonical_digest
 from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.loaders.builtins._population_dataset_registry import (
+    get_population_dataset,
+)
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
@@ -364,6 +367,30 @@ def validate_static_apply_config(
             )
             region_params["path"] = staged_region
             staged_paths.append(staged_region)
+
+    if project_config.population.grid_method == "canonical":
+        dataset_id = pop_params.get("dataset_id")
+        semantics = pop_params.get("value_semantics")
+        if not isinstance(dataset_id, str):
+            raise UnresolvableConfigError(
+                "canonical population allocation requires sources.population.params."
+                "dataset_id (built-in presets provide it automatically)"
+            )
+        try:
+            certification = get_population_dataset(dataset_id)
+        except KeyError as exc:
+            raise UnresolvableConfigError(str(exc.args[0])) from None
+        if semantics != "count" or certification.value_semantics != "count":
+            raise UnresolvableConfigError(
+                "canonical Phase 2 supports value_semantics='count' only"
+            )
+        if certification.certification_kind == "operator_declared":
+            declared_digest = dataset_id.removeprefix("custom:")
+            if pop_sha256 is not None and declared_digest != pop_sha256:
+                raise UnresolvableConfigError(
+                    "custom population dataset_id digest does not match the staged "
+                    f"source bytes: declared {declared_digest}, computed {pop_sha256}"
+                )
 
     # GTFS feeds: merge preset defaults, require source_path, and stage each
     # feed .zip through the uploads sandbox (no-op staging when uploads_dir is
