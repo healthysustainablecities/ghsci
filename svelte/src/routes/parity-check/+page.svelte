@@ -31,8 +31,8 @@
 		<header class="mb-5">
 			<h1 class="text-xl font-semibold">Parity check</h1>
 			<p class="text-muted-foreground mt-1 text-sm">
-				v2 region (city-level) values vs the legacy Las Palmas reference (5000 m gpkg). Δ% = (ours
-				- legacy) / legacy.
+				v2 region (city-level) values vs the legacy Las Palmas reference (5000 m gpkg). Δ% = (ours -
+				legacy) / legacy.
 			</p>
 		</header>
 
@@ -78,7 +78,8 @@
 				>
 					<p class="font-medium">No computed results for this project yet.</p>
 					<p class="mt-0.5 text-xs">
-						The <span class="font-mono">ours</span> column stays empty until the analysis runs. Open the
+						The <span class="font-mono">ours</span> column stays empty until the analysis runs. Open
+						the
 						<a class="font-medium underline" href="/indicators">Indicators</a> page and run Compute, then
 						return here to compare against legacy.
 					</p>

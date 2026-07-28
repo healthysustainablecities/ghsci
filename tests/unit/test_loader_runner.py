@@ -197,6 +197,87 @@ def test_runner_passes_valid_runtime_params_to_derive(
     assert list(results.keys()) == ["runtime_params"]
 
 
+def test_runner_persists_batch_details_on_success(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    backend, project_id = project_backend
+    ftype, src = _seed_feature_type_and_source(
+        backend, type_slug="thing", slot_name="run_details"
+    )
+
+    @source_loader(
+        provider="derived",
+        integration_role="run_details",
+        upstream_loaders=[],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+        produces_feature_types=["thing"],
+    )
+    class _Loader:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            return CuratedWriteBatch(
+                features=[
+                    FeatureWrite(
+                        feature_type_id=ftype.id,
+                        type_slug="thing",
+                        source_id=src.id,
+                        ingestion_run_id=ctx.ingestion_run_id,
+                        geometry_wkb_hex=_POLY_WKB_HEX,
+                        source_record_ref="t0",
+                        valid_from=datetime.now(UTC),
+                    )
+                ],
+                details_json={"allocation_manifest": {"audit": {"passed": True}}},
+            )
+
+    results = _make_runner(backend, project_id, tmp_path).run(
+        [_Loader], sources={"run_details": src.id}
+    )
+
+    row = backend.ingestion_run.get(results["run_details"].ingestion_run_id)
+    assert row.status == "succeeded"
+    assert row.details_json == {"allocation_manifest": {"audit": {"passed": True}}}
+
+
+def test_runner_persists_structured_failure_details(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    backend, project_id = project_backend
+    _, src = _seed_feature_type_and_source(
+        backend, type_slug="thing", slot_name="failed_run_details"
+    )
+
+    class _ConservationError(ValueError):
+        def __init__(self) -> None:
+            super().__init__("allocation conservation failed")
+            self.details_json = {"allocation_manifest": {"audit": {"passed": False}}}
+
+    @source_loader(
+        provider="derived",
+        integration_role="failed_run_details",
+        upstream_loaders=[],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+    )
+    class _Loader:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            raise _ConservationError
+
+    with pytest.raises(_ConservationError):
+        _make_runner(backend, project_id, tmp_path).run(
+            [_Loader], sources={"failed_run_details": src.id}
+        )
+
+    rows = backend.ingestion_run.list_by_source(src.id, status="failed")
+    assert len(rows) == 1
+    assert rows[0].details_json == {"allocation_manifest": {"audit": {"passed": False}}}
+    assert rows[0].error == "allocation conservation failed"
+
+
 class _BrokenExpectations(ExpectationSet):
     """No-arg construction raises: ``required_min`` has no default."""
 

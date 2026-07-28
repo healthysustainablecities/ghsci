@@ -4,36 +4,33 @@
 ``grid_size_m`` metric fishnet over the region and assigns each cell the
 **area-weighted** sum of the raster pixels it covers — a uniform, mass-conserving
 analysis grid decoupled from the raster's native resolution. Split out of
-``raster_grid.py`` so the default raster-native path
-(``_raster_grid_core.iterate_pixels``) and the loader contract stay lean.
+``raster_grid.py`` so the default raster-native vectorized path and the loader
+contract stay lean.
 
-Shares the substrate in ``_raster_grid_core`` (``open_region_window`` /
-``emit_cell`` / ``accept_value`` / ``pixel_box``). ``RasterGridLoaderParams`` is
-referenced only as a type annotation (``TYPE_CHECKING`` import) so this module
-never imports ``raster_grid`` at runtime.
+Shares the exactextract-backed fractional allocator with canonical off-frame
+allocation, so mask, NoData, extent, and coverage rules have one implementation.
+``RasterGridLoaderParams`` is referenced only as a type annotation
+(``TYPE_CHECKING`` import) so this module never imports ``raster_grid`` at runtime.
 """
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any
 
 import shapely
 import shapely.geometry
 
-from ghsci.loaders.builtins._raster_grid_core import (
-    accept_value,
-    emit_cell,
-    open_region_window,
-    pixel_box,
-    resolve_partial_nodata_value,
+from ghsci.loaders.builtins._grid_allocation import (
+    MAX_MATERIALIZED_GRID_CELLS,
+    allocate_off_frame,
 )
+from ghsci.loaders.builtins._grid_registry import GridDefinition
+from ghsci.loaders.builtins._raster_grid_core import emit_cell
+from ghsci.loaders.builtins._raster_preflight import validate_raster_source
 from ghsci.loaders.types import LoaderContext
 from ghsci.roi._geometry import (
     AnalysisRegionOverlap,
     densify_segment_length_m,
-    geodesic_area_km2,
-    geodesic_polygonal_area_km2,
     resolve_metric_crs,
     to_4326_densified,
 )
@@ -44,11 +41,6 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
-
-_COVERAGE_RTOL = 1e-6
-"""How short of complete raster coverage a cell may fall before we call it short.
-
-Pure float slack on a ratio of two geodesic areas — not a policy knob."""
 
 
 def _representative_cells(
@@ -120,8 +112,12 @@ def emit_metric_regular_grid(
     cells: list[FeatureWrite] = []
     observations: list[ObservationWrite] = []
     relationships: list[RelationshipWrite] = []
-    analysis_polygon = analysis_region_polygon_4326 or region_polygon_4326
-    analysis_id = analysis_region_id or region_id
+    analysis_polygon = (
+        region_polygon_4326
+        if analysis_region_polygon_4326 is None
+        else analysis_region_polygon_4326
+    )
+    analysis_id = region_id if analysis_region_id is None else analysis_region_id
     overlap = AnalysisRegionOverlap(analysis_polygon)
 
     # The fishnet's metric CRS: explicit ``grid_crs`` when set, else the region's
@@ -136,25 +132,37 @@ def emit_metric_regular_grid(
     if params.grid_size_m is None:
         raise ValueError("grid_size_m is required for the metric fishnet grid mode")
     gsize = float(params.grid_size_m)
+    grid_definition = GridDefinition(crs=grid_crs, cell_size_m=gsize)
+    grid_id = grid_definition.grid_id
 
-    # Global lattice indices off the CRS origin. `col` owns x in
-    # [col*gsize, (col+1)*gsize), likewise `row` for y — so the same physical square
-    # keeps the same (row, col), and the same UUID5, no matter which region, buffer or
-    # revision brought us here.
+    # Global lattice indices off the CRS origin, using GridDefinition's one canonical
+    # convention: columns increase eastward and rows increase southward. Deriving rows
+    # independently as floor(y / size) used the opposite (northward) convention while
+    # still stamping GridDefinition.cell_key(row, col), so the key named a different
+    # physical square than the emitted geometry.
     min_x, min_y, max_x, max_y = region_metric.bounds
-    col_start = math.floor(min_x / gsize)
-    col_stop = math.ceil(max_x / gsize)
-    row_start = math.floor(min_y / gsize)
-    row_stop = math.ceil(max_y / gsize)
+    top_row, left_col = grid_definition.indices_for(min_x, max_y)
+    bottom_row, right_col = grid_definition.indices_for(max_x, min_y)
+    rows = range(top_row, bottom_row + 1)
+    cols = range(left_col, right_col + 1)
+    candidate_count = len(rows) * len(cols)
+    if candidate_count > MAX_MATERIALIZED_GRID_CELLS:
+        raise ValueError(
+            "RasterGridLoader: metric_regular would materialise "
+            f"{candidate_count:,} candidate cells, over the "
+            f"{MAX_MATERIALIZED_GRID_CELLS:,} city-scale ceiling. Use a coarser grid, a "
+            "smaller region, or staged continental processing."
+        )
 
     candidate_cells: list[tuple[int, int, Any]] = []  # (col, row, cell_metric)
-    for row in range(row_start, row_stop):
-        for col in range(col_start, col_stop):
-            cell_metric = shapely.geometry.box(
-                col * gsize, row * gsize, (col + 1) * gsize, (row + 1) * gsize
-            )
-            if cell_metric.intersects(region_metric):
+    acquisition_fractions: list[float] = []
+    for row in rows:
+        for col in cols:
+            cell_metric = shapely.geometry.box(*grid_definition.cell_bounds(row, col))
+            intersection_area = cell_metric.intersection(region_metric).area
+            if intersection_area > 0.0:
                 candidate_cells.append((col, row, cell_metric))
+                acquisition_fractions.append(intersection_area / cell_metric.area)
 
     if not candidate_cells:
         return cells, observations, relationships
@@ -175,171 +183,42 @@ def emit_metric_regular_grid(
             cell_metric, source_crs=grid_crs, max_segment_m=grid_densify_m
         )
 
-    def densified_in_grid(cell_metric: Any) -> Any:
-        if grid_densify_m is None:
-            return cell_metric
-        return shapely.segmentize(cell_metric, max_segment_length=grid_densify_m)
-
-    # ---- Step 2: read the raster over the CANDIDATE-CELL extent ----
-    # Not the region's extent: a cell straddling the acquisition boundary draws pixels
-    # from beyond it, and a window stopping at the region would silently short-count
-    # that cell — the very failure the full-cell rule exists to prevent. Bounds are
-    # taken from the lattice (which encloses every candidate exactly), densified so the
-    # projected box's bbox still encloses the true curved footprint.
-    lattice_metric = shapely.geometry.box(
-        col_start * gsize, row_start * gsize, col_stop * gsize, row_stop * gsize
-    )
-    window_polygon_4326 = to_4326_densified(
-        lattice_metric, source_crs=grid_crs, max_segment_m=gsize
-    )
-
     with rasterio.open(params.source_path) as src:
-        raster_crs = str(src.crs)
-        # Acquisition candidacy is decided in grid_crs (step 1), so the region in the
-        # raster's CRS is not needed here.
-        band_data, _window, window_transform, nodata, _region_in_raster = (
-            open_region_window(
-                src,
-                params,
-                region_polygon_4326,
-                window_polygon_4326=window_polygon_4326,
-            )
+        validate_raster_source(
+            src,
+            band=params.band,
+            source_path=str(params.source_path),
         )
-        metric_to_raster = pyproj.Transformer.from_crs(
-            grid_crs, src.crs, always_xy=True
-        ).transform
-        px_size_x = abs(window_transform.a)
-        px_size_y = abs(window_transform.e)
-        origin_x = window_transform.c
-        origin_y = window_transform.f
-        raster_extent = shapely.geometry.box(*src.bounds)
-
-        raster_densify_m = densify_segment_length_m(
-            pixel_box(
-                0,
-                0,
-                origin_x=origin_x,
-                origin_y=origin_y,
-                px_size_x=px_size_x,
-                px_size_y=px_size_y,
-            ),
-            source_crs=raster_crs,
+        cell_geometries = [cell for _col, _row, cell in candidate_cells]
+        record_refs = [f"m{grid_id}_{row}_{col}" for col, row, _cell in candidate_cells]
+        cells_4326 = [cell_footprint_4326(cell) for cell in cell_geometries]
+        analysis_fractions, areas_km2 = overlap.evaluate(cells_4326)
+        allocations = allocate_off_frame(
+            cell_geometries,
+            src=src,
+            grid_crs=grid_crs,
+            params=params,
+            analysis_overlaps=analysis_fractions,
+            record_refs=record_refs,
         )
-
-        def raster_area_km2(geom_in_raster_crs: Any) -> float:
-            """Geodesic area of a raster-CRS geometry.
-
-            Every area in the redistribution goes through here. The old code took raw
-            planar Shapely areas in the raster's own CRS with a single global
-            `pixel_area` constant — which is simply wrong for a geographic raster
-            (EPSG:4326 pixels shrink with latitude), and only ever "fine" for an
-            equal-area one.
-            """
-            return geodesic_polygonal_area_km2(
-                to_4326_densified(
-                    geom_in_raster_crs,
-                    source_crs=raster_crs,
-                    max_segment_m=raster_densify_m,
-                )
-            )
-
-        # ---- Step 3: index the valid pixels -----------------
-        from shapely.strtree import STRtree
-
-        pixel_polys: list[Any] = []
-        pixel_values: list[float] = []
-        pixel_areas: list[float] = []  # geodesic, per pixel — NOT one shared constant
-        for r in range(band_data.shape[0]):
-            for c in range(band_data.shape[1]):
-                value = accept_value(float(band_data[r, c]), params, nodata)
-                if value is None:
-                    continue  # nodata: absent from the index, so it shows up as
-                    # missing *coverage* below rather than as a silent zero.
-                poly = pixel_box(
-                    r,
-                    c,
-                    origin_x=origin_x,
-                    origin_y=origin_y,
-                    px_size_x=px_size_x,
-                    px_size_y=px_size_y,
-                )
-                pixel_polys.append(poly)
-                pixel_values.append(value)
-                pixel_areas.append(raster_area_km2(poly))
-
-        pixel_tree = STRtree(pixel_polys) if pixel_polys else None
-
-        # ---- Step 4: per-cell area-weighted sum + emit -----
-        for col, row, cell_metric in candidate_cells:
-            record_ref = f"mr_{row}_{col}"
-            cell_4326 = cell_footprint_4326(cell_metric)
-            analysis_overlap = overlap.fraction(cell_4326)
-            cell_area_km2 = geodesic_area_km2(cell_4326)
-            cell_raster = sops.transform(
-                metric_to_raster, densified_in_grid(cell_metric)
-            )
-
-            value_sum = 0.0
-            covered_km2 = 0.0
-            candidate_idxs = (
-                pixel_tree.query(cell_raster, predicate="intersects")
-                if pixel_tree is not None
-                else ()
-            )
-            for ci in candidate_idxs:
-                index = int(ci)
-                pixel_area_km2 = pixel_areas[index]
-                if pixel_area_km2 <= 0.0:
-                    continue
-                inter = pixel_polys[index].intersection(cell_raster)
-                if inter.is_empty:
-                    continue
-                inter_km2 = raster_area_km2(inter)
-                value_sum += pixel_values[index] * (inter_km2 / pixel_area_km2)
-                covered_km2 += inter_km2
-
-            if len(candidate_idxs) == 0 and analysis_overlap <= 0.0:
-                # A buffer-only cell with no data under it: contributes nothing
-                # analytically, so it is neither an error nor worth storing.
-                continue
-
-            cell_value: float | None = value_sum
-            if analysis_overlap > 0.0 and covered_km2 < cell_area_km2 * (
-                1.0 - _COVERAGE_RTOL
-            ):
-                # The cell is analytically in play but not fully backed by data.
-                # Distinguish "the raster stops here" (always a provisioning failure —
-                # your population product does not cover your study area) from "the
-                # raster says nodata here" (whatever the product documents it to mean).
-                extent_km2 = raster_area_km2(cell_raster.intersection(raster_extent))
-                if extent_km2 < cell_area_km2 * (1.0 - _COVERAGE_RTOL):
-                    raise ValueError(
-                        f"RasterGridLoader: grid cell {record_ref!r} lies inside the "
-                        f"analysis region but extends beyond the raster "
-                        f"{params.source_path!r} (raster bounds {tuple(src.bounds)}; "
-                        f"only {extent_km2 / cell_area_km2:.1%} of the cell is "
-                        "covered). The population raster does not cover the analysis "
-                        "region. Counting the missing part as zero people would "
-                        "understate the regional total silently."
-                    )
-                # `value_sum` is what the cell's VALID pixels contributed. Under
-                # "zero" it survives untouched — only the NoData portion contributes
-                # nothing. Overwriting it with 0.0 (as this did) deleted real
-                # population from every part-NoData cell.
-                cell_value = resolve_partial_nodata_value(
-                    params,
-                    valid_value_sum=value_sum,
-                    record_ref=record_ref,
-                    detail=(
-                        f"only {covered_km2 / cell_area_km2:.1%} of it is backed by "
-                        "valid raster pixels (the rest is NoData)"
-                    ),
-                )
-
-            inter_metric = cell_metric.intersection(region_metric)
-            acquisition_overlap = (
-                inter_metric.area / cell_metric.area if cell_metric.area > 0 else 0.0
-            )
+        for (
+            (col, row, _cell_metric),
+            record_ref,
+            cell_4326,
+            analysis_overlap,
+            area_km2,
+            allocation,
+            acquisition_overlap,
+        ) in zip(
+            candidate_cells,
+            record_refs,
+            cells_4326,
+            analysis_fractions,
+            areas_km2,
+            allocations,
+            acquisition_fractions,
+            strict=True,
+        ):
             feature, observation, relationship = emit_cell(
                 ctx,
                 params,
@@ -347,26 +226,34 @@ def emit_metric_regular_grid(
                 analysis_region_id=analysis_id,
                 record_ref=record_ref,
                 cell_geom_4326=cell_4326,
-                value=cell_value,
+                value=allocation.value,
                 row=row,
                 col=col,
                 acquisition_region_overlap_fraction=acquisition_overlap,
                 analysis_region_overlap_fraction=analysis_overlap,
                 extra_attrs={
                     "grid_method": "metric_regular",
+                    "grid_id": grid_id,
+                    "cell_key": grid_definition.cell_key(row, col),
                     "grid_size_m": gsize,
                 },
                 lineage_extra={
                     "grid_method": "metric_regular",
+                    "grid_id": grid_id,
                     "grid_size_m": gsize,
                     "grid_crs": grid_crs,
+                    "allocation": "off_frame_coverage_fraction",
+                    "valid_pixels": allocation.valid_pixels,
+                    "nodata_pixels": allocation.nodata_pixels,
+                    "outside_pixels": allocation.outside_pixels,
                 },
+                precomputed_area_km2=area_km2,
             )
             cells.append(feature)
             observations.append(observation)
             # Analytical containment: every cell with *any* overlap is in the region,
             # weighted by how much.
-            if analysis_overlap > 0.0:
+            if relationship is not None:
                 relationships.append(relationship)
 
     return cells, observations, relationships

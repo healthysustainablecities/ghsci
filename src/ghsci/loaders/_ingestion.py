@@ -259,11 +259,20 @@ class IngestionRunLifecycle:
             config_snapshot_id=self._config_snapshot_id,
         )
 
-    def complete(self, run_id: IngestionRunId, *, status: str) -> None:
+    def complete(
+        self,
+        run_id: IngestionRunId,
+        *,
+        status: str,
+        details_json: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
         self._backend.ingestion_run.complete_ingestion_run(
             run_id,
             status=status,
             completed_at=datetime.now(UTC),
+            details_json=details_json,
+            error=error,
         )
 
 

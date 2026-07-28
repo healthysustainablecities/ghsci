@@ -4,6 +4,49 @@
  */
 
 export interface paths {
+    "/api/v1/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Health
+         * @description Liveness only — no DB, no shared threadpool.
+         */
+        get: operations["health_api_v1_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ready
+         * @description Readiness — one bounded admission + a minimal non-mutating query via the DB gate.
+         *
+         *     Returns ``503`` (``code=not_ready``) when storage cannot accept work within the short
+         *     admission deadline, without starting a query or leaving a worker behind.
+         */
+        get: operations["ready_api_v1_ready_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -964,6 +1007,10 @@ export interface paths {
          * Get Storage Usage
          * @description Disk footprint per category (downloads, artifacts, project DBs, global
          *     DB, scratch, uploads). Read-only; powers the Maintenance overview.
+         *
+         *     Pure filesystem walk (no DuckDB, so no ``_GLOBAL_LOCK``) — stays a sync
+         *     ``def`` in Starlette's threadpool; tracked under the separate non-DB
+         *     blocking-I/O audit, not the DB gate.
          */
         get: operations["get_storage_usage_api_v1_system_storage_get"];
         put?: never;
@@ -1050,9 +1097,20 @@ export interface paths {
         put?: never;
         /**
          * Factory Reset
-         * @description **Factory reset** — delete ALL projects, databases, caches and downloads,
-         *     returning the system to first-run state. ``204`` on success, ``409`` if any
-         *     run is in flight. Irreversible; the web UI gates this behind type-to-confirm.
+         * @description **Online factory reset** — logically reset the running deployment to first-run
+         *     state: purge all global rows (schema + the global DB *file* retained), strictly
+         *     clear the managed filesystem roots (downloads, scratch, staging, artifacts, project
+         *     DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
+         *     Physical deletion of the global DB file is the separate offline command.
+         *
+         *     ``204`` on success; ``409`` if a run is in flight; ``409``
+         *     ``maintenance_unsafe_configuration`` if a target fails path validation (no state
+         *     changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
+         *     (partially complete, safe to retry). Idempotent.
+         *
+         *     The route owns coordination: it holds the **exclusive** maintenance lease for the
+         *     whole operation (new mutations → 503) and phases the DB gate so the minutes-long
+         *     filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).
          */
         post: operations["factory_reset_api_v1_system_reset_post"];
         delete?: never;
@@ -1343,6 +1401,18 @@ export interface components {
             codename: string;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * FactoryResetRequest
+         * @description Optional body for ``POST /system/reset``. An omitted body means
+         *     ``reseed_builtin_examples=True`` (back-compat with body-less callers).
+         */
+        FactoryResetRequest: {
+            /**
+             * Reseed Builtin Examples
+             * @default true
+             */
+            reseed_builtin_examples: boolean;
         };
         /** GtfsPreflightBody */
         GtfsPreflightBody: {
@@ -1839,6 +1909,18 @@ export interface components {
             label: string;
             /** Bytes */
             bytes: number;
+            /** Cleanup Actions */
+            cleanup_actions: ("individual_clear" | "project_reset" | "project_delete" | "factory_reset" | "offline_reset")[];
+            /**
+             * Factory Reset Effect
+             * @enum {string}
+             */
+            factory_reset_effect: "none" | "clear_contents" | "logical_purge";
+            /**
+             * Offline Reset Effect
+             * @enum {string}
+             */
+            offline_reset_effect: "none" | "remove";
         };
         /**
          * StorageUsage
@@ -1848,7 +1930,12 @@ export interface components {
             /** Categories */
             categories: components["schemas"]["StorageCategory"][];
             /** Total Bytes */
-            total_bytes: number;
+            total_bytes: number | null;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
         };
         /**
          * TaskCounts
@@ -2007,6 +2094,50 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    health_api_v1_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
+    ready_api_v1_ready_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     list_projects_api_v1_projects_get: {
         parameters: {
             query?: never;
@@ -3377,7 +3508,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FactoryResetRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {
@@ -3385,6 +3520,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

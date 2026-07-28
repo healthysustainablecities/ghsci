@@ -90,11 +90,21 @@ async def list_assets(
                     continue
                 seen_uris.add(row.storage_uri)
             source: Any = None
+            run_manifest: dict[str, Any] = {}
             if row.source_id is not None:
                 try:
                     source = project_backend.source_catalog.get(row.source_id)
                 except NotFoundError:
                     source = None  # dangling source ref: show file facts alone
+            if row.ingestion_run_id is not None:
+                try:
+                    run = project_backend.ingestion_run.get(row.ingestion_run_id)
+                    run_manifest = dict(run.details_json.get("allocation_manifest", {}))
+                except NotFoundError:
+                    run_manifest = {}
+            certification = run_manifest.get("certification")
+            if not isinstance(certification, dict):
+                certification = {}
             file_name = (
                 str(row.metadata_json.get("original_name"))
                 if row.metadata_json.get("original_name")
@@ -110,10 +120,14 @@ async def list_assets(
                     sha256=row.sha256,
                     size_bytes=row.size_bytes,
                     retrieved_at=row.created_at,
-                    provider=source.provider if source is not None else None,
-                    title=source.title if source is not None else None,
-                    license=source.license if source is not None else None,
-                    attribution=source.attribution if source is not None else None,
+                    provider=certification.get("provider")
+                    or (source.provider if source is not None else None),
+                    title=certification.get("title")
+                    or (source.title if source is not None else None),
+                    license=certification.get("license")
+                    or (source.license if source is not None else None),
+                    attribution=certification.get("attribution")
+                    or (source.attribution if source is not None else None),
                     source_slot=source.slot_name if source is not None else None,
                     ingestion_run_id=row.ingestion_run_id,
                     metadata=dict(row.metadata_json),

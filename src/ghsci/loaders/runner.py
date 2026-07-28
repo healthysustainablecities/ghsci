@@ -71,6 +71,7 @@ class LoaderRunner:
         scratch_dir: Path,
         artifact_dir: Path | None = None,
         cache_dir: Path | None = None,
+        cache_enabled: bool = True,
         code_version: str = "v1",
         registry: LoaderRegistry | None = None,
         force_refresh: bool = False,
@@ -82,6 +83,9 @@ class LoaderRunner:
         self._scratch_dir = scratch_dir
         self._artifact_dir = artifact_dir
         self._cache_dir = cache_dir
+        self._cache_enabled = cache_enabled
+        """``DeploymentConfig.cache.enabled`` — threaded into
+        ``LoaderContext.cache_enabled`` (the osmnx cache kill switch)."""
         """Durable CROSS-PROJECT cache root (``DeploymentConfig.cache.dir``),
         threaded into ``LoaderContext.cache_dir`` for Tier-1 source downloads
         (OSM extract, population raster). ``None`` → loaders fall back to
@@ -299,9 +303,11 @@ class LoaderRunner:
             ingestion_run_id=ingestion_run.id,
             params=params,
             input_fingerprint=input_fingerprint,
+            source_content_sha256=source_content_sha256,
         )
 
         gc_was_enabled = False
+        run_details: dict[str, Any] = {}
         try:
             # Loader derives build long Python lists of small Pydantic
             # objects (FeatureWrite, RelationshipWrite). Generational GC
@@ -315,6 +321,7 @@ class LoaderRunner:
             gc.disable()
             t0 = time.perf_counter()
             batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
+            run_details = dict(batch.details_json)
             # Filter phase: drop features the layer's configured filters reject
             # (cascading their observations + relationships), before Validate +
             # Persist. No-op for loaders that declare no ``build_filters`` hook.
@@ -347,10 +354,20 @@ class LoaderRunner:
                     ingestion_run_id=ingestion_run.id,
                     raw_asset=raw_asset,
                 )
-                self._ingestion.complete(ingestion_run.id, status="succeeded")
-        except Exception:
+                self._ingestion.complete(
+                    ingestion_run.id,
+                    status="succeeded",
+                    details_json=run_details,
+                )
+        except Exception as exc:
             if not reused:
-                self._ingestion.complete(ingestion_run.id, status="failed")
+                failure_details = getattr(exc, "details_json", run_details)
+                self._ingestion.complete(
+                    ingestion_run.id,
+                    status="failed",
+                    details_json=failure_details,
+                    error=str(exc),
+                )
             raise
         finally:
             if gc_was_enabled:
@@ -486,6 +503,7 @@ class LoaderRunner:
         ingestion_run_id: IngestionRunId,
         params: dict[str, Any],
         input_fingerprint: str | None = None,
+        source_content_sha256: str | None = None,
     ) -> LoaderContext:
         role_dir = self._scratch_dir / spec.integration_role
         artifact_dir: Path | None = None
@@ -504,7 +522,9 @@ class LoaderRunner:
             # ``cache_dir`` is the shared cross-project root — NOT role-suffixed;
             # each loader picks its own namespace (e.g. ctx.cache_dir/"osm").
             cache_dir=self._cache_dir,
+            cache_enabled=self._cache_enabled,
             input_fingerprint=input_fingerprint,
+            source_content_sha256=source_content_sha256,
             force_refresh=self._force_refresh,
             params=dict(params),
             started_at=datetime.now(UTC),

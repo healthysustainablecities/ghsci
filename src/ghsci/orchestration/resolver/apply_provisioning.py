@@ -124,25 +124,24 @@ def provision_apply(
     # (geometry = pixel polygon) and per-pixel observations. No separate grid
     # source needed: the raster IS the grid. Stored under the "raster_grid"
     # role key (matching params_by_role) though the catalog slot is "population".
-    pop_sel = resolve_source_selection(project_config.sources.population)
-    pop_fetch = pop_sel.params.get("fetch")
-    pop_provider = "GHS-POP"
-    if isinstance(pop_fetch, dict):
-        pop_provider = {"worldpop": "WorldPop", "ghsl": "GHS-POP"}.get(
-            str(pop_fetch.get("provider")), "GHS-POP"
-        )
-    # Citation from the RESOLVED metadata so a preset-backed source (e.g.
-    # worldpop_r2025a, where the raw selection carries no metadata) records the
-    # preset's real provenance instead of a hardcoded GHS-POP fallback.
+    # This catalog row is the stable logical population slot. Product-specific
+    # provider/citation/vintage live immutably on each ingestion-run allocation
+    # manifest; otherwise switching GHS-POP ↔ WorldPop freezes the first product's
+    # citation onto later observations.
     src["raster_grid"] = backend.source_catalog.register_or_get_source(
         slot_name="population",
-        provider=pop_provider,
+        provider="population-slot",
         storage_type="raster",
         integration_role="population",
         loader=project_config.sources.population.loader,
         upstream_version="v1",
         preset_id=None,
-        citation=_citation(pop_sel.metadata),
+        citation={
+            "title": "Project population raster slot",
+            "attribution": "See ingestion-run allocation manifest",
+            "license": "See ingestion-run allocation manifest",
+            "citations": ["Product provenance is versioned per ingestion run"],
+        },
     ).id
 
     # ---- OSM-chain feature types ----------------------------------

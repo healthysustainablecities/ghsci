@@ -312,6 +312,8 @@ def test_connection_threshold_drops_small_components(
 def test_persisted_network_geoparquet_is_loadable_and_carries_expected_topology(
     tmp_path: Path, patched_loader: NetworkLoader
 ) -> None:
+    import json
+
     import pyarrow.parquet as pq
 
     from ghsci.loaders.builtins._network_result import load_network_graph
@@ -335,15 +337,13 @@ def test_persisted_network_geoparquet_is_loadable_and_carries_expected_topology(
     assert nodes_path.is_file()
     assert edges_path.is_file()
 
-    # The geometry columns carry GeoArrow extension metadata.
-    assert (
-        pq.read_schema(nodes_path).field("geometry").metadata[b"ARROW:extension:name"]
-        == b"geoarrow.point"
-    )
-    assert (
-        pq.read_schema(edges_path).field("geometry").metadata[b"ARROW:extension:name"]
-        == b"geoarrow.linestring"
-    )
+    # GeoParquet 1.1's schema-level `geo` metadata is authoritative. Reading a
+    # registered GeoArrow extension consumes the field-level extension keys into the
+    # logical Arrow type, so field.metadata is intentionally order-dependent.
+    node_geo = json.loads(pq.read_schema(nodes_path).metadata[b"geo"])
+    edge_geo = json.loads(pq.read_schema(edges_path).metadata[b"geo"])
+    assert node_geo["columns"]["geometry"]["encoding"] == "point"
+    assert edge_geo["columns"]["geometry"]["encoding"] == "linestring"
 
     # Rebuild the osmnx graph from the two parquet files and assert the
     # same topology checks as the prior pickled-graph artifact.
@@ -721,6 +721,54 @@ def test_overpass_reader_simplifies_inside_graph_from_polygon(
     assert captured["simplify"] is simplify_flag
     assert external_simplify_calls["n"] == 0
     assert graph.number_of_nodes() == 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("osmnx_cache_dir", "expect_use_cache"),
+    [(Path("/managed/cache/osmnx"), True), (None, False)],
+)
+def test_overpass_osmnx_cache_honours_kill_switch_and_restores(
+    monkeypatch: pytest.MonkeyPatch,
+    osmnx_cache_dir: Path | None,
+    expect_use_cache: bool,
+) -> None:
+    """A managed cache dir points osmnx at ``cache.dir/osmnx`` (persistent caching
+    on); ``None`` (no managed root / ``cache.enabled=False``) turns caching OFF
+    WITHOUT overriding ``cache_folder``. ``ox.settings`` is restored either way."""
+    import osmnx as ox
+
+    seen: dict[str, Any] = {}
+
+    def fake_graph_from_polygon(polygon: Any, **kwargs: Any) -> Any:
+        seen["cache_folder"] = ox.settings.cache_folder
+        seen["use_cache"] = ox.settings.use_cache
+        return _overpass_synthetic_graph()
+
+    monkeypatch.setattr(ox, "graph_from_polygon", fake_graph_from_polygon)
+    before_folder = ox.settings.cache_folder
+    before_use = ox.settings.use_cache
+
+    NetworkLoader()._build_graph(
+        pbf_path=None,
+        region_polygon=sg.box(12.490, 44.990, 12.510, 45.010),
+        params=_net_params(
+            feature_type_id=str(uuid4()),
+            pbf_reader="overpass",
+            apply_osmnx_simplify=False,
+        ),
+        target_crs="EPSG:3857",
+        osmnx_cache_dir=osmnx_cache_dir,
+    )
+
+    assert seen["use_cache"] is expect_use_cache
+    if osmnx_cache_dir is not None:
+        assert seen["cache_folder"] == str(osmnx_cache_dir)
+    else:
+        assert seen["cache_folder"] == before_folder  # not overridden when disabled
+    # Process-global settings restored after the call.
+    assert ox.settings.cache_folder == before_folder
+    assert ox.settings.use_cache == before_use
 
 
 @pytest.mark.unit

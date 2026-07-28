@@ -340,6 +340,21 @@
       "additionalProperties": false,
       "description": "Operator-facing population grid-processing knobs (cell construction + the\nper-cell value filter). The dataset source is configured separately on\n``sources.population``.",
       "properties": {
+        "active_grid_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Active Grid Name",
+          "x-ui": {
+            "advanced": true
+          }
+        },
         "grid_crs": {
           "anyOf": [
             {
@@ -359,7 +374,8 @@
           "default": "raster_pixels",
           "enum": [
             "raster_pixels",
-            "metric_regular"
+            "metric_regular",
+            "canonical"
           ],
           "title": "Grid Method",
           "type": "string"
@@ -1142,6 +1158,7 @@
     "population": {
       "$ref": "#/$defs/PopulationConfig",
       "default": {
+        "active_grid_name": null,
         "grid_crs": null,
         "grid_method": "raster_pixels",
         "grid_size_m": null,

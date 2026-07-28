@@ -58,6 +58,12 @@ class ProblemError(Exception):
         """Per-instance ``context`` object for the problem body (default: none)."""
         return None
 
+    def problem_headers(self) -> dict[str, str] | None:
+        """Per-instance response headers (e.g. ``Retry-After`` on a 503). Default
+        none. Declaring a header on the class alone is not enough — the handler
+        forwards whatever this returns."""
+        return None
+
 
 class InFlightConfigConflictError(ProblemError):
     """``POST /apply`` received a config whose hash differs from the
@@ -238,6 +244,68 @@ class PayloadTooLargeError(ProblemError):
         return {"max_bytes": self.max_bytes}
 
 
+#: ``Retry-After`` (seconds) advertised when a mutation is refused because a factory
+#: reset holds the exclusive maintenance lease.
+MAINTENANCE_RETRY_AFTER_S = 5
+
+
+class MaintenanceSafetyError(ProblemError):
+    """A configured reset target failed path-safety validation (unsafe anchor, a
+    root that is a symlink, or two category keys resolving to the same path). Raised
+    **before** any state is modified. Carries only safe category keys — never an
+    absolute filesystem path — so the response can't leak server paths."""
+
+    http_status = 409
+    problem_code = "maintenance_unsafe_configuration"
+    problem_title = "Maintenance target configuration is unsafe"
+    problem_detail = (
+        "A configured reset target failed path-safety validation; no state was "
+        "modified. See server logs for details."
+    )
+
+    def __init__(self, categories: list[str] | None = None) -> None:
+        self.categories = categories or []
+        super().__init__("maintenance target configuration is unsafe")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"categories": self.categories} if self.categories else None
+
+
+class MaintenanceCleanupError(ProblemError):
+    """One or more reset targets could not be fully cleared. The reset may be
+    partially complete and is safe to retry. Carries only safe category keys."""
+
+    http_status = 500
+    problem_code = "maintenance_cleanup_failed"
+    problem_title = "Maintenance cleanup failed"
+    problem_detail = (
+        "One or more targets could not be fully cleared; the reset may be partially "
+        "complete and is safe to retry. See server logs for details."
+    )
+
+    def __init__(self, categories: list[str] | None = None) -> None:
+        self.categories = categories or []
+        super().__init__("maintenance cleanup failed")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"categories": self.categories} if self.categories else None
+
+
+class MaintenanceInProgressError(ProblemError):
+    """A mutating request was refused because a factory reset holds the exclusive
+    maintenance lease. Read-only requests are unaffected; retry after the reset."""
+
+    http_status = 503
+    problem_code = "maintenance_in_progress"
+    problem_title = "Maintenance in progress"
+    problem_detail = (
+        "A factory reset is in progress; mutating requests are refused. Retry shortly."
+    )
+
+    def problem_headers(self) -> dict[str, str] | None:
+        return {"Retry-After": str(MAINTENANCE_RETRY_AFTER_S)}
+
+
 def _problem(
     request: Request,
     *,
@@ -246,6 +314,7 @@ def _problem(
     title: str,
     detail: str,
     context: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body: dict[str, Any] = {
         "type": f"{_PROBLEM_TYPE_BASE}{code}",
@@ -265,6 +334,8 @@ def _problem(
     headers: dict[str, str] = {}
     if request_id:
         headers["X-Request-ID"] = request_id
+    if extra_headers:
+        headers.update(extra_headers)
     return JSONResponse(
         body,
         status_code=status,
@@ -285,6 +356,7 @@ async def problem_error_handler(request: Request, exc: Exception) -> JSONRespons
         title=exc.problem_title,
         detail=exc.problem_detail if exc.problem_detail is not None else str(exc),
         context=exc.problem_context(),
+        extra_headers=exc.problem_headers(),
     )
 
 
