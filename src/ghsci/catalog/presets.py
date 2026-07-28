@@ -77,7 +77,11 @@ for _preset in (
         # nodata_policy="zero": GHS-POP is a modelled *count* surface whose NoData
         # marks area outside the modelled land grid (ocean), i.e. no residents — not
         # unknown residents. Cited: JRC GHSL Data Package 2023, GHS-POP R2023A.
-        default_params={"nodata_policy": "zero"},
+        default_params={
+            "dataset_id": "ghs_pop_2023a",
+            "value_semantics": "count",
+            "nodata_policy": "zero",
+        },
         metadata=DatasetMetadata(
             title="Global Human Settlement Population (GHS-POP) 2023A",
             short_name="GHS-POP",
@@ -111,6 +115,8 @@ for _preset in (
         # boundary), which is unpopulated by construction rather than unmeasured.
         # Cited: WorldPop Global High Resolution Population Denominators, R2025A.
         default_params={
+            "dataset_id": "worldpop_r2025a",
+            "value_semantics": "count",
             "fetch": {"provider": "worldpop", "variant": "constrained"},
             "nodata_policy": "zero",
         },
@@ -141,7 +147,12 @@ for _preset in (
         # nodata_policy="zero": same product as ``ghs_pop_2023a``, in its 3-arcsec
         # WGS84 tiling — NoData is unmodelled (ocean) area, not unknown population.
         # Cited: JRC GHSL Data Package 2023, GHS-POP R2023A.
-        default_params={"fetch": {"provider": "ghsl"}, "nodata_policy": "zero"},
+        default_params={
+            "dataset_id": "ghsl_ghs_pop_r2023a",
+            "value_semantics": "count",
+            "fetch": {"provider": "ghsl"},
+            "nodata_policy": "zero",
+        },
         metadata=DatasetMetadata(
             title="GHSL GHS-POP R2023A (3 arc-second, ~90 m)",
             short_name="GHS-POP",

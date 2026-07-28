@@ -44,6 +44,20 @@
 		if (cfg.population.grid_method === 'metric_regular' && cfg.population.grid_size_m == null) {
 			cfg.population.grid_size_m = 100;
 		}
+		if (cfg.population.grid_method === 'canonical' && !cfg.population.active_grid_name) {
+			cfg.population.active_grid_name = 'g1_mollweide_100m';
+		}
+		if (cfg.population.grid_method === 'canonical') {
+			if (cfg.population.grid_size_m != null) cfg.population.grid_size_m = null;
+			if (cfg.population.grid_crs != null) cfg.population.grid_crs = null;
+			if (cfg.population.round_value) cfg.population.round_value = false;
+			if (cfg.population.threshold.enabled) cfg.population.threshold = disabledThreshold();
+		} else if (cfg.population.active_grid_name != null) {
+			cfg.population.active_grid_name = null;
+		}
+		if (cfg.population.grid_method === 'metric_regular' && cfg.population.round_value) {
+			cfg.population.round_value = false;
+		}
 	});
 	const pop = $derived(projectStore.config.population);
 
@@ -160,11 +174,13 @@
 						<Select id="pop-grid-method" bind:value={pop.grid_method}>
 							<option value="raster_pixels">Raster pixels (native)</option>
 							<option value="metric_regular">Regular metric grid</option>
+							<option value="canonical">Canonical 100 m grid</option>
 						</Select>
 						<p class="text-muted-foreground text-xs">
 							<strong>Raster pixels</strong>: one cell per pixel — fast, exact, native resolution.
 							<strong>Regular metric grid</strong>: a uniform square fishnet (mass-conserving),
-							comparable across regions and rasters.
+							comparable across regions and rasters. <strong>Canonical grid</strong>: the versioned
+							global 100 m lattice, with stable cell identity across datasets and vintages.
 						</p>
 					</div>
 					{#if pop.grid_method === 'metric_regular'}
@@ -191,31 +207,41 @@
 					{/if}
 				</div>
 
-				<!-- Population map display filter group -->
-				<div class="space-y-4">
-					<div>
-						<h3 class="text-sm font-semibold tracking-wide">Map display</h3>
-						<p class="text-muted-foreground text-xs">Which cells the population maps show.</p>
-					</div>
-					<ThresholdControl
-						bind:threshold={pop.threshold}
-						label="Hide sparsely-populated cells"
-						unit="people"
-						description="Empty (0-population) cells are always hidden from the population maps. Set a value here to also hide cells with fewer than that many people. All data, indicator results, and the region/neighbourhood aggregates keep the full grid."
-					/>
-					<div class="flex items-center justify-between gap-3">
+				{#if pop.grid_method !== 'canonical'}
+					<!-- Population map display filter group -->
+					<div class="space-y-4">
 						<div>
-							<span class="text-sm font-medium">Round to whole people</span>
-							<p class="text-muted-foreground text-xs">
-								Store rounded whole-person counts instead of raw fractional values.
-							</p>
+							<h3 class="text-sm font-semibold tracking-wide">Map display</h3>
+							<p class="text-muted-foreground text-xs">Which cells the population maps show.</p>
 						</div>
-						<Switch
-							checked={pop.round_value ?? false}
-							onCheckedChange={(v) => (pop.round_value = v)}
+						<ThresholdControl
+							bind:threshold={pop.threshold}
+							label="Hide sparsely-populated cells"
+							unit="people"
+							description="Empty (0-population) cells are always hidden from the population maps. Set a value here to also hide cells with fewer than that many people. All data, indicator results, and the region/neighbourhood aggregates keep the full grid."
 						/>
+						{#if pop.grid_method === 'raster_pixels'}
+							<div class="flex items-center justify-between gap-3">
+								<div>
+									<span class="text-sm font-medium">Round to whole people</span>
+									<p class="text-muted-foreground text-xs">
+										Store rounded whole-person counts instead of raw fractional values.
+									</p>
+								</div>
+								<Switch
+									checked={pop.round_value ?? false}
+									onCheckedChange={(v) => (pop.round_value = v)}
+								/>
+							</div>
+						{/if}
 					</div>
-				</div>
+				{:else}
+					<p class="text-muted-foreground text-xs">
+						Canonical ingestion keeps the complete lattice and exact allocated counts. Apply
+						map-only styling after ingestion; value thresholds and rounding are intentionally
+						unavailable here.
+					</p>
+				{/if}
 			</div>
 		</AdvancedSection>
 	{/if}

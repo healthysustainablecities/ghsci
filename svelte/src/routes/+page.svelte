@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto, replaceState } from '$app/navigation';
-	import { api } from '$lib/api/client';
+	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
 	import {
@@ -14,7 +14,6 @@
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
 	import { advanceProject } from '$lib/api/advanceProject';
-	import { problemMessage } from '$lib/api/submit';
 	import { toast } from 'svelte-sonner';
 	import ProjectHomeHeader, {
 		type ProjectHomeMetaChip
@@ -399,16 +398,11 @@
 
 	async function deleteProject(id: string, name: string) {
 		deleteError = null;
-		const { error } = await api.DELETE('/api/v1/projects/{project_id}', {
-			params: { path: { project_id: id } }
-		});
-		if (error) {
-			deleteError = problemMessage(error, `Could not delete “${name}”.`);
-			return;
+		try {
+			await deleteProjectAndReconcile(id, name, queryClient);
+		} catch (e) {
+			deleteError = e instanceof Error ? e.message : String(e);
 		}
-		// If the deleted project was open, drop back to the selector.
-		if (projectStore.id === id) projectStore.close();
-		await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 	}
 </script>
 

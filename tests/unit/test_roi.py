@@ -34,6 +34,7 @@ from ghsci.roi._geometry import (
     geometry_from_geojson,
     geometry_from_wkt,
     read_polygon_from_file_with_provenance,
+    resolve_metric_crs,
     validate_lonlat_bounds,
     validate_where_expression,
 )
@@ -89,6 +90,18 @@ def test_assert_crs_covers_allows_global_crs() -> None:
 @pytest.mark.unit
 def test_assert_crs_covers_passes_las_palmas_in_28n() -> None:
     assert_crs_covers("EPSG:32628", _LAS_PALMAS)  # the correct zone for Las Palmas
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("crs", ["EPSG:4326", "EPSG:2263"])
+def test_resolve_metric_crs_rejects_angular_or_non_metre_units(crs: str) -> None:
+    with pytest.raises(ValueError, match="metre"):
+        resolve_metric_crs(_TURIN, crs)
+
+
+@pytest.mark.unit
+def test_resolve_metric_crs_accepts_projected_metre_units() -> None:
+    assert resolve_metric_crs(_TURIN, "EPSG:32632") == "EPSG:32632"
 
 
 # ---- coerce_to_polygonal -----------------------------------------
@@ -609,3 +622,39 @@ def test_resolve_roi_buffer_m_enlarges_and_records_provenance() -> None:
     assert buffered.geometry.area > base.geometry.area
     assert buffered.provenance["buffer_m"] == 1600.0
     assert buffered.provenance["buffer_crs"] is None
+
+
+@pytest.mark.unit
+def test_analysis_region_overlap_evaluate_matches_scalar_fraction_and_area() -> None:
+    # evaluate() must return, cell-for-cell, exactly what the scalar path produces:
+    # fraction() for the overlap and geodesic_area_km2() for the stamped area. It is
+    # the correctness contract behind the vectorised loader's byte-parity.
+    from ghsci.roi._geometry import AnalysisRegionOverlap, geodesic_area_km2
+
+    region = box(0.0, 0.0, 2.0, 2.0)
+    overlap = AnalysisRegionOverlap(region)
+    cells = [
+        box(0.5, 0.5, 1.5, 1.5),  # fully inside
+        box(3.0, 3.0, 4.0, 4.0),  # fully outside
+        box(1.5, 1.5, 2.5, 2.5),  # straddles the corner (boundary)
+        box(0.0, 0.0, 1.0, 1.0),  # shares region edges (covered, not "contained")
+    ]
+
+    fractions, areas = overlap.evaluate(cells)
+
+    assert fractions == [overlap.fraction(c) for c in cells]
+    assert areas == [geodesic_area_km2(c) for c in cells]
+    # sanity on the classification the fast paths take
+    assert fractions[0] == 1.0
+    assert fractions[1] == 0.0
+    assert 0.0 < fractions[2] < 1.0
+    assert fractions[3] == 1.0
+
+
+@pytest.mark.unit
+def test_analysis_region_overlap_evaluate_raises_on_zero_area_cell() -> None:
+    from ghsci.roi._geometry import AnalysisRegionOverlap
+
+    overlap = AnalysisRegionOverlap(box(0.0, 0.0, 2.0, 2.0))
+    with pytest.raises(ValueError, match="zero geodesic area"):
+        overlap.evaluate([LineString([(0.0, 0.0), (1.0, 1.0)])])

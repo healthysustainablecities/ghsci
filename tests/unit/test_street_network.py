@@ -385,6 +385,7 @@ def test_loader_overpass_resolves_profile_filter(
         retain_all: bool,
         overpass_date: str | None,
         simplify: bool,
+        osmnx_cache_dir: Any = None,
     ) -> Any:
         captured["custom_filter"] = custom_filter
         captured["network_type"] = osmnx_network_type

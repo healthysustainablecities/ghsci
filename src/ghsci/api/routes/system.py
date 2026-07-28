@@ -15,12 +15,15 @@ Per-project "reset data" is **not** here — it lives next to ``delete_project``
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request, Response, status
+import anyio
+from fastapi import APIRouter, Body, Request, Response, status
+from pydantic import BaseModel, ConfigDict
 
 from ghsci.api import maintenance_service
 from ghsci.api.dependencies import get_db_gate
+from ghsci.api.errors import MaintenanceCleanupError
 from ghsci.api.maintenance_service import StorageUsage
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import ProjectInUseError
@@ -95,20 +98,80 @@ async def clear_all_indicator_results(request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+class FactoryResetRequest(BaseModel):
+    """Optional body for ``POST /system/reset``. An omitted body means
+    ``reseed_builtin_examples=True`` (back-compat with body-less callers)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reseed_builtin_examples: bool = True
+
+
 @router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
-async def factory_reset(request: Request) -> Response:
-    """**Factory reset** — delete ALL projects, databases, caches and downloads,
-    returning the system to first-run state. ``204`` on success, ``409`` if any
-    run is in flight. Irreversible; the web UI gates this behind type-to-confirm."""
+async def factory_reset(
+    request: Request,
+    body: Annotated[FactoryResetRequest | None, Body()] = None,
+) -> Response:
+    """**Online factory reset** — logically reset the running deployment to first-run
+    state: purge all global rows (schema + the global DB *file* retained), strictly
+    clear the managed filesystem roots (downloads, scratch, staging, artifacts, project
+    DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
+    Physical deletion of the global DB file is the separate offline command.
+
+    ``204`` on success; ``409`` if a run is in flight; ``409``
+    ``maintenance_unsafe_configuration`` if a target fails path validation (no state
+    changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
+    (partially complete, safe to retry). Idempotent.
+
+    The route owns coordination: it holds the **exclusive** maintenance lease for the
+    whole operation (new mutations → 503) and phases the DB gate so the minutes-long
+    filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live)."""
+    reseed = True if body is None else body.reseed_builtin_examples
     backend = request.app.state.backend
     deployment = _deployment(request)
+    gate = get_db_gate(request)
+    coordinator = request.app.state.maintenance
 
-    def _reset() -> None:
-        # Destructive, must be exclusive: drop all DBs then wipe dirs under one
-        # execution slot so nothing interleaves. (DB drops + FS deletion are
-        # interleaved inside the service; can't cleanly split the FS part out.)
-        _guard_no_runs_in_flight(backend)
-        maintenance_service.factory_reset(backend, deployment)
+    # Build + validate the manifest BEFORE any mutation (→ MaintenanceSafetyError).
+    resolved_targets: list[Any] = []
+    if deployment is not None:
+        resolved_targets = maintenance_service.validate_reset_manifest(
+            maintenance_service.build_reset_manifest(
+                deployment, operation="factory_reset"
+            ),
+            deployment,
+        )
 
-    await get_db_gate(request).run(_reset, label="system:factory-reset")
+    async with coordinator.exclusive():
+        # Phase 1 — DB gate: in-flight guard + logical purge, then release the gate.
+        def _guarded_purge() -> None:
+            _guard_no_runs_in_flight(backend)  # under the slot: no run can start
+            backend.purge_global_state()
+
+        await gate.run(_guarded_purge, label="system:purge-global-state")
+
+        # Phase 2 — OUTSIDE the DB gate: strict filesystem cleanup (may take minutes).
+        # Off the event loop (a threadpool), but NOT holding a DB slot, so the
+        # watchdog's DB probe stays responsive throughout.
+        await anyio.to_thread.run_sync(
+            maintenance_service.clear_online_filesystem_targets, resolved_targets
+        )
+
+        # Phase 3 — DB gate: optional strict example reseed.
+        if reseed:
+            await gate.run(
+                lambda: _strict_reseed(backend), label="system:reseed-examples"
+            )
+
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _strict_reseed(backend: GlobalBackend) -> None:
+    """Strictly re-seed built-in examples; a failure to converge is reported as a
+    cleanup failure (the reset is safe to retry)."""
+    from ghsci.api.builtin_examples import reconcile_builtin_examples
+
+    try:
+        reconcile_builtin_examples(backend, strict=True)
+    except Exception as exc:  # noqa: BLE001 - surface as a clean, retryable problem
+        raise MaintenanceCleanupError(["examples"]) from exc

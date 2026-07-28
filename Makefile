@@ -5,7 +5,7 @@
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations
-.PHONY: lint type-check install-dev py shell reseed-examples
+.PHONY: lint type-check install-dev py shell reseed-examples reset-data
 .PHONY: dev run stop dump-openapi generate-api
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
@@ -124,6 +124,13 @@ shell:
 # against the same data_dir first (DuckDB is single-writer per file).
 reseed-examples:
 	@$(PY) scripts/reseed_examples.py
+
+# Offline PHYSICAL reset — delete ALL persisted storage (global DB file, project
+# DBs, artifacts, downloads, scratch, staging, uploads, lineage) while the API +
+# workers are STOPPED. Irreversible. Dry-runs without args; pass --yes to proceed:
+#   make reset-data RESET_ARGS="--yes"
+reset-data:
+	@$(PY) scripts/reset_data.py $(RESET_ARGS)
 
 # --- run / deploy (vertical-slice walking skeleton) -------------------------
 # Prereqs: an active venv (`pip install -e .`) and Node on PATH.

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api } from '$lib/api/client';
 	import { queryKeys } from '$lib/api/queryKeys';
+	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { layersManifestQuery } from '$lib/api/layers';
 	import type { components } from '$lib/api/schema';
@@ -25,19 +26,35 @@
 	const manifest = layersManifestQuery(() => projectStore.id ?? '');
 	const indicators = projectIndicatorsQuery(() => projectStore.id ?? '');
 
+	type IntegrityAudit = components['schemas']['CuratedIntegrityAudit'];
+
 	let usage = $state<StorageUsage | null>(null);
 	let usageLoading = $state(false);
 	let pageError = $state<string | null>(null);
 	let notice = $state<string | null>(null);
 	let busy = $state(false);
+	// Factory reset re-seeds the built-in example by default (a from-scratch nuke can
+	// opt out by unchecking).
+	let reseedExamples = $state(true);
+	// Curated-integrity audit for the current project (loaded on demand).
+	let integrity = $state<IntegrityAudit | null>(null);
+	let integrityLoading = $state(false);
 
 	const bytesOf = (key: string) => usage?.categories.find((c) => c.key === key)?.bytes ?? 0;
 	const downloadsBytes = $derived(bytesOf('downloads'));
 	const scratchBytes = $derived(bytesOf('scratch'));
 	const projectDbsBytes = $derived(bytesOf('project_dbs'));
-	const totalBytes = $derived(usage?.total_bytes ?? 0);
 	const hasProjectData = $derived(manifest.data?.has_data ?? false);
 	const hasProjectResults = $derived(indicators.data?.items.some((i) => i.computed) ?? false);
+	// Repairable = retired-feature observation/relationship rows (Repair retires them).
+	// Advisory = choropleth coverage gaps (need a rebuild, NOT fixed by Repair).
+	const repairableCount = $derived(
+		(integrity?.current_observations_on_retired_features ?? 0) +
+			(integrity?.current_relationships_with_retired_endpoints ?? 0)
+	);
+	const coverageIssues = $derived(
+		(integrity?.choropleth_coverage ?? []).filter((c) => c.features_missing_current_value > 0)
+	);
 
 	// One ConfirmDialog instance, driven by a pending-action descriptor.
 	type PendingAction = {
@@ -141,8 +158,9 @@
 		ask({
 			title: `Reset data for “${name}”?`,
 			description:
-				'Wipes this project’s ingested features, observations, indicator results and derived artifacts — but keeps its configuration. Re-apply to rebuild it from scratch. This cannot be undone.',
+				'Wipes this project’s ingested features, observations, indicator results, run history and derived artifacts — but keeps its configuration. Re-apply to rebuild it from scratch. This cannot be undone.',
 			confirmLabel: 'Reset project data',
+			requireText: name,
 			run: async () => {
 				const { error } = await api.POST('/api/v1/projects/{project_id}/reset', {
 					params: { path: { project_id: id } }
@@ -162,6 +180,7 @@
 			description:
 				'Removes every computed indicator result across all projects, keeping ingested data and configuration. Each project can recompute from its Indicators page. This cannot be undone.',
 			confirmLabel: 'Delete all results',
+			requireText: 'DELETE ALL RESULTS',
 			run: async () => {
 				const { error } = await api.DELETE('/api/v1/system/indicator-results');
 				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
@@ -172,19 +191,79 @@
 		});
 	}
 
+	function deleteProject() {
+		const id = projectStore.id;
+		const name = projectStore.config?.name || 'this project';
+		if (!id) return;
+		ask({
+			title: `Delete project “${name}”?`,
+			description:
+				'Permanently deletes this project — its configuration, ingested data, indicator results and derived artifacts. (Built-in examples are protected.) This cannot be undone.',
+			confirmLabel: 'Delete project',
+			requireText: name,
+			run: async () => {
+				await deleteProjectAndReconcile(id, name, queryClient);
+				notice = `Project “${name}” deleted.`;
+			}
+		});
+	}
+
 	function factoryReset() {
 		ask({
 			title: 'Factory reset — delete everything?',
-			description:
-				'Permanently deletes ALL projects, databases, caches and downloaded data, returning the system to its first-run state. This cannot be undone.',
+			description: reseedExamples
+				? 'Permanently deletes ALL projects, caches, downloads, uploads, staging and lineage files, and logically empties the global database (its file is retained — use the offline reset command to remove it). The built-in Las Palmas example is recreated. This cannot be undone.'
+				: 'Permanently deletes ALL projects, caches, downloads, uploads, staging and lineage files, and logically empties the global database (its file is retained — use the offline reset command to remove it), leaving an empty system. This cannot be undone.',
 			confirmLabel: 'Delete everything',
 			requireText: 'DELETE EVERYTHING',
 			run: async () => {
-				const { error } = await api.POST('/api/v1/system/reset');
+				const { error } = await api.POST('/api/v1/system/reset', {
+					body: { reseed_builtin_examples: reseedExamples }
+				});
 				if (error) throw new Error(problemMessage(error, 'Could not complete the factory reset.'));
 				if (projectStore.id) projectStore.close();
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
-				notice = 'System reset to first-run state.';
+				notice = reseedExamples
+					? 'System reset to first-run state (built-in example recreated).'
+					: 'System reset to an empty state.';
+			}
+		});
+	}
+
+	async function checkIntegrity() {
+		const id = projectStore.id;
+		if (!id) return;
+		pageError = null;
+		integrityLoading = true;
+		const { data, error } = await api.GET('/api/v1/projects/{project_id}/curated-integrity', {
+			params: { path: { project_id: id } }
+		});
+		integrityLoading = false;
+		if (error) {
+			pageError = problemMessage(error, 'Could not audit curated integrity.');
+			return;
+		}
+		integrity = data ?? null;
+	}
+
+	function repairIntegrity() {
+		const id = projectStore.id;
+		if (!id) return;
+		ask({
+			title: 'Repair curated integrity?',
+			description:
+				'Retires observation and relationship rows that point at retired features. This does NOT rebuild choropleth coverage gaps — re-apply the project to regenerate authoritative values. This cannot be undone.',
+			confirmLabel: 'Repair',
+			run: async () => {
+				const { data, error } = await api.POST(
+					'/api/v1/projects/{project_id}/curated-integrity/repair',
+					{ params: { path: { project_id: id } } }
+				);
+				if (error) throw new Error(problemMessage(error, 'Could not repair curated integrity.'));
+				integrity = data ?? null;
+				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
+				notice = 'Curated integrity repaired.';
 			}
 		});
 	}
@@ -231,9 +310,18 @@
 					{/each}
 					<div class="flex items-center justify-between py-2 font-semibold">
 						<dt>Total</dt>
-						<dd class="font-mono">{formatBytes(usage.total_bytes)}</dd>
+						<dd class="font-mono">
+							{usage.total_bytes === null ? '—' : formatBytes(usage.total_bytes)}
+						</dd>
 					</div>
 				</dl>
+				{#each usage.warnings as w (w)}
+					<p class="text-destructive text-xs">{w}</p>
+				{/each}
+				<p class="text-muted-foreground/70 text-xs">
+					The global database is logically emptied by a factory reset (its file is retained); only
+					the offline reset command removes it.
+				</p>
 			{:else if !usageLoading}
 				<p class="text-muted-foreground text-sm">
 					Storage usage is unavailable for this deployment.
@@ -283,6 +371,65 @@
 					<Trash2 class="size-4" /> Clear
 				</Button>
 			</div>
+		</div>
+
+		<!-- Curated integrity -->
+		<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
+			<div class="flex items-center justify-between">
+				<h3 class="text-md font-bold tracking-tight">Curated integrity</h3>
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={checkIntegrity}
+					disabled={integrityLoading || !projectStore.id}
+				>
+					{#if integrityLoading}<Spinner class="size-4" aria-hidden="true" />{:else}<RefreshCw
+							class="size-4"
+						/>{/if}
+					Check
+				</Button>
+			</div>
+			{#if !projectStore.id}
+				<p class="text-muted-foreground text-sm">Open a project to audit its curated data.</p>
+			{:else if integrity}
+				<dl class="divide-border divide-y text-sm">
+					<div class="flex items-center justify-between py-2">
+						<dt class="text-muted-foreground">Observations on retired features</dt>
+						<dd class="font-mono">{integrity.current_observations_on_retired_features}</dd>
+					</div>
+					<div class="flex items-center justify-between py-2">
+						<dt class="text-muted-foreground">Relationships with retired endpoints</dt>
+						<dd class="font-mono">{integrity.current_relationships_with_retired_endpoints}</dd>
+					</div>
+				</dl>
+				{#if coverageIssues.length > 0}
+					<div class="space-y-1">
+						<p class="text-sm font-medium">Coverage gaps (advisory)</p>
+						<p class="text-muted-foreground text-xs">
+							These require a rebuild (re-apply the project) — Repair does not fix them.
+						</p>
+						<ul class="text-muted-foreground list-disc pl-5 text-xs">
+							{#each coverageIssues as c (c.type_slug + c.attribute_key)}
+								<li>
+									{c.type_slug} · {c.attribute_key}: {c.features_missing_current_value}/{c.current_features}
+									missing
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+				{#if repairableCount > 0}
+					<Button variant="destructive" size="sm" onclick={repairIntegrity} disabled={busy}>
+						<Trash2 class="size-4" /> Repair {repairableCount} row{repairableCount === 1 ? '' : 's'}
+					</Button>
+				{:else}
+					<p class="text-muted-foreground/70 text-xs italic">No repairable issues found.</p>
+				{/if}
+			{:else}
+				<p class="text-muted-foreground text-sm">
+					Run a check to audit retired-feature rows and choropleth coverage.
+				</p>
+			{/if}
 		</div>
 
 		<!-- Destructive zone -->
@@ -340,6 +487,27 @@
 					<RotateCcw class="size-4" />
 				</Button>
 			</div>
+			<div class="flex items-start justify-between gap-4">
+				<div class="space-y-1">
+					<p class="text-sm font-medium">Delete this project</p>
+					<p class="text-muted-foreground text-xs">
+						{#if !projectStore.id}
+							Open a project first to delete it.
+						{:else}
+							Permanently removes “{projectStore.config?.name || 'this project'}” entirely — its
+							configuration, data and results. Built-in examples are protected.
+						{/if}
+					</p>
+				</div>
+				<Button
+					variant="destructive"
+					size="sm"
+					onclick={deleteProject}
+					disabled={busy || !projectStore.id}
+				>
+					<Trash2 class="size-4" />
+				</Button>
+			</div>
 
 			<!-- System-wide -->
 			<div class="flex items-start justify-between gap-4 border-t border-destructive/20 pt-4">
@@ -366,19 +534,16 @@
 				<div class="space-y-1">
 					<p class="text-sm font-medium">Factory reset</p>
 					<p class="text-muted-foreground text-xs">
-						Deletes ALL projects, databases, caches and downloads. Returns the system to first-run
-						state.
+						Deletes ALL projects, caches, downloads, uploads, staging and lineage, and logically
+						empties the global database (its file is retained). Removing the database file itself is
+						the offline reset command.
 					</p>
-					{#if totalBytes === 0}
-						<p class="text-muted-foreground/70 text-xs italic">Nothing to reset.</p>
-					{/if}
+					<label class="text-muted-foreground flex items-center gap-2 text-xs">
+						<input type="checkbox" bind:checked={reseedExamples} />
+						Re-seed the built-in Las Palmas example
+					</label>
 				</div>
-				<Button
-					variant="destructive"
-					size="sm"
-					onclick={factoryReset}
-					disabled={busy || totalBytes === 0}
-				>
+				<Button variant="destructive" size="sm" onclick={factoryReset} disabled={busy}>
 					<Trash2 class="size-4" />
 				</Button>
 			</div>

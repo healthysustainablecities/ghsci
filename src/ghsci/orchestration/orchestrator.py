@@ -96,6 +96,7 @@ class Orchestrator:
         scratch_dir: Path,
         artifact_dir: Path | None = None,
         cache_dir: Path | None = None,
+        cache_enabled: bool = True,
         code_version: str,
         loader_classes: list[type],
         indicator_slugs: list[str],
@@ -127,6 +128,9 @@ class Orchestrator:
         self._cache_dir = cache_dir
         """Cross-project durable cache root (``deployment.cache.dir``), threaded
         to ``LoaderRunner.cache_dir`` for Tier-1 source downloads."""
+        self._cache_enabled = cache_enabled
+        """``deployment.cache.enabled`` — threaded to ``LoaderRunner`` → the osmnx
+        cache kill switch."""
         self._force_refresh = force_refresh
         """Per-apply 'refresh sources' intent — see ``LoaderRunner.force_refresh``."""
         """Durable per-project artifact root, threaded into
@@ -390,6 +394,7 @@ class Orchestrator:
             scratch_dir=self._scratch_dir_or_raise(),
             artifact_dir=self._artifact_root,
             cache_dir=self._cache_dir,
+            cache_enabled=self._cache_enabled,
             code_version=self._code_version,
             registry=loader_registry,
             force_refresh=self._force_refresh,

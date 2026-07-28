@@ -9,6 +9,7 @@ so handlers stop reaching into ``request.app.state`` directly.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -16,9 +17,17 @@ from fastapi import Depends, Request
 
 from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.errors import PipelineRunningError
+from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectConfigRepository
+
+#: Mutating HTTP methods that take a shared maintenance lease (reads take none).
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+#: The factory-reset route, EXCLUDED from the shared lease — it takes the exclusive
+#: lease itself. Compared against the normalized path so the ``/reset/`` redirect
+#: form can't bypass the exclusion.
+_FACTORY_RESET_PATH = "/api/v1/system/reset"
 
 
 def get_project_config_repo(request: Request) -> ProjectConfigRepository:
@@ -53,6 +62,32 @@ def get_event_bus(request: Request) -> Any:
 
 
 EventBusDep = Annotated[Any, Depends(get_event_bus)]
+
+
+def get_maintenance_coordinator(request: Request) -> MaintenanceCoordinator | None:
+    """The shared/exclusive maintenance coordinator off ``app.state`` (``None`` only
+    in a bare app that never set it)."""
+    return getattr(request.app.state, "maintenance", None)
+
+
+async def require_shared_maintenance_lease(request: Request) -> AsyncIterator[None]:
+    """App-wide dependency: every mutating request (``POST/PUT/PATCH/DELETE``) holds a
+    **shared** maintenance lease for its duration, so a factory reset's exclusive lease
+    drains + blocks them. Reads take no lease. The factory-reset route is excluded (it
+    takes the exclusive lease) — matched on the normalized path so the ``/reset/``
+    redirect form can't slip through. Raises ``MaintenanceInProgressError`` (503, via
+    the shared coordinator) when a reset is pending/in-flight."""
+    coordinator = get_maintenance_coordinator(request)
+    normalized = request.url.path.rstrip("/") or "/"
+    if (
+        coordinator is None
+        or request.method not in _MUTATING_METHODS
+        or normalized == _FACTORY_RESET_PATH
+    ):
+        yield
+        return
+    async with coordinator.shared():
+        yield
 
 
 def get_deployment(request: Request) -> Any:

@@ -28,17 +28,33 @@ class PopulationConfig(BaseModel):
 
     model_config = _CONFIG
 
-    grid_method: Literal["raster_pixels", "metric_regular"] = "raster_pixels"
+    grid_method: Literal["raster_pixels", "metric_regular", "canonical"] = (
+        "raster_pixels"
+    )
     """Grid construction strategy. ``raster_pixels`` (default): one cell per
     raster pixel — native, fast, lossless. ``metric_regular``: a uniform
     ``grid_size_m`` metric fishnet with area-weighted (mass-conserving) cells,
-    comparable across regions."""
+    comparable across regions. ``canonical``: allocate onto the registered,
+    content-addressed lattice named by ``active_grid_name`` (ADR 0002) — cell
+    identity is a property of the earth, not of this raster or this project."""
+
+    active_grid_name: str | None = Field(
+        default=None, json_schema_extra={"x-ui": {"advanced": True}}
+    )
+    """Name of the canonical lattice to allocate onto (e.g.
+    ``"g1_mollweide_100m"``). Required by — and only meaningful for —
+    ``grid_method="canonical"``.
+
+    This is the registry *name*, not the ``grid_id`` digest: the digest is derived
+    from the named definition and stamped on every emitted cell, so the data itself
+    carries the identity and an operator never pastes a hash. The registry is
+    append-only, so a name resolves to the same lattice forever. Advanced setting."""
 
     grid_size_m: float | None = Field(
         default=None, json_schema_extra={"x-ui": {"advanced": True}}
     )
-    """Cell size in metres for ``grid_method="metric_regular"`` (ignored
-    otherwise). A common default is 100 m. Advanced setting."""
+    """Cell size in metres for ``grid_method="metric_regular"``. A common default
+    is 100 m; canonical mode rejects it because the registry owns the grain."""
 
     grid_crs: str | None = Field(
         default=None, json_schema_extra={"x-ui": {"advanced": True}}
@@ -49,8 +65,8 @@ class PopulationConfig(BaseModel):
     round_value: bool = Field(
         default=False, json_schema_extra={"x-ui": {"advanced": True}}
     )
-    """When ``True``, store ``round(raw)`` whole-person counts instead of raw
-    fractional values. Advanced setting."""
+    """Raster-pixel compatibility option: store ``round(raw)`` whole-person
+    counts. Allocated grids reject it because rounding breaks conservation."""
 
     threshold: Threshold = Field(
         default=Threshold(), json_schema_extra={"x-ui": {"advanced": True}}

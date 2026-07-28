@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.api import maintenance_service as svc
+from ghsci.api.errors import MaintenanceSafetyError
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -27,7 +28,12 @@ def _deployment(tmp_path: Path) -> DeploymentConfig:
                 "data_dir": str(tmp_path),
                 "global_db_path": str(tmp_path / "global.duckdb"),
                 "project_db_dir": str(tmp_path / "projects"),
-            }
+                # uploads_dir is the GHSCI-owned sandbox — reported/wiped only when set.
+                "uploads_dir": str(tmp_path / "uploads"),
+            },
+            # Pin the lineage dir under tmp so the storage walk stays deterministic
+            # (its default, ``logs/openlineage``, is CWD-relative).
+            "lineage": {"transport": "file", "file_path": str(tmp_path / "logs")},
         }
     )
 
@@ -61,8 +67,18 @@ def test_storage_usage_sums_each_category(seeded: DeploymentConfig) -> None:
         "global_db": 20,
         "scratch": 50,
         "uploads": 10,
+        "staging": 0,
+        "lineage": 0,
     }
     assert usage.total_bytes == 250
+    assert usage.warnings == []
+    # Effects are per-category: the global DB is logically purged online (file kept),
+    # every managed dir is content-cleared, and everything is removed offline.
+    by_cat = {c.key: c for c in usage.categories}
+    assert by_cat["global_db"].factory_reset_effect == "logical_purge"
+    assert by_cat["global_db"].offline_reset_effect == "remove"
+    assert by_cat["downloads"].factory_reset_effect == "clear_contents"
+    assert "individual_clear" in by_cat["downloads"].cleanup_actions
 
 
 @pytest.mark.unit
@@ -107,6 +123,111 @@ def test_clears_are_idempotent_on_missing_roots(tmp_path: Path) -> None:
     svc.clear_scratch(deployment)
     assert Path(deployment.cache.dir).exists()
     assert (tmp_path / "scratch").exists()
+
+
+@pytest.mark.unit
+def test_manifest_online_vs_offline_targets(tmp_path: Path) -> None:
+    dep = _deployment(tmp_path)
+    online = {
+        t.key: t for t in svc.build_reset_manifest(dep, operation="factory_reset")
+    }
+    offline = {
+        t.key: t for t in svc.build_reset_manifest(dep, operation="offline_reset")
+    }
+    # Online: global DB is a logical purge, never a filesystem removal.
+    assert online["global_db"].online_action == "logical_purge"
+    assert "global_db_companion.wal" not in online  # sidecars are offline-only
+    # Offline: global DB + verified companions are physically removed.
+    assert offline["global_db"].offline_action == "remove"
+    assert offline["global_db_companion.wal"].offline_action == "remove"
+
+
+@pytest.mark.unit
+def test_validate_rejects_symlinked_root(tmp_path: Path) -> None:
+    dep = _deployment(tmp_path)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (tmp_path / "scratch").symlink_to(real)  # scratch root is a symlink
+    manifest = svc.build_reset_manifest(dep, operation="factory_reset")
+    with pytest.raises(MaintenanceSafetyError) as ei:
+        svc.validate_reset_manifest(manifest, dep)
+    assert "scratch" in ei.value.categories
+
+
+@pytest.mark.unit
+def test_validate_rejects_overlap_and_collision(tmp_path: Path) -> None:
+    # Point two categories at the same directory → collision + overlap, both refused.
+    dep = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "scratch"),  # == scratch root
+                "uploads_dir": str(tmp_path / "uploads"),
+            }
+        }
+    )
+    manifest = svc.build_reset_manifest(dep, operation="factory_reset")
+    with pytest.raises(MaintenanceSafetyError) as ei:
+        svc.validate_reset_manifest(manifest, dep)
+    assert {"scratch", "project_dbs"} <= set(ei.value.categories)
+
+
+@pytest.mark.unit
+def test_validate_rejects_data_dir_itself(tmp_path: Path) -> None:
+    dep = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+                "uploads_dir": str(tmp_path),  # uploads == data_dir → protected anchor
+            }
+        }
+    )
+    manifest = svc.build_reset_manifest(dep, operation="factory_reset")
+    with pytest.raises(MaintenanceSafetyError) as ei:
+        svc.validate_reset_manifest(manifest, dep)
+    assert "uploads" in ei.value.categories
+
+
+@pytest.mark.unit
+def test_strict_clear_keeps_root_and_reports_failure(seeded: DeploymentConfig) -> None:
+    resolved = svc.validate_reset_manifest(
+        svc.build_reset_manifest(seeded, operation="factory_reset"), seeded
+    )
+    svc.clear_online_filesystem_targets(resolved)  # must not raise
+    # Content-cleared roots survive but are empty; the global DB file is untouched
+    # (logical purge is the backend's job, not filesystem cleanup).
+    scratch = Path(seeded.storage.data_dir) / "scratch"
+    assert scratch.exists() and list(scratch.iterdir()) == []
+    assert Path(seeded.storage.global_db_path).exists()
+
+
+@pytest.mark.unit
+def test_offline_remove_deletes_targets(seeded: DeploymentConfig) -> None:
+    resolved = svc.validate_reset_manifest(
+        svc.build_reset_manifest(seeded, operation="offline_reset"), seeded
+    )
+    assert svc.remove_offline_targets(resolved) == []  # no failures
+    assert not Path(seeded.storage.global_db_path).exists()  # file removed
+    assert not (Path(seeded.storage.data_dir) / "scratch").exists()
+
+
+@pytest.mark.unit
+def test_storage_usage_flags_overlap_with_null_total(tmp_path: Path) -> None:
+    dep = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "scratch"),  # overlaps scratch
+            }
+        }
+    )
+    usage = svc.storage_usage(dep)  # read-only: must NOT raise
+    assert usage.total_bytes is None
+    assert usage.warnings
 
 
 @pytest.mark.unit
