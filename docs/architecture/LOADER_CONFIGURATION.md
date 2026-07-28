@@ -93,7 +93,8 @@ while the urban-centre polygon gives ~333k region-level / ~315k grid-level).
 
 **Use this when**: you have a raster (population, DEM, NDVI, LST, urban density, any rasterio-readable GeoTIFF) and want each pixel inside an upstream region to become a `grid_cell` feature with the pixel value as a per-cell observation.
 
-Modern raster-vector pattern: cells = pixels. No artificial grid construction, no centroid sampling against a misaligned grid, no CRS-distortion area mismatch. Single raster read, single reprojection step (pixel polygon → EPSG:4326 storage).
+Three explicit representations share one decoding and write contract: native raster
+pixels, a project-local metric fishnet, and the governed canonical lattice.
 
 | Knob | Type | Default | Recommended |
 |---|---|---|---|
@@ -108,7 +109,16 @@ Modern raster-vector pattern: cells = pixels. No artificial grid construction, n
 | `pixel_inclusion` | Literal | `"intersect"` | `"intersect"` (area-weighted) or `"centroid"` |
 | `min_intersection_pct` | float \| None | `None` | typically `None` or `0.5` (not applicable in centroid mode) |
 | `threshold` | `Threshold` | `{enabled:false}` | `{enabled:false}`; set `{enabled:true, value:1.0}` to drop sub-threshold cells (applied in the ingestion Filter phase, not the pixel read) |
-| `round_value` | bool | `False` | `False`; `True` to round each pixel to a whole count |
+| `round_value` | bool | `False` | raster pixels only; allocated grids reject rounding |
+| `grid_method` | Literal | `"raster_pixels"` | `"canonical"` for the governed lattice; `"metric_regular"` for a project fishnet |
+| `active_grid_name` | str \| None | `None` | required for canonical, e.g. `"g1_mollweide_100m"` |
+| `dataset_id` | str \| None | `None` | certified preset identity; custom sources use `custom:<lowercase SHA-256>` |
+| `value_semantics` | Literal \| None | `None` | canonical Phase 2 requires explicit `"count"` |
+
+Metric and canonical modes reject raster-pixel inclusion/rounding controls. Canonical
+mode additionally rejects enabled ingestion thresholds and density semantics. It emits a
+complete lattice partition, runs local-zone plus global conservation audits, and
+persists the allocation manifest on the ingestion run.
 
 ### Population source modes (upload vs auto-fetch)
 

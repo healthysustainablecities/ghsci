@@ -395,12 +395,25 @@ class NetworkLoader:
         min_nodes = expectations.expected_min_nodes
         min_edges = expectations.expected_min_edges
 
+        # osmnx (overpass mode) keeps a process-global HTTP cache. Manage it under the
+        # deployment cache root (``cache.dir/osmnx``) so it is counted + cleared like
+        # every other download, instead of osmnx's stray CWD-relative ``./cache``.
+        # ``None`` when there is no managed cache root OR caching is globally disabled
+        # (``cache.enabled=False``) — then osmnx caching is turned off rather than
+        # left writing to the default location.
+        osmnx_cache_dir = (
+            ctx.cache_dir / "osmnx"
+            if ctx.cache_dir is not None and ctx.cache_enabled
+            else None
+        )
+
         def _build(staging: Path) -> None:
             graph = self._build_graph(
                 pbf_path=pbf_path,
                 region_polygon=region_polygon,
                 params=params,
                 target_crs=target_crs,
+                osmnx_cache_dir=osmnx_cache_dir,
             )
             built_nodes = graph.number_of_nodes()
             built_edges = graph.number_of_edges()
@@ -511,6 +524,7 @@ class NetworkLoader:
         region_polygon: Any,
         params: NetworkLoaderParams,
         target_crs: str,
+        osmnx_cache_dir: Path | None = None,
     ) -> Any:
         """Read the pedestrian network from ``pbf_path`` clipped to
         ``region_polygon``; build a routable OSMnx graph; apply the
@@ -559,6 +573,7 @@ class NetworkLoader:
                 # ordering: simplify the buffered download, then truncate
                 # without re-simplifying). See _read_overpass_to_graph.
                 simplify=params.apply_osmnx_simplify,
+                osmnx_cache_dir=osmnx_cache_dir,
             )
         else:
             if pbf_path is None:
@@ -744,6 +759,7 @@ class NetworkLoader:
         retain_all: bool,
         overpass_date: str | None,
         simplify: bool,
+        osmnx_cache_dir: Path | None = None,
     ) -> Any:
         """Legacy reader path: query Overpass via osmnx.graph_from_polygon.
 
@@ -778,7 +794,18 @@ class NetworkLoader:
         # osmnx calls in the same process.
         with _OVERPASS_SETTINGS_LOCK:
             saved_overpass_settings = ox.settings.overpass_settings
+            # ``ox.settings`` is process-global — snapshot + restore the cache knobs
+            # too. A managed cache dir points osmnx at ``cache.dir/osmnx``; ``None``
+            # (no managed root / caching disabled) turns persistent caching OFF rather
+            # than overriding ``cache_folder`` (leaving osmnx's stray ``./cache``).
+            saved_cache_folder = ox.settings.cache_folder
+            saved_use_cache = ox.settings.use_cache
             try:
+                if osmnx_cache_dir is not None:
+                    ox.settings.cache_folder = str(osmnx_cache_dir)
+                    ox.settings.use_cache = True
+                else:
+                    ox.settings.use_cache = False
                 if overpass_date is not None:
                     # Pin the Overpass query to a historical snapshot via
                     # ``[date:"..."]``. Keep osmnx's ``{timeout}``/``{maxsize}``
@@ -799,6 +826,8 @@ class NetworkLoader:
                 )
             finally:
                 ox.settings.overpass_settings = saved_overpass_settings
+                ox.settings.cache_folder = saved_cache_folder
+                ox.settings.use_cache = saved_use_cache
 
     def _read_pbf_to_gdfs(
         self,

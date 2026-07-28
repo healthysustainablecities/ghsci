@@ -23,7 +23,25 @@ import duckdb
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.errors import DbLockedError
 
-__all__ = ["open_connection", "open_in_memory"]
+__all__ = ["database_has_lock_conflict", "open_connection", "open_in_memory"]
+
+
+def database_has_lock_conflict(path: Path) -> bool:
+    """Return whether another process holds a conflicting DuckDB lock.
+
+    This deliberately performs only a raw open/close probe: maintenance tooling uses it
+    before deleting storage and must not create directories, install extensions, apply
+    migrations, or otherwise mutate the database it is checking. Non-lock I/O errors
+    are not reported as lock conflicts; the subsequent validated reset operation will
+    surface any filesystem failure explicitly.
+    """
+    if not path.exists():
+        return False
+    try:
+        duckdb.connect(str(path)).close()
+    except duckdb.IOException as exc:
+        return "lock" in str(exc).lower()
+    return False
 
 
 def _apply_pragmas(

@@ -7,6 +7,8 @@ LineString/MultiLineString edges, and the rebuild round-trip.
 
 from __future__ import annotations
 
+import importlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -68,18 +70,14 @@ def test_write_is_geoarrow_and_byte_deterministic(tmp_path: Path) -> None:
     write_network_parquet(g, tmp_path / "n1.parquet", tmp_path / "e1.parquet")
     write_network_parquet(g, tmp_path / "n2.parquet", tmp_path / "e2.parquet")
 
-    assert (
-        pq.read_schema(tmp_path / "n1.parquet")
-        .field("geometry")
-        .metadata[b"ARROW:extension:name"]
-        == b"geoarrow.point"
-    )
-    assert (
-        pq.read_schema(tmp_path / "e1.parquet")
-        .field("geometry")
-        .metadata[b"ARROW:extension:name"]
-        .startswith(b"geoarrow.")
-    )
+    # Register logical GeoArrow extension types before inspection. PyArrow then
+    # consumes field-level extension metadata into the type; the GeoParquet schema
+    # metadata below must remain authoritative and order-independent.
+    importlib.import_module("geoarrow.pyarrow")
+    node_geo = json.loads(pq.read_schema(tmp_path / "n1.parquet").metadata[b"geo"])
+    edge_geo = json.loads(pq.read_schema(tmp_path / "e1.parquet").metadata[b"geo"])
+    assert node_geo["columns"]["geometry"]["encoding"] == "point"
+    assert edge_geo["columns"]["geometry"]["encoding"] == "linestring"
     # Same graph → identical bytes (stable content-address / idempotent landing).
     assert (tmp_path / "n1.parquet").read_bytes() == (
         tmp_path / "n2.parquet"

@@ -120,7 +120,8 @@ interface OpenSpaceCfg {
 // Population grid-PROCESSING knobs (the dataset SOURCE is `sources.population`).
 // Field names match the backend PopulationConfig / RasterGridLoaderParams.
 interface PopulationCfg {
-	grid_method?: 'raster_pixels' | 'metric_regular';
+	grid_method?: 'raster_pixels' | 'metric_regular' | 'canonical';
+	active_grid_name?: string | null;
 	grid_size_m?: number | null;
 	grid_crs?: string | null;
 	round_value?: boolean;

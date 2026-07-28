@@ -17,13 +17,14 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
 from ghsci.api.body import JsonParseError
 from ghsci.api.db_gate import DbExecutionGate
+from ghsci.api.dependencies import require_shared_maintenance_lease
 from ghsci.api.errors import (
     ProblemError,
     idempotency_error_handler,
@@ -43,6 +44,7 @@ from ghsci.api.errors import (
     yaml_parse_error_handler,
 )
 from ghsci.api.idempotency import IdempotencyError, IdempotencyStore
+from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.middleware import (
     BodySizeLimitMiddleware,
     RequestContextMiddleware,
@@ -146,9 +148,16 @@ def create_app(
         version="0.1.0",
         docs_url="/docs",
         redoc_url="/redoc",
+        # App-wide: every mutating request takes a shared maintenance lease so a
+        # factory reset's exclusive lease drains + blocks them (new mutations → 503).
+        # Reads and the factory-reset route itself are exempted inside the dependency.
+        dependencies=[Depends(require_shared_maintenance_lease)],
     )
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
+    # Shared/exclusive coordinator gating mutations against an in-flight factory reset
+    # (the DB gate does not serialize filesystem writers or the gate-free FS phase).
+    app.state.maintenance = MaintenanceCoordinator()
     # Live apply-worker subprocesses, owned by a WorkerSupervisor keyed by run_id
     # so cancel can signal the right process and lifespan shutdown can reap any
     # survivors. Unused on the in-process path (a test app with no bound

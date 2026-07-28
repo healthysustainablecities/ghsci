@@ -253,6 +253,33 @@ class AnalysisRegionOverlap:
         self._prepared = shapely.prepared.prep(self._region)
 
     def fraction(self, cell_4326: Any) -> float:
+        cell, cell_area = self._validate_and_area(cell_4326)
+        return self._fraction_given_area(cell, cell_area)
+
+    def evaluate(self, cells_4326: Iterable[Any]) -> tuple[list[float], list[float]]:
+        """Batched ``(fractions, areas_km2)`` for many cells in **one** geodesic pass.
+
+        Returns two lists aligned with ``cells_4326``: each cell's overlap fraction
+        (identical, cell-for-cell, to ``fraction``) and the geodesic ``area_km2`` of
+        the stored footprint. The point is to compute each cell's geodesic area
+        **once** and hand it back for the ``area_km2`` stamp, instead of the scalar
+        loader computing it twice (here as the fraction denominator, and again in
+        ``emit_cell``). For a valid single-polygon cell — every cell the pixel path
+        produces — the returned area equals ``geodesic_area_km2(cell)`` exactly.
+
+        There is no batched geodesic-area API (pyproj ``Geod`` is one geometry per
+        call), so this still loops in Python; the win is halving the per-cell geodesic
+        work and giving the vectorised loader a single call site."""
+        fractions: list[float] = []
+        areas: list[float] = []
+        for cell_4326 in cells_4326:
+            cell, cell_area = self._validate_and_area(cell_4326)
+            fractions.append(self._fraction_given_area(cell, cell_area))
+            areas.append(cell_area)
+        return fractions, areas
+
+    @staticmethod
+    def _validate_and_area(cell_4326: Any) -> tuple[Any, float]:
         cell = cell_4326
         if not cell.is_valid:
             cell = shapely.make_valid(cell)
@@ -263,6 +290,9 @@ class AnalysisRegionOverlap:
                 "overlap fraction is undefined. A degenerate cell is a bug in grid "
                 "construction, not something to score as 0."
             )
+        return cell, cell_area
+
+    def _fraction_given_area(self, cell: Any, cell_area: float) -> float:
         # Topology first: `covers` (not `contains` — a cell sharing an edge with the
         # region is fully covered but not "contained") and `intersects` settle the
         # overwhelming majority of cells without any geodesic work at all. Only true
@@ -478,6 +508,44 @@ def assert_crs_covers(crs_id: str, geom: Any) -> None:
     )
 
 
+def validate_metric_crs(crs_id: str) -> str:
+    """Return ``crs_id`` after proving its horizontal coordinates are metres.
+
+    A projected CRS is not necessarily metric: many national systems use feet, and a
+    geographic CRS uses degrees. Callers pass distances named ``*_m`` and perform
+    ordinary Cartesian arithmetic with them, so accepting either would silently change
+    the requested scale rather than merely reduce precision.
+    """
+    import pyproj
+
+    try:
+        crs = pyproj.CRS.from_user_input(crs_id)
+    except pyproj.exceptions.CRSError as exc:
+        raise ValueError(f"metric_crs {crs_id!r} is not a valid CRS.") from exc
+    if not crs.is_projected:
+        raise ValueError(
+            f"metric_crs {crs_id!r} must be a projected CRS with metre units; "
+            "geographic longitude/latitude coordinates are angular."
+        )
+    horizontal_axes = crs.axis_info[:2]
+    if len(horizontal_axes) != 2 or any(
+        axis.unit_conversion_factor is None
+        or not math.isclose(
+            float(axis.unit_conversion_factor),
+            1.0,
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        )
+        for axis in horizontal_axes
+    ):
+        units = [axis.unit_name for axis in horizontal_axes]
+        raise ValueError(
+            f"metric_crs {crs_id!r} must use metres on both horizontal axes; "
+            f"got units {units!r}."
+        )
+    return crs_id
+
+
 def resolve_metric_crs(geom: Any, configured: str | None) -> str:
     """The metric CRS to project ``geom`` into: ``configured`` when set, else an
     auto-picked UTM zone from the geometry's centroid.
@@ -492,6 +560,7 @@ def resolve_metric_crs(geom: Any, configured: str | None) -> str:
     """
     if configured is None:
         return _auto_utm_crs(geom)
+    validate_metric_crs(configured)
     assert_crs_covers(configured, geom)
     return configured
 
@@ -650,6 +719,7 @@ __all__ = [
     "read_polygon_from_file_with_provenance",
     "reproject_to_4326",
     "to_4326_densified",
+    "validate_metric_crs",
     "validate_lonlat_bounds",
     "validate_where_expression",
 ]

@@ -1,31 +1,82 @@
 """System maintenance + cleanup service (the ``/api/v1/system`` workflow).
 
 Module-level functions in the established service-layer style (mirrors
-``apply_service`` / ``region_service`` / ``layers_service``): the route stays thin and
-delegates here. This module owns the **filesystem** cleanups — the cross-project
-download cache (``cache.dir``) and the scratch dir — plus the storage-usage walk. The
-**DB-bearing** teardowns (``reset_project`` / ``delete_all_projects``) live on the
-backend, which already owns per-project DB + artifact filesystem cleanup (see
-``DuckdbBackend.delete_project``); ``factory_reset`` here composes the backend
-``delete_all_projects`` with the cross-project fs clears (the full "factory reset").
+``apply_service`` / ``region_service`` / ``layers_service``): routes stay thin and
+delegate here. This module owns the **filesystem** side of reset — an operation-aware
+**reset manifest** built from ``DeploymentConfig``, path-safety validation, and strict
+cleanup — plus the storage-usage walk and the curated-integrity audit/repair. The
+DB-bearing global purge lives on the backend (``GlobalBackend.purge_global_state``);
+the online factory reset is orchestrated by the *route* (which owns the maintenance
+lease + phased DB-gate release) — these functions take **no** async locks.
+
+Two meanings of "reset" stay separate: the **online** factory reset clears directory
+*contents* (roots preserved) and logically purges the global DB (file retained); the
+**offline** physical reset (``scripts/reset_data.py``) *removes* the files themselves,
+global DB included, while the API + workers are stopped.
 
 Filesystem ops are meaningful only on a real (DuckDB) deployment. A test app with no
-bound deployment has no ``deployment`` (the apply route reads ``getattr(app.state,
-"deployment", None)``), so every fs function treats ``deployment is None`` as "no
-roots": usage is zero and clears are no-ops rather than crashing.
+bound deployment has no ``deployment``; every function treats ``deployment is None`` as
+"no roots".
 """
 
 from __future__ import annotations
 
+import logging
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.api.errors import MaintenanceCleanupError, MaintenanceSafetyError
 from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
+from ghsci.storage.interfaces.backend import ProjectBackend
+
+_log = logging.getLogger("ghsci.api.maintenance")
+
+CleanupAction = Literal[
+    "individual_clear",  # a dedicated best-effort button (downloads, scratch)
+    "project_reset",
+    "project_delete",
+    "factory_reset",
+    "offline_reset",
+]
+OnlineAction = Literal["none", "clear_contents", "logical_purge"]
+OfflineAction = Literal["none", "remove"]
+
+# Known DuckDB single-file companions to remove in an OFFLINE reset (server stopped).
+# Verified against the pinned DuckDB (1.5.x): a clean close checkpoints away the WAL,
+# so ``<db>.wal`` (file) / ``<db>.tmp`` (spill dir) linger only after a crash. Enumerated
+# exactly — never globbed. Re-verify if the pinned DuckDB major version changes.
+_GLOBAL_DB_COMPANIONS: tuple[tuple[str, Literal["file", "directory"]], ...] = (
+    (".wal", "file"),
+    (".tmp", "directory"),
+)
+
+_CATEGORY_LABELS: dict[str, str] = {
+    "downloads": "Downloaded sources",
+    "scratch": "Temporary files",
+    "staging": "Upload staging",
+    "artifacts": "Derived artifacts",
+    "project_dbs": "Project databases",
+    "uploads": "Uploaded files",
+    "lineage": "Lineage logs",
+    "global_db": "Global database",
+}
+
+
+@dataclass(frozen=True)
+class ResetTarget:
+    """One reset target: where it is, and what each reset operation does to it."""
+
+    key: str
+    path: Path
+    target_kind: Literal["file", "directory"]
+    online_action: OnlineAction
+    offline_action: OfflineAction
+    cleanup_actions: frozenset[CleanupAction]
 
 
 class StorageCategory(BaseModel):
@@ -36,6 +87,12 @@ class StorageCategory(BaseModel):
     key: str
     label: str
     bytes: int
+    cleanup_actions: list[CleanupAction]
+    factory_reset_effect: OnlineAction
+    """What an online factory reset does: ``clear_contents`` (dirs),
+    ``logical_purge`` (the global DB — emptied, file retained), or ``none``."""
+    offline_reset_effect: OfflineAction
+    """What the offline physical reset does: ``remove`` or ``none``."""
 
 
 class StorageUsage(BaseModel):
@@ -44,7 +101,10 @@ class StorageUsage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     categories: list[StorageCategory]
-    total_bytes: int
+    total_bytes: int | None
+    """``None`` when configured roots overlap (a sum would double-count); see
+    ``warnings``."""
+    warnings: list[str] = []
 
 
 class ChoroplethCoverageIssue(BaseModel):
@@ -68,11 +128,286 @@ class CuratedIntegrityAudit(BaseModel):
     choropleth_coverage: list[ChoroplethCoverageIssue]
 
 
+# ---- Reset manifest -------------------------------------------------
+
+
+def build_reset_manifest(
+    deployment: DeploymentConfig,
+    *,
+    operation: Literal["factory_reset", "offline_reset"],
+) -> list[ResetTarget]:
+    """Enumerate the reset targets for ``operation`` from ``DeploymentConfig``.
+
+    Every destructive root is named explicitly (no "other configured roots"). The
+    online set clears directory contents (roots kept) and marks the global DB
+    ``logical_purge`` (emptied by ``purge_global_state``, file retained). The offline
+    set additionally removes the global DB *file* and its verified companions. Uploads
+    are included only when ``uploads_dir`` is configured (the GHSCI-owned sandbox — no
+    ``data_dir/uploads`` fallback); lineage only when file-based.
+    """
+    storage = deployment.storage
+    data_dir = Path(storage.data_dir)
+    targets: list[ResetTarget] = []
+
+    def add(
+        key: str,
+        path: Path | str,
+        kind: Literal["file", "directory"],
+        online: OnlineAction,
+        offline: OfflineAction,
+        actions: set[CleanupAction],
+    ) -> None:
+        targets.append(
+            ResetTarget(key, Path(path), kind, online, offline, frozenset(actions))
+        )
+
+    add(
+        "downloads",
+        deployment.cache.dir,
+        "directory",
+        "clear_contents",
+        "remove",
+        {"individual_clear", "factory_reset", "offline_reset"},
+    )
+    add(
+        "scratch",
+        data_dir / "scratch",
+        "directory",
+        "clear_contents",
+        "remove",
+        {"individual_clear", "factory_reset", "offline_reset"},
+    )
+    add(
+        "staging",
+        data_dir / "staging",
+        "directory",
+        "clear_contents",
+        "remove",
+        {"factory_reset", "offline_reset"},
+    )
+    add(
+        "artifacts",
+        data_dir / "artifacts",
+        "directory",
+        "clear_contents",
+        "remove",
+        {"project_reset", "project_delete", "factory_reset", "offline_reset"},
+    )
+    add(
+        "project_dbs",
+        storage.project_db_dir,
+        "directory",
+        "clear_contents",
+        "remove",
+        {"project_reset", "project_delete", "factory_reset", "offline_reset"},
+    )
+    if storage.uploads_dir is not None:
+        add(
+            "uploads",
+            storage.uploads_dir,
+            "directory",
+            "clear_contents",
+            "remove",
+            {"factory_reset", "offline_reset"},
+        )
+    if deployment.lineage.transport == "file" and deployment.lineage.file_path:
+        add(
+            "lineage",
+            deployment.lineage.file_path,
+            "directory",
+            "clear_contents",
+            "remove",
+            {"factory_reset", "offline_reset"},
+        )
+    # The global DB: logically purged online (rows gone, file + schema retained),
+    # physically removed offline.
+    add(
+        "global_db",
+        storage.global_db_path,
+        "file",
+        "logical_purge",
+        "remove",
+        {"factory_reset", "offline_reset"},
+    )
+    if operation == "offline_reset":
+        for suffix, kind in _GLOBAL_DB_COMPANIONS:
+            add(
+                f"global_db_companion{suffix}",
+                Path(f"{storage.global_db_path}{suffix}"),
+                kind,
+                "none",
+                "remove",
+                {"offline_reset"},
+            )
+    return targets
+
+
+def _is_ancestor(a: Path, b: Path) -> bool:
+    """True if ``a`` is a strict ancestor of ``b`` (``b`` lives under ``a``)."""
+    if a == b:
+        return False
+    try:
+        b.relative_to(a)
+        return True
+    except ValueError:
+        return False
+
+
+def _protected_anchors(deployment: DeploymentConfig) -> set[Path]:
+    return {
+        Path.home().resolve(strict=False),
+        Path.cwd().resolve(strict=False),
+        Path(deployment.storage.data_dir).resolve(strict=False),
+    }
+
+
+def validate_reset_manifest(
+    targets: list[ResetTarget], deployment: DeploymentConfig
+) -> list[tuple[ResetTarget, Path]]:
+    """Validate every target BEFORE any mutation and return ``(target, resolved)``.
+
+    Raises ``MaintenanceSafetyError`` (carrying only safe category keys) if a target's
+    root is a symlink, resolves to a protected anchor (``/``, home, cwd, ``data_dir``
+    itself), two different keys resolve to the same path (configuration collision — not
+    silently deduped), or two targets unexpectedly overlap. External configured roots
+    (uploads, lineage) are allowed; ownership is never inferred from being under
+    ``data_dir``.
+    """
+    unsafe: set[str] = set()
+    protected = _protected_anchors(deployment)
+    seen: dict[Path, str] = {}
+    resolved_targets: list[tuple[ResetTarget, Path]] = []
+
+    for target in targets:
+        raw = target.path
+        try:
+            if raw.is_symlink():  # checked BEFORE resolving
+                unsafe.add(target.key)
+                _log.warning("reset target %r root is a symlink: %s", target.key, raw)
+                continue
+        except OSError:
+            unsafe.add(target.key)
+            continue
+        resolved = raw.resolve(strict=False)
+        if resolved == Path(resolved.anchor) or resolved in protected:
+            unsafe.add(target.key)
+            _log.warning("reset target %r resolves to a protected anchor", target.key)
+            continue
+        prior = seen.get(resolved)
+        if prior is not None:
+            if prior != target.key:  # collision across category keys
+                unsafe.update({prior, target.key})
+                _log.warning(
+                    "reset targets %r and %r resolve to the same path",
+                    prior,
+                    target.key,
+                )
+            continue  # identical (key, path) → dedupe
+        seen[resolved] = target.key
+        resolved_targets.append((target, resolved))
+
+    for i, (t1, p1) in enumerate(resolved_targets):
+        for t2, p2 in resolved_targets[i + 1 :]:
+            if _is_ancestor(p1, p2) or _is_ancestor(p2, p1):
+                unsafe.update({t1.key, t2.key})
+                _log.warning("reset targets %r and %r overlap", t1.key, t2.key)
+
+    if unsafe:
+        raise MaintenanceSafetyError(sorted(unsafe))
+    return resolved_targets
+
+
+# ---- Strict cleanup -------------------------------------------------
+
+
+def _strict_clear_dir(resolved: Path) -> list[str]:
+    """Clear a directory's CONTENTS (root preserved). Returns the child paths that
+    failed. Missing root ⇒ already empty. Never follows symlinks: child symlinks are
+    unlinked, real subtrees ``rmtree``'d (which itself unlinks nested symlinks)."""
+    failures: list[str] = []
+    if not resolved.exists():
+        return failures
+    if resolved.is_symlink():  # validated away, but never traverse a symlinked root
+        return [str(resolved)]
+    for child in resolved.iterdir():
+        try:
+            if child.is_symlink():
+                child.unlink()
+            elif child.is_dir():
+                shutil.rmtree(child)  # strict: no ignore_errors
+            else:
+                child.unlink()
+        except OSError as exc:
+            _log.warning("strict clear failed for %s: %s", child, exc)
+            failures.append(str(child))
+    try:
+        if any(resolved.iterdir()) and not failures:
+            failures.append(str(resolved))
+    except OSError:
+        failures.append(str(resolved))
+    return failures
+
+
+def _strict_remove(resolved: Path, kind: Literal["file", "directory"]) -> list[str]:
+    """Physically remove a target (offline). Returns failures. Missing ⇒ done.
+    Never follows symlinks."""
+    failures: list[str] = []
+    try:
+        if resolved.is_symlink():
+            resolved.unlink()
+        elif not resolved.exists():
+            return failures
+        elif resolved.is_dir():
+            shutil.rmtree(resolved)
+        else:
+            resolved.unlink()
+    except OSError as exc:
+        _log.warning("strict remove failed for %s: %s", resolved, exc)
+        failures.append(str(resolved))
+    if resolved.exists() or resolved.is_symlink():
+        failures.append(str(resolved))
+    return failures
+
+
+def clear_online_filesystem_targets(
+    resolved_targets: list[tuple[ResetTarget, Path]],
+) -> None:
+    """Strictly clear the CONTENTS of every online ``clear_contents`` target (the
+    global DB's ``logical_purge`` is handled by the backend, not here). Raises
+    ``MaintenanceCleanupError`` (safe category keys) if any target isn't fully cleared —
+    so the route never returns success with residual data."""
+    failed: list[str] = []
+    for target, resolved in resolved_targets:
+        if target.online_action != "clear_contents":
+            continue
+        if _strict_clear_dir(resolved):
+            failed.append(target.key)
+    if failed:
+        raise MaintenanceCleanupError(sorted(set(failed)))
+
+
+def remove_offline_targets(
+    resolved_targets: list[tuple[ResetTarget, Path]],
+) -> list[str]:
+    """Physically remove every offline ``remove`` target. Returns the failed category
+    keys (the offline script decides the exit code) — this function does not raise so
+    the script can report every failure at once."""
+    failed: list[str] = []
+    for target, resolved in resolved_targets:
+        if target.offline_action != "remove":
+            continue
+        if _strict_remove(resolved, target.target_kind):
+            failed.append(target.key)
+    return failed
+
+
+# ---- Storage usage --------------------------------------------------
+
+
 def _dir_size(path: Path) -> int:
-    """Total size in bytes of ``path`` (a file or directory tree). Missing
-    paths and unreadable entries contribute 0 — sizing is best-effort and must
-    never raise (it powers a GET). Symlinks are not followed (avoid double
-    counting / escaping the tree)."""
+    """Total size in bytes of ``path`` (a file or directory tree). Missing paths and
+    unreadable entries contribute 0 — sizing is best-effort and must never raise (it
+    powers a GET). Symlinks are not followed (avoid double counting / escaping)."""
     if not path.exists():
         return 0
     if path.is_file():
@@ -91,28 +426,41 @@ def _dir_size(path: Path) -> int:
 
 
 def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
-    """Disk footprint of every disposable + canonical data category. Returns an
-    empty/zero report when there is no deployment (a test app with no bound
-    deployment)."""
+    """Disk footprint of every reset category. READ-ONLY: it never raises the
+    destructive-safety error — overlapping configured roots are reported as a warning
+    with ``total_bytes=None`` (a sum would double-count) instead. Empty when there is no
+    bound deployment."""
     if deployment is None:
-        return StorageUsage(categories=[], total_bytes=0)
-    storage = deployment.storage
-    data_dir = Path(storage.data_dir)
-    specs: list[tuple[str, str, Path]] = [
-        ("downloads", "Downloaded sources", Path(deployment.cache.dir)),
-        ("artifacts", "Derived artifacts", data_dir / "artifacts"),
-        ("project_dbs", "Project databases", Path(storage.project_db_dir)),
-        ("global_db", "Global database", Path(storage.global_db_path)),
-        ("scratch", "Temporary files", data_dir / "scratch"),
-        ("uploads", "Uploaded files", data_dir / "uploads"),
-    ]
+        return StorageUsage(categories=[], total_bytes=0, warnings=[])
+    targets = build_reset_manifest(deployment, operation="factory_reset")
+
     categories: list[StorageCategory] = []
-    total = 0
-    for key, label, path in specs:
-        size = _dir_size(path)
-        total += size
-        categories.append(StorageCategory(key=key, label=label, bytes=size))
-    return StorageUsage(categories=categories, total_bytes=total)
+    resolved: list[tuple[str, Path]] = []
+    for target in targets:
+        categories.append(
+            StorageCategory(
+                key=target.key,
+                label=_CATEGORY_LABELS.get(target.key, target.key),
+                bytes=_dir_size(target.path),
+                cleanup_actions=sorted(target.cleanup_actions),
+                factory_reset_effect=target.online_action,
+                offline_reset_effect=target.offline_action,
+            )
+        )
+        resolved.append((target.key, target.path.resolve(strict=False)))
+
+    warnings: list[str] = []
+    overlap = False
+    for i, (k1, p1) in enumerate(resolved):
+        for k2, p2 in resolved[i + 1 :]:
+            if p1 == p2 or _is_ancestor(p1, p2) or _is_ancestor(p2, p1):
+                overlap = True
+                warnings.append(f"configured storage paths overlap: {k1} and {k2}")
+    total = None if overlap else sum(c.bytes for c in categories)
+    return StorageUsage(categories=categories, total_bytes=total, warnings=warnings)
+
+
+# ---- Curated integrity (unchanged) ----------------------------------
 
 
 def audit_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrityAudit:
@@ -178,11 +526,14 @@ def repair_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrit
     return audit_curated_integrity(project_backend)
 
 
+# ---- Best-effort individual clears (Maintenance "Reclaim space" buttons) ----
+
+
 def _clear_dir_contents(root: Path) -> None:
-    """Remove every child of ``root`` (files + subtrees), then leave ``root``
-    existing but empty. ``ignore_errors`` / swallowed ``OSError`` mirror
-    ``delete_project``'s teardown — a locked or already-gone child must not
-    abort the sweep (the clears are idempotent, safe to re-run)."""
+    """Remove every child of ``root`` (files + subtrees), then leave ``root`` existing
+    but empty. Best-effort (``ignore_errors`` / swallowed ``OSError``) — for the
+    individual low-risk cleanup buttons only; factory/offline reset use the strict
+    variants above. Idempotent."""
     if root.exists():
         for child in root.iterdir():
             if child.is_dir() and not child.is_symlink():
@@ -196,39 +547,17 @@ def _clear_dir_contents(root: Path) -> None:
 
 
 def clear_downloads(deployment: DeploymentConfig | None) -> None:
-    """Empty the cross-project Tier-1 download cache (``cache.dir`` — OSM
-    extracts, population rasters, GTFS, geocoding). Fail-open by design: the
-    next apply re-downloads. This is the bust for a stale/partial cached
-    population clip. No-op without a deployment."""
+    """Empty the cross-project Tier-1 download cache (``cache.dir`` — OSM extracts,
+    population rasters, GTFS, geocoding, and the managed osmnx cache). Fail-open: the
+    next apply re-downloads. No-op without a deployment."""
     if deployment is None:
         return
     _clear_dir_contents(Path(deployment.cache.dir))
 
 
 def clear_scratch(deployment: DeploymentConfig | None) -> None:
-    """Empty ``<data_dir>/scratch`` (orphaned per-run staging dirs + worker
-    logs). No canonical data lives here. No-op without a deployment."""
+    """Empty ``<data_dir>/scratch`` (orphaned per-run staging dirs + worker logs). No
+    canonical data lives here. No-op without a deployment."""
     if deployment is None:
         return
     _clear_dir_contents(Path(deployment.storage.data_dir) / "scratch")
-
-
-def factory_reset(backend: GlobalBackend, deployment: DeploymentConfig | None) -> None:
-    """Return the system to first-run state: delete every project (DB tiers +
-    per-project dirs, via ``backend.delete_all_projects``) THEN clear the
-    cross-project download cache + scratch, THEN re-seed the built-in example
-    fixtures. ``delete_all_projects`` raises ``ProjectInUseError`` (→ 409) if any
-    run is in flight, so the fs clears + re-seed only run once the DB wipe is known
-    safe. Idempotent — safe to re-run.
-
-    Re-seeding mirrors app startup (``create_app``) so "first-run state" genuinely
-    includes the built-in example, gated on the SAME
-    ``executor.seed_builtin_examples`` flag — otherwise a factory reset leaves the
-    example missing until the next server restart."""
-    backend.delete_all_projects()
-    clear_downloads(deployment)
-    clear_scratch(deployment)
-    if deployment is not None and deployment.executor.seed_builtin_examples:
-        from ghsci.api.builtin_examples import reconcile_builtin_examples
-
-        reconcile_builtin_examples(backend)

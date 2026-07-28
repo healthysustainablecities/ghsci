@@ -42,14 +42,17 @@ dependencies = [
                                        # (typed) vs CI on 25 (untyped) type-checks differently.
     "rasterio>=1.5.0",                 # M5 raster I/O
     "rio-cogeo>=7.0.0",                # M5 COG production + validation
-    "exactextract>=0.2.0",             # M7 zonal statistics (pixel-area-weighted)
+    "exactextract>=0.3.0,<0.4",             # M7 zonal statistics (pixel-area-weighted)
     "quackosm>=0.17.0",                # M8 PBF -> GeoParquet via DuckDB-spatial
     "pyrosm>=0.6.2",                   # M8 NetworkLoader: PBF -> nodes/edges GDFs (offline, no Overpass)
     "gtfs-kit>=12.0.0",                # M9 GtfsLoader: per-stop headway over GTFS .zip
     "osmnx>=2.1.0",                    # M7 OSM pedestrian-network
     "rustworkx>=0.17.0",               # M7 graph algorithms
     "scipy>=1.13.0",                   # M10.2 AccessibilityLoader: KDTree spatial index
-    "numpy>=2.3.0",                    # everywhere geospatial
+    # NumPy 2.5 deprecated shape mutation still used by rasterio/exactextract's
+    # masked-array bridge, producing O(cells) warnings. Keep the supported
+    # numerical stack quiet and reproducible until those upstreams migrate.
+    "numpy>=2.3.0,<2.5",
     "pandas>=2.3.0",                   # everywhere tabular
 
     # --- Reports (M12) --------------------------------------------------------
@@ -193,5 +196,8 @@ module = [
     # changed. Treat it as Any like the rest — and see the >=25 floor above, which stops a
     # stale venv from type-checking differently than CI.
     "pyarrow.*",
+    # exactextract ships no py.typed. It is a hard dependency of the off-frame allocation
+    # path (pinned >=0.3.0,<0.4 above), not an optional extra.
+    "exactextract.*",
 ]
 ignore_missing_imports = true

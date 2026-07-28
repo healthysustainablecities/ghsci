@@ -283,6 +283,9 @@ def main() -> int:
             scratch_dir=Path(job.scratch_dir),
             artifact_dir=Path(job.artifact_dir) if job.artifact_dir else None,
             cache_dir=Path(job.cache_dir) if job.cache_dir else None,
+            # Honour the global caching kill switch for the osmnx HTTP cache (the
+            # production apply path builds the network here).
+            cache_enabled=deployment.cache.enabled,
             code_version=job.code_version,
             loader_classes=phases["loader_classes"],
             indicator_slugs=phases["indicator_slugs"],

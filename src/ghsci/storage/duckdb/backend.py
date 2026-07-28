@@ -15,6 +15,7 @@ per ``project_id`` to enforce DuckDB's single-writer semantics.
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import threading
 from contextlib import AbstractContextManager
@@ -37,6 +38,7 @@ from ghsci.storage.duckdb.task import DuckdbTaskRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectInUseError
+from ghsci.storage.lifecycle_lock import LifecycleLock
 
 if TYPE_CHECKING:
     # Port Protocols typed onto the composed-backend attributes below so
@@ -73,6 +75,8 @@ if TYPE_CHECKING:
 _PACKAGE_ROOT = resources.files("ghsci")
 _GLOBAL_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "global"))
 _PROJECT_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "project"))
+
+_log = logging.getLogger("ghsci.storage.duckdb.backend")
 
 
 def _resolve_global_path(deployment: DeploymentConfig) -> Path:
@@ -269,35 +273,46 @@ class DuckdbBackend:
         self._deployment = deployment
 
         global_path = _resolve_global_path(deployment)
-        # Migrations run single-threaded on the raw connection at startup;
-        # everything afterward goes through the per-thread-cursor wrapper so
-        # the orchestrator dispatch thread and API threadpool reads never
-        # share a connection object (would cause native heap corruption —
-        # see ``threadsafe.py`` + the M6 threading caveat below).
-        _global_raw = open_connection(global_path, deployment=deployment)
-        # open_connection already loaded the spatial extension; don't repeat it.
-        MigrationRunner(_global_raw, load_spatial=False).apply_directory(
-            _GLOBAL_MIGRATIONS
-        )
-        self._global_con: duckdb.DuckDBPyConnection = cast(
-            "duckdb.DuckDBPyConnection", ThreadSafeConnection(_global_raw)
-        )
-
-        self.project_config: ProjectConfigRepository = DuckdbProjectConfigRepository(
-            self._global_con
-        )
-        self.run: RunRepository = DuckdbRunRepository(self._global_con)
-        self.task: TaskRepository = DuckdbTaskRepository(self._global_con)
-        self.project_layers_manifest: ProjectLayersManifestRepository = (
-            DuckdbProjectLayersManifestRepository(self._global_con)
-        )
-
+        # Acquire the shared cross-process lifecycle lock BEFORE opening DuckDB, so
+        # the offline physical-reset command's exclusive lock can prove no API/worker
+        # is running. If construction fails after acquiring it, release in the error
+        # path (else a crashed constructor would leave the shared lock held).
+        self._lifecycle_lock = LifecycleLock.for_global_db(global_path)
+        self._lifecycle_lock.acquire_shared()
+        # Set before the try so ``close()`` (called from ``__del__`` on a partially
+        # constructed instance) always finds them.
         self._project_backends: dict[ProjectId, DuckdbProjectBackend] = {}
         # Guards first-open of a project's cache entry. A map viewport fires many
         # concurrent requests (manifest + region bbox + tiles) — without this two
         # threads could both miss the cache and both open a connection + run
         # migrations on the same file, leaking the loser's connection.
         self._project_backends_lock = threading.Lock()
+        try:
+            # Migrations run single-threaded on the raw connection at startup;
+            # everything afterward goes through the per-thread-cursor wrapper so
+            # the orchestrator dispatch thread and API threadpool reads never
+            # share a connection object (would cause native heap corruption —
+            # see ``threadsafe.py`` + the M6 threading caveat below).
+            _global_raw = open_connection(global_path, deployment=deployment)
+            # open_connection already loaded the spatial extension; don't repeat it.
+            MigrationRunner(_global_raw, load_spatial=False).apply_directory(
+                _GLOBAL_MIGRATIONS
+            )
+            self._global_con: duckdb.DuckDBPyConnection = cast(
+                "duckdb.DuckDBPyConnection", ThreadSafeConnection(_global_raw)
+            )
+
+            self.project_config: ProjectConfigRepository = (
+                DuckdbProjectConfigRepository(self._global_con)
+            )
+            self.run: RunRepository = DuckdbRunRepository(self._global_con)
+            self.task: TaskRepository = DuckdbTaskRepository(self._global_con)
+            self.project_layers_manifest: ProjectLayersManifestRepository = (
+                DuckdbProjectLayersManifestRepository(self._global_con)
+            )
+        except BaseException:
+            self._lifecycle_lock.release()
+            raise
 
     def open_project_backend(self, project_id: ProjectId) -> DuckdbProjectBackend:
         # Fast path: dict.get is atomic under the GIL, so a cache hit needs no lock.
@@ -560,13 +575,69 @@ class DuckdbBackend:
             )
         return total
 
-    def close(self) -> None:
-        """Close the global connection + every cached per-project handle."""
+    def close_all_project_backends(self) -> None:
+        """Close + evict EVERY cached per-project handle (release all project-DB file
+        locks). Detach the handles under ``_project_backends_lock``, then close the
+        detached connections outside the lock. Idempotent. Used by ``purge_global_state``
+        (before a global wipe) and ``close``."""
+        lock = getattr(self, "_project_backends_lock", None)
+        if lock is None:  # partially constructed instance
+            return
+        with lock:
+            detached = list(self._project_backends.values())
+            self._project_backends.clear()
+        for backend in detached:
+            try:
+                backend._con.close()  # noqa: SLF001 — internal cleanup
+            except Exception:  # noqa: BLE001 - best-effort close
+                _log.warning("closing a cached project backend failed", exc_info=True)
 
-        for backend in self._project_backends.values():
-            backend._con.close()  # noqa: SLF001 — internal cleanup
-        self._project_backends.clear()
-        self._global_con.close()
+    def purge_global_state(self) -> None:
+        """Delete ALL global application rows, preserving schema + ``_migration`` (the
+        online factory reset's logical wipe). Uses direct SQL — NOT a per-project loop,
+        which would miss crash-orphaned rows (snapshots/manifests unreachable from
+        ``projects``). Refuses with ``ProjectInUseError`` (→409) if any run is in flight,
+        and closes every cached project backend first.
+
+        Two transactions because ``runs.config_snapshot_id`` is a real FK: DuckDB rejects
+        the parent (snapshot) DELETE in the same transaction that deletes the child
+        ``runs`` rows, so runs must COMMIT first (verified for ``delete_project``). A
+        failure between the two leaves a valid, retryable partial purge. ``CHECKPOINT`` is
+        best-effort (a warning, not a reset failure): the logical contents are gone even
+        if the file is not compacted."""
+        from ghsci.storage.duckdb.transactions import atomic
+
+        inflight = self.run.find_any_in_flight()
+        if inflight is not None:
+            raise ProjectInUseError(str(inflight.project_id))
+        self.close_all_project_backends()
+        with atomic(self._global_con):
+            # Re-check inside the transaction: holding the global write lock, no run can
+            # transition to in-flight between the pre-check and the delete.
+            inflight = self.run.find_any_in_flight()
+            if inflight is not None:
+                raise ProjectInUseError(str(inflight.project_id))
+            self._global_con.execute("DELETE FROM tasks")
+            self._global_con.execute("DELETE FROM runs")
+            self._global_con.execute("DELETE FROM project_layers_manifest")
+        with atomic(self._global_con):
+            self._global_con.execute("DELETE FROM project_config_snapshot")
+            self._global_con.execute("DELETE FROM projects")
+        try:
+            self._global_con.execute("CHECKPOINT")
+        except Exception:  # noqa: BLE001 - checkpoint is best-effort
+            _log.warning("global DB CHECKPOINT after purge failed", exc_info=True)
+
+    def close(self) -> None:
+        """Close the global connection + every cached per-project handle, then release
+        the cross-process lifecycle lock — ALWAYS after closing DuckDB, and idempotent."""
+        self.close_all_project_backends()
+        con = getattr(self, "_global_con", None)
+        if con is not None:
+            con.close()
+        lock = getattr(self, "_lifecycle_lock", None)
+        if lock is not None:
+            lock.release()
 
     # Context-manager + best-effort __del__ safety net so a forgotten
     # close() doesn't leak DuckDB file handles in long-running

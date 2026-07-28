@@ -66,7 +66,7 @@ test('a source-mode switch leaves the typed population processing section untouc
 	projectStore.config.population = {
 		grid_method: 'metric_regular',
 		grid_size_m: 250,
-		round_value: true,
+		round_value: false,
 		threshold: { enabled: true, value: 5, on_missing: 'keep' }
 	};
 	const screen = mount();
@@ -78,7 +78,7 @@ test('a source-mode switch leaves the typed population processing section untouc
 	expect(projectStore.config.population).toEqual({
 		grid_method: 'metric_regular',
 		grid_size_m: 250,
-		round_value: true,
+		round_value: false,
 		threshold: { enabled: true, value: 5, on_missing: 'keep' }
 	});
 	// …and the source params carry NO processing keys (source identity only).
@@ -94,4 +94,14 @@ test('selecting the metric grid defaults the cell size to 100 m (loader rejects 
 	await vi.waitFor(() => {
 		expect(projectStore.config.population?.grid_size_m).toBe(100);
 	});
+});
+
+test('canonical grid is exposed and receives the registered default lattice', async () => {
+	projectStore.config.population = { grid_method: 'canonical' };
+	const screen = mount();
+	await expect.element(screen.getByLabelText('Grid method')).toHaveValue('canonical');
+	await vi.waitFor(() => {
+		expect(projectStore.config.population?.active_grid_name).toBe('g1_mollweide_100m');
+	});
+	await expect.element(screen.getByText('Round to whole people')).not.toBeInTheDocument();
 });

@@ -157,7 +157,16 @@ def test_layer_geojson_returns_feature_collection(tmp_path: Path) -> None:
     )
     backend = DuckdbBackend(deployment)
     try:
-        app = create_app(backend)
+        # This test targets concurrent DuckDB cursor safety, not overload rejection
+        # (DbExecutionGate has dedicated unit/e2e coverage). Match the request pool and
+        # give queued calls enough time to run under the process-wide statement lock;
+        # otherwise scheduler jitter around the production 2 s admission deadline turns
+        # a cursor-safety regression into a flaky 503 assertion.
+        app = create_app(
+            backend,
+            db_admission_timeout_s=10.0,
+            db_max_concurrent_execution=12,
+        )
         pid = ProjectId(uuid4())
         backend.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
