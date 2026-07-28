@@ -325,22 +325,31 @@ def emit_canonical_grid(
             )
             allocation_kind = "off_frame_coverage_fraction"
 
-        zone_references = None
-        if not congruence.ok:
-            zone_cells: dict[tuple[int, int], list[Any]] = {}
-            for row, col, cell in candidates:
-                zone_cells.setdefault(zone_key(row, col), []).append(cell)
-            zone_unions = {
-                key: shapely.union_all(geometries)
-                for key, geometries in zone_cells.items()
-            }
-            zone_references = off_frame_reference_sums(
-                zone_unions,
-                src=src,
-                grid_crs=grid.crs,
-                band=params.band,
-                cell_size_m=grid.cell_size_m,
-            )
+        # Both paths, not just off-frame. The aligned audit used to compare
+        # `valid_value` against `reference_value` — the same array and the same validity
+        # mask, differing only in summation algorithm — so it was a float-accumulation
+        # check wearing a conservation check's name. Measured: a finite validity error
+        # fired it zero times across the whole suite. Against zone unions the comparison
+        # crosses a real geometry boundary and catches an omitted, duplicated or
+        # misassigned cell (~1.2e-02 relative, against a 1e-10 gate).
+        #
+        # It stays blind to a uniform lattice shift and to a decoder error, because both
+        # sides now share one decoder. That is the intended division of labour: ADR 0002
+        # assigns per-cell independent coverage to CI, and runtime keeps the structural
+        # partition gate.
+        zone_cells: dict[tuple[int, int], list[Any]] = {}
+        for row, col, cell in candidates:
+            zone_cells.setdefault(zone_key(row, col), []).append(cell)
+        zone_unions = {
+            key: shapely.union_all(geometries) for key, geometries in zone_cells.items()
+        }
+        zone_references = off_frame_reference_sums(
+            zone_unions,
+            src=src,
+            grid_crs=grid.crs,
+            params=params,
+            cell_size_m=grid.cell_size_m,
+        )
         audit = build_allocation_audit(
             allocation_path=allocation_kind,
             rows_cols=[(row, col) for row, col, _ in candidates],
