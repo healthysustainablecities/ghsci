@@ -329,14 +329,23 @@ def emit_canonical_grid(
         # `valid_value` against `reference_value` — the same array and the same validity
         # mask, differing only in summation algorithm — so it was a float-accumulation
         # check wearing a conservation check's name. Measured: a finite validity error
-        # fired it zero times across the whole suite. Against zone unions the comparison
-        # crosses a real geometry boundary and catches an omitted, duplicated or
-        # misassigned cell (~1.2e-02 relative, against a 1e-10 gate).
+        # fired it zero times across the whole suite.
         #
-        # It stays blind to a uniform lattice shift and to a decoder error, because both
-        # sides now share one decoder. That is the intended division of labour: ADR 0002
-        # assigns per-cell independent coverage to CI, and runtime keeps the structural
-        # partition gate.
+        # What it catches, precisely: a cell whose value was aggregated from the wrong
+        # pixels. Reading one pixel east for 1-in-7 cells shows up at 3.7e-02 relative
+        # against a 1e-10 gate.
+        #
+        # What it does NOT catch, and must not be described as catching:
+        #   - an OMITTED cell. `zone_unions` below is built from `candidates`, the same
+        #     list `allocations` comes from, so a cell missing from the lattice is missing
+        #     from both sides and cancels. Lattice membership is guarded separately, by
+        #     `test_every_candidate_cell_is_emitted`, whose oracle enumerates from
+        #     `cell_bounds` rather than from what was emitted.
+        #   - a UNIFORM lattice shift. Conservation is invariant under it.
+        #   - a DECODER error. Both sides now decode through `read_decoded_band`.
+        # That division is deliberate — ADR 0002 assigns independent per-cell coverage to
+        # CI and leaves runtime the structural gate — but it is narrower than "catches an
+        # omitted, duplicated or misassigned cell", which is what this comment used to say.
         zone_cells: dict[tuple[int, int], list[Any]] = {}
         for row, col, cell in candidates:
             zone_cells.setdefault(zone_key(row, col), []).append(cell)
