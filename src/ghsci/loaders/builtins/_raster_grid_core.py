@@ -16,6 +16,7 @@ import cycle). At runtime they just read ``params`` attributes.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import shapely.geometry
@@ -330,6 +331,35 @@ def pixel_box(
     maxy = origin_y - r * px_size_y
     miny = maxy - px_size_y
     return shapely.geometry.box(minx, miny, maxx, maxy)
+
+
+def representative_cells(
+    candidate_cells: Sequence[tuple[int, int, Any]],
+) -> list[Any]:
+    """Return cells at a lattice's extrema and middle for curvature calibration.
+
+    Projection curvature varies with position, so calibrating densification from the
+    first candidate does not bound the rest of the grid. Sparse, non-rectangular
+    lattices may not contain every bounding-box corner; at least one candidate is
+    always returned.
+    """
+    if not candidate_cells:
+        return []
+    first_indices = [first for first, _second, _geom in candidate_cells]
+    second_indices = [second for _first, second, _geom in candidate_cells]
+    min_first, max_first = min(first_indices), max(first_indices)
+    min_second, max_second = min(second_indices), max(second_indices)
+    middle = ((min_first + max_first) // 2, (min_second + max_second) // 2)
+    wanted = {
+        (min_first, min_second),
+        (min_first, max_second),
+        (max_first, min_second),
+        (max_first, max_second),
+        middle,
+    }
+    by_index = {(first, second): geom for first, second, geom in candidate_cells}
+    sampled = [by_index[key] for key in wanted if key in by_index]
+    return sampled or [candidate_cells[0][2]]
 
 
 def emit_cell(
@@ -869,5 +899,6 @@ __all__ = [
     "resolve_region_window",
     "stripe_height",
     "pixel_box",
+    "representative_cells",
     "resolve_partial_nodata_value",
 ]

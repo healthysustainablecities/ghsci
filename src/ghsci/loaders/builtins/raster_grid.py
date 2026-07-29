@@ -552,9 +552,7 @@ class RasterGridLoader:
         **Contract**: external-content loaders MUST return a non-
         ``None`` hash; missing files raise ``FileNotFoundError``
         so the apply fails loud rather than silently rewriting
-        canonical rows under the prior run's lineage. Mirrors the
-        contract enforced for RasterGridLoader (Codex M6 review #3 +
-        M10.6.4 review finding #2).
+        canonical rows under the prior run's lineage.
 
         Single-file only. A future extension can add deterministic tile-set
         fingerprinting for mosaics.
@@ -588,9 +586,9 @@ class RasterGridLoader:
         if not src.is_file():
             raise ValueError(
                 f"RasterGridLoader.source_fingerprint: source_path {src!s} "
-                "is not a file. Multi-tile rasters are not yet supported "
-                "by RasterGridLoader; use a single GeoTIFF (consider "
-                "RasterGridLoader's mosaic feature for multi-tile inputs)."
+                "is not a file; multi-tile rasters are not yet supported "
+                "by RasterGridLoader; provide a single GeoTIFF or build a "
+                "mosaic/VRT before ingestion."
             )
         # Stream-hash (shared helper) to support large rasters without
         # loading the whole file into memory.
