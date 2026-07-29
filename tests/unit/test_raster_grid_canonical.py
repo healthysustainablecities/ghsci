@@ -409,6 +409,20 @@ def test_cell_geometry_area_matches_stamped_area(tmp_path: Path) -> None:
 #: implementation cannot pass by symmetry.
 _PHASE_OFFSET_M = 30.0
 
+#: Both allocation paths, from the same bytes. Every decoding test runs under both:
+#: asserting them on the aligned path alone is how a mask that only the aligned path
+#: honoured passed for a whole release.
+_BOTH_PATHS = pytest.mark.parametrize(
+    "phase_offset_m", [0.0, _PHASE_OFFSET_M], ids=["aligned", "off_frame"]
+)
+
+#: Pre-scanned non-zero pixel, comfortably interior to ``_off_phase_aoi`` at both phases.
+_EDGE_CASE_PIXEL = (133, 213)
+
+
+def _total(observations: Any) -> float:
+    return math.fsum(o.value_numeric or 0.0 for o in observations)
+
 
 def _off_phase_raster(
     tmp_path: Path,
@@ -419,6 +433,7 @@ def _off_phase_raster(
     mask_pixel: tuple[int, int] | None = None,
     scales: tuple[float, ...] | None = None,
     inf_pixel: tuple[int, int] | None = None,
+    nodata_pixel: tuple[int, int] | None = None,
 ) -> tuple[Path, Any, Any]:
     """Real GHS-POP values on a lattice shifted ``_PHASE_OFFSET_M`` off ``g1``'s phase.
 
@@ -427,8 +442,15 @@ def _off_phase_raster(
     values would not do: the conservation residual scales with the population in the
     boundary pixels, so a uniform raster makes the check pass for the wrong reason.
 
-    ``mask_pixel`` / ``scales`` / ``inf_pixel`` inject decoding edge cases used to
-    prove that alignment does not change masks, physical values, or finite-value rules.
+    ``mask_pixel`` / ``scales`` / ``inf_pixel`` / ``nodata_pixel`` inject decoding edge
+    cases used to prove that alignment does not change masks, physical values, or
+    finite-value rules. Pass ``phase_offset_m=0.0`` for the aligned path — but only ever
+    alongside the off-phase case, because the whole point of these inputs is that the two
+    paths must agree, and every one of them was once asserted on the aligned path alone.
+
+    ``nodata_pixel`` exists because the GHS-POP window this copies has **no** NoData
+    pixels at all (measured: 0 of 160,000), so scale-times-NoData — where exactextract
+    reports no NoData sentinel and the raw value leaks — could not otherwise be reached.
     """
     from rasterio.windows import Window
 
@@ -460,6 +482,10 @@ def _off_phase_raster(
     if inf_pixel is not None:
         data = data.astype("float64")
         data[inf_pixel] = np.inf
+        profile.update(dtype="float64")
+    if nodata_pixel is not None:
+        data = data.astype("float64")
+        data[nodata_pixel] = nodata
         profile.update(dtype="float64")
     with rasterio.open(path, "w", **profile) as dst:
         dst.write(data, 1)
@@ -644,14 +670,38 @@ def test_off_frame_densification_is_converged() -> None:
 
 
 @pytest.mark.unit
-def test_off_frame_rejects_a_nodata_override(tmp_path: Path) -> None:
-    """exactextract reads the NoData sentinel from the raster metadata and cannot be
-    handed an override. Honouring ``nodata`` on the aligned path while ignoring it here
-    would make the same setting mean different things depending on alignment — silently,
-    and with a plausible-looking number."""
-    path, transform, _ = _off_phase_raster(tmp_path)
-    with pytest.raises(ValueError, match="cannot honour"):
-        _run(tmp_path, _off_phase_aoi(transform), source_path=path, nodata=-999.0)
+@_BOTH_PATHS
+def test_a_nodata_override_means_the_same_thing_on_both_paths(
+    tmp_path: Path, phase_offset_m: float
+) -> None:
+    """``params.nodata`` masks the same pixels whichever allocator runs.
+
+    This replaces a test that asserted the off-frame path REJECTS an override. That
+    rejection was correct while exactextract read the sentinel from the raster's own
+    metadata — an override honoured on one path and ignored on the other is worse than
+    an error. Since the two paths share one decoder the override is applied before
+    exactextract sees a sample, so rejecting it would itself make the same config
+    succeed on-phase and fail off-phase, which is the asymmetry the guard existed to
+    prevent.
+
+    The fixture's own NoData sentinel is -200.0, so overriding to a value that is present
+    in the data is what makes this bite: the override must remove population, not merely
+    be accepted.
+    """
+    path, transform, (values, _) = _off_phase_raster(
+        tmp_path, name="override.tif", phase_offset_m=phase_offset_m
+    )
+    aoi = _off_phase_aoi(transform)
+    _, plain, _ = _run(tmp_path, aoi, source_path=path)
+
+    # Override to a value the raster actually contains, so it has work to do.
+    present = float(values[_EDGE_CASE_PIXEL])
+    _, overridden, _ = _run(tmp_path, aoi, source_path=path, nodata=present)
+
+    assert _total(overridden) < _total(plain), (
+        f"overriding nodata to {present}, a value present in the band, removed nothing "
+        "— the override never reached the allocator"
+    )
 
 
 @pytest.mark.unit
@@ -1000,47 +1050,99 @@ def test_off_frame_coverage_accounting_holds_in_the_degree_plane(
 
 
 @pytest.mark.unit
-def test_canonical_honours_a_mask_band_source(tmp_path: Path) -> None:
-    """A dataset mask is a first-class validity signal, not an unsupported encoding."""
-    base, transform, _ = _off_phase_raster(
-        tmp_path, name="unmasked.tif", phase_offset_m=0.0
+@_BOTH_PATHS
+def test_canonical_honours_a_mask_band_source(
+    tmp_path: Path, phase_offset_m: float
+) -> None:
+    """A dataset mask is a first-class validity signal, not an unsupported encoding.
+
+    The assertion is the masked pixel's *exact* value, not merely "less than": a
+    ``masked < base`` test passes on any under-count, including one that drops the wrong
+    pixel. Measured on the off-frame path before the fix, the difference was 0.0 — the
+    mask was ignored outright, and 6,956 people were allocated that no longer exist.
+    """
+    base, transform, (values, _) = _off_phase_raster(
+        tmp_path, name="unmasked.tif", phase_offset_m=phase_offset_m
     )
     masked, _, _ = _off_phase_raster(
-        # Pre-scanned non-zero pixel inside ``_off_phase_aoi``.
         tmp_path,
         name="masked.tif",
-        phase_offset_m=0.0,
-        mask_pixel=(133, 213),
+        phase_offset_m=phase_offset_m,
+        mask_pixel=_EDGE_CASE_PIXEL,
     )
-    _, base_observations, _ = _run(
-        tmp_path, _off_phase_aoi(transform), source_path=base
+    aoi = _off_phase_aoi(transform)
+    _, base_observations, _ = _run(tmp_path, aoi, source_path=base)
+    _, masked_observations, _ = _run(tmp_path, aoi, source_path=masked)
+
+    removed = _total(base_observations) - _total(masked_observations)
+    assert removed == pytest.approx(float(values[_EDGE_CASE_PIXEL]), rel=RTOL_OFF_FRAME)
+
+
+@pytest.mark.unit
+@_BOTH_PATHS
+def test_canonical_applies_scale_metadata(
+    tmp_path: Path, phase_offset_m: float
+) -> None:
+    """Stored integers are decoded to physical values before either allocation path.
+
+    The NoData pixel is load-bearing. exactextract reports **no** NoData sentinel for a
+    scaled band, so NoData then rides on the mask alone — and masked-array arithmetic
+    leaves the raw sentinel in the data buffer, so a dropped mask allocates ``-200``
+    people rather than none. Without it this test passes on both paths and proves nothing.
+    """
+    base, transform, _ = _off_phase_raster(
+        tmp_path,
+        name="unscaled.tif",
+        phase_offset_m=phase_offset_m,
+        nodata_pixel=_EDGE_CASE_PIXEL,
     )
-    _, masked_observations, _ = _run(
-        tmp_path, _off_phase_aoi(transform), source_path=masked
+    scaled, _, _ = _off_phase_raster(
+        tmp_path,
+        name="scaled.tif",
+        phase_offset_m=phase_offset_m,
+        scales=(0.5,),
+        nodata_pixel=_EDGE_CASE_PIXEL,
     )
-    assert math.fsum(o.value_numeric or 0.0 for o in masked_observations) < math.fsum(
-        o.value_numeric or 0.0 for o in base_observations
+    aoi = _off_phase_aoi(transform)
+    _, base_observations, _ = _run(tmp_path, aoi, source_path=base)
+    _, scaled_observations, _ = _run(tmp_path, aoi, source_path=scaled)
+
+    assert _total(scaled_observations) == pytest.approx(
+        _total(base_observations) * 0.5, rel=1e-12
     )
 
 
 @pytest.mark.unit
-def test_canonical_applies_scale_metadata(tmp_path: Path) -> None:
-    """Stored integers are decoded to physical values before either allocation path."""
-    base, transform, _ = _off_phase_raster(
-        tmp_path, name="unscaled.tif", phase_offset_m=0.0
+def test_the_two_paths_remove_the_same_masked_pixel(tmp_path: Path) -> None:
+    """The invariant this section is named for, asserted across the paths rather than
+    within one.
+
+    Compare the *deltas*, not the totals: the two phases carve different pixels at the
+    AOI edge, so their totals legitimately differ by ~2.8e-07 relative. What must not
+    depend on phase is how much the mask removed.
+    """
+    deltas = []
+    for phase in (0.0, _PHASE_OFFSET_M):
+        base, transform, _ = _off_phase_raster(
+            tmp_path, name=f"base_{phase}.tif", phase_offset_m=phase
+        )
+        masked, _, _ = _off_phase_raster(
+            tmp_path,
+            name=f"masked_{phase}.tif",
+            phase_offset_m=phase,
+            mask_pixel=_EDGE_CASE_PIXEL,
+        )
+        aoi = _off_phase_aoi(transform)
+        _, base_observations, _ = _run(tmp_path, aoi, source_path=base)
+        _, masked_observations, _ = _run(tmp_path, aoi, source_path=masked)
+        deltas.append(_total(base_observations) - _total(masked_observations))
+
+    aligned, off_frame = deltas
+    assert off_frame == pytest.approx(aligned, rel=RTOL_OFF_FRAME), (
+        f"the aligned path removed {aligned} people for the masked pixel and the "
+        f"off-frame path removed {off_frame} — the same bytes decoded differently "
+        "depending only on where the lattice happens to fall"
     )
-    scaled, _, _ = _off_phase_raster(
-        tmp_path, name="scaled.tif", phase_offset_m=0.0, scales=(0.5,)
-    )
-    _, base_observations, _ = _run(
-        tmp_path, _off_phase_aoi(transform), source_path=base
-    )
-    _, scaled_observations, _ = _run(
-        tmp_path, _off_phase_aoi(transform), source_path=scaled
-    )
-    base_total = math.fsum(o.value_numeric or 0.0 for o in base_observations)
-    scaled_total = math.fsum(o.value_numeric or 0.0 for o in scaled_observations)
-    assert scaled_total == pytest.approx(base_total * 0.5, rel=1e-12)
 
 
 @pytest.mark.unit
@@ -1071,15 +1173,39 @@ def test_builtin_certification_rejects_unexpected_resolution(tmp_path: Path) -> 
 
 
 @pytest.mark.unit
-def test_off_frame_rejects_non_finite_values(tmp_path: Path) -> None:
-    """``allocate_block`` counts +/-inf as missing data (``~np.isfinite``); exactextract
-    sums it as a real observation. An infinity would be written as the cell's value and
-    poison every downstream total — silently, and only on off-frame sources."""
-    path, transform, _ = _off_phase_raster(
-        tmp_path, name="inf.tif", inf_pixel=(130, 130)
+@_BOTH_PATHS
+def test_infinity_is_missing_data_on_both_paths(
+    tmp_path: Path, phase_offset_m: float
+) -> None:
+    """``allocate_block`` has always counted +/-inf as missing data (``~np.isfinite``).
+    The off-frame path now decodes through the same function, so it agrees.
+
+    This replaces a test that asserted an infinity RAISES. That guard existed because
+    exactextract summed inf as a real observation and would have written it as a cell
+    value; it was a result-level check standing in for a source-level rule the off-frame
+    path could not apply. Now ``read_decoded_band`` normalises inf to NaN before
+    aggregation on both paths, so the rule is the same rule and there is nothing to
+    reject — which is the alignment-independence invariant, not a weakening of it.
+
+    The pixel must carry real population or the assertion is vacuous: the old test used
+    ``(130, 130)``, which holds 0.0, so it would have passed against almost any behaviour.
+    """
+    base, transform, (values, _) = _off_phase_raster(
+        tmp_path, name="finite.tif", phase_offset_m=phase_offset_m
     )
-    with pytest.raises(ValueError, match="infinite value"):
-        _run(tmp_path, _off_phase_aoi(transform), source_path=path)
+    infinite, _, _ = _off_phase_raster(
+        tmp_path,
+        name="inf.tif",
+        phase_offset_m=phase_offset_m,
+        inf_pixel=_EDGE_CASE_PIXEL,
+    )
+    aoi = _off_phase_aoi(transform)
+    _, base_observations, _ = _run(tmp_path, aoi, source_path=base)
+    _, inf_observations, _ = _run(tmp_path, aoi, source_path=infinite)
+
+    removed = _total(base_observations) - _total(inf_observations)
+    assert removed == pytest.approx(float(values[_EDGE_CASE_PIXEL]), rel=RTOL_OFF_FRAME)
+    assert math.isfinite(_total(inf_observations))
 
 
 # ---- lattice membership --------------------------------------------
@@ -1293,6 +1419,77 @@ def test_aligned_cells_off_the_window_edge_come_back_empty_not_slabbed(
     assert worst >= 0, (
         f"outside_pixels went to {worst}: a block covered MORE than it was asked for, "
         "which lets the `outside > 0` extent guard pass on a short read"
+    )
+
+
+@pytest.mark.unit
+def test_the_two_overlap_fractions_are_not_interchangeable(tmp_path: Path) -> None:
+    """``analysis_region_overlap_fraction`` is the analytical weight; the acquisition
+    fraction is a diagnostic. No canonical test read either, and swapping the two keyword
+    arguments at the emit site survived 128 tests while quadrupling regional population.
+
+    Every population-weighted rollup resolves through the analysis fraction, so the swap
+    is not a cosmetic mix-up: on a buffered fixture it took Sum(population x fraction)
+    from 4,500 to 18,000 and pulled buffer-only cells into the containment edge set.
+
+    The oracle is the region geometry, not the emitted set: buffer-only cells are those
+    outside the analysis rect, and their analytical weight must be exactly 0 no matter how
+    much acquisition-region they cover. A swap makes those cells weigh ~1.0.
+    """
+    grid = get_grid(GRID_NAME)
+    to_4326 = pyproj.Transformer.from_crs(
+        grid.crs, "EPSG:4326", always_xy=True
+    ).transform
+    origin_x, _, _, origin_y = grid.cell_bounds(-32480, -11010)
+    centre_x, centre_y = origin_x + 10_000.0, origin_y - 10_000.0
+
+    def rect(half_m: float) -> Any:
+        return sops.transform(
+            to_4326,
+            box(
+                centre_x - half_m,
+                centre_y - half_m,
+                centre_x + half_m,
+                centre_y + half_m,
+            ),
+        )
+
+    path, _transform = _ringed_raster(tmp_path, name="fractions.tif", ring_value=1.0)
+    cells, _observations, relationships = _run(
+        tmp_path,
+        rect(4_000.0),  # acquisition: the buffered region
+        source_path=path,
+        _analysis=rect(2_000.0),  # analysis: the unbuffered one
+    )
+
+    analysis_4326 = rect(2_000.0)
+    buffer_only = 0
+    for cell in cells:
+        attrs = cell.attributes_json
+        footprint = sops.transform(
+            to_4326, box(*grid.cell_bounds(attrs["row"], attrs["col"]))
+        )
+        touches_analysis = footprint.intersects(analysis_4326)
+        analysis_fraction = attrs["analysis_region_overlap_fraction"]
+        if not touches_analysis:
+            buffer_only += 1
+            assert analysis_fraction == 0.0, (
+                f"cell ({attrs['row']}, {attrs['col']}) lies wholly outside the analysis "
+                f"region but carries analysis weight {analysis_fraction} — the analytical "
+                "and diagnostic fractions have been swapped"
+            )
+        assert 0.0 <= analysis_fraction <= 1.0
+        assert 0.0 <= attrs["acquisition_region_overlap_fraction"] <= 1.0
+
+    assert buffer_only > 100, (
+        f"only {buffer_only} buffer-only cells — the acquisition and analysis regions are "
+        "too close for the swap to be visible"
+    )
+    # A containment edge means "this cell participates in the analysis region". Under the
+    # swap every buffer-only cell gains one, which is how the 4x overstatement propagates
+    # into the region's descendants rather than staying inside one attribute.
+    assert len(relationships) == sum(
+        1 for c in cells if c.attributes_json["analysis_region_overlap_fraction"] > 0.0
     )
 
 

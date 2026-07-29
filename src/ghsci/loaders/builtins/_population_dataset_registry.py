@@ -105,13 +105,8 @@ def get_population_dataset(dataset_id: str) -> PopulationDatasetCertification:
         ) from None
 
 
-def registered_population_datasets() -> dict[str, PopulationDatasetCertification]:
-    return dict(_REGISTRY)
-
-
 __all__ = [
     "PopulationDatasetCertification",
     "ValueSemantics",
     "get_population_dataset",
-    "registered_population_datasets",
 ]
