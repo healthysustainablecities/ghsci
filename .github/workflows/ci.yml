@@ -1,7 +1,7 @@
 name: CI
 
 # Cadence per docs/architecture/15_TESTING.md "What this commits the project to":
-# - Every push: Tier 1+2+3 (≤ 20 min, including geo-stack installation)
+# - Every push: Tier 1+2+3 (< 10 min target, including geo-stack installation)
 # - Every PR:   + lint + type-check (≤ 5 min)
 # - Pre-merge:  + Tier 4 (≤ 15 min)
 # - Nightly:    + Tier 5 (≤ 30 min) — see nightly.yml
@@ -15,6 +15,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 env:
   PYTHON_VERSION: "3.12"
   # CI installs into the runner's python (no `.venv`), so point the Makefile's
@@ -23,13 +27,10 @@ env:
   PY: python
 
 jobs:
-  fast:
-    name: Tier 1+2+3 (every commit)
+  decorator-unit:
+    name: Tier 1+2 (decorator + unit)
     runs-on: ubuntu-latest
-    # The geo/data stack install plus parallel unit and both-backend contract suites
-    # currently takes 12–15 min on hosted runners. Keep enough headroom for normal
-    # runner variance while retaining a finite deadlock guard.
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -50,14 +51,68 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .[test]
 
+      - name: Create test-results directory
+        run: mkdir -p reports/test-results
+
       - name: Tier 1 (decorator)
-        run: make test-decorator
+        run: |
+          make test-decorator \
+            PYTEST_ARGS="--junitxml=reports/test-results/decorator.xml --durations=30"
 
       - name: Tier 2 (unit)
-        run: make test-unit
+        run: |
+          make test-unit \
+            PYTEST_ARGS="--junitxml=reports/test-results/unit.xml --durations=30"
 
-      - name: Tier 3 (contract — both backends)
-        run: make test-contract
+      - name: Upload Tier 1+2 timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-tier-1-2
+          path: reports/test-results/*.xml
+          if-no-files-found: error
+          retention-days: 14
+
+  contract:
+    name: Tier 3 (DuckDB repository contracts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
+          restore-keys: ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[test]
+
+      - name: Create test-results directory
+        run: mkdir -p reports/test-results
+
+      - name: Tier 3 (contract)
+        run: |
+          make test-contract \
+            PYTEST_ARGS="--junitxml=reports/test-results/contract.xml --durations=30"
+
+      - name: Upload Tier 3 timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-tier-3
+          path: reports/test-results/contract.xml
+          if-no-files-found: error
+          retention-days: 14
 
   lint-and-type-check:
     name: Lint + type-check (every PR)
@@ -94,7 +149,6 @@ jobs:
     if: |
       github.event_name == 'pull_request' &&
       contains(github.event.pull_request.labels.*.name, 'pre-merge')
-    needs: [fast, lint-and-type-check]
     steps:
       - uses: actions/checkout@v4
 
@@ -108,5 +162,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .[test]
 
+      - name: Create test-results directory
+        run: mkdir -p reports/test-results
+
       - name: Tier 4 (loader integration)
-        run: make test-integration
+        run: |
+          make test-integration \
+            PYTEST_ARGS="--junitxml=reports/test-results/integration.xml --durations=30"
+
+      - name: Upload Tier 4 timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-tier-4
+          path: reports/test-results/integration.xml
+          if-no-files-found: error
+          retention-days: 14
