@@ -3,7 +3,7 @@
 # + 5 (e2e) + 6 (data-quality, runtime).
 
 .PHONY: help
-.PHONY: test-decorator test-unit test-contract test-integration test-e2e
+.PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations
 .PHONY: lint type-check install-dev py shell reseed-examples reset-data
 .PHONY: dev run stop dump-openapi generate-api
@@ -16,11 +16,13 @@
 # python's older DuckDB). Overridable so CI — which `pip install`s into the
 # runner's python, not a `.venv` — can run the same targets with `PY=python`.
 PY ?= .venv/bin/python
+PYTEST_ARGS ?=
+PYTEST_PARALLEL ?= -n auto --dist=worksteal -p no:benchmark
 
 help:
 	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
 	@echo ""
-	@echo "  test-fast        Tier 1+2+3 (every commit; 20 min CI budget)"
+	@echo "  test-fast        Tier 1+2+3 (every commit; <10 min CI target)"
 	@echo "  test-pre-merge   + Tier 4 (~15 min; pre-merge cadence)"
 	@echo "  test-all         + Tier 5 (~30 min; nightly / release cadence)"
 	@echo ""
@@ -28,6 +30,7 @@ help:
 	@echo "  test-unit        Tier 2 only — kernel-only unit tests"
 	@echo "  test-contract    Tier 3 only — repository contract tests"
 	@echo "  test-integration Tier 4 only — loader integration tests"
+	@echo "  test-network     live upstream smoke tests (explicit / scheduled)"
 	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
 	@echo "  test-perf        performance / benchmark tests"
 	@echo ""
@@ -45,24 +48,33 @@ help:
 # --- per-tier targets -------------------------------------------------------
 
 test-decorator:
-	$(PY) -m pytest -q -m decorator tests/decorator
+	$(PY) -m pytest -q -p no:benchmark -m decorator tests/decorator $(PYTEST_ARGS)
 
-# -n auto parallelizes across cores (pytest-xdist), amortizing the per-test
-# ephemeral-DuckDB setup. Each test gets a unique tmp_path and workers are
-# separate processes, so temp-file backends + module-global registries are
-# isolated. (test-decorator stays serial — too small to beat worker startup;
-# test-perf stays serial — benchmarks need timing isolation.)
+# xdist parallelizes across cores, amortizing the per-test ephemeral-DuckDB
+# setup. Work stealing matters because native geospatial tests have a much
+# longer tail than pure unit tests; the default scheduler left one worker
+# processing raster cases after the other had gone idle. Each test still gets
+# a unique tmp_path and workers are separate processes, so temp-file backends
+# and module-global registries remain isolated. The benchmark plugin is loaded
+# only by test-perf: loading it under xdist emits warnings and adds no coverage.
+# test-decorator stays serial because it is too small to beat worker startup.
 test-unit:
-	$(PY) -m pytest -q -n auto -m unit tests/unit
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m unit tests/unit $(PYTEST_ARGS)
 
 test-contract:
-	$(PY) -m pytest -q -n auto -m contract tests/contract
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m contract tests/contract $(PYTEST_ARGS)
 
 test-integration:
-	$(PY) -m pytest -q -n auto -m integration tests/integration
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m "integration and not network" tests/integration $(PYTEST_ARGS)
+
+# Live upstream availability is not a deterministic code-correctness gate. Keep
+# it explicit and serial to avoid multiplying large downloads or load against
+# public providers; the scheduled network workflow exercises it independently.
+test-network:
+	GHSCI_NET_TESTS=1 $(PY) -m pytest -q -p no:benchmark -m network tests/integration $(PYTEST_ARGS)
 
 test-e2e:
-	$(PY) -m pytest -q -n auto -m e2e tests/e2e
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m e2e tests/e2e $(PYTEST_ARGS)
 
 test-perf:
 	@mkdir -p reports/benchmarks
@@ -86,7 +98,8 @@ test-performance: test-perf
 
 # --- cadence targets --------------------------------------------------------
 
-# Every commit: tier 1+2+3, with a 20-minute hosted-runner budget.
+# Every commit locally: tier 1+2+3. CI runs the independent unit and contract
+# gates concurrently and targets a sub-10-minute critical path.
 test-fast: test-decorator test-unit test-contract
 
 # Pre-merge: + tier 4, ≤ 15 min.
