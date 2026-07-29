@@ -1423,6 +1423,77 @@ def test_aligned_cells_off_the_window_edge_come_back_empty_not_slabbed(
 
 
 @pytest.mark.unit
+def test_the_two_overlap_fractions_are_not_interchangeable(tmp_path: Path) -> None:
+    """``analysis_region_overlap_fraction`` is the analytical weight; the acquisition
+    fraction is a diagnostic. No canonical test read either, and swapping the two keyword
+    arguments at the emit site survived 128 tests while quadrupling regional population.
+
+    Every population-weighted rollup resolves through the analysis fraction, so the swap
+    is not a cosmetic mix-up: on a buffered fixture it took Sum(population x fraction)
+    from 4,500 to 18,000 and pulled buffer-only cells into the containment edge set.
+
+    The oracle is the region geometry, not the emitted set: buffer-only cells are those
+    outside the analysis rect, and their analytical weight must be exactly 0 no matter how
+    much acquisition-region they cover. A swap makes those cells weigh ~1.0.
+    """
+    grid = get_grid(GRID_NAME)
+    to_4326 = pyproj.Transformer.from_crs(
+        grid.crs, "EPSG:4326", always_xy=True
+    ).transform
+    origin_x, _, _, origin_y = grid.cell_bounds(-32480, -11010)
+    centre_x, centre_y = origin_x + 10_000.0, origin_y - 10_000.0
+
+    def rect(half_m: float) -> Any:
+        return sops.transform(
+            to_4326,
+            box(
+                centre_x - half_m,
+                centre_y - half_m,
+                centre_x + half_m,
+                centre_y + half_m,
+            ),
+        )
+
+    path, _transform = _ringed_raster(tmp_path, name="fractions.tif", ring_value=1.0)
+    cells, _observations, relationships = _run(
+        tmp_path,
+        rect(4_000.0),  # acquisition: the buffered region
+        source_path=path,
+        _analysis=rect(2_000.0),  # analysis: the unbuffered one
+    )
+
+    analysis_4326 = rect(2_000.0)
+    buffer_only = 0
+    for cell in cells:
+        attrs = cell.attributes_json
+        footprint = sops.transform(
+            to_4326, box(*grid.cell_bounds(attrs["row"], attrs["col"]))
+        )
+        touches_analysis = footprint.intersects(analysis_4326)
+        analysis_fraction = attrs["analysis_region_overlap_fraction"]
+        if not touches_analysis:
+            buffer_only += 1
+            assert analysis_fraction == 0.0, (
+                f"cell ({attrs['row']}, {attrs['col']}) lies wholly outside the analysis "
+                f"region but carries analysis weight {analysis_fraction} — the analytical "
+                "and diagnostic fractions have been swapped"
+            )
+        assert 0.0 <= analysis_fraction <= 1.0
+        assert 0.0 <= attrs["acquisition_region_overlap_fraction"] <= 1.0
+
+    assert buffer_only > 100, (
+        f"only {buffer_only} buffer-only cells — the acquisition and analysis regions are "
+        "too close for the swap to be visible"
+    )
+    # A containment edge means "this cell participates in the analysis region". Under the
+    # swap every buffer-only cell gains one, which is how the 4x overstatement propagates
+    # into the region's descendants rather than staying inside one attribute.
+    assert len(relationships) == sum(
+        1 for c in cells if c.attributes_json["analysis_region_overlap_fraction"] > 0.0
+    )
+
+
+@pytest.mark.unit
 def test_oversized_aoi_fails_fast_instead_of_hanging(tmp_path: Path) -> None:
     """City-scale is what Phase 2 claims — the whole grid is held in memory and written
     in one transaction. A country-sized AOI must say so, not grind."""
