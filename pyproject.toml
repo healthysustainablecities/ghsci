@@ -52,7 +52,7 @@ dependencies = [
     # NumPy 2.5 deprecated shape mutation still used by rasterio/exactextract's
     # masked-array bridge, producing O(cells) warnings. Keep the supported
     # numerical stack quiet and reproducible until those upstreams migrate.
-    "numpy>=2.3.0,<2.5",
+    "numpy>=2.3.0,<2.6",
     "pandas>=2.3.0",                   # everywhere tabular
 
     # --- Reports (M12) --------------------------------------------------------
@@ -71,7 +71,7 @@ test = [
     "pytest-xdist>=3.6.0",             # parallel test execution (-n auto); amortizes
                                        # the per-test ephemeral-DuckDB setup cost
     "ruff>=0.15.0",
-    "mypy>=1.20,<2.2",                # bounded pin: the CI type-check gate is
+    "mypy>=1.20,<2.4",                # bounded pin: the CI type-check gate is
                                        # mandatory (ci.yml), so an unrelated mypy
                                        # minor release must not flake it.
     "types-PyYAML>=6.0.12",
