@@ -409,6 +409,20 @@ def test_cell_geometry_area_matches_stamped_area(tmp_path: Path) -> None:
 #: implementation cannot pass by symmetry.
 _PHASE_OFFSET_M = 30.0
 
+#: Both allocation paths, from the same bytes. Every decoding test runs under both:
+#: asserting them on the aligned path alone is how a mask that only the aligned path
+#: honoured passed for a whole release.
+_BOTH_PATHS = pytest.mark.parametrize(
+    "phase_offset_m", [0.0, _PHASE_OFFSET_M], ids=["aligned", "off_frame"]
+)
+
+#: Pre-scanned non-zero pixel, comfortably interior to ``_off_phase_aoi`` at both phases.
+_EDGE_CASE_PIXEL = (133, 213)
+
+
+def _total(observations: Any) -> float:
+    return math.fsum(o.value_numeric or 0.0 for o in observations)
+
 
 def _off_phase_raster(
     tmp_path: Path,
@@ -656,14 +670,38 @@ def test_off_frame_densification_is_converged() -> None:
 
 
 @pytest.mark.unit
-def test_off_frame_rejects_a_nodata_override(tmp_path: Path) -> None:
-    """exactextract reads the NoData sentinel from the raster metadata and cannot be
-    handed an override. Honouring ``nodata`` on the aligned path while ignoring it here
-    would make the same setting mean different things depending on alignment — silently,
-    and with a plausible-looking number."""
-    path, transform, _ = _off_phase_raster(tmp_path)
-    with pytest.raises(ValueError, match="cannot honour"):
-        _run(tmp_path, _off_phase_aoi(transform), source_path=path, nodata=-999.0)
+@_BOTH_PATHS
+def test_a_nodata_override_means_the_same_thing_on_both_paths(
+    tmp_path: Path, phase_offset_m: float
+) -> None:
+    """``params.nodata`` masks the same pixels whichever allocator runs.
+
+    This replaces a test that asserted the off-frame path REJECTS an override. That
+    rejection was correct while exactextract read the sentinel from the raster's own
+    metadata — an override honoured on one path and ignored on the other is worse than
+    an error. Since the two paths share one decoder the override is applied before
+    exactextract sees a sample, so rejecting it would itself make the same config
+    succeed on-phase and fail off-phase, which is the asymmetry the guard existed to
+    prevent.
+
+    The fixture's own NoData sentinel is -200.0, so overriding to a value that is present
+    in the data is what makes this bite: the override must remove population, not merely
+    be accepted.
+    """
+    path, transform, (values, _) = _off_phase_raster(
+        tmp_path, name="override.tif", phase_offset_m=phase_offset_m
+    )
+    aoi = _off_phase_aoi(transform)
+    _, plain, _ = _run(tmp_path, aoi, source_path=path)
+
+    # Override to a value the raster actually contains, so it has work to do.
+    present = float(values[_EDGE_CASE_PIXEL])
+    _, overridden, _ = _run(tmp_path, aoi, source_path=path, nodata=present)
+
+    assert _total(overridden) < _total(plain), (
+        f"overriding nodata to {present}, a value present in the band, removed nothing "
+        "— the override never reached the allocator"
+    )
 
 
 @pytest.mark.unit
@@ -1009,21 +1047,6 @@ def test_off_frame_coverage_accounting_holds_in_the_degree_plane(
 
 
 # ---- the two paths must not disagree about the same bytes -----------
-
-
-#: Both allocation paths, from the same bytes. Every decoding test below runs under both:
-#: asserting them on the aligned path alone is how a mask that only the aligned path
-#: honoured passed for a whole release.
-_BOTH_PATHS = pytest.mark.parametrize(
-    "phase_offset_m", [0.0, _PHASE_OFFSET_M], ids=["aligned", "off_frame"]
-)
-
-#: Pre-scanned non-zero pixel, comfortably interior to ``_off_phase_aoi`` at both phases.
-_EDGE_CASE_PIXEL = (133, 213)
-
-
-def _total(observations: Any) -> float:
-    return math.fsum(o.value_numeric or 0.0 for o in observations)
 
 
 @pytest.mark.unit
