@@ -15,10 +15,13 @@ from uuid import uuid4
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("GHSCI_NET_TESTS"),
-    reason="downloads ~90 MB from data.worldpop.org; set GHSCI_NET_TESTS=1 to run",
-)
+pytestmark = [
+    pytest.mark.network,
+    pytest.mark.skipif(
+        not os.environ.get("GHSCI_NET_TESTS"),
+        reason="downloads ~90 MB from data.worldpop.org; set GHSCI_NET_TESTS=1 to run",
+    ),
+]
 
 
 @pytest.mark.integration
