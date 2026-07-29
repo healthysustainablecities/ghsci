@@ -322,21 +322,42 @@ are integer multiples of 2⁻³⁶ and cell totals stay under 2¹⁷, so 53 bits
 of the method; rescaled to people/m² a few percent of cells go inexact (~1e-16, still far
 inside `atol`). Do not carry "bit-exact" into a conservation *narrative*.
 
-### Source decoding is alignment-independent (updated in rev 4)
+### Source decoding is alignment-independent (updated in rev 5)
 
 The aligned path and the exactextract-backed off-frame path reach pixels through different
 libraries, so mask, scale/offset and finite-value behavior are explicit invariants rather
 than assumptions. All direct Rasterio reads pass through `read_decoded_band`, which
 combines the selected band mask, the configured/embedded NoData value, scale and offset,
-and normalises every invalid decoded sample to NaN before allocation. The off-frame path
-rejects infinite aggregate results because exactextract otherwise treats infinity as a
-numeric value.
+and normalises every invalid decoded sample to NaN before allocation.
 
-Regression tests cover internal mask bands, physical-value scale metadata, NoData policy,
-and infinity on both congruent and off-frame fixtures. Alignment may select a different
-estimator; it must never change what the source bytes mean. A NoData override that differs
-from raster metadata remains rejected off-frame because exactextract cannot be supplied
-that override safely.
+**Rev 4 asserted this invariant; it did not hold.** The off-frame path handed the raster
+*file* to exactextract via `RasterioRasterSource`, which discards the band's validity mask
+for any read window smaller than the whole raster — that is, for every real AOI. Measured
+on the shipped GHS-POP fixture with one masked pixel: the aligned path removed 6,956 people
+and the off-frame path removed none, from the same bytes, differing only in lattice phase.
+On a scaled band it compounds — exactextract reports no NoData sentinel when scale is set,
+so NoData rides on the mask alone and the raw sentinel leaks as population (measured: −200).
+Neither was visible, because both regression tests built their fixture on-phase and so only
+ever ran the aligned path.
+
+The invariant is now structural rather than asserted: `_decoded_source` builds an
+exactextract `NumPyRasterSource` over the array `read_decoded_band` returns, so both paths
+consume the *same decoded samples*. Regression tests for mask bands, scale metadata, NoData
+override and infinity are parametrised over both phases, and assert the exact delta rather
+than a direction.
+
+Two rev-4 clauses are withdrawn as consequences:
+
+- *"The off-frame path rejects infinite aggregate results because exactextract otherwise
+  treats infinity as a numeric value."* Infinity no longer reaches exactextract; it is
+  normalised to NaN and is missing data on both paths, matching `allocate_block`'s
+  long-standing `~np.isfinite` rule. The result-level check is retained only as an
+  accumulation-overflow post-condition.
+- *"A NoData override that differs from raster metadata remains rejected off-frame because
+  exactextract cannot be supplied that override safely."* The override is applied by
+  `read_decoded_band` before exactextract sees a sample. Keeping the rejection would itself
+  have violated this section: the same configuration succeeded on-phase and aborted
+  off-frame. The guard is removed and replaced by a both-paths agreement test.
 
 ### Membership is a property of the lattice, never of the dataset (new in rev 3)
 

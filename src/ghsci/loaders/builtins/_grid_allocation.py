@@ -336,28 +336,10 @@ def allocate_off_frame(
     import shapely.ops as sops
     from exactextract import exact_extract
 
-    nodatavals = getattr(src, "nodatavals", None)
-    band_nodata = nodatavals[params.band - 1] if nodatavals is not None else src.nodata
-    override_matches = params.nodata is None or (
-        band_nodata is not None
-        and (
-            (math.isnan(float(params.nodata)) and math.isnan(float(band_nodata)))
-            or float(params.nodata) == float(band_nodata)
-        )
-    )
-    if not override_matches:
-        # exactextract reads the NoData sentinel from the raster's own metadata; there is
-        # no way to hand it an override. Honouring `params.nodata` on the aligned path but
-        # silently ignoring it here would make the same override mean different things
-        # depending on alignment — with no error and a plausible-looking number.
-        raise ValueError(
-            f"RasterGridLoader: nodata={params.nodata!r} overrides the raster's own "
-            f"{band_nodata!r}, which the off-frame allocation path cannot honour "
-            "(exactextract reads the sentinel from the raster metadata). Either write the "
-            "override into the raster, or align the source so the exact block-sum path "
-            "applies."
-        )
-
+    # `params.nodata` needs no guard here. It used to: exactextract read the sentinel from
+    # the raster's own metadata, so an override could be honoured on the aligned path and
+    # silently ignored here. `_decoded_source` ended that — the override is applied by
+    # `read_decoded_band` and reaches exactextract already baked into the array as NaN.
     n = len(cells_grid_crs)
     if not (n == len(analysis_overlaps) == len(record_refs)):
         raise ValueError(
