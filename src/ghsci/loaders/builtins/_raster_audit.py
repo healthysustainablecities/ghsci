@@ -84,27 +84,17 @@ def build_allocation_audit(
     rows_cols: list[tuple[int, int]],
     allocations: list[Any],
     analysis_overlaps: list[float],
-    zone_references: dict[tuple[int, int], float] | None = None,
+    zone_references: dict[tuple[int, int], float],
 ) -> AllocationAudit:
-    """Compare valid source contributions over global and deterministic zones."""
+    """Compare allocations with independently aggregated deterministic zones."""
     if not (
         len(rows_cols) == len(allocations) == len(analysis_overlaps)
     ):  # pragma: no cover - caller invariant
         raise ValueError("allocation audit inputs must be positionally aligned")
     allocated_by_zone: dict[tuple[int, int], list[float]] = {}
-    reference_by_zone: dict[tuple[int, int], list[float]] = {}
     for (row, col), allocation in zip(rows_cols, allocations, strict=True):
         key = zone_key(row, col)
         allocated_by_zone.setdefault(key, []).append(float(allocation.valid_value))
-        if zone_references is None:
-            if allocation.reference_value is None:
-                if float(allocation.valid_value) == 0.0:
-                    reference_by_zone.setdefault(key, []).append(0.0)
-                    continue
-                raise ValueError("aligned audit requires per-cell reference values")
-            reference_by_zone.setdefault(key, []).append(
-                float(allocation.reference_value)
-            )
     atol, rtol = (
         (ALIGNED_ATOL, ALIGNED_RTOL)
         if allocation_path == "aligned_block_sum"
@@ -113,11 +103,7 @@ def build_allocation_audit(
     allocated_totals = {
         key: math.fsum(values) for key, values in allocated_by_zone.items()
     }
-    references = (
-        {key: math.fsum(values) for key, values in reference_by_zone.items()}
-        if zone_references is None
-        else dict(zone_references)
-    )
+    references = dict(zone_references)
     if set(allocated_totals) != set(references):
         raise ValueError(
             "allocation audit zone membership differs between allocation and reference"

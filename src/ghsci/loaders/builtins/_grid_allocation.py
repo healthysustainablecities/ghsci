@@ -39,6 +39,11 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from ghsci.loaders.builtins._raster_grid_core import resolve_partial_nodata_value
+from ghsci.loaders.builtins._raster_preflight import (
+    RasterSourceProfile,
+    read_decoded_band,
+    validate_raster_source,
+)
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -89,9 +94,6 @@ class CellAllocation:
     #: public value is null under ``nodata_policy="missing"``. Conservation audits
     #: compare this quantity with a reference that excludes NoData identically.
     valid_value: float = 0.0
-    #: Independent aligned-path reference using ``math.fsum`` over valid source
-    #: pixels. ``None`` on the fractional path, whose reference is a union overlay.
-    reference_value: float | None = None
     #: Set when a buffer-only cell could not be resolved under a strict policy.
     diagnostic: str | None = None
 
@@ -228,7 +230,6 @@ def allocate_block(
         )
 
     combined = _sum_valid(values, valid)
-    reference_value = math.fsum(float(item) for item in values[valid].flat)
 
     if nodata_count == 0:
         return CellAllocation(
@@ -237,7 +238,6 @@ def allocate_block(
             nodata_pixels=0,
             outside_pixels=outside,
             valid_value=combined,
-            reference_value=reference_value,
         )
 
     # --- partially NoData ---------------------------------------------
@@ -259,7 +259,6 @@ def allocate_block(
             nodata_pixels=nodata_count,
             outside_pixels=outside,
             valid_value=combined,
-            reference_value=reference_value,
         )
 
     keep, diagnostic = _buffer_only_partial_nodata(
@@ -273,7 +272,6 @@ def allocate_block(
         nodata_pixels=nodata_count,
         outside_pixels=outside,
         valid_value=combined,
-        reference_value=reference_value,
         diagnostic=diagnostic,
     )
 
@@ -308,6 +306,7 @@ def allocate_off_frame(
     params: RasterGridLoaderParams,
     analysis_overlaps: Sequence[float],
     record_refs: Sequence[str],
+    source_profile: RasterSourceProfile | None = None,
 ) -> list[CellAllocation]:
     """Allocate cells from a source that is **not** congruent with the lattice.
 
@@ -330,34 +329,16 @@ def allocate_off_frame(
     from the geodesic pass in the caller.
     """
     import geopandas as gpd
+    import numpy as np
     import shapely
     import shapely.geometry
     import shapely.ops as sops
     from exactextract import exact_extract
-    from exactextract.raster import RasterioRasterSource
 
-    nodatavals = getattr(src, "nodatavals", None)
-    band_nodata = nodatavals[params.band - 1] if nodatavals is not None else src.nodata
-    override_matches = params.nodata is None or (
-        band_nodata is not None
-        and (
-            (math.isnan(float(params.nodata)) and math.isnan(float(band_nodata)))
-            or float(params.nodata) == float(band_nodata)
-        )
-    )
-    if not override_matches:
-        # exactextract reads the NoData sentinel from the raster's own metadata; there is
-        # no way to hand it an override. Honouring `params.nodata` on the aligned path but
-        # silently ignoring it here would make the same override mean different things
-        # depending on alignment — with no error and a plausible-looking number.
-        raise ValueError(
-            f"RasterGridLoader: nodata={params.nodata!r} overrides the raster's own "
-            f"{band_nodata!r}, which the off-frame allocation path cannot honour "
-            "(exactextract reads the sentinel from the raster metadata). Either write the "
-            "override into the raster, or align the source so the exact block-sum path "
-            "applies."
-        )
-
+    # `params.nodata` needs no guard here. It used to: exactextract read the sentinel from
+    # the raster's own metadata, so an override could be honoured on the aligned path and
+    # silently ignored here. `_decoded_source` ended that — the override is applied by
+    # `read_decoded_band` and reaches exactextract already baked into the array as NaN.
     n = len(cells_grid_crs)
     if not (n == len(analysis_overlaps) == len(record_refs)):
         raise ValueError(
@@ -379,52 +360,51 @@ def allocate_off_frame(
     # alike), in the raster plane. Unweighted `count` would be a sum of coverage
     # FRACTIONS — a pixel count, not an area — and dividing it by an area would silently
     # scale the result by the pixel size.
-    frame = exact_extract(
-        RasterioRasterSource(src, band_idx=params.band),
-        gpd.GeoDataFrame(
-            {"i": range(n)}, geometry=cells_raster, crs=src.crs
-        ),  # crs= IS the "verify the cells match the raster" step
-        [value_op, "count(coverage_weight=area_cartesian)"],
-        include_cols=["i"],
-        # Cells are spatially ordered and densely adjacent. Reading raster chunks once
-        # and updating intersecting cell statistics avoids repeatedly decoding the same
-        # COG blocks for neighbouring polygons. The loader already holds all candidate
-        # statistics in memory, so raster-sequential's memory trade-off adds no new
-        # scaling limitation here.
-        strategy="raster-sequential",
-        output="pandas",
-    )
-    # Results are zipped back to cells POSITIONALLY, so a reordering would give every
-    # cell another cell's people — and global conservation would still pass, because the
-    # total is invariant under a permutation. Carrying the index through and checking it
-    # costs one column and closes the only failure mode that conservation cannot see.
-    if list(frame["i"]) != list(range(n)):
-        raise AssertionError(
-            "exactextract returned features out of input order; allocation is matched to "
-            "cells by position. This is a hard failure rather than a re-sort because it "
-            "means the library's contract changed under us and the rest of the mapping "
-            "assumptions need re-checking."
+    source = _decoded_source(src, cells_raster, params=params, profile=source_profile)
+    if source is None:
+        # Every cell lies off the raster. `_resolve_off_frame_cell` already owns that
+        # case; give it zeros rather than asking exactextract about an empty window.
+        values = np.zeros(n, dtype="float64")
+        valid_areas = np.zeros(n, dtype="float64")
+        frame = None
+    else:
+        frame = exact_extract(
+            source,
+            gpd.GeoDataFrame(
+                {"i": range(n)}, geometry=cells_raster, crs=src.crs
+            ),  # crs= IS the "verify the cells match the raster" step
+            [value_op, "count(coverage_weight=area_cartesian)"],
+            include_cols=["i"],
+            # Traversal order only — the source is already an in-memory array, so this
+            # no longer avoids re-decoding anything. Measured neutral (2.269 s vs 2.330 s
+            # over 25,921 cells); pinned so a future source change cannot quietly move it.
+            strategy="raster-sequential",
+            output="pandas",
         )
-    values = frame[value_op].to_numpy(dtype="float64")
-    valid_areas = frame["count"].to_numpy(dtype="float64")
+        # Results are zipped back to cells POSITIONALLY, so a reordering would give every
+        # cell another cell's people — and global conservation would still pass, because
+        # the total is invariant under a permutation. Carrying the index through and
+        # checking it costs one column and closes the only failure mode conservation
+        # cannot see.
+        if list(frame["i"]) != list(range(n)):
+            raise AssertionError(
+                "exactextract returned features out of input order; allocation is "
+                "matched to cells by position. This is a hard failure rather than a "
+                "re-sort because it means the library's contract changed under us and "
+                "the rest of the mapping assumptions need re-checking."
+            )
+        values = frame[value_op].to_numpy(dtype="float64")
+        valid_areas = frame["count"].to_numpy(dtype="float64")
 
-    # ``allocate_block`` counts a non-finite pixel as missing data (``~np.isfinite``);
-    # exactextract sums +/-inf as a real observation, so an infinity here would be written
-    # as the cell's value and would poison every downstream total — silently, and only on
-    # sources that happen to be off-frame. Checking the RESULT costs one vectorised pass
-    # and needs no scan of the source.
-    #
-    # ONLY infinities. NaN pixels are skipped exactly as NoData; zero valid coverage is
-    # resolved from the separately measured valid area below.
-    import numpy as np
-
+    # ``read_decoded_band`` already normalises +/-inf to NaN, so an infinity cannot reach
+    # a pixel here — but a finite sum can still overflow to one. Cheap post-condition:
+    # writing inf as a cell value would poison every downstream total in silence.
     if np.isinf(values).any():
         bad = int(np.isinf(values).sum())
         raise ValueError(
-            f"RasterGridLoader: off-frame allocation produced an infinite value for "
-            f"{bad} of {n} cells. The source has +/-inf pixels, which the aligned "
-            "block-sum path treats as missing data but exactextract sums as real. Clean "
-            "the raster (write inf as the NoData value) so both paths agree."
+            f"RasterGridLoader: off-frame allocation summed to a non-finite value for "
+            f"{bad} of {n} cells. Source pixels are decoded before aggregation, so this "
+            "is an overflow in the accumulation rather than an infinity in the raster."
         )
 
     raster_extent = shapely.geometry.box(*src.bounds)
@@ -448,26 +428,28 @@ def allocate_off_frame(
     ]
 
 
-def off_frame_reference_sums(
+def coverage_reference_sums(
     zones_grid_crs: dict[tuple[int, int], Any],
     *,
     src: Any,
     grid_crs: str,
-    band: int,
+    params: RasterGridLoaderParams,
     cell_size_m: float,
+    source_profile: RasterSourceProfile | None = None,
 ) -> dict[tuple[int, int], float]:
     """Area-weighted count reference over disjoint canonical audit-zone unions.
 
     This is a structural runtime oracle: it catches omitted cells, partition
     leakage, and wrong zone membership. Independent Shapely per-cell coverage
     remains the scientific CI oracle because this reference intentionally uses
-    the same documented estimator as the allocation under test.
+    the same documented estimator as the allocation under test — and, since both
+    now decode through ``read_decoded_band``, the same view of which pixels are
+    valid. It cannot disagree with the allocation about what a pixel *means*.
     """
     import geopandas as gpd
     import shapely
     import shapely.ops as sops
     from exactextract import exact_extract
-    from exactextract.raster import RasterioRasterSource
 
     if not zones_grid_crs:
         return {}
@@ -482,8 +464,11 @@ def off_frame_reference_sums(
                 to_raster, shapely.segmentize(geom, max_segment_length=segment)
             )
         )
+    source = _decoded_source(src, transformed, params=params, profile=source_profile)
+    if source is None:
+        return dict.fromkeys(keys, 0.0)
     frame = exact_extract(
-        RasterioRasterSource(src, band_idx=band),
+        source,
         gpd.GeoDataFrame({"i": range(len(keys))}, geometry=transformed, crs=src.crs),
         ["sum"],
         include_cols=["i"],
@@ -617,6 +602,80 @@ def _cell_size_of(cell: Any) -> float:
     return float(max(max_x - min_x, max_y - min_y))
 
 
+def _decoded_source(
+    src: Any,
+    geometries_raster_crs: Sequence[Any],
+    *,
+    params: RasterGridLoaderParams,
+    profile: RasterSourceProfile | None = None,
+) -> Any | None:
+    """An exactextract source over the **same decoded array the aligned path uses**.
+
+    ``RasterioRasterSource`` hands exactextract the file and lets it read. That read
+    silently drops the band's validity mask for any window smaller than the whole raster
+    — which is every real AOI. Measured on one masked pixel: the aligned path removed
+    6,956 people and the off-frame path removed none, from the same bytes, differing only
+    in where the lattice happened to fall. On a *scaled* band it is worse: exactextract
+    reports no NoData sentinel at all, so NoData rides on the mask alone, and masked-array
+    arithmetic leaves the raw sentinel in the buffer — the dropped mask then allocates
+    ``-200`` people.
+
+    So decode first, exactly once, through ``read_decoded_band`` — the same function the
+    aligned path uses — and hand exactextract the result. Invalid samples arrive as NaN,
+    which exactextract skips. Validity then cannot depend on alignment, by construction
+    rather than by assertion.
+
+    A ``np.ma`` array would reintroduce the same bug: the mask is dropped exactly as it is
+    for a file source. NaN is the only channel that survives. Returns ``None`` when the
+    cells fall entirely outside the raster, which the caller must treat as no coverage.
+    """
+    import rasterio.windows
+    from exactextract.raster import NumPyRasterSource
+
+    if profile is None:
+        profile = validate_raster_source(
+            src, band=params.band, source_path=str(params.source_path)
+        )
+
+    min_x = min(geom.bounds[0] for geom in geometries_raster_crs)
+    min_y = min(geom.bounds[1] for geom in geometries_raster_crs)
+    max_x = max(geom.bounds[2] for geom in geometries_raster_crs)
+    max_y = max(geom.bounds[3] for geom in geometries_raster_crs)
+    requested = rasterio.windows.from_bounds(
+        min_x, min_y, max_x, max_y, transform=src.transform
+    )
+    # Round outward, then clamp — the same integer arithmetic as `resolve_region_window`.
+    # `round_offsets`/`round_lengths` round the offset and the length independently, which
+    # can shave a row off one edge and leave the window transform describing a different
+    # rectangle than the array.
+    col_off = max(0, math.floor(requested.col_off))
+    row_off = max(0, math.floor(requested.row_off))
+    col_end = min(src.width, math.ceil(requested.col_off + requested.width))
+    row_end = min(src.height, math.ceil(requested.row_off + requested.height))
+    if col_end <= col_off or row_end <= row_off:
+        return None
+
+    window = rasterio.windows.Window(
+        col_off, row_off, col_end - col_off, row_end - row_off
+    )
+    values = read_decoded_band(
+        src, profile=profile, window=window, nodata_override=params.nodata
+    )
+    left, bottom, right, top = rasterio.windows.bounds(window, src.transform)
+    # `NumPyRasterSource` takes OUTER pixel edges, and row 0 is the north row — the same
+    # convention `windows.bounds` returns, so there is no half-pixel adjustment to make.
+    # `srs_wkt` is not decoration: exactextract's CRS check passes silently when either
+    # side is None, so omitting it would delete the cells-match-the-raster guard.
+    return NumPyRasterSource(
+        values,
+        left,
+        bottom,
+        right,
+        top,
+        srs_wkt=src.crs.wkt,
+    )
+
+
 @lru_cache(maxsize=32)
 def _transform_to(source_crs: str, target_crs: Any) -> Any:
     """Cached pyproj transform callable. Building a PROJ pipeline per call would dominate
@@ -633,5 +692,5 @@ __all__ = [
     "CellAllocation",
     "allocate_block",
     "allocate_off_frame",
-    "off_frame_reference_sums",
+    "coverage_reference_sums",
 ]

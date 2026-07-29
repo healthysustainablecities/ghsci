@@ -40,7 +40,7 @@ from ghsci.loaders.builtins._grid_allocation import (
     CellAllocation,
     allocate_block,
     allocate_off_frame,
-    off_frame_reference_sums,
+    coverage_reference_sums,
 )
 from ghsci.loaders.builtins._grid_registry import GridDefinition, get_grid
 from ghsci.loaders.builtins._population_dataset_registry import (
@@ -51,8 +51,11 @@ from ghsci.loaders.builtins._raster_audit import (
     build_allocation_audit,
     zone_key,
 )
-from ghsci.loaders.builtins._raster_grid_core import emit_cell, open_region_window
-from ghsci.loaders.builtins._raster_grid_strategies import _representative_cells
+from ghsci.loaders.builtins._raster_grid_core import (
+    emit_cell,
+    open_region_window,
+    representative_cells,
+)
 from ghsci.loaders.builtins._raster_preflight import (
     RasterSourceProfile,
     decoded_band_sha256,
@@ -282,10 +285,10 @@ def emit_canonical_grid(
         )
         # Sampled at the extents plus the middle, not at candidates[0]: inverse-projection
         # curvature varies across the lattice, so one cell's requirement bounds only itself.
-        # (``_representative_cells`` keys on ``(a, b, geom)`` positionally — which axis is
+        # (``representative_cells`` keys on ``(a, b, geom)`` positionally — which axis is
         # which does not matter, it wants the bbox corners and the centre either way.)
         cell_densify_m = densify_segment_length_m(
-            _representative_cells([(col, row, cell) for row, col, cell in candidates]),
+            representative_cells([(col, row, cell) for row, col, cell in candidates]),
             source_crs=grid.crs,
         )
         window_polygon_4326 = to_4326_densified(
@@ -322,25 +325,44 @@ def emit_canonical_grid(
                 params=params,
                 analysis_overlaps=fractions,
                 record_refs=record_refs,
+                source_profile=source_profile,
             )
             allocation_kind = "off_frame_coverage_fraction"
 
-        zone_references = None
-        if not congruence.ok:
-            zone_cells: dict[tuple[int, int], list[Any]] = {}
-            for row, col, cell in candidates:
-                zone_cells.setdefault(zone_key(row, col), []).append(cell)
-            zone_unions = {
-                key: shapely.union_all(geometries)
-                for key, geometries in zone_cells.items()
-            }
-            zone_references = off_frame_reference_sums(
-                zone_unions,
-                src=src,
-                grid_crs=grid.crs,
-                band=params.band,
-                cell_size_m=grid.cell_size_m,
-            )
+        # Both paths, not just off-frame. The aligned audit used to compare two sums
+        # over the same array and validity mask, differing only in summation algorithm,
+        # so it was a float-accumulation check wearing a conservation check's name.
+        # Measured: a finite validity error fired it zero times across the whole suite.
+        #
+        # What it catches, precisely: a cell whose value was aggregated from the wrong
+        # pixels. Reading one pixel east for 1-in-7 cells shows up at 3.7e-02 relative
+        # against a 1e-10 gate.
+        #
+        # What it does NOT catch, and must not be described as catching:
+        #   - an OMITTED cell. `zone_unions` below is built from `candidates`, the same
+        #     list `allocations` comes from, so a cell missing from the lattice is missing
+        #     from both sides and cancels. Lattice membership is guarded separately, by
+        #     `test_every_candidate_cell_is_emitted`, whose oracle enumerates from
+        #     `cell_bounds` rather than from what was emitted.
+        #   - a UNIFORM lattice shift. Conservation is invariant under it.
+        #   - a DECODER error. Both sides now decode through `read_decoded_band`.
+        # That division is deliberate — ADR 0002 assigns independent per-cell coverage to
+        # CI and leaves runtime the structural gate — but it is narrower than "catches an
+        # omitted, duplicated or misassigned cell", which is what this comment used to say.
+        zone_cells: dict[tuple[int, int], list[Any]] = {}
+        for row, col, cell in candidates:
+            zone_cells.setdefault(zone_key(row, col), []).append(cell)
+        zone_unions = {
+            key: shapely.union_all(geometries) for key, geometries in zone_cells.items()
+        }
+        zone_references = coverage_reference_sums(
+            zone_unions,
+            src=src,
+            grid_crs=grid.crs,
+            params=params,
+            cell_size_m=grid.cell_size_m,
+            source_profile=source_profile,
+        )
         audit = build_allocation_audit(
             allocation_path=allocation_kind,
             rows_cols=[(row, col) for row, col, _ in candidates],

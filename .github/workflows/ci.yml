@@ -1,7 +1,7 @@
 name: CI
 
 # Cadence per docs/architecture/15_TESTING.md "What this commits the project to":
-# - Every push: Tier 1+2+3 (≤ 60 s)
+# - Every push: Tier 1+2+3 (≤ 20 min, including geo-stack installation)
 # - Every PR:   + lint + type-check (≤ 5 min)
 # - Pre-merge:  + Tier 4 (≤ 15 min)
 # - Nightly:    + Tier 5 (≤ 30 min) — see nightly.yml
@@ -26,9 +26,10 @@ jobs:
   fast:
     name: Tier 1+2+3 (every commit)
     runs-on: ubuntu-latest
-    # ~2 min of that is installing the geo/data stack (osmnx/pyrosm/geopandas);
-    # the Tier 1+2+3 suite itself is fast, but install + tests exceeded 5 min.
-    timeout-minutes: 12
+    # The geo/data stack install plus parallel unit and both-backend contract suites
+    # currently takes 12–15 min on hosted runners. Keep enough headroom for normal
+    # runner variance while retaining a finite deadlock guard.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
