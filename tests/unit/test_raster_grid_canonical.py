@@ -499,20 +499,31 @@ def _off_phase_raster(
     return path, transform, (values, crs)
 
 
-def _off_phase_aoi(transform: Any, *, inset: int = 120, span: int = 160) -> Any:
+def _off_phase_aoi(
+    transform: Any,
+    *,
+    row_inset: int = 112,
+    col_inset: int = 192,
+    span: int = 48,
+) -> Any:
     """An AOI strictly INTERIOR to the off-phase raster, in EPSG:4326.
 
     Interior matters. On a partition that *contains* the raster, every pixel is both fully
     allocated and fully counted, so any reference agrees and the test proves nothing — that
     is precisely the mistake ADR 0002 rev 1 made. An interior boundary cuts through
     populated pixels, which is where the two estimators can disagree.
+
+    The 48×48 window surrounds ``_EDGE_CASE_PIXEL`` in the same real 400×400 GHS-POP
+    block used by the original 160×160 fixture. It retains heterogeneous populated
+    boundary pixels and more than 1,000 candidate cells, while avoiding 11× redundant
+    exactextract and geometry work in every decoding-policy test.
     """
     with rasterio.open(GHS_POP) as src:
         to_4326 = pyproj.Transformer.from_crs(
             src.crs, "EPSG:4326", always_xy=True
         ).transform
-    x0 = transform.c + inset * 100.0
-    y0 = transform.f - inset * 100.0
+    x0 = transform.c + col_inset * 100.0
+    y0 = transform.f - row_inset * 100.0
     return sops.transform(to_4326, box(x0, y0 - span * 100.0, x0 + span * 100.0, y0))
 
 
@@ -1273,9 +1284,9 @@ def test_every_candidate_cell_is_emitted(tmp_path: Path, off_phase: bool) -> Non
     assert len(emitted) > 1_000, "too few cells for the comparison to bite"
 
 
-def _ringed_raster(tmp_path: Path, *, name: str, ring_value: float) -> tuple[Path, Any]:
+def _ringed_raster(tmp_path: Path, *, name: str, ring_value: float) -> Path:
     """Lattice-aligned raster: a populated core inside a ring of ``ring_value``."""
-    size, core = 200, 60
+    size, core = 80, 24
     origin_x, _, _, origin_y = get_grid(GRID_NAME).cell_bounds(-32480, -11010)
     transform = rasterio.Affine(100.0, 0.0, origin_x, 0.0, -100.0, origin_y)
     data = np.full((size, size), ring_value, dtype="float64")
@@ -1295,7 +1306,7 @@ def _ringed_raster(tmp_path: Path, *, name: str, ring_value: float) -> tuple[Pat
         nodata=-200.0,
     ) as dst:
         dst.write(data, 1)
-    return path, transform
+    return path
 
 
 @pytest.mark.unit
@@ -1318,9 +1329,10 @@ def test_membership_does_not_depend_on_how_empty_ground_is_encoded(
     ).transform
 
     def emitted_for(ring_value: float, name: str) -> set[tuple[int, int]]:
-        path, transform = _ringed_raster(tmp_path, name=name, ring_value=ring_value)
-        centre_x = transform.c + 100 * 100.0
-        centre_y = transform.f - 100 * 100.0
+        path = _ringed_raster(tmp_path, name=name, ring_value=ring_value)
+        with rasterio.open(path) as src:
+            centre_x = (src.bounds.left + src.bounds.right) / 2.0
+            centre_y = (src.bounds.bottom + src.bounds.top) / 2.0
 
         def rect(half_m: float) -> Any:
             return sops.transform(
@@ -1335,9 +1347,9 @@ def test_membership_does_not_depend_on_how_empty_ground_is_encoded(
 
         cells, _, _ = _run(
             tmp_path,
-            rect(9_500.0),  # acquisition: out into the ring
+            rect(3_500.0),  # acquisition: out into the ring
             source_path=path,
-            _analysis=rect(5_500.0),  # analysis: the populated core only
+            _analysis=rect(1_900.0),  # analysis: the populated core only
         )
         return {(c.attributes_json["row"], c.attributes_json["col"]) for c in cells}
 
@@ -1348,7 +1360,7 @@ def test_membership_does_not_depend_on_how_empty_ground_is_encoded(
         f"and {len(as_nodata - as_zero)} only when it is NoData — membership is tracking "
         "the dataset, not the lattice"
     )
-    assert len(as_zero) > 30_000, "too few cells for the comparison to bite"
+    assert len(as_zero) > 4_000, "too few cells for the comparison to bite"
 
 
 @pytest.mark.unit
@@ -1440,8 +1452,11 @@ def test_the_two_overlap_fractions_are_not_interchangeable(tmp_path: Path) -> No
     to_4326 = pyproj.Transformer.from_crs(
         grid.crs, "EPSG:4326", always_xy=True
     ).transform
-    origin_x, _, _, origin_y = grid.cell_bounds(-32480, -11010)
-    centre_x, centre_y = origin_x + 10_000.0, origin_y - 10_000.0
+
+    path = _ringed_raster(tmp_path, name="fractions.tif", ring_value=1.0)
+    with rasterio.open(path) as src:
+        centre_x = (src.bounds.left + src.bounds.right) / 2.0
+        centre_y = (src.bounds.bottom + src.bounds.top) / 2.0
 
     def rect(half_m: float) -> Any:
         return sops.transform(
@@ -1454,15 +1469,14 @@ def test_the_two_overlap_fractions_are_not_interchangeable(tmp_path: Path) -> No
             ),
         )
 
-    path, _transform = _ringed_raster(tmp_path, name="fractions.tif", ring_value=1.0)
     cells, _observations, relationships = _run(
         tmp_path,
-        rect(4_000.0),  # acquisition: the buffered region
+        rect(3_500.0),  # acquisition: the buffered region
         source_path=path,
-        _analysis=rect(2_000.0),  # analysis: the unbuffered one
+        _analysis=rect(1_900.0),  # analysis: the unbuffered one
     )
 
-    analysis_4326 = rect(2_000.0)
+    analysis_4326 = rect(1_900.0)
     buffer_only = 0
     for cell in cells:
         attrs = cell.attributes_json
