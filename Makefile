@@ -20,7 +20,7 @@ PY ?= .venv/bin/python
 help:
 	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
 	@echo ""
-	@echo "  test-fast        Tier 1+2+3 (~60 s; every commit cadence)"
+	@echo "  test-fast        Tier 1+2+3 (every commit; 20 min CI budget)"
 	@echo "  test-pre-merge   + Tier 4 (~15 min; pre-merge cadence)"
 	@echo "  test-all         + Tier 5 (~30 min; nightly / release cadence)"
 	@echo ""
@@ -86,7 +86,7 @@ test-performance: test-perf
 
 # --- cadence targets --------------------------------------------------------
 
-# Every commit: tier 1+2+3, ≤ 60 s.
+# Every commit: tier 1+2+3, with a 20-minute hosted-runner budget.
 test-fast: test-decorator test-unit test-contract
 
 # Pre-merge: + tier 4, ≤ 15 min.
