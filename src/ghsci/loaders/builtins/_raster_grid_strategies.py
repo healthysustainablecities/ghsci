@@ -25,7 +25,7 @@ from ghsci.loaders.builtins._grid_allocation import (
     allocate_off_frame,
 )
 from ghsci.loaders.builtins._grid_registry import GridDefinition
-from ghsci.loaders.builtins._raster_grid_core import emit_cell
+from ghsci.loaders.builtins._raster_grid_core import emit_cell, representative_cells
 from ghsci.loaders.builtins._raster_preflight import validate_raster_source
 from ghsci.loaders.types import LoaderContext
 from ghsci.roi._geometry import (
@@ -41,34 +41,6 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
-
-
-def _representative_cells(
-    candidate_cells: list[tuple[int, int, Any]],
-) -> list[Any]:
-    """Cells at the extremes of the lattice plus its middle.
-
-    Projection curvature varies with position, so the subdivision one cell needs does
-    not bound what the rest of the grid needs. Sampling the corners of the extent and
-    its centre is what makes the convergence check say something about the grid rather
-    than about ``candidate_cells[0]``."""
-    cols = [c for c, _r, _g in candidate_cells]
-    rows = [r for _c, r, _g in candidate_cells]
-    min_col, max_col = min(cols), max(cols)
-    min_row, max_row = min(rows), max(rows)
-    mid_col, mid_row = (min_col + max_col) // 2, (min_row + max_row) // 2
-    wanted = {
-        (min_col, min_row),
-        (min_col, max_row),
-        (max_col, min_row),
-        (max_col, max_row),
-        (mid_col, mid_row),
-    }
-    by_index = {(c, r): geom for c, r, geom in candidate_cells}
-    sampled = [by_index[key] for key in wanted if key in by_index]
-    # A sparse lattice may have no cell at a corner of the bounding box (the region is
-    # not a rectangle); never return empty.
-    return sampled or [candidate_cells[0][2]]
 
 
 def emit_metric_regular_grid(
@@ -175,7 +147,7 @@ def emit_metric_regular_grid(
     # back `None`: the corners already converge, so nothing is subdivided and nothing is
     # stored that wasn't before.)
     grid_densify_m = densify_segment_length_m(
-        _representative_cells(candidate_cells), source_crs=grid_crs
+        representative_cells(candidate_cells), source_crs=grid_crs
     )
 
     def cell_footprint_4326(cell_metric: Any) -> Any:
@@ -184,7 +156,7 @@ def emit_metric_regular_grid(
         )
 
     with rasterio.open(params.source_path) as src:
-        validate_raster_source(
+        source_profile = validate_raster_source(
             src,
             band=params.band,
             source_path=str(params.source_path),
@@ -200,6 +172,7 @@ def emit_metric_regular_grid(
             params=params,
             analysis_overlaps=analysis_fractions,
             record_refs=record_refs,
+            source_profile=source_profile,
         )
         for (
             (col, row, _cell_metric),

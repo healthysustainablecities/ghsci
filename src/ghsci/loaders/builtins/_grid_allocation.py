@@ -39,6 +39,11 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from ghsci.loaders.builtins._raster_grid_core import resolve_partial_nodata_value
+from ghsci.loaders.builtins._raster_preflight import (
+    RasterSourceProfile,
+    read_decoded_band,
+    validate_raster_source,
+)
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -89,9 +94,6 @@ class CellAllocation:
     #: public value is null under ``nodata_policy="missing"``. Conservation audits
     #: compare this quantity with a reference that excludes NoData identically.
     valid_value: float = 0.0
-    #: Independent aligned-path reference using ``math.fsum`` over valid source
-    #: pixels. ``None`` on the fractional path, whose reference is a union overlay.
-    reference_value: float | None = None
     #: Set when a buffer-only cell could not be resolved under a strict policy.
     diagnostic: str | None = None
 
@@ -228,7 +230,6 @@ def allocate_block(
         )
 
     combined = _sum_valid(values, valid)
-    reference_value = math.fsum(float(item) for item in values[valid].flat)
 
     if nodata_count == 0:
         return CellAllocation(
@@ -237,7 +238,6 @@ def allocate_block(
             nodata_pixels=0,
             outside_pixels=outside,
             valid_value=combined,
-            reference_value=reference_value,
         )
 
     # --- partially NoData ---------------------------------------------
@@ -259,7 +259,6 @@ def allocate_block(
             nodata_pixels=nodata_count,
             outside_pixels=outside,
             valid_value=combined,
-            reference_value=reference_value,
         )
 
     keep, diagnostic = _buffer_only_partial_nodata(
@@ -273,7 +272,6 @@ def allocate_block(
         nodata_pixels=nodata_count,
         outside_pixels=outside,
         valid_value=combined,
-        reference_value=reference_value,
         diagnostic=diagnostic,
     )
 
@@ -308,6 +306,7 @@ def allocate_off_frame(
     params: RasterGridLoaderParams,
     analysis_overlaps: Sequence[float],
     record_refs: Sequence[str],
+    source_profile: RasterSourceProfile | None = None,
 ) -> list[CellAllocation]:
     """Allocate cells from a source that is **not** congruent with the lattice.
 
@@ -361,7 +360,7 @@ def allocate_off_frame(
     # alike), in the raster plane. Unweighted `count` would be a sum of coverage
     # FRACTIONS — a pixel count, not an area — and dividing it by an area would silently
     # scale the result by the pixel size.
-    source = _decoded_source(src, cells_raster, params=params)
+    source = _decoded_source(src, cells_raster, params=params, profile=source_profile)
     if source is None:
         # Every cell lies off the raster. `_resolve_off_frame_cell` already owns that
         # case; give it zeros rather than asking exactextract about an empty window.
@@ -429,13 +428,14 @@ def allocate_off_frame(
     ]
 
 
-def off_frame_reference_sums(
+def coverage_reference_sums(
     zones_grid_crs: dict[tuple[int, int], Any],
     *,
     src: Any,
     grid_crs: str,
     params: RasterGridLoaderParams,
     cell_size_m: float,
+    source_profile: RasterSourceProfile | None = None,
 ) -> dict[tuple[int, int], float]:
     """Area-weighted count reference over disjoint canonical audit-zone unions.
 
@@ -464,7 +464,7 @@ def off_frame_reference_sums(
                 to_raster, shapely.segmentize(geom, max_segment_length=segment)
             )
         )
-    source = _decoded_source(src, transformed, params=params)
+    source = _decoded_source(src, transformed, params=params, profile=source_profile)
     if source is None:
         return dict.fromkeys(keys, 0.0)
     frame = exact_extract(
@@ -607,7 +607,7 @@ def _decoded_source(
     geometries_raster_crs: Sequence[Any],
     *,
     params: RasterGridLoaderParams,
-    profile: Any | None = None,
+    profile: RasterSourceProfile | None = None,
 ) -> Any | None:
     """An exactextract source over the **same decoded array the aligned path uses**.
 
@@ -631,11 +631,6 @@ def _decoded_source(
     """
     import rasterio.windows
     from exactextract.raster import NumPyRasterSource
-
-    from ghsci.loaders.builtins._raster_preflight import (
-        read_decoded_band,
-        validate_raster_source,
-    )
 
     if profile is None:
         profile = validate_raster_source(
@@ -697,5 +692,5 @@ __all__ = [
     "CellAllocation",
     "allocate_block",
     "allocate_off_frame",
-    "off_frame_reference_sums",
+    "coverage_reference_sums",
 ]
