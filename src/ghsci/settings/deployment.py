@@ -58,6 +58,26 @@ class StorageSettings(BaseModel):
     runs as a trusted local user and unsandboxed paths are
     intentional."""
 
+    geometry_shredding_min_rows: int = -1
+    """DuckDB's ``geometry_minimum_shredding_size``: the row-group size at
+    which GEOMETRY shredding kicks in. ``-1`` disables shredding entirely
+    (DuckDB's documented "off" value); ``30000`` is DuckDB's own default and
+    ``0`` always shreds.
+
+    Off by default because shredding is the suspected trigger for the 1.5.3
+    fatal that invalidates a project DB mid-apply ("Unsupported geometry type
+    in legacy geometry"), and every real project clears the 30,000-row
+    threshold with uniform POINTs (33,598 ``sample_point`` features at Las
+    Palmas).
+
+    Today this is belt-and-braces rather than load-bearing: shredding is only
+    ever WRITTEN when DuckDB's ``storage_compatibility_version`` is v1.5.0+,
+    and it defaults to v0.10.2, which GHSCI never raises — so project DBs are
+    unshredded either way (verified via ``pragma_storage_info``). Keeping this
+    at ``-1`` means raising the storage version later cannot silently switch
+    shredding on. Re-enable with
+    ``GHSCI_STORAGE__GEOMETRY_SHREDDING_MIN_ROWS=30000``; no code change."""
+
     @model_validator(mode="after")
     def _derive_db_paths_from_data_dir(self) -> "StorageSettings":
         """Make ``data_dir`` the single knob for storage location: derive

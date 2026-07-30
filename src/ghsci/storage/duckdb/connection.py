@@ -54,6 +54,19 @@ def _apply_pragmas(
     # 4 GB default per the architecture doc; could be made configurable
     # if/when DeploymentConfig grows a `memory_limit_mb` knob.
     con.execute("PRAGMA memory_limit = '4GB'")
+    # GEOMETRY shredding OFF (-1). Applied unconditionally: this function is the
+    # single funnel for every connection GHSCI opens (global, cached project, and
+    # the apply worker's standalone open), and it is a no-op on the global DB,
+    # which declares no GEOMETRY columns. Scope is GLOBAL = per DuckDB instance,
+    # so this one SET covers every per-thread cursor derived from `con`.
+    #
+    # Belt-and-braces, not the load-bearing fix: shredding is only WRITTEN when
+    # `storage_compatibility_version` is v1.5.0+, and DuckDB defaults to v0.10.2,
+    # which nothing here raises. This keeps shredding off if that ever changes.
+    con.execute(
+        "SET geometry_minimum_shredding_size = "
+        f"{int(deployment.storage.geometry_shredding_min_rows)}"
+    )
 
 
 def _load_spatial(con: duckdb.DuckDBPyConnection) -> None:
