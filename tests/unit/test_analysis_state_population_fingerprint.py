@@ -1,0 +1,122 @@
+"""Tier 2 — the analysis-state fingerprint must see the population grid.
+
+``AnalysisStateService.compute_fingerprints`` is what decides whether map
+layers and indicator results are reported ``current`` or ``stale``. It hashes a
+hand-listed set of config sections, and the top-level ``population`` section —
+``grid_method``, ``active_grid_name``, ``grid_size_m``, ``grid_crs``,
+``round_value``, ``threshold`` — was not in that list. Every one of those
+changes the built grid, so a project could be switched onto a different lattice
+and keep reporting ``current`` on cells built from the previous one.
+
+The companion check covers the allocation manifest's citation block: it is
+keyed off ``dataset_id`` alone, and only a certification declaring
+``expected_crs`` or ``expected_resolution`` has any of it bound to the raster.
+"""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+import pytest
+
+from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.loaders.builtins._population_dataset_registry import (
+    get_population_dataset,
+)
+from ghsci.loaders.builtins._raster_grid_canonical import (
+    _unverified_citation_warnings,
+)
+from ghsci.settings.population import PopulationConfig
+from ghsci.settings.threshold import Threshold
+from ghsci.testing import make_project_config
+
+# `compute_fingerprints` is pure over the config and never touches the backend.
+_SERVICE = AnalysisStateService(cast(Any, None))
+
+
+def _digests(**population: Any) -> tuple[str, str]:
+    """``(map_layers, indicators)`` for a config carrying this population section.
+
+    ``make_project_config``'s own ``population=`` kwarg sets *``sources``*
+    ``.population`` (the dataset selection), so the top-level grid-processing
+    section has to be substituted directly.
+    """
+    config = make_project_config().model_copy(
+        update={"population": PopulationConfig(**population)}
+    )
+    fingerprints = _SERVICE.compute_fingerprints(config)
+    return fingerprints.map_layers, fingerprints.indicators
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        # The lattice switch that motivated this test: same raster, same AOI,
+        # different cell geometry and different cell ids.
+        ("grid_method", "canonical"),
+        ("active_grid_name", "g1_mollweide_100m"),
+        # metric_regular's grain and CRS both change the emitted cells.
+        ("grid_size_m", 250.0),
+        ("grid_crs", "EPSG:32628"),
+        # Rounding changes the stamped value, so it changes the data.
+        ("round_value", True),
+        # Applied in the ingestion Filter phase — the grid is built complete and
+        # sub-threshold cells are then dropped, so the built artifact differs.
+        ("threshold", Threshold(enabled=True, value=1.0)),
+    ],
+)
+def test_population_grid_change_invalidates_the_map(field: str, value: Any) -> None:
+    """Any population grid-processing change must move the map_layers digest."""
+    baseline_map, baseline_indicators = _digests()
+    changed_map, changed_indicators = _digests(**{field: value})
+
+    assert changed_map != baseline_map, (
+        f"population.{field} changed but the map_layers fingerprint did not — "
+        "the map would keep reporting 'current' while built on the old grid"
+    )
+    # The indicator payload embeds the map payload, so it has to move too.
+    assert changed_indicators != baseline_indicators
+
+
+@pytest.mark.unit
+def test_identical_population_config_is_stable() -> None:
+    """The digest is a change detector, not a nonce — equal configs, equal hash."""
+    assert _digests(grid_method="canonical") == _digests(grid_method="canonical")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("dataset_id", ["ghsl_ghs_pop_r2023a", "worldpop_r2025a"])
+def test_unbound_builtin_citation_is_flagged(dataset_id: str) -> None:
+    """A preset declaring no source-shape expectations has an unverified citation.
+
+    ``_validate_certified_source`` is the only thing binding a certification to
+    the bytes, and it is a no-op when both expectation fields are ``None`` — so
+    the manifest's title/attribution/license came from the dataset_id string and
+    nothing else.
+    """
+    certification = get_population_dataset(dataset_id)
+    assert certification.expected_crs is None
+    assert certification.expected_resolution is None
+
+    warnings = _unverified_citation_warnings(certification)
+    assert len(warnings) == 1
+    assert dataset_id in warnings[0]
+
+
+@pytest.mark.unit
+def test_crs_bound_builtin_citation_is_not_flagged() -> None:
+    """``ghs_pop_2023a`` pins CRS and resolution, so its citation is bound."""
+    certification = get_population_dataset("ghs_pop_2023a")
+    assert certification.expected_crs is not None
+    assert _unverified_citation_warnings(certification) == []
+
+
+@pytest.mark.unit
+def test_operator_declared_citation_is_not_flagged() -> None:
+    """A ``custom:`` id carries a digest checked against the source bytes, and
+    its citation names no provider to misattribute."""
+    digest = "a" * 64
+    certification = get_population_dataset(f"custom:{digest}")
+    assert certification.certification_kind == "operator_declared"
+    assert _unverified_citation_warnings(certification) == []
