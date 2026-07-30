@@ -111,28 +111,49 @@ def test_identical_population_config_is_stable() -> None:
 
 @pytest.mark.unit
 @pytest.mark.parametrize("dataset_id", ["ghsl_ghs_pop_r2023a", "worldpop_r2025a"])
-def test_unbound_builtin_citation_is_flagged(dataset_id: str) -> None:
-    """A preset declaring no source-shape expectations has an unverified citation.
+def test_fetched_presets_pin_the_crs_the_fetcher_guarantees(dataset_id: str) -> None:
+    """Both fetch-backed presets must pin EPSG:4326.
 
-    ``_validate_certified_source`` is the only thing binding a certification to
-    the bytes, and it is a no-op when both expectation fields are ``None`` — so
-    the manifest's title/attribution/license came from the dataset_id string and
-    nothing else.
+    ``_population_fetch`` documents that it ALWAYS returns a local EPSG:4326
+    GeoTIFF clipped to the AOI — GHSL tiles are ``_4326_3ss`` and are mosaicked
+    without a warp, WorldPop is window-clipped without one. So 4326 holds by
+    contract, and pinning it costs nothing while rejecting a raster smuggled in
+    under one of these ids in some other projection.
+    """
+    import pyproj
+
+    certification = get_population_dataset(dataset_id)
+    assert certification.expected_crs is not None
+    assert pyproj.CRS.from_user_input(certification.expected_crs).equals(
+        pyproj.CRS.from_user_input("EPSG:4326")
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("dataset_id", ["ghsl_ghs_pop_r2023a", "worldpop_r2025a"])
+def test_crs_only_binding_still_flags_the_citation(dataset_id: str) -> None:
+    """CRS alone does not verify a citation, so the warning has to survive it.
+
+    Both presets arrive as 4326 by contract, so a CRS check separates them from a
+    Mollweide file and from nothing else — not from each other, and not from any
+    other 4326 population product at a different grain. Until
+    ``expected_resolution`` is pinned the manifest must keep saying so.
     """
     certification = get_population_dataset(dataset_id)
-    assert certification.expected_crs is None
     assert certification.expected_resolution is None
 
     warnings = _unverified_citation_warnings(certification)
     assert len(warnings) == 1
     assert dataset_id in warnings[0]
+    assert "CRS alone" in warnings[0]
 
 
 @pytest.mark.unit
-def test_crs_bound_builtin_citation_is_not_flagged() -> None:
-    """``ghs_pop_2023a`` pins CRS and resolution, so its citation is bound."""
+def test_resolution_bound_builtin_citation_is_not_flagged() -> None:
+    """``ghs_pop_2023a`` pins CRS *and* grain, so its citation is bound."""
     certification = get_population_dataset("ghs_pop_2023a")
     assert certification.expected_crs is not None
+    assert certification.expected_resolution is not None
     assert _unverified_citation_warnings(certification) == []
 
 

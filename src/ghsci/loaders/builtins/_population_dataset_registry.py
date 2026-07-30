@@ -60,6 +60,19 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
         title="GHSL GHS-POP R2023A (3 arc-second)",
         attribution="© European Commission JRC",
         license="CC-BY-4.0",
+        # Fetch-backed: `_population_fetch` ALWAYS hands the loader a local
+        # EPSG:4326 GeoTIFF clipped to the AOI, and the GHSL tiles it mosaics are
+        # `..._R2023A_4326_3ss_...` — already 4326, merged with no warp. So the
+        # raster this certification is checked against is 4326 by contract, not
+        # by coincidence.
+        #
+        # `expected_resolution` stays unset: the product is 3 arc-second, but the
+        # check is `math.isclose(rel_tol=1e-9)` against the pixel size stored in
+        # the file, and whether that is exactly 1/1200 or a rounded decimal is not
+        # established anywhere in this repo and there is no 4326 fixture to
+        # measure. A too-strict value here rejects every real ingest, which is
+        # worse than the gap it closes.
+        expected_crs="EPSG:4326",
     ),
     "worldpop_r2025a": PopulationDatasetCertification(
         dataset_id="worldpop_r2025a",
@@ -72,6 +85,16 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
         title="WorldPop Global Population (R2025A, 100 m)",
         attribution="© WorldPop, University of Southampton",
         license="CC-BY-4.0",
+        # Same contract as the GHSL entry: fetch-backed, so the loader always sees
+        # a local EPSG:4326 clip (`_population_fetch` window-clips the per-country
+        # raster without reprojecting).
+        #
+        # `expected_resolution` stays unset for a second reason on top of the GHSL
+        # one: the preset calls this product "100 m", but it arrives in EPSG:4326,
+        # where the pixel pitch is in degrees. Nothing in this repo states what
+        # that pitch is, so any value here would be imported from outside and
+        # would reject valid rasters if wrong.
+        expected_crs="EPSG:4326",
     ),
 }
 
