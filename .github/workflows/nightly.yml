@@ -12,6 +12,11 @@ on:
 
 env:
   PYTHON_VERSION: "3.12"
+  # CI installs into the runner's python (no `.venv`), so point the Makefile's
+  # overridable `PY` at it — same as ci.yml and network-smoke.yml. Without this
+  # `make test-e2e` expands to `.venv/bin/python` and exits 127 before any test
+  # runs.
+  PY: python
 
 jobs:
   e2e:
