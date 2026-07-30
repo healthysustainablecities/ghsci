@@ -1081,3 +1081,165 @@ def test_failed_optional_producer_skips_dependent_consumer(
     # The optional edge is persisted on the task DAG too.
     assert tasks["orchtest_opt_producer"].id in consumer.depends_on_task_ids
     assert not consumer_ran
+
+
+@pytest.mark.integration
+def test_orchestrator_fatal_db_invalidation_stops_the_loader_chain(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """The INVERSE of
+    ``test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling``
+    — read the two together, and do not "fix" one by breaking the other.
+
+    Dependency-aware continuation is right for an ordinary loader failure: an
+    independent sibling can still run and commit its rows. It is catastrophic
+    for a fatal, because the project database itself is dead — every remaining
+    loader would fail identically on the same poisoned connection, burying the
+    one root cause under N copies of its consequences.
+
+    So here the independent sibling that WOULD have run must be ``skipped``,
+    and the run's error must name the loader that actually died.
+
+    The throwaway loader raises ``DatabaseInvalidatedError`` directly, so no
+    database is harmed and the test stays Tier-4-cheap.
+    """
+    global_backend, project_backend, project_id = backends
+
+    from ghsci.loaders import loader_registry, source_loader
+    from ghsci.loaders.builtins.region import RegionLoader
+    from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+    from ghsci.storage.errors import DatabaseInvalidatedError
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    seeded = seed_real_chain_backend(project_backend)
+    raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
+
+    saved_loaders = dict(loader_registry._loaders)  # noqa: SLF001
+    role_name = "fatal_independent"
+    evicted: list[str] = []
+
+    @source_loader(
+        provider="derived",
+        integration_role=role_name,
+        upstream_loaders=["region"],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+    )
+    class _FatalSibling:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            raise DatabaseInvalidatedError(
+                "DuckDB database invalidated by a fatal error: FATAL Error: "
+                "Unsupported geometry type in legacy geometry"
+            )
+
+    try:
+        fatal_src = project_backend.source_catalog.register_or_get_source(
+            slot_name=role_name,
+            provider="custom",
+            storage_type="vector",
+            integration_role="custom",
+            loader="custom",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "x",
+                "attribution": "x",
+                "license": "CC0-1.0",
+                "citations": ["x"],
+            },
+        )
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[RegionLoader, _FatalSibling, RasterGridLoader],
+            indicator_slugs=["population_per_sqkm"],
+            on_project_database_invalidated=lambda: evicted.append("evicted"),
+            sources={
+                "region": seeded["region_src"],
+                role_name: fatal_src.id,
+                "raster_grid": seeded["raster_grid_src"],
+            },
+            params_by_role={
+                "region": {
+                    "bounds": {"bbox": _BBOX},
+                    "feature_type_id": str(seeded["region_ftype"]),
+                },
+                "raster_grid": {
+                    "feature_type_id": str(seeded["grid_ftype"]),
+                    "source_path": str(raster),
+                    "attribute_key": "population_total",
+                    "unit": "people",
+                    "validate_as_cog": False,
+                },
+            },
+        )
+        final = orch.run()
+    finally:
+        loader_registry._loaders.clear()  # noqa: SLF001
+        loader_registry._loaders.update(saved_loaders)  # noqa: SLF001
+
+    tasks = global_backend.task.list_for_run(final.id)
+    by_role = {
+        t.node_ref.split(".")[1] if "." in t.node_ref else t.node_ref: t for t in tasks
+    }
+    # Work committed BEFORE the fatal is still recorded — the fatal is not
+    # retroactive.
+    assert by_role["region"].status == "succeeded"
+    assert by_role[role_name].status == "failed"
+    # THE CRUX, and the exact inverse of the sibling test: the independent
+    # loader must NOT run.
+    assert by_role["raster_grid"].status == "skipped"
+    grid_feats = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    assert grid_feats == [], "a loader ran after the database was invalidated"
+    assert by_role["population_per_sqkm"].status == "skipped"
+    assert final.status == "failed"
+    # The run's error names the ROOT cause, not the cascade.
+    assert final.error is not None
+    assert role_name in final.error
+    # The poisoned cached handle is evicted, after finalization.
+    assert evicted == ["evicted"]
+
+
+@pytest.mark.integration
+def test_complete_refuses_a_failed_task_without_a_failure_envelope(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Guards against a NEW failure path being added that skips the envelope.
+
+    The envelope has to be built at the ``except`` site while the exception is
+    live — by the time a failure reaches ``_complete`` as ``str(exc)`` the type,
+    stable code, cause chain and traceback are gone. Raised rather than
+    asserted, because ``python -O`` strips assertions.
+    """
+    global_backend, project_backend, project_id = backends
+    from ghsci.storage.errors import OrchestrationInvariantError
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    orch = Orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        scratch_dir=tmp_path / "scratch",
+        code_version="test",
+        loader_classes=[],
+        indicator_slugs=[],
+        sources={},
+    )
+
+    with pytest.raises(OrchestrationInvariantError):
+        orch._complete(uuid4(), "failed", error="no envelope supplied")  # noqa: SLF001
