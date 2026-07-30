@@ -4,9 +4,15 @@
 layers and indicator results are reported ``current`` or ``stale``. It hashes a
 hand-listed set of config sections, and the top-level ``population`` section —
 ``grid_method``, ``active_grid_name``, ``grid_size_m``, ``grid_crs``,
-``round_value``, ``threshold`` — was not in that list. Every one of those
-changes the built grid, so a project could be switched onto a different lattice
-and keep reporting ``current`` on cells built from the previous one.
+``round_value`` — was not in that list. Every one of those changes the built
+grid, so a project could be switched onto a different lattice and keep
+reporting ``current`` on cells built from the previous one.
+
+The payload's rule is *what ingestion consumes*, which cuts both ways:
+``threshold`` must stay out. It is a client-side map filter that
+``apply_resolution`` explicitly excludes from the loader params, so the grid is
+built complete regardless — hashing it would make a display toggle force a full
+re-apply. Both directions are pinned below.
 
 The companion check covers the allocation manifest's citation block: it is
 keyed off ``dataset_id`` alone, and only a certification declaring
@@ -61,9 +67,6 @@ def _digests(**population: Any) -> tuple[str, str]:
         ("grid_crs", "EPSG:32628"),
         # Rounding changes the stamped value, so it changes the data.
         ("round_value", True),
-        # Applied in the ingestion Filter phase — the grid is built complete and
-        # sub-threshold cells are then dropped, so the built artifact differs.
-        ("threshold", Threshold(enabled=True, value=1.0)),
     ],
 )
 def test_population_grid_change_invalidates_the_map(field: str, value: Any) -> None:
@@ -77,6 +80,27 @@ def test_population_grid_change_invalidates_the_map(field: str, value: Any) -> N
     )
     # The indicator payload embeds the map payload, so it has to move too.
     assert changed_indicators != baseline_indicators
+
+
+@pytest.mark.unit
+def test_display_threshold_does_not_invalidate_the_map() -> None:
+    """``threshold`` is display-only, so it must NOT move either digest.
+
+    ``apply_resolution.raster_grid_params`` spreads the population section with
+    ``exclude={"threshold"}`` and the resolver strips a stale ``threshold`` out
+    of ``sources.population.params`` as well, so no value of it can reach the
+    loader — the grid is always built complete and the filter is applied
+    client-side on ``population_total``. Hashing it would invalidate a correct,
+    complete build every time an operator moved a display slider, forcing a full
+    re-ingest for a change that cannot alter a single stored cell.
+    """
+    off = _digests(threshold=Threshold())
+    on = _digests(threshold=Threshold(enabled=True, value=25.0))
+
+    assert on == off, (
+        "a display-only threshold moved the fingerprint — a map filter toggle "
+        "would now force a full re-apply"
+    )
 
 
 @pytest.mark.unit

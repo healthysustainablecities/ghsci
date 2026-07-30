@@ -75,7 +75,17 @@ class PopulationConfig(BaseModel):
     the population MAPS (Explore choropleth + results density). It never touches
     the data — the curated grid, all indicator results, and the region/
     neighbourhood aggregates keep every cell (so aggregations stay unbiased). Off
-    by default. Advanced setting."""
+    by default. Advanced setting.
+
+    **This is the one field of this section that is NOT threaded to the loader.**
+    ``RasterGridLoaderParams.threshold`` has the same name and IS an ingest-time
+    cell drop, so the module-level "field names match" rule reads as if this
+    forwarded to it. It does not: ``apply_resolution.raster_grid_params`` spreads
+    this section with ``exclude={"threshold"}``, and the resolver strips a stale
+    ``threshold`` out of ``sources.population.params`` too. Anything reasoning
+    about what changes the *built* grid (an idempotency key, a staleness
+    fingerprint) must leave this field out, or a display toggle forces a
+    re-ingest."""
 
 
 __all__ = ["PopulationConfig"]
