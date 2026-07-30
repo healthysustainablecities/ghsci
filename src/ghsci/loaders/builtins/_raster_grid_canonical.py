@@ -127,17 +127,22 @@ def _validate_certified_source(
 
 
 def _unverified_citation_warnings(certification: Any) -> list[str]:
-    """Warn when a built-in citation was never checked against the raster.
+    """Warn when a built-in citation is not fully bound to the raster.
 
     ``asdict(certification)`` goes into the allocation manifest verbatim —
     ``title``, ``attribution``, ``license``, ``provider``, ``product``,
     ``release``, ``unit`` — but every one of those is keyed off ``dataset_id``
     alone and no code path reads them back. ``_validate_certified_source`` is
-    what binds a certification to the bytes, and it is a no-op for a preset
-    that declares neither ``expected_crs`` nor ``expected_resolution``: pass a
-    different raster under that ``dataset_id`` and the manifest still records
-    the preset's citation. The manifest sits beside a true
-    ``source_content_sha256``, so an unbound citation must not read as verified.
+    what binds a certification to the bytes, and it only checks what the
+    certification declares.
+
+    The gate is ``expected_resolution`` because CRS alone barely narrows
+    anything: the two fetch-backed presets both arrive as EPSG:4326 by contract,
+    so a CRS check separates them from a Mollweide file and from nothing else —
+    not from each other, and not from any other 4326 population product at a
+    different grain. Grain is what identifies the product. The manifest sits
+    beside a true ``source_content_sha256``, so a citation bound this loosely
+    must not read as verified.
 
     ``operator_declared`` needs no warning: its ``dataset_id`` carries a content
     digest that is checked against the source bytes, and its citation fields say
@@ -145,16 +150,14 @@ def _unverified_citation_warnings(certification: Any) -> list[str]:
     """
     if certification.certification_kind != "builtin":
         return []
-    if (
-        certification.expected_crs is not None
-        or certification.expected_resolution is not None
-    ):
+    if certification.expected_resolution is not None:
         return []
+    bound_by = "CRS alone" if certification.expected_crs is not None else "nothing"
     return [
         f"the {certification.dataset_id!r} citation (title, attribution, license, "
-        "provider) is asserted from dataset_id alone — the certification declares "
-        "neither expected_crs nor expected_resolution, so no part of it was checked "
-        "against this raster"
+        f"provider) is bound to this raster by {bound_by} — the certification "
+        "declares no expected_resolution, and grain is what distinguishes one "
+        "population product from another"
     ]
 
 
