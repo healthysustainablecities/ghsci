@@ -480,6 +480,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{run_id}/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Run Incidents
+         * @description Newest first. Does **not** touch the ``runs`` table — see the module
+         *     docstring; a reset removes the run and keeps the incidents.
+         */
+        get: operations["list_run_incidents_api_v1_runs__run_id__incidents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{run_id}/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Diagnostics
+         * @description The failure view for one run: root cause plus per-failed-step detail.
+         *
+         *     Degrades rather than 404s when the run row is gone — the incidents are the
+         *     durable part.
+         */
+        get: operations["get_run_diagnostics_api_v1_runs__run_id__diagnostics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Incidents
+         * @description Newest first, keyset-paged.
+         *
+         *     Keyset rather than OFFSET because incidents arrive while a user is reading:
+         *     an OFFSET page silently shifts under a new row, showing one incident twice
+         *     and hiding another. The cursor compares the whole
+         *     ``(occurred_at, created_at, id)`` tuple, matching ``ORDER BY`` exactly.
+         *
+         *     Decode failures propagate as ``InvalidCursorError`` /
+         *     ``UnsupportedCursorVersionError``, which the central handlers in
+         *     ``ghsci.api.errors`` render as ``invalid_cursor`` /
+         *     ``cursor_version_unsupported``.
+         */
+        get: operations["list_project_incidents_api_v1_projects__project_id__incidents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/{incident_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Incident */
+        get: operations["get_incident_api_v1_incidents__incident_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalog/presets": {
         parameters: {
             query?: never;
@@ -1414,6 +1505,39 @@ export interface components {
              */
             reseed_builtin_examples: boolean;
         };
+        /**
+         * FailedStep
+         * @description One failed task, already joined to the incident that explains it.
+         *
+         *     The join is done server-side because the fallback rule is not something a
+         *     client should have to reimplement: a failed task without its own incident
+         *     (a worker crash fails several tasks at once, and only one run-scoped
+         *     incident describes why) falls back to the run root.
+         */
+        FailedStep: {
+            /** Task Id */
+            task_id: string;
+            /** Node Ref */
+            node_ref: string;
+            /** Incident Id */
+            incident_id: string | null;
+            /** Error Code */
+            error_code: string;
+            /** Error Subtype */
+            error_subtype: string | null;
+            /** Severity */
+            severity: ("error" | "fatal") | null;
+            /** Retryable */
+            retryable: boolean;
+            /** Database Invalidated */
+            database_invalidated: boolean;
+            /** User Message */
+            user_message: string;
+            /** Technical Summary */
+            technical_summary: string;
+            /** From Run Root */
+            from_run_root: boolean;
+        };
         /** GtfsPreflightBody */
         GtfsPreflightBody: {
             /** Source Path */
@@ -1498,6 +1622,68 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * IncidentResponse
+         * @description One persisted incident, as served.
+         *
+         *     Fields are listed explicitly rather than reflected off ``IncidentRecord``:
+         *     this model *is* the exposure boundary. Adding a column to the incidents
+         *     table should not silently publish it on an unauthenticated endpoint, so the
+         *     decision to serve a field is made here, once, in the open.
+         */
+        IncidentResponse: {
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Task Id */
+            task_id: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "fatal";
+            /** Error Code */
+            error_code: string;
+            /** Error Subtype */
+            error_subtype: string | null;
+            /** Component */
+            component: string;
+            /** Operation */
+            operation: string;
+            /** User Message */
+            user_message: string;
+            /** Technical Summary */
+            technical_summary: string;
+            /** Retryable */
+            retryable: boolean;
+            /** Database Invalidated */
+            database_invalidated: boolean;
+            /** Code Version */
+            code_version: string;
+            /** Runtime Versions */
+            runtime_versions: {
+                [key: string]: string;
+            };
+            /** Diagnostic Context */
+            diagnostic_context: {
+                [key: string]: unknown;
+            };
+            /** Log Artifact Uri */
+            log_artifact_uri: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * IndicatorListItem
@@ -1669,6 +1855,18 @@ export interface components {
             data_state: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             last_run?: components["schemas"]["LastRun"] | null;
         };
+        /** PageEnvelope[IncidentResponse] */
+        PageEnvelope_IncidentResponse_: {
+            /** Items */
+            items: components["schemas"]["IncidentResponse"][];
+            /** Next Page Token */
+            next_page_token?: string | null;
+            /**
+             * Total Estimate
+             * @description Optional; backends that cannot compute cheaply omit. The frontend treats it as a hint, not a contract.
+             */
+            total_estimate?: number | null;
+        };
         /** PageEnvelope[RunResponse] */
         PageEnvelope_RunResponse_: {
             /** Items */
@@ -1812,6 +2010,25 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
+        };
+        /**
+         * RunDiagnosticsResponse
+         * @description Everything the failure UI needs for one run, in one request.
+         */
+        RunDiagnosticsResponse: {
+            /** Run Id */
+            run_id: string;
+            /** Run Available */
+            run_available: boolean;
+            /** Run Status */
+            run_status: string | null;
+            /** Run Error */
+            run_error: string | null;
+            root_incident: components["schemas"]["IncidentResponse"] | null;
+            /** Failed Steps */
+            failed_steps: components["schemas"]["FailedStep"][];
+            /** Incident Count */
+            incident_count: number;
         };
         /**
          * RunResponse
@@ -2727,6 +2944,133 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunResponse"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_run_incidents_api_v1_runs__run_id__incidents_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageEnvelope_IncidentResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_diagnostics_api_v1_runs__run_id__diagnostics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDiagnosticsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_incidents_api_v1_projects__project_id__incidents_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                page_token?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageEnvelope_IncidentResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_incident_api_v1_incidents__incident_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                incident_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentResponse"];
                 };
             };
             /** @description Validation Error */

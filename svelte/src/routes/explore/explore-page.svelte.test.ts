@@ -195,29 +195,215 @@ test('failed → no auto-apply; Retry triggers apply', async () => {
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 });
 
-test('failed GTFS missing date points to public transport settings', async () => {
-	const error =
-		"worker crashed: UnresolvableConfigError: GTFS first source entry must declare 'representative_date' (YYYYMMDD) in params";
+// --- diagnostics-driven failure presentation ---------------------------------
+//
+// These replace deriving the failure view from `/runs/{id}/tasks`, whose only
+// detail was a raw exception string rendered verbatim beside an unconditional
+// Retry. The rules under test are safety rules: Retry must not be offered when
+// the project database was invalidated (retrying re-runs the write that broke
+// it), nor after a worker crash (the database's condition is unknown).
+
+// Verbatim from the server's `_USER_MESSAGES` table — the title and the message
+// are deliberately different texts, so a fixture that reuses the title as the
+// message would test a rendering that cannot occur.
+const DB_INVALIDATED_MESSAGE =
+	"Project storage stopped safely while saving a step. Your project configuration and uploaded sources are unchanged. The project's derived data must be rebuilt.";
+const WORKER_CRASH_MESSAGE =
+	'The build stopped unexpectedly before it could report a result. Contact your operator.';
+
+function failedStep(partial: Record<string, unknown> = {}) {
+	return {
+		task_id: 't1',
+		node_ref: 'derived.sample_points.derive',
+		incident_id: 'i1',
+		error_code: 'unknown_error',
+		error_subtype: null,
+		severity: 'error',
+		retryable: false,
+		database_invalidated: false,
+		user_message: 'Something went wrong.',
+		technical_summary: 'RuntimeError: boom',
+		from_run_root: false,
+		...partial
+	};
+}
+
+/** Route GETs for a failed run, with `/diagnostics` matched BEFORE `/runs/` —
+ *  the diagnostics path contains `/runs/` too. */
+function wireFailedRun(diagnostics: Record<string, unknown>, runError = 'boom') {
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/layers'))
 			return Promise.resolve({
 				data: manifest({
 					data_state: 'failed',
-					last_run: { run_id: 'r0', status: 'failed', error }
+					last_run: { run_id: 'r0', status: 'failed', error: runError }
 				}),
 				error: undefined
 			});
 		if (path.includes('/region'))
 			return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
-		if (path.includes('/tasks'))
-			return Promise.resolve({
-				data: {
-					items: [{ node_ref: 'derived.gtfs.derive', status: 'failed', error }]
-				},
-				error: undefined
-			});
+		if (path.includes('/diagnostics'))
+			return Promise.resolve({ data: diagnostics, error: undefined });
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
+}
+
+function diagnostics(steps: Array<Record<string, unknown>>, root: unknown = null) {
+	return {
+		run_id: 'r0',
+		run_available: true,
+		run_status: 'failed',
+		run_error: 'boom',
+		root_incident: root,
+		failed_steps: steps,
+		incident_count: steps.length
+	};
+}
+
+test('invalidated database → Rebuild offered, Retry hidden', async () => {
+	wireFailedRun(
+		diagnostics([
+			failedStep({
+				error_code: 'db_invalidated',
+				severity: 'fatal',
+				database_invalidated: true,
+				user_message: DB_INVALIDATED_MESSAGE
+			})
+		])
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText(DB_INVALIDATED_MESSAGE)).toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: /rebuild project data/i })).toBeVisible();
+	// THE safety rule: retrying re-runs the write that invalidated the database.
+	expect(screen.container.textContent).not.toMatch(/retry/i);
+});
+
+test('rebuild is confirmed, and only then resets and re-applies', async () => {
+	wireFailedRun(
+		diagnostics([failedStep({ error_code: 'db_invalidated', database_invalidated: true })])
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await screen.getByRole('button', { name: /rebuild project data/i }).click();
+	// Nothing destructive may happen on the first click.
+	expect(post).not.toHaveBeenCalled();
+	await expect.element(screen.getByText(/rebuild project data\?/i)).toBeInTheDocument();
+	// The dialog must say what survives, or "rebuild" reads as "lose everything".
+	await expect.element(screen.getByText(/configuration, saved snapshots/i)).toBeInTheDocument();
+
+	await screen.getByRole('button', { name: /^rebuild$/i }).click();
+	await expect
+		.poll(() => post.mock.calls.map((c) => c[0]))
+		.toContain('/api/v1/projects/{project_id}/reset');
+});
+
+test('worker crash → Retry hidden even though the database is fine', async () => {
+	wireFailedRun(
+		diagnostics([
+			failedStep({
+				error_code: 'worker_process_crash',
+				database_invalidated: false,
+				user_message: WORKER_CRASH_MESSAGE
+			})
+		])
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText(WORKER_CRASH_MESSAGE)).toBeInTheDocument();
+	// The process died before reporting, so the database's condition is UNKNOWN —
+	// which is not the same as known-good, and equally not safe to retry into.
+	expect(screen.container.textContent).not.toMatch(/retry/i);
+	expect(screen.container.textContent).not.toMatch(/rebuild project data/i);
+});
+
+test('an ordinary loader failure keeps Retry', async () => {
+	wireFailedRun(diagnostics([failedStep({ user_message: 'Could not reach the data source.' })]));
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText(/could not reach the data source/i)).toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: /retry/i })).toBeVisible();
+});
+
+test('one shared cause is shown once, not repeated per step', async () => {
+	wireFailedRun(
+		diagnostics([
+			failedStep({
+				task_id: 't1',
+				error_code: 'worker_process_crash',
+				from_run_root: true,
+				user_message: WORKER_CRASH_MESSAGE
+			}),
+			failedStep({
+				task_id: 't2',
+				node_ref: 'derived.gtfs.derive',
+				error_code: 'worker_process_crash',
+				from_run_root: true,
+				user_message: WORKER_CRASH_MESSAGE
+			})
+		])
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText(WORKER_CRASH_MESSAGE)).toBeInTheDocument();
+	const occurrences = (screen.container.textContent?.split(WORKER_CRASH_MESSAGE).length ?? 1) - 1;
+	expect(occurrences).toBe(1);
+});
+
+test('the raw exception is never rendered outside technical details', async () => {
+	wireFailedRun(
+		diagnostics([
+			failedStep({
+				technical_summary: 'FatalException: INTERNAL Error: Unsupported geometry type',
+				database_invalidated: true,
+				error_code: 'db_invalidated',
+				user_message: DB_INVALIDATED_MESSAGE
+			})
+		])
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText(DB_INVALIDATED_MESSAGE)).toBeInTheDocument();
+	// Present in the collapsed disclosure, absent from the visible summary.
+	const summary = screen.container.querySelector('ul')?.textContent ?? '';
+	expect(summary).not.toMatch(/FatalException/);
+	await expect.element(screen.getByText(/technical details/i)).toBeInTheDocument();
+});
+
+test('technical details carry the incident id and versions', async () => {
+	wireFailedRun(
+		diagnostics(
+			[failedStep({ incident_id: 'inc-42', error_code: 'db_invalidated', severity: 'fatal' })],
+			{
+				id: 'inc-42',
+				occurred_at: '2026-07-30T12:00:00Z',
+				code_version: 'abc1234/1.0.0',
+				runtime_versions: { duckdb: '1.5.5' },
+				error_code: 'db_invalidated'
+			}
+		)
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText(/inc-42/)).toBeInTheDocument();
+	await expect.element(screen.getByText(/abc1234/)).toBeInTheDocument();
+	await expect.element(screen.getByText(/1\.5\.5/)).toBeInTheDocument();
+});
+
+test('failed GTFS missing date points to public transport settings', async () => {
+	const error =
+		"UnresolvableConfigError: GTFS first source entry must declare 'representative_date' (YYYYMMDD) in params";
+	wireFailedRun(
+		diagnostics([
+			failedStep({
+				node_ref: 'derived.gtfs.derive',
+				error_code: 'unresolvable_config',
+				user_message: error,
+				technical_summary: error
+			})
+		]),
+		error
+	);
 
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect
