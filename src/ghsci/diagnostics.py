@@ -1,0 +1,209 @@
+"""Build a ``FailureEnvelope`` from a live exception.
+
+Several failure boundaries exist where no ``Orchestrator`` does — the apply
+worker opens the project database *before* constructing one, ``fail_owned_run``
+handles setup/spawn failures in the API process, and the parent's reaper handles
+native crashes from a different process entirely. So envelope construction is a
+standalone collaborator, injected, rather than a method on the orchestrator.
+
+**This code runs inside handlers of last resort**, which sets its hardest
+requirement: ``from_exception`` must not raise. A failure here would replace the
+failure being reported — losing the diagnosis at the exact moment it matters
+most. Every fallible step is therefore individually contained, and degrades to a
+usable envelope rather than propagating.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from ghsci.redaction import Redactor
+from ghsci.storage.errors import StorageError
+from ghsci.storage.interfaces.incident import FailureEnvelope
+
+__all__ = ["FailureEnvelopeFactory", "FailureRole"]
+
+_log = logging.getLogger(__name__)
+
+FailureRole = Literal["default", "invalidation_root", "invalidation_consequence"]
+
+_UNKNOWN_CODE = "unknown_error"
+
+_USER_MESSAGES = {
+    "db_invalidated": (
+        "Project storage stopped safely while saving a step. Your project "
+        "configuration and uploaded sources are unchanged. The project's derived "
+        "data must be rebuilt."
+    ),
+    "db_invalidated_consequence": (
+        "This step could not finish because the project's storage had already stopped."
+    ),
+    "db_locked": "The project database is temporarily in use. Try again shortly.",
+    "runtime_incompatible": (
+        "The server is running an unvalidated database configuration, so builds "
+        "are blocked deliberately. Contact your operator."
+    ),
+    "expectation_failure": (
+        "A data check did not pass: a step produced fewer records than this "
+        "project requires."
+    ),
+    "unresolvable_config": (
+        "The build configuration is incomplete or inconsistent. Edit the project "
+        "settings and try again."
+    ),
+    "worker_process_crash": (
+        "The build stopped unexpectedly before it could report a result. Contact "
+        "your operator."
+    ),
+}
+
+_DEFAULT_USER_MESSAGE = "An unexpected error stopped the build."
+
+
+class FailureEnvelopeFactory:
+    """Turns a caught exception into a persistable, servable failure record."""
+
+    def __init__(
+        self,
+        *,
+        redactor: Redactor,
+        runtime_manifest: Callable[[], dict[str, str]],
+        diagnostics_log_uri: str | None = None,
+    ) -> None:
+        self._redactor = redactor
+        self._runtime_manifest = runtime_manifest
+        self._diagnostics_log_uri = diagnostics_log_uri
+
+    def from_exception(
+        self,
+        exc: BaseException,
+        *,
+        component: str,
+        operation: str,
+        role: FailureRole = "default",
+        diagnostic_context: dict[str, Any] | None = None,
+    ) -> FailureEnvelope:
+        """Classify, redact, stamp and log — without ever raising.
+
+        The traceback is logged **here** rather than left to an outer handler.
+        Once the orchestrator catches ``DatabaseInvalidatedError`` to fail-stop,
+        the worker's outer crash guard never sees it, so the traceback for the
+        failure that most needs one would otherwise be lost entirely.
+        """
+        code, severity, invalidated, retryable = self._classify(exc, role)
+        summary = self._summarize(exc)
+        incident_id = str(uuid.uuid4())
+
+        try:
+            _log.exception(
+                "failure captured",
+                extra={
+                    "incident_id": incident_id,
+                    "component": component,
+                    "operation": operation,
+                    "database_invalidated": invalidated,
+                },
+            )
+        except Exception:  # noqa: BLE001 - logging must not become the failure
+            pass
+
+        return FailureEnvelope(
+            incident_id=incident_id,
+            error_code=code,
+            error_subtype=self._subtype(exc),
+            severity=severity,
+            retryable=retryable,
+            database_invalidated=invalidated,
+            component=component,
+            operation=operation,
+            user_message=_USER_MESSAGES.get(code, _DEFAULT_USER_MESSAGE),
+            technical_summary=summary,
+            runtime_versions=self._manifest(),
+            diagnostic_context=self._context(exc, diagnostic_context),
+            occurred_at=datetime.now(UTC),
+            log_artifact_uri=self._diagnostics_log_uri,
+        )
+
+    # --- internals, each independently contained ----------------------
+
+    def _classify(
+        self, exc: BaseException, role: FailureRole
+    ) -> tuple[str, Literal["error", "fatal"], bool, bool]:
+        """Resolve code / severity / flags.
+
+        The ``default`` role **respects classification**: an invalidating failure
+        is fatal even when the caller passed no role. That matters because
+        project-open, migration and outer-boundary failures all arrive without an
+        explicit role — if ``default`` forced ``error`` they would be filed as
+        ``unknown_error`` and the UI would offer "contact operator" instead of
+        the rebuild action the user actually needs. Only the explicitly selected
+        consequence role downgrades an invalidating failure.
+        """
+        if role == "invalidation_consequence":
+            return "db_invalidated_consequence", "error", True, False
+        if role == "invalidation_root":
+            return "db_invalidated", "fatal", True, False
+
+        code = _UNKNOWN_CODE
+        if isinstance(exc, StorageError):
+            code = getattr(exc, "code", _UNKNOWN_CODE)
+        if self._is_invalidated(exc):
+            return "db_invalidated", "fatal", True, False
+        # db_locked is the one genuinely transient case in the taxonomy.
+        return code, "error", False, code == "db_locked"
+
+    def _is_invalidated(self, exc: BaseException) -> bool:
+        try:
+            # Imported lazily: this module is domain-side and must not pull the
+            # DuckDB adapter into its import graph at module scope.
+            from ghsci.storage.duckdb.connection import (  # noqa: PLC0415
+                classify_duckdb_error,
+            )
+
+            return classify_duckdb_error(exc) == "invalidated"
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _subtype(self, exc: BaseException) -> str | None:
+        try:
+            from ghsci.storage.duckdb.connection import fatal_subtype  # noqa: PLC0415
+
+            return fatal_subtype(exc)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _summarize(self, exc: BaseException) -> str:
+        try:
+            return self._redactor.text(f"{type(exc).__name__}: {exc}")[:2000]
+        except Exception:  # noqa: BLE001
+            return type(exc).__name__
+
+    def _manifest(self) -> dict[str, str]:
+        """A failing manifest degrades to a minimal one.
+
+        The manifest reads DuckDB state, and DuckDB is precisely what may be
+        broken when this runs.
+        """
+        try:
+            return self._runtime_manifest()
+        except Exception as exc:  # noqa: BLE001
+            return {"duckdb": "unknown", "manifest_error": type(exc).__name__}
+
+    def _context(
+        self, exc: BaseException, extra: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        context: dict[str, Any] = {"exception_type": type(exc).__name__}
+        notes = getattr(exc, "__notes__", None)
+        if notes:
+            context["notes"] = list(notes)
+        if extra:
+            context.update(extra)
+        try:
+            redacted = self._redactor.json_value(context)
+        except Exception:  # noqa: BLE001
+            return {"exception_type": type(exc).__name__}
+        return redacted if isinstance(redacted, dict) else {}

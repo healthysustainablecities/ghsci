@@ -19,6 +19,7 @@ input fingerprint so a re-apply with unchanged inputs reuses the prior run.
 from __future__ import annotations
 
 import gc
+import logging
 import os
 import time
 from datetime import UTC, datetime
@@ -51,6 +52,8 @@ from ghsci.storage.ids import (
     ProjectId,
     RunId,
 )
+
+_log = logging.getLogger(__name__)
 
 
 class LoaderRunner:
@@ -360,14 +363,38 @@ class LoaderRunner:
                     details_json=run_details,
                 )
         except Exception as exc:
+            # Recording WHY a loader failed must never replace the failure
+            # itself, and must never be attempted on a database the failure just
+            # killed — this write targets ``catalog.ingestion_run`` in the
+            # project DB, i.e. the very connection a fatal invalidates.
+            #
+            # ``reused`` is deliberately still honoured: a reused ingestion_run
+            # is a previously SUCCESSFUL logical input, and a later attempt
+            # failing while reapplying it must not rewrite that row.
             if not reused:
-                failure_details = getattr(exc, "details_json", run_details)
-                self._ingestion.complete(
-                    ingestion_run.id,
-                    status="failed",
-                    details_json=failure_details,
-                    error=str(exc),
-                )
+                if getattr(self._backend, "is_database_invalidated", False):
+                    # Explicit property, zero native calls. Asking a poisoned
+                    # connection anything through the normal surface would raise
+                    # here — inside the handler for the original failure.
+                    exc.add_note(
+                        "ingestion_run completion skipped: project database "
+                        "was invalidated by a fatal error"
+                    )
+                else:
+                    try:
+                        self._ingestion.complete(
+                            ingestion_run.id,
+                            status="failed",
+                            details_json=getattr(exc, "details_json", run_details),
+                            error=str(exc),
+                        )
+                    except Exception:  # noqa: BLE001
+                        # Secondary failures are evidence, not the headline: log
+                        # and attach, then re-raise the original below. A bare
+                        # `pass` here would protect the original but destroy the
+                        # only record of why bookkeeping also failed.
+                        _log.exception("failed to record ingestion_run failure")
+                        exc.add_note("recording the ingestion_run failure also failed")
             raise
         finally:
             if gc_was_enabled:

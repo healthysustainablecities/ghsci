@@ -76,6 +76,12 @@ def test_open_project_backend_exposes_per_project_ports(tmp_path: Path) -> None:
                 "project_id",
                 "apply_curated_write_batch",
                 "unit_of_work",
+                # Connection-health property, not a repository port: it answers
+                # "did a DuckDB fatal invalidate this database?" without
+                # touching it. Excluded here so the port inventory keeps
+                # meaning "the repository surface" rather than "every public
+                # attribute".
+                "is_database_invalidated",
             }
         }
         assert actual == expected

@@ -66,6 +66,15 @@ class ProjectBackend(Protocol):
 
     project_id: ProjectId
 
+    @property
+    def is_database_invalidated(self) -> bool:
+        """Whether a DuckDB fatal invalidated this project's database.
+
+        A port rather than a raw-connection reach-through, because the caller is
+        domain code (loader failure bookkeeping) asking *while handling* the
+        original failure — so it must never touch the database or raise."""
+        ...
+
     dataset_preset: DatasetPresetRepository
     source_catalog: SourceCatalogRepository
     ingestion_run: IngestionRunRepository

@@ -119,6 +119,18 @@ class DuckdbProjectBackend:
         """v1 per-project port inventory."""
         return _PROJECT_PORT_NAMES
 
+    @property
+    def is_database_invalidated(self) -> bool:
+        """Whether a DuckDB fatal has invalidated this project's database.
+
+        Exposed as a port so domain code (the loader runner's failure
+        bookkeeping) can ask without reaching for a raw connection. Answering
+        must never itself touch DuckDB or raise: callers ask this *while
+        handling* the original failure, so a question that could throw would
+        replace the very error being reported.
+        """
+        return bool(getattr(self._con, "is_invalidated", False))
+
     def __init__(
         self,
         project_id: ProjectId,
