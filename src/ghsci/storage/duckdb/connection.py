@@ -16,14 +16,110 @@ connection.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 
 import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.errors import DbLockedError
+from ghsci.storage.errors import DatabaseInvalidatedError, DbLockedError
 
-__all__ = ["database_has_lock_conflict", "open_connection", "open_in_memory"]
+__all__ = [
+    "classify_duckdb_error",
+    "database_has_lock_conflict",
+    "fatal_subtype",
+    "open_connection",
+    "open_in_memory",
+]
+
+# Substrings DuckDB uses once an instance is fatally invalidated. Matched
+# case-insensitively across the WHOLE exception chain — deliberately the same
+# shape as the "lock" probe below, not a framework.
+#
+# Kept NARROW on purpose. Invalidation is something DuckDB asserts, never
+# something we infer from a symptom: an "unsupported geometry type" can be an
+# ordinary bad-input error, and not every checkpoint failure invalidates the
+# instance. Treating either as fatal would poison connections that are fine.
+_INVALIDATED_MARKERS = (
+    "database has been invalidated",
+    "must be restarted",
+)
+
+# Diagnostic only — narrows an ALREADY-established fatal to a known signature
+# for the incident record. Never a trigger for invalidation.
+_SUBTYPE_MARKERS = {
+    "geometry_shredding_checkpoint": "unsupported geometry type in legacy geometry",
+    "checkpoint": "failure while checkpointing",
+}
+
+
+def _chain(exc: BaseException) -> Iterator[BaseException]:
+    """``exc`` plus every ``__cause__`` / ``__context__`` behind it, cycle-safe.
+
+    Walking the chain rather than just ``exc`` is the point: a fatal raised deep
+    in a bulk insert routinely reaches the orchestrator wrapped in a loader's own
+    exception, and both ``raise ... from`` and implicit ``__context__`` chaining
+    occur across the write path.
+    """
+    seen: set[int] = set()
+    stack: list[BaseException] = [exc]
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        yield current
+        stack.extend(
+            e for e in (current.__cause__, current.__context__) if e is not None
+        )
+
+
+def classify_duckdb_error(
+    exc: BaseException, *, transaction_state_uncertain: bool = False
+) -> Literal["invalidated", "locked", "ordinary"]:
+    """Triage a failure from any DuckDB statement.
+
+    ``"invalidated"`` — the instance is dead and the connection must be poisoned.
+    ``"locked"`` — the transient single-writer conflict; safe to retry on a fresh
+    connection. ``"ordinary"`` — constraint violation, bad SQL, a Python bug: the
+    transaction rolls back and the connection stays usable.
+
+    ``transaction_state_uncertain`` is passed by the caller (only ``atomic()``
+    knows a ROLLBACK failed) rather than sniffed from a message: a connection
+    whose transaction state we cannot name is not safe to reuse.
+
+    Two passes, because **invalidated outranks locked** — a fatal whose
+    ``__context__`` happens to mention a lock must never be downgraded to a
+    retryable 409.
+    """
+    if transaction_state_uncertain:
+        return "invalidated"
+    for current in _chain(exc):
+        if isinstance(current, duckdb.FatalException | DatabaseInvalidatedError):
+            return "invalidated"
+        if any(marker in str(current).lower() for marker in _INVALIDATED_MARKERS):
+            return "invalidated"
+    for current in _chain(exc):
+        if isinstance(current, DbLockedError):
+            return "locked"
+        if isinstance(current, duckdb.IOException) and "lock" in str(current).lower():
+            return "locked"
+    return "ordinary"
+
+
+def fatal_subtype(exc: BaseException) -> str | None:
+    """Known signature of an already-classified fatal, for the incident record.
+
+    Diagnostic only: this narrows *why* a fatal happened, and must never be used
+    to decide *whether* one did.
+    """
+    for current in _chain(exc):
+        text = str(current).lower()
+        for subtype, marker in _SUBTYPE_MARKERS.items():
+            if marker in text:
+                return subtype
+    return None
 
 
 def database_has_lock_conflict(path: Path) -> bool:
