@@ -92,13 +92,20 @@ class AnalysisStateService:
             "sources": _model_dict(config.sources),
             # Grid-processing knobs, not source identity — `sources.population`
             # carries the dataset, `population` carries how its pixels become
-            # cells (grid_method, active_grid_name, grid_size_m, grid_crs,
-            # round_value) plus the ingestion-phase `threshold` that drops
-            # sub-threshold cells. Every one of them changes the built grid, so
-            # every one has to invalidate the map. Omitting this section let a
-            # lattice switch leave the digest byte-identical, and the map kept
-            # reporting "current" while built on the previous grid.
-            "population": _model_dict(config.population),
+            # cells. Omitting this section let a lattice switch leave the digest
+            # byte-identical, and the map kept reporting "current" while built
+            # on the previous grid.
+            #
+            # `threshold` is excluded, matching the exclude= in
+            # `apply_resolution.raster_grid_params` exactly: it is a client-side
+            # map filter on `population_total`, never threaded to the loader, so
+            # the grid is built complete either way. Hashing it would make a
+            # display toggle invalidate the build and force a full re-apply.
+            # The rule for this payload is what ingestion consumes, not what the
+            # section happens to contain.
+            "population": config.population.model_dump(
+                mode="json", by_alias=True, exclude={"threshold"}
+            ),
             "street_network": _model_dict(config.street_network),
             "sample_points": _model_dict(config.sample_points),
             "poi": _model_dict(config.poi),
