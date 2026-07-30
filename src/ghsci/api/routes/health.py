@@ -9,38 +9,25 @@ storage contention/deadlock *without* being a restart signal.
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from fastapi import APIRouter, Request, Response, status
 
 from ghsci.api.db_gate import DbAdmissionError
+from ghsci.code_version import code_version
 
 router = APIRouter(prefix="/api/v1", tags=["health"])
 
 
-def _compute_code_version() -> str:
-    """Once, at import (never per request). Env override, else a single short git
-    call, else ``unknown``."""
-    env = os.environ.get("GHSCI_CODE_VERSION")
-    if env:
-        return env.strip()
-    try:
-        import subprocess
-
-        out = subprocess.run(  # noqa: S603,S607 — fixed argv, bounded timeout, at import
-            ["git", "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False,
-        )
-        return out.stdout.strip() or "unknown"
-    except Exception:  # pragma: no cover — git absent / not a repo
-        return "unknown"
-
-
-_CODE_VERSION = _compute_code_version()
+# ONE authority for the deployed revision, shared with every ``runs`` and
+# ``incidents`` row. It used to be computed here separately, and returned the bare
+# sha while the row writer returned ``<sha>/<pkgver>`` — so an operator comparing
+# health against an incident saw two different answers for one question. The
+# release build asserts these agree before it ships.
+#
+# Resolved once at import, never per request: ``code_version`` is ``lru_cache``d
+# and process-constant by design.
+_CODE_VERSION = code_version()
 
 
 @router.get("/health")
