@@ -125,7 +125,14 @@ class DuckdbIncidentRepository:
         params: list[Any] = [project_id]
         cursor_clause = ""
         if before is not None:
-            cursor_clause = " AND (occurred_at, created_at, id) < (?, ?, ?)"
+            # ``?::UUID`` on the id, not a bare ``?``. DuckDB coerces a lone
+            # VARCHAR parameter to UUID for an equality test, but refuses inside
+            # a row-value comparison:
+            #   Cannot compare values of type STRUCT(TIMESTAMP, TIMESTAMP, UUID)
+            #   and type STRUCT(TIMESTAMP, TIMESTAMP, VARCHAR)
+            # Casting the parameter rather than the column keeps the comparison
+            # on the column's own type.
+            cursor_clause = " AND (occurred_at, created_at, id) < (?, ?, ?::UUID)"
             params.extend(before)
         params.append(limit)
         rows = fetch_all_dicts(

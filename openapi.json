@@ -956,6 +956,209 @@
         }
       }
     },
+    "/api/v1/runs/{run_id}/incidents": {
+      "get": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "List Run Incidents",
+        "description": "Newest first. Does **not** touch the ``runs`` table \u2014 see the module\ndocstring; a reset removes the run and keeps the incidents.",
+        "operationId": "list_run_incidents_api_v1_runs__run_id__incidents_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageEnvelope_IncidentResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{run_id}/diagnostics": {
+      "get": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "Get Run Diagnostics",
+        "description": "The failure view for one run: root cause plus per-failed-step detail.\n\nDegrades rather than 404s when the run row is gone \u2014 the incidents are the\ndurable part.",
+        "operationId": "get_run_diagnostics_api_v1_runs__run_id__diagnostics_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDiagnosticsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/incidents": {
+      "get": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "List Project Incidents",
+        "description": "Newest first, keyset-paged.\n\nKeyset rather than OFFSET because incidents arrive while a user is reading:\nan OFFSET page silently shifts under a new row, showing one incident twice\nand hiding another. The cursor compares the whole\n``(occurred_at, created_at, id)`` tuple, matching ``ORDER BY`` exactly.\n\nDecode failures propagate as ``InvalidCursorError`` /\n``UnsupportedCursorVersionError``, which the central handlers in\n``ghsci.api.errors`` render as ``invalid_cursor`` /\n``cursor_version_unsupported``.",
+        "operationId": "list_project_incidents_api_v1_projects__project_id__incidents_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageEnvelope_IncidentResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/incidents/{incident_id}": {
+      "get": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "Get Incident",
+        "operationId": "get_incident_api_v1_incidents__incident_id__get",
+        "parameters": [
+          {
+            "name": "incident_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Incident Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalog/presets": {
       "get": {
         "tags": [
@@ -2800,6 +3003,96 @@
         "title": "FactoryResetRequest",
         "description": "Optional body for ``POST /system/reset``. An omitted body means\n``reseed_builtin_examples=True`` (back-compat with body-less callers)."
       },
+      "FailedStep": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "node_ref": {
+            "type": "string",
+            "title": "Node Ref"
+          },
+          "incident_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incident Id"
+          },
+          "error_code": {
+            "type": "string",
+            "title": "Error Code"
+          },
+          "error_subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Subtype"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "fatal"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "retryable": {
+            "type": "boolean",
+            "title": "Retryable"
+          },
+          "database_invalidated": {
+            "type": "boolean",
+            "title": "Database Invalidated"
+          },
+          "user_message": {
+            "type": "string",
+            "title": "User Message"
+          },
+          "technical_summary": {
+            "type": "string",
+            "title": "Technical Summary"
+          },
+          "from_run_root": {
+            "type": "boolean",
+            "title": "From Run Root"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "task_id",
+          "node_ref",
+          "incident_id",
+          "error_code",
+          "error_subtype",
+          "severity",
+          "retryable",
+          "database_invalidated",
+          "user_message",
+          "technical_summary",
+          "from_run_root"
+        ],
+        "title": "FailedStep",
+        "description": "One failed task, already joined to the incident that explains it.\n\nThe join is done server-side because the fallback rule is not something a\nclient should have to reimplement: a failed task without its own incident\n(a worker crash fails several tasks at once, and only one run-scoped\nincident describes why) falls back to the run root."
+      },
       "GtfsPreflightBody": {
         "properties": {
           "source_path": {
@@ -3151,6 +3444,149 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "IncidentResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "fatal"
+            ],
+            "title": "Severity"
+          },
+          "error_code": {
+            "type": "string",
+            "title": "Error Code"
+          },
+          "error_subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Subtype"
+          },
+          "component": {
+            "type": "string",
+            "title": "Component"
+          },
+          "operation": {
+            "type": "string",
+            "title": "Operation"
+          },
+          "user_message": {
+            "type": "string",
+            "title": "User Message"
+          },
+          "technical_summary": {
+            "type": "string",
+            "title": "Technical Summary"
+          },
+          "retryable": {
+            "type": "boolean",
+            "title": "Retryable"
+          },
+          "database_invalidated": {
+            "type": "boolean",
+            "title": "Database Invalidated"
+          },
+          "code_version": {
+            "type": "string",
+            "title": "Code Version"
+          },
+          "runtime_versions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Runtime Versions"
+          },
+          "diagnostic_context": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Diagnostic Context"
+          },
+          "log_artifact_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Artifact Uri"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "run_id",
+          "task_id",
+          "occurred_at",
+          "severity",
+          "error_code",
+          "error_subtype",
+          "component",
+          "operation",
+          "user_message",
+          "technical_summary",
+          "retryable",
+          "database_invalidated",
+          "code_version",
+          "runtime_versions",
+          "diagnostic_context",
+          "log_artifact_uri",
+          "created_at"
+        ],
+        "title": "IncidentResponse",
+        "description": "One persisted incident, as served.\n\nFields are listed explicitly rather than reflected off ``IncidentRecord``:\nthis model *is* the exposure boundary. Adding a column to the incidents\ntable should not silently publish it on an unauthenticated endpoint, so the\ndecision to serve a field is made here, once, in the open."
       },
       "IndicatorListItem": {
         "properties": {
@@ -3600,6 +4036,46 @@
         ],
         "title": "LayersManifestResponse"
       },
+      "PageEnvelope_IncidentResponse_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_page_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Page Token"
+          },
+          "total_estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Estimate",
+            "description": "Optional; backends that cannot compute cheaply omit. The frontend treats it as a hint, not a contract."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "PageEnvelope[IncidentResponse]"
+      },
       "PageEnvelope_RunResponse_": {
         "properties": {
           "items": {
@@ -3986,6 +4462,74 @@
           "provenance"
         ],
         "title": "RegionSummary"
+      },
+      "RunDiagnosticsResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "run_available": {
+            "type": "boolean",
+            "title": "Run Available"
+          },
+          "run_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Status"
+          },
+          "run_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Error"
+          },
+          "root_incident": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IncidentResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed_steps": {
+            "items": {
+              "$ref": "#/components/schemas/FailedStep"
+            },
+            "type": "array",
+            "title": "Failed Steps"
+          },
+          "incident_count": {
+            "type": "integer",
+            "title": "Incident Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "run_available",
+          "run_status",
+          "run_error",
+          "root_incident",
+          "failed_steps",
+          "incident_count"
+        ],
+        "title": "RunDiagnosticsResponse",
+        "description": "Everything the failure UI needs for one run, in one request."
       },
       "RunResponse": {
         "properties": {
