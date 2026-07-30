@@ -126,6 +126,38 @@ def _validate_certified_source(
             )
 
 
+def _unverified_citation_warnings(certification: Any) -> list[str]:
+    """Warn when a built-in citation was never checked against the raster.
+
+    ``asdict(certification)`` goes into the allocation manifest verbatim —
+    ``title``, ``attribution``, ``license``, ``provider``, ``product``,
+    ``release``, ``unit`` — but every one of those is keyed off ``dataset_id``
+    alone and no code path reads them back. ``_validate_certified_source`` is
+    what binds a certification to the bytes, and it is a no-op for a preset
+    that declares neither ``expected_crs`` nor ``expected_resolution``: pass a
+    different raster under that ``dataset_id`` and the manifest still records
+    the preset's citation. The manifest sits beside a true
+    ``source_content_sha256``, so an unbound citation must not read as verified.
+
+    ``operator_declared`` needs no warning: its ``dataset_id`` carries a content
+    digest that is checked against the source bytes, and its citation fields say
+    ``operator-declared`` rather than naming a provider.
+    """
+    if certification.certification_kind != "builtin":
+        return []
+    if (
+        certification.expected_crs is not None
+        or certification.expected_resolution is not None
+    ):
+        return []
+    return [
+        f"the {certification.dataset_id!r} citation (title, attribution, license, "
+        "provider) is asserted from dataset_id alone — the certification declares "
+        "neither expected_crs nor expected_resolution, so no part of it was checked "
+        "against this raster"
+    ]
+
+
 def _candidate_rows_cols(grid: GridDefinition, region_grid: Any) -> tuple[range, range]:
     """Lattice index ranges covering ``region_grid``'s bounds (inclusive)."""
     min_x, min_y, max_x, max_y = region_grid.bounds
@@ -421,6 +453,7 @@ def emit_canonical_grid(
                         if params.stac_metadata is not None
                         else ["authoritative STAC metadata was not supplied"]
                     ),
+                    *_unverified_citation_warnings(certification),
                 ],
                 "source_profile": source_profile.manifest(),
                 "congruence": {
