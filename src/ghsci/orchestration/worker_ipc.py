@@ -32,6 +32,7 @@ from ghsci.storage.ids import (
     RunId,
     TaskId,
 )
+from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunStatus
 from ghsci.storage.interfaces.task import TaskStatus, TaskWrite
 
@@ -123,6 +124,11 @@ class TaskComplete(_Event):
     indicator_result_set_id: IndicatorResultSetId | None = None
     report_run_id: ReportRunId | None = None
     error: str | None = None
+    failure: FailureEnvelope | None = None
+    """Carried ON the terminal event rather than sent as a separate
+    ``IncidentRaised``: two events can half-arrive if the pipe closes between
+    them, leaving a failed task nobody can explain or an incident whose run
+    still looks in flight. One event, one transaction on the parent side."""
 
 
 class RunComplete(_Event):
@@ -133,6 +139,10 @@ class RunComplete(_Event):
     status: RunStatus
     completed_at: datetime
     error: str | None = None
+    failure: FailureEnvelope | None = None
+    """Run-scoped failures: preparation, project-open, and the worker crash
+    guard — which fails the whole run without any single task owning the
+    crash."""
 
 
 class LogEvent(_Event):

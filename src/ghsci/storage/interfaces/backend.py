@@ -19,9 +19,17 @@ per-port contracts (Interface Segregation).
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
+from datetime import datetime
 from typing import Any, Protocol
 
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import (
+    IndicatorResultSetId,
+    IngestionRunId,
+    ProjectId,
+    ReportRunId,
+    RunId,
+    TaskId,
+)
 from ghsci.storage.interfaces.dataset_preset import DatasetPresetRepository
 from ghsci.storage.interfaces.feature import FeatureRepository
 from ghsci.storage.interfaces.feature_relationship import (
@@ -29,6 +37,11 @@ from ghsci.storage.interfaces.feature_relationship import (
 )
 from ghsci.storage.interfaces.feature_type import FeatureTypeRepository
 from ghsci.storage.interfaces.file_asset import FileAssetRepository
+from ghsci.storage.interfaces.incident import (
+    FailureEnvelope,
+    IncidentRecord,
+    IncidentRepository,
+)
 from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
 from ghsci.storage.interfaces.ingestion_quarantine import (
@@ -47,11 +60,21 @@ from ghsci.storage.interfaces.report import (
     ReportCatalogRepository,
     ReportRunRepository,
 )
-from ghsci.storage.interfaces.run import RunProgressWriter, RunRepository, RunRow
+from ghsci.storage.interfaces.run import (
+    RunProgressWriter,
+    RunRepository,
+    RunRow,
+    RunStatus,
+)
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.interfaces.serving import ServingRepository
 from ghsci.storage.interfaces.source_catalog import SourceCatalogRepository
-from ghsci.storage.interfaces.task import TaskProgressWriter, TaskRepository
+from ghsci.storage.interfaces.task import (
+    TaskProgressWriter,
+    TaskRepository,
+    TaskRow,
+    TaskStatus,
+)
 
 
 class ProjectBackend(Protocol):
@@ -126,9 +149,85 @@ class RunTaskBackend(Protocol):
     def task(self) -> TaskProgressWriter: ...
 
 
-class GlobalBackend(Protocol):
-    """Global orchestration handle: the 4 global ports plus project lifecycle
+class OrchestrationProgressBackend(Protocol):
+    """What the Orchestrator needs: run/task progress, plus the two ports that
+    persist a failure and its terminal state TOGETHER.
+
+    Narrower than ``GlobalBackend`` on purpose (Interface Segregation — the
+    orchestrator never touches project lifecycle), and deliberately WITHOUT
+    ``incident`` or ``unit_of_work``: the ports below own the transaction, so
+    exposing either would let a caller compose the two writes non-atomically,
+    and would force the worker's event-emitting stand-in to implement a
+    meaningless no-op repository and no-op transaction.
+
+    ``run`` / ``task`` are read-only properties so the member stays covariant —
+    the worker's ``_RunNamespace`` / ``_TaskNamespace`` subtypes satisfy it.
+    """
+
+    @property
+    def run(self) -> RunProgressWriter: ...
+    @property
+    def task(self) -> TaskProgressWriter: ...
+
+    def complete_task_with_incident(
+        self,
+        task_id: TaskId,
+        *,
+        failure: FailureEnvelope,
+        status: TaskStatus,
+        completed_at: datetime,
+        ingestion_run_id: IngestionRunId | None = None,
+        indicator_result_set_id: IndicatorResultSetId | None = None,
+        report_run_id: ReportRunId | None = None,
+        error: str | None = None,
+    ) -> TaskRow:
+        """Persist the incident and the task's terminal state atomically.
+
+        Either both land or neither does. A task that reached ``failed`` with no
+        incident is unexplainable after the fact; an incident with no terminal
+        task looks like a run still in flight.
+        """
+        ...
+
+    def complete_run_with_incident(
+        self,
+        run_id: RunId,
+        *,
+        failure: FailureEnvelope,
+        status: RunStatus,
+        completed_at: datetime,
+        error: str,
+    ) -> RunRow:
+        """Run-scoped equivalent, for failures with no task to attach to:
+        preparation, project-open, spawn, and abnormal worker exit (which fails
+        several tasks at once, so no single one owns the crash)."""
+        ...
+
+
+class ProjectIncidentRecorder(Protocol):
+    """Records a failure that never got as far as creating a run.
+
+    Separate from ``OrchestrationProgressBackend`` because the worker's global
+    stand-in **cannot** implement it — it has no global database to write to —
+    and a single combined protocol would therefore fail strict typing for it.
+    """
+
+    def record_project_incident(
+        self, project_id: ProjectId, *, failure: FailureEnvelope, code_version: str
+    ) -> IncidentRecord:
+        """``code_version`` is explicit here: with no run row there is nothing to
+        read it from."""
+        ...
+
+
+class GlobalBackend(OrchestrationProgressBackend, ProjectIncidentRecorder, Protocol):
+    """Global orchestration handle: the 5 global ports plus project lifecycle
     and the atomic apply-open boundary.
+
+    Composes the two narrower failure-persistence protocols rather than
+    redeclaring their methods: the full backend genuinely has both capabilities,
+    while the orchestrator and the worker's stand-in each depend on only the
+    slice they can actually satisfy.
 
     ``open_apply_atomic`` is the ownership gate (find-in-flight else
     create-snapshot-and-run) folded into one transaction; ``close_project_backend``
@@ -140,6 +239,7 @@ class GlobalBackend(Protocol):
     run: RunRepository
     task: TaskRepository
     project_layers_manifest: ProjectLayersManifestRepository
+    incident: IncidentRepository
 
     def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return the per-project handle (cached per project_id)."""

@@ -300,3 +300,56 @@ def test_atomic_refuses_to_open_a_block_on_a_poisoned_connection() -> None:
 
     assert entered is False
     assert root.calls == []
+
+
+@pytest.mark.unit
+def test_an_unrelated_fatal_being_handled_does_not_poison_this_connection() -> None:
+    """Regression for cross-connection poisoning via implicit exception chaining.
+
+    Python sets ``__context__`` to whatever exception is currently being
+    handled. So a benign error on connection B, raised while connection A's
+    fatal is being handled, carries A's fatal in its chain. A guard that walked
+    that chain would poison B — and in production B is the GLOBAL database,
+    poisoned while recording why the PROJECT database died. Recording the
+    diagnosis would destroy the database holding it.
+
+    The guard therefore classifies only the exception it actually caught.
+    """
+    project = ThreadSafeConnection(_FakeRoot(fatal_on="INSERT"))  # type: ignore[arg-type]
+    global_con = ThreadSafeConnection(_FakeRoot())  # type: ignore[arg-type]
+
+    try:
+        project.execute("INSERT INTO curated.feature VALUES (1)")
+    except DatabaseInvalidatedError:
+        # Inside the handler — exactly where the orchestrator records failures.
+        assert project.is_invalidated is True
+        global_con.execute("UPDATE tasks SET status = 'failed'")
+        assert global_con.is_invalidated is False, (
+            "the global connection was poisoned by an unrelated project fatal"
+        )
+    else:  # pragma: no cover - the fatal must fire
+        pytest.fail("expected DatabaseInvalidatedError")
+
+
+@pytest.mark.unit
+def test_rollback_with_no_active_transaction_does_not_poison() -> None:
+    """ "The rollback raised" is not "the transaction state is unknown".
+
+    A nested ``atomic()`` block, or DuckDB's own auto-abort, can resolve the
+    transaction before the outer block rolls back — so the outer ROLLBACK
+    reports "no transaction is active". That state is perfectly well known;
+    treating it as uncertain would poison a healthy connection on every nested
+    failure.
+    """
+    root = _FakeRoot(
+        rollback_error=connection.duckdb.TransactionException(
+            "TransactionContext Error: cannot rollback - no transaction is active"
+        )
+    )
+    con = ThreadSafeConnection(root)  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError):
+        with atomic(con):
+            raise ValueError("ordinary failure")
+
+    assert con.is_invalidated is False

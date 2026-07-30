@@ -78,7 +78,10 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
-from ghsci.storage.interfaces.backend import ProjectBackend, RunTaskBackend
+from ghsci.storage.interfaces.backend import (
+    OrchestrationProgressBackend,
+    ProjectBackend,
+)
 from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunRow, RunStatus
 
@@ -97,7 +100,7 @@ class Orchestrator:
     def __init__(
         self,
         *,
-        global_backend: RunTaskBackend,
+        global_backend: OrchestrationProgressBackend,
         project_backend: ProjectBackend,
         project_id: ProjectId,
         config_snapshot_id: ConfigSnapshotId,
@@ -887,14 +890,29 @@ class Orchestrator:
             )
         if failure is not None:
             self._failure_envelopes.append(failure)
-        row = self._global.task.complete_task(
-            tid,
-            status=status,
-            completed_at=datetime.now(UTC),
-            ingestion_run_id=ingestion_run_id,
-            indicator_result_set_id=indicator_result_set_id,
-            error=error,
-        )
+            # ONE transaction for the incident and the terminal state. Composing
+            # them here as two calls would let a crash in between leave a failed
+            # task nobody can explain, or an incident whose run still looks in
+            # flight — which is the whole reason this is a backend port rather
+            # than two orchestrator calls.
+            row = self._global.complete_task_with_incident(
+                tid,
+                failure=failure,
+                status=status,
+                completed_at=datetime.now(UTC),
+                ingestion_run_id=ingestion_run_id,
+                indicator_result_set_id=indicator_result_set_id,
+                error=error,
+            )
+        else:
+            row = self._global.task.complete_task(
+                tid,
+                status=status,
+                completed_at=datetime.now(UTC),
+                ingestion_run_id=ingestion_run_id,
+                indicator_result_set_id=indicator_result_set_id,
+                error=error,
+            )
         # Record only genuine failures (the exceptions), not cascade "skipped"
         # tasks — those are effects, not the reason. Feeds ``_failure_summary``.
         if status == "failed" and error:
