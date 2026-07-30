@@ -90,6 +90,15 @@ class AnalysisStateService:
             "target_year": config.target_year,
             "country": _model_dict(config.country),
             "sources": _model_dict(config.sources),
+            # Grid-processing knobs, not source identity — `sources.population`
+            # carries the dataset, `population` carries how its pixels become
+            # cells (grid_method, active_grid_name, grid_size_m, grid_crs,
+            # round_value) plus the ingestion-phase `threshold` that drops
+            # sub-threshold cells. Every one of them changes the built grid, so
+            # every one has to invalidate the map. Omitting this section let a
+            # lattice switch leave the digest byte-identical, and the map kept
+            # reporting "current" while built on the previous grid.
+            "population": _model_dict(config.population),
             "street_network": _model_dict(config.street_network),
             "sample_points": _model_dict(config.sample_points),
             "poi": _model_dict(config.poi),
