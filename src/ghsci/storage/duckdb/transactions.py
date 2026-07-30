@@ -21,6 +21,8 @@ from contextlib import contextmanager
 
 import duckdb
 
+from ghsci.storage.duckdb.connection import classify_duckdb_error
+
 # ONE process-wide reentrant lock serializing ALL DuckDB work in the process.
 #
 # Why process-wide and not per-connection (the prior shape): the DuckDB
@@ -95,22 +97,55 @@ def atomic(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
                     con.execute("ROLLBACK")
                 except duckdb.Error:
                     # No transaction was active — expected; ignore.
+                    #
+                    # Deliberately NARROW (duckdb.Error, not Exception), unlike
+                    # the failure-path rollback below. This one ENTERS a new
+                    # block: on a poisoned connection it raises
+                    # DatabaseInvalidatedError, which is not a duckdb.Error and
+                    # so escapes here — the intended fail-fast, refusing to open
+                    # a transaction on a dead instance. Widening this catch to
+                    # Exception would silently swallow that and let the block
+                    # proceed.
                     pass
                 con.execute("BEGIN")
             try:
                 yield
                 if is_outer:
                     con.execute("COMMIT")
-            except Exception:
+            except Exception as exc:
+                rollback_failed = False
                 if is_outer:
                     try:
                         con.execute("ROLLBACK")
-                    except duckdb.Error:
-                        # Best-effort — connection state is the caller's
-                        # problem at this point; raising the original
-                        # exception is more useful than masking it.
-                        pass
-                raise
+                    except Exception as rollback_exc:  # noqa: BLE001
+                        # The rollback's own failure is EVIDENCE, never the error
+                        # the caller sees. Catching Exception (not duckdb.Error)
+                        # matters: on a poisoned connection this raises
+                        # DatabaseInvalidatedError, which is not a duckdb.Error,
+                        # and a narrower catch would let it REPLACE the original
+                        # failure being reported.
+                        rollback_failed = True
+                        exc.add_note(
+                            "rollback also failed: "
+                            f"{type(rollback_exc).__name__}: {rollback_exc}"
+                        )
+                # Poison when DuckDB says the instance is dead, or when the
+                # rollback failed and we can no longer name the transaction
+                # state — a connection in an unknown transaction state is not
+                # safe to reuse, whatever the original error was.
+                if (
+                    classify_duckdb_error(
+                        exc, transaction_state_uncertain=rollback_failed
+                    )
+                    == "invalidated"
+                ):
+                    poison = getattr(con, "poison", None)
+                    if callable(poison):
+                        # No-ops on a raw connection: MigrationRunner runs before
+                        # any ThreadSafeConnection exists, and there the open
+                        # itself fails, which is the correct outcome.
+                        poison(str(exc))
+                raise  # always the ORIGINAL
         finally:
             if depth == 0:
                 _local.depth.pop(cid, None)

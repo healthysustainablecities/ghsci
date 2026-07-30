@@ -38,11 +38,16 @@ faithful drop-in.
 from __future__ import annotations
 
 import threading
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import duckdb
 
+from ghsci.storage.duckdb.connection import classify_duckdb_error, fatal_subtype
 from ghsci.storage.duckdb.transactions import serialization_lock
+from ghsci.storage.errors import DatabaseInvalidatedError
+
+_T = TypeVar("_T")
 
 
 class _EagerResult:
@@ -105,12 +110,14 @@ class _CursorHandle:
         self._owner = owner
 
     def execute(self, *args: Any, **kwargs: Any) -> _EagerResult:
-        with serialization_lock(self._owner):
-            return _materialize(self._owner._con().execute(*args, **kwargs))
+        return self._owner._invoke_native(
+            lambda: _materialize(self._owner._con().execute(*args, **kwargs))
+        )
 
     def executemany(self, *args: Any, **kwargs: Any) -> _EagerResult:
-        with serialization_lock(self._owner):
-            return _materialize(self._owner._con().executemany(*args, **kwargs))
+        return self._owner._invoke_native(
+            lambda: _materialize(self._owner._con().executemany(*args, **kwargs))
+        )
 
     def close(self) -> None:
         # No-op: the per-thread cursor is owned + reused by the wrapper.
@@ -124,12 +131,15 @@ class _CursorHandle:
         return None
 
     def __getattr__(self, name: str) -> Any:
-        target = getattr(self._owner._con(), name)
+        # Resolution is itself native (``_con()`` creates a cursor), so it goes
+        # through the owner's guard — as does a non-callable result. This handle
+        # reaches ``_owner._con()`` directly, which is precisely why it cannot be
+        # left to guard only the eventual call.
+        target = self._owner._invoke_native(lambda: getattr(self._owner._con(), name))
         if callable(target):
 
             def _locked(*a: Any, **k: Any) -> Any:
-                with serialization_lock(self._owner):
-                    return target(*a, **k)
+                return self._owner._invoke_native(lambda: target(*a, **k))
 
             return _locked
         return target
@@ -163,6 +173,12 @@ class ThreadSafeConnection:
         # Serializes ``root.cursor()`` so two first-touch threads can't race
         # on the root's internal connection manager during cursor creation.
         self._create_lock = threading.Lock()
+        # Poison state. Real instance attributes, set here rather than lazily,
+        # so ``__getattr__`` is NEVER involved in reading them — an unset
+        # attribute would fall through to the native cursor and, on a dead
+        # instance, raise while a caller is merely asking whether it is dead.
+        self._invalidated_reason: str | None = None
+        self._state_lock = threading.Lock()
 
     def _con(self) -> duckdb.DuckDBPyConnection:
         con: duckdb.DuckDBPyConnection | None = getattr(self._local, "con", None)
@@ -172,23 +188,95 @@ class ThreadSafeConnection:
             self._local.con = con
         return con
 
-    def execute(self, *args: Any, **kwargs: Any) -> _EagerResult:
+    # --- poison state -------------------------------------------------
+
+    def poison(self, reason: str) -> None:
+        """Mark this connection's DuckDB instance invalidated.
+
+        First reason wins: later fatals are consequences of the first, and the
+        first is the diagnosis.
+        """
+        with self._state_lock:
+            if self._invalidated_reason is None:
+                self._invalidated_reason = reason
+
+    @property
+    def is_invalidated(self) -> bool:
+        """Whether an earlier FATAL invalidated this connection.
+
+        Explicit property, not delegation: recovery paths ask this *while
+        handling* the original exception, so the question must never itself be
+        able to raise or touch DuckDB.
+        """
+        with self._state_lock:
+            return self._invalidated_reason is not None
+
+    @property
+    def invalidation_reason(self) -> str | None:
+        """The first fatal's text, or ``None``. Readable after poisoning with no
+        native call — same rationale as ``is_invalidated``."""
+        with self._state_lock:
+            return self._invalidated_reason
+
+    def _raise_if_invalidated(self) -> None:
+        with self._state_lock:
+            reason = self._invalidated_reason
+        if reason is not None:
+            raise DatabaseInvalidatedError(
+                "this DuckDB connection was invalidated by an earlier fatal "
+                "error; no further statements can run on it (the owning process "
+                "must reopen the database).",
+                context={"first_reason": reason},
+            )
+
+    def _invoke_native(self, call: Callable[[], _T]) -> _T:
+        """Run one native operation under the serialization lock.
+
+        Refuses before touching DuckDB, and refuses **again** after acquiring the
+        lock: another thread can poison this connection while we are queued, and
+        without the second check a waiter would execute on an instance that died
+        while it waited.
+
+        Lock order is fixed — serialization lock, then state lock — and every
+        read of the flag goes through ``_raise_if_invalidated`` so nothing reads
+        it unsynchronized.
+
+        The whole native operation must happen inside ``call``: attribute
+        resolution, cursor creation, execution *and* materialization. Geometry
+        decoding can fail during ``fetchall()``, so a closure that only wraps
+        ``execute`` would let a fatal escape unclassified.
+        """
+        self._raise_if_invalidated()
         with serialization_lock(self):
-            cur = self._con().execute(*args, **kwargs)
-            return _materialize(cur)
+            self._raise_if_invalidated()
+            try:
+                return call()
+            except Exception as exc:
+                if classify_duckdb_error(exc) == "invalidated":
+                    self.poison(str(exc))
+                    raise DatabaseInvalidatedError(
+                        f"DuckDB database invalidated by a fatal error: {exc}",
+                        context={"subtype": fatal_subtype(exc)},
+                    ) from exc
+                raise
+
+    # --- statement surface --------------------------------------------
+
+    def execute(self, *args: Any, **kwargs: Any) -> _EagerResult:
+        return self._invoke_native(
+            lambda: _materialize(self._con().execute(*args, **kwargs))
+        )
 
     def executemany(self, *args: Any, **kwargs: Any) -> _EagerResult:
-        with serialization_lock(self):
-            cur = self._con().executemany(*args, **kwargs)
-            return _materialize(cur)
+        return self._invoke_native(
+            lambda: _materialize(self._con().executemany(*args, **kwargs))
+        )
 
     def append(self, *args: Any, **kwargs: Any) -> Any:
-        with serialization_lock(self):
-            return self._con().append(*args, **kwargs)
+        return self._invoke_native(lambda: self._con().append(*args, **kwargs))
 
     def register(self, *args: Any, **kwargs: Any) -> Any:
-        with serialization_lock(self):
-            return self._con().register(*args, **kwargs)
+        return self._invoke_native(lambda: self._con().register(*args, **kwargs))
 
     def cursor(self) -> _CursorHandle:
         # A serialized view over THIS thread's per-thread cursor (not ``self``,
@@ -198,21 +286,27 @@ class ThreadSafeConnection:
         return _CursorHandle(self)
 
     def close(self) -> None:
-        """Close the underlying database (invalidates all per-thread cursors)."""
+        """Close the underlying database (invalidates all per-thread cursors).
+
+        Deliberately NOT guarded: closing a dead instance is exactly what must
+        still work, so the single-writer file lock is released.
+        """
         with self._create_lock:
             self._root.close()
 
     def __getattr__(self, name: str) -> Any:
-        # Delegate anything else to the calling thread's private cursor,
-        # holding the serialization lock for callables so no native work runs
-        # concurrently. Only invoked for attributes not defined above;
-        # ``_root`` / ``_local`` / ``_create_lock`` are real instance attrs.
-        target = getattr(self._con(), name)
+        # Delegate anything else to the calling thread's private cursor. Note
+        # resolution is ITSELF native — ``getattr`` touches the instance and
+        # ``_con()`` creates a cursor on it — so the lookup goes through the
+        # guard too, as does a non-callable result. Guarding only the eventual
+        # call would leave a live path into an invalidated instance.
+        # Only invoked for attributes not defined above; ``_root`` / ``_local``
+        # / ``_create_lock`` / the poison state are real instance attrs.
+        target = self._invoke_native(lambda: getattr(self._con(), name))
         if callable(target):
 
             def _locked(*a: Any, **k: Any) -> Any:
-                with serialization_lock(self):
-                    return target(*a, **k)
+                return self._invoke_native(lambda: target(*a, **k))
 
             return _locked
         return target

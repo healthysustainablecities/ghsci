@@ -207,6 +207,52 @@ class DbLockedError(StorageError):
     status = 409
 
 
+class DatabaseInvalidatedError(StorageError):
+    """A DuckDB FATAL error invalidated the database instance.
+
+    Every subsequent statement on that instance fails until the owning process
+    reopens the file, so this is terminal for the connection — the opposite of
+    ``DbLockedError``, which is transient and worth retrying. Consequences:
+    the apply must fail, the connection must never be reused (see
+    ``storage.duckdb.threadsafe``'s poison state), and the project's derived
+    data may need rebuilding.
+
+    Raised by ``ThreadSafeConnection``'s statement guard, chained (``from``) off
+    the original ``duckdb.FatalException`` so the raw DuckDB text survives in
+    both this message and ``__cause__``.
+    """
+
+    code = "db_invalidated"
+    status = 500
+
+
+class RuntimeIncompatibleError(StorageError):
+    """The process is running a DuckDB build or configuration that has not been
+    validated for the geometry write path.
+
+    503 rather than 409: this is an unavailable/misconfigured runtime, not a
+    conflict with the client's request, and no amount of client retrying fixes
+    it. Raised at run admission so a mismatch fails fast without opening a
+    project database or creating a run — reads are unaffected and keep serving.
+    """
+
+    code = "runtime_incompatible"
+    status = 503
+
+
+class OrchestrationInvariantError(StorageError):
+    """An orchestration invariant was violated — e.g. a task marked ``failed``
+    with no ``FailureEnvelope`` to explain it.
+
+    Deliberately an exception rather than an ``assert``: assertions are stripped
+    under ``python -O``, and an invariant that silently disappears in production
+    is worse than no invariant at all.
+    """
+
+    code = "orchestration_invariant"
+    status = 500
+
+
 def codename_conflict(codename: str) -> PreconditionFailedError:
     """A new/renamed project's codename is already held by another project.
     Single source for the message, shared by both repository backends so a
@@ -233,6 +279,7 @@ def scenario_name_conflict(project_id: str, name: str) -> PreconditionFailedErro
 __all__ = [
     "CatalogSyncError",
     "CycleDetectedError",
+    "DatabaseInvalidatedError",
     "DbLockedError",
     "DuplicateIngestionError",
     "DuplicateRunError",
@@ -240,7 +287,9 @@ __all__ = [
     "IndicatorDefinitionError",
     "LoaderDefinitionError",
     "NotFoundError",
+    "OrchestrationInvariantError",
     "PreconditionFailedError",
+    "RuntimeIncompatibleError",
     "ScenarioImmutabilityError",
     "StorageError",
 ]

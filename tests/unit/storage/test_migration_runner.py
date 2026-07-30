@@ -8,6 +8,7 @@ import duckdb
 import pytest
 
 from ghsci.storage.duckdb.migrations import (
+    Migration,
     MigrationChecksumMismatch,
     MigrationRunner,
     discover_migrations,
@@ -101,3 +102,56 @@ def test_spatial_extension_loaded_at_construction(
         "SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'spatial'"
     ).fetchone()
     assert rows is not None and rows[0] is True
+
+
+@pytest.mark.unit
+def test_migration_rollback_failure_does_not_replace_the_original_error() -> None:
+    """Migrations run at EVERY project open, so a failure here is the first
+    thing an operator sees.
+
+    The old hand-rolled shape was ``except Exception: con.execute("ROLLBACK");
+    raise`` — and if that ROLLBACK itself raised (what happens on an invalidated
+    instance) it replaced the migration's real failure with a rollback error,
+    losing the diagnosis at the exact moment it mattered. Routing through the
+    shared ``atomic()`` preserves the original and records the rollback failure
+    as a note instead.
+    """
+
+    class _RollbackBreaks:
+        """Fails the migration, then fails its rollback with a non-duckdb error."""
+
+        def __init__(self) -> None:
+            self._rollbacks = 0
+
+        def execute(self, sql: str, *args: object, **kwargs: object) -> object:
+            upper = sql.strip().upper()
+            if upper.startswith("ROLLBACK"):
+                self._rollbacks += 1
+                if self._rollbacks >= 2:  # not the defensive entry rollback
+                    raise RuntimeError("rollback lost the connection")
+                return self
+            if "BOOM" in sql:
+                raise ValueError("the real migration failure")
+            return self
+
+        def fetchall(self) -> list[object]:
+            return []
+
+    con = _RollbackBreaks()
+    runner = MigrationRunner.__new__(MigrationRunner)
+    runner._con = con  # type: ignore[attr-defined]
+
+    migration = Migration(
+        id="9999_boom.sql",
+        path=Path("9999_boom.sql"),
+        sql="SELECT BOOM;",
+        checksum="deadbeef",
+    )
+    runner.applied = lambda: {}  # type: ignore[method-assign]
+
+    with pytest.raises(ValueError) as excinfo:
+        runner.apply_migrations([migration])
+
+    assert str(excinfo.value) == "the real migration failure"
+    notes = getattr(excinfo.value, "__notes__", [])
+    assert any("rollback also failed" in note for note in notes), notes

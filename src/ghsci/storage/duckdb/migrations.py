@@ -27,6 +27,8 @@ from typing import Any
 
 import duckdb
 
+from ghsci.storage.duckdb.transactions import atomic
+
 # --- Errors ----------------------------------------------------------
 
 
@@ -151,17 +153,19 @@ class MigrationRunner:
                     )
                 continue
 
-            self._con.execute("BEGIN")
-            try:
+            # Uses the shared ``atomic()`` rather than hand-rolled
+            # BEGIN/COMMIT/ROLLBACK. The old shape did
+            # ``except Exception: self._con.execute("ROLLBACK"); raise`` — and if
+            # that ROLLBACK itself raised (exactly what happens on an invalidated
+            # instance) it REPLACED the migration's real failure. Migrations run
+            # at every project open, so that error is the first thing an operator
+            # sees and was the least useful one available.
+            with atomic(self._con):
                 self._con.execute(migration.sql)
                 self._con.execute(
                     "INSERT INTO _migration (id, checksum) VALUES (?, ?)",
                     [migration.id, migration.checksum],
                 )
-                self._con.execute("COMMIT")
-            except Exception:
-                self._con.execute("ROLLBACK")
-                raise
             newly_applied.append(migration)
 
         return newly_applied
