@@ -611,6 +611,10 @@ class DuckdbBackend:
             _resolve_project_path(self._deployment, project_id).parent,
             ignore_errors=True,
         )
+        # Full wipe here, diagnostics included: the project itself is being
+        # deleted, so there is nothing left for its incident records to explain
+        # (delete_project drops those too). Contrast reset_project, which keeps
+        # runs/ precisely because the project survives the wipe.
         shutil.rmtree(
             Path(self._deployment.storage.data_dir) / "artifacts" / str(project_id),
             ignore_errors=True,
@@ -647,10 +651,32 @@ class DuckdbBackend:
             _resolve_project_path(self._deployment, project_id).parent,
             ignore_errors=True,
         )
-        shutil.rmtree(
-            Path(self._deployment.storage.data_dir) / "artifacts" / str(project_id),
-            ignore_errors=True,
+        # Artifacts are wiped EXCEPT ``runs/``, which holds per-run diagnostics.
+        #
+        # Reset is the recovery action for exactly the failures those logs
+        # explain, so deleting them here would destroy the evidence that
+        # justified the reset — and the incident rows that survive (§ incidents)
+        # point at these files by URI. Loader artifacts live in sibling
+        # per-integration-role directories, so nothing else is affected.
+        artifacts = (
+            Path(self._deployment.storage.data_dir) / "artifacts" / str(project_id)
         )
+        if artifacts.exists():
+            for child in artifacts.iterdir():
+                if child.name == "runs":
+                    continue
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
+            # Nothing worth preserving: drop the now-empty root so behaviour is
+            # unchanged from a full wipe when the project has no diagnostics.
+            # The observable difference is confined to the case that motivated
+            # this — a run whose failure evidence still exists.
+            try:
+                next(artifacts.iterdir())
+            except StopIteration:
+                artifacts.rmdir()
 
     def delete_all_projects(self) -> None:
         """Delete every project across both tiers + the filesystem (loops

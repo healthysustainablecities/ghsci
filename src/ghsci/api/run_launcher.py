@@ -51,6 +51,9 @@ class ApplyPaths:
     cache_root: Path
     scratch_root: Path
     artifact_root: Path
+    data_root: Path | None = None
+    """Storage root. Lets job construction express diagnostics paths RELATIVE to
+    it, so an unauthenticated API response never discloses the host layout."""
 
 
 def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
@@ -69,6 +72,7 @@ def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
             cache_root=Path("data") / "cache",
             scratch_root=tmp / "ghsci-scratch",
             artifact_root=tmp / "ghsci-artifacts" / str(project_id),
+            data_root=tmp,
         )
     data_dir = Path(deployment.storage.data_dir)
     return ApplyPaths(
@@ -84,6 +88,7 @@ def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
         cache_root=deployment.cache.dir,
         scratch_root=data_dir / "scratch",
         artifact_root=data_dir / "artifacts" / str(project_id),
+        data_root=data_dir,
     )
 
 

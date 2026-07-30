@@ -346,6 +346,7 @@ async def run_indicators(
             config_json=config.model_dump_json(),
             deployment_json=deployment.model_dump_json(),
             scratch_dir=str(paths.scratch_root),
+            data_dir=str(paths.data_root) if paths.data_root else None,
             artifact_dir=str(paths.artifact_root),
             code_version=code_version(),
             created_by="api",

@@ -77,6 +77,16 @@ class WorkerJob(BaseModel):
     trace_context: str | None = None
     force_refresh: bool = False
     """Per-apply 'refresh sources' bust (operational, not snapshotted)."""
+    data_dir: str | None = None
+    """Storage root, so the worker can express paths relative to it rather than
+    leaking the deployment's absolute layout into records the API serves."""
+    diagnostics_log_uri: str | None = None
+    """Where THIS run's worker log actually landed, chosen by the parent.
+
+    The parent selects it because only that side knows whether the durable
+    artifacts location was writable or whether it fell back to scratch — and an
+    incident must name the file that exists, not the one that was intended. The
+    worker stamps this onto every envelope it builds."""
 
 
 class _Event(BaseModel):

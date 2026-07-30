@@ -465,6 +465,7 @@ async def apply(
                     str(paths.staging_dir) if paths.staging_dir is not None else None
                 ),
                 scratch_dir=str(paths.scratch_root),
+                data_dir=str(paths.data_root) if paths.data_root else None,
                 artifact_dir=str(paths.artifact_root),
                 cache_dir=str(paths.cache_root),
                 staged_paths=list(staged_paths),
