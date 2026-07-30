@@ -17,13 +17,24 @@ This is a readers–writer coordinator, applied through one central FastAPI depe
   ``MaintenanceInProgressError`` (503) — they never block;
 - read-only requests take no lease.
 
+The same rejection serves a second purpose: the **deploy admission barrier**. A
+deploy that swapped the release out from under a running apply would leave a
+half-written project database, so the switch waits for real quiescence — and the
+only way to know a lease will not start *between* the check and the switch is for
+the API itself to refuse it. ``admission_blocked`` is therefore evaluated inside
+``_state``, before ``_shared`` is incremented. Existing leases stay counted, so
+the drain still terminates; reads keep serving throughout, because reads take no
+lease.
+
 Single-API-process only (in-process state); multi-worker API needs cross-process
-coordination (out of scope, see the plan).
+coordination (out of scope, see the plan). That is also why a CLI cannot
+substitute for ``GET /api/v1/system/admission``: one process cannot read
+another's in-memory lease count.
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import anyio
@@ -36,21 +47,45 @@ __all__ = ["MaintenanceCoordinator"]
 class MaintenanceCoordinator:
     """Async shared/exclusive lease. ``_idle`` is set iff no shared lease is held."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, admission_blocked: Callable[[], bool] = lambda: False
+    ) -> None:
         self._state = anyio.Lock()
         self._shared = 0
         self._exclusive = False  # exclusive lease pending-or-held
         self._idle = anyio.Event()
         self._idle.set()
+        self._admission_blocked = admission_blocked
+
+    @property
+    def shared_lease_count(self) -> int:
+        """In-flight shared leases. Read without the lock deliberately: this is
+        an observation for the deploy drain loop, which polls until it reads
+        zero, not a value anything decides on."""
+        return self._shared
+
+    @property
+    def idle(self) -> bool:
+        return self._shared == 0
+
+    @property
+    def admission_blocked(self) -> bool:
+        return self._admission_blocked()
 
     @asynccontextmanager
     async def shared(self) -> AsyncIterator[None]:
         """Acquire a shared lease for the duration of the block. Raises
         ``MaintenanceInProgressError`` immediately if an exclusive lease is
-        pending/held (never blocks)."""
+        pending/held, or if deploy admission is blocked (never blocks)."""
         async with self._state:
-            if self._exclusive:
+            # Both checks happen INSIDE ``_state`` and BEFORE the increment, so
+            # there is no check-to-increment window a lease could slip through.
+            if self._exclusive or self._admission_blocked():
                 raise MaintenanceInProgressError()
+            # Unchanged, and load-bearing: ``exclusive()`` captures ``self._idle``
+            # and awaits that exact object. Replacing the event while
+            # ``_shared > 0`` would leave the waiter holding one nobody sets —
+            # a deadlock, not a refactor.
             if self._shared == 0:
                 self._idle = anyio.Event()  # transitioning to non-idle
             self._shared += 1

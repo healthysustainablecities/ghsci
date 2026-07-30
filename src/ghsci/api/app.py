@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -134,6 +135,7 @@ def create_app(
     db_max_pending_requests: int = 16,
     db_admission_timeout_s: float = 2.0,
     db_max_concurrent_execution: int = 8,
+    admission_marker_path: Path | None = None,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -161,8 +163,17 @@ def create_app(
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
     # Shared/exclusive coordinator gating mutations against an in-flight factory reset
-    # (the DB gate does not serialize filesystem writers or the gate-free FS phase).
-    app.state.maintenance = MaintenanceCoordinator()
+    # (the DB gate does not serialize filesystem writers or the gate-free FS phase),
+    # and — via the marker — against a deploy about to swap the release underneath a
+    # running apply. The marker is re-``exists()``-checked per acquisition rather than
+    # read once at startup: the deploy creates it while this process is running, and a
+    # cached answer would make the barrier useless.
+    app.state.admission_marker_path = admission_marker_path
+    app.state.maintenance = MaintenanceCoordinator(
+        admission_blocked=lambda: (
+            admission_marker_path is not None and admission_marker_path.exists()
+        )
+    )
     # Live apply-worker subprocesses, owned by a WorkerSupervisor keyed by run_id
     # so cancel can signal the right process and lifespan shutdown can reap any
     # survivors. Unused on the in-process path (a test app with no bound
@@ -376,6 +387,7 @@ def create_app_from_deployment(
         db_max_pending_requests=deployment.server.db_max_pending_requests,
         db_admission_timeout_s=deployment.server.db_admission_timeout_s,
         db_max_concurrent_execution=deployment.server.db_max_concurrent_execution,
+        admission_marker_path=deployment.executor.admission_marker_path,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment

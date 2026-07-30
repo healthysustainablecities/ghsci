@@ -143,6 +143,27 @@ class ExecutorSettings(BaseModel):
     boundary) and only meaningful with a bound deployment (a test app with no
     bound deployment has no deployment and always runs in-process)."""
 
+    admission_marker_path: Path | None = None
+    """Deploy-time admission barrier: while this file exists, the API refuses to
+    admit **new** mutating work with 503 while existing leases drain to zero.
+
+    A deploy that swapped the release out from under a running apply would leave
+    a half-written project database, so the switch has to wait for real
+    quiescence — and "we stopped sending traffic" is not evidence of it. The
+    marker makes the refusal the API's own, checked inside the coordinator's
+    state lock, so there is no window between the check and the lease.
+
+    Placed **outside** ``data_dir`` (default ``/opt/ghsci/.apply-blocked``) so a
+    factory reset or a maintenance sweep cannot clear it, and created only by the
+    deploy script or an operator with shell access. Configurable because the data
+    directory's location is, and a hard-coded path is wrong for anyone whose
+    install root is not ``/opt/ghsci``.
+
+    **Assumes a single-worker Uvicorn**, which the API already requires: it is
+    the sole writer of the global database. A second worker would have its own
+    coordinator, and this one's lease count would describe only half the system.
+    """
+
     seed_builtin_examples: bool = False
     """Reconcile the built-in example fixtures (Las Palmas) against their frozen
     definitions on app construction — seeding an absent example, healing a drifted

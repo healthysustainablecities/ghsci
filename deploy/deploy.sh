@@ -1,61 +1,81 @@
 #!/usr/bin/env bash
-# GHSCI deploy — run by the GitHub Actions self-hosted runner on push to main.
-# Updates /opt/ghsci to origin/main, rebuilds, restarts, health-checks.
-# Idempotent + safe to re-run. The runner serializes jobs, so no overlap.
+# GHSCI deploy — build an immutable release from origin/main, then switch to it.
+#
+# Run by the self-hosted runner after CI passes on main, and safe to re-run by
+# hand. Thin on purpose: `release.sh` builds and verifies a candidate without
+# touching production, `switch.sh` drains and flips. What each guarantees is
+# documented there rather than restated here.
+#
+# What this replaced, and why. The previous deploy ran `git reset --hard
+# origin/main` inside the live tree and reinstalled in place. The running API and
+# its in-flight apply workers were importing from that tree, so a deploy during a
+# long apply swapped code underneath a process mid-write; and a failed build left
+# production sitting on a half-updated checkout with no way back. An immutable
+# release plus an atomic symlink flip makes both impossible and turns rollback
+# into a flip instead of a re-clone.
+#
+# One-time migration (this cannot bootstrap itself — the drain barrier cannot
+# protect the deploy that introduces it), documented in docs/DEPLOY.md:
+#   1. with no run in flight and no worker alive, stop the units;
+#   2. `git clone --bare` the repo to /opt/ghsci/source.git;
+#   3. run release.sh + switch.sh by hand for the first release;
+#   4. set GHSCI_EXECUTOR__ADMISSION_MARKER_PATH in /opt/ghsci/.env.
+# After that this script is self-sustaining.
 set -euo pipefail
 
 APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
-# Health-check the web server on its ACTUAL port (read the host .env PORT; default 3000).
-WEBPORT="$(grep -E '^PORT=' "$APP_DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '[:space:]')"
-HEALTH_URL="${GHSCI_HEALTH_URL:-http://127.0.0.1:${WEBPORT:-3000}/api/v1/catalog/enums}"
+REF="${GHSCI_DEPLOY_REF:-origin/main}"
+SRC_REPO="${GHSCI_SOURCE_REPO:-$APP_DIR/source.git}"
+KEEP="${GHSCI_KEEP_RELEASES:-3}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
-cd "$APP_DIR"
+echo "==> Fetching $REF"
+git -C "$SRC_REPO" fetch --prune origin
+COMMIT="$(git -C "$SRC_REPO" rev-parse "$REF")"
 
-echo "==> Fetching origin/main"
-OLD="$(git rev-parse HEAD)"
-git fetch --prune origin
-git reset --hard origin/main
-NEW="$(git rev-parse HEAD)"
-echo "    $OLD -> $NEW"
-
-# Backend: reinstall only when Python deps changed (editable install runs code live).
-if ! git diff --quiet "$OLD" "$NEW" -- pyproject.toml; then
-  echo "==> pyproject.toml changed — reinstalling backend"
-  ./.venv/bin/pip install -e .
-else
-  echo "==> backend deps unchanged — skipping pip install"
+# Already live? Re-running a deploy must not churn production for nothing — the
+# runner retries, and workflow_dispatch exists.
+CURRENT="$(readlink -f "$APP_DIR/current" 2>/dev/null || true)"
+if [ -n "$CURRENT" ] && [ -f "$CURRENT/release-manifest.json" ]; then
+  ACTIVE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' \
+    "$CURRENT/release-manifest.json" 2>/dev/null || true)"
+  if [ "$ACTIVE" = "$COMMIT" ]; then
+    echo "==> $COMMIT is already live — nothing to do"
+    exit 0
+  fi
 fi
 
-echo "==> Building frontend (adapter-node)"
-( cd svelte && npm ci && npm run build )
-
-# Ensure the built-in example fixture (Las Palmas) is seeded + drift-reconciled
-# on API startup. The flag lives in the hand-maintained .env, so guarantee it
-# here every deploy rather than relying on a one-time manual edit — this is what
-# makes a future example-config change self-apply (deploy restarts the API, which
-# reconciles). Add-if-missing, so an operator who sets it False is still honoured.
+# Host-level, so it lives here rather than in the release: .env is deliberately
+# outside every release directory and survives them all. Add-if-missing, so an
+# operator who set it False is still honoured.
 if ! grep -q '^GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=' "$APP_DIR/.env" 2>/dev/null; then
-  echo "==> Enabling built-in example seeding (adding GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=true to .env)"
+  echo "==> Enabling built-in example seeding in .env"
   echo 'GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=true' >> "$APP_DIR/.env"
 fi
 
-echo "==> Restarting services (API first — migrations apply on startup)"
-sudo systemctl restart ghsci-api
-sudo systemctl restart ghsci-web
+ID="$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:8}"
 
-echo "==> Health check: $HEALTH_URL"
-curl -fsS --retry 15 --retry-delay 2 --retry-connrefused "$HEALTH_URL" >/dev/null
+echo "==> Building release $ID from $COMMIT"
+"$HERE/release.sh" "$COMMIT" "$ID"
 
-# Liveness watchdog: install/refresh the units that restart ghsci-api if its event
-# loop HANGS (Restart=on-failure only catches crashes, not hangs). Idempotent, and
-# non-fatal — a watchdog hiccup must not fail an otherwise-good deploy.
-echo "==> Ensuring API liveness watchdog is installed + enabled"
-if sudo install -m 0644 deploy/systemd/ghsci-watchdog.service deploy/systemd/ghsci-watchdog.timer /etc/systemd/system/ \
-	&& sudo systemctl daemon-reload \
-	&& sudo systemctl enable --now ghsci-watchdog.timer; then
-	echo "    watchdog timer active"
-else
-	echo "    WARN: watchdog install failed (non-fatal) — check 'journalctl -u ghsci-watchdog'"
-fi
+# Switch using the CANDIDATE's own script, not this release's: the drain and
+# health checks should be the ones the incoming version ships, so a fix to them
+# takes effect on the deploy that introduces it.
+echo "==> Switching to $ID"
+"$APP_DIR/releases/$ID/source/deploy/switch.sh" "$ID"
 
-echo "==> Deploy OK ($NEW)"
+# Keep a few releases so `switch.sh --rollback` has somewhere to go. Never prune
+# what is live or what rollback points at.
+echo "==> Pruning old releases (keeping $KEEP)"
+PREV="$(cat "$APP_DIR/.previous-release" 2>/dev/null || true)"
+LIVE="$(basename "$(readlink -f "$APP_DIR/current")")"
+# shellcheck disable=SC2012 — release ids are timestamp-prefixed, so `ls` sorts them
+ls -1 "$APP_DIR/releases" | sort -r | tail -n "+$((KEEP + 1))" | while read -r old; do
+  [ "$old" = "$LIVE" ] && continue
+  [ "$old" = "$PREV" ] && continue
+  echo "    removing $old"
+  chmod -R u+w "$APP_DIR/releases/$old" 2>/dev/null || true
+  rm -rf "${APP_DIR:?}/releases/$old"
+done
+
+echo "==> Deployed $ID ($COMMIT)"
