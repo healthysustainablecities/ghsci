@@ -21,8 +21,6 @@ from contextlib import contextmanager
 
 import duckdb
 
-from ghsci.storage.duckdb.connection import classify_duckdb_error
-
 # ONE process-wide reentrant lock serializing ALL DuckDB work in the process.
 #
 # Why process-wide and not per-connection (the prior shape): the DuckDB
@@ -46,6 +44,17 @@ _GLOBAL_LOCK = threading.RLock()
 # issues BEGIN/COMMIT exactly once on the OUTERMOST block *for that connection*
 # (transactions are still per-connection even though the lock is global).
 _local = threading.local()
+
+
+def _is_no_active_transaction(exc: BaseException) -> bool:
+    """Whether a failed ROLLBACK simply had nothing to roll back.
+
+    DuckDB says ``cannot rollback - no transaction is active`` when the
+    transaction was already resolved — by a nested ``atomic()`` block, or by
+    DuckDB auto-aborting. That is a KNOWN state, not an uncertain one, so it
+    must not be treated as grounds for poisoning the connection.
+    """
+    return isinstance(exc, duckdb.Error) and "no transaction is active" in str(exc)
 
 
 def serialization_lock(con: object = None) -> threading.RLock:
@@ -124,27 +133,44 @@ def atomic(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
                         # DatabaseInvalidatedError, which is not a duckdb.Error,
                         # and a narrower catch would let it REPLACE the original
                         # failure being reported.
-                        rollback_failed = True
+                        #
+                        # But "the rollback raised" is NOT the same as "the
+                        # transaction state is unknown". A nested atomic() block
+                        # (or DuckDB's own auto-abort) may already have resolved
+                        # the transaction, so the outer rollback reports
+                        # "cannot rollback - no transaction is active". That
+                        # state is perfectly well known — there simply isn't one
+                        # — and treating it as uncertain would poison a healthy
+                        # connection on every nested failure.
+                        rollback_failed = not _is_no_active_transaction(rollback_exc)
                         exc.add_note(
                             "rollback also failed: "
                             f"{type(rollback_exc).__name__}: {rollback_exc}"
                         )
-                # Poison when DuckDB says the instance is dead, or when the
-                # rollback failed and we can no longer name the transaction
-                # state — a connection in an unknown transaction state is not
-                # safe to reuse, whatever the original error was.
-                if (
-                    classify_duckdb_error(
-                        exc, transaction_state_uncertain=rollback_failed
-                    )
-                    == "invalidated"
-                ):
+                # Poison ONLY on uncertain transaction state — the one condition
+                # this block uniquely knows about.
+                #
+                # It deliberately does NOT classify ``exc`` itself. The
+                # classifier walks ``__context__``, and inside an ``except``
+                # handler Python sets ``__context__`` to the exception being
+                # handled — so an ``atomic()`` block opened while handling a
+                # PROJECT-database fatal would see that fatal in its chain and
+                # poison the GLOBAL connection, which is perfectly healthy.
+                # Recording why one database died would then kill the database
+                # holding the record.
+                #
+                # Nothing is lost: a genuine fatal is already poisoned by
+                # ``ThreadSafeConnection._invoke_native``, on exactly the
+                # connection whose statement produced it. This clause only adds
+                # the case DuckDB cannot report — a ROLLBACK that failed, leaving
+                # a transaction state we can no longer name.
+                if rollback_failed:
                     poison = getattr(con, "poison", None)
                     if callable(poison):
                         # No-ops on a raw connection: MigrationRunner runs before
                         # any ThreadSafeConnection exists, and there the open
                         # itself fails, which is the correct outcome.
-                        poison(str(exc))
+                        poison(f"rollback failed; transaction state unknown: {exc}")
                 raise  # always the ORIGINAL
         finally:
             if depth == 0:

@@ -262,6 +262,27 @@
   checksum	VARCHAR	NOT NULL
   id	VARCHAR	NOT NULL
 
+# TABLE main.incidents
+  code_version	VARCHAR	NOT NULL
+  component	VARCHAR	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  database_invalidated	BOOLEAN	NOT NULL
+  diagnostic_context_json	JSON	NOT NULL
+  error_code	VARCHAR	NOT NULL
+  error_subtype	VARCHAR	NULL
+  id	UUID	NOT NULL
+  log_artifact_uri	VARCHAR	NULL
+  occurred_at	TIMESTAMP	NOT NULL
+  operation	VARCHAR	NOT NULL
+  project_id	UUID	NOT NULL
+  retryable	BOOLEAN	NOT NULL
+  run_id	UUID	NULL
+  runtime_versions_json	JSON	NOT NULL
+  severity	VARCHAR	NOT NULL
+  task_id	UUID	NULL
+  technical_summary	VARCHAR	NOT NULL
+  user_message	VARCHAR	NOT NULL
+
 # TABLE main.project_config_snapshot
   code_version	VARCHAR	NOT NULL
   config_hash	VARCHAR	NOT NULL

@@ -76,7 +76,10 @@ def _chain(exc: BaseException) -> Iterator[BaseException]:
 
 
 def classify_duckdb_error(
-    exc: BaseException, *, transaction_state_uncertain: bool = False
+    exc: BaseException,
+    *,
+    transaction_state_uncertain: bool = False,
+    follow_chain: bool = True,
 ) -> Literal["invalidated", "locked", "ordinary"]:
     """Triage a failure from any DuckDB statement.
 
@@ -92,15 +95,27 @@ def classify_duckdb_error(
     Two passes, because **invalidated outranks locked** — a fatal whose
     ``__context__`` happens to mention a lock must never be downgraded to a
     retryable 409.
+
+    ``follow_chain=False`` inspects ONLY ``exc``, and the statement guard uses
+    it deliberately. Python sets ``__context__`` to whatever exception is
+    currently being handled, so inside an ``except DatabaseInvalidatedError``
+    block a perfectly benign error from an UNRELATED connection carries that
+    fatal in its chain. Walking it there would let one database's death poison
+    another — including the global database, while recording why the first one
+    died. At the guard the exception comes straight from the DuckDB call and has
+    not been wrapped yet, so its own type and message are the whole story; the
+    chain only becomes meaningful further out, where a fatal genuinely arrives
+    wrapped in a loader's exception.
     """
     if transaction_state_uncertain:
         return "invalidated"
-    for current in _chain(exc):
+    chain = list(_chain(exc)) if follow_chain else [exc]
+    for current in chain:
         if isinstance(current, duckdb.FatalException | DatabaseInvalidatedError):
             return "invalidated"
         if any(marker in str(current).lower() for marker in _INVALIDATED_MARKERS):
             return "invalidated"
-    for current in _chain(exc):
+    for current in chain:
         if isinstance(current, DbLockedError):
             return "locked"
         if isinstance(current, duckdb.IOException) and "lock" in str(current).lower():

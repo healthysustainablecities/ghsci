@@ -75,24 +75,56 @@ def apply_event(
         publish_task_transition(bus, row)
         return None
     if isinstance(event, TaskComplete):
-        row = backend.task.complete_task(
-            event.task_id,
-            status=event.status,
-            completed_at=event.completed_at,
-            ingestion_run_id=event.ingestion_run_id,
-            indicator_result_set_id=event.indicator_result_set_id,
-            report_run_id=event.report_run_id,
-            error=event.error,
-        )
+        # Two branches, one difference: whether the event carried a failure. The
+        # incident and the terminal state must land in ONE transaction, so the
+        # port owns the pair rather than the caller composing them — a crash
+        # between two separate writes is exactly the partial state the combined
+        # event exists to prevent.
+        #
+        # Durably idempotent, not a no-op: the incident insert deduplicates on
+        # its worker-minted id, but a replayed event still re-completes the task
+        # and may republish SSE.
+        if event.failure is not None:
+            row = backend.complete_task_with_incident(
+                event.task_id,
+                failure=event.failure,
+                status=event.status,
+                completed_at=event.completed_at,
+                ingestion_run_id=event.ingestion_run_id,
+                indicator_result_set_id=event.indicator_result_set_id,
+                report_run_id=event.report_run_id,
+                error=event.error,
+            )
+        else:
+            row = backend.task.complete_task(
+                event.task_id,
+                status=event.status,
+                completed_at=event.completed_at,
+                ingestion_run_id=event.ingestion_run_id,
+                indicator_result_set_id=event.indicator_result_set_id,
+                report_run_id=event.report_run_id,
+                error=event.error,
+            )
+        # SSE publication stays OUTSIDE the durable write in both branches: a
+        # failed publish must never roll back a persisted terminal state.
         publish_task_transition(bus, row)
         return None
     if isinstance(event, RunComplete):
-        backend.run.complete_run(
-            event.run_id,
-            status=event.status,
-            completed_at=event.completed_at,
-            error=event.error,
-        )
+        if event.failure is not None:
+            backend.complete_run_with_incident(
+                event.run_id,
+                failure=event.failure,
+                status=event.status,
+                completed_at=event.completed_at,
+                error=event.error or event.failure.technical_summary,
+            )
+        else:
+            backend.run.complete_run(
+                event.run_id,
+                status=event.status,
+                completed_at=event.completed_at,
+                error=event.error,
+            )
         publish_run_status(bus, event.run_id, event.status)
         if bus is not None:
             bus.clear_cancellation(event.run_id)

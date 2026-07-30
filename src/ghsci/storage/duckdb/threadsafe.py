@@ -252,7 +252,12 @@ class ThreadSafeConnection:
             try:
                 return call()
             except Exception as exc:
-                if classify_duckdb_error(exc) == "invalidated":
+                # follow_chain=False: this exception came straight from the
+                # DuckDB call, so its own type/message decide. Its __context__
+                # is whatever the caller happened to be handling — frequently an
+                # unrelated connection's fatal — and attributing that to THIS
+                # connection would poison a healthy database.
+                if classify_duckdb_error(exc, follow_chain=False) == "invalidated":
                     self.poison(str(exc))
                     raise DatabaseInvalidatedError(
                         f"DuckDB database invalidated by a fatal error: {exc}",
