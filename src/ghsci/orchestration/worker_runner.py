@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ghsci.diagnostics_log import BoundedRotatingWriter
 from ghsci.orchestration.events import publish_run_status, publish_task_transition
 from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.orchestration.worker_ipc import (
@@ -161,8 +162,18 @@ class WorkerHandle:
         bus: Any | None,
         on_done: Callable[[WorkerHandle], None] | None = None,
         liveness_write_fd: int | None = None,
+        project_id: Any | None = None,
+        log_writer: BoundedRotatingWriter | None = None,
+        diagnostics_log_uri: str | None = None,
     ) -> None:
         self.run_id = run_id
+        # Carried so the crash path can build a run-scoped incident: a worker
+        # that dies before reporting has no task to attach one to, and the parent
+        # is the only side that still knows which project and log it belonged to.
+        self.project_id = project_id
+        self.diagnostics_log_uri = diagnostics_log_uri
+        self._log_writer = log_writer
+        self._pump: threading.Thread | None = None
         self._proc = proc
         self._read_fd = read_fd
         # Write end of the parent-liveness pipe (see spawn_worker). The API holds it
@@ -181,6 +192,47 @@ class WorkerHandle:
 
     def start(self) -> None:
         self._thread.start()
+        if self._log_writer is not None and self._proc.stdout is not None:
+            self._pump = threading.Thread(
+                target=self._pump_output, name=f"apply-log-{self.run_id}", daemon=True
+            )
+            self._pump.start()
+
+    def _pump_output(self) -> None:
+        """Drain the worker's stdout/stderr into the bounded log.
+
+        DRAINING is the contract; persisting is best effort. If this thread ever
+        stopped reading, the OS pipe would fill and the worker would block on
+        write — turning a logging problem into a hung apply. So a write failure
+        is logged once and the loop keeps consuming (and discarding) rather than
+        exiting.
+        """
+        stream = self._proc.stdout
+        assert stream is not None
+        failed = False
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                if failed or self._log_writer is None:
+                    continue  # keep draining so the worker never blocks
+                try:
+                    self._log_writer.write(chunk)
+                except Exception:  # noqa: BLE001
+                    failed = True
+                    _log.exception(
+                        "diagnostics log write failed for run %s; "
+                        "continuing to drain the worker pipe",
+                        self.run_id,
+                    )
+        except Exception:  # noqa: BLE001
+            _log.exception("diagnostics log pump failed for run %s", self.run_id)
+        finally:
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def terminate(self) -> None:
         """Request cooperative cancel: SIGTERM the worker's process group, whose
@@ -237,6 +289,12 @@ class WorkerHandle:
             rc: int | None = self._proc.wait(timeout=30)
         except Exception:  # noqa: BLE001
             rc = None
+        # Join the pump AFTER the process is reaped, so the tail of a crash —
+        # the faulthandler stack dump — is not lost to a race with teardown.
+        if self._pump is not None:
+            self._pump.join(timeout=10)
+        if self._log_writer is not None:
+            self._log_writer.close()
         # The worker has exited (its IPC pipe hit EOF); drop our liveness write end
         # so the fd doesn't leak across the API process's many applies.
         self._close_liveness()
@@ -279,6 +337,68 @@ class WorkerHandle:
         self.terminal_status = "failed"
 
 
+# 10 MiB x 5 files = 50 MiB retained per run. "Retained", NOT "max produced":
+# a worker may emit far more; the oldest slice is dropped as it does.
+_LOG_MAX_BYTES = 10 * 1024 * 1024
+_LOG_BACKUPS = 4
+
+
+def _resolve_diagnostics_dir(job: WorkerJob) -> tuple[Path, bool]:
+    """Pick where this run's worker log lives. Returns ``(dir, durable)``.
+
+    Preferred: ``artifacts/<project_id>/runs/<run_id>/diagnostics/``, which
+    survives scratch cleanup — the point of moving off ``scratch`` is that a
+    failed run's evidence used to be deleted by routine maintenance.
+
+    Fallback: the scratch path, when the artifacts root is unset or unwritable.
+    That fallback is **explicitly degraded**: scratch can be cleared by
+    ``clear_scratch`` or a project reset, so the log is NOT durable. The caller
+    records which one it got, so nobody later assumes a guarantee that was never
+    made.
+
+    A run must never fail because its log could not be placed.
+    """
+    if job.artifact_dir:
+        candidate = Path(job.artifact_dir) / "runs" / str(job.run_id) / "diagnostics"
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            # 0o700: the log carries redacted-but-operational detail and native
+            # stack dumps; it is for the service user, not the world.
+            candidate.chmod(0o700)
+            return candidate, True
+        except OSError:
+            _log.warning(
+                "diagnostics artifacts dir unusable for run %s; falling back to "
+                "scratch (NOT durable)",
+                job.run_id,
+                extra={"event": "diagnostics.fallback", "run_id": str(job.run_id)},
+            )
+    scratch = Path(job.scratch_dir)
+    scratch.mkdir(parents=True, exist_ok=True)
+    return scratch, False
+
+
+def _relative_uri(job: WorkerJob, log_dir: Path, *, durable: bool) -> str:
+    """A ``data_dir``-relative DIRECTORY reference for the incident record.
+
+    A directory, not a filename, because the log rotates — ``worker.log`` becomes
+    ``worker.log.1`` and a stored filename would silently stop resolving.
+    Relative, because an absolute host path in an unauthenticated API response
+    discloses the deployment's layout.
+    """
+    suffix = "" if durable else " (scratch fallback; not durable)"
+    if not job.data_dir:
+        # No storage root supplied (tests, and any caller predating the field):
+        # fall back to the bare directory name rather than an absolute path.
+        return log_dir.name + suffix
+    try:
+        return str(log_dir.relative_to(Path(job.data_dir))) + suffix
+    except ValueError:
+        # Outside data_dir — a scratch root elsewhere on disk. Still must not
+        # disclose the absolute layout.
+        return log_dir.name + suffix
+
+
 def spawn_worker(
     job: WorkerJob,
     *,
@@ -315,15 +435,29 @@ def spawn_worker(
     env["PYTHONFAULTHANDLER"] = "1"
     argv = _argv or [sys.executable, "-m", "ghsci.orchestration.worker"]
 
-    log_path = Path(job.scratch_dir) / f"worker-{job.run_id}.log"
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_file = open(log_path, "ab")  # noqa: SIM115 - closed after Popen dups it
+    # The PARENT picks the diagnostics path, not the worker: only this side knows
+    # whether the durable artifacts location was writable or whether we fell back
+    # to scratch, and the incident record must name the file that actually exists.
+    # The chosen URI is handed to the worker on the job so its envelopes can carry
+    # it (see WorkerJob.diagnostics_log_uri).
+    log_dir, durable = _resolve_diagnostics_dir(job)
+    log_path = log_dir / "worker.log"
+    job = job.model_copy(
+        update={"diagnostics_log_uri": _relative_uri(job, log_dir, durable=durable)}
+    )
+    # stdout/stderr are drained by a PUMP rather than handed to the file directly,
+    # so the retention ceiling is enforced while the worker runs. Handing over an
+    # fd cannot bound anything: a runaway worker fills the disk before it exits,
+    # and this disk also holds every project database.
+    writer = BoundedRotatingWriter(
+        log_path, max_bytes=_LOG_MAX_BYTES, backups=_LOG_BACKUPS
+    )
     spawned = False
     try:
         proc: subprocess.Popen[bytes] = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE,
-            stdout=log_file,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             # Inherit the IPC write end + the liveness READ end. NOT life_w: if the
             # child held a write end, EOF would never fire when the API alone dies.
@@ -341,8 +475,8 @@ def spawn_worker(
         # the liveness WRITE end so it doesn't leak.
         os.close(write_fd)
         os.close(life_r)
-        log_file.close()
         if not spawned:
+            writer.close()
             os.close(life_w)
 
     assert proc.stdin is not None
@@ -351,12 +485,15 @@ def spawn_worker(
 
     handle = WorkerHandle(
         run_id=job.run_id,
+        project_id=job.project_id,
         proc=proc,
         read_fd=read_fd,
         backend=backend,
         bus=bus,
         on_done=on_done,
         liveness_write_fd=life_w,
+        log_writer=writer,
+        diagnostics_log_uri=job.diagnostics_log_uri,
     )
     handle.start()
     return handle

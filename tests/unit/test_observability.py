@@ -173,3 +173,57 @@ def test_configure_logging_text_mode_is_not_json(_restore_root_logging: None) ->
     assert "plain" in line
     with pytest.raises(json.JSONDecodeError):
         json.loads(line)
+
+
+@pytest.mark.unit
+def test_structured_fields_keep_their_native_types() -> None:
+    """Counts and flags must survive as numbers and booleans.
+
+    They live in a list SEPARATE from the correlation dimensions precisely so
+    they can: correlation context is string-valued and contextvar-propagated,
+    while these are per-record measurements. Stringifying them would make the
+    log useless for anything quantitative.
+    """
+    record = logging.LogRecord("t", logging.INFO, "p", 1, "msg", None, None)
+    record.__dict__.update(
+        {
+            "feature_count": 33598,
+            "duration_ms": 12.5,
+            "database_invalidated": True,
+            "retryable": False,
+        }
+    )
+
+    payload = json.loads(JsonLogFormatter().format(record))
+
+    assert payload["feature_count"] == 33598
+    assert isinstance(payload["feature_count"], int)
+    assert payload["duration_ms"] == 12.5
+    assert payload["database_invalidated"] is True
+    # Membership test, not truthiness: `False` and `0` are meaningful values
+    # here and a falsy-check would silently drop them.
+    assert payload["retryable"] is False
+
+
+@pytest.mark.unit
+def test_zero_and_false_structured_values_are_not_dropped() -> None:
+    record = logging.LogRecord("t", logging.INFO, "p", 1, "msg", None, None)
+    record.__dict__.update({"feature_count": 0, "database_invalidated": False})
+
+    payload = json.loads(JsonLogFormatter().format(record))
+
+    assert payload["feature_count"] == 0
+    assert payload["database_invalidated"] is False
+
+
+@pytest.mark.unit
+def test_unlisted_extra_fields_are_dropped() -> None:
+    """Deliberate — it keeps arbitrary object dicts out of the log. Documented
+    because it surprises people: an unknown ``extra=`` key produces no error and
+    no output."""
+    record = logging.LogRecord("t", logging.INFO, "p", 1, "msg", None, None)
+    record.__dict__["some_unlisted_key"] = "value"
+
+    payload = json.loads(JsonLogFormatter().format(record))
+
+    assert "some_unlisted_key" not in payload

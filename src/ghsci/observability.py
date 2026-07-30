@@ -37,6 +37,36 @@ CORRELATION_FIELDS: tuple[str, ...] = (
     "project_id",
     "task_id",
     "worker_pid",
+    "incident_id",
+)
+
+# Structured payload fields, kept SEPARATE from the correlation dimensions above
+# rather than merged into one list.
+#
+# Correlation context is string-valued and propagates through a ContextVar —
+# it answers "which run/request is this?". Structured extras are per-record
+# measurements that must keep their native types: a feature count has to survive
+# as an int and ``database_invalidated`` as a bool, or the resulting log is
+# useless for anything quantitative. Merging the two would force one filter and
+# one type discipline onto both.
+#
+# Anything outside BOTH lists is dropped by the formatter. That is deliberate
+# (it keeps arbitrary object dicts out of the log), but it is also a trap for
+# anyone adding a new ``extra=`` key and wondering where it went — hence this
+# note and the one on ``JsonLogFormatter``.
+STRUCTURED_LOG_FIELDS: tuple[str, ...] = (
+    "event",
+    "component",
+    "operation",
+    "loader_role",
+    "duration_ms",
+    "feature_count",
+    "relationship_count",
+    "observation_count",
+    "duckdb_version",
+    "spatial_version",
+    "database_invalidated",
+    "retryable",
 )
 
 # ``default=None`` not ``{}``: a mutable ContextVar default is shared across all
@@ -100,7 +130,18 @@ class CorrelationFilter(logging.Filter):
 
 class JsonLogFormatter(logging.Formatter):
     """One JSON object per record: ts, level, logger, msg, bound correlation
-    fields, and the exception (when present)."""
+    fields, allow-listed structured fields, and the exception (when present).
+
+    Fields outside ``CORRELATION_FIELDS`` and ``STRUCTURED_LOG_FIELDS`` are
+    **silently dropped**. That is intentional — it keeps arbitrary object dicts
+    and accidental payloads out of the log — but it surprises people: passing a
+    new key via ``extra=`` produces no error and no output. Add the key to the
+    appropriate list above.
+
+    Structured fields keep their NATIVE types (int, float, bool), unlike the
+    string-valued correlation dimensions, so counts and durations stay usable as
+    numbers rather than being stringified.
+    """
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
@@ -113,6 +154,12 @@ class JsonLogFormatter(logging.Formatter):
             value = record.__dict__.get(field)
             if value is not None:
                 payload[field] = value
+        for field in STRUCTURED_LOG_FIELDS:
+            if field in record.__dict__:
+                # Membership test, not a None check: ``False`` and ``0`` are
+                # meaningful values here (``retryable=False``,
+                # ``feature_count=0``) and must not be dropped as falsy.
+                payload[field] = record.__dict__[field]
         if record.exc_info:
             payload["exc_info"] = self.formatException(record.exc_info)
         return json.dumps(payload, default=str)
