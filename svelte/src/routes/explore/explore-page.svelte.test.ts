@@ -82,9 +82,25 @@ const sampleLayer = {
 };
 
 // Route api.GET by path; runs resolve as already-succeeded so polling settles.
+// `data_state` IS the map_layers component of analysis state (see
+// api/routes/layers.py), so the two are derived from one input here — a fixture
+// where they disagree would test a state the server cannot produce.
 function wireGet(m: Manifest) {
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/layers')) return Promise.resolve({ data: m, error: undefined });
+		if (path.includes('/analysis/state'))
+			return Promise.resolve({
+				data: {
+					project_id: 'p1',
+					map_layers: { status: m.data_state, run_id: null, reason_codes: [] },
+					indicators: { status: m.data_state, run_id: null, reason_codes: [] },
+					results: { status: m.data_state, run_id: null, reason_codes: [] },
+					overall_status: m.data_state,
+					reasons: [],
+					active_run_id: null
+				},
+				error: undefined
+			});
 		if (path.includes('/region'))
 			return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
 		if (path.includes('/tasks')) return Promise.resolve({ data: { items: [] }, error: undefined });
@@ -107,7 +123,9 @@ beforeEach(() => {
 	get.mockReset();
 	post.mockReset();
 	post.mockResolvedValue({
-		data: { run_id: 'r1' },
+		// `run_kind` + `status` are what POST /analysis/run returns; the apply route
+		// ignores them, so one shape serves both launchers.
+		data: { run_id: 'r1', run_kind: 'apply', status: 'running' },
 		error: undefined,
 		response: { status: 202 }
 	});
@@ -115,23 +133,47 @@ beforeEach(() => {
 	projectStore.config = { ...projectStore.config, name: 'Test City' };
 });
 
-test('empty → auto-applies exactly once on open', async () => {
+// The regression these two guard: opening this page used to fire POST /apply from
+// a mount effect, so navigating to "look at the map" silently began a ~15-minute
+// job. A navigation is a safe request (RFC 9110 §9.2.1); the run is now explicit.
+test('empty → opening the page starts nothing, and offers the run', async () => {
 	wireGet(manifest({ data_state: 'missing' }));
-	render(Harness, { client: new QueryClient() });
-	await expect.poll(() => post.mock.calls.length).toBe(1);
-	// Settle: the once-guard + the succeeded run must not produce a second apply.
-	await new Promise((r) => setTimeout(r, 80));
-	expect(post.mock.calls.length).toBe(1);
-	expect(post.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/apply');
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByRole('button', { name: /run analysis/i })).toBeInTheDocument();
+	// Settle well past the window the old auto-fire effect used.
+	await new Promise((r) => setTimeout(r, 120));
+	expect(post).not.toHaveBeenCalled();
 });
 
-test('stale → auto-rebuilds once', async () => {
+test('empty → Run analysis launches through the shared reconciler', async () => {
+	wireGet(manifest({ data_state: 'missing' }));
+	const screen = render(Harness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /run analysis/i }).click();
+	await expect.poll(() => post.mock.calls.length).toBe(1);
+	// Not POST /apply: the server picks ingest-vs-compute, so this button means the
+	// same thing as the one on the dashboard.
+	expect(post.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/analysis/run');
+});
+
+test('stale → opening the page starts nothing', async () => {
 	wireGet(manifest({ data_state: 'stale', has_data: true, version: 'h1', layers: [sampleLayer] }));
 	render(Harness, { client: new QueryClient() });
-	await expect.poll(() => post.mock.calls.length).toBe(1);
+	await new Promise((r) => setTimeout(r, 120));
+	expect(post).not.toHaveBeenCalled();
 });
 
-test('fresh → no auto-apply; map shown; Rebuild map triggers cached apply', async () => {
+test('stale with data → the map still renders, under an Update analysis action', async () => {
+	// Stale does NOT mean "show nothing". The layers on disk are the previous run's
+	// output and stay viewable; only the label changes.
+	wireGet(manifest({ data_state: 'stale', has_data: true, version: 'h1', layers: [sampleLayer] }));
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('button', { name: /update analysis/i }))
+		.toBeInTheDocument();
+});
+
+test('fresh → no run on open; map shown; the primary action re-runs with cached sources', async () => {
 	wireGet(
 		manifest({ data_state: 'current', has_data: true, version: 'h1', layers: [sampleLayer] })
 	);
@@ -141,7 +183,9 @@ test('fresh → no auto-apply; map shown; Rebuild map triggers cached apply', as
 	await expect.element(screen.getByTestId('explore-floating-legend')).toBeInTheDocument();
 	await expect.element(screen.getByText('Population')).toBeInTheDocument();
 	expect(post).not.toHaveBeenCalled();
-	await screen.getByRole('button', { name: /rebuild map/i }).click();
+	// Already current, so the reconciler would no-op — the button forces the run
+	// instead of reading as dead.
+	await screen.getByRole('button', { name: /re-run analysis/i }).click();
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 	expect(post.mock.calls[0][1].params.query.refresh).toBe(false);
 });
@@ -168,7 +212,7 @@ test('fresh → refresh sources is an advanced confirmed apply', async () => {
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
 
-	await screen.getByRole('button', { name: /more build actions/i }).click();
+	await screen.getByRole('button', { name: /more run actions/i }).click();
 	await expect
 		.element(screen.getByRole('menuitem', { name: /refresh sources and rebuild/i }))
 		.toBeInTheDocument();

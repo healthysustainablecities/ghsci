@@ -1,16 +1,20 @@
 <script lang="ts">
 	// Explore: a project-scoped map of the pipeline's produced layers, and the
-	// single place the pipeline runs. Opening this page builds on demand — when
-	// the data is missing (`empty`) or the config changed since it was built
-	// (`stale`), it auto-applies; when it's `fresh` it just shows the map. The
-	// freshness verdict (`data_state`) is computed server-side; this view only
-	// renders it and fires the build. No manual "Apply" button.
-	import { browser } from '$app/environment';
+	// place the analysis is launched from.
+	//
+	// Opening this page NEVER starts work. It used to: a mount effect fired
+	// `POST /apply` whenever the data was missing or stale, so "show me the map"
+	// silently began a ~15-minute job. Per RFC 9110 §9.2.1 a navigation is a safe,
+	// read-only request; the run is now an explicit action the user takes, and the
+	// freshness verdict (`data_state` / analysis state) only decides which label
+	// that action carries.
 	import { goto } from '$app/navigation';
 	import { Check, CircleDashed, RotateCw, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { api } from '$lib/api/client';
 	import { triggerProjectApply } from '$lib/api/assets';
+	import { analysisStateQuery } from '$lib/api/analysis';
+	import { advanceProject } from '$lib/api/advanceProject';
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -90,14 +94,25 @@
 	let posting = $state(false);
 	let applyError = $state<string | null>(null);
 	let incompleteMsg = $state<string | null>(null);
-	// Guards the auto-build to once per mount (re-armed by SvelteKit remount on
-	// navigation, and by a project switch). Prevents an apply that 400s — which
-	// leaves data_state unchanged — from re-firing in a loop.
-	let autoFired = $state(false);
 	let notified: string | null = null;
 
 	const m = $derived(manifest.data);
 	const dataState = $derived(m?.data_state ?? null);
+
+	// One command, one label. `overall_status` already folds the ingest and
+	// compute phases into a single verdict with the right precedence, so the
+	// button never has to mention which half of the pipeline runs next.
+	const analysisState = analysisStateQuery(projectId);
+	const analysis = $derived(analysisState.data);
+	const runLabel = $derived(
+		analysis?.overall_status === 'failed'
+			? 'Run again'
+			: analysis?.overall_status === 'stale'
+				? 'Update analysis'
+				: analysis?.overall_status === 'current'
+					? 'Re-run analysis'
+					: 'Run analysis'
+	);
 
 	// While building, follow the in-flight run — ours if we started it, else the
 	// one the manifest reports (a build kicked off elsewhere).
@@ -206,15 +221,25 @@
 		}
 	}
 
-	// Actively building: posting the apply, our run is non-terminal, or the server
-	// says empty/stale/building (an auto-build is imminent or running). Suppressed
-	// once the last trigger surfaced an error, so those states show instead.
+	// Actively building: posting the launch, our run is non-terminal, or the server
+	// says a build is running. `missing`/`stale` are deliberately NOT here — they
+	// used to be, because a build was imminent by construction; with no auto-fire
+	// they mean "waiting for the user", which is a different screen.
 	const building = $derived(
 		!incompleteMsg &&
 			!applyError &&
-			(posting ||
-				(!!runId && !progressTerminal) ||
-				['running', 'missing', 'stale'].includes(dataState ?? ''))
+			(posting || (!!runId && !progressTerminal) || dataState === 'running')
+	);
+
+	// Nothing to show and nothing running: the map has never been built, or was
+	// built under settings that have since changed. Either way the page offers the
+	// run rather than starting it.
+	const awaitingRun = $derived(
+		!building &&
+			!incompleteMsg &&
+			!applyError &&
+			dataState !== 'failed' &&
+			(dataState === 'missing' || (dataState === 'stale' && !m?.has_data))
 	);
 
 	// A non-ingest run (indicators/report) holds the project DB. It doesn't touch the
@@ -253,6 +278,47 @@
 		}
 	}
 
+	// The explicit run. Goes through the SHARED reconciler (`advanceProject` →
+	// `POST /analysis/run`), not `POST /apply` directly, so the server picks the
+	// phase and this button means the same thing as the one on the dashboard.
+	// `triggerApply` stays for Rebuild / Fresh data, which are cache-bust and
+	// reset intents the reconciler deliberately cannot express.
+	// The primary button. When the verdict says work is needed the reconciler
+	// decides the phase; when everything is already current the same button means
+	// "do it again anyway", which `advanceProject` would refuse as a no-op — so it
+	// falls through to a forced re-ingest. Same word either way: analysis.
+	async function runPrimary() {
+		if (analysis && analysis.overall_status === 'current') {
+			await triggerApply();
+			return;
+		}
+		await runAnalysis();
+	}
+
+	async function runAnalysis() {
+		if (posting) return;
+		applyError = null;
+		incompleteMsg = null;
+		notified = null;
+		runId = null;
+		posting = true;
+		try {
+			const r = await advanceProject(projectStore.id, projectStore.config, analysis);
+			if (!r.ok) {
+				applyError = r.message;
+				return;
+			}
+			if (r.started) {
+				// Adopt the tracked run so the per-step checklist follows it.
+				runId = activeRun.runId;
+				return;
+			}
+			if (r.reason === 'incomplete') incompleteMsg = 'Finish the project setup first.';
+		} finally {
+			posting = false;
+		}
+	}
+
 	// Reset local state when the open project changes (belt-and-suspenders; a
 	// route remount already clears it on navigation).
 	let lastProjectId: string | null = null;
@@ -266,24 +332,7 @@
 		posting = false;
 		applyError = null;
 		incompleteMsg = null;
-		autoFired = false;
 		notified = null;
-	});
-
-	// Auto-build when the map is missing or stale. data_state is the single source
-	// of truth: empty/stale ⇒ "current config not built yet". Set the guard
-	// synchronously before the async POST so it fires exactly once.
-	$effect(() => {
-		if (!browser || !m || manifest.isError) return;
-		if (
-			(dataState === 'missing' || dataState === 'stale') &&
-			!autoFired &&
-			!posting &&
-			runId === null
-		) {
-			autoFired = true;
-			void triggerApply();
-		}
 	});
 
 	// On any terminal run, refresh the map with whatever it produced (a
@@ -374,7 +423,12 @@
 {#snippet pageActions()}
 	{#if m?.has_data && !building}
 		<span data-tour="explore-build" class="contents">
-			<BuildActions onRebuild={() => triggerApply()} onRefreshSources={() => triggerApply(true)} />
+			<BuildActions
+				primaryLabel={runLabel}
+				onPrimary={runPrimary}
+				onRebuild={() => triggerApply()}
+				onRefreshSources={() => triggerApply(true)}
+			/>
 		</span>
 	{/if}
 {/snippet}
@@ -405,7 +459,7 @@
 			<div class="flex flex-col items-center gap-2 text-center">
 				<Spinner class="size-6 text-muted-foreground" aria-hidden="true" />
 				<p class="text-foreground text-sm font-medium">
-					Building map data{#if currentStep}&nbsp;— {currentStep}{/if}
+					Running analysis{#if currentStep}&nbsp;— {currentStep}{/if}
 				</p>
 				<p class="text-muted-foreground text-xs">
 					{#if totalSteps > 0}
@@ -458,6 +512,25 @@
 					{/each}
 				</ol>
 			{/if}
+		</div>
+	{:else if awaitingRun}
+		<!-- Nothing built, nothing running. This screen exists because arriving here
+				 used to START the work; now it offers it, and says what it costs before
+				 the user commits ~15 minutes. -->
+		<div class="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+			<div class="space-y-1.5">
+				<p class="text-foreground text-sm font-medium">
+					{dataState === 'stale' ? 'Settings changed since the last run' : 'No analysis yet'}
+				</p>
+				<p class="text-muted-foreground max-w-md text-xs">
+					Running the analysis builds the input layers from your configured sources, computes the
+					indicators, and publishes the results. It can take several minutes.
+				</p>
+			</div>
+			<Button onclick={runAnalysis} disabled={posting}>{runLabel}</Button>
+			<a href="/settings/general" class="text-muted-foreground text-xs underline">
+				Review settings first
+			</a>
 		</div>
 	{:else if applyError || dataState === 'failed'}
 		<!-- One title, one explanation, one primary action. The raw exception is

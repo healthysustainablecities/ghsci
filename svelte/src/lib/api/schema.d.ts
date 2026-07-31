@@ -1291,6 +1291,8 @@ export interface components {
             status: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             /** Run Id */
             run_id?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
             /**
              * Reason Codes
              * @default []
@@ -1864,6 +1866,12 @@ export interface components {
             type_slug: string;
             /** Name */
             name: string;
+            /**
+             * Role
+             * @default input
+             * @enum {string}
+             */
+            role: "result" | "input" | "reference";
             /**
              * Transport
              * @enum {string}

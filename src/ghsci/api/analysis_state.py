@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -37,7 +38,25 @@ class AnalysisComponentState(BaseModel):
 
     status: AnalysisStatus
     run_id: str | None = None
+    #: When the run behind this verdict finished. The UI needs it to say *when*
+    #: what is on screen was produced ("Results computed 27 July") without a
+    #: second round-trip to the runs endpoint.
+    completed_at: datetime | None = None
     reason_codes: list[AnalysisReasonCode] = []
+
+
+def _component(
+    status: AnalysisStatus,
+    row: Any | None = None,
+    reason_codes: list[AnalysisReasonCode] | None = None,
+) -> AnalysisComponentState:
+    """A component verdict, with identity + timing taken from the run behind it."""
+    return AnalysisComponentState(
+        status=status,
+        run_id=str(row.id) if row is not None else None,
+        completed_at=getattr(row, "completed_at", None) if row is not None else None,
+        reason_codes=reason_codes or [],
+    )
 
 
 class AnalysisState(BaseModel):
@@ -46,6 +65,10 @@ class AnalysisState(BaseModel):
     project_id: str
     map_layers: AnalysisComponentState
     indicators: AnalysisComponentState
+    #: What is VIEWABLE right now, which is not the same question as
+    #: ``indicators`` ("is a compute needed?"). A settings edit makes indicators
+    #: non-current immediately, while the previous run's results are still stored
+    #: and still worth showing — marked out of date, not hidden.
     results: AnalysisComponentState
     overall_status: AnalysisStatus
     reasons: list[AnalysisReasonCode] = []
@@ -59,7 +82,10 @@ class AnalysisFingerprints(BaseModel):
     indicators: str
 
 
-_INGEST_RUN_KINDS = {"apply"}
+# Both ingest kinds count as "what built the map" — the in-flight branch already
+# treats them as one, so excluding `partial_apply` here made a succeeded partial
+# re-ingest invisible to `latest_current_ingestion`.
+_INGEST_RUN_KINDS = {"apply", "partial_apply"}
 _INDICATOR_RUN_KINDS = {"indicator_only"}
 
 
@@ -131,9 +157,9 @@ class AnalysisStateService:
         except ValidationError:
             return AnalysisState(
                 project_id=str(project_id),
-                map_layers=AnalysisComponentState(status="incomplete"),
-                indicators=AnalysisComponentState(status="incomplete"),
-                results=AnalysisComponentState(status="incomplete"),
+                map_layers=_component("incomplete"),
+                indicators=_component("incomplete"),
+                results=_component("incomplete"),
                 overall_status="incomplete",
                 reasons=["settings_changed"],
                 active_run_id=str(in_flight.id) if in_flight is not None else None,
@@ -147,23 +173,21 @@ class AnalysisStateService:
         if in_flight is not None:
             # An ingest (apply) run is (re)building the map → map layers running.
             if in_flight.kind in ("apply", "partial_apply"):
-                running = AnalysisComponentState(
-                    status="running", run_id=str(in_flight.id)
-                )
+                running = _component("running", in_flight)
                 return AnalysisState(
                     project_id=str(project_id),
                     map_layers=running,
-                    indicators=AnalysisComponentState(status="stale"),
-                    results=AnalysisComponentState(status="stale"),
+                    indicators=_component("stale"),
+                    # A rebuild does not delete the previous run's results, so the
+                    # view keeps whatever it had until the new ones land.
+                    results=self._results_state(project_id, built_run, "stale"),
                     overall_status="running",
                     reasons=[],
                     active_run_id=str(in_flight.id),
                 )
             # An indicator_only compute reads the existing (committed) map layers
             # in-process — the map stays current; only indicators/results run.
-            running_indicators = AnalysisComponentState(
-                status="running", run_id=str(in_flight.id)
-            )
+            running_indicators = _component("running", in_flight)
             map_state = self._map_state(
                 project_id, current, built_run, built_fingerprint
             )
@@ -182,12 +206,17 @@ class AnalysisStateService:
         reasons = list(
             dict.fromkeys(map_state.reason_codes + indicator_state.reason_codes)
         )
+        # Results carry the same reasons so the "out of date" banner can name what
+        # changed (region, population source, …) without a second lookup.
+        results_state = self._results_state(
+            project_id, built_run, indicator_state.status, reasons
+        )
         overall = self._overall(map_state.status, indicator_state.status)
         return AnalysisState(
             project_id=str(project_id),
             map_layers=map_state,
             indicators=indicator_state,
-            results=indicator_state,
+            results=results_state,
             overall_status=overall,
             reasons=reasons,
             active_run_id=None,
@@ -231,26 +260,18 @@ class AnalysisStateService:
         built_fingerprint: str | None,
     ) -> AnalysisComponentState:
         if current is None:
-            return AnalysisComponentState(status="incomplete")
+            return _component("incomplete")
         failed = self._latest_failed_current_run(
             project_id, current.map_layers, map_phase=True
         )
         if built_run is not None and built_fingerprint == current.map_layers:
-            return AnalysisComponentState(status="current", run_id=str(built_run.id))
+            return _component("current", built_run)
         if failed is not None:
-            return AnalysisComponentState(
-                status="failed",
-                run_id=str(failed.id),
-                reason_codes=["previous_run_failed"],
-            )
+            return _component("failed", failed, ["previous_run_failed"])
         if built_run is None:
-            return AnalysisComponentState(
-                status="missing", reason_codes=["missing_map_layers"]
-            )
-        return AnalysisComponentState(
-            status="stale",
-            run_id=str(built_run.id),
-            reason_codes=self._map_stale_reasons(project_id, built_run),
+            return _component("missing", reason_codes=["missing_map_layers"])
+        return _component(
+            "stale", built_run, self._map_stale_reasons(project_id, built_run)
         )
 
     def _indicator_state(
@@ -260,14 +281,12 @@ class AnalysisStateService:
         built_run: Any | None,
     ) -> AnalysisComponentState:
         if current is None:
-            return AnalysisComponentState(status="incomplete")
+            return _component("incomplete")
         if (
             built_run is None
             or self._run_fingerprint(built_run, "map_layers") != current.map_layers
         ):
-            return AnalysisComponentState(
-                status="stale", reason_codes=["missing_indicator_results"]
-            )
+            return _component("stale", reason_codes=["missing_indicator_results"])
         # "Current" requires that every indicator a reconcile WOULD schedule is
         # already computed — not merely that some results exist. Two ways the two
         # diverge, both of which must leave "current" so the reconciler recomputes:
@@ -283,17 +302,15 @@ class AnalysisStateService:
             project_id, current.indicators
         )
         if not pending and indicator_run is not None:
-            return AnalysisComponentState(
-                status="current", run_id=str(indicator_run.id)
-            )
+            return _component("current", indicator_run)
         # Work remains: schedulable indicators without a current result set. Report
         # non-current so the reconciler launches an indicator_only run for the rest
         # ("missing" when nothing is computed, "stale" for a partial sweep).
         if pending:
-            return AnalysisComponentState(
-                status="stale" if computed else "missing",
-                run_id=str(indicator_run.id) if indicator_run is not None else None,
-                reason_codes=["missing_indicator_results"],
+            return _component(
+                "stale" if computed else "missing",
+                indicator_run,
+                ["missing_indicator_results"],
             )
         # Nothing left to schedule, but no succeeded run matches the current
         # indicator settings → a failed retry, or settings changed since compute.
@@ -301,17 +318,63 @@ class AnalysisStateService:
             project_id, current.indicators, map_phase=False
         )
         if failed is not None:
-            return AnalysisComponentState(
-                status="failed",
-                run_id=str(failed.id),
-                reason_codes=["previous_run_failed"],
-            )
+            return _component("failed", failed, ["previous_run_failed"])
         any_indicator_run = self.latest_current_indicator_results(project_id, None)
-        return AnalysisComponentState(
-            status="stale",
-            run_id=str(any_indicator_run.id) if any_indicator_run else None,
-            reason_codes=["indicator_settings_changed"],
-        )
+        return _component("stale", any_indicator_run, ["indicator_settings_changed"])
+
+    def _results_state(
+        self,
+        project_id: ProjectId,
+        built_run: Any | None,
+        indicator_status: AnalysisStatus,
+        reason_codes: list[AnalysisReasonCode] | None = None,
+    ) -> AnalysisComponentState:
+        """What the Results view can show RIGHT NOW.
+
+        Deliberately NOT the same verdict as ``indicators``. Editing a setting
+        makes a compute necessary immediately, but the previous run's results are
+        still stored and still worth showing — out of date, not gone. Hiding them
+        is what made a settings edit read as "my work disappeared".
+
+        Storage is checked BEFORE currency, not after. This component's whole job
+        is to answer "is there something to paint", so it must never report
+        ``current`` on the strength of a succeeded run row alone — Maintenance
+        "Delete indicator results" leaves that row behind after wiping the sets,
+        and the indicator verdict only notices because it reads the same storage.
+        Promising a view that cannot render is the failure this component exists
+        to prevent, in either direction.
+        """
+        if indicator_status == "incomplete":
+            return _component("incomplete")
+        produced_by = self.latest_current_indicator_results(project_id, None)
+        if produced_by is None or not self._has_stored_results(project_id, built_run):
+            return _component("missing", reason_codes=["missing_indicator_results"])
+        if indicator_status == "current":
+            return _component("current", produced_by)
+        return _component("stale", produced_by, reason_codes or ["settings_changed"])
+
+    def _has_stored_results(self, project_id: ProjectId, built_run: Any | None) -> bool:
+        """Whether any indicator result set is actually stored and current.
+
+        The cheap half of :meth:`_indicator_progress` — the presence read alone,
+        without the planner — because "is there anything to paint?" is a different
+        and much cheaper question than "is there anything left to schedule?".
+        """
+        config = self._config_for_run(built_run) if built_run is not None else None
+        if config is None:
+            return False
+        try:
+            project_backend = self._backend.open_project_backend(project_id)
+            return bool(
+                project_backend.indicator_result.current_succeeded_sets_by_slug(
+                    network_mode=config.street_network.profile,
+                    scenario_id=None,
+                )
+            )
+        except Exception:
+            # A read model must never raise — it powers a GET. Absent/locked
+            # project DB → assume nothing is paintable rather than flapping.
+            return False
 
     def _indicator_progress(
         self, project_id: ProjectId, built_run: Any
@@ -390,11 +453,19 @@ class AnalysisStateService:
     def _run_fingerprint(
         self, row: Any | None, key: Literal["map_layers", "indicators"]
     ) -> str | None:
+        """The fingerprint a historical run was launched under, RECOMPUTED from its
+        immutable config snapshot with today's code.
+
+        There used to be a read of a stamped ``intent_json["analysis_fingerprints"]``
+        here, which nothing in the repo ever wrote — so this recompute was always
+        the real behaviour, just not obviously. It is stated plainly now because it
+        has a consequence: changing :meth:`compute_fingerprints` re-labels every
+        historical run. Stamping the fingerprint at launch instead would freeze each
+        verdict against the code that produced it — a real design decision, and a
+        separate one.
+        """
         if row is None:
             return None
-        value = row.intent_json.get("analysis_fingerprints", {}).get(key)
-        if isinstance(value, str):
-            return value
         config = self._config_for_run(row)
         if config is None:
             return None

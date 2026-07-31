@@ -13,7 +13,7 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectsQuery } from '$lib/api/queries';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
-	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
+	import { analysisStateQuery, resultsExist } from '$lib/api/analysis';
 	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
 	import { navSections, isActive, type NavSection } from '$lib/nav/sections';
 	import { topbar } from '$lib/stores/topbar.svelte';
@@ -26,16 +26,16 @@
 	const projects = projectsQuery();
 	const rows = $derived((projects.data ?? []) as ProjectRow[]);
 
-	// Gate the Results section: available ONLY when a current indicator run produced
-	// renderable results (stale/missing/running → locked; the route also redirects).
+	// Gate the Results section on whether results EXIST, not on whether they are
+	// current. Out-of-date results are still results: the tab stays navigable and
+	// the page marks them, because locking the tab on a settings edit told the user
+	// their previous work was gone when it was sitting on disk.
 	// Reuses the SAME cached queries (['project-indicators', id] + ['analysis-state',
 	// id]) the Dashboard / Results / Indicators pages already populate — TanStack
-	// dedups by key, so the bar is another reader, not a new fetch. Re-keys on
-	// project switch; the +layout bridges invalidate analysis-state on settings save
-	// (auto-lock when stale) and both on run completion (auto-unlock when current).
+	// dedups by key, so the bar is another reader, not a new fetch.
 	const indicators = projectIndicatorsQuery(() => projectStore.id);
 	const analysis = analysisStateQuery(() => projectStore.id);
-	const resultsReady = $derived(resultsViewable(indicators.data?.items ?? [], analysis.data));
+	const resultsReady = $derived(resultsExist(indicators.data?.items ?? [], analysis.data));
 
 	async function switchTo(p: ProjectRow): Promise<void> {
 		if (p.project_id === projectStore.id) return;
@@ -53,7 +53,7 @@
 	// stay in sync with the indicators page's FOLLOWED set or the badge double-renders.
 	const RUN_OWNER_ROUTES: Record<string, string[]> = {
 		indicator_only: ['/indicators'],
-		analysis: ['/indicators', '/results'],
+		analysis: ['/indicators', '/analysis'],
 		report_only: ['/indicators'],
 		apply: ['/explore', '/data', '/indicators'],
 		partial_apply: ['/explore', '/data', '/indicators']
@@ -134,11 +134,11 @@
 			{#each navSections as s (s.href)}
 				{@const active = isActive(page.url.pathname, s)}
 				{@const Icon = s.icon as Component}
-				{@const locked = s.href === '/results' && !resultsReady}
+				{@const locked = s.href === '/analysis' && !resultsReady}
 				{#if locked}
 					<span
 						aria-disabled="true"
-						title="Compute indicators to view results"
+						title="Run the analysis to see results"
 						class="text-muted-foreground/40 inline-flex cursor-not-allowed items-center gap-1.5 rounded-md px-2.5 py-1 text-sm"
 					>
 						{@render sectionBody(s, Icon)}
@@ -175,13 +175,8 @@
 					done={runProg.count}
 					total={runProg.total}
 					data-testid="run-badge"
-					title="A computation is running in the background — click to view progress"
-					onclick={() =>
-						goto(
-							activeRun.kind === 'apply' || activeRun.kind === 'partial_apply'
-								? '/explore'
-								: '/indicators'
-						)}
+					title="The analysis is running in the background — click to view progress"
+					onclick={() => goto('/analysis')}
 				/>
 			{/if}
 			{@render topbar.current?.()}

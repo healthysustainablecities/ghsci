@@ -42,6 +42,10 @@
 		description?: string;
 		actionHref?: string;
 		actionLabel?: string;
+		/** Alternative to `actionHref` when the action performs work rather than
+		 *  navigating (e.g. launching a run). Ignored if `actionHref` is set. */
+		onAction?: () => void;
+		actionDisabled?: boolean;
 		icon?: Component;
 	};
 </script>
@@ -56,6 +60,8 @@
 		description = '',
 		actionHref = '',
 		actionLabel = '',
+		onAction,
+		actionDisabled = false,
 		icon,
 		class: className,
 		...restProps
@@ -91,5 +97,14 @@
 		<a href={actionHref} class={styles.action()}>
 			{actionLabel}
 		</a>
+	{:else if onAction && actionLabel}
+		<button
+			type="button"
+			class={cn(styles.action(), 'disabled:opacity-50')}
+			onclick={onAction}
+			disabled={actionDisabled}
+		>
+			{actionLabel}
+		</button>
 	{/if}
 </div>

@@ -53,7 +53,9 @@ test('track opens an SSE stream and reports running', () => {
 	const run = new ActiveRun(factory);
 	run.track('r1', 'indicator_only', 'p1');
 	expect(run.running).toBe(true);
-	expect(run.label).toBe('Computing indicators');
+	// ONE label for the one command; the phase lives in `phaseLabel`.
+	expect(run.label).toBe('Running analysis');
+	expect(run.phaseLabel).toBe('Computing indicators');
 	expect(sources).toHaveLength(1);
 	expect(sources[0].url).toBe('/api/v1/runs/r1/events');
 });
@@ -126,7 +128,8 @@ test('attachForProject discovers + tracks an in-flight run', async () => {
 	await run.attachForProject('p1');
 	expect(run.runId).toBe('r9');
 	expect(run.kind).toBe('apply');
-	expect(run.label).toBe('Building map data');
+	expect(run.label).toBe('Running analysis');
+	expect(run.phaseLabel).toBe('Building input layers');
 	expect(run.running).toBe(true);
 	expect(sources).toHaveLength(1);
 });

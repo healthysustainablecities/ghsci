@@ -7,9 +7,9 @@
 
 import type { Component } from 'svelte';
 // Stage icons mirror the real top-bar nav (nav/sections.ts): Configure→Settings,
-// Explore→Map, Compute→Calculator (Indicators), Results→BarChart3 — so the
-// welcome teaches the icons the user will actually navigate by.
-import { BarChart3, Calculator, Map, Settings } from '@lucide/svelte';
+// Results→BarChart3. The middle stage is an action, not a destination, so it
+// carries Play rather than a section icon.
+import { BarChart3, Play, Settings } from '@lucide/svelte';
 import * as m from '$lib/paraglide/messages';
 import { setupState, setupHref, type OnboardingSignals, type StepState } from './signals';
 
@@ -61,23 +61,18 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 		state: (s) => setupState(s, 'osm'),
 		href: (s) => setupHref(s, 'osm')
 	},
+	// TWO workflow steps, not three. `ingest` and `indicators` used to be separate
+	// entries pointing at /explore and /indicators — the checklist taught the user
+	// GHSCI's internal two-run pipeline as two things they had to do in order.
+	// Running and reading genuinely are different acts; ingest-vs-compute is not.
 	{
-		id: 'ingest',
+		id: 'run',
 		group: 'workflow',
-		labelKey: 'step_ingest',
-		descKey: 'step_ingest_desc',
-		ctaKey: 'step_ingest_cta',
-		state: (s) => s.ingest,
-		href: () => '/explore'
-	},
-	{
-		id: 'indicators',
-		group: 'workflow',
-		labelKey: 'step_indicators',
-		descKey: 'step_indicators_desc',
-		ctaKey: 'step_indicators_cta',
-		state: (s) => s.indicators,
-		href: () => '/indicators'
+		labelKey: 'step_run',
+		descKey: 'step_run_desc',
+		ctaKey: 'step_run_cta',
+		state: (s) => s.run,
+		href: () => '/analysis'
 	},
 	{
 		id: 'results',
@@ -86,7 +81,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 		descKey: 'step_results_desc',
 		ctaKey: 'step_results_cta',
 		state: (s) => s.results,
-		href: () => '/results'
+		href: () => '/analysis'
 	}
 ];
 
@@ -96,8 +91,8 @@ export function nextStep(signals: OnboardingSignals): OnboardingStep | null {
 	return ONBOARDING_STEPS.find((s) => s.state(signals) !== 'done') ?? null;
 }
 
-/** The four headline stages shown in the welcome dialog — a fixed route through
- *  the product (Configure → Explore → Compute → Results). Copy stays in the
+/** The three headline stages shown in the welcome dialog — a fixed route through
+ *  the product (Configure → Run analysis → Explore results). Copy stays in the
  *  inlang messages; the icon mirrors the real nav. Monochrome by design. */
 type OnboardingStage = {
 	nameKey: keyof typeof m;
@@ -111,11 +106,6 @@ export const ONBOARDING_STAGES: readonly OnboardingStage[] = [
 		descKey: 'welcome_stage_configure_desc',
 		icon: Settings
 	},
-	{ nameKey: 'welcome_stage_explore_name', descKey: 'welcome_stage_explore_desc', icon: Map },
-	{
-		nameKey: 'welcome_stage_compute_name',
-		descKey: 'welcome_stage_compute_desc',
-		icon: Calculator
-	},
+	{ nameKey: 'welcome_stage_run_name', descKey: 'welcome_stage_run_desc', icon: Play },
 	{ nameKey: 'welcome_stage_results_name', descKey: 'welcome_stage_results_desc', icon: BarChart3 }
 ];

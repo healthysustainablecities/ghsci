@@ -21,6 +21,7 @@ from ghsci.api.layer_registry import (
     GEOJSON_MAX_FEATURES,
     LAYER_REGISTRY,
     MAX_TILE_ZOOM,
+    LayerRole,
     LayerStyle,
     TransportHint,
 )
@@ -67,6 +68,9 @@ class LayerManifestEntry(BaseModel):
 
     type_slug: str
     name: str
+    role: LayerRole = "input"
+    """Grouping vocabulary for the layer panel (input / reference / result) — see
+    ``LayerStyle.role``. Ordering is still ``z_index``."""
     transport: TransportHint
     count: int
     render_as: str
@@ -319,6 +323,7 @@ def build_layers_manifest(
             LayerManifestEntry(
                 type_slug=slug,
                 name=style.name,
+                role=style.role,
                 transport=transport,
                 count=count,
                 render_as=style.render_as,

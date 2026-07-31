@@ -14,7 +14,7 @@ vi.mock('$lib/components/results/ResultsMap.svelte', async () => ({
 	default: (await import('$lib/test/ResultsMapStub.svelte')).default
 }));
 
-import Harness from './ResultsPageTestHarness.svelte';
+import Harness from './AnalysisPageTestHarness.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 
 type Manifest = {
@@ -93,12 +93,16 @@ function wireGet(
 			default_grain: string;
 			grains: { grain: string; slug: string }[];
 		}[];
-		// The shared staleness verdict. Results are reachable only when 'current';
-		// anything else makes the page redirect to /indicators. Defaults to 'current'.
+		// The shared staleness verdict. Results render for every status EXCEPT
+		// 'missing'; a non-current one only marks them out of date. Defaults to
+		// 'current'.
 		resultsStatus?: string;
+		// Reason codes on the `results` component — what the stale banner names.
+		resultsReasonCodes?: string[];
 	} = {}
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
+	const resultsReasonCodes = opts.resultsReasonCodes ?? [];
 	get.mockImplementation((path: string, init?: { params?: { path?: Record<string, string> } }) => {
 		if (path.endsWith('/layers')) {
 			return opts.layersError
@@ -112,7 +116,7 @@ function wireGet(
 					project_id: 'p1',
 					map_layers: comp(resultsStatus === 'current' ? 'current' : 'stale'),
 					indicators: comp(resultsStatus),
-					results: comp(resultsStatus),
+					results: { ...comp(resultsStatus), reason_codes: resultsReasonCodes },
 					overall_status: resultsStatus,
 					reasons: [],
 					active_run_id: null
@@ -249,41 +253,59 @@ test('manifest error → shows a load-failure message', async () => {
 	await expect.element(screen.getByText(/could not load results/i)).toBeInTheDocument();
 });
 
-test('stale results → redirects to /indicators (results treated as absent)', async () => {
-	// Settings changed after these results were computed: the verdict is no longer
-	// current, so Results is unavailable and the route bounces to /indicators — no
-	// "not current" banner, no lingering stale values.
+test('stale results → still rendered, marked out of date, never redirected away', async () => {
+	// The regression this guards: the route used to bounce to /indicators the moment
+	// the verdict went non-current, so editing one setting looked like the results
+	// had been deleted. They are still stored and still valid for the settings that
+	// produced them — which is exactly what a user comparing a before and an after
+	// needs on screen.
 	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
-		indicators: [densityItem], // cache still says computed, but the verdict is stale
+		indicators: [densityItem],
 		resultsStatus: 'stale'
 	});
-	render(Harness, { client: new QueryClient() });
-	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
-	expect(goto.mock.calls[0][0]).toBe('/indicators');
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-stale-banner')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
+	expect(goto).not.toHaveBeenCalled();
 });
 
-test('nothing computed → redirects to /indicators', async () => {
-	// No renderable results (fresh ingest, no indicator run): results are not there,
-	// so the route redirects to /indicators (which shows 0/N + Compute).
+test('stale results → the banner names what changed and offers the update', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		resultsStatus: 'stale',
+		resultsReasonCodes: ['region_changed', 'population_source_changed']
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByText(/region and population source changed since/i))
+		.toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('button', { name: /update analysis/i }))
+		.toBeInTheDocument();
+});
+
+test('nothing ever computed → the genuine empty state, still no redirect', async () => {
+	// `missing` is the ONLY case that renders nothing — a project that has never
+	// produced results, as opposed to one whose results are merely out of date.
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [],
 		resultsStatus: 'missing'
 	});
-	render(Harness, { client: new QueryClient() });
-	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
-	expect(goto.mock.calls[0][0]).toBe('/indicators');
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText(/no results yet/i)).toBeInTheDocument();
+	expect(goto).not.toHaveBeenCalled();
 });
 
-test('a build/compute in progress → redirects to /indicators', async () => {
-	// While a run is in flight the verdict is not current → Results is unavailable;
-	// /indicators owns the live progress view.
+test('a compute in progress → prior results stay on screen', async () => {
+	// A run in flight does not delete what was computed before it, so blanking the
+	// map for its duration would hide data that is still on disk.
 	wireGet(
 		manifest({ has_data: true, data_state: 'current', compute_running: true, layers: [gridLayer] }),
 		{ indicators: [densityItem], resultsStatus: 'running' }
 	);
-	render(Harness, { client: new QueryClient() });
-	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
-	expect(goto.mock.calls[0][0]).toBe('/indicators');
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
+	expect(goto).not.toHaveBeenCalled();
 });
 
 test('the first computed indicator is auto-selected and offers its export links', async () => {
@@ -523,16 +545,17 @@ test('a sample_point metric defaults the distribution chart to violin', async ()
 		.toHaveAttribute('aria-pressed', 'true');
 });
 
-test('region-grain-only indicators → redirects to /indicators (nothing map-renderable)', async () => {
-	// Region-grain (city-mean) indicators aren't map-renderable, and the city summary
-	// was removed from /results — so with no per-feature indicators there is nothing
-	// to show and the route redirects, even though the verdict is current.
+test('region-grain-only indicators → the empty state, not a redirect', async () => {
+	// Region-grain (city-mean) indicators aren't map-renderable, so there is still
+	// nothing for this view to paint — `hasViewableResults` deliberately tests the
+	// map grains only. The page says so in place rather than bouncing the user to
+	// another route to find out.
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [cityItem]
 	});
-	render(Harness, { client: new QueryClient() });
-	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
-	expect(goto.mock.calls[0][0]).toBe('/indicators');
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText(/no results yet/i)).toBeInTheDocument();
+	expect(goto).not.toHaveBeenCalled();
 });
 
 test('non-selected indicators are not shown until the ⌘K palette is opened', async () => {
