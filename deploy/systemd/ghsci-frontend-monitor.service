@@ -1,0 +1,13 @@
+[Unit]
+# Reports only — no Restart=, no dependency that could take a service down. See
+# the header of ghsci-frontend-monitor.sh: every frontend failure mode is one
+# that restarting uvicorn cannot repair, and looping restarts against a config
+# problem would turn a broken page into a broken API too.
+Description=GHSCI frontend synthetic check (public URL; alerts, never restarts)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ghsci
+EnvironmentFile=-/opt/ghsci/.env
+ExecStart=/opt/ghsci/deploy/systemd/ghsci-frontend-monitor.sh

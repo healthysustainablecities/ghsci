@@ -11,7 +11,7 @@
 #     releases/<id>/source/            checkout of <git-ref>
 #     releases/<id>/venv/              runtime venv, hash-installed
 #     releases/<id>/duckdb-extensions/ release-local spatial
-#     releases/<id>/web/               built frontend (build/ + node_modules/)
+#     releases/<id>/web/build/         built frontend (static; NO node_modules)
 #     releases/<id>/ghsci-*.whl        the artifact that actually gets installed
 #     releases/<id>/release-manifest.json  written whole, validated, atomically
 #     releases/<id>/release.env        GHSCI_CODE_VERSION for both units
@@ -24,8 +24,16 @@ LOCK="$APP_DIR/.deploy.lock"
 # flock around the WHOLE script. Two concurrent builds would race on the shared
 # pip/npm caches and on the releases directory; the runner serializes its own
 # jobs, but an operator running this by hand does not know that.
-exec 9>"$LOCK"
-flock -n 9 || { echo "another deploy holds $LOCK" >&2; exit 1; }
+#
+# INHERITED when deploy.sh (or migrate-to-static.sh) already holds it. One lock
+# must span build -> switch -> prune -> asset GC, because those phases share a
+# retained-release snapshot: a second deploy slipping in between them could
+# collect an asset the first is about to publish against. Re-acquiring here
+# would deadlock against our own parent, so the parent exports this instead.
+if [ "${GHSCI_DEPLOY_LOCK_HELD:-}" != "1" ]; then
+  exec 9>"$LOCK"
+  flock -n 9 || { echo "another deploy holds $LOCK" >&2; exit 1; }
+fi
 
 SRC_REPO="${GHSCI_SOURCE_REPO:-$APP_DIR/source.git}"
 COMMIT="$(git -C "$SRC_REPO" rev-parse "$REF")"
@@ -34,10 +42,25 @@ R="$APP_DIR/releases/$ID"
 
 [ -e "$R" ] && { echo "release $ID already exists" >&2; exit 1; }
 mkdir -p "$R"
-# Any failure leaves a half-built candidate that must not be mistaken for a
-# usable one, and `switch.sh` refuses anything without a manifest — but remove
-# it anyway so `releases/` does not fill with rubble.
-trap 'rc=$?; [ $rc -ne 0 ] && rm -rf "$R"; exit $rc' EXIT
+
+# One cleanup path for everything the build can leave behind. The smoke test
+# (step 11) starts a server and renames the source tree away, so a bare
+# `rm -rf "$R"` trap would strand a uvicorn process and a hidden source/ on any
+# failure between those points.
+SMOKE_DIR=""
+SMOKE_PID=""
+cleanup() {
+  rc=$?
+  [ -n "$SMOKE_PID" ] && kill "$SMOKE_PID" 2>/dev/null && wait "$SMOKE_PID" 2>/dev/null
+  [ -n "$SMOKE_DIR" ] && rm -rf "$SMOKE_DIR"
+  [ -d "$R/.source-hidden" ] && mv "$R/.source-hidden" "$R/source"
+  # A half-built candidate must not be mistaken for a usable one. `switch.sh`
+  # refuses anything without a manifest anyway, but do not let releases/ fill
+  # with rubble.
+  [ $rc -ne 0 ] && rm -rf "$R"
+  exit $rc
+}
+trap cleanup EXIT
 
 say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
@@ -102,44 +125,132 @@ say "7/9 probing DuckDB geometry storage from the INSTALLED wheel"
 ( cd "$R" && "$V/python" -m ghsci.tools.duckdb_geometry_probe --in-process \
     --extension-dir "$R/duckdb-extensions" ) || die "geometry probe failed"
 
-say "8/9 building the frontend"
+say "8/11 building the frontend"
+# The toolchain is pinned so the same commit produces the same bytes. Recording
+# the versions afterwards would only tell us why they differed.
+NODE_VERSION="$(node --version)"
+NPM_VERSION="$(npm --version)"
+if [ -f "$R/source/svelte/.node-version" ]; then
+  WANT="v$(tr -d ' v\n' < "$R/source/svelte/.node-version")"
+  [ "$NODE_VERSION" = "$WANT" ] || die \
+    "node $NODE_VERSION but svelte/.node-version pins $WANT. A build container
+     pinned by image digest is the stronger form of this — see docs/DEPLOY.md."
+fi
 cp -a "$R/source/svelte" "$R/web"
 # npm ci needs package.json AND package-lock.json in its working directory.
 ( cd "$R/web" && npm ci --silent && npm run build --silent )
-( cd "$R/web" && rm -rf node_modules && npm ci --omit=dev --silent )
+# NOTE: no prod-only `npm ci --omit=dev` reinstall. adapter-static output is a
+# directory of files with no runtime dependencies — nothing in the release
+# executes JavaScript, so the release carries no node_modules at all.
+rm -rf "$R/web/node_modules"
+[ -f "$R/web/build/index.html" ] || die \
+  "no index.html in the build — adapter-static needs fallback:'index.html'"
 
-say "9/9 smoke-testing with the source tree renamed away"
+say "9/11 digesting the frontend"
+# Written before the smoke test because the smoke test checks the served shell
+# against it, and before the manifest because the manifest embeds it. One
+# implementation, shared with switch.sh, so build and verify cannot drift.
+"$V/python" -m ghsci.tools.frontend_assets digest "$R/web/build" \
+  > "$R/.frontend-manifest.json" || die "frontend digest failed"
+FRONTEND_FILES="$("$V/python" -c \
+  "import json;print(json.load(open('$R/.frontend-manifest.json'))['file_count'])")"
+INDEX_SHA="$("$V/python" -c \
+  "import json;print(json.load(open('$R/.frontend-manifest.json'))['index_html'])")"
+
+say "10/11 smoke-testing the candidate with the source tree renamed away"
 # The ONLY proof the wheel and the built frontend are self-sufficient. If either
 # still reaches into source/, this is where it shows — not in production.
 mv "$R/source" "$R/.source-hidden"
 "$V/python" -c 'import ghsci.api.app, ghsci.orchestration.worker' \
-  || { mv "$R/.source-hidden" "$R/source"; die "wheel is not self-sufficient"; }
-timeout 20 node "$R/web/build" >/dev/null 2>&1 &
-NODE_PID=$!
-sleep 3
-kill -0 "$NODE_PID" 2>/dev/null || { mv "$R/.source-hidden" "$R/source"; die "frontend build does not start standalone"; }
-kill "$NODE_PID" 2>/dev/null || true
+  || die "wheel is not self-sufficient"
+
+# A real server, not a TestClient: create_app_from_deployment has production
+# requirements (uploads_dir and friends) and TestClient would let whatever .env
+# happens to be on the build box leak in. `env -i` clears every inherited
+# GHSCI_* so the candidate is exercised under exactly the config named here.
+SMOKE_DIR="$(mktemp -d)"
+SMOKE_PORT="$("$V/python" -c \
+  'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')"
+# Run from / so nothing can resolve out of the (hidden) source tree by cwd.
+( cd / && env -i PATH="/usr/bin:/bin" HOME="$SMOKE_DIR" \
+    GHSCI_STORAGE__DATA_DIR="$SMOKE_DIR/data" \
+    GHSCI_STORAGE__UPLOADS_DIR="$SMOKE_DIR/uploads" \
+    GHSCI_CACHE__DIR="$SMOKE_DIR/cache" \
+    GHSCI_SERVER__FRONTEND_DIR="$R/web/build" \
+    GHSCI_SERVER__SERVE_FRONTEND=true \
+    GHSCI_SERVER__ENABLE_DOCS=false \
+    "$V/uvicorn" ghsci.api:create_app_from_deployment --factory \
+      --host 127.0.0.1 --port "$SMOKE_PORT" > "$SMOKE_DIR/uvicorn.log" 2>&1 ) &
+SMOKE_PID=$!
+B="http://127.0.0.1:$SMOKE_PORT"
+for _ in $(seq 1 60); do
+  curl -fsS "$B/api/v1/health" >/dev/null 2>&1 && break
+  kill -0 "$SMOKE_PID" 2>/dev/null || { cat "$SMOKE_DIR/uvicorn.log"; die "candidate died on startup"; }
+  sleep 1
+done
+smoke() {  # smoke <label> <expected-status> <path> [curl args...]
+  local label=$1 want=$2 path=$3; shift 3
+  local got; got="$(curl -s -o "$SMOKE_DIR/body" -w '%{http_code}' "$@" "$B$path")"
+  [ "$got" = "$want" ] || die "smoke: $label — $path returned $got, wanted $want"
+}
+smoke "shell"        200 /
+[ "$(shasum -a 256 < "$SMOKE_DIR/body" | cut -d' ' -f1)" = "$INDEX_SHA" ] \
+  || die "smoke: / did not serve the index.html this release built"
+smoke "deep link"    200 /settings/population
+smoke "health"       200 /api/v1/health
+"$V/python" -c "
+import json,sys; d=json.load(open('$SMOKE_DIR/body'))
+sys.exit(0 if d.get('code_version')=='$CODE_VERSION' else 1)" \
+  || die "smoke: /api/v1/health does not report code_version $CODE_VERSION"
+# */* is what curl and requests send, and it is what makes FastAPI's frontend
+# fallback treat an unmatched path as a navigation. Without the /api guard this
+# is where HTML-200 would appear on the API surface.
+smoke "unknown api"  404 /api/v1/nonexistent -H 'Accept: */*'
+grep -q 'application/problem+json' "$SMOKE_DIR/body" 2>/dev/null \
+  || "$V/python" -c "
+import json,sys; d=json.load(open('$SMOKE_DIR/body'))
+sys.exit(0 if d.get('code')=='not_found' else 1)" \
+  || die "smoke: unknown /api path did not return an RFC 9457 problem"
+smoke "docs gated"   404 /docs
+# An asset the shell actually names, not one we hope exists.
+ASSET="$(grep -oE '/_app/immutable/[A-Za-z0-9./_-]+\.js' "$R/web/build/index.html" | head -1)"
+[ -n "$ASSET" ] || die "smoke: the shell references no immutable asset"
+smoke "entry asset"  200 "$ASSET"
+
+kill "$SMOKE_PID" 2>/dev/null; wait "$SMOKE_PID" 2>/dev/null || true
+SMOKE_PID=""
+rm -rf "$SMOKE_DIR"; SMOKE_DIR=""
 mv "$R/.source-hidden" "$R/source"
 
+say "11/11 writing the manifest"
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 WHEEL_SHA="$(sha "$WHEEL")"
 SPATIAL_SHA="$(sha "$SPATIAL")"
 
-say "writing the manifest atomically"
 # Built whole in memory and os.replace'd. Appending `sha256sum >> manifest.json`
 # would produce a file that is no longer valid JSON, which nothing downstream
 # could read — including the switch script's hash re-comparison.
 "$V/python" - "$R" <<PY
 import json, os, pathlib
 r = pathlib.Path("$R")
+frontend = json.loads((r / ".frontend-manifest.json").read_text())
+frontend["node_version"] = "$NODE_VERSION"
+frontend["npm_version"] = "$NPM_VERSION"
+frontend["package_lock_sha256"] = "$(sha "$R/web/package-lock.json")"
 doc = {
     "release_id": "$ID",
     "commit": "$COMMIT",
     "code_version": "$CODE_VERSION",
     "package_version": "$PKG_VERSION",
     "duckdb_version": "$DUCKDB_VERSION",
+    # Which web runtime this release expects. Rollback reads it to choose the
+    # nginx topology. ABSENT MEANS "node": every release built before the static
+    # migration predates this field, and defaulting the other way would point
+    # nginx at a uvicorn that cannot serve the SPA.
+    "frontend_runtime": "static",
     "wheel": {"path": os.path.relpath("$WHEEL", r), "sha256": "$WHEEL_SHA"},
     "spatial": {"path": os.path.relpath("$SPATIAL", r), "sha256": "$SPATIAL_SHA"},
+    "frontend": frontend,
     "locks": {
         "requirements": "$(sha "$R/source/requirements.lock.txt")",
         "build_requirements": "$(sha "$R/source/build-requirements.lock.txt")",
@@ -150,6 +261,7 @@ tmp.write_text(json.dumps(doc, indent=2) + "\n")
 json.loads(tmp.read_text())          # validate before it becomes the manifest
 os.replace(tmp, r / "release-manifest.json")
 PY
+rm -f "$R/.frontend-manifest.json"
 "$V/pip" freeze > "$R/pip-freeze.txt"
 
 say "applying permissions PER FILE TYPE"
@@ -172,5 +284,6 @@ echo "  commit        $COMMIT"
 echo "  code_version  $CODE_VERSION"
 echo "  duckdb        $DUCKDB_VERSION"
 echo "  wheel sha256  $WHEEL_SHA"
+echo "  frontend      $FRONTEND_FILES files, node $NODE_VERSION / npm $NPM_VERSION"
 echo
 echo "switch with: deploy/switch.sh $ID"
