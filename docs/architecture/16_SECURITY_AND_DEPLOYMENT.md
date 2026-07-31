@@ -58,14 +58,15 @@ A future hosted deployment serving 1000 cities — the long-term mission — is 
 
 What a v1 GHSCI deployment looks like:
 
-- **Two processes** (per `docs/DEPLOY.md`; no Docker):
-  - the **API** — `uvicorn ghsci.api:create_app_from_deployment --factory` (bound to localhost);
-  - the **web UI** — a Node SvelteKit server (`@sveltejs/adapter-node`) that is the **single public origin** and **proxies `/api` to the API** (`svelte/src/hooks.server.ts`), so there is no CORS and no separate reverse proxy needed locally.
-  Both typically run under systemd (or PM2 for the node process).
+- **One web-serving process** (per `docs/DEPLOY.md`; no Docker):
+  - the **API** — `uvicorn ghsci.api:create_app_from_deployment --factory` (bound to localhost), which **also serves the built SPA** via `app.frontend()` when `server.frontend_dir` is set. The browser is same-origin, so there is no CORS.
+  Runs under systemd. Apply workers are subprocesses of it, so this is not a single-*process* claim — it is a single web-serving service.
+  A Node SvelteKit server (`@sveltejs/adapter-node`) used to sit in front, but the app is client-only (`ssr = false`) and its only server-side job was forwarding `/api` to this same uvicorn. Node is now build-time only.
 - One DuckDB file for the global orchestration DB.
 - One DuckDB file per project for the project spatial DB.
 - A directory tree per project for Raw, Standardized, materializations, and reports.
-- Optional: a TLS proxy (nginx / platform LB) in front of the node server if exposed beyond localhost. The frontend is **not** served as StaticFiles by FastAPI.
+- Optional beyond localhost: nginx (or a platform LB) terminating TLS in front of uvicorn. It also serves `/_app/immutable/*` from a shared asset store on disk — only nginx can use the precompressed `.gz` the build produces, since Starlette's `StaticFiles` does no content negotiation. The store is append-only and outlives the release that introduced it, so a browser tab holding the previous shell can still resolve its chunks after a deploy.
+- Interactive API docs (`/docs`, `/redoc`) are **off** in any reachable deployment (`server.enable_docs=false`). Swagger UI's "Try it out" issues real mutating requests, and v1 has no authentication — see "v1 deployment model" above.
 - Optional: an OpenLineage HTTP collector if lineage events are shipped externally; v1 default is the file emitter.
 
 No Redis. No RabbitMQ. No Postgres. No scheduler daemon. No external identity provider. No Kubernetes. No object storage.

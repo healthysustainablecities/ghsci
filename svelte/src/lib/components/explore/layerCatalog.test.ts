@@ -339,7 +339,10 @@ describe('tileSourceUrls', () => {
 	it('the PMTiles template still splits into archive + z/x/y after a query string', () => {
 		const layer = { ...base, transport: 'mvt', pmtiles_url: '/api/a.pmtiles?v=' + V };
 		const [tpl] = tileSourceUrls(layer as LayerManifestEntry, 'http://h', V);
-		const m = tpl.replace('{z}', '3').replace('{x}', '4').replace('{y}', '5')
+		const m = tpl
+			.replace('{z}', '3')
+			.replace('{x}', '4')
+			.replace('{y}', '5')
 			.match(/pmtiles:\/\/(.+)\/(\d+)\/(\d+)\/(\d+)/);
 		expect(m?.[1]).toBe(`http://h/api/a.pmtiles?v=${V}`);
 		expect([m?.[2], m?.[3], m?.[4]]).toEqual(['3', '4', '5']);

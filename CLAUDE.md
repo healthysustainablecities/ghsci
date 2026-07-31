@@ -76,14 +76,31 @@ uvicorn ghsci.api:create_app --factory --reload
 
 ### Frontend (SvelteKit, in `svelte/`)
 
+Client-only SPA (`ssr = false`), built with `adapter-static` and served by
+FastAPI — there is no Node server at runtime. Node is a build tool.
+
 ```bash
 cd svelte
 npm install
-npm run dev          # start the dev server
+npm run dev          # vite dev server on :5180, proxies /api to :8000
 npm run check        # svelte-check
 npm run lint         # prettier --check + eslint
-npm run build
+npm run build        # -> build/ (flat, with index.html and .gz/.br siblings)
 ```
+
+To serve the built app, point the API at it:
+
+```bash
+make run             # or: GHSCI_SERVER__FRONTEND_DIR=svelte/build uvicorn ...
+```
+
+Two things about this build that are easy to break silently:
+
+- `fallback: 'index.html'` is what makes deep links work. Remove it and the
+  build still succeeds; every non-root URL 404s in production instead.
+- `precompress: true` is explicit because `adapter-static` defaults it **off**
+  where `adapter-node` defaulted it on. Drop it and every cold load ships
+  2954 KiB instead of 885 KiB, with nothing failing. CI asserts both.
 
 ### Style / typing
 
