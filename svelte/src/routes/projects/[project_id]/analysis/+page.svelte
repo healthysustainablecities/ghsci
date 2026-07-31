@@ -592,7 +592,7 @@
 					>
 						Indicator catalog
 					</summary>
-					<div class="max-h-[42vh] overflow-y-auto px-3 pb-3">
+					<div class="max-h-[34vh] overflow-y-auto px-3 pb-3">
 						<IndicatorList
 							groups={catalogGroups}
 							selectedKey={currentFamily?.key ?? null}
@@ -608,7 +608,7 @@
 					>
 						Summary statistics
 					</summary>
-					<div class="min-w-0 space-y-3 px-3 pb-3">
+					<div class="max-h-[34vh] min-w-0 space-y-3 overflow-y-auto px-3 pb-3">
 						{#if currentFamily && currentFamily.options.length > 1}
 							<div
 								class="flex gap-0.5 rounded-md border p-0.5"
@@ -634,7 +634,9 @@
 
 						<div class="flex items-start justify-between gap-2">
 							<div>
-								<h2 class="text-sm font-semibold">{metricLabel}</h2>
+								<h2 data-testid="metric-readout-title" class="text-sm font-semibold">
+									{metricLabel}
+								</h2>
 								<p class="text-muted-foreground text-xs">{metricCaption}</p>
 							</div>
 						</div>
