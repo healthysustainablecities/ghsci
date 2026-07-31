@@ -51,14 +51,20 @@ SMOKE_DIR=""
 SMOKE_PID=""
 cleanup() {
   rc=$?
-  [ -n "$SMOKE_PID" ] && kill "$SMOKE_PID" 2>/dev/null && wait "$SMOKE_PID" 2>/dev/null
-  [ -n "$SMOKE_DIR" ] && rm -rf "$SMOKE_DIR"
-  [ -d "$R/.source-hidden" ] && mv "$R/.source-hidden" "$R/source"
+  # `if`, not `&&` chains: under `set -e` a chain whose test is false aborts the
+  # trap, so the FIRST inapplicable step silently skipped every step after it —
+  # which is how a failed build kept its release directory.
+  if [ -n "$SMOKE_PID" ]; then
+    kill "$SMOKE_PID" 2>/dev/null || true
+    wait "$SMOKE_PID" 2>/dev/null || true
+  fi
+  if [ -n "$SMOKE_DIR" ]; then rm -rf "$SMOKE_DIR"; fi
+  if [ -d "$R/.source-hidden" ]; then mv "$R/.source-hidden" "$R/source"; fi
   # A half-built candidate must not be mistaken for a usable one. `switch.sh`
   # refuses anything without a manifest anyway, but do not let releases/ fill
   # with rubble.
-  [ $rc -ne 0 ] && rm -rf "$R"
-  exit $rc
+  if [ "$rc" -ne 0 ]; then rm -rf "$R"; fi
+  exit "$rc"
 }
 # INT/TERM as well as EXIT. A bare EXIT trap does not fire when the shell is
 # signalled, which on a killed run left the smoke uvicorn alive and a half-built
@@ -253,7 +259,12 @@ grep -q 'application/problem+json' "$SMOKE_DIR/body" 2>/dev/null \
 import json,sys; d=json.load(open('$SMOKE_DIR/body'))
 sys.exit(0 if d.get('code')=='not_found' else 1)" \
   || die "smoke: unknown /api path did not return an RFC 9457 problem"
-smoke "docs gated"   404 /docs
+# NOT a 404: the SPA is mounted at "/", so a disabled /docs falls through to the
+# shell and correctly answers 200 (tests/e2e/test_docs_gate.py pins this). What
+# must be true is that Swagger itself is not served.
+smoke "docs gated"   200 /docs
+grep -qi 'swagger\|redoc' "$SMOKE_DIR/body" \
+  && die "smoke: /docs served Swagger UI despite enable_docs=false"
 # An asset the shell actually names, not one we hope exists.
 ASSET="$(grep -oE '/_app/immutable/[A-Za-z0-9./_-]+\.js' "$R/web/build/index.html" | head -1)"
 [ -n "$ASSET" ] || die "smoke: the shell references no immutable asset"
