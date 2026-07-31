@@ -19,14 +19,17 @@
 		type FailedStep
 	} from '$lib/api/diagnostics';
 	import { roleFromNodeRef, stepLabel } from '$lib/components/explore/pipelineSteps';
+	import { settingsHref } from '$lib/nav/paths';
 
 	let {
+		projectId,
 		runId,
 		fallbackError = null,
 		onRetry,
 		onRebuild,
 		rebuilding = false
 	}: {
+		projectId: string;
 		/** The failed run to explain, or null when there is nothing to explain. */
 		runId: string | null;
 		/** Used when the run produced no per-step diagnostics. */
@@ -90,7 +93,7 @@
 	);
 
 	function failureSettingsHref(error: string | null | undefined): string {
-		return isMissingGtfsDate(error) ? '/settings/gtfs' : '/settings/general';
+		return settingsHref(projectId, isMissingGtfsDate(error) ? 'gtfs' : 'general');
 	}
 
 	function failureSettingsLabel(error: string | null | undefined): string {

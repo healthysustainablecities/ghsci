@@ -1,6 +1,6 @@
 import { representativeDateIsAnalysed, timeWindowIsValid } from '$lib/api/gtfs';
 import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
-import { settingsHref } from './sections';
+import { relativeSettingsPath } from '$lib/nav/paths';
 
 export type ReadinessStatus = 'complete' | 'missing' | 'warning' | 'optional';
 
@@ -48,7 +48,7 @@ const SECTION_GUIDES: Record<string, Omit<SettingsGuide, 'href'>> = {
 };
 
 function guideWithHref(g: Omit<SettingsGuide, 'href'>): SettingsGuide {
-	return { ...g, href: settingsHref(g.slug) };
+	return { ...g, href: relativeSettingsPath(g.slug) };
 }
 
 export function settingsGuideForConfigPath(path: string): SettingsGuide {
@@ -265,7 +265,7 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 	];
 	const sections: ReadinessSection[] = baseSections.map((section) => ({
 		...section,
-		href: settingsHref(section.slug),
+		href: relativeSettingsPath(section.slug),
 		...guidanceFor(section.slug, section.status)
 	}));
 
@@ -282,6 +282,8 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 		completedRequiredCount,
 		requiredCount: required.length,
 		complete: missingRequired.length === 0,
-		firstMissingHref: missingRequired[0]?.href ?? '/analysis'
+		// Relative, like every other href here — the consumer scopes it to the open
+		// project. Falls back to the workspace when nothing is missing.
+		firstMissingHref: missingRequired[0]?.href ?? 'analysis'
 	};
 }

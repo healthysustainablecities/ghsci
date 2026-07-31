@@ -35,26 +35,55 @@ Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no hand-writt
 
 ## Route structure
 
-The app authors **one current project at a time** (see `projectStore` below), so routes are **flat** — there is no `/projects/[project_id]/…` URL segment. The current project is resolved from `projectStore` + a `localStorage` id pointer, not from the URL.
+Routes are **project-scoped**: the open project's id is part of the address, so a
+deep link and a second browser tab each mean exactly one thing. The URL is the
+input and `projectStore` is the state holder — the `localStorage` pointer
+demoted to a *resume hint* consumed only by `/`.
 
 ```text
-/                                       # landing
-/explore                                # the map view (per-grid-cell layers, raw-data overlay)
-/results                                # choropleth indicator-results map + side panel
-/indicators                            # indicator catalog + "Compute indicators" trigger
-/data                                   # raw-source inventory (ingested assets)
-/preferences                            # user preferences (theme, etc.)
-/settings/general                       # project config — identity/metadata
-/settings/region                        # project config — region (with map preview)
-/settings/population                    # project config — population source
-/settings/osm                           # project config — OSM Data
-/settings/network                       # project config — Street Network
-/settings/gtfs                          # project config — Public transport (GTFS)
-/settings/indicators                    # project config — per-indicator overrides/disable
-/settings/config                        # project config — Config (YAML import/export)
+/                                       project picker (redirects to the
+                                        pointer'd project when one exists)
+/projects/{id}                          Overview — status, readiness, next action
+/projects/{id}/analysis                 Analysis — the workspace (see below)
+/projects/{id}/data                     raw-source inventory (ingested assets)
+/projects/{id}/settings/<slug>          project config, one section per slug
+/preferences                            user preferences (theme, map styling)
+/parity-check                           TEMP legacy-parity view
 ```
 
-There is **no** `/map` (it is `/explore`), and **no** `/runs`, `/reports`, or `/scenarios` routes.
+There are **four** project-level destinations — Overview, Analysis, Data,
+Settings — because those are the durable user *intents*. There is deliberately no
+`/explore`, `/indicators` or `/results`: those were three destinations for one
+workflow (configure → run → read → change a setting → run again), and they are
+one Analysis workspace now. The flat paths survive only as compatibility
+redirects, to be deleted after one release.
+
+**Navigation never starts work.** A route load never issues a mutation. Opening
+`/explore` used to fire `POST /apply` from a mount effect, so "show me the map"
+silently began a ~15-minute job; per [RFC 9110
+§9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#name-safe-methods) a
+navigation is a safe, read-only request. Runs are explicit, and the *one* command
+(`Run analysis` / `Update analysis` / `Run again`) is labelled from
+`analysis.overall_status`.
+
+**The ingest/compute split is progress detail, never structure.** GHSCI runs two
+kinds (`apply`, `indicator_only`) and the reconciler picks. That split may appear
+in a detail line describing what a run is doing right now — never as two
+commands, two cards, two destinations, two statuses or two vocabularies. In
+particular there is no combined progress percentage: the phases count different
+things (terminal tasks vs computed indicators against catalog size).
+
+**Where the not-yet-built subsystems go.** Scenarios
+(`14_SCENARIO_ARCHITECTURE.md`) are a **modifier inside Analysis** — a selector
+in the workspace, compare as a second painted layer; the tile path already
+accepts `scenario_id`. Reports (`13_REPORTS.md`) are an **output of Analysis**,
+beside Export. Neither becomes a fifth tab: they modify or emit from an existing
+intent rather than being one.
+
+Registries (`lib/nav/sections.ts`, `lib/settings/sections.ts`,
+`lib/onboarding/manifest.ts`) and pure modules (`lib/settings/readiness.ts`) hold
+paths **relative** to the project root; `lib/nav/paths.ts` is the single place the
+URL shape is encoded and prefixes them at render.
 
 **Layout strategy:**
 - `+layout.svelte` (root) — global chrome (top nav, current-project selector, toast region).

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { projectPath, settingsHref } from '$lib/nav/paths';
 	import SettingsGuidanceMessage from '$lib/components/settings/SettingsGuidanceMessage.svelte';
 	import { getProjectReadiness } from '$lib/settings/readiness';
 	import { settingsSections } from '$lib/settings/sections';
@@ -36,7 +36,7 @@
 	// settle first (`resuming`) — otherwise a hard reload bounces home while the
 	// store is still restoring the project's id from localStorage.
 	$effect(() => {
-		if (!projectStore.resuming && !projectStore.id) goto('/');
+		// The project layout above owns opening/guarding the project now.
 	});
 
 	// Settings actions are inline in each section body — no top-bar action here.
@@ -46,7 +46,9 @@
 
 	const readiness = $derived(getProjectReadiness(projectStore.config));
 	const activeReadinessSection = $derived.by(() =>
-		readiness.sections.find((section) => page.url.pathname === section.href)
+		readiness.sections.find(
+			(section) => page.url.pathname === projectPath(projectStore.id, section.href)
+		)
 	);
 	const markerBySlug = $derived.by(() =>
 		Object.fromEntries(readiness.sections.map((section) => [section.slug, section]))
@@ -84,7 +86,7 @@
 			</h3>
 			<ul class="space-y-1">
 				{#each settingsSections as s (s.slug)}
-					{@const href = `/settings/${s.slug}`}
+					{@const href = settingsHref(projectStore.id, s.slug)}
 					{@const active = page.url.pathname === href || page.url.pathname.startsWith(href + '/')}
 					{@const readinessSection = markerBySlug[s.slug]}
 					<li>

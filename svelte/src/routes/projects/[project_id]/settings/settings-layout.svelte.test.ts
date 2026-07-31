@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 
 const { goto, pageState } = vi.hoisted(() => ({
 	goto: vi.fn(),
-	pageState: { url: { pathname: '/settings/region' } }
+	pageState: { url: { pathname: '/projects/p1/settings/region' } }
 }));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: pageState }));
@@ -13,8 +13,8 @@ import { projectStore } from '$lib/stores/project.svelte';
 
 beforeEach(() => {
 	goto.mockReset();
-	pageState.url.pathname = '/settings/region';
-	projectStore.id = 'project-1';
+	pageState.url.pathname = '/projects/p1/settings/region';
+	projectStore.id = 'p1';
 	projectStore.config = {
 		...projectStore.config,
 		name: 'Turin Mobility',
@@ -50,7 +50,7 @@ test('settings layout marks missing sections in nav and shows guidance above act
 	await expect.element(screen.getByText('3 of 4 required complete')).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: /region, needs attention/i }))
-		.toHaveAttribute('href', '/settings/region');
+		.toHaveAttribute('href', '/projects/p1/settings/region');
 	await expect.element(screen.getByText('Study area required')).toBeInTheDocument();
 	await expect
 		.element(screen.getByText('Define and update the study area before building the map.'))

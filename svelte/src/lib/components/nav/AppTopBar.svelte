@@ -16,6 +16,7 @@
 	import { analysisStateQuery, resultsExist } from '$lib/api/analysis';
 	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
 	import { navSections, isActive, type NavSection } from '$lib/nav/sections';
+	import { projectPath } from '$lib/nav/paths';
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
@@ -55,14 +56,17 @@
 	// per-step checklist and the failure detail inline), and /data owns the applies
 	// its own refresh action starts.
 	const RUN_OWNER_ROUTES: Record<string, string[]> = {
-		indicator_only: ['/analysis'],
-		analysis: ['/analysis'],
-		report_only: ['/analysis'],
-		apply: ['/analysis', '/data'],
-		partial_apply: ['/analysis', '/data']
+		indicator_only: ['analysis'],
+		analysis: ['analysis'],
+		report_only: ['analysis'],
+		apply: ['analysis', 'data'],
+		partial_apply: ['analysis', 'data']
 	};
 	const showRunBadge = $derived(
-		activeRun.running && !(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? []).includes(page.url.pathname)
+		activeRun.running &&
+			!(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? [])
+				.map((r) => projectPath(projectStore.id, r))
+				.includes(page.url.pathname)
 	);
 
 	// Badge progress via the SAME shared binding the dashboard cards use — the
@@ -135,9 +139,9 @@
 			 indicator result, since it would otherwise open an empty page. -->
 		<nav class="flex items-center gap-1" aria-label="Sections">
 			{#each navSections as s (s.href)}
-				{@const active = isActive(page.url.pathname, s)}
+				{@const active = isActive(page.url.pathname, s, projectStore.id)}
 				{@const Icon = s.icon as Component}
-				{@const locked = s.href === '/analysis' && !resultsReady}
+				{@const locked = s.href === 'analysis' && !resultsReady}
 				{#if locked}
 					<span
 						aria-disabled="true"
@@ -148,7 +152,7 @@
 					</span>
 				{:else}
 					<a
-						href={s.href}
+						href={projectPath(projectStore.id, s.href)}
 						aria-label={s.label}
 						aria-current={active ? 'page' : undefined}
 						class={cn(
@@ -179,7 +183,7 @@
 					total={runProg.total}
 					data-testid="run-badge"
 					title="The analysis is running in the background — click to view progress"
-					onclick={() => goto('/analysis')}
+					onclick={() => goto(projectPath(projectStore.id, 'analysis'))}
 				/>
 			{/if}
 			{@render topbar.current?.()}

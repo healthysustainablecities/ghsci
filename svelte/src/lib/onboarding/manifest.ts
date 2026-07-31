@@ -21,6 +21,7 @@ export type OnboardingStep = {
 	/** Action-phrased label for the "next step" CTA (welcome button). */
 	ctaKey: keyof typeof m;
 	state: (s: OnboardingSignals) => StepState;
+	/** RELATIVE to the project root; the renderer scopes it. */
 	href: (s: OnboardingSignals) => string;
 };
 
@@ -72,7 +73,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 		descKey: 'step_run_desc',
 		ctaKey: 'step_run_cta',
 		state: (s) => s.run,
-		href: () => '/analysis'
+		href: () => 'analysis'
 	},
 	{
 		id: 'results',
@@ -81,7 +82,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 		descKey: 'step_results_desc',
 		ctaKey: 'step_results_cta',
 		state: (s) => s.results,
-		href: () => '/analysis'
+		href: () => 'analysis'
 	}
 ];
 

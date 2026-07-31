@@ -8,7 +8,7 @@ const { get, put, goto, pageState } = vi.hoisted(() => ({
 	get: vi.fn(),
 	put: vi.fn(),
 	goto: vi.fn(),
-	pageState: { url: { pathname: '/analysis' } }
+	pageState: { url: { pathname: '/projects/p1/analysis' } }
 }));
 vi.mock('$lib/api/client', () => ({ api: { GET: get, PUT: put } }));
 vi.mock('$app/navigation', () => ({ goto }));
@@ -73,7 +73,7 @@ beforeEach(() => {
 	topbar.clear();
 	activeRun.clear();
 	activeRun.lastFinished = null;
-	pageState.url.pathname = '/analysis';
+	pageState.url.pathname = '/projects/p1/analysis';
 });
 
 test('renders the brand + every section link', async () => {
@@ -112,7 +112,7 @@ test('Analysis stays navigable when results are merely out of date', async () =>
 });
 
 test('highlights the active section via aria-current', async () => {
-	pageState.url.pathname = '/analysis';
+	pageState.url.pathname = '/projects/p1/analysis';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect
 		.element(screen.getByRole('link', { name: 'Analysis' }))
@@ -173,7 +173,7 @@ test('no project open → only the brand (no section nav, no switcher)', async (
 });
 
 test('a run in flight shows the badge on a route that does NOT own it', async () => {
-	pageState.url.pathname = '/settings/general'; // does not own any run
+	pageState.url.pathname = '/projects/p1/settings/general'; // does not own any run
 	activeRun.runId = 'r1';
 	activeRun.kind = 'indicator_only';
 	activeRun.status = 'running';
@@ -182,7 +182,7 @@ test('a run in flight shows the badge on a route that does NOT own it', async ()
 });
 
 test('the badge is suppressed on the route that OWNS the run (no duplicate)', async () => {
-	pageState.url.pathname = '/analysis'; // the indicator run's owner route
+	pageState.url.pathname = '/projects/p1/analysis'; // the indicator run's owner route
 	activeRun.runId = 'r1';
 	activeRun.kind = 'indicator_only';
 	activeRun.status = 'running';
@@ -200,19 +200,19 @@ test('clicking the run badge always routes to the analysis workspace', async () 
 	// meant one Run analysis click could land the user on either of two pages
 	// depending on which internal phase happened to be in flight when they clicked.
 	// A route that does not own an apply run, so the global badge renders.
-	pageState.url.pathname = '/settings/general';
+	pageState.url.pathname = '/projects/p1/settings/general';
 	activeRun.runId = 'r1';
 	activeRun.status = 'running';
 	activeRun.kind = 'apply';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByTestId('run-badge').click();
-	expect(goto).toHaveBeenCalledWith('/analysis');
+	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
 });
 
 test('an apply run on /analysis is owned there (no duplicate badge)', async () => {
 	// Regression: /indicators chains apply→indicators and shows the apply phase
 	// inline, so the global badge must stay hidden (else two run pills).
-	pageState.url.pathname = '/analysis';
+	pageState.url.pathname = '/projects/p1/analysis';
 	activeRun.runId = 'r1';
 	activeRun.kind = 'apply';
 	activeRun.status = 'running';
