@@ -43,8 +43,29 @@ jobs:
       - name: Type-check (svelte-check)
         run: npm run check
 
+      - name: Lint (prettier + eslint)
+        run: npm run lint
+
       - name: Unit tests (vitest, browser mode)
         run: npx vitest run
 
-      - name: Production build (adapter-node)
+      - name: Production build (adapter-static)
         run: npm run build
+
+      # adapter-static produces a fallback shell only when `fallback` is set. Get
+      # that wrong and the build still succeeds — every deep link then 404s in
+      # production instead. Cheaper to catch here.
+      - name: The build must produce an SPA fallback shell
+        run: test -f build/index.html
+
+      # adapter-node defaulted precompress on; adapter-static defaults it OFF, so
+      # dropping the flag silently costs ~2 MB on every cold load and nothing
+      # fails. nginx serves these via gzip_static.
+      - name: The build must be precompressed
+        run: |
+          count=$(find build/_app/immutable -name '*.gz' | wc -l)
+          test "$count" -gt 0 || {
+            echo "no .gz files — is precompress:true set in svelte.config.js?" >&2
+            exit 1
+          }
+          echo "$count precompressed assets"

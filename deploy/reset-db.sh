@@ -53,7 +53,10 @@ if [ "${1:-}" != "--yes" ] && [ "${1:-}" != "-y" ]; then
 fi
 
 echo "==> stopping services"
-systemctl stop ghsci-api ghsci-web
+systemctl stop ghsci-api
+# Only present while an adapter-node release is still a rollback candidate; a
+# missing unit must not abort a reset.
+systemctl stop 'ghsci-web*' 2>/dev/null || true
 
 echo "==> wiping data"
 # Explicit paths (not a glob) so a surprise entry under DATA_DIR is never nuked.
@@ -64,7 +67,8 @@ rm -rf \
 	"$DATA_DIR/projects" "$DATA_DIR/cache" "$DATA_DIR/uploads" "$DATA_DIR/scratch"
 
 echo "==> starting services (API rebuilds the DB + re-seeds the example)"
-systemctl start ghsci-api ghsci-web
+# The API serves the SPA too, so this is the whole web tier on a migrated box.
+systemctl start ghsci-api
 
 echo "==> waiting for API health"
 for _ in $(seq 1 30); do

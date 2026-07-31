@@ -18,8 +18,15 @@ MARKER="${GHSCI_ADMISSION_MARKER:-$APP_DIR/.apply-blocked}"
 API="${GHSCI_API_URL:-http://127.0.0.1:8000}"
 DRAIN_TIMEOUT_S="${GHSCI_DRAIN_TIMEOUT_S:-900}"
 
-exec 9>"$APP_DIR/.deploy.lock"
-flock -n 9 || { echo "another deploy holds the lock" >&2; exit 1; }
+ASSET_STORE="${GHSCI_ASSET_STORE:-$APP_DIR/assets}"
+
+# Inherited when deploy.sh or migrate-to-static.sh already holds it — see the
+# same block in release.sh. One lock must span build -> switch -> prune -> asset
+# GC so those phases share one retained-release snapshot.
+if [ "${GHSCI_DEPLOY_LOCK_HELD:-}" != "1" ]; then
+  exec 9>"$APP_DIR/.deploy.lock"
+  flock -n 9 || { echo "another deploy holds the lock" >&2; exit 1; }
+fi
 
 say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
@@ -63,6 +70,40 @@ for key in ("wheel", "spatial"):
         sys.exit(1)
 PY
 
+# Which web runtime this release expects. ABSENT MEANS "node": every release
+# built before the static migration predates the field, and defaulting the other
+# way would leave nginx proxying to a uvicorn that cannot serve the SPA.
+FRONTEND_RUNTIME="$("$TARGET/venv/bin/python" -c \
+  'import json,sys; print(json.load(open(sys.argv[1])).get("frontend_runtime","node"))' \
+  "$TARGET/release-manifest.json")"
+say "target frontend runtime: $FRONTEND_RUNTIME"
+
+if [ "$FRONTEND_RUNTIME" = "static" ]; then
+  say "verifying the built frontend and publishing its immutable assets"
+  # BEFORE the flip. A failure here leaves the old release serving and nothing
+  # half-published; publishing after the flip would mean a window in which the
+  # new shell is live and the chunks it names are not yet resolvable.
+  #
+  # Publication is deliberately not release.sh's job: that script builds only and
+  # must never touch production state.
+  "$TARGET/venv/bin/python" -m ghsci.tools.frontend_assets publish \
+      "$TARGET/web/build" "$ASSET_STORE" \
+      --manifest "$TARGET/release-manifest.json" || die "asset publication failed"
+  "$TARGET/venv/bin/python" -m ghsci.tools.frontend_assets verify-store \
+      "$ASSET_STORE" --manifest "$TARGET/release-manifest.json" \
+      || die "asset store cannot serve this release"
+
+  # gzip_static is NOT compiled into every nginx (unlike plain gzip). Without it
+  # the precompressed .gz files are dead weight and every asset ships raw — a
+  # 885 KiB first load becomes 2954 KiB. Fail here rather than let an operator
+  # discover it from a flame graph.
+  if command -v nginx >/dev/null 2>&1; then
+    nginx -V 2>&1 | grep -q -- '--with-http_gzip_static_module' \
+      || die "nginx lacks http_gzip_static_module — rebuild it or drop gzip_static
+              from deploy/nginx/ghsci-static.conf before switching"
+  fi
+fi
+
 say "blocking admission and stopping the watchdog"
 # Watchdog FIRST. ghsci-watchdog.sh restarts the API when its DB probe hangs;
 # restarting it mid-switch would bring up a process against a half-flipped tree.
@@ -91,7 +132,11 @@ done
 say "drained"
 
 say "stopping services"
-sudo systemctl stop ghsci-web ghsci-api
+sudo systemctl stop ghsci-api
+# `ghsci-web` only exists while an adapter-node release is still a rollback
+# candidate. `|| true` because it is gone on a fully migrated box, and a
+# non-existent unit must not fail a switch.
+sudo systemctl stop ghsci-web 2>/dev/null || true
 
 PREVIOUS="$(basename "$(readlink -f "$APP_DIR/current" 2>/dev/null || true)" 2>/dev/null || true)"
 say "switching current -> $(basename "$TARGET")"
@@ -106,7 +151,19 @@ say "reloading units and starting"
 sudo install -m 0644 "$TARGET/source/deploy/systemd/"*.service "$TARGET/source/deploy/systemd/"*.timer /etc/systemd/system/ 2>/dev/null || true
 sudo systemctl daemon-reload
 sudo systemctl start ghsci-api
-sudo systemctl start ghsci-web
+if [ "$FRONTEND_RUNTIME" != "static" ]; then
+  # Rolling back to an adapter-node release. Pinned to the release rather than
+  # `current`, so a crash or reboot cannot restart it through a symlink that may
+  # by then point at a static release with no Node server in it.
+  say "starting the legacy Node web server for $(basename "$TARGET")"
+  sudo systemctl start "ghsci-web@$(basename "$TARGET").service" \
+    || die "legacy web unit failed — is ghsci-web@.service installed?"
+  echo
+  echo "  !! nginx must be on the LEGACY or TRANSITIONAL topology for this release."
+  echo "     A static-topology nginx proxies everything to uvicorn, which cannot"
+  echo "     serve the SPA in an adapter-node build. See deploy/migrate-to-static.sh."
+  echo
+fi
 
 say "health checks"
 curl -fsS --retry 30 --retry-delay 2 --retry-connrefused "$API/api/v1/health" >/dev/null || die "health check failed"
@@ -118,6 +175,28 @@ EXPECTED="$("$TARGET/venv/bin/python" -c \
 REPORTED="$(curl -fsS "$API/api/v1/health" | grep -oE '"code_version":"[^"]*"' | cut -d'"' -f4)"
 [ "$REPORTED" = "$EXPECTED" ] \
   || die "health reports code_version '$REPORTED', expected '$EXPECTED' — is release.env loaded?"
+
+if [ "$FRONTEND_RUNTIME" = "static" ]; then
+  say "frontend checks"
+  # /api/v1/health passes with GHSCI_SERVER__FRONTEND_DIR unset, pointing at an
+  # empty directory, or pointing at a half-copied build. None of those is a
+  # healthy deployment, and none is visible from the API's own health endpoint.
+  code() { curl -s -o /tmp/ghsci-switch-body -w '%{http_code}' "$API$1"; }
+  [ "$(code /)" = "200" ] || die "the SPA shell is not being served at /"
+  INDEX_SHA="$("$TARGET/venv/bin/python" -c \
+    'import json,sys; print(json.load(open(sys.argv[1]))["frontend"]["index_html"])' \
+    "$TARGET/release-manifest.json")"
+  [ "$(shasum -a 256 < /tmp/ghsci-switch-body | cut -d' ' -f1)" = "$INDEX_SHA" ] \
+    || die "/ served a shell that is not the one this release built"
+  # A deep link exercises the client-routing fallback, which a bare / does not.
+  [ "$(code /settings/population)" = "200" ] || die "deep links do not resolve"
+  # An asset the shell actually names — not one we hope exists.
+  ASSET="$(grep -oE '/_app/immutable/[A-Za-z0-9./_-]+\.js' \
+    "$TARGET/web/build/index.html" | head -1)"
+  [ -n "$ASSET" ] || die "the shell references no immutable asset"
+  [ "$(code "$ASSET")" = "200" ] || die "the shell's entry asset 404s: $ASSET"
+  rm -f /tmp/ghsci-switch-body
+fi
 
 # cleanup() removes the marker and restarts the watchdog.
 echo

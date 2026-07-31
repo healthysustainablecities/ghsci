@@ -27,7 +27,21 @@ APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
 REF="${GHSCI_DEPLOY_REF:-origin/main}"
 SRC_REPO="${GHSCI_SOURCE_REPO:-$APP_DIR/source.git}"
 KEEP="${GHSCI_KEEP_RELEASES:-3}"
+ASSET_STORE="${GHSCI_ASSET_STORE:-$APP_DIR/assets}"
+ASSET_KEEP_DAYS="${GHSCI_ASSET_KEEP_DAYS:-14}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+
+# ONE lock for the whole sequence: build -> switch -> prune -> asset GC.
+#
+# release.sh and switch.sh each used to take this lock for themselves, which left
+# the gaps between them unguarded. That matters now that assets outlive releases:
+# pruning decides which releases are retained and GC marks from exactly that set,
+# so a second deploy interleaving between the two phases could collect an asset
+# the first is about to publish against. Children see GHSCI_DEPLOY_LOCK_HELD and
+# skip their own flock rather than deadlocking on ours.
+exec 9>"$APP_DIR/.deploy.lock"
+flock -n 9 || { echo "another deploy holds $APP_DIR/.deploy.lock" >&2; exit 1; }
+export GHSCI_DEPLOY_LOCK_HELD=1
 
 echo "==> Fetching $REF"
 git -C "$SRC_REPO" fetch --prune origin
@@ -77,5 +91,20 @@ ls -1 "$APP_DIR/releases" | sort -r | tail -n "+$((KEEP + 1))" | while read -r o
   chmod -R u+w "$APP_DIR/releases/$old" 2>/dev/null || true
   rm -rf "${APP_DIR:?}/releases/$old"
 done
+
+# Assets outlive the release that introduced them, on purpose: a tab holding the
+# previous index.html still lazy-loads chunks by their old hashed names for as
+# long as it stays open. So collection runs AFTER pruning, under the same lock,
+# and marks from whatever releases pruning just left behind.
+#
+# Mark-and-sweep, never mtime: a chunk carried unchanged into a new build keeps
+# its original mtime, so an age-only sweep would delete a file the live release
+# still references.
+if [ -d "$ASSET_STORE" ]; then
+  echo "==> Collecting unreferenced frontend assets (grace: ${ASSET_KEEP_DAYS}d)"
+  "$APP_DIR/releases/$ID/venv/bin/python" -m ghsci.tools.frontend_assets gc \
+    "$ASSET_STORE" --releases "$APP_DIR/releases" \
+    --keep-days "$ASSET_KEEP_DAYS" --apply
+fi
 
 echo "==> Deployed $ID ($COMMIT)"
