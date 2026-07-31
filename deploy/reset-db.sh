@@ -54,9 +54,6 @@ fi
 
 echo "==> stopping services"
 systemctl stop ghsci-api
-# Only present while an adapter-node release is still a rollback candidate; a
-# missing unit must not abort a reset.
-systemctl stop 'ghsci-web*' 2>/dev/null || true
 
 echo "==> wiping data"
 # Explicit paths (not a glob) so a surprise entry under DATA_DIR is never nuked.

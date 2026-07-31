@@ -76,22 +76,36 @@ Environment=GHSCI_SERVER__FRONTEND_DIR=/opt/ghsci/current/web/build
 Environment=GHSCI_SERVER__SERVE_FRONTEND=true
 ```
 
-**TLS and static assets:** terminate HTTPS with nginx (or the platform's load
-balancer) in front of uvicorn. Two locations, both in
-[`deploy/nginx/`](../deploy/nginx/):
+**TLS and static assets:** terminate HTTPS with nginx in front of uvicorn.
+Ownership is split across two files on purpose:
 
-- `^~ /_app/immutable/` — served from the shared asset store on disk, with
-  `gzip_static`, a one-year `immutable` cache header and `try_files $uri =404`.
-  Only nginx can use the `.gz` files the build produced; Starlette's
-  `StaticFiles` does no precompressed content negotiation, so routing these
-  through uvicorn would ship every asset raw — 2954 KiB instead of 885 KiB.
-- `/` — everything else proxied to uvicorn, with the SSE-safe settings in
-  `ghsci-proxy.conf` (shared with the transitional config so the two topologies
-  cannot drift).
+- **certbot owns the vhost.** It rewrites that file on every renewal, so nothing
+  the repo cares about may live in it — apart from one `include` line.
+- **The repo owns [`deploy/nginx/ghsci-app.conf`](../deploy/nginx/ghsci-app.conf)**,
+  installed to `/etc/nginx/ghsci-app.conf` by `switch.sh` and holding
+  `client_max_body_size` plus the two locations: `^~ /_app/immutable/` served off
+  disk from the shared store, and `/` proxied to uvicorn with the SSE-safe
+  settings.
 
-`gzip_static` needs nginx built `--with-http_gzip_static_module`, which — unlike
-plain `gzip` — is not universally compiled in. `switch.sh` asserts it before
-switching, and CI asserts it too.
+Because they are different files a renewal cannot clobber the app config, and
+deploying the app config cannot drop a TLS setting. Both used to live in the
+vhost and the repo's copy silently drifted out of sync with the box; this split
+is what fixes that, and `switch.sh` installs the file (running `nginx -t` first,
+reloading only on change) so it cannot drift again.
+
+**Bootstrap** — add one line inside the vhost's `server` block, once:
+
+```nginx
+include /etc/nginx/ghsci-app.conf;
+```
+
+Assets are served off disk rather than through uvicorn because only nginx can use
+the `.gz` files the build produced — Starlette's `StaticFiles` does no
+precompressed content negotiation, so proxying them would ship every asset raw,
+2954 KiB instead of 885 KiB. `gzip_static` needs nginx built
+`--with-http_gzip_static_module`, which — unlike plain `gzip` — is not
+universally compiled in; `switch.sh` asserts it before switching, and CI asserts
+it too.
 
 **Filesystem permissions.** Releases are hardened to `0750`/`0640`, so nginx
 cannot read them — and must not need to. It serves only `/opt/ghsci/assets`,
@@ -133,20 +147,13 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
 **`ghsci.hpc4ai.unito.it`** (`130.192.212.149`):
 
 - `deploy/systemd/ghsci-api.service` — the one web-serving service.
-  `ghsci-web@.service` is the legacy adapter-node unit, kept installed but
-  disabled only while a pre-static release is still a rollback candidate; it is a
-  *template* pinned to a release id, because the old unit ran out of `current`
-  and would restart into a loop once that symlink pointed at a static release.
 - `deploy/systemd/ghsci-frontend-monitor.{sh,service,timer}` — a public synthetic
   check that **alerts and never restarts**. Every frontend failure (nginx config,
   asset permissions, TLS, a half-applied switch) is one that restarting uvicorn
   cannot repair, and a restart loop would turn a broken page into a broken API.
-- `deploy/nginx/ghsci.hpc4ai.unito.it.conf` — the vhost. Assets off disk, the rest
-  to uvicorn; SSE-safe (`proxy_buffering off` + `proxy_read_timeout 3600s`);
-  `client_max_body_size 1024m`; wildcard cert or certbot. `ghsci-proxy.conf` and
-  `ghsci-static.conf` are shared with the transitional config.
-- `deploy/migrate-to-static.sh` — the one-time cutover from the two-process
-  topology (see below).
+- `deploy/nginx/ghsci-app.conf` — the app's nginx config (assets off disk, the
+  rest to uvicorn, SSE-safe, `client_max_body_size 1024m`), included from the
+  certbot-managed vhost and installed by `switch.sh`.
 - `deploy/.env.production.example` — host `.env` template.
 - `deploy/release.sh`, `deploy/switch.sh`, `deploy/deploy.sh` + `.github/workflows/deploy.yml` —
   **auto-deploy** via immutable releases: a GitHub Actions **self-hosted runner** on the box runs
@@ -308,41 +315,6 @@ Two properties worth knowing:
 pruning decides which releases are retained and marking reads exactly that set.
 Children inherit it via `GHSCI_DEPLOY_LOCK_HELD` instead of taking their own.
 
-### One-time cutover from the two-process topology
-
-`deploy/migrate-to-static.sh <release-id>`. Not something `switch.sh` can do: it
-flips the release *before* nginx would be contracted, so it can never be the
-thing that decides Node is safe to stop.
-
-Neither naive order works. Remove Node first and the live nginx points at a dead
-`:3000`; install the final nginx first and it proxies everything to a uvicorn
-that, in the *old* release, has no frontend mounted. So both serve for one
-window and every request prefers the new path:
-
-1. **Pin the legacy unit to its release** — before `current` moves. The old
-   `ghsci-web.service` ran out of `current`; after the flip that points at a
-   static release with no `index.js`, so a crash or reboot would restart it into
-   a loop. `ghsci-web@<id>.service` cannot be invalidated by the flip.
-2. **Install the transitional nginx** — `/api` and `/api/*` to uvicorn, assets
-   from the store falling back to `@legacy`, everything else to uvicorn falling
-   back to `@legacy` on 404.
-3. **Publish assets and switch** (`switch.sh`, which does both in that order).
-4. **Validate through the public host** — shell, deep link, API, the `Accept: */*`
-   guard, a referenced asset with its cache and compression headers, and a
-   missing asset returning 404 rather than the shell.
-5. **Contract nginx** to the final topology — one line differs, the `try_files`
-   fallback.
-6. **Validate again.** Until now every check could have been satisfied by the
-   legacy server behind `@legacy`; only this pass proves the static path stands
-   on its own.
-7. **Stop Node**, last.
-
-`--status` reports where a box currently sits. Rollback reads `frontend_runtime`
-from the manifest, where **absent means `node`**: every release built before this
-predates the field, and defaulting the other way would point nginx at a uvicorn
-that cannot serve the SPA. Keep `ghsci-web@.service` installed but disabled until
-no adapter-node release remains under `releases/`.
-
 ### One-time migration to this layout
 
 It cannot bootstrap itself: the drain barrier cannot protect the deploy that
@@ -350,7 +322,6 @@ introduces it. With no run in flight and no worker alive:
 
 ```bash
 sudo systemctl stop ghsci-watchdog.timer ghsci-api
-sudo systemctl stop 'ghsci-web*' 2>/dev/null || true   # legacy, if still present
 git clone --bare <repo> /opt/ghsci/source.git
 # --bare omits remote.origin.fetch, so origin/main would never exist:
 git -C /opt/ghsci/source.git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'

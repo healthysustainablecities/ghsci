@@ -1,5 +1,5 @@
 name: Collect logs
-# Dump the ghsci-api / ghsci-web / ghsci-watchdog systemd journals as a downloadable
+# Dump the ghsci-api / ghsci-watchdog / ghsci-frontend-monitor journals as a downloadable
 # artifact. Runs on the self-hosted runner (which lives ON the server), so logs can be
 # pulled WITHOUT SSH. Trigger: Actions tab -> "Collect logs" -> Run workflow, or
 # `gh workflow run logs.yml -f since='2 hours ago'`. Download with `gh run download`.
@@ -23,11 +23,8 @@ jobs:
           out="$RUNNER_TEMP/ghsci-logs"
           mkdir -p "$out"
           { echo "runner user: $(whoami)"; id; } > "$out/_runner.txt"
-          # ghsci-web* is the legacy adapter-node unit, present only while a
-          # pre-static release is still a rollback candidate; the glob matches
-          # the pinned ghsci-web@<id> instances and quietly finds nothing once
-          # they are gone. ghsci-frontend-monitor logs the public synthetic check.
-          for u in ghsci-api 'ghsci-web*' ghsci-watchdog ghsci-frontend-monitor; do
+          # ghsci-frontend-monitor logs the public synthetic check.
+          for u in ghsci-api ghsci-watchdog ghsci-frontend-monitor; do
             # Try WITHOUT sudo first (works if the runner is in the systemd-journal/adm
             # group), then non-interactive sudo (-n, never prompts). Note in the file if
             # neither works so the fix is obvious.
