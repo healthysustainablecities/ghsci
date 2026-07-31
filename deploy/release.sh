@@ -204,6 +204,7 @@ SMOKE_PORT="$("$V/python" -c \
 # the obviously stateful ones. `lineage.file_path` defaults to `logs/openlineage`
 # and is how this was discovered.
 ( cd / && env -i PATH="/usr/bin:/bin" HOME="$SMOKE_DIR" \
+    GHSCI_CODE_VERSION="$CODE_VERSION" \
     GHSCI_STORAGE__DATA_DIR="$SMOKE_DIR/data" \
     GHSCI_STORAGE__UPLOADS_DIR="$SMOKE_DIR/uploads" \
     GHSCI_CACHE__DIR="$SMOKE_DIR/cache" \
