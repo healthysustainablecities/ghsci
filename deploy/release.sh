@@ -199,10 +199,15 @@ SMOKE_DIR="$(mktemp -d)"
 SMOKE_PORT="$("$V/python" -c \
   'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')"
 # Run from / so nothing can resolve out of the (hidden) source tree by cwd.
+# That makes every RELATIVE default in DeploymentConfig resolve against /, which
+# is not writable — so each one has to be pinned into $SMOKE_DIR above, not just
+# the obviously stateful ones. `lineage.file_path` defaults to `logs/openlineage`
+# and is how this was discovered.
 ( cd / && env -i PATH="/usr/bin:/bin" HOME="$SMOKE_DIR" \
     GHSCI_STORAGE__DATA_DIR="$SMOKE_DIR/data" \
     GHSCI_STORAGE__UPLOADS_DIR="$SMOKE_DIR/uploads" \
     GHSCI_CACHE__DIR="$SMOKE_DIR/cache" \
+    GHSCI_LINEAGE__FILE_PATH="$SMOKE_DIR/lineage" \
     GHSCI_SERVER__FRONTEND_DIR="$R/web/build" \
     GHSCI_SERVER__SERVE_FRONTEND=true \
     GHSCI_SERVER__ENABLE_DOCS=false \
