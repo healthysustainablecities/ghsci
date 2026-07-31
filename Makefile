@@ -41,8 +41,8 @@ help:
 	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
 	@echo "  shell            open a subshell with the venv activated"
 	@echo ""
-	@echo "  dev              API (auto-reload) + Vite dev server (http://localhost:5173)"
-	@echo "  run              built API + SvelteKit node server (http://localhost:3000)"
+	@echo "  dev              API (auto-reload) + Vite dev server (http://localhost:5180)"
+	@echo "  run              built API serving the SPA too (http://localhost:8000)"
 	@echo "  stop             kill the dev/run stack (uvicorn + vite) + orphaned workers"
 
 # --- per-tier targets -------------------------------------------------------
@@ -155,7 +155,9 @@ reset-data:
 	@cp .env.example .env && echo "Created .env from .env.example — edit as needed."
 
 # Fast dev inner loop: API (auto-reload) + Vite dev server (proxies /api). No
-# build needed — open the Vite URL it prints (http://localhost:5173).
+# build needed — open the Vite URL it prints (http://localhost:5180; the port is
+# pinned with strictPort in svelte/vite.config.ts so a clash fails loudly rather
+# than drifting to another project's dev server).
 dev: .env
 	@set -a; . ./.env; set +a; \
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
@@ -164,14 +166,19 @@ dev: .env
 	npm --prefix svelte run dev & \
 	wait
 
-# Built single-origin run: API + SvelteKit node server (which proxies /api).
-# Run `cd svelte && npm run build` first, then open http://localhost:3000.
+# Built run: ONE process. FastAPI serves the built SPA as well as the API, so
+# there is no Node server and no proxy hop. Run `cd svelte && npm run build`
+# first, then open http://localhost:8000.
+#
+# SERVE_FRONTEND=true makes a missing or unbuilt frontend a startup failure
+# rather than a healthy API with no UI — which is what you want from a target
+# whose entire purpose is to serve the UI.
 run: .env
 	@set -a; . ./.env; set +a; \
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
 	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
+	GHSCI_SERVER__FRONTEND_DIR=svelte/build GHSCI_SERVER__SERVE_FRONTEND=true \
 	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 & \
-	node svelte/build & \
 	wait
 
 # Stop a running dev/run stack AND any orphaned apply workers (which otherwise

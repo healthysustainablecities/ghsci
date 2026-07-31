@@ -1,0 +1,32 @@
+[Unit]
+# LEGACY — the adapter-node web server, kept only so a rollback to a pre-static
+# release has something to start. A migrated box installs this unit but leaves it
+# disabled; delete it once no adapter-node release remains under releases/.
+#
+# A TEMPLATE, instantiated with a release id: `ghsci-web@<release-id>.service`.
+# The old unit ran out of /opt/ghsci/current, which is exactly wrong here: after
+# the migration `current` points at a static release containing no Node server, so
+# a crash or a reboot would restart this against a build/ with no index.js and
+# fail in a loop. Pinning to the release directory means it either runs the code
+# it was started for or does not run at all.
+Description=GHSCI web (legacy SvelteKit adapter-node) for release %i
+After=network-online.target ghsci-api.service
+Wants=network-online.target
+# Pruning the release should stop this unit, not leave it flapping.
+ConditionPathExists=/opt/ghsci/releases/%i/web/build/index.js
+
+[Service]
+Type=simple
+User=ghsci
+WorkingDirectory=/opt/ghsci/releases/%i
+EnvironmentFile=/opt/ghsci/.env
+# See ghsci-api.service — release-local, loaded last, missing-is-fine.
+EnvironmentFile=-/opt/ghsci/releases/%i/release.env
+# NOTE: confirm the node path on the box (`which node`); nvm installs outside /usr/bin.
+# adapter-node output is self-contained; runs the built server at web/build/index.js.
+ExecStart=/usr/bin/node /opt/ghsci/releases/%i/web/build
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

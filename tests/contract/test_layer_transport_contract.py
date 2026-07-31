@@ -17,7 +17,9 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci.api.layer_registry import MAX_TILE_ZOOM
 from ghsci.api.layers_service import build_layers_manifest
+from ghsci.api.map_generation import MapGeneration
 from ghsci.storage.ids import (
     DataSourceId,
     FeatureTypeId,
@@ -187,6 +189,112 @@ def test_build_layers_manifest_parity(project_backend: Any) -> None:
     assert manifest.has_data is True
     # z-order: region (10) before grid_cell (20).
     assert [e.type_slug for e in manifest.layers] == ["region", "grid_cell"]
+
+
+def _seed_sample_point(backend: Any) -> None:
+    """One ``sample_point`` — an ``mvt``-transport layer, so its zoom range comes
+    from a tile source rather than a GeoJSON fetch."""
+    feature_type = _register_type(backend, slug="sample_point")
+    source = _source(backend, slot="sample_points", role="custom")
+    backend.feature.bulk_insert_features(
+        [
+            _write(
+                ftype_id=feature_type,
+                slug="sample_point",
+                src_id=source,
+                ref="sample-1",
+            )
+        ]
+    )
+
+
+@pytest.mark.contract
+def test_manifest_prefers_matching_pmtiles_generation(project_backend: Any) -> None:
+    backend = project_backend
+    _seed_sample_point(backend)
+    generation = MapGeneration(
+        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
+    )
+    run_id = generation.apply_run_id
+    backend.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="serving",
+        storage_uri=(Path("/tmp") / f"{run_id}.pmtiles").as_uri(),
+        format="pmtiles",
+        metadata_json={
+            "type_slug": "sample_point",
+            "data_generation": str(run_id),
+            "minzoom": 0,
+            "maxzoom": 14,
+        },
+    )
+
+    manifest = build_layers_manifest(
+        backend,
+        project_id=ProjectId(uuid4()),
+        generation=generation,
+    )
+    [layer] = manifest.layers
+    assert layer.transport == "mvt"
+    assert layer.pmtiles_url is not None
+    assert layer.pmtiles_url.endswith(f"sample_point.pmtiles?v={generation.version}")
+    # Dynamic tiles stay advertised as a fail-open fallback.
+    assert layer.tile_url_template is not None
+    # The advertised ceiling is the ARCHIVE's, read back from what was built —
+    # not the dynamic route's deeper maximum. A client told 22 here would ask
+    # this z14 archive for z15 tiles it does not contain and the layer would
+    # vanish on zoom-in instead of overzooming z14.
+    assert layer.maxzoom == 14
+    assert layer.maxzoom != MAX_TILE_ZOOM
+
+
+@pytest.mark.contract
+def test_manifest_zoom_ceiling_without_an_archive(project_backend: Any) -> None:
+    """Layers served dynamically advertise the tile ROUTE's maximum, and a layer
+    that is not tiled at all advertises none."""
+    backend = project_backend
+    _seed(backend)
+    _seed_sample_point(backend)
+
+    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
+    by_slug = {entry.type_slug: entry for entry in manifest.layers}
+    assert by_slug["sample_point"].transport == "mvt"
+    assert by_slug["sample_point"].maxzoom == MAX_TILE_ZOOM
+    assert by_slug["region"].transport == "geojson"
+    assert by_slug["region"].maxzoom is None
+
+
+@pytest.mark.contract
+def test_manifest_states_no_ceiling_for_an_archive_missing_zoom_metadata(
+    project_backend: Any,
+) -> None:
+    """An archive registered without a usable ``maxzoom`` yields ``None`` — the
+    manifest never invents a ceiling. Guessing high hides nothing but requests
+    absent tiles (the disappearing layer); guessing low hides real detail."""
+    backend = project_backend
+    _seed_sample_point(backend)
+    generation = MapGeneration(
+        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
+    )
+    backend.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="serving",
+        storage_uri=(Path("/tmp") / "no-zooms.pmtiles").as_uri(),
+        format="pmtiles",
+        metadata_json={
+            "type_slug": "sample_point",
+            "data_generation": generation.data_generation,
+        },
+    )
+
+    manifest = build_layers_manifest(
+        backend, project_id=ProjectId(uuid4()), generation=generation
+    )
+    [layer] = manifest.layers
+    assert layer.pmtiles_url is not None
+    assert layer.maxzoom is None
 
 
 @pytest.mark.contract

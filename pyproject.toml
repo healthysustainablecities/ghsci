@@ -10,12 +10,24 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     # --- Core (M0+) -----------------------------------------------------------
-    # M0+ — spatial extension required (>= 1.1). 1.5.3 EXCLUDED: a spatial
-    # checkpoint regression ("Unsupported geometry type in legacy geometry")
-    # fatally invalidates the project DB mid-apply (reproduced: full Las Palmas
-    # apply succeeds 54/54 on 1.5.2, fails at sample_points on 1.5.3). Skips only
-    # the broken patch — 1.5.2 now, 1.5.4+ auto-adopted when the fix lands.
-    "duckdb>=1.5.0,!=1.5.3",
+    # M0+ — spatial extension required (>= 1.1). EXACT pin, deliberately: 1.5.3
+    # fatally invalidated the project DB mid-apply ("Unsupported geometry type in
+    # legacy geometry" — full Las Palmas succeeds 54/54 on 1.5.2, fails at
+    # sample_points on 1.5.3), and the previous `>=1.5.0,!=1.5.3` range silently
+    # floated production onto 1.5.4, which nothing had gated on. A range is how
+    # that happened; an exact pin is how it stops.
+    #
+    # Re-pinning is a MEASURED act, not a version bump: run
+    # `python -m ghsci.tools.duckdb_geometry_probe` and read its gate cell first.
+    #
+    # NOTE the two knobs are independent. Geometry shredding — the suspected
+    # trigger — is only ever WRITTEN when DuckDB's `storage_compatibility_version`
+    # is v1.5.0+, and it defaults to v0.10.2. GHSCI never raises it, so project
+    # DBs are unshredded (verified: `pragma_storage_info` reports GEOMETRY
+    # segments on a real 33,598-sample-point project). `connection.py` also sets
+    # `geometry_minimum_shredding_size = -1`, which is belt-and-braces: it keeps
+    # shredding off even if the storage version is ever raised.
+    "duckdb==1.5.5",
     "pydantic[email]>=2.13.0",         # M1+ IDL pipeline (everywhere)
     "pydantic-settings>=2.14.0",       # M1 DeploymentConfig
     "pyyaml>=6.0.3",                   # M1 ProjectConfig YAML import/export
@@ -133,6 +145,13 @@ ignore = [
 "tests/**" = ["T20"]
 # CLI scripts under scripts/ are stdout-driven by design.
 "scripts/**" = ["T20"]
+# Operator tools shipped inside the wheel (so a release gate can run them from
+# the installed artifact rather than a source tree). Same contract as scripts/:
+# stdout IS the interface — the geometry probe emits one JSON line per cell.
+# TID251: the probe measures DuckDB itself, so it must import it; it is
+# deliberately standalone and imports nothing from ghsci, which is what lets a
+# throwaway virtualenv run it by file path.
+"src/ghsci/tools/**" = ["T20", "TID251"]
 # v2 DuckDB adapter (M3 migration runner + M4 storage adapter) — the
 # only legal importer of duckdb in the v2 architecture per
 # 03_STORAGE_ABSTRACTION.md.

@@ -9,6 +9,7 @@
 	import { goto } from '$app/navigation';
 	import { Check, CircleDashed, RotateCw, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
+	import { api } from '$lib/api/client';
 	import { triggerProjectApply } from '$lib/api/assets';
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { problemMessage } from '$lib/api/submit';
@@ -23,14 +24,24 @@
 		layerGeojsonQuery,
 		layersManifestQuery,
 		runProgressQuery,
-		runFailuresQuery,
 		RUN_TERMINAL,
 		type LayerManifestEntry
 	} from '$lib/api/layers';
+	import {
+		failurePresentation,
+		runDiagnosticsQuery,
+		technicalDetails,
+		type FailedStep
+	} from '$lib/api/diagnostics';
+	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { aoiBounds } from '$lib/components/map/aoi';
 	import { runProgressCount } from '$lib/api/runProgress';
 	import BuildActions from '$lib/components/explore/BuildActions.svelte';
-	import { stepDescription } from '$lib/components/explore/pipelineSteps';
+	import {
+		roleFromNodeRef,
+		stepDescription,
+		stepLabel
+	} from '$lib/components/explore/pipelineSteps';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import LayerMap from '$lib/components/explore/LayerMap.svelte';
 	import LayerPanel from '$lib/components/explore/LayerPanel.svelte';
@@ -107,20 +118,50 @@
 	// we can see (the task list lands a beat after the run row).
 	const totalSteps = $derived(counts ? applyProgress.total : steps.length);
 
-	// On a failed build, fetch the failing steps so the UI can name which step
-	// failed and why (only the last run, only in the failed state — not polled).
+	// On a failed build, fetch the run's diagnostics: each failed step already
+	// joined to the incident that explains it, plus the root cause. Not polled —
+	// a run with diagnostics is terminal. Replaces deriving failures from the
+	// task list, whose only failure detail was a raw exception string.
 	const failedRunId = $derived(dataState === 'failed' ? (m?.last_run?.run_id ?? null) : null);
-	const failures = runFailuresQuery(() => failedRunId);
-	const failedSteps = $derived(failures.data ?? []);
+	const diagnostics = runDiagnosticsQuery(() => failedRunId);
+	const failedSteps = $derived(diagnostics.data?.failed_steps ?? []);
+	const rootIncident = $derived(diagnostics.data?.root_incident ?? null);
 	const summaryFailure = $derived(
 		applyError ?? m?.last_run?.error ?? 'The last build did not complete.'
 	);
-	const firstFailureError = $derived(failedSteps[0]?.error ?? summaryFailure);
+	// When one shared cause took down every step (a worker crash, a storage
+	// fatal), show it ONCE rather than repeating the same paragraph per step.
+	const sharedCause = $derived(
+		failedSteps.length > 0 && failedSteps.every((s) => s.from_run_root) ? failedSteps[0] : null
+	);
+	const shownSteps = $derived(sharedCause ? [sharedCause] : failedSteps);
+	// The primary action is the most restrictive one any failed step demands: a
+	// single invalidated step means the whole run's answer is "rebuild", never
+	// "retry", regardless of what its siblings reported.
+	const primary = $derived(
+		failedSteps.find((s) => s.database_invalidated) ??
+			failedSteps.find((s) => !failurePresentation(s).showRetry) ??
+			failedSteps[0] ??
+			null
+	);
+	const primaryPresentation = $derived(primary ? failurePresentation(primary) : null);
+	const showRetry = $derived(primaryPresentation ? primaryPresentation.showRetry : true);
+	const showRebuild = $derived(primaryPresentation?.showRebuild ?? false);
+	let rebuildOpen = $state(false);
+	let rebuilding = $state(false);
+	let detailsOpen = $state(false);
+
+	function stepName(step: FailedStep): string {
+		return stepLabel(roleFromNodeRef(step.node_ref));
+	}
 
 	function isMissingGtfsDate(error: string | null | undefined): boolean {
 		return !!error && /GTFS.+representative_date|representative service date/i.test(error);
 	}
 
+	// The one message-level special case worth keeping: a missing GTFS
+	// representative date is common, self-inflicted and precisely fixable, and
+	// the raw error does not say where to fix it.
 	function friendlyFailure(error: string): string {
 		if (isMissingGtfsDate(error)) {
 			return 'Public transport is missing a representative service date. Choose a typical service day in Public transport settings, then retry the build.';
@@ -128,12 +169,41 @@
 		return error;
 	}
 
+	function stepMessage(step: FailedStep): string {
+		return friendlyFailure(step.user_message || step.technical_summary || 'This step failed.');
+	}
+
+	const firstFailureError = $derived(
+		primary ? primary.technical_summary || primary.user_message : summaryFailure
+	);
+
 	function failureSettingsHref(error: string | null | undefined): string {
 		return isMissingGtfsDate(error) ? '/settings/gtfs' : '/settings/general';
 	}
 
 	function failureSettingsLabel(error: string | null | undefined): string {
 		return isMissingGtfsDate(error) ? 'Edit public transport' : 'Edit configuration';
+	}
+
+	// Rebuild: destroys derived data + run history, keeps the project, its
+	// configuration, snapshots and incidents. Confirmed, because it is not
+	// undoable — and then re-applies, since an emptied project with no build is
+	// not a state anyone wants to be left in.
+	async function rebuildProjectData() {
+		if (!projectStore.id) return;
+		rebuilding = true;
+		try {
+			const { error } = await api.POST('/api/v1/projects/{project_id}/reset', {
+				params: { path: { project_id: projectStore.id } }
+			});
+			if (error) throw new Error(problemMessage(error));
+			await qc.invalidateQueries({ queryKey: queryKeys.layersAll() });
+			await triggerApply();
+		} catch (err) {
+			applyError = err instanceof Error ? err.message : String(err);
+		} finally {
+			rebuilding = false;
+		}
 	}
 
 	// Actively building: posting the apply, our run is non-terminal, or the server
@@ -390,20 +460,24 @@
 			{/if}
 		</div>
 	{:else if applyError || dataState === 'failed'}
+		<!-- One title, one explanation, one primary action. The raw exception is
+				 NEVER rendered here — it lives in the collapsed technical panel, because
+				 a DuckDB stack message beside a Retry button told users nothing and
+				 invited an action that could not work. -->
 		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-			<p class="text-destructive max-w-md text-sm font-medium">Build failed</p>
-			<!-- Show the per-step detail when we have it (friendly label + reason), else a
-					single summary line — never both, so the message isn't duplicated. -->
-			{#if failedSteps.length > 0}
+			<p class="text-destructive max-w-md text-sm font-medium">
+				{primaryPresentation?.title ?? 'Build failed'}
+			</p>
+			{#if shownSteps.length > 0}
 				<ul
 					class="bg-muted/30 max-h-48 w-full max-w-md space-y-2 overflow-auto rounded-lg border p-3 text-left"
 				>
-					{#each failedSteps as f (f.step + f.error)}
+					{#each shownSteps as f (f.task_id)}
 						<li class="text-xs">
-							<span class="text-destructive font-medium capitalize">{f.step}</span>
-							<span class="text-muted-foreground block font-mono break-words whitespace-pre-wrap">
-								{friendlyFailure(f.error)}
-							</span>
+							{#if !sharedCause}
+								<span class="text-destructive font-medium capitalize">{stepName(f)}</span>
+							{/if}
+							<span class="text-muted-foreground block break-words">{stepMessage(f)}</span>
 						</li>
 					{/each}
 				</ul>
@@ -412,18 +486,72 @@
 					{friendlyFailure(summaryFailure)}
 				</p>
 			{/if}
+
 			<div class="flex items-center gap-3">
-				<Button size="sm" onclick={() => triggerApply()} class="gap-1.5">
-					<RotateCw class="size-3.5" /> Retry
-				</Button>
-				<a
-					href={failureSettingsHref(firstFailureError)}
-					class="text-muted-foreground text-xs underline"
-				>
-					{failureSettingsLabel(firstFailureError)}
-				</a>
+				{#if showRetry}
+					<Button size="sm" onclick={() => triggerApply()} class="gap-1.5">
+						<RotateCw class="size-3.5" /> Retry
+					</Button>
+				{/if}
+				{#if showRebuild}
+					<Button
+						size="sm"
+						variant="destructive"
+						disabled={rebuilding}
+						onclick={() => (rebuildOpen = true)}
+						class="gap-1.5"
+					>
+						<RotateCw class="size-3.5" />
+						{rebuilding ? 'Rebuilding…' : 'Rebuild project data'}
+					</Button>
+				{/if}
+				{#if primaryPresentation?.action === 'settings' || !primaryPresentation}
+					<a
+						href={failureSettingsHref(firstFailureError)}
+						class="text-muted-foreground text-xs underline"
+					>
+						{failureSettingsLabel(firstFailureError)}
+					</a>
+				{:else if primaryPresentation.action === 'operator'}
+					<span class="text-muted-foreground text-xs">
+						Contact your GHSCI operator with the details below.
+					</span>
+				{/if}
 			</div>
+
+			{#if primary}
+				<!-- Disclosure, not the default view: an operator needs the incident id
+						 and versions to act; a user needs neither to understand what happened. -->
+				<details
+					bind:open={detailsOpen}
+					class="text-muted-foreground w-full max-w-md text-left text-xs"
+				>
+					<summary class="cursor-pointer select-none">Technical details</summary>
+					<div class="bg-muted/30 mt-2 space-y-1 rounded-lg border p-3">
+						{#each technicalDetails(primary, rootIncident) as line (line)}
+							<p class="break-words">{line}</p>
+						{/each}
+						<Button
+							size="sm"
+							variant="ghost"
+							class="mt-1 h-7 px-2"
+							onclick={() =>
+								navigator.clipboard?.writeText(technicalDetails(primary, rootIncident).join('\n'))}
+						>
+							Copy details
+						</Button>
+					</div>
+				</details>
+			{/if}
 		</div>
+
+		<ConfirmDialog
+			bind:open={rebuildOpen}
+			title="Rebuild project data?"
+			description="Deletes this project's built data and its run history, then builds it again from your configuration. Your project, its configuration, saved snapshots and the incident record of this failure are all kept. This cannot be undone."
+			confirmLabel="Rebuild"
+			onconfirm={rebuildProjectData}
+		/>
 	{:else if m?.has_data}
 		<!-- Indicator computation does NOT touch the map (it reads the same ingested
 			 layers), so Explore just shows the map during a compute. The top-bar badge

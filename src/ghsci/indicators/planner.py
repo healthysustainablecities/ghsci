@@ -167,15 +167,11 @@ def _resolve_schedulable_indicator_slugs(
         if cached is not None:
             return cached
         try:
-            rows = project_backend.feature.list_current_features(
-                feature_type_slug=feature_type_slug,
-                scenario_id=None,
-                # Presence probe only — fetch one row, not the whole layer.
-                limit=1,
+            present = bool(
+                project_backend.feature.exists_current_feature_type(feature_type_slug)
             )
         except (AttributeError, NotImplementedError):
-            rows = []
-        present = bool(rows)
+            present = False
         _feature_presence[feature_type_slug] = present
         return present
 
@@ -212,16 +208,14 @@ def _resolve_schedulable_indicator_slugs(
         (attribute_key, feature_type_slug). Treats repository errors as "not
         present" — better to under-schedule than crash the planner."""
         try:
-            rows = project_backend.observation.list_current_observations(
-                attribute_key=attribute_key,
-                feature_type_slug=feature_type_slug,
-                scenario_id=None,
-                # Presence probe only — fetch one row, not the whole table.
-                limit=1,
+            return bool(
+                project_backend.observation.exists_current_observation(
+                    attribute_key=attribute_key,
+                    feature_type_slug=feature_type_slug,
+                )
             )
         except (AttributeError, NotImplementedError):
             return False
-        return bool(rows)
 
     def _observation_input_ok(inp: ObservationInput) -> bool:
         if not inp.required:

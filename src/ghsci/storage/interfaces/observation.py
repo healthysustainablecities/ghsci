@@ -110,6 +110,18 @@ class ObservationRepository(Protocol):
         observations don't outlive their feature. Idempotent."""
         ...
 
+    def exists_current_observation(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+    ) -> bool:
+        """Whether a current observation exists for the feature type/key.
+
+        This is a scalar planning/readiness probe. Implementations must not
+        materialize ``ObservationRow`` objects to answer it.
+        """
+
     def list_current_observations(
         self,
         *,

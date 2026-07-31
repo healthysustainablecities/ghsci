@@ -16,11 +16,11 @@ The full target architecture is in [`docs/architecture/`](docs/architecture/) �
 
 - **Python 3.12+**
 - **DuckDB ≥ 1.5.0** (≠ 1.5.3) with the spatial extension (auto-installed at runtime)
-- **Node.js 20+** (for the SvelteKit frontend)
+- **Node.js 22** (build-time only — Vite, svelte-check, vitest; pinned by `svelte/.node-version`. Nothing at runtime executes JavaScript.)
 
 ## Quick start
 
-GHSCI runs as **two processes**: the FastAPI **API** (uvicorn) and the SvelteKit **web** UI. The web server is the single public origin and proxies `/api` to the API, so there is no CORS to configure and no Docker.
+GHSCI runs as **one web-serving process**: the FastAPI **API** (uvicorn), which serves the built SvelteKit SPA as well. The browser is same-origin, so there is no CORS to configure and no Docker.
 
 ```bash
 # Clone
@@ -40,9 +40,11 @@ npm --prefix svelte install
 make dev
 ```
 
-Open the Vite URL it prints. If the landing page renders, search for a city and you have a working install. `Ctrl-C` stops both processes; `make stop` clears any orphaned apply workers.
+Open the Vite URL it prints (http://localhost:5180). If the landing page renders, search for a city and you have a working install. `Ctrl-C` stops both; `make stop` clears any orphaned apply workers.
 
-For a built single-origin run and remote/HTTPS deployment (systemd, TLS), see **[`docs/DEPLOY.md`](docs/DEPLOY.md)**.
+(`make dev` still runs two processes — uvicorn and the Vite dev server — because Vite is what gives you HMR. It is the *deployment* that is one process.)
+
+For a built run (`make run`, one process on http://localhost:8000) and remote/HTTPS deployment (systemd, nginx, TLS), see **[`docs/DEPLOY.md`](docs/DEPLOY.md)**.
 
 ## Configuration
 
@@ -54,8 +56,8 @@ cp .env.example .env
 
 Everything has a working local default — `.env` is optional for a local run. The two namespaces:
 
-- `GHSCI_*` → the backend/API (`DeploymentConfig`; `GHSCI_<section>__<field>`). `GHSCI_STORAGE__DATA_DIR` (default `./data`) is the single storage location — DuckDB paths and the upload sandbox derive from it.
-- bare vars (`PORT`, `ORIGIN`, …) → the web server.
+- One namespace: `GHSCI_<section>__<field>`, read into `DeploymentConfig`. `GHSCI_STORAGE__DATA_DIR` (default `./data`) is the single storage location — DuckDB paths and the upload sandbox derive from it.
+- `GHSCI_SERVER__FRONTEND_DIR` points the API at the built SPA; `GHSCI_SERVER__SERVE_FRONTEND=true` makes a missing build a startup failure instead of a healthy API with no UI. (There used to be a second, bare namespace — `PORT`, `ORIGIN`, … — for the SvelteKit node server; that process is gone.)
 
 For heavier geocoding set your own Nominatim `User-Agent` with a real contact — see the comments in `.env.example`.
 
@@ -64,7 +66,7 @@ For heavier geocoding set your own Nominatim `User-Agent` with a real contact �
 ```bash
 make help             # list test & quality targets
 make dev              # API + Vite dev server (fast inner loop)
-make run              # built single-origin run (cd svelte && npm run build first)
+make run              # built run, one process (cd svelte && npm run build first)
 make stop             # stop the dev/run stack + orphaned apply workers
 ```
 
@@ -91,11 +93,14 @@ make generate-api     # regenerate openapi.json + the typed frontend client afte
 ```bash
 cd svelte
 npm install
-npm run dev           # vite dev server
+npm run dev           # vite dev server (:5180, proxies /api to :8000)
 npm run check         # svelte-check (typecheck)
 npm run lint          # prettier --check + eslint
-npm run build
+npm run build         # adapter-static -> build/, with index.html + .gz/.br
 ```
+
+The build is a directory of static files with no runtime dependencies — FastAPI
+serves it, and in production nginx serves the hashed assets straight off disk.
 
 ## Implementation posture
 

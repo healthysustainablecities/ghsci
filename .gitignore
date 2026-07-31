@@ -9,14 +9,14 @@
 # Documentation build artifacts
 # IDE and system files
 # Keep required directories but ignore their contents
-# Lock files (optional - some teams prefer to commit these)
+# Lock files: uv.lock IS committed. A reproducible release installs from it
+# (uv export --locked --generate-hashes), so a fresh clone must carry it.
 # Log files (but keep the logs directory)
 # Output files (but keep the output directory)
 # Python-generated files
 # Test and demo outputs
 # Virtual environments
 # Working directory contents (but keep the working directory)
-uv.lock
 *.duckdb
 *.egg-info
 *.plan.md

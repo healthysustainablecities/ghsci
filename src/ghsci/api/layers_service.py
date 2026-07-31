@@ -12,7 +12,7 @@ import functools
 import hashlib
 import json
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -20,11 +20,17 @@ from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.api.layer_registry import (
     GEOJSON_MAX_FEATURES,
     LAYER_REGISTRY,
+    MAX_TILE_ZOOM,
     LayerStyle,
     TransportHint,
 )
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import ProjectBackend
+
+if TYPE_CHECKING:
+    # Import-time only: ``map_generation`` imports ``manifest_schema_version``
+    # from this module, so the runtime edge points one way (identity → manifest).
+    from ghsci.api.map_generation import MapGeneration
 
 _log = logging.getLogger("ghsci.api.layers")
 
@@ -67,6 +73,13 @@ class LayerManifestEntry(BaseModel):
     color: str
     z_index: int
     minzoom: int
+    maxzoom: int | None = None
+    """The deepest zoom this layer's tiles actually exist at — the ARCHIVE's
+    maximum when served from PMTiles, the dynamic route's own maximum otherwise,
+    and ``None`` for a non-tiled (GeoJSON) layer. The client must render from
+    this rather than assume a maximum: asking an archive for tiles above its top
+    zoom returns nothing and the layer disappears, instead of overzooming the
+    last zoom it does have."""
     cluster: bool
     default_visible: bool
     scenario_aware: bool
@@ -82,6 +95,7 @@ class LayerManifestEntry(BaseModel):
     is delivered as viewport-subset MVT tiles. See ``ChoroplethStats``."""
     geojson_url: str | None = None
     tile_url_template: str | None = None
+    pmtiles_url: str | None = None
 
 
 class LastRun(BaseModel):
@@ -98,9 +112,9 @@ class LayersManifestResponse(BaseModel):
     project_id: str
     scenario_id: str | None = None
     version: str | None = None
-    """The ``config_hash`` of the config that produced the live data (the latest
-    succeeded/partial run's snapshot). Doubles as the map's cache key — it changes
-    whenever the data is rebuilt from a different config."""
+    """Opaque immutable map-generation key: config hash + successful apply run
+    identity + manifest-schema identity. It changes on every data rebuild,
+    including source refreshes whose project configuration is unchanged."""
     has_data: bool
     layers: list[LayerManifestEntry]
     pipeline_running: bool = False
@@ -196,27 +210,45 @@ def _choropleth_stats(
 
 @functools.lru_cache(maxsize=1)
 def manifest_schema_version() -> str:
-    """A short fingerprint of the manifest's STRUCTURE — the JSON schema of
-    ``LayersManifestResponse`` and its nested models. Folded into the materialized-
-    manifest cache key (`manifest_cache_version`) so that adding / removing / renaming
-    / retyping ANY manifest field (e.g. a new ``choropleth_stats``) changes the key and
-    forces a rebuild, even though the config — and thus ``config_hash`` — is unchanged.
+    """Fingerprint the response structure and layer-presentation registry.
+
+    A schema change or a policy change (visibility, zoom, transport, style) must
+    invalidate the materialized manifest even when project data is unchanged.
 
     This is what `validate-on-read` alone can't do: a newly-ADDED optional field is
     absent from an old cached blob yet still validates (defaults to None), so the stale
-    blob would be served. Keying on the schema fingerprint invalidates it proactively.
-    Computed once per process."""
-    blob = json.dumps(LayersManifestResponse.model_json_schema(), sort_keys=True)
+    blob would be served. Registry-only changes are also schema-valid, so they need
+    proactive invalidation too. Computed once per process."""
+    identity = {
+        "schema": LayersManifestResponse.model_json_schema(),
+        "registry": {
+            slug: style.model_dump(mode="json")
+            for slug, style in sorted(LAYER_REGISTRY.items())
+        },
+    }
+    blob = json.dumps(identity, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
 
-def manifest_cache_version(config_hash: str) -> str:
-    """The materialized-manifest cache identity = the DATA version (``config_hash``)
-    combined with the manifest STRUCTURE version, so a manifest-shape change
-    invalidates stale rows with no config change. Also the opaque token the client
-    appends to tile URLs (cache-bust) and uses to re-seed the panel — both treat it as
-    an equality token, so a composite value is transparent to them."""
-    return f"{config_hash}.{manifest_schema_version()}"
+def _tile_maxzoom(
+    transport: TransportHint, archive: dict[str, Any] | None
+) -> int | None:
+    """The deepest zoom this layer's tiles actually exist at.
+
+    A PMTiles-served layer is bounded by what tippecanoe BUILT, read back from
+    the archive's registered metadata — never assumed. A dynamically served
+    layer is bounded by the tile route itself. GeoJSON isn't tiled at all.
+
+    An archive registered without a usable ``maxzoom`` gets ``None`` rather than
+    a guess: an invented ceiling either hides zooms the archive has or requests
+    tiles it doesn't, and the second one makes the layer vanish.
+    """
+    if transport != "mvt":
+        return None
+    if archive is None:
+        return MAX_TILE_ZOOM
+    maxzoom = archive.get("maxzoom")
+    return int(maxzoom) if isinstance(maxzoom, int) else None
 
 
 def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
@@ -237,7 +269,7 @@ def build_layers_manifest(
     *,
     project_id: ProjectId,
     scenario_id: ScenarioId | None = None,
-    version: str | None = None,
+    generation: MapGeneration | None = None,
     data_state: AnalysisStatus = "current",
     last_run: LastRun | None = None,
 ) -> LayersManifestResponse:
@@ -252,6 +284,21 @@ def build_layers_manifest(
             scenario_id=scenario_id
         )
     }
+    version = generation.version if generation is not None else None
+    # slug → the archive's own registered metadata (zoom range, builder), so the
+    # manifest advertises what was BUILT rather than a constant that happens to
+    # match today's build settings.
+    pmtiles_layers: dict[str, dict[str, Any]] = {}
+    if scenario_id is None and generation is not None:
+        for asset in project_backend.file_asset.list_assets(zone="serving"):
+            metadata = asset.metadata_json
+            if (
+                asset.format == "pmtiles"
+                and metadata.get("data_generation") == generation.data_generation
+                and isinstance(metadata.get("type_slug"), str)
+            ):
+                pmtiles_layers[str(metadata["type_slug"])] = metadata
+
     layers: list[LayerManifestEntry] = []
     for slug, style in LAYER_REGISTRY.items():
         count = counts.get(slug, 0)
@@ -266,6 +313,7 @@ def build_layers_manifest(
             if rows:
                 count = int(rows[0].attributes_json.get("n_edges") or count)
         transport = resolve_transport(style, count)
+        archive = pmtiles_layers.get(slug) if transport == "mvt" else None
         base = f"/api/v1/projects/{project_id}/layers/{slug}"
         layers.append(
             LayerManifestEntry(
@@ -277,6 +325,7 @@ def build_layers_manifest(
                 color=style.color,
                 z_index=style.z_index,
                 minzoom=style.minzoom,
+                maxzoom=_tile_maxzoom(transport, archive),
                 cluster=style.cluster and transport == "geojson",
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
@@ -291,6 +340,12 @@ def build_layers_manifest(
                 tile_url_template=(
                     f"/api/v1/projects/{project_id}/tiles/{slug}/{{z}}/{{x}}/{{y}}.mvt"
                     if transport == "mvt"
+                    else None
+                ),
+                pmtiles_url=(
+                    f"/api/v1/projects/{project_id}/tile-archives/{slug}.pmtiles"
+                    f"?v={version}"
+                    if archive is not None
                     else None
                 ),
             )
@@ -331,7 +386,7 @@ __all__ = [
     "DEFAULT_FEATURE_CAP",
     "ChoroplethStats",
     "LastRun",
-    "manifest_cache_version",
+    "manifest_schema_version",
     "LayerFeatureCollection",
     "LayerManifestEntry",
     "LayersManifestResponse",
