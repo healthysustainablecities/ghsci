@@ -8,7 +8,10 @@
 // no runes/effects, so persistence never depends on effect scheduling.
 import { readJson, writeJson } from './_localStore';
 
-const KEY = 'ghsci_explore_layers';
+// v2 resets the former "region-only" defaults once. Existing v1 blobs contain
+// false values that were auto-persisted on first load, so retaining that key
+// would make the new all-layers-visible policy ineffective for current users.
+const KEY = 'ghsci_explore_layers_v2';
 
 /** `{ [projectId]: { [type_slug]: visible } }` */
 type VisibilityBlob = Record<string, Record<string, boolean>>;

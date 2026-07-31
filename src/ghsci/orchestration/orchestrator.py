@@ -124,6 +124,9 @@ class Orchestrator:
         lineage_emitter: LineageEmitter | None = None,
         cleanup_paths_on_terminal: list[Path] | None = None,
         force_refresh: bool = False,
+        pmtiles_enabled: bool = False,
+        tippecanoe_path: str = "tippecanoe",
+        pmtiles_timeout_s: int = 600,
         envelope_factory: FailureEnvelopeFactory | None = None,
         on_project_database_invalidated: Callable[[], None] | None = None,
     ) -> None:
@@ -169,6 +172,9 @@ class Orchestrator:
         cache kill switch."""
         self._force_refresh = force_refresh
         """Per-apply 'refresh sources' intent — see ``LoaderRunner.force_refresh``."""
+        self._pmtiles_enabled = pmtiles_enabled
+        self._tippecanoe_path = tippecanoe_path
+        self._pmtiles_timeout_s = pmtiles_timeout_s
         """Durable per-project artifact root, threaded into
         ``LoaderRunner.artifact_dir`` so loaders that produce
         durable side-artifacts referenced from canonical rows
@@ -556,6 +562,30 @@ class Orchestrator:
                 terminal_status="skipped",
             )
             return "failed"
+
+        # Build-plane publication: after every successful ingest chain, stream
+        # heavy layers to versioned PMTiles once. Serving-artifact failure does
+        # not invalidate canonical data; the API retains its dynamic MVT
+        # fallback and the failure is explicit in structured logs.
+        if plan.loader_classes and self._pmtiles_enabled and self._artifact_root:
+            from ghsci.spatial.pmtiles import (
+                TippecanoeUnavailableError,
+                materialize_pmtiles,
+            )
+
+            try:
+                materialize_pmtiles(
+                    project_backend=self._project,
+                    artifact_root=self._artifact_root,
+                    data_generation=str(run_id),
+                    tippecanoe_path=self._tippecanoe_path,
+                    timeout_s=self._pmtiles_timeout_s,
+                )
+            except TippecanoeUnavailableError:
+                _log.warning(
+                    "PMTiles materialization skipped: tippecanoe is unavailable",
+                    exc_info=True,
+                )
 
         worker = IndicatorWorker(
             project_backend=self._project,

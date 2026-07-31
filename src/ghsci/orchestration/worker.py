@@ -296,6 +296,9 @@ def main() -> int:
             indicator_max_workers=deployment.executor.indicator_workers,
             network_mode=phases["network_mode"],
             force_refresh=job.run_kind == "apply" and job.force_refresh,
+            pmtiles_enabled=deployment.spatial_serving.pmtiles_enabled,
+            tippecanoe_path=deployment.spatial_serving.tippecanoe_path,
+            pmtiles_timeout_s=(deployment.spatial_serving.materialization_timeout_s),
             created_by=job.created_by,
             trace_context=job.trace_context,
             # WorkerEventBus is a duck-typed stand-in (publish no-op; is_cancelled

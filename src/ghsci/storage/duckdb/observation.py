@@ -187,6 +187,24 @@ class DuckdbObservationRepository:
             [datetime.now(UTC)],
         )
 
+    def exists_current_observation(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+    ) -> bool:
+        """Scalar presence probe with no observation-row materialization."""
+        row = self._con.execute(
+            "SELECT EXISTS ("
+            "SELECT 1 FROM curated.observation o "
+            "JOIN curated.feature f ON f.id = o.feature_id "
+            "WHERE o.is_current = TRUE AND f.is_current = TRUE "
+            "AND o.attribute_key = ? AND f.type_slug = ?"
+            ")",
+            [attribute_key, feature_type_slug],
+        ).fetchone()
+        return bool(row and row[0])
+
     def list_current_observations(
         self,
         *,
@@ -207,6 +225,16 @@ class DuckdbObservationRepository:
             "f.type_slug = ?",
         ]
         params: list[Any] = [attribute_key, feature_type_slug]
+        # Baseline keyset pagination is evaluated by DuckDB. Scenario overlays
+        # require the complete baseline and retain their compatibility path.
+        if scenario_id is None and cursor is not None:
+            clauses.append(
+                "row(o.created_at, o.id) > ("
+                "SELECT row(created_at, id) "
+                "FROM curated.observation WHERE id = ? LIMIT 1"
+                ")"
+            )
+            params.append(cursor)
         column_list = ", ".join(f"o.{c}" for c in _COLUMNS.split(", "))
         sql = (
             f"SELECT {column_list} "
@@ -214,6 +242,9 @@ class DuckdbObservationRepository:
             "JOIN curated.feature f ON f.id = o.feature_id "
             f"WHERE {' AND '.join(clauses)} ORDER BY o.created_at, o.id"
         )
+        if scenario_id is None and limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
 
         baseline_dicts = fetch_all_dicts(self._con.execute(sql, params))
         rows = [_row_from_dict(d) for d in baseline_dicts]
@@ -228,7 +259,7 @@ class DuckdbObservationRepository:
             )
             rows.sort(key=lambda r: (r.created_at, str(r.id)))
 
-        if cursor is not None:
+        if scenario_id is not None and cursor is not None:
             for index, row in enumerate(rows):
                 if str(row.id) == cursor:
                     rows = rows[index + 1 :]
@@ -236,7 +267,7 @@ class DuckdbObservationRepository:
             else:
                 return []
 
-        if limit is not None:
+        if scenario_id is not None and limit is not None:
             rows = rows[: int(limit)]
         return rows
 

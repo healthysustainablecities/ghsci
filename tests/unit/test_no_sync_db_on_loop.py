@@ -30,6 +30,8 @@ _SYNC_DB_NAMES = {
     "audit_curated_integrity",
     "repair_curated_integrity",
     "build_layers_manifest",
+    "resolve_current_map_generation",
+    "generation_was_built",
 }
 # Attribute-call roots that are DB-backed repos/services.
 _DB_ATTR_ROOTS = {

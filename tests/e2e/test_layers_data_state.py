@@ -23,8 +23,9 @@ from ghsci.api import create_app
 from ghsci.api.layers_service import (
     LayerManifestEntry,
     LayersManifestResponse,
-    manifest_cache_version,
+    manifest_schema_version,
 )
+from ghsci.api.map_generation import MapGeneration
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
@@ -35,6 +36,17 @@ from tests._support.duckdb_backend import duckdb_backend
 def _client_backend(tmp_path: Path) -> Iterator[tuple[TestClient, DuckdbBackend]]:
     with duckdb_backend(tmp_path) as backend:
         yield TestClient(create_app(backend)), backend
+
+
+def _generation(snap: Any, apply_run: Any) -> MapGeneration:
+    """The generation the production read path resolves for this build — config
+    hash + the successful apply that produced it + the manifest-schema
+    fingerprint."""
+    return MapGeneration(
+        config_hash=str(snap.config_hash),
+        apply_run_id=apply_run.id,
+        schema_version=manifest_schema_version(),
+    )
 
 
 def _materialized_blob(pid: ProjectId, version: str) -> dict[str, Any]:
@@ -158,6 +170,26 @@ def test_current_when_built_config_matches_draft(tmp_path: Path) -> None:
 
 
 @pytest.mark.e2e
+def test_source_refresh_changes_immutable_map_generation(tmp_path: Path) -> None:
+    """Two successful applies of one config may ingest different source bytes."""
+    with _client_backend(tmp_path) as (client, backend):
+        pid = ProjectId(uuid4())
+        cfg = make_project_config()
+        _save_full_draft(backend, pid, cfg)
+        snap = _snapshot(backend, pid, cfg)
+
+        first_run = _run(backend, pid, snap.id, "succeeded")
+        first_version = _manifest(client, pid)["version"]
+        second_run = _run(backend, pid, snap.id, "succeeded")
+        second_version = _manifest(client, pid)["version"]
+
+        assert first_run.id != second_run.id
+        assert first_version != second_version
+        assert first_version.startswith(f"{snap.config_hash}:{first_run.id}")
+        assert second_version.startswith(f"{snap.config_hash}:{second_run.id}")
+
+
+@pytest.mark.e2e
 def test_stale_when_draft_diverges_from_built(tmp_path: Path) -> None:
     with _client_backend(tmp_path) as (client, backend):
         pid = ProjectId(uuid4())
@@ -263,10 +295,10 @@ def test_materialized_manifest_served_during_compute(tmp_path: Path) -> None:
         cfg = make_project_config()
         _save_full_draft(backend, pid, cfg)
         snap = _snapshot(backend, pid, cfg)
-        _run(backend, pid, snap.id, "succeeded")  # → _built_hash = snap.config_hash
-        # Seed the cache under the FULL composite key (config_hash + manifest
-        # schema fingerprint), matching what the read path now computes.
-        cache_version = manifest_cache_version(snap.config_hash)
+        apply_run = _run(backend, pid, snap.id, "succeeded")
+        # Seed under the full data generation (config + successful apply) and
+        # manifest-schema fingerprint, matching the production read path.
+        cache_version = _generation(snap, apply_run).version
         cached = _materialized_blob(pid, cache_version)
         backend.project_layers_manifest.put(
             project_id=pid, version=cache_version, manifest_json=cached
@@ -315,8 +347,8 @@ def test_stale_shaped_cache_blob_is_rebuilt(tmp_path: Path) -> None:
         cfg = make_project_config()
         _save_full_draft(backend, pid, cfg)
         snap = _snapshot(backend, pid, cfg)
-        _run(backend, pid, snap.id, "succeeded")
-        cache_version = manifest_cache_version(snap.config_hash)  # would HIT
+        apply_run = _run(backend, pid, snap.id, "succeeded")
+        cache_version = _generation(snap, apply_run).version  # would HIT
         stale = _materialized_blob(pid, cache_version)
         # Old shape: a layer entry carrying the now-removed ``choropleth`` object.
         stale["layers"][0]["choropleth"] = {

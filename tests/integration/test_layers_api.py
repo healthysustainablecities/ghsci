@@ -12,9 +12,12 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from cachelib import SimpleCache
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.api.layers_service import manifest_schema_version
+from ghsci.api.map_generation import MapGeneration
 from ghsci.settings import (
     CountryReference,
     CRSReference,
@@ -65,6 +68,32 @@ def _write(
         geometry_wkb_hex=_POLY_WKB_HEX,
         source_record_ref=ref,
         valid_from=datetime.now(UTC),
+    )
+
+
+def _build_generation(backend: Any, project_id: ProjectId) -> MapGeneration:
+    """Mint a real, resolvable map generation: a config snapshot plus the
+    successful apply run that produced it — exactly what
+    ``resolve_current_map_generation`` reads. A ``?v=`` is honoured only when it
+    matches this, so tests that want an immutable tile must build one."""
+    snapshot = backend.project_config.create_snapshot(
+        project_id, _config(), source="api", code_version="t"
+    )
+    row = backend.run.open_run(
+        project_id=project_id,
+        config_snapshot_id=snapshot.id,
+        kind="apply",
+        intent_json={},
+        scenario_id=None,
+        created_by="t",
+        code_version="t",
+    )
+    backend.run.mark_run_running(row.id, started_at=datetime.now(UTC))
+    backend.run.complete_run(row.id, status="succeeded", completed_at=datetime.now(UTC))
+    return MapGeneration(
+        config_hash=str(snapshot.config_hash),
+        apply_run_id=row.id,
+        schema_version=manifest_schema_version(),
     )
 
 
@@ -143,7 +172,117 @@ def test_layers_manifest_unknown_project_404(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_layer_geojson_returns_feature_collection(tmp_path: Path) -> None:
+def test_pmtiles_archive_supports_immutable_byte_ranges(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        deployment = DeploymentConfig(storage={"data_dir": str(tmp_path)})
+        app = create_app(backend)
+        app.state.deployment = deployment
+        pid = ProjectId(uuid4())
+        run_id = uuid4()
+        version = f"{'a' * 64}:{run_id}.{'b' * 12}"
+        archive = (
+            tmp_path
+            / "artifacts"
+            / str(pid)
+            / "tiles"
+            / str(run_id)
+            / "network.pmtiles"
+        )
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(b"PMTiles\x03" + bytes(range(32)))
+
+        response = TestClient(app).get(
+            f"/api/v1/projects/{pid}/tile-archives/network.pmtiles",
+            params={"v": version},
+            headers={"Range": "bytes=0-7", "Accept-Encoding": "gzip"},
+        )
+
+        assert response.status_code == 206
+        assert response.content == b"PMTiles\x03"
+        assert response.headers["content-range"].startswith("bytes 0-7/")
+        assert response.headers["cache-control"].endswith("immutable")
+        assert response.headers["content-encoding"] == "identity"
+
+
+class _RecordingCache:
+    """A cache that reports exactly what the route asked it to store, so a test
+    can prove a rejected version never created an entry."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, Any] = {}
+
+    def get(self, key: str) -> Any | None:
+        return self.store.get(key)
+
+    def set(self, key: str, value: Any, timeout: int | None = None) -> bool:
+        self.store[key] = value
+        return True
+
+
+@pytest.mark.integration
+def test_dynamic_tile_version_must_be_the_current_generation(tmp_path: Path) -> None:
+    """An immutable response is a promise about WHICH build's bytes these are.
+
+    The dynamic route renders from the CURRENT canonical tables, so a version it
+    can't honour must never be answered 200 — and must never mint a cache entry,
+    or any client could churn the cache with invented versions.
+    """
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend)
+        cache = _RecordingCache()
+        app.state.map_tile_cache = cache
+        pid = ProjectId(uuid4())
+        backend.project_config.save_intent(pid, _config())
+        _seed_features(backend, pid)
+        client = TestClient(app)
+        url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt"
+
+        superseded = _build_generation(backend, pid)
+        current = _build_generation(backend, pid)
+
+        # The live generation: served, immutable, cached.
+        live = client.get(url, params={"v": current.version})
+        assert live.status_code == 200, live.text
+        assert live.headers["cache-control"].endswith("immutable")
+        assert len(cache.store) == 1
+
+        # A generation this project really built, but no longer serves. The
+        # dynamic path cannot reproduce its bytes → 410, not stale data.
+        gone = client.get(url, params={"v": superseded.version})
+        assert gone.status_code == 410, gone.text
+        assert gone.json()["code"] == "superseded_generation"
+        assert "immutable" not in gone.headers.get("cache-control", "")
+
+        # Well-formed but naming no run of this project → fiction, 404.
+        invented = MapGeneration(
+            config_hash="c" * 64, apply_run_id=uuid4(), schema_version="d" * 12
+        )
+        unknown = client.get(url, params={"v": invented.version})
+        assert unknown.status_code == 404, unknown.text
+
+        # Not even well-formed → 404 without touching the database.
+        for junk in ("build-test", "", "../../etc/passwd", "a" * 128):
+            bad = client.get(url, params={"v": junk})
+            assert bad.status_code == 404, (junk, bad.text)
+            assert "immutable" not in bad.headers.get("cache-control", "")
+
+        # None of the rejected versions created a cache entry.
+        assert len(cache.store) == 1
+
+        # A scenario overlay is mutable independently of the build version, so it
+        # never takes a baseline cache key and never goes immutable.
+        scenario = client.get(
+            url, params={"v": current.version, "scenario_id": str(uuid4())}
+        )
+        assert scenario.status_code in (200, 204), scenario.text
+        assert "immutable" not in scenario.headers["cache-control"]
+        assert len(cache.store) == 1
+
+
+@pytest.mark.integration
+def test_layer_geojson_returns_feature_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from ghsci.storage.duckdb import DuckdbBackend
 
     deployment = DeploymentConfig.model_validate(
@@ -217,6 +356,32 @@ def test_layer_geojson_returns_feature_collection(tmp_path: Path) -> None:
         assert tile.status_code == 200, tile.text
         assert tile.headers["content-type"] == "application/vnd.mapbox-vector-tile"
         assert len(tile.content) > 0
+
+        # Versioned baseline tiles are immutable and generated once. A second
+        # request for the same build/tile must not enter DuckDB again.
+        tile_cache = SimpleCache(threshold=8, default_timeout=60)
+        app.state.map_tile_cache = tile_cache
+        feature_repo = backend.open_project_backend(pid).feature
+        original_read = feature_repo.read_layer_tile
+        read_calls = 0
+
+        def _counted_read(**kwargs: Any) -> bytes | None:
+            nonlocal read_calls
+            read_calls += 1
+            return original_read(**kwargs)
+
+        monkeypatch.setattr(feature_repo, "read_layer_tile", _counted_read)
+        generation = _build_generation(backend, pid)
+        versioned_url = (
+            f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt?v={generation.version}"
+        )
+        first_versioned = client.get(versioned_url)
+        second_versioned = client.get(versioned_url)
+        assert first_versioned.status_code == 200
+        assert second_versioned.content == first_versioned.content
+        assert read_calls == 1
+        assert first_versioned.headers["cache-control"].endswith("immutable")
+
         # A far tile has no features → 204.
         empty = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/5/0/0.mvt")
         assert empty.status_code == 204

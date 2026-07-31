@@ -314,6 +314,70 @@ def test_list_current_features_filters_by_type(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
+def test_feature_presence_probe_does_not_materialize_rows(
+    project_backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+
+    def _unexpected_materialization(_row: dict[str, Any]) -> Any:
+        raise AssertionError("presence probes must not construct FeatureRow objects")
+
+    monkeypatch.setattr(
+        "ghsci.storage.duckdb.feature._row_from_dict",
+        _unexpected_materialization,
+    )
+    assert project_backend.feature.exists_current_feature_type("grid_cell") is True
+    assert project_backend.feature.exists_current_feature_type("region") is False
+
+
+@pytest.mark.contract
+def test_feature_baseline_pagination_is_keyset_complete(project_backend: Any) -> None:
+    ftype, src, run = _seed(project_backend)
+    project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{index}"
+            )
+            for index in range(3)
+        ]
+    )
+
+    expected = project_backend.feature.list_current_features()
+    first = project_backend.feature.list_current_features(limit=2)
+    second = project_backend.feature.list_current_features(
+        cursor=str(first[-1].id), limit=2
+    )
+
+    assert [row.id for row in [*first, *second]] == [row.id for row in expected]
+
+
+@pytest.mark.contract
+def test_flatgeobuf_export_streams_current_layer(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    [feature] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feature.id, src_id=src, run_id=run)]
+    )
+    output = tmp_path / "grid.fgb"
+
+    project_backend.feature.export_layer_flatgeobuf(
+        type_slug="grid_cell",
+        output_path=output,
+        include_observation="population_total",
+    )
+
+    assert output.read_bytes().startswith(b"fgb")
+    assert output.stat().st_size > 1_000
+
+
+@pytest.mark.contract
 def test_scenario_baseline_passthrough(project_backend: Any) -> None:
     """Reading with a scenario that has no relevant deltas returns
     the baseline rows unchanged (the overlay is empty)."""
@@ -416,6 +480,81 @@ def test_list_current_observations_by_attribute_and_type(
         feature_type_slug="grid_cell",
     )
     assert {r.feature_id for r in rows} == {feat.id}
+
+
+@pytest.mark.contract
+def test_observation_presence_probe_does_not_materialize_rows(
+    project_backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    [feat] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
+    )
+
+    def _unexpected_materialization(_row: dict[str, Any]) -> Any:
+        raise AssertionError(
+            "presence probes must not construct ObservationRow objects"
+        )
+
+    monkeypatch.setattr(
+        "ghsci.storage.duckdb.observation._row_from_dict",
+        _unexpected_materialization,
+    )
+    assert (
+        project_backend.observation.exists_current_observation(
+            attribute_key="population_total",
+            feature_type_slug="grid_cell",
+        )
+        is True
+    )
+    assert (
+        project_backend.observation.exists_current_observation(
+            attribute_key="missing",
+            feature_type_slug="grid_cell",
+        )
+        is False
+    )
+
+
+@pytest.mark.contract
+def test_observation_baseline_pagination_is_keyset_complete(
+    project_backend: Any,
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    features = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{index}"
+            )
+            for index in range(3)
+        ]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [
+            _obs_write(
+                feature_id=feature.id,
+                src_id=src,
+                run_id=run,
+                value_numeric=float(index),
+            )
+            for index, feature in enumerate(features)
+        ]
+    )
+
+    filters = {
+        "attribute_key": "population_total",
+        "feature_type_slug": "grid_cell",
+    }
+    expected = project_backend.observation.list_current_observations(**filters)
+    first = project_backend.observation.list_current_observations(**filters, limit=2)
+    second = project_backend.observation.list_current_observations(
+        **filters, cursor=str(first[-1].id), limit=2
+    )
+
+    assert [row.id for row in [*first, *second]] == [row.id for row in expected]
 
 
 @pytest.mark.contract

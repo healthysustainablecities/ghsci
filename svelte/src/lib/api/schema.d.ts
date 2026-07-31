@@ -1070,6 +1070,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Layer Pmtiles
+         * @description Serve one immutable PMTiles archive with HTTP range support.
+         *
+         *     A SUPERSEDED generation is served here deliberately, unlike on the dynamic
+         *     route: the archive is a frozen artifact that already IS the bytes of the
+         *     generation its path names, so a retained old archive can honour its own
+         *     immutable URL. Retention is the file's existence — no archive, no answer.
+         */
+        get: operations["get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt": {
         parameters: {
             query?: never;
@@ -1854,6 +1879,8 @@ export interface components {
             z_index: number;
             /** Minzoom */
             minzoom: number;
+            /** Maxzoom */
+            maxzoom?: number | null;
             /** Cluster */
             cluster: boolean;
             /** Default Visible */
@@ -1867,6 +1894,8 @@ export interface components {
             geojson_url?: string | null;
             /** Tile Url Template */
             tile_url_template?: string | null;
+            /** Pmtiles Url */
+            pmtiles_url?: string | null;
         };
         /** LayersManifestResponse */
         LayersManifestResponse: {
@@ -3777,10 +3806,45 @@ export interface operations {
             };
         };
     };
+    get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get: {
+        parameters: {
+            query: {
+                v: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                type_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get: {
         parameters: {
             query?: {
                 scenario_id?: string | null;
+                v?: string | null;
             };
             header?: never;
             path: {

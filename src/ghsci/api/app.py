@@ -14,6 +14,7 @@ Two entry points:
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -22,6 +23,7 @@ from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
+from starlette.middleware.gzip import GZipMiddleware
 
 from ghsci.api.body import JsonParseError
 from ghsci.api.db_gate import DbExecutionGate
@@ -75,6 +77,7 @@ from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.runs import project_runs_router, runs_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
+from ghsci.caching import get_cache
 from ghsci.observability import configure_logging
 from ghsci.orchestration import (
     InMemoryLineageEmitter,
@@ -196,6 +199,13 @@ def create_app(
         admission_timeout_s=db_admission_timeout_s,
         max_concurrent_execution=db_max_concurrent_execution,
     )
+    # Baseline tile responses are keyed by the immutable build version carried
+    # in the manifest. Tests and explicitly-unbound apps get a NullCache;
+    # create_app_from_deployment replaces it with the configured bounded cache.
+    # Striped locks coalesce concurrent misses for the same tile without an
+    # unbounded per-key lock registry.
+    app.state.map_tile_cache = get_cache("map_tiles")
+    app.state.map_tile_locks = tuple(asyncio.Lock() for _ in range(64))
     # Reconciliation pass per 12_ORCHESTRATION.md "Failure
     # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
     # and transaction policy". Marks runs/tasks left in non-terminal
@@ -235,6 +245,7 @@ def create_app(
         reconcile_builtin_examples(backend)
 
     # Starlette runs the *last-added* middleware outermost, so order is:
+    #   0. GZipMiddleware (compresses large JSON/MVT responses; skips SSE)
     #   1. RequestContextMiddleware (adds request_id / traceparent)
     #   2. SecurityHeadersMiddleware (adds HSTS, CSP, etc.)
     #   3. CORSMiddleware (handles preflight + emits CORS headers)
@@ -259,6 +270,7 @@ def create_app(
         expose_headers=_EXPOSE_HEADERS,
         max_age=cors_settings.max_age_s,
     )
+    app.add_middleware(GZipMiddleware, minimum_size=1_024, compresslevel=5)
 
     app.add_exception_handler(UnknownProjectError, unknown_project_handler)
     app.add_exception_handler(ProjectInUseError, project_in_use_handler)
@@ -391,6 +403,7 @@ def create_app_from_deployment(
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
+    app.state.map_tile_cache = get_cache("map_tiles", deployment)
     app.state.storage_manager = manager
     # Production lineage emitter: strict — a transport the runtime can't honor
     # fails fast at startup (the apply worker, by contrast, builds it best-effort:
