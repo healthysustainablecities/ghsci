@@ -60,7 +60,10 @@ cleanup() {
   [ $rc -ne 0 ] && rm -rf "$R"
   exit $rc
 }
-trap cleanup EXIT
+# INT/TERM as well as EXIT. A bare EXIT trap does not fire when the shell is
+# signalled, which on a killed run left the smoke uvicorn alive and a half-built
+# release on disk.
+trap cleanup EXIT INT TERM
 
 say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
@@ -198,6 +201,12 @@ mv "$R/source" "$R/.source-hidden"
 SMOKE_DIR="$(mktemp -d)"
 SMOKE_PORT="$("$V/python" -c \
   'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')"
+# `9>&-` closes the flock descriptor for the smoke server. Without it the child
+# INHERITS the deployment lock, so an orphaned uvicorn — one that outlives a
+# killed release — holds `.deploy.lock` indefinitely and every later deploy fails
+# with "another deploy holds the lock" while nothing that looks like a deploy is
+# running. Observed exactly once, which was enough.
+#
 # Run from / so nothing can resolve out of the (hidden) source tree by cwd.
 # That makes every RELATIVE default in DeploymentConfig resolve against /, which
 # is not writable — so each one has to be pinned into $SMOKE_DIR above, not just
@@ -213,7 +222,7 @@ SMOKE_PORT="$("$V/python" -c \
     GHSCI_SERVER__SERVE_FRONTEND=true \
     GHSCI_SERVER__ENABLE_DOCS=false \
     "$V/uvicorn" ghsci.api:create_app_from_deployment --factory \
-      --host 127.0.0.1 --port "$SMOKE_PORT" > "$SMOKE_DIR/uvicorn.log" 2>&1 ) &
+      --host 127.0.0.1 --port "$SMOKE_PORT" > "$SMOKE_DIR/uvicorn.log" 2>&1 ) 9>&- &
 SMOKE_PID=$!
 B="http://127.0.0.1:$SMOKE_PORT"
 for _ in $(seq 1 60); do
