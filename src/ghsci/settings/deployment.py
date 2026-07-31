@@ -198,11 +198,33 @@ class ServerSettings(BaseModel):
     into 503s — they interleave on _GLOBAL_LOCK as they did pre-gate. Must be <=
     db_max_pending_requests."""
 
+    frontend_dir: Path | None = None
+    """Directory holding the built SPA (``adapter-static`` output — a flat tree with
+    ``index.html`` at its root). Unset means no frontend is mounted, which is how
+    every test and any API-only deployment runs."""
+
+    serve_frontend: bool = False
+    """Production assertion that the frontend is actually being served. With
+    ``frontend_dir`` optional, a dropped environment variable would otherwise yield a
+    perfectly *healthy* API with no UI behind it — health checks cannot see the
+    difference. When true, a missing or unreadable ``frontend_dir`` is a startup
+    failure instead."""
+
 
 class CorsSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    allow_origins: list[str] = ["*"]
+    allow_origins: list[str] = Field(default_factory=list)
+    """Empty by default: FastAPI serves the SPA itself, so the browser is
+    same-origin and needs no CORS grant at all — including ``expose_headers``,
+    which a same-origin ``fetch`` ignores. The previous ``["*"]`` default let any
+    web origin call the mutating API and shipped in every deployment that never
+    set ``GHSCI_CORS__ALLOW_ORIGINS``.
+
+    Note this is not a CSRF control: CORS governs what *another* origin's
+    JavaScript may read from a response, not whether the request was made. Set
+    explicitly only for a genuinely split-origin deployment."""
+
     allow_credentials: bool = False
     max_age_s: int = 86400
 

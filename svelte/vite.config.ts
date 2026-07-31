@@ -60,17 +60,6 @@ export default defineConfig({
 	resolve: {
 		dedupe: ['@codemirror/state', '@codemirror/view']
 	},
-	ssr: {
-		// @tanstack/svelte-query ships .svelte components; Vite must compile them
-		// during SSR rather than leave the package external for Node to load raw
-		// (which throws "Unknown file extension .svelte").
-		noExternal: ['@tanstack/svelte-query'],
-		// undici is CommonJS; Vite's SSR module runner must NOT inline it — its
-		// internal `require` is undefined in the ESM context ("require is not
-		// defined"). Externalize so Node loads it natively. Used by the /api
-		// single-origin BFF proxy in hooks.server.ts.
-		external: ['undici']
-	},
 	test: {
 		expect: { requireAssertions: true },
 		projects: [
@@ -83,8 +72,7 @@ export default defineConfig({
 						provider: playwright(),
 						instances: [{ browser: 'chromium', headless: true }]
 					},
-					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
-					exclude: ['src/lib/server/**']
+					include: ['src/**/*.svelte.{test,spec}.{js,ts}']
 				}
 			},
 			{
