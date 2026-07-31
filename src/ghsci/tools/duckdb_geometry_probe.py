@@ -284,15 +284,36 @@ def run_cell(
         ).fetchone()[0]
 
         # Executing ST_Within proves nothing about the index; the plan does.
+        #
+        # The envelope must be SELECTIVE or this check silently measures nothing.
+        # It used to be (-16, 27, -15, 30), which encloses the entire fixture —
+        # the points run along a diagonal from (-15.4, 28.1) to about
+        # (-15.06, 28.44) — so the predicate matched ~100% of rows and DuckDB
+        # correctly chose a sequential scan: an index lookup that returns nine
+        # rows in ten is slower than reading the table. The probe then reported
+        # `rtree_unused` on a perfectly healthy database and failed the release
+        # gate. Verified on 1.5.5: at ~89% matched the plan is SEQ_SCAN, and at
+        # 20%/1%/0.05% it is RTREE_INDEX_SCAN. The index was never the problem.
+        #
+        # This window covers roughly the first 1% of the diagonal, and both
+        # batches' `dy` offsets, so it stays selective at every `rows` setting.
+        rtree_envelope = "ST_MakeEnvelope(-15.4, 28.0, -15.396, 28.5)"
         plan = "\n".join(
             str(part)
             for row in con.execute(
                 "EXPLAIN SELECT count(*) FROM curated.feature "
-                "WHERE ST_Within(geometry, ST_MakeEnvelope(-16, 27, -15, 30))"
+                f"WHERE ST_Within(geometry, {rtree_envelope})"
             ).fetchall()
             for part in row
         )
         rtree_used = "RTREE_INDEX_SCAN" in plan
+        # Recorded so the next person can see WHY the plan went the way it did.
+        # A verdict of `rtree_unused` next to a match count near `total` means
+        # the envelope has drifted wide again, not that the index broke.
+        rtree_match_rows = con.execute(
+            "SELECT count(*) FROM curated.feature "
+            f"WHERE ST_Within(geometry, {rtree_envelope})"
+        ).fetchone()[0]
         con.execute("CHECKPOINT")  # #3 — post-reopen
         con.close()
 
@@ -309,6 +330,7 @@ def run_cell(
         base = {
             "counts": counts,
             "rtree_used": rtree_used,
+            "rtree_match_rows": rtree_match_rows,
             "shredded": shredded,
             "geometry_segments": segments,
         }
