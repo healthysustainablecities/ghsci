@@ -146,7 +146,7 @@ def build_manifest(build_dir: Path) -> dict[str, object]:
 
 def _load_manifest(path: Path) -> dict[str, object]:
     document = json.loads(path.read_text())
-    frontend = document.get("frontend") if "frontend" in document else document
+    frontend = document.get("frontend")
     if not isinstance(frontend, dict):
         raise AssetError(f"{path} has no usable frontend manifest section")
     algorithm = frontend.get("algorithm")
@@ -353,10 +353,6 @@ def main(argv: list[str] | None = None) -> int:
     p_digest = sub.add_parser("digest", help="digest a build tree")
     p_digest.add_argument("build_dir", type=Path)
 
-    p_verify = sub.add_parser("verify", help="re-derive and compare a build tree")
-    p_verify.add_argument("build_dir", type=Path)
-    p_verify.add_argument("--manifest", type=Path, required=True)
-
     p_publish = sub.add_parser("publish", help="publish assets into the shared store")
     p_publish.add_argument("build_dir", type=Path)
     p_publish.add_argument("store", type=Path)
@@ -379,9 +375,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "digest":
             json.dump(build_manifest(args.build_dir), sys.stdout, indent=2)
             sys.stdout.write("\n")
-        elif args.command == "verify":
-            result = verify_build(args.build_dir, args.manifest)
-            print(f"frontend ok: {result['file_count']} files")
         elif args.command == "publish":
             counts = publish(args.build_dir, args.store, args.manifest)
             print(

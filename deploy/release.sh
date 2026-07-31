@@ -25,8 +25,8 @@ LOCK="$APP_DIR/.deploy.lock"
 # pip/npm caches and on the releases directory; the runner serializes its own
 # jobs, but an operator running this by hand does not know that.
 #
-# INHERITED when deploy.sh (or migrate-to-static.sh) already holds it. One lock
-# must span build -> switch -> prune -> asset GC, because those phases share a
+# INHERITED when deploy.sh already holds it. One lock must span
+# build -> switch -> prune -> asset GC, because those phases share a
 # retained-release snapshot: a second deploy slipping in between them could
 # collect an asset the first is about to publish against. Re-acquiring here
 # would deadlock against our own parent, so the parent exports this instead.

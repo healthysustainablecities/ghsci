@@ -46,11 +46,13 @@ _BASE_HEADERS: tuple[tuple[str, str], ...] = (
 _DEFAULT_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 _SPA_CSP = "frame-ancestors 'none'"
 
-# NOTE: these still allow no inline script or style, while Swagger UI emits an
-# inline <script> and ReDoc an inline <style> + <script>. /docs and /redoc are
-# therefore broken by their own policy TODAY — a pre-existing bug, not one
-# introduced here. Fixing it means self-hosting the bundles and pinning exact
-# per-page hashes; the three constants are split now so that change is local.
+# NOTE: this allows no inline script or style, while Swagger UI emits an inline
+# <script> and ReDoc an inline <style> + <script>. So /docs and /redoc would be
+# broken by their own policy — a pre-existing bug. It does not bite in practice
+# because `server.enable_docs` is false on any reachable host, which was the
+# chosen fix: not serving pages beats hashing the bundles they load. If they are
+# ever turned on somewhere public, self-host the bundles and pin per-page hashes,
+# splitting this constant per route at that point.
 _DOCS_CSP = (
     "default-src 'none'; "
     "frame-ancestors 'none'; "
@@ -61,16 +63,13 @@ _DOCS_CSP = (
     "connect-src 'self'; "
     "font-src 'self' data:"
 )
-_SWAGGER_CSP = _DOCS_CSP
-_REDOC_CSP = _DOCS_CSP
-_OAUTH_REDIRECT_CSP = _DOCS_CSP
 
 _DOCS_POLICIES: dict[str, str] = {
-    "/docs": _SWAGGER_CSP,
-    "/redoc": _REDOC_CSP,
+    "/docs": _DOCS_CSP,
+    "/redoc": _DOCS_CSP,
     # Previously absent, so the OAuth redirect page — which is also an inline
     # script — was being served the strict API policy.
-    "/docs/oauth2-redirect": _OAUTH_REDIRECT_CSP,
+    "/docs/oauth2-redirect": _DOCS_CSP,
 }
 
 

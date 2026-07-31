@@ -48,35 +48,37 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nginx
 
       # gzip_static is NOT universally compiled in (unlike plain gzip), and
-      # ghsci-static.conf depends on it. switch.sh asserts this on the real box;
+      # ghsci-app.conf depends on it. switch.sh asserts this on the real box;
       # assert it here too so a config that could never load is caught in review.
       - name: nginx must have http_gzip_static_module
         run: nginx -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
 
-      - name: Stage configs, includes and dummy TLS material
+      # The repo owns ONE nginx file — the app config, included from inside a
+      # vhost that certbot manages on the real host. There is therefore no vhost
+      # to copy here, so synthesise the minimal one that ghsci-app.conf expects
+      # to be included from. This is deliberately the smallest wrapper that can
+      # exist: anything more would be testing a fiction rather than the file.
+      - name: Stage the app config inside a synthetic vhost
         run: |
-          sudo install -m 0644 deploy/nginx/ghsci-proxy.conf  /etc/nginx/
-          sudo install -m 0644 deploy/nginx/ghsci-static.conf /etc/nginx/
-          sudo mkdir -p /etc/letsencrypt/live/ghsci.hpc4ai.unito.it /opt/ghsci/assets
+          sudo install -m 0644 deploy/nginx/ghsci-app.conf /etc/nginx/
+          sudo mkdir -p /opt/ghsci/assets
+          sudo tee /etc/nginx/sites-available/ghsci >/dev/null <<'CONF'
+          server {
+              listen 8443 ssl;
+              server_name ghsci.hpc4ai.unito.it;
+              ssl_certificate     /etc/nginx/ci-selfsigned.pem;
+              ssl_certificate_key /etc/nginx/ci-selfsigned.key;
+              include /etc/nginx/ghsci-app.conf;
+          }
+          CONF
           sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
             -subj "/CN=ghsci.hpc4ai.unito.it" \
-            -keyout /etc/letsencrypt/live/ghsci.hpc4ai.unito.it/privkey.pem \
-            -out    /etc/letsencrypt/live/ghsci.hpc4ai.unito.it/fullchain.pem
-
-      # BOTH topologies. Validating only the final one would leave the migration
-      # window — the part that is hard to undo — completely unchecked.
-      - name: Validate the final topology
-        run: |
-          sudo cp deploy/nginx/ghsci.hpc4ai.unito.it.conf /etc/nginx/sites-available/ghsci
+            -keyout /etc/nginx/ci-selfsigned.key -out /etc/nginx/ci-selfsigned.pem
           sudo ln -sf /etc/nginx/sites-available/ghsci /etc/nginx/sites-enabled/ghsci
           sudo rm -f /etc/nginx/sites-enabled/default
-          sudo nginx -t
 
-      - name: Validate the transitional topology
-        run: |
-          sudo cp deploy/nginx/ghsci.hpc4ai.unito.it.transitional.conf \
-            /etc/nginx/sites-available/ghsci
-          sudo nginx -t
+      - name: Validate
+        run: sudo nginx -t
 
   units:
     name: systemd units are well-formed
