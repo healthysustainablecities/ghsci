@@ -58,13 +58,9 @@
 </script>
 
 <div class="min-w-0 space-y-2" data-testid="indicator-catalog">
-	<div class="flex items-center justify-between px-1">
-		<h2 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-			Indicators
-		</h2>
-		<span class="text-muted-foreground text-[11px] tabular-nums">{computed}/{total}</span>
-	</div>
-
+	<!-- No title here: the enclosing section already says "Indicator catalog", and
+		 two stacked headers read as a nesting error. The count stays — it is the one
+		 thing the header carried that the section name does not. -->
 	<div class="relative">
 		<Search
 			class="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2"
@@ -78,6 +74,11 @@
 			size="1"
 			class="border-input bg-background focus-visible:ring-ring/50 h-8 w-full min-w-0 rounded-md border pl-7 text-sm outline-none focus-visible:ring-2"
 		/>
+		<span
+			class="text-muted-foreground pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[11px] tabular-nums"
+		>
+			{computed}/{total}
+		</span>
 	</div>
 
 	{#each filtered as group (group.key)}

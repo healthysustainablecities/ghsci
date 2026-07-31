@@ -574,26 +574,252 @@
 				 list: with ~30 metrics they were only reachable by scrolling the whole
 				 list, so a layer toggle cost a scroll hunt. The list scrolls in its own
 				 box; the layer disclosure stays put. -->
+			<!-- ONE rail, three collapsible sections. The workspace used to bracket the
+				 map with a rail on each side, which cost ~640px of a 1440px window and
+				 left the map barely more than half the screen. Everything about the
+				 analysis now lives on the left — pick an indicator, read its numbers,
+				 toggle the layers it was computed from — and the map takes the rest.
+				 Each section caps its own height and scrolls internally, so all three
+				 headers stay reachable no matter how long the catalog is. -->
 			<aside
-				class="bg-background flex w-80 min-w-0 shrink-0 flex-col overflow-hidden border-r"
-				aria-label="Indicators and layers"
+				class="bg-background flex w-80 min-w-0 shrink-0 flex-col overflow-y-auto border-r"
+				aria-label="Analysis panel"
 				data-tour="analysis-rail"
 			>
-				<div class="min-w-0 flex-1 overflow-y-auto p-3">
-					<IndicatorList
-						groups={catalogGroups}
-						selectedKey={currentFamily?.key ?? null}
-						{live}
-						onSelect={(key) => selectFamily(key)}
-					/>
-				</div>
+				<details open class="min-w-0 border-b">
+					<summary
+						class="text-muted-foreground hover:text-foreground cursor-pointer px-4 py-2.5 text-[11px] font-semibold tracking-wide uppercase select-none"
+					>
+						Indicator catalog
+					</summary>
+					<div class="max-h-[42vh] overflow-y-auto px-3 pb-3">
+						<IndicatorList
+							groups={catalogGroups}
+							selectedKey={currentFamily?.key ?? null}
+							{live}
+							onSelect={(key) => selectFamily(key)}
+						/>
+					</div>
+				</details>
+
+				<details open class="min-w-0 border-b">
+					<summary
+						class="text-muted-foreground hover:text-foreground cursor-pointer px-4 py-2.5 text-[11px] font-semibold tracking-wide uppercase select-none"
+					>
+						Summary statistics
+					</summary>
+					<div class="min-w-0 space-y-3 px-3 pb-3">
+						{#if currentFamily && currentFamily.options.length > 1}
+							<div
+								class="flex gap-0.5 rounded-md border p-0.5"
+								role="group"
+								aria-label="Spatial grain"
+							>
+								{#each currentFamily.options as opt (opt.grain)}
+									<button
+										type="button"
+										aria-pressed={selectedItem?.result_grain === opt.grain}
+										class={`flex-1 rounded px-2 py-1 text-xs ${
+											selectedItem?.result_grain === opt.grain
+												? 'bg-accent text-accent-foreground'
+												: 'text-muted-foreground hover:text-foreground'
+										}`}
+										onclick={() => selectGrain(opt.grain)}
+									>
+										{GRAIN_LABELS[opt.grain] ?? opt.grain}
+									</button>
+								{/each}
+							</div>
+						{/if}
+
+						<div class="flex items-start justify-between gap-2">
+							<div>
+								<h2 class="text-sm font-semibold">{metricLabel}</h2>
+								<p class="text-muted-foreground text-xs">{metricCaption}</p>
+							</div>
+						</div>
+
+						{#if isRegion}
+							<!-- Region grain: a single whole-city value as a KPI (no choropleth/chart). -->
+							{#if regionLoadingState}
+								<div
+									role="status"
+									aria-live="polite"
+									class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+								>
+									<div class="flex items-center gap-2">
+										<Spinner class="text-primary size-4" aria-hidden="true" />
+										<p class="text-sm font-medium">Loading the city value…</p>
+									</div>
+									<Skeleton class="mt-4 h-9 w-24" />
+								</div>
+							{:else}
+								<div
+									data-testid="region-kpi"
+									class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+								>
+									<p class="text-3xl font-semibold tabular-nums">{formatKpi(regionValue)}</p>
+									<p class="text-muted-foreground mt-1 text-xs">{metricCaption}</p>
+								</div>
+							{/if}
+							{#if selection.selectedResultSetId && !regionLoadingState}
+								<ExportMenu
+									projectId={projectStore.id}
+									resultSetId={selection.selectedResultSetId}
+								/>
+							{/if}
+						{:else}
+							{#if metricLoading}
+								<div
+									role="status"
+									aria-live="polite"
+									class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+								>
+									<div class="flex items-center gap-2">
+										<Spinner class="text-primary size-4" aria-hidden="true" />
+										<div>
+											<p class="text-sm font-medium">Loading</p>
+											<p class="text-muted-foreground text-xs">
+												Preparing the map, summary and distribution.
+											</p>
+										</div>
+									</div>
+									<div class="mt-4 space-y-2">
+										<Skeleton class="h-7 w-28" />
+										<div class="grid grid-cols-4 gap-2">
+											<Skeleton class="h-10" />
+											<Skeleton class="h-10" />
+											<Skeleton class="h-10" />
+											<Skeleton class="h-10" />
+										</div>
+									</div>
+								</div>
+								<section class="space-y-1.5">
+									<div class="flex items-center justify-between">
+										<h3
+											class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase"
+										>
+											Distribution
+										</h3>
+									</div>
+									<div class="rounded-lg border p-3">
+										<div class="flex h-32 items-end gap-1">
+											<Skeleton class="h-16 flex-1 rounded-sm" />
+											<Skeleton class="h-24 flex-1 rounded-sm" />
+											<Skeleton class="h-20 flex-1 rounded-sm" />
+											<Skeleton class="h-12 flex-1 rounded-sm" />
+											<Skeleton class="h-8 flex-1 rounded-sm" />
+											<Skeleton class="h-5 flex-1 rounded-sm" />
+										</div>
+									</div>
+								</section>
+							{:else}
+								<BenchmarkCard
+									label={metricLabel}
+									caption={metricCaption}
+									unit={metricUnit}
+									{values}
+								/>
+							{/if}
+
+							{#if selectedItem && selection.selectedResultSetId && !metricLoading}
+								<ExportMenu
+									projectId={projectStore.id}
+									resultSetId={selection.selectedResultSetId}
+								/>
+							{/if}
+
+							{#if !metricLoading}
+								<!-- The chart stays visible — it is the map's brush filter, not decoration
+								 — but its four controls (bars/violin, lin/log, bin count) were a row of
+								 chrome above a small chart, permanently. They move behind a disclosure;
+								 the defaults are what almost every reading uses. -->
+								<section class="space-y-1.5">
+									<div class="flex items-center justify-between gap-2">
+										<h3
+											class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase"
+										>
+											Distribution
+										</h3>
+										<details class="group relative">
+											<summary
+												class="text-muted-foreground hover:text-foreground cursor-pointer list-none text-[11px] select-none"
+												aria-label="Distribution options"
+											>
+												Options
+											</summary>
+											<div
+												class="bg-popover absolute right-0 z-20 mt-1 flex items-center gap-1 rounded-md border p-1 shadow-md"
+											>
+												<div class="flex gap-0.5 rounded-md border p-0.5">
+													{#each CHART_KINDS as opt (opt.k)}
+														<button
+															type="button"
+															aria-pressed={chartKind === opt.k}
+															class={`rounded px-1.5 py-0.5 text-[10px] ${
+																chartKind === opt.k
+																	? 'bg-accent text-accent-foreground'
+																	: 'text-muted-foreground hover:text-foreground'
+															}`}
+															onclick={() => selection.setChartKind(opt.k)}
+														>
+															{opt.label}
+														</button>
+													{/each}
+												</div>
+												<div class="flex gap-0.5 rounded-md border p-0.5">
+													{#each AXIS_SCALES as opt (opt.k)}
+														<button
+															type="button"
+															aria-pressed={axisScale === opt.k}
+															class={`rounded px-1.5 py-0.5 text-[10px] ${
+																axisScale === opt.k
+																	? 'bg-accent text-accent-foreground'
+																	: 'text-muted-foreground hover:text-foreground'
+															}`}
+															onclick={() => selection.setAxisScale(opt.k)}
+														>
+															{opt.label}
+														</button>
+													{/each}
+												</div>
+												<input
+													type="number"
+													min="8"
+													max="80"
+													step="1"
+													size="1"
+													value={binCount}
+													aria-label="Distribution classes"
+													class="border-input bg-input/30 h-6 w-12 min-w-0 rounded border px-1 text-right text-[10px] tabular-nums"
+													onchange={(e) =>
+														selection.setBinCount(
+															Number((e.currentTarget as HTMLInputElement).value)
+														)}
+												/>
+											</div>
+										</details>
+									</div>
+									<DistributionChart
+										{values}
+										{scale}
+										{selection}
+										kind={chartKind}
+										bins={binCount}
+										{axisScale}
+									/>
+								</section>
+							{/if}
+						{/if}
+					</div>
+				</details>
 
 				{#if layers.length}
-					<details class="min-w-0 shrink-0 border-t">
+					<details class="min-w-0">
 						<summary
 							class="text-muted-foreground hover:text-foreground cursor-pointer px-4 py-2.5 text-[11px] font-semibold tracking-wide uppercase select-none"
 						>
-							Layers
+							Map layers
 						</summary>
 						<div class="max-h-64 overflow-y-auto px-3 pb-3">
 							<LayerPanel {layers} floating={false} />
@@ -601,6 +827,7 @@
 					</details>
 				{/if}
 			</aside>
+
 			<div class="relative min-w-0 flex-1">
 				<ResultsMap
 					projectId={projectStore.id}
@@ -632,193 +859,6 @@
 					</div>
 				{/if}
 			</div>
-
-			<!-- Right rail: everything ABOUT the selected indicator. The metric picker
-				 itself moved to the left rail, beside the layer list, so selection lives
-				 in one place and this side is purely the read-out. -->
-			<aside class="bg-background w-80 min-w-0 shrink-0 space-y-3 overflow-y-auto border-l p-3">
-				{#if currentFamily && currentFamily.options.length > 1}
-					<div class="flex gap-0.5 rounded-md border p-0.5" role="group" aria-label="Spatial grain">
-						{#each currentFamily.options as opt (opt.grain)}
-							<button
-								type="button"
-								aria-pressed={selectedItem?.result_grain === opt.grain}
-								class={`flex-1 rounded px-2 py-1 text-xs ${
-									selectedItem?.result_grain === opt.grain
-										? 'bg-accent text-accent-foreground'
-										: 'text-muted-foreground hover:text-foreground'
-								}`}
-								onclick={() => selectGrain(opt.grain)}
-							>
-								{GRAIN_LABELS[opt.grain] ?? opt.grain}
-							</button>
-						{/each}
-					</div>
-				{/if}
-
-				<div class="flex items-start justify-between gap-2">
-					<div>
-						<h2 class="text-sm font-semibold">{metricLabel}</h2>
-						<p class="text-muted-foreground text-xs">{metricCaption}</p>
-					</div>
-				</div>
-
-				{#if isRegion}
-					<!-- Region grain: a single whole-city value as a KPI (no choropleth/chart). -->
-					{#if regionLoadingState}
-						<div
-							role="status"
-							aria-live="polite"
-							class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
-						>
-							<div class="flex items-center gap-2">
-								<Spinner class="text-primary size-4" aria-hidden="true" />
-								<p class="text-sm font-medium">Loading the city value…</p>
-							</div>
-							<Skeleton class="mt-4 h-9 w-24" />
-						</div>
-					{:else}
-						<div
-							data-testid="region-kpi"
-							class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
-						>
-							<p class="text-3xl font-semibold tabular-nums">{formatKpi(regionValue)}</p>
-							<p class="text-muted-foreground mt-1 text-xs">{metricCaption}</p>
-						</div>
-					{/if}
-					{#if selection.selectedResultSetId && !regionLoadingState}
-						<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
-					{/if}
-				{:else}
-					{#if metricLoading}
-						<div
-							role="status"
-							aria-live="polite"
-							class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
-						>
-							<div class="flex items-center gap-2">
-								<Spinner class="text-primary size-4" aria-hidden="true" />
-								<div>
-									<p class="text-sm font-medium">Loading</p>
-									<p class="text-muted-foreground text-xs">
-										Preparing the map, summary and distribution.
-									</p>
-								</div>
-							</div>
-							<div class="mt-4 space-y-2">
-								<Skeleton class="h-7 w-28" />
-								<div class="grid grid-cols-4 gap-2">
-									<Skeleton class="h-10" />
-									<Skeleton class="h-10" />
-									<Skeleton class="h-10" />
-									<Skeleton class="h-10" />
-								</div>
-							</div>
-						</div>
-						<section class="space-y-1.5">
-							<div class="flex items-center justify-between">
-								<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-									Distribution
-								</h3>
-							</div>
-							<div class="rounded-lg border p-3">
-								<div class="flex h-32 items-end gap-1">
-									<Skeleton class="h-16 flex-1 rounded-sm" />
-									<Skeleton class="h-24 flex-1 rounded-sm" />
-									<Skeleton class="h-20 flex-1 rounded-sm" />
-									<Skeleton class="h-12 flex-1 rounded-sm" />
-									<Skeleton class="h-8 flex-1 rounded-sm" />
-									<Skeleton class="h-5 flex-1 rounded-sm" />
-								</div>
-							</div>
-						</section>
-					{:else}
-						<BenchmarkCard label={metricLabel} caption={metricCaption} unit={metricUnit} {values} />
-					{/if}
-
-					{#if selectedItem && selection.selectedResultSetId && !metricLoading}
-						<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
-					{/if}
-
-					{#if !metricLoading}
-						<!-- The chart stays visible — it is the map's brush filter, not decoration
-							 — but its four controls (bars/violin, lin/log, bin count) were a row of
-							 chrome above a small chart, permanently. They move behind a disclosure;
-							 the defaults are what almost every reading uses. -->
-						<section class="space-y-1.5">
-							<div class="flex items-center justify-between gap-2">
-								<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-									Distribution
-								</h3>
-								<details class="group relative">
-									<summary
-										class="text-muted-foreground hover:text-foreground cursor-pointer list-none text-[11px] select-none"
-										aria-label="Distribution options"
-									>
-										Options
-									</summary>
-									<div
-										class="bg-popover absolute right-0 z-20 mt-1 flex items-center gap-1 rounded-md border p-1 shadow-md"
-									>
-										<div class="flex gap-0.5 rounded-md border p-0.5">
-											{#each CHART_KINDS as opt (opt.k)}
-												<button
-													type="button"
-													aria-pressed={chartKind === opt.k}
-													class={`rounded px-1.5 py-0.5 text-[10px] ${
-														chartKind === opt.k
-															? 'bg-accent text-accent-foreground'
-															: 'text-muted-foreground hover:text-foreground'
-													}`}
-													onclick={() => selection.setChartKind(opt.k)}
-												>
-													{opt.label}
-												</button>
-											{/each}
-										</div>
-										<div class="flex gap-0.5 rounded-md border p-0.5">
-											{#each AXIS_SCALES as opt (opt.k)}
-												<button
-													type="button"
-													aria-pressed={axisScale === opt.k}
-													class={`rounded px-1.5 py-0.5 text-[10px] ${
-														axisScale === opt.k
-															? 'bg-accent text-accent-foreground'
-															: 'text-muted-foreground hover:text-foreground'
-													}`}
-													onclick={() => selection.setAxisScale(opt.k)}
-												>
-													{opt.label}
-												</button>
-											{/each}
-										</div>
-										<input
-											type="number"
-											min="8"
-											max="80"
-											step="1"
-											size="1"
-											value={binCount}
-											aria-label="Distribution classes"
-											class="border-input bg-input/30 h-6 w-12 min-w-0 rounded border px-1 text-right text-[10px] tabular-nums"
-											onchange={(e) =>
-												selection.setBinCount(Number((e.currentTarget as HTMLInputElement).value))}
-										/>
-									</div>
-								</details>
-							</div>
-							<DistributionChart
-								{values}
-								{scale}
-								{selection}
-								kind={chartKind}
-								bins={binCount}
-								{axisScale}
-							/>
-						</section>
-					{/if}
-				{/if}
-			</aside>
 		</div>
 	</div>
 {/snippet}
