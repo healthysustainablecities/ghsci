@@ -74,7 +74,19 @@ git -C "$SRC_REPO" worktree prune >/dev/null 2>&1 || true
 rm -rf "$R/source/.git"
 
 say "2/9 creating venv and installing hash-locked dependencies"
-python3 -m venv "$R/venv"
+# NOT bare `python3`: on Ubuntu that is whatever the distro ships (3.10 on the
+# hpc4ai box) while pyproject requires >=3.12. pip's failure mode for that is a
+# resolution error naming some transitive dependency — "no matching distribution
+# found for contourpy==1.3.3" — which reads as a broken lockfile rather than a
+# wrong interpreter. Assert it here, where the message can say what is actually
+# wrong.
+PYTHON="${GHSCI_PYTHON:-python3.12}"
+command -v "$PYTHON" >/dev/null 2>&1 || die \
+  "interpreter '$PYTHON' not found. pyproject requires >=3.12; set GHSCI_PYTHON to
+   the right one (try: ls /usr/bin/python3.*)"
+[ "$("$PYTHON" -c 'import sys; print(sys.version_info >= (3, 12))')" = "True" ] \
+  || die "$PYTHON is $("$PYTHON" -V 2>&1) but pyproject requires >=3.12"
+"$PYTHON" -m venv "$R/venv"
 V="$R/venv/bin"
 "$V/python" -m pip install --quiet --upgrade pip
 "$V/pip" install --quiet --require-hashes -r "$R/source/build-requirements.lock.txt"
