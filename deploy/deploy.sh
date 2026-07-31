@@ -44,6 +44,16 @@ flock -n 9 || { echo "another deploy holds $APP_DIR/.deploy.lock" >&2; exit 1; }
 export GHSCI_DEPLOY_LOCK_HELD=1
 
 echo "==> Fetching $REF"
+# `git clone --bare` deliberately omits remote.origin.fetch, so a plain
+# `git fetch origin` in a bare repo writes only FETCH_HEAD and never creates
+# refs/remotes/origin/*. Resolving origin/main then dies with "ambiguous
+# argument ... unknown revision", which reads like a missing branch rather than
+# a missing refspec. Set it if absent — idempotent, and it makes the bootstrap
+# instructions in docs/DEPLOY.md impossible to get subtly wrong.
+if ! git -C "$SRC_REPO" config --get remote.origin.fetch >/dev/null 2>&1; then
+  echo "    (adding the missing remote-tracking refspec to the bare repo)"
+  git -C "$SRC_REPO" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+fi
 git -C "$SRC_REPO" fetch --prune origin
 COMMIT="$(git -C "$SRC_REPO" rev-parse "$REF")"
 

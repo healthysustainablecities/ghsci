@@ -352,6 +352,8 @@ introduces it. With no run in flight and no worker alive:
 sudo systemctl stop ghsci-watchdog.timer ghsci-api
 sudo systemctl stop 'ghsci-web*' 2>/dev/null || true   # legacy, if still present
 git clone --bare <repo> /opt/ghsci/source.git
+# --bare omits remote.origin.fetch, so origin/main would never exist:
+git -C /opt/ghsci/source.git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 /opt/ghsci/deploy/release.sh origin/main            # build the first release
 /opt/ghsci/deploy/switch.sh <release-id>            # installs the moved units
 echo 'GHSCI_EXECUTOR__ADMISSION_MARKER_PATH=/opt/ghsci/.apply-blocked' >> /opt/ghsci/.env
