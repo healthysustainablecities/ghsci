@@ -2,7 +2,7 @@
 // for the cross-section navigation (mirrors `settings/sections.ts` for the
 // settings sub-nav). Adding a section = add one entry here.
 import type { Component } from 'svelte';
-import { Map, BarChart3, Calculator, Database, Settings } from '@lucide/svelte';
+import { BarChart3, Database, Settings } from '@lucide/svelte';
 
 export type NavSection = {
 	/** Where the link navigates. */
@@ -15,9 +15,11 @@ export type NavSection = {
 };
 
 export const navSections: NavSection[] = [
-	{ href: '/explore', label: 'Explore', icon: Map, match: '/explore' },
-	{ href: '/indicators', label: 'Indicators', icon: Calculator, match: '/indicators' },
-	{ href: '/results', label: 'Results', icon: BarChart3, match: '/results' },
+	// Explore / Indicators / Results were three destinations for ONE workflow —
+	// configure → run → read → change a setting → run again. They are one Analysis
+	// workspace now. The old routes survive as compatibility redirects and as the
+	// detail views Analysis deep-links into; they are not top-level intents.
+	{ href: '/analysis', label: 'Analysis', icon: BarChart3, match: '/analysis' },
 	{ href: '/data', label: 'Data', icon: Database, match: '/data' },
 	{ href: '/settings/general', label: 'Settings', icon: Settings, match: '/settings' }
 	// NOTE: /parity-check (TEMP legacy-parity view) is intentionally NOT here — it renders

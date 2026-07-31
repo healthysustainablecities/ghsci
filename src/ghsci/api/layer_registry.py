@@ -39,12 +39,23 @@ GEOJSON_MAX_FEATURES = 15_000
 MAX_TILE_ZOOM = 22
 
 
+LayerRole = Literal["result", "input", "reference"]
+
+
 class LayerStyle(BaseModel):
     """Static presentation + transport metadata for one ``type_slug``."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
+    role: LayerRole = "input"
+    """What the layer IS to the user, so one panel can group by role instead of
+    splitting inputs and outputs across separate pages: ``input`` = ingested data
+    the analysis consumes, ``reference`` = context (the region boundary),
+    ``result`` = an indicator surface. Ordering stays ``z_index``; this is grouping
+    only. Indicator surfaces are joined client-side onto grid_cell/sample_point
+    geometry and never enter this registry, so nothing is ``result`` here yet — the
+    value is declared because the frontend panel groups over the same vocabulary."""
     render_as: RenderAs
     color: str
     z_index: int
@@ -66,6 +77,7 @@ class LayerStyle(BaseModel):
 LAYER_REGISTRY: dict[str, LayerStyle] = {
     "region": LayerStyle(
         name="Region",
+        role="reference",
         render_as="line",
         color="#0ea5e9",
         z_index=10,

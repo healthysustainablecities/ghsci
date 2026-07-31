@@ -1,22 +1,16 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
-
 	"welcome_eyebrow": "Getting started",
 	"welcome_title": "Welcome to GHSCI",
-	"welcome_body": "Measure healthy, sustainable city indicators for any urban area. Four stages take you from an empty project to comparable results.",
+	"welcome_body": "Measure healthy, sustainable city indicators for any urban area. Three stages take you from an empty project to comparable results.",
 	"welcome_stage_configure_name": "Configure",
 	"welcome_stage_configure_desc": "Define the study region and its data sources.",
-	"welcome_stage_explore_name": "Explore",
-	"welcome_stage_explore_desc": "Ingest the data and preview it on the map.",
-	"welcome_stage_compute_name": "Compute",
-	"welcome_stage_compute_desc": "Run the indicator analysis across the region.",
 	"welcome_stage_results_name": "Results",
 	"welcome_stage_results_desc": "Read and compare the scores.",
 	"welcome_footer_hint": "Reopen anytime from the help menu.",
 	"welcome_cta_create": "Create your first project",
 	"welcome_cta_example": "Explore the Las Palmas example",
 	"welcome_skip": "Skip",
-
 	"checklist_title": "Getting started",
 	"checklist_subtitle": "Your path to the first result",
 	"checklist_progress": "{done} of {total} done",
@@ -24,7 +18,6 @@
 	"checklist_group_setup": "Set up the project",
 	"checklist_group_workflow": "Run the analysis",
 	"checklist_next": "Next",
-
 	"step_general": "Project basics",
 	"step_general_desc": "Name, country, and target year.",
 	"step_general_cta": "Add the project basics",
@@ -37,22 +30,19 @@
 	"step_osm": "OpenStreetMap source",
 	"step_osm_desc": "Networks, places, and open space.",
 	"step_osm_cta": "Choose an OSM source",
-	"step_ingest": "Ingest data",
-	"step_ingest_desc": "Build the map layers on the Explore page.",
-	"step_ingest_cta": "Build map layers",
-	"step_indicators": "Compute indicators",
-	"step_indicators_desc": "Run the analysis from the Indicators page.",
-	"step_indicators_cta": "Compute indicators",
-	"step_results": "View results",
+	"step_results": "Explore results",
 	"step_results_desc": "Read and compare the indicator scores.",
 	"step_results_cta": "View results",
 	"welcome_cta_done": "Go to dashboard",
-
 	"help_menu": "Help",
 	"help_getting_started": "Getting started",
 	"help_tour_page": "Tour this page",
-
 	"hint_region": "The study region is the urban area every indicator is measured over. Set it from a bounding box or an uploaded boundary file.",
 	"hint_population": "Population density feeds accessibility and density indicators. Upload a raster or let GHSCI fetch WorldPop / GHS-POP for the region.",
-	"hint_osm": "OpenStreetMap provides the street network, destinations, and open space. It is required — most indicators depend on it."
+	"hint_osm": "OpenStreetMap provides the street network, destinations, and open space. It is required — most indicators depend on it.",
+	"step_run": "Run the analysis",
+	"step_run_desc": "Build the input layers and compute the indicators.",
+	"step_run_cta": "Run analysis",
+	"welcome_stage_run_name": "Run analysis",
+	"welcome_stage_run_desc": "One run builds the layers and computes the indicators."
 }

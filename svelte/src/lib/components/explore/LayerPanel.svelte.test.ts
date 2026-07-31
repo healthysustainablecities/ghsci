@@ -9,6 +9,7 @@ function layer(partial: Partial<VisibleLayer>): VisibleLayer {
 	return {
 		type_slug: 'grid_cell',
 		name: 'Population',
+		role: 'input',
 		transport: 'geojson',
 		count: 12_345,
 		render_as: 'fill',

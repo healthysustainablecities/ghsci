@@ -32,6 +32,8 @@
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
+	import ManifestLayers from '$lib/components/explore/ManifestLayers.svelte';
+	import type { LayerManifestEntry } from '$lib/api/layers';
 	import type { FeatureProps, TooltipDescriptor } from '$lib/components/map/tooltip';
 
 	let {
@@ -47,7 +49,9 @@
 		metricUnit = '',
 		regionBounds = null,
 		regionLoading = false,
-		selection
+		selection,
+		manifestLayers = [],
+		manifestVersion = null
 	}: {
 		projectId: string;
 		geojson: GeoJSON.FeatureCollection | undefined;
@@ -70,6 +74,11 @@
 		/** The region geometry is still being fetched (gates the reveal fallback). */
 		regionLoading?: boolean;
 		selection: ResultsSelection;
+		/** Pipeline input/reference layers drawn UNDER the result surface, so a user
+		 *  can overlay an input on an indicator without leaving the workspace. Empty
+		 *  when the caller wants results alone. */
+		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
+		manifestVersion?: string | null;
 	} = $props();
 
 	const ATTR = '__value';
@@ -250,6 +259,19 @@
 	showFitControl
 	showStyleControl
 >
+	<!-- Inputs first: lower in the draw order, so the indicator surface paints on
+		 top of the context it was computed from. -->
+	{#if manifestLayers.length}
+		<ManifestLayers
+			{projectId}
+			{map}
+			layers={manifestLayers}
+			version={manifestVersion}
+			showAoiBuffer={false}
+			suppressTooltip={hoveredId != null}
+		/>
+	{/if}
+
 	{#if joined && hasValues}
 		<!-- promoteId='_id' makes the feature uuid the MapLibre feature id so the
 			 feature-state hover key matches the values join key. -->
@@ -274,9 +296,12 @@
 		</GeoJSONSource>
 	{/if}
 
-	<!-- Region boundary only (no buffer halo on Results — we frame + draw the
-		 unbuffered analysis region). -->
-	<AoiLayer {projectId} showBuffer={false} />
+	<!-- Region boundary only (no buffer halo — we frame + draw the unbuffered
+		 analysis region). When manifest layers are supplied they carry their own
+		 `region` entry, so this would double-draw it. -->
+	{#if !manifestLayers.some((l) => l.type_slug === 'region' && l.visible)}
+		<AoiLayer {projectId} showBuffer={false} />
+	{/if}
 
 	{#if hoveredId != null}
 		{#key `${grain}:${hoveredId}`}

@@ -52,11 +52,22 @@ export class ActiveRun {
 		return this.status === 'pending' || this.status === 'running';
 	}
 
-	/** Human label by run kind (apply rebuilds the map; everything else computes). */
+	/** What the user sees running. ONE label: there is one command, so there is one
+	 *  thing in flight. It used to switch between "Building map data" and
+	 *  "Computing indicators" by run kind, which published the internal two-run
+	 *  split as two different jobs — and made a single Run analysis click appear to
+	 *  start two unrelated things in sequence. */
 	get label(): string {
-		if (this.kind === 'apply' || this.kind === 'partial_apply') return 'Building map data';
-		// indicator_only + report_only surface as one unified compute action.
-		return 'Computing indicators';
+		return 'Running analysis';
+	}
+
+	/** Which phase the run is in, for the detail line beside {@link label}. This is
+	 *  the ONLY place the internal phase names are user-visible. */
+	get phaseLabel(): string {
+		if (this.kind === 'indicator_only' || this.kind === 'report_only') {
+			return 'Computing indicators';
+		}
+		return 'Building input layers';
 	}
 
 	/** Re-attach to whatever run is in flight for `projectId` (or clear when idle).

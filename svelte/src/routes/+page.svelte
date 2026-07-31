@@ -3,7 +3,7 @@
 	import { goto, replaceState } from '$app/navigation';
 	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
 	import { queryKeys } from '$lib/api/queryKeys';
-	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
+	import { analysisStateQuery, resultsExist } from '$lib/api/analysis';
 	import {
 		catalogEnumsQuery,
 		fetchProjects,
@@ -101,30 +101,30 @@
 	const indicatorItems = $derived(listing.data?.items ?? []);
 	const computed = $derived(indicatorItems.filter((i) => i.computed).length);
 	const total = $derived(indicatorItems.length);
-	// Results are reachable only when current AND renderable — same predicate the
-	// nav gate and the Results route use, so the dashboard link can't disagree.
-	const resultsReady = $derived(resultsViewable(indicatorItems, analysis));
+	// Results are reachable whenever they EXIST — same predicate the nav gate and
+	// the Results route use, so the dashboard link can't disagree. Currency is a
+	// property of the results, not a precondition for reaching them.
+	const resultsReady = $derived(resultsExist(indicatorItems, analysis));
 
 	// Live run progress — the SAME binding the top-bar badge uses, so the card count
 	// can never disagree with the badge. Only one run is ever in flight (sequential
-	// orchestrator), so `runProg` reflects whichever stage is building/computing.
-	const MAP_KINDS = new Set(['apply', 'partial_apply']);
-	const IND_KINDS = new Set(['indicator_only', 'report_only']);
+	// orchestrator), so `runProg` reflects whichever phase is under way.
 	const runProg = activeRunProgress(() => indicatorItems);
-	// A stage is "running" if EITHER activeRun is tracking it (gives the live count) OR
-	// the polled analysis state says so. The analysis signal is authoritative on a fresh
-	// load: activeRun reattaches async (/runs/in-flight), so without it the card would
-	// briefly flash a Build/Compute button mid-run. When only analysis knows, runProg has
-	// no counts yet → show "In progress…" without a bar until they arrive.
-	const mapBuilding = $derived(
-		(runProg.running && MAP_KINDS.has(runProg.kind ?? '')) ||
-			analysis?.map_layers.status === 'running'
+	// Running if EITHER activeRun is tracking a run (which carries the live count) OR
+	// the polled analysis state says so. The analysis signal is authoritative on a
+	// fresh load: activeRun re-attaches async (/runs/in-flight), so without it the
+	// card would briefly flash a Run button mid-run. When only analysis knows,
+	// runProg has no counts yet → "In progress…" with no bar until they arrive.
+	const running = $derived(runProg.running || analysis?.overall_status === 'running');
+	// The ONE place the internal phase names survive: a detail line describing what
+	// the run is doing right now. Never a command, a card, a destination or a status.
+	const phaseLabel = $derived(
+		runProg.kind === 'indicator_only' || runProg.kind === 'report_only'
+			? 'Computing indicators'
+			: analysis?.map_layers.status === 'running' || runProg.kind
+				? 'Building input layers'
+				: ''
 	);
-	const indComputing = $derived(
-		(runProg.running && IND_KINDS.has(runProg.kind ?? '')) ||
-			analysis?.indicators.status === 'running'
-	);
-	const mapCurrent = $derived(analysis?.map_layers.status === 'current');
 
 	// Frontier action: launch the single next run (server picks apply vs compute). Both
 	// the "Build map layers" and "Compute indicators" buttons route here; the cards then
@@ -189,35 +189,6 @@
 	);
 	const previewLoading = $derived(regionPreview.isFetching);
 
-	// Map-data freshness → build-status word + dot (single enum→words point for the map
-	// card; the running case is handled by `mapBuilding` in the card derivation below).
-	const dataBadge = $derived.by(() => {
-		switch (analysis?.map_layers.status) {
-			case 'current':
-				return { label: 'Ready', dot: 'bg-emerald-500' };
-			case 'stale':
-			case 'incomplete':
-				return { label: 'Needs rebuild', dot: 'bg-amber-500' };
-			case 'failed':
-				return { label: 'Build failed', dot: 'bg-destructive' };
-			default:
-				return { label: 'Not built', dot: 'bg-muted-foreground' };
-		}
-	});
-	// Indicators freshness → build-status word + dot (enum→words point for that card).
-	const indicatorBadge = $derived.by(() => {
-		switch (analysis?.indicators.status) {
-			case 'current':
-				return { label: 'Ready', dot: 'bg-emerald-500' };
-			case 'stale':
-			case 'incomplete':
-				return { label: 'Needs rebuild', dot: 'bg-amber-500' };
-			case 'failed':
-				return { label: 'Compute failed', dot: 'bg-destructive' };
-			default:
-				return { label: 'Not computed', dot: 'bg-muted-foreground' };
-		}
-	});
 	const dataSubtitle = $derived(
 		m?.has_data
 			? `${m.layers.length} map layer${m.layers.length === 1 ? '' : 's'}`
@@ -229,8 +200,7 @@
 		{ label: String(cfg.target_year), icon: CalendarDays, mono: true }
 	]);
 
-	// No region yet — the shared first-step both cards show (region gates the whole
-	// pipeline).
+	// No region yet — region gates the whole pipeline.
 	const REGION_REQUIRED = {
 		status: 'Region required',
 		statusDot: 'bg-amber-500',
@@ -246,9 +216,8 @@
 		progress: null,
 		action: { mode: 'hint', label: '' } as const
 	};
-	// Config can't be applied yet (region set but required fields missing → backend
-	// reports `incomplete` for BOTH stages together). A `start` button here would only
-	// no-op + toast, so point to the missing setting instead.
+	// Config can't be applied yet (region set but required fields missing). A `start`
+	// button here would only no-op + toast, so point to the missing setting instead.
 	const SETUP_INCOMPLETE = $derived({
 		status: 'Setup incomplete',
 		statusDot: 'bg-amber-500',
@@ -261,97 +230,73 @@
 		} as const
 	});
 
-	// Two cards, one grammar (dot+word, count subtitle, running-only bar, one action).
-	// Exactly one `start` button shows at a time: the actionable "frontier" of the
-	// sequential pipeline (region → map → indicators → results).
-	const mapStatus = $derived.by(() => {
+	// ONE card, one grammar (dot + word, detail line, running-only bar, one action).
+	//
+	// This used to be two cards — "Map layers" and "Indicators" — each with its own
+	// status, its own progress and its own button ("Build map layers" /
+	// "Compute indicators"), plus a third state where the second card sat disabled
+	// reading "Waiting for map layers". That published GHSCI's internal two-run
+	// pipeline as the user's mental model, and it contradicted the single Run
+	// analysis command everywhere else. `overall_status` already folds both phases
+	// with the right precedence (running > failed > incomplete > stale > missing),
+	// so the whole ~120-line frontier calculation collapses to this table. The phase
+	// appears in exactly one place: the detail line while a run is in flight.
+	const analysisStatus = $derived.by(() => {
 		if (!hasRegion) return REGION_REQUIRED;
 		if (!analysis) return CHECKING;
-		if (mapBuilding)
+		if (running)
 			return {
-				status: 'Building…',
+				status: 'Running…',
 				statusDot: 'bg-amber-500',
-				detail: runProg.total ? `${runProg.count} of ${runProg.total} steps` : 'In progress…',
+				detail: runProg.total
+					? `${phaseLabel} · ${runProg.count} of ${runProg.total}`
+					: (phaseLabel ?? 'In progress…'),
+				// No merged percentage: the two phases count different things (terminal
+				// tasks vs computed indicators), so a single bar spanning both would be
+				// a fiction. The bar describes the phase named beside it.
 				progress: runProg.total ? runProg.pct : null,
-				action: { mode: 'link', label: 'View progress', href: '/explore' } as const
+				action: { mode: 'link', label: 'View progress', href: '/analysis' } as const
 			};
-		if (mapCurrent)
-			return {
-				status: 'Ready',
-				statusDot: 'bg-emerald-500',
-				detail: dataSubtitle,
-				progress: null,
-				action: { mode: 'link', label: 'View map', href: '/explore' } as const
-			};
-		if (analysis.map_layers.status === 'incomplete') return SETUP_INCOMPLETE;
-		// missing | stale | failed → the frontier: start (or retry) a build.
-		const s = analysis.map_layers.status;
-		return {
-			status: dataBadge.label,
-			statusDot: dataBadge.dot,
-			detail:
-				s === 'missing'
-					? 'No layers built yet'
-					: s === 'failed'
-						? 'Last build failed'
-						: 'Rebuild to refresh',
-			progress: null,
-			action: {
-				mode: 'start',
-				label: s === 'missing' ? 'Build map layers' : 'Rebuild map layers'
-			} as const
-		};
-	});
-	const indicatorStatus = $derived.by(() => {
-		if (!hasRegion) return REGION_REQUIRED;
-		if (!analysis) return CHECKING;
-		if (!mapCurrent && !indComputing)
-			return {
-				status: 'Waiting for map layers',
-				statusDot: 'bg-muted-foreground',
-				detail: 'Build map layers first',
-				progress: null,
-				action: { mode: 'hint', label: 'Build map layers first' } as const
-			};
-		if (indComputing)
-			return {
-				status: 'Computing…',
-				statusDot: 'bg-amber-500',
-				detail: runProg.total ? `${runProg.count} of ${runProg.total} computed` : 'In progress…',
-				progress: runProg.total ? runProg.pct : null,
-				action: { mode: 'link', label: 'View progress', href: '/indicators' } as const
-			};
-		if (analysis.indicators.status === 'current')
-			return {
-				status: 'Ready',
-				statusDot: 'bg-emerald-500',
-				detail: total ? `${computed} of ${total} computed` : 'Computed',
-				progress: null,
-				action: {
-					mode: 'link',
-					label: 'View results',
-					href: resultsReady ? '/results' : '/indicators'
-				} as const
-			};
-		// map ready, indicators missing | stale | failed → the frontier: start (or retry).
-		// (`incomplete` is unreachable here — it only occurs when map is incomplete too,
-		// caught by the "Waiting for map layers" branch above.)
-		const s = analysis.indicators.status;
-		return {
-			status: indicatorBadge.label,
-			statusDot: indicatorBadge.dot,
-			detail:
-				s === 'missing'
-					? 'Compute to see results'
-					: s === 'failed'
-						? 'Last compute failed'
-						: 'Recompute to refresh',
-			progress: null,
-			action: {
-				mode: 'start',
-				label: s === 'missing' ? 'Compute indicators' : 'Recompute indicators'
-			} as const
-		};
+		switch (analysis.overall_status) {
+			case 'incomplete':
+				return SETUP_INCOMPLETE;
+			case 'current':
+				return {
+					status: 'Ready',
+					statusDot: 'bg-emerald-500',
+					detail: total ? `${computed} of ${total} indicators · ${dataSubtitle}` : dataSubtitle,
+					progress: null,
+					action: {
+						mode: 'link',
+						label: 'View analysis',
+						href: resultsReady ? '/analysis' : '/indicators'
+					} as const
+				};
+			case 'stale':
+				return {
+					status: 'Out of date',
+					statusDot: 'bg-amber-500',
+					detail: 'Settings changed since the last run',
+					progress: null,
+					action: { mode: 'start', label: 'Update analysis' } as const
+				};
+			case 'failed':
+				return {
+					status: 'Failed',
+					statusDot: 'bg-destructive',
+					detail: 'The last run did not finish',
+					progress: null,
+					action: { mode: 'start', label: 'Run again' } as const
+				};
+			default:
+				return {
+					status: 'Not run yet',
+					statusDot: 'bg-muted-foreground',
+					detail: 'Run the analysis to build layers and compute indicators',
+					progress: null,
+					action: { mode: 'start', label: 'Run analysis' } as const
+				};
+		}
 	});
 
 	// Each handler awaits the store and closes the selector ONLY on success; on
@@ -454,7 +399,7 @@
 			{/if}
 		</div>
 
-		<ProjectStatusCards {mapStatus} {indicatorStatus} onstart={advance} />
+		<ProjectStatusCards {analysisStatus} onstart={advance} />
 
 		<GettingStartedChecklist signals={onboardingSignals} />
 	</main>

@@ -48,8 +48,7 @@ const BUILDING = analysis({ map_layers: 'running', indicators: 'stale', results:
 describe('computeSignals — workflow milestones', () => {
 	it('reports unknown (not todo) while queries load with no data', () => {
 		const s = computeSignals({ config, analysis: undefined, indicators: undefined, loading: true });
-		expect(s.ingest).toBe('unknown');
-		expect(s.indicators).toBe('unknown');
+		expect(s.run).toBe('unknown');
 		expect(s.results).toBe('unknown');
 	});
 
@@ -60,31 +59,25 @@ describe('computeSignals — workflow milestones', () => {
 			indicators: catalog(0),
 			loading: false
 		});
-		expect(s.ingest).toBe('todo');
-		expect(s.indicators).toBe('todo');
+		expect(s.run).toBe('todo');
 		expect(s.results).toBe('todo');
 	});
 
-	it('ingest done once map layers are built (current or stale)', () => {
+	it('a built map alone does NOT complete the run step', () => {
+		// The checklist has ONE workflow milestone for the run, not one per internal
+		// phase: an ingest with nothing computed is a half-finished run, not a
+		// finished step.
 		expect(
 			computeSignals({
 				config,
 				analysis: analysis({ map_layers: 'current' }),
 				indicators: catalog(0),
 				loading: false
-			}).ingest
-		).toBe('done');
-		expect(
-			computeSignals({
-				config,
-				analysis: analysis({ map_layers: 'stale' }),
-				indicators: catalog(0),
-				loading: false
-			}).ingest
-		).toBe('done');
+			}).run
+		).toBe('todo');
 	});
 
-	it('indicators done is driven by the catalog, NOT the freshness status', () => {
+	it('run done is driven by the catalog, NOT the freshness status', () => {
 		// Any computed indicator → done, regardless of the (stale) analysis status.
 		const done = computeSignals({
 			config,
@@ -92,10 +85,10 @@ describe('computeSignals — workflow milestones', () => {
 			indicators: catalog(1),
 			loading: false
 		});
-		expect(done.indicators).toBe('done');
+		expect(done.run).toBe('done');
 	});
 
-	it('REGRESSION: building the map does NOT mark indicators done', () => {
+	it('REGRESSION: building the map does NOT mark the run done', () => {
 		// The bug: backend reports indicators `stale` (no reason codes) during a build,
 		// before any compute has run. The catalog (0 computed) is the source of truth.
 		const s = computeSignals({
@@ -104,11 +97,10 @@ describe('computeSignals — workflow milestones', () => {
 			indicators: catalog(0),
 			loading: false
 		});
-		expect(s.ingest).toBe('todo'); // map is running, not yet built
-		expect(s.indicators).toBe('todo'); // nothing computed yet
+		expect(s.run).toBe('todo'); // nothing computed yet
 	});
 
-	it('REGRESSION: fresh project (no map) does NOT mark indicators done', () => {
+	it('REGRESSION: fresh project (no map) does NOT mark the run done', () => {
 		// Backend reports indicators `stale` + missing_indicator_results when map missing.
 		const s = computeSignals({
 			config,
@@ -119,8 +111,7 @@ describe('computeSignals — workflow milestones', () => {
 			indicators: catalog(0),
 			loading: false
 		});
-		expect(s.ingest).toBe('todo');
-		expect(s.indicators).toBe('todo');
+		expect(s.run).toBe('todo');
 	});
 
 	it('setupState maps readiness completeness for a fresh project (region missing)', () => {

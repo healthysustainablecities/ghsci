@@ -25,7 +25,8 @@
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
-	import { Calculator } from '@lucide/svelte';
+	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import { Play } from '@lucide/svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 
 	// Project-scoped: with no project open, bounce to the selector. Wait for the
@@ -152,6 +153,17 @@
 	}
 
 	const compute = reconcile;
+	// Same label table as every other run affordance — the command is named for the
+	// analysis, never for whichever internal phase happens to run next.
+	const runLabel = $derived(
+		analysis?.overall_status === 'failed'
+			? 'Run again'
+			: analysis?.overall_status === 'stale'
+				? 'Update analysis'
+				: analysis?.overall_status === 'current'
+					? 'Re-run analysis'
+					: 'Run analysis'
+	);
 
 	// Convergence: once the ingest we launched finishes successfully, advance once more
 	// so the reconciler computes indicators. Fires at most once (awaitingNext disarms).
@@ -204,25 +216,14 @@
 	const starting = $derived(indicatorComputing && !live);
 
 	const indicatorItems = $derived(listing.data?.items ?? []);
-	// Stale reset, DERIVED from the shared analysis-state oracle (same source the
-	// banner + Results page read) — never by wiping the project-indicators cache
-	// (Results paints from that same cache and must keep its prior values visible).
-	// When the indicators verdict is stale/missing and no run is in flight, present
-	// every row as not-computed so the catalog reads 0/N with cleared timestamps.
-	const indicatorsStale = $derived(
-		!running &&
-			(analysis?.indicators.status === 'stale' || analysis?.indicators.status === 'missing')
-	);
-	const displayItems = $derived(
-		indicatorsStale
-			? indicatorItems.map((it) => ({
-					...it,
-					computed: false,
-					result_set_id: null,
-					completed_at: null
-				}))
-			: indicatorItems
-	);
+	// Rows show what the catalog actually reports. There used to be a stale reset
+	// here that rewrote every row to `computed: false` with a cleared timestamp
+	// whenever the verdict went stale — so a one-parameter edit made the page read
+	// "0 of 52" for results that were still stored and still renderable. The API
+	// never claimed they were gone: `computed` comes from the deduped serving view
+	// of succeeded result sets, independent of the config fingerprint. Staleness is
+	// a property to MARK (the banner below), not a reason to erase the evidence.
+	const displayItems = $derived(indicatorItems);
 	const groups = $derived(groupByMetricFamily(metrics.data?.items ?? [], displayItems));
 	// Headline count via the shared definition — so this bar, the inline pill, and
 	// the global badge all compute "computed/total" identically.
@@ -249,8 +250,8 @@
 		<RunIndicator label={activeRun.label} done={computedCount} {total} />
 	{:else}
 		<Button class="gap-2" onclick={compute} disabled={running || listing.isPending}>
-			<Calculator class="size-4" />
-			Compute indicators
+			<Play class="size-4" />
+			{runLabel}
 		</Button>
 	{/if}
 {/snippet}
@@ -264,15 +265,15 @@
 			{runError}
 		</div>
 	{:else if analysis?.overall_status === 'stale'}
-		<div
-			class="border-amber-500/30 bg-amber-500/10 rounded-lg border px-4 py-3 text-sm"
-			role="status"
-		>
-			<p class="text-foreground font-medium">Indicators need updating.</p>
-			<p class="text-muted-foreground mt-1">
-				Settings changed. Compute indicators to rebuild map layers and recompute results.
-			</p>
-		</div>
+		<!-- Marks what is below as out of date; it does NOT hide it. The old copy also
+			 named both internal pipeline phases ("rebuild map layers and recompute
+			 results"), asking the user to understand the split that the single Run
+			 analysis command exists to hide. -->
+		<InlineMessage
+			variant="warning"
+			title="These results are out of date"
+			description="Project settings changed since the last run. Run it again to refresh them."
+		/>
 	{:else if runInterrupted}
 		<div class="bg-card text-card-foreground rounded-lg border px-4 py-3 text-sm" role="status">
 			<p class="font-medium">Indicator computation was interrupted.</p>

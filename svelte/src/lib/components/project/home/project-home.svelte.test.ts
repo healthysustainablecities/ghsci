@@ -46,58 +46,78 @@ test('readiness banner points to the first missing settings section', async () =
 		.toHaveAttribute('href', '/settings/region');
 });
 
-test('status cards render a view link, a start button, and fire onstart', async () => {
+test('the status card renders a start action and fires onstart', async () => {
+	// ONE card. There used to be two — "Map layers" and "Indicators" — which put
+	// GHSCI's internal two-run pipeline in front of the user as two commands.
 	const onstart = vi.fn();
 	const screen = render(ProjectStatusCards, {
-		mapStatus: {
-			status: 'Ready',
-			statusDot: 'bg-emerald-500',
-			detail: '7 map layers',
-			progress: null,
-			action: { mode: 'link', label: 'View map', href: '/explore' }
-		},
-		indicatorStatus: {
-			status: 'Not computed',
+		analysisStatus: {
+			status: 'Not run yet',
 			statusDot: 'bg-muted-foreground',
-			detail: 'Compute to see results',
+			detail: 'Run the analysis to build layers and compute indicators',
 			progress: null,
-			action: { mode: 'start', label: 'Compute indicators' }
+			action: { mode: 'start', label: 'Run analysis' }
 		},
 		onstart
 	});
 
-	// A `link` action is an anchor to the section; a `start` action is a button.
-	await expect
-		.element(screen.getByRole('link', { name: /view map/i }))
-		.toHaveAttribute('href', '/explore');
-	await screen.getByRole('button', { name: 'Compute indicators' }).click();
+	await screen.getByRole('button', { name: 'Run analysis' }).click();
 	expect(onstart).toHaveBeenCalledOnce();
+	// No phase-named command survives on this surface.
+	expect(screen.getByRole('button', { name: /build map layers/i }).query()).toBeNull();
+	expect(screen.getByRole('button', { name: /compute indicators/i }).query()).toBeNull();
 });
 
-test('status card hint action renders static text, not an interactive control', async () => {
-	const onstart = vi.fn();
+test('a link action is an anchor, not a button', async () => {
 	const screen = render(ProjectStatusCards, {
-		mapStatus: {
-			status: 'Building…',
-			statusDot: 'bg-amber-500',
-			detail: '3 of 8 steps',
-			progress: 38,
-			action: { mode: 'link', label: 'View progress', href: '/explore' }
-		},
-		indicatorStatus: {
-			status: 'Waiting for map layers',
-			statusDot: 'bg-muted-foreground',
-			detail: 'Build map layers first',
+		analysisStatus: {
+			status: 'Ready',
+			statusDot: 'bg-emerald-500',
+			detail: '14 of 14 indicators · 7 map layers',
 			progress: null,
-			action: { mode: 'hint', label: 'Build map layers first' }
+			action: { mode: 'link', label: 'View analysis', href: '/analysis' }
 		},
-		onstart
+		onstart: vi.fn()
 	});
 
-	await expect.element(screen.getByText('Waiting for map layers')).toBeInTheDocument();
 	await expect
-		.element(screen.getByRole('button', { name: /build map layers/i }))
-		.not.toBeInTheDocument();
+		.element(screen.getByRole('link', { name: /view analysis/i }))
+		.toHaveAttribute('href', '/analysis');
+});
+
+test('a running card names the phase as detail, not as a second status', async () => {
+	// The phase survives in exactly one place: what the run is doing right now.
+	const screen = render(ProjectStatusCards, {
+		analysisStatus: {
+			status: 'Running…',
+			statusDot: 'bg-amber-500',
+			detail: 'Building input layers · 3 of 8',
+			progress: 38,
+			action: { mode: 'link', label: 'View progress', href: '/analysis' }
+		},
+		onstart: vi.fn()
+	});
+
+	await expect.element(screen.getByText('Running…')).toBeInTheDocument();
+	await expect.element(screen.getByText(/building input layers · 3 of 8/i)).toBeInTheDocument();
+	// It is a detail line, never an action.
+	expect(screen.getByRole('button', { name: /building input layers/i }).query()).toBeNull();
+});
+
+test('a hint action renders static text, not an interactive control', async () => {
+	const screen = render(ProjectStatusCards, {
+		analysisStatus: {
+			status: 'Checking…',
+			statusDot: 'bg-muted-foreground',
+			detail: 'Checking project status…',
+			progress: null,
+			action: { mode: 'hint', label: 'Checking…' }
+		},
+		onstart: vi.fn()
+	});
+
+	await expect.element(screen.getByText('Checking project status…')).toBeInTheDocument();
+	expect(screen.getByRole('button').query()).toBeNull();
 });
 
 test('project details stay secondary and do not expose codenames', async () => {

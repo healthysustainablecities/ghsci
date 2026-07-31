@@ -2486,6 +2486,18 @@
             ],
             "title": "Run Id"
           },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
           "reason_codes": {
             "items": {
               "type": "string",
@@ -3992,6 +4004,16 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "result",
+              "input",
+              "reference"
+            ],
+            "title": "Role",
+            "default": "input"
           },
           "transport": {
             "type": "string",

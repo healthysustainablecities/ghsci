@@ -79,43 +79,46 @@ beforeEach(() => {
 test('renders the brand + every section link', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();
-	for (const label of ['Explore', 'Indicators', 'Results', 'Data', 'Settings']) {
+	// Four destinations, not five: Explore + Indicators + Results collapsed into one.
+	for (const label of ['Analysis', 'Data', 'Settings']) {
 		await expect.element(screen.getByRole('link', { name: label })).toBeInTheDocument();
 	}
 });
 
-test('Results is a link when the project has a renderable computed indicator', async () => {
-	// Default seed includes one renderable item → Results is available.
+test('Analysis is a link when the project has a renderable computed indicator', async () => {
+	// Default seed includes one renderable item → Analysis is available.
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('link', { name: 'Results' })).toBeInTheDocument();
+	await expect.element(screen.getByRole('link', { name: 'Analysis' })).toBeInTheDocument();
 });
 
-test('Results is disabled (not a link) until indicators are ready', async () => {
-	indicatorItems = []; // nothing computed → the Results section is gated
+test('Analysis is disabled (not a link) until there is something to show', async () => {
+	indicatorItems = []; // nothing computed → the Analysis section is gated
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	// The other sections stay normal links…
-	await expect.element(screen.getByRole('link', { name: 'Explore' })).toBeInTheDocument();
-	// …but Results renders as a disabled item with an explanatory tooltip, not a link.
-	await expect.element(screen.getByTitle('Compute indicators to view results')).toBeInTheDocument();
-	expect(screen.getByRole('link', { name: 'Results' }).query()).toBeNull();
+	await expect.element(screen.getByRole('link', { name: 'Data' })).toBeInTheDocument();
+	// …but Analysis renders as a disabled item with an explanatory tooltip, not a link.
+	await expect.element(screen.getByTitle('Run the analysis to see results')).toBeInTheDocument();
+	expect(screen.getByRole('link', { name: 'Analysis' }).query()).toBeNull();
 });
 
-test('Results is disabled when results are stale, even with a computed item cached', async () => {
-	// Settings changed → the verdict is stale → Results is unavailable (treated as
-	// absent) despite the cached computed indicator.
+test('Analysis stays navigable when results are merely out of date', async () => {
+	// The tab gates on whether results EXIST, not on whether they are current.
+	// Locking it on a settings edit told the user their previous work was gone while
+	// it was sitting on disk; the page marks it out of date instead.
 	resultsStatus = 'stale';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByTitle('Compute indicators to view results')).toBeInTheDocument();
-	expect(screen.getByRole('link', { name: 'Results' }).query()).toBeNull();
+	await expect.element(screen.getByRole('link', { name: 'Analysis' })).toBeInTheDocument();
+	expect(screen.getByTitle('Run the analysis to see results').query()).toBeNull();
 });
 
-test('highlights the active section via aria-current (mocked pathname /indicators)', async () => {
+test('highlights the active section via aria-current', async () => {
+	pageState.url.pathname = '/analysis';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect
-		.element(screen.getByRole('link', { name: 'Indicators' }))
+		.element(screen.getByRole('link', { name: 'Analysis' }))
 		.toHaveAttribute('aria-current', 'page');
 	await expect
-		.element(screen.getByRole('link', { name: 'Explore' }))
+		.element(screen.getByRole('link', { name: 'Data' }))
 		.not.toHaveAttribute('aria-current');
 });
 
@@ -170,7 +173,7 @@ test('no project open → only the brand (no section nav, no switcher)', async (
 });
 
 test('a run in flight shows the badge on a route that does NOT own it', async () => {
-	pageState.url.pathname = '/results'; // not the indicator run's owner route
+	pageState.url.pathname = '/analysis'; // not the indicator run's owner route
 	activeRun.runId = 'r1';
 	activeRun.kind = 'indicator_only';
 	activeRun.status = 'running';
@@ -192,20 +195,23 @@ test('no run badge when idle', async () => {
 	expect(screen.getByTestId('run-badge').query()).toBeNull();
 });
 
-test('clicking the run badge routes to the owning page by kind', async () => {
-	// /results does NOT own an apply run → the badge shows; click → Explore.
-	pageState.url.pathname = '/results';
+test('clicking the run badge always routes to the analysis workspace', async () => {
+	// It used to branch on run kind — apply → /explore, else → /indicators — which
+	// meant one Run analysis click could land the user on either of two pages
+	// depending on which internal phase happened to be in flight when they clicked.
+	// A route that does not own an apply run, so the global badge renders.
+	pageState.url.pathname = '/settings/general';
 	activeRun.runId = 'r1';
 	activeRun.status = 'running';
 	activeRun.kind = 'apply';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByTestId('run-badge').click();
-	expect(goto).toHaveBeenCalledWith('/explore');
+	expect(goto).toHaveBeenCalledWith('/analysis');
 });
 
 test('an apply run on /indicators is owned there (no duplicate badge)', async () => {
 	// Regression: /indicators chains apply→indicators and shows the apply phase
-	// inline, so the global badge must stay hidden (else two "Building map data" pills).
+	// inline, so the global badge must stay hidden (else two run pills).
 	pageState.url.pathname = '/indicators';
 	activeRun.runId = 'r1';
 	activeRun.kind = 'apply';

@@ -163,24 +163,27 @@ test('renders the catalog with computed badges and the summary count', async () 
 	expect(post).not.toHaveBeenCalled();
 });
 
-test('Compute indicators button reconciles and hands the run to the global tracker', async () => {
+test('the primary run action reconciles and hands the run to the global tracker', async () => {
 	wireGet(listing());
 	const screen = render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /compute indicators/i }).click();
+	await screen
+		.getByRole('button', { name: /run analysis|update analysis|re-run analysis/i })
+		.click();
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 	expect(post.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/analysis/run');
 	// The reconciler launched an indicator_only run; it's tracked globally under that
 	// kind (survives navigation). Completion-driven invalidation lives in the app shell.
 	await expect.poll(() => activeRun.runId).toBe('r1');
 	await expect.poll(() => activeRun.kind).toBe('indicator_only');
-	// The SAME pill stays in place and transitions to the live "Computing indicators"
-	// run indicator; the global badge is suppressed on this route, so no duplicate.
+	// The SAME pill stays in place and transitions to the live run indicator; the
+	// global badge is suppressed on this route, so no duplicate. ONE label — the
+	// pill no longer renames itself per internal phase.
 	await expect
-		.element(screen.getByRole('button', { name: /computing indicators/i }))
+		.element(screen.getByRole('button', { name: /running analysis/i }))
 		.toBeInTheDocument();
 });
 
-test('when map layers are stale, Compute runs the ingest then auto-advances to indicators', async () => {
+test('when map layers are stale, the run action starts the ingest then auto-advances to indicators', async () => {
 	// Reconcile launches the single next run: an ingest first (map_layers stale).
 	// When that apply succeeds, the client advances ONCE more — the server then
 	// launches the indicator compute. This is the apply→indicators convergence.
@@ -237,7 +240,9 @@ test('when map layers are stale, Compute runs the ingest then auto-advances to i
 		});
 
 	const screen = render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /compute indicators/i }).click();
+	await screen
+		.getByRole('button', { name: /run analysis|update analysis|re-run analysis/i })
+		.click();
 	// Two reconcile calls: the ingest, then (after it succeeds) the indicator compute.
 	await expect.poll(() => post.mock.calls.length).toBe(2);
 	await expect.poll(() => activeRun.runId).toBe('ind-1');
@@ -288,7 +293,9 @@ test('live run progress flips a row to Computed before the listing refetches', a
 	// Family cards are expanded by default — the row is visible without expanding.
 	// Before the run: the only status is the idle "Not computed" icon.
 	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
-	await screen.getByRole('button', { name: /compute indicators/i }).click();
+	await screen
+		.getByRole('button', { name: /run analysis|update analysis|re-run analysis/i })
+		.click();
 	// The run reports the task succeeded → the row shows Computed live, and the
 	// summary count advances, even though the listing still says computed:false.
 	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
@@ -336,7 +343,9 @@ test('a re-run resets a previously-computed row to pending until this run recomp
 	// Family cards are expanded by default — the row is visible without expanding.
 	// Before the re-run: the listing's persisted result shows Computed.
 	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
-	await screen.getByRole('button', { name: /compute indicators/i }).click();
+	await screen
+		.getByRole('button', { name: /run analysis|update analysis|re-run analysis/i })
+		.click();
 	// During the re-run the live 'pending' task overrides the stale green.
 	await expect.element(screen.getByText('Pending')).toBeInTheDocument();
 });
@@ -366,15 +375,18 @@ test('catalog always renders even before anything is ingested (0/N, no Explore g
 	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
 	await expect.element(screen.getByText('Population density')).toBeInTheDocument();
 	await expect
-		.element(screen.getByRole('button', { name: /compute indicators/i }))
+		.element(screen.getByRole('button', { name: /run analysis|update analysis|re-run analysis/i }))
 		.toBeInTheDocument();
 	expect(screen.getByText(/nothing has been ingested yet/i).query()).toBeNull();
 });
 
-test('stale settings reset computed status to 0/N (derived from analysis-state)', async () => {
-	// The cached listing still says computed (prior run), but the shared verdict is
-	// stale → the page presents every row as not-computed (0/N, no timestamp) without
-	// touching the cache. Mirrors how Results derives its banner from analysis-state.
+test('stale settings MARK the catalog out of date without erasing what was computed', async () => {
+	// The regression this guards: the page used to rewrite every row to
+	// `computed: false` with a cleared timestamp whenever the verdict went stale, so
+	// a one-parameter edit read "0 of 1" for results that were still stored and
+	// still renderable. The API never claimed they were gone — `computed` comes from
+	// the deduped serving view of succeeded result sets, independent of the config
+	// fingerprint. Staleness is marked by the banner, not by erasing the evidence.
 	wireGet(
 		listing({
 			items: [
@@ -402,11 +414,15 @@ test('stale settings reset computed status to 0/N (derived from analysis-state)'
 		}
 	);
 	const screen = render(Harness, { client: new QueryClient() });
-	// Reset: count is 0/1 and the row reads "Not computed" despite the stale cache.
-	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
-	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
-	await expect.element(screen.getByText(/indicators need updating/i)).toBeInTheDocument();
-	expect(screen.getByText('Computed', { exact: true }).query()).toBeNull();
+	// The row keeps its real status; only the banner says the settings moved on.
+	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
+	await expect.element(screen.getByText(/these results are out of date/i)).toBeInTheDocument();
+	// The banner explains; the command lives once, in the top bar.
+	await expect
+		.element(screen.getByRole('button', { name: /update analysis/i }))
+		.toBeInTheDocument();
+	expect(screen.getByRole('alert').getByRole('button').query()).toBeNull();
+	expect(screen.getByText('Not computed').query()).toBeNull();
 });
 
 test('a failed trigger surfaces the problem message', async () => {
@@ -417,7 +433,9 @@ test('a failed trigger surfaces the problem message', async () => {
 		response: { status: 422 }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /compute indicators/i }).click();
+	await screen
+		.getByRole('button', { name: /run analysis|update analysis|re-run analysis/i })
+		.click();
 	await expect.element(screen.getByText(/no schedulable indicators/i)).toBeInTheDocument();
 });
 
@@ -471,7 +489,9 @@ test('an orphaned indicator run is shown as interrupted, not failed indicators',
 	});
 
 	const screen = render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /compute indicators/i }).click();
+	await screen
+		.getByRole('button', { name: /run analysis|update analysis|re-run analysis/i })
+		.click();
 
 	await expect
 		.element(screen.getByText(/indicator computation was interrupted/i))

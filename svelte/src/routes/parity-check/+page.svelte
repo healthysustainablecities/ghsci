@@ -47,7 +47,7 @@
 			<p class="text-destructive text-sm">Could not load indicators. Is the backend running?</p>
 		{:else if regionItems.length === 0}
 			<p class="text-muted-foreground text-sm">
-				No region-grain indicators found. Compute indicators on the
+				No region-grain indicators found. Run the analysis on the
 				<a class="text-primary underline" href="/indicators">Indicators</a> page first.
 			</p>
 		{:else}

@@ -36,6 +36,7 @@ const manifestLayer = (
 ): LayerManifestEntry => ({
 	type_slug: slug,
 	name: slug,
+	role: 'input',
 	transport: 'geojson',
 	count: 1,
 	render_as: 'fill',
