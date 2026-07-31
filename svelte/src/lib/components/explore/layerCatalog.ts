@@ -321,7 +321,9 @@ export function tileSourceUrls(
 ): string[] {
 	if (layer.pmtiles_url) return [`pmtiles://${origin}${layer.pmtiles_url}/{z}/{x}/{y}`];
 	if (layer.tile_url_template) {
-		return [origin + layer.tile_url_template + (version ? `?v=${encodeURIComponent(version)}` : '')];
+		return [
+			origin + layer.tile_url_template + (version ? `?v=${encodeURIComponent(version)}` : '')
+		];
 	}
 	return [];
 }

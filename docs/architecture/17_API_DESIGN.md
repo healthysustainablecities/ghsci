@@ -31,7 +31,7 @@ GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboard
 | Tracing | **W3C Trace Context** (`traceparent`, `tracestate` request headers; emitted on every response). `X-Request-ID` for human-friendly correlation. |
 | Async long-running operations | **202 Accepted + `Location` header** pointing to a status resource; RFC 7240 `Prefer: respond-async` honored where ambiguous. Used for `POST /apply` and `POST /reports/{slug}` (rendering). |
 | Real-time | **Server-Sent Events (SSE)** for run progress. WebSockets and WebTransport considered and rejected for v1 — SSE is HTTP/2-multiplexable, simpler, fits our one-way push pattern. |
-| CORS | Permissive in v1 (single-origin deployment); `Access-Control-Allow-Origin: *` is acceptable. v2 multi-tenant deployments restrict origins per project. |
+| CORS | **No origins by default.** The frontend is co-served by this process, so the browser is same-origin and needs no grant. Set explicitly for a split-origin deployment; v2 multi-tenant restricts per project. Not a CSRF control — see "CORS policy". |
 | Auth | None in v1 (single-tenant deployment per `16_SECURITY_AND_DEPLOYMENT.md`); OAuth2/OIDC reservation for v2. |
 | Content negotiation | `application/json` default; `application/problem+json` (errors), `text/event-stream` (SSE), `application/octet-stream` (artifact downloads), `application/pdf` / `text/html` / `image/png` / `image/svg+xml` (rendered reports). Clients negotiate via `Accept`. |
 | Charset | **UTF-8 always.** All `Content-Type` responses include `; charset=utf-8` (e.g. `application/json; charset=utf-8`). |
@@ -384,15 +384,41 @@ A consistent mapping per outcome class:
 
 ## CORS policy
 
-In v1 (single-tenant single-machine deployment), the API is co-served with the SvelteKit static frontend; CORS is permissive:
+In v1 the API is co-served with the static SvelteKit frontend by the same
+process, so the browser is **same-origin** and needs no CORS grant at all.
+`CorsSettings.allow_origins` therefore defaults to **empty**, and a request from
+a foreign origin gets no `Access-Control-Allow-Origin` back:
 
 ```text
-Access-Control-Allow-Origin: *
+(no CORS headers — the browser never needed them)
+```
+
+Set it explicitly for a genuinely split-origin deployment, and the configured
+surface is:
+
+```text
+Access-Control-Allow-Origin: <the configured origin>
 Access-Control-Allow-Methods: GET, HEAD, POST, PUT, DELETE, OPTIONS
 Access-Control-Allow-Headers: Content-Type, Idempotency-Key, traceparent, tracestate, X-Request-ID, If-None-Match, If-Modified-Since, Prefer
 Access-Control-Expose-Headers: ETag, Last-Modified, Location, Link, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Deprecation, Sunset, Retry-After, Preference-Applied, X-Request-ID
 Access-Control-Max-Age: 86400
 ```
+
+The default was `*` until the frontend moved into this process. That shipped in
+every deployment which never set the variable, and let any web origin's
+JavaScript read responses from the mutating API. **Changing it is a compatibility
+break for any browser-based external API client** — a non-browser client (curl,
+a script, a server) is unaffected, since CORS is enforced by browsers and not by
+the server.
+
+> **CORS is not CSRF protection.** It governs what *another* origin's JavaScript
+> may read from a response, not whether the request was made or acted upon. A
+> same-origin-only CORS policy says nothing about whether a cross-site form post
+> would be accepted. Before claiming a CSRF posture, confirm separately that
+> mutating endpoints reject browser "simple" content types or carry an explicit
+> origin check. v1 ships no authentication at all, so there is no session for
+> CSRF to ride on today — but that is a property of the auth model, not of this
+> setting, and it changes the moment v2 adds one.
 
 `OPTIONS` preflight is handled by FastAPI's `CORSMiddleware`. v2 multi-tenant deployments restrict `Allow-Origin` per project; the header set above is the configured surface.
 

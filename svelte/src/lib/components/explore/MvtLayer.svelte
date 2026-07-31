@@ -33,9 +33,7 @@
 	// ONE `tiles` list, PMTiles archive or dynamic route — never a `url` alongside
 	// it, which MapLibre resolves in favour of the explicit option (see
 	// `tileSourceUrls`).
-	const tiles = $derived(
-		browser ? tileSourceUrls(layer, window.location.origin, version) : []
-	);
+	const tiles = $derived(browser ? tileSourceUrls(layer, window.location.origin, version) : []);
 
 	// FILTER FIRST, THEN CLASSIFY (same pipeline as GeoJsonLayer). One resolved cutoff
 	// drives both twins: `displayedValues` filters the manifest's global value summary
