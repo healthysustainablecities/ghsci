@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import ASGIApp
 
 _BASE_HEADERS: tuple[tuple[str, str], ...] = (
     ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
@@ -81,14 +82,28 @@ def _is_api_path(path: str) -> bool:
     return path == "/api" or path.startswith("/api/") or path == "/openapi.json"
 
 
-def _csp_for(path: str) -> str:
-    """Classify a request path into its CSP."""
+def _csp_for(path: str, *, docs_enabled: bool) -> str:
+    """Classify a request path into its CSP.
+
+    ``docs_enabled`` matters because the docs paths stop being docs when the
+    routes are not registered: with the SPA mounted at ``/``, a request for
+    ``/docs`` then falls through to the shell. Handing that shell the relaxed
+    docs policy would *break* it — the policy names no script hash, and browsers
+    intersect it with the shell's own meta policy, so its inline bootstrap
+    script would be blocked.
+    """
     if _is_api_path(path):
         return _DEFAULT_CSP
-    return _DOCS_POLICIES.get(path, _SPA_CSP)
+    if docs_enabled:
+        return _DOCS_POLICIES.get(path, _SPA_CSP)
+    return _SPA_CSP
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app: ASGIApp, *, docs_enabled: bool = True) -> None:
+        super().__init__(app)
+        self.docs_enabled = docs_enabled
+
     async def dispatch(
         self,
         request: Request,
@@ -98,7 +113,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         for name, value in _BASE_HEADERS:
             response.headers[name] = value
-        response.headers["Content-Security-Policy"] = _csp_for(path)
+        response.headers["Content-Security-Policy"] = _csp_for(
+            path, docs_enabled=self.docs_enabled
+        )
         # HTML documents must revalidate: the SPA shell names hashed asset
         # bundles that change every build, so a cached shell points at chunks
         # that may no longer exist. Set explicitly rather than inheriting
