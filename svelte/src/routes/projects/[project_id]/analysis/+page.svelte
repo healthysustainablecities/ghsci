@@ -20,7 +20,7 @@
 	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
 	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
 	import RunProgressSteps from '$lib/components/analysis/RunProgressSteps.svelte';
-	import IndicatorCatalog from '$lib/components/analysis/IndicatorCatalog.svelte';
+	import IndicatorList from '$lib/components/analysis/IndicatorList.svelte';
 	import { runProgressQuery, RUN_TERMINAL } from '$lib/api/layers';
 	import { liveFromSteps } from '$lib/api/runProgress';
 	import { groupByMetricFamily } from '$lib/components/indicators/logical';
@@ -39,11 +39,9 @@
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import { paletteRamp } from '$lib/components/explore/palettes';
 	import { GRAIN_LABELS } from '$lib/components/indicators/families';
-	import { groupByFamily } from '$lib/components/indicators/logical';
 	import BenchmarkCard from '$lib/components/results/BenchmarkCard.svelte';
 	import DistributionChart from '$lib/components/results/DistributionChart.svelte';
 	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
-	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
 	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
 	import { LoadingState } from '$lib/components/ui/loading-state';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -150,12 +148,6 @@
 		}
 	});
 	const activeLayers = $derived(layers.filter((l) => l.visible));
-
-	// Catalog progress, shown in the rail so "what has been computed" no longer needs
-	// its own destination. Counts the whole catalog, not just the map-renderable
-	// subset, because that is what a run produces.
-	const computedCount = $derived((listing.data?.items ?? []).filter((i) => i.computed).length);
-	const computedTotal = $derived((listing.data?.items ?? []).length);
 
 	// One label table, shared with every other run affordance in the app.
 	const runLabel = $derived(
@@ -294,13 +286,6 @@
 		return f.options.find((o) => o.grain === f.default_grain) ?? f.options[0];
 	}
 
-	// One synthetic picker row per family: reuse MetricCombobox (it groups by
-	// category + shows name/unit) by passing the default grain's item with the
-	// family id as its slug and the family's clean name. onSelect carries the key.
-	const familyItems = $derived<IndicatorListItem[]>(
-		renderableFamilies.map((f) => ({ ...defaultOption(f).item, slug: f.key, name: f.name }))
-	);
-
 	// selection.selectedSlug is a REAL indicator slug; the active family is the one
 	// whose grains include it (drives the picker label + grain selector).
 	const currentFamily = $derived<RenderableFamily | null>(
@@ -310,10 +295,12 @@
 	const selectedItem = $derived(
 		selection.selectedSlug ? (itemBySlug.get(selection.selectedSlug) ?? null) : null
 	);
-	// Auto-select the first metric in the picker's DISPLAY order (category rank, then
-	// name — the same groupByFamily ordering MetricCombobox shows), then resolve it to
-	// its default grain's item.
-	const firstFamilyKey = $derived(groupByFamily(familyItems)[0]?.rows[0]?.slug ?? null);
+	// Auto-select the first metric in the RAIL's display order — the list the user
+	// actually sees is the one source of ordering now, so the auto-selection and the
+	// first visible row can't disagree. Only families the map can paint are eligible.
+	const firstFamilyKey = $derived(
+		catalogGroups.flatMap((g) => g.metrics).find((m) => familyByKey.has(m.key))?.key ?? null
+	);
 	const firstMetricItem = $derived(
 		firstFamilyKey && familyByKey.has(firstFamilyKey)
 			? defaultOption(familyByKey.get(firstFamilyKey)!).item
@@ -576,44 +563,36 @@
 			<!-- Left rail: what to look at. The indicator picker and the layer list are
 				 the same question ("which surface am I reading?") answered at two
 				 grains, so they sit together rather than on two separate pages. -->
+			<!-- ONE rail. It previously held a metric picker AND a full catalog — the
+				 same information twice — and the catalog was a full-page component, so
+				 the rail grew to ~1000px and left the map ZERO width. The list is the
+				 selector; layers collapse; the map is the dominant surface. -->
 			<aside
-				class="bg-background w-[260px] shrink-0 space-y-4 overflow-y-auto border-r p-3"
+				class="bg-background flex w-80 min-w-0 shrink-0 flex-col overflow-y-auto border-r"
 				aria-label="Indicators and layers"
 				data-tour="analysis-rail"
 			>
-				<div class="space-y-2">
-					<h2 class="text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase">
-						Indicator
-					</h2>
-					<MetricCombobox
-						items={familyItems}
-						selectedSlug={currentFamily?.key ?? null}
+				<div class="min-w-0 space-y-3 p-3">
+					<IndicatorList
+						groups={catalogGroups}
+						selectedKey={currentFamily?.key ?? null}
+						{live}
 						onSelect={(key) => selectFamily(key)}
 					/>
-					{#if computedTotal}
-						<p class="text-muted-foreground px-1 text-xs tabular-nums">
-							{computedCount} of {computedTotal} computed{outOfDate ? ' · out of date' : ''}
-						</p>
+
+					{#if layers.length}
+						<details class="border-t pt-2">
+							<summary
+								class="text-muted-foreground cursor-pointer px-1 text-[11px] font-semibold tracking-wide uppercase select-none"
+							>
+								Layers
+							</summary>
+							<div class="pt-2">
+								<LayerPanel {layers} floating={false} />
+							</div>
+						</details>
 					{/if}
 				</div>
-				{#if layers.length}
-					<LayerPanel {layers} floating={false} />
-				{/if}
-				{#if catalogGroups.length}
-					<div class="space-y-2 border-t pt-3">
-						<h2
-							class="text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase"
-						>
-							Catalog
-						</h2>
-						<IndicatorCatalog
-							groups={catalogGroups}
-							{running}
-							{live}
-							onSelect={(key) => selectFamily(key)}
-						/>
-					</div>
-				{/if}
 			</aside>
 			<div class="relative min-w-0 flex-1">
 				<ResultsMap
@@ -650,7 +629,7 @@
 			<!-- Right rail: everything ABOUT the selected indicator. The metric picker
 				 itself moved to the left rail, beside the layer list, so selection lives
 				 in one place and this side is purely the read-out. -->
-			<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
+			<aside class="bg-background w-80 min-w-0 shrink-0 space-y-3 overflow-y-auto border-l p-3">
 				{#if currentFamily && currentFamily.options.length > 1}
 					<div class="flex gap-0.5 rounded-md border p-0.5" role="group" aria-label="Spatial grain">
 						{#each currentFamily.options as opt (opt.grain)}

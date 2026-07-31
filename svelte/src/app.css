@@ -5,6 +5,12 @@
 /* Schema-driven config forms render through @sjsf/shadcn4-theme, whose component classes
    live in its dist — tell Tailwind v4 to scan them so their utilities are emitted. */
 @source "../node_modules/@sjsf/shadcn4-theme/dist";
+/* Tailwind v4's automatic source detection treats `[` and `]` as glob syntax, so
+   it silently skips SvelteKit's dynamic-route directories. Every class used ONLY
+   under `routes/projects/[project_id]/` was therefore never generated — the
+   Analysis rail lost its width and borders, and the build was green while doing
+   it. The brackets are escaped so the scan reaches the whole route tree. */
+@source "./routes/projects/\[project_id\]";
 
 @custom-variant dark (&:is(.dark *));
 
