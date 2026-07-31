@@ -6,7 +6,7 @@
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations
 .PHONY: lint type-check install-dev py shell reseed-examples reset-data
-.PHONY: dev run stop dump-openapi generate-api
+.PHONY: dev run stop dump-openapi generate-api test-web-e2e
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
@@ -200,3 +200,9 @@ dump-openapi:
 # Regenerate the committed contract + the frontend typed client from it.
 generate-api: dump-openapi
 	npm --prefix svelte run generate:api
+
+test-web-e2e:
+	@# Frontend Tier 3 (docs/architecture/18_FRONTEND_ARCHITECTURE.md). Needs the API
+	@# up and one project already analysed — it checks against real run output, and
+	@# skips with a clear reason otherwise. Vite is started by playwright itself.
+	npm --prefix svelte run test:e2e

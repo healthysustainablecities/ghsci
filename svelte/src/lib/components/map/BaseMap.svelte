@@ -116,6 +116,8 @@
 			role="status"
 			aria-live="polite"
 			aria-hidden={camera.revealed}
+			data-testid="map-curtain"
+			data-revealed={camera.revealed}
 		>
 			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
 				<Spinner class="size-4" aria-hidden="true" />

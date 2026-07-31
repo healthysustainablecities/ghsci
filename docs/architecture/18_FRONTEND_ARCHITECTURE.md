@@ -261,14 +261,30 @@ Architectural rule (committed): **the frontend never hardcodes user-visible stri
 |---|---|---|---|
 | Component unit | One component, mocked dependencies | Vitest + jsdom | Every commit |
 | Component integration | Component tree, real API client mocking via MSW | Vitest browser-playwright | Every commit |
-| End-to-end | Full app against a running backend | Playwright | Pre-merge / nightly |
+| End-to-end | Full app against a running backend + an analysed project | Playwright (`svelte/tests/e2e`, `npm run test:e2e`) | Pre-merge / nightly |
 
 End-to-end tests cover the user-visible counterparts of the backend's apply smoke test (Tier 5 of `15_TESTING.md`):
 - Apply a project config; observe SSE events; see run reach `succeeded`; navigate to results.
 - Define a scenario; apply it; view the comparison.
 - Render a report; download the PDF.
 
-Accessibility tests via `@axe-core/playwright` run in the e2e tier on every page; failures block merge.
+This tier exists to catch what the component tiers structurally cannot: they stub
+the map and never produce real CSS. Everything it asserts is a defect that shipped
+past svelte-check, eslint, `npm run build` and the whole component suite —
+Tailwind emitting nothing for `routes/projects/[project_id]/**` (v4 reads the
+brackets as glob syntax) so the map got zero width; a CSP violation from a
+dependency fetching a stylesheet off a CDN; a route load firing a mutation.
+
+It runs **serially**: every test mounts a MapLibre map, and parallel workers
+exhaust headless Chromium's WebGL context limit, which presents as a missing
+canvas rather than as contention.
+
+It reads a project that has already been analysed rather than seeding a fixture —
+the defects it guards only appear against real geometry and real values — and
+skips with an explicit reason when the API or such a project is absent.
+
+Accessibility tests via `@axe-core/playwright` are **not yet wired**; the tier is
+the prerequisite and now exists.
 
 ## Project structure (target)
 
