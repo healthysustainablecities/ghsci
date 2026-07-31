@@ -539,7 +539,10 @@ test('a sample_point metric defaults the distribution chart to violin', async ()
 		valuesByRsid: { 'rs-sp': { c0: 100, c1: 250, c2: 600 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	// The sole sample_point indicator is auto-selected → the chart defaults to violin.
+	// The sole sample_point indicator is auto-selected → the chart defaults to
+	// violin. The chart-kind controls now live behind "Options" (they were a
+	// permanent row of chrome above a small chart), so open that to read the state.
+	await screen.getByText('Options').click();
 	await expect
 		.element(screen.getByRole('button', { name: 'Violin' }))
 		.toHaveAttribute('aria-pressed', 'true');

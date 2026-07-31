@@ -567,32 +567,39 @@
 				 same information twice — and the catalog was a full-page component, so
 				 the rail grew to ~1000px and left the map ZERO width. The list is the
 				 selector; layers collapse; the map is the dominant surface. -->
+			<!-- ONE rail. It previously held a metric picker AND a full catalog — the
+				 same information twice — and the catalog was a full-page component, so
+				 the rail grew past 1000px and left the map ZERO width.
+				 Layers are PINNED to the bottom rather than stacked under the indicator
+				 list: with ~30 metrics they were only reachable by scrolling the whole
+				 list, so a layer toggle cost a scroll hunt. The list scrolls in its own
+				 box; the layer disclosure stays put. -->
 			<aside
-				class="bg-background flex w-80 min-w-0 shrink-0 flex-col overflow-y-auto border-r"
+				class="bg-background flex w-80 min-w-0 shrink-0 flex-col overflow-hidden border-r"
 				aria-label="Indicators and layers"
 				data-tour="analysis-rail"
 			>
-				<div class="min-w-0 space-y-3 p-3">
+				<div class="min-w-0 flex-1 overflow-y-auto p-3">
 					<IndicatorList
 						groups={catalogGroups}
 						selectedKey={currentFamily?.key ?? null}
 						{live}
 						onSelect={(key) => selectFamily(key)}
 					/>
-
-					{#if layers.length}
-						<details class="border-t pt-2">
-							<summary
-								class="text-muted-foreground cursor-pointer px-1 text-[11px] font-semibold tracking-wide uppercase select-none"
-							>
-								Layers
-							</summary>
-							<div class="pt-2">
-								<LayerPanel {layers} floating={false} />
-							</div>
-						</details>
-					{/if}
 				</div>
+
+				{#if layers.length}
+					<details class="min-w-0 shrink-0 border-t">
+						<summary
+							class="text-muted-foreground hover:text-foreground cursor-pointer px-4 py-2.5 text-[11px] font-semibold tracking-wide uppercase select-none"
+						>
+							Layers
+						</summary>
+						<div class="max-h-64 overflow-y-auto px-3 pb-3">
+							<LayerPanel {layers} floating={false} />
+						</div>
+					</details>
+				{/if}
 			</aside>
 			<div class="relative min-w-0 flex-1">
 				<ResultsMap
@@ -734,56 +741,71 @@
 					{/if}
 
 					{#if !metricLoading}
+						<!-- The chart stays visible — it is the map's brush filter, not decoration
+							 — but its four controls (bars/violin, lin/log, bin count) were a row of
+							 chrome above a small chart, permanently. They move behind a disclosure;
+							 the defaults are what almost every reading uses. -->
 						<section class="space-y-1.5">
 							<div class="flex items-center justify-between gap-2">
 								<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
 									Distribution
 								</h3>
-								<div class="flex items-center gap-1">
-									<div class="flex gap-0.5 rounded-md border p-0.5">
-										{#each CHART_KINDS as opt (opt.k)}
-											<button
-												type="button"
-												aria-pressed={chartKind === opt.k}
-												class={`rounded px-1.5 py-0.5 text-[10px] ${
-													chartKind === opt.k
-														? 'bg-accent text-accent-foreground'
-														: 'text-muted-foreground hover:text-foreground'
-												}`}
-												onclick={() => selection.setChartKind(opt.k)}
-											>
-												{opt.label}
-											</button>
-										{/each}
+								<details class="group relative">
+									<summary
+										class="text-muted-foreground hover:text-foreground cursor-pointer list-none text-[11px] select-none"
+										aria-label="Distribution options"
+									>
+										Options
+									</summary>
+									<div
+										class="bg-popover absolute right-0 z-20 mt-1 flex items-center gap-1 rounded-md border p-1 shadow-md"
+									>
+										<div class="flex gap-0.5 rounded-md border p-0.5">
+											{#each CHART_KINDS as opt (opt.k)}
+												<button
+													type="button"
+													aria-pressed={chartKind === opt.k}
+													class={`rounded px-1.5 py-0.5 text-[10px] ${
+														chartKind === opt.k
+															? 'bg-accent text-accent-foreground'
+															: 'text-muted-foreground hover:text-foreground'
+													}`}
+													onclick={() => selection.setChartKind(opt.k)}
+												>
+													{opt.label}
+												</button>
+											{/each}
+										</div>
+										<div class="flex gap-0.5 rounded-md border p-0.5">
+											{#each AXIS_SCALES as opt (opt.k)}
+												<button
+													type="button"
+													aria-pressed={axisScale === opt.k}
+													class={`rounded px-1.5 py-0.5 text-[10px] ${
+														axisScale === opt.k
+															? 'bg-accent text-accent-foreground'
+															: 'text-muted-foreground hover:text-foreground'
+													}`}
+													onclick={() => selection.setAxisScale(opt.k)}
+												>
+													{opt.label}
+												</button>
+											{/each}
+										</div>
+										<input
+											type="number"
+											min="8"
+											max="80"
+											step="1"
+											size="1"
+											value={binCount}
+											aria-label="Distribution classes"
+											class="border-input bg-input/30 h-6 w-12 min-w-0 rounded border px-1 text-right text-[10px] tabular-nums"
+											onchange={(e) =>
+												selection.setBinCount(Number((e.currentTarget as HTMLInputElement).value))}
+										/>
 									</div>
-									<div class="flex gap-0.5 rounded-md border p-0.5">
-										{#each AXIS_SCALES as opt (opt.k)}
-											<button
-												type="button"
-												aria-pressed={axisScale === opt.k}
-												class={`rounded px-1.5 py-0.5 text-[10px] ${
-													axisScale === opt.k
-														? 'bg-accent text-accent-foreground'
-														: 'text-muted-foreground hover:text-foreground'
-												}`}
-												onclick={() => selection.setAxisScale(opt.k)}
-											>
-												{opt.label}
-											</button>
-										{/each}
-									</div>
-									<input
-										type="number"
-										min="8"
-										max="80"
-										step="1"
-										value={binCount}
-										aria-label="Distribution classes"
-										class="border-input bg-input/30 h-6 w-12 rounded border px-1 text-right text-[10px] tabular-nums"
-										onchange={(e) =>
-											selection.setBinCount(Number((e.currentTarget as HTMLInputElement).value))}
-									/>
-								</div>
+								</details>
 							</div>
 							<DistributionChart
 								{values}
