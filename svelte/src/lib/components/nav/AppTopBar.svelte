@@ -51,12 +51,15 @@
 	// /indicators owns apply runs too: its Compute action chains apply→indicators, so
 	// the page shows the ingest phase inline (it FOLLOWs {apply, indicator_only}). Must
 	// stay in sync with the indicators page's FOLLOWED set or the badge double-renders.
+	// With ONE workspace this collapses: /analysis owns every run kind (it shows the
+	// per-step checklist and the failure detail inline), and /data owns the applies
+	// its own refresh action starts.
 	const RUN_OWNER_ROUTES: Record<string, string[]> = {
-		indicator_only: ['/indicators'],
-		analysis: ['/indicators', '/analysis'],
-		report_only: ['/indicators'],
-		apply: ['/explore', '/data', '/indicators'],
-		partial_apply: ['/explore', '/data', '/indicators']
+		indicator_only: ['/analysis'],
+		analysis: ['/analysis'],
+		report_only: ['/analysis'],
+		apply: ['/analysis', '/data'],
+		partial_apply: ['/analysis', '/data']
 	};
 	const showRunBadge = $derived(
 		activeRun.running && !(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? []).includes(page.url.pathname)

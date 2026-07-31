@@ -282,6 +282,6 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 		completedRequiredCount,
 		requiredCount: required.length,
 		complete: missingRequired.length === 0,
-		firstMissingHref: missingRequired[0]?.href ?? '/explore'
+		firstMissingHref: missingRequired[0]?.href ?? '/analysis'
 	};
 }

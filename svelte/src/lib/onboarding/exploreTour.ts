@@ -12,24 +12,27 @@ import 'driver.js/dist/driver.css';
 
 const STEPS: DriveStep[] = [
 	{
-		element: '[data-tour="explore-map"]',
+		element: '[data-tour="analysis-map"]',
 		popover: {
 			title: 'The map',
-			description: 'Your study region and its data layers render here. Pan and zoom like any map.'
+			description:
+				'The selected indicator paints here, over your study region and its input layers.'
 		}
 	},
 	{
-		element: '[data-tour="explore-layers"]',
+		element: '[data-tour="analysis-rail"]',
 		popover: {
-			title: 'Layers',
-			description: 'Toggle population, network, destinations, and open space on and off.'
+			title: 'Indicators and layers',
+			description:
+				'Pick which indicator to read, and overlay the input layers it was computed from.'
 		}
 	},
 	{
-		element: '[data-tour="explore-build"]',
+		element: '[data-tour="analysis-run"]',
 		popover: {
-			title: 'Build & refresh',
-			description: 'Ingest the latest data for the region, or pull fresh sources.'
+			title: 'Run analysis',
+			description:
+				'One command builds the input layers and computes the indicators. Nothing runs until you ask.'
 		}
 	}
 ];
