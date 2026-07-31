@@ -39,7 +39,19 @@ cleanup() {
   rm -f "$MARKER"
   # `enable --now` rather than `start`: the timer must also survive a reboot, and
   # a watchdog that is merely running is one systemctl daemon-reload from gone.
+  #
+  # Still `|| true` — cleanup runs on every exit path including failure, and a
+  # hard error here would mask the real one. But it must not be SILENT: a
+  # too-narrow sudoers rule once swallowed this and left the box with no API
+  # liveness protection, looking like a completely successful deploy. Verify and
+  # shout, because nothing else checks.
   sudo systemctl enable --now ghsci-watchdog.timer 2>/dev/null || true
+  if ! systemctl is-active --quiet ghsci-watchdog.timer; then
+    echo "  !! WARNING: ghsci-watchdog.timer is NOT running." >&2
+    echo "     The API has no liveness watchdog — a wedged event loop will stay" >&2
+    echo "     wedged. Check that ghsci may run 'systemctl enable --now ghsci-*'" >&2
+    echo "     (sudo -l -U ghsci), then: sudo systemctl enable --now ghsci-watchdog.timer" >&2
+  fi
 }
 trap cleanup EXIT
 
