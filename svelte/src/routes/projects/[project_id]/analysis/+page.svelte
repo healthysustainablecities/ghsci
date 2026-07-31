@@ -531,6 +531,7 @@
 			 disclosure. Absorbed from Explore rather than lost with it. -->
 		<div class="flex h-full items-center justify-center overflow-y-auto">
 			<RunFailure
+				projectId={projectStore.id}
 				runId={failedRunId}
 				fallbackError={m?.last_run?.error ?? null}
 				onRetry={updateAnalysis}

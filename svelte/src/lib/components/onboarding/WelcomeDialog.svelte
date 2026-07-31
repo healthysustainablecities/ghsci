@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { projectPath } from '$lib/nav/paths';
 	// First-run welcome. Opens once (gated on the onboarding flag); replayable from
 	// the Help menu. The four stages render as a monochrome "route" through the
 	// product (icon nodes joined by a spine), using the real nav icons. The primary
@@ -60,7 +61,7 @@
 	}
 	function continueNext() {
 		onOpenChange(false);
-		goto(next ? next.href(signals) : '/');
+		goto(next ? projectPath(projectStore.id, next.href(signals)) : '/');
 	}
 </script>
 

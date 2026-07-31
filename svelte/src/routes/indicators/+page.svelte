@@ -1,10 +1,18 @@
 <script lang="ts">
-	// Compatibility redirect. Explore, Indicators and Results were three
-	// destinations for ONE workflow — configure, run, read, change a setting, run
-	// again. They are one Analysis workspace now. Kept so existing bookmarks and
-	// in-flight links resolve; delete after one release.
+	// Compatibility redirect from the pre-project-scoped, pre-merge URLs.
+	//
+	// Explore, Indicators and Results were three destinations for ONE workflow;
+	// they are one Analysis workspace now, and routes carry the project id so a
+	// link means one thing regardless of what the store happens to hold. The
+	// pointer resolves which project an unscoped link meant. Delete after one
+	// release.
 	import { goto } from '$app/navigation';
+	import { projectPath } from '$lib/nav/paths';
+	import { readPointer } from '$lib/stores/project/persistence';
+	import { projectStore } from '$lib/stores/project.svelte';
+
 	$effect(() => {
-		goto('/analysis', { replaceState: true });
+		const id = projectStore.id || readPointer();
+		goto(id ? projectPath(id, 'analysis') : '/', { replaceState: true });
 	});
 </script>

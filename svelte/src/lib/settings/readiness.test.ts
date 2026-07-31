@@ -43,7 +43,9 @@ describe('project readiness', () => {
 			guidanceTitle: 'Study area required',
 			guidanceMessage: 'Define and update the study area before building the map.'
 		});
-		expect(readiness.firstMissingHref).toBe('/settings/region');
+		// Relative: readiness is a pure module and must not depend on which project
+		// is open — the consumer prefixes with projectPath().
+		expect(readiness.firstMissingHref).toBe('settings/region');
 		expect(readiness.completedRequiredCount).toBe(3);
 		expect(readiness.requiredCount).toBe(4);
 	});
@@ -59,7 +61,7 @@ describe('project readiness', () => {
 		};
 		const readiness = getProjectReadiness(config);
 		expect(readiness.complete).toBe(true);
-		expect(readiness.firstMissingHref).toBe('/analysis');
+		expect(readiness.firstMissingHref).toBe('analysis');
 	});
 
 	it('requires bounds, files, WKT and GeoJSON to carry their region payload', () => {
@@ -168,8 +170,8 @@ describe('project readiness', () => {
 	});
 
 	it('maps config paths to settings sections', () => {
-		expect(settingsGuideForConfigPath('/sources/osm/params').href).toBe('/settings/osm');
-		expect(settingsGuideForConfigPath('/sources/gtfs/0/params').href).toBe('/settings/gtfs');
-		expect(settingsGuideForConfigPath('/region/bbox').href).toBe('/settings/region');
+		expect(settingsGuideForConfigPath('/sources/osm/params').href).toBe('settings/osm');
+		expect(settingsGuideForConfigPath('/sources/gtfs/0/params').href).toBe('settings/gtfs');
+		expect(settingsGuideForConfigPath('/region/bbox').href).toBe('settings/region');
 	});
 });

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { projectPath } from '$lib/nav/paths';
+	import { projectStore } from '$lib/stores/project.svelte';
 	// Generic renderer for the getting-started checklist. Iterates the manifest
 	// against the (reactive) signals snapshot — knows NOTHING about the specific
 	// flow, so adding/reordering steps is a manifest edit, never a change here.
@@ -88,7 +90,7 @@
 							{@const isNext = step.id === nextId}
 							<li>
 								<a
-									href={step.href(signals)}
+									href={projectPath(projectStore.id, step.href(signals))}
 									aria-current={isNext ? 'step' : undefined}
 									class={'group/row flex items-center gap-3 rounded-xl px-2 py-2 transition-colors ' +
 										(isNext ? 'bg-foreground/[0.05] ring-border ring-1' : 'hover:bg-muted/50')}

@@ -11,7 +11,7 @@
 
 	// One tour today (Explore). Gating on the route id needs no registry (R5);
 	// add a 2nd entry here when a 2nd page tour exists.
-	const tourRoute = $derived(page.route.id === '/analysis');
+	const tourRoute = $derived(page.route.id === '/projects/[project_id]/analysis');
 
 	function gettingStarted() {
 		onboardingStore.replay(); // clears welcomeSeen + checklistDismissed → both reappear
