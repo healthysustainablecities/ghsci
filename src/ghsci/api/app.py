@@ -142,6 +142,7 @@ def create_app(
     db_max_concurrent_execution: int = 8,
     admission_marker_path: Path | None = None,
     frontend_dir: Path | None = None,
+    enable_docs: bool = True,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -159,8 +160,13 @@ def create_app(
     app = FastAPI(
         title="GHSCI API",
         version="0.1.0",
-        docs_url="/docs",
-        redoc_url="/redoc",
+        # Swagger UI's "Try it out" issues real mutating requests from the
+        # visitor's browser, and v1 ships no authentication — so on a reachable
+        # host the docs are a console, not a reference page. Off in production.
+        # `/openapi.json` stays either way (it is data); FastAPI drops
+        # `/docs/oauth2-redirect` along with `docs_url`.
+        docs_url="/docs" if enable_docs else None,
+        redoc_url="/redoc" if enable_docs else None,
         # App-wide: every mutating request takes a shared maintenance lease so a
         # factory reset's exclusive lease drains + blocks them (new mutations → 503).
         # Reads and the factory-reset route itself are exempted inside the dependency.
@@ -256,7 +262,7 @@ def create_app(
     # Outermost (added last): reject oversized bodies before any handler
     # reads them.
     app.add_middleware(RequestContextMiddleware)
-    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, docs_enabled=enable_docs)
     app.add_middleware(
         BodySizeLimitMiddleware,
         max_body_bytes=max_body_bytes,
@@ -459,6 +465,7 @@ def create_app_from_deployment(
         db_max_concurrent_execution=deployment.server.db_max_concurrent_execution,
         admission_marker_path=deployment.executor.admission_marker_path,
         frontend_dir=frontend_dir,
+        enable_docs=deployment.server.enable_docs,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment

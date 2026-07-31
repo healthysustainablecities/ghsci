@@ -198,6 +198,22 @@ class ServerSettings(BaseModel):
     into 503s — they interleave on _GLOBAL_LOCK as they did pre-gate. Must be <=
     db_max_pending_requests."""
 
+    enable_docs: bool = True
+    """Serve the interactive API docs (``/docs``, ``/redoc`` and Swagger's
+    ``/docs/oauth2-redirect``).
+
+    These are not a reference page: Swagger UI's "Try it out" issues real
+    requests, including mutating ones, from the visitor's browser. v1 ships no
+    authentication (``16_SECURITY_AND_DEPLOYMENT.md``), so on any reachable host
+    that is a ready-made console handed to whoever finds it. It grants no access
+    the open API does not already give — but there is no reason to publish the
+    control panel too.
+
+    True by default because a workstation is where they earn their keep; set
+    False wherever the host is reachable. ``/openapi.json`` is unaffected — the
+    schema is data, and disabling it would also break the docs when they *are*
+    enabled (FastAPI registers them only alongside a schema URL)."""
+
     frontend_dir: Path | None = None
     """Directory holding the built SPA (``adapter-static`` output — a flat tree with
     ``index.html`` at its root). Unset means no frontend is mounted, which is how
