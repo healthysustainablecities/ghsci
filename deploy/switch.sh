@@ -147,8 +147,22 @@ mv -T "$APP_DIR/current.tmp" "$APP_DIR/current"
 [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$(basename "$TARGET")" ] \
   && printf '%s\n' "$PREVIOUS" > "$APP_DIR/.previous-release"
 
+# The entrypoint the CI runner executes is $APP_DIR/deploy/deploy.sh, which is a
+# COPY — nothing refreshed it, so a fix to any deploy script shipped in a release
+# but never reached the box, and the next deploy ran the old code. (That is how
+# a missing git refspec in deploy.sh survived being fixed.) Sync it from the
+# release now being activated, so the scripts on disk always match what is live.
+say "syncing $APP_DIR/deploy from the activated release"
+rm -rf "$APP_DIR/deploy.prev"
+if [ -d "$APP_DIR/deploy" ]; then mv "$APP_DIR/deploy" "$APP_DIR/deploy.prev"; fi
+cp -a "$TARGET/source/deploy" "$APP_DIR/deploy"
+chmod -R u+w "$APP_DIR/deploy"
+rm -rf "$APP_DIR/deploy.prev"
+
 say "reloading units and starting"
 sudo install -m 0644 "$TARGET/source/deploy/systemd/"*.service "$TARGET/source/deploy/systemd/"*.timer /etc/systemd/system/ 2>/dev/null || true
+# The watchdog and monitor units run these from $APP_DIR/deploy, not the release.
+chmod 0755 "$APP_DIR/deploy/systemd/"*.sh 2>/dev/null || true
 sudo systemctl daemon-reload
 sudo systemctl start ghsci-api
 if [ "$FRONTEND_RUNTIME" != "static" ]; then
