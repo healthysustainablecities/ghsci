@@ -157,7 +157,15 @@ if [ -f "$R/source/svelte/.node-version" ]; then
 fi
 cp -a "$R/source/svelte" "$R/web"
 # npm ci needs package.json AND package-lock.json in its working directory.
-( cd "$R/web" && npm ci --silent && npm run build --silent )
+#
+# NOT --silent on `npm ci`. It suppresses the EUSAGE body, so a lockfile that is
+# out of sync with package.json fails the release with no reason attached — the
+# actual message ("Missing: @emnapi/core from lock file") is the whole diagnosis,
+# and losing it cost a build cycle. That desync happens whenever the lock is
+# regenerated on a different platform than it is installed on: npm prunes
+# optional dependencies that do not apply to the generating host, and Linux-only
+# entries vanish when `npm install` runs on macOS. Regenerate the lock on Linux.
+( cd "$R/web" && npm ci --no-audit --no-fund && npm run build --silent )
 # NOTE: no prod-only `npm ci --omit=dev` reinstall. adapter-static output is a
 # directory of files with no runtime dependencies — nothing in the release
 # executes JavaScript, so the release carries no node_modules at all.
