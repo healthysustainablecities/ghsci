@@ -28,7 +28,8 @@ The architecture set was backend-heavy until this addition. The frontend was men
 | Form rendering | **JSON-Schema-driven** for project config + scenario authoring; **bespoke** for fixed UI (apply button, run viewer) | The Pydantic v2 → JSON Schema pipeline (per `04_CONFIGURATION_MANAGEMENT.md`) makes generated forms cheap. |
 | Testing | Vitest unit + Playwright e2e (already in deps); component tests via Vitest browser playwright | `15_TESTING.md` Tier 1–6 are backend; this doc owns frontend tests. |
 | i18n | **Svelte-i18n** or **Inlang/Paraglide** (decision deferred to first multilingual deliverable; see "i18n" below) | Coordinates with the report-rendering localization catalogs from `13_REPORTS.md`. |
-| Build target | **`@sveltejs/adapter-node`** (primary, in `svelte.config.js`); client-only SPA (`ssr=false` in `+layout.ts`). The node server is the public origin and **proxies `/api` to uvicorn** (`hooks.server.ts`) | Single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`; one origin ⇒ no CORS. Not FastAPI-served static. |
+| Build target | **`@sveltejs/adapter-static`** with `fallback: 'index.html'` and `precompress: true` (`svelte.config.js`); client-only SPA (`ssr=false` in `+layout.ts`). FastAPI serves the build via `app.frontend()` | Single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`; one origin ⇒ no CORS. `precompress` is explicit because adapter-static defaults it OFF where adapter-node defaulted it on. |
+| CSP | `kit.csp` in **hash** mode; the policy ships as a `<meta>` tag in `index.html` | A static shell has no per-request server to stamp a nonce. The API's own header keeps `default-src 'none'`; the SPA response carries only `frame-ancestors 'none'`, because browsers enforce the INTERSECTION of header and meta and any header fetch directive would block the shell's own hashed bootstrap script. |
 
 Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no hand-written API client, no Redux-style stores when runes suffice, no WebSockets when SSE works.
 
@@ -215,11 +216,13 @@ Architectural rule (committed): **the frontend never hardcodes user-visible stri
 
 ## Build and deployment
 
-- **`@sveltejs/adapter-node` build** (`svelte.config.js`), output in `svelte/build/`. Client-only SPA (`ssr=false`); the node server still ships the static client.
-- **Two processes** (per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`): the node SvelteKit server is the **single public origin**, and it **proxies `/api` to the uvicorn API** (`svelte/src/hooks.server.ts`). The frontend is **not** served by FastAPI as StaticFiles.
-- **One origin ⇒ no CORS.** The browser only talks to the node server; client code uses relative `/api/...`, so nothing changes moving local → remote.
-- **Asset paths** are relative; the frontend has no hardcoded hostnames.
-- **Build artifacts** build reproducibly from source (`npm run build`); a separate TLS proxy (nginx / platform LB) terminates HTTPS in front of the node server when exposed.
+- **`@sveltejs/adapter-static` build** (`svelte.config.js`), output flat in `svelte/build/` with a generated `index.html`. Client-only SPA (`ssr=false`), so `fallback` is what makes deep links work: any unmatched path returns the shell and the client router takes over.
+- **One web-serving process** (per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`): FastAPI serves the build through `app.frontend()`, which is checked only after every API route misses. There is no Node server — the app is client-only, so the one it used to run did nothing but proxy `/api` back to the same uvicorn.
+- **One origin ⇒ no CORS.** Client code uses relative `/api/...`, so nothing changes moving local → remote. `CorsSettings.allow_origins` ships empty.
+- **Asset paths** are relative; the frontend has no hardcoded hostnames. The single external runtime origin is `https://tiles.openfreemap.org` (basemap style, tiles, glyphs, sprites), enumerated in the CSP.
+- **Precompression is not optional.** `precompress: true` produces the `.gz`/`.br` nginx serves via `gzip_static`; without it every cold load ships 2954 KiB instead of 885 KiB, and nothing fails.
+- **Hashed assets outlive their release.** `switch.sh` publishes `_app/immutable/**` into a shared, verified, append-only store before the release symlink flips, so a tab holding the previous shell can still load its chunks. See `docs/DEPLOY.md`.
+- **Build artifacts** build reproducibly from source (`npm run build`) under a pinned Node (`svelte/.node-version`); nginx terminates HTTPS in front of uvicorn when exposed.
 
 ## Frontend testing strategy
 
@@ -299,7 +302,7 @@ The current `svelte/src/lib/` already contains `api/`, `components/`, `services/
 | Maps | MapLibre GL | Same |
 | Charts library | D3 primitives only (no Chart.js) | Same |
 | i18n | Library decision per first multilingual deliverable | Same |
-| SSR | Client-only SPA (`ssr=false`) on `@sveltejs/adapter-node`; node server proxies `/api` to uvicorn | Optional SSR if a multi-tenant deployment demands it |
+| SSR | Client-only SPA (`ssr=false`) on `@sveltejs/adapter-static`; FastAPI serves the build | Still client-only. SSR would re-break the localStorage fix documented at `routes/+layout.ts` — with SSR on, pages rendered with store defaults and persisted UI state reset on every reload — and it cannot render a WebGL map anyway. |
 | Authentication UI | None (single-tenant) | Login flow + project ACL UI per `16_SECURITY_AND_DEPLOYMENT.md` |
 | Storybook | None | Add when component library grows past ~30 |
 | Web Components export | None | Reserve if reusable components ever need to embed in third-party UIs |

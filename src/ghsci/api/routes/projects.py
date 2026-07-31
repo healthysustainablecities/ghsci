@@ -465,6 +465,7 @@ async def apply(
                     str(paths.staging_dir) if paths.staging_dir is not None else None
                 ),
                 scratch_dir=str(paths.scratch_root),
+                data_dir=str(paths.data_root) if paths.data_root else None,
                 artifact_dir=str(paths.artifact_root),
                 cache_dir=str(paths.cache_root),
                 staged_paths=list(staged_paths),
@@ -511,6 +512,21 @@ async def apply(
                 lineage_emitter=request.app.state.lineage_emitter,
                 cleanup_paths_on_terminal=[Path(p) for p in staged_paths],
                 force_refresh=force_refresh,
+                pmtiles_enabled=(
+                    deployment.spatial_serving.pmtiles_enabled
+                    if deployment is not None
+                    else False
+                ),
+                tippecanoe_path=(
+                    deployment.spatial_serving.tippecanoe_path
+                    if deployment is not None
+                    else "tippecanoe"
+                ),
+                pmtiles_timeout_s=(
+                    deployment.spatial_serving.materialization_timeout_s
+                    if deployment is not None
+                    else 600
+                ),
             )
             return orch, orch.prepare(run_row=run_row)
 

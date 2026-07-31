@@ -298,6 +298,49 @@ export function layerFilter(
 	return [cutoff.inclusive ? '>=' : '>', ['get', attr], cutoff.min];
 }
 
+/** The tile-URL template(s) for a tiled layer — ONE list, never a `url` + `tiles` pair.
+ *
+ *  MapLibre resolves a source's TileJSON with `extend(tileJSON, options)` and the comment
+ *  in its own code says it: "explicit source options take precedence over TileJSON". So a
+ *  source given BOTH `url: pmtiles://…` and `tiles: []` ends up with the empty array —
+ *  `urls[(x + y) % 0]` is `urls[NaN]`, and every tile load dies on `undefined.replace`
+ *  before a single request is made. Building the template here keeps one code path and
+ *  makes the explicit option the correct one.
+ *
+ *  The PMTiles form is the protocol's own: `pmtiles://<archive-url>/{z}/{x}/{y}`, which is
+ *  exactly what its TileJSON would have returned. The archive URL already carries `?v=`,
+ *  so the coordinates land after the query string — the protocol's greedy
+ *  `pmtiles://(.+)/(\d+)/(\d+)/(\d+)` splits that correctly.
+ *
+ *  In this mode the archive's zoom range is NOT discovered from TileJSON, which is why
+ *  `maxzoom` must come from the manifest — see `sourceZoomRange`. */
+export function tileSourceUrls(
+	layer: LayerManifestEntry,
+	origin: string,
+	version: string | null
+): string[] {
+	if (layer.pmtiles_url) return [`pmtiles://${origin}${layer.pmtiles_url}/{z}/{x}/{y}`];
+	if (layer.tile_url_template) {
+		return [
+			origin + layer.tile_url_template + (version ? `?v=${encodeURIComponent(version)}` : '')
+		];
+	}
+	return [];
+}
+
+/** The zoom range to declare on a tiled source — taken from the MANIFEST, never a
+ *  constant. A PMTiles archive only contains the zooms tippecanoe built (z14 today),
+ *  and a source that claims a deeper ceiling makes MapLibre request tiles the archive
+ *  does not have: the layer DISAPPEARS on zoom-in instead of overzooming its deepest
+ *  available zoom. `undefined` leaves MapLibre's own default in place, which is only
+ *  correct when the server declined to state a maximum. */
+export function sourceZoomRange(layer: LayerManifestEntry): {
+	minzoom: number | undefined;
+	maxzoom: number | undefined;
+} {
+	return { minzoom: layer.minzoom ?? undefined, maxzoom: layer.maxzoom ?? undefined };
+}
+
 /** The deterministic MapLibre layer id(s) a layer renders as, by render kind. The
  *  SINGLE source for this scheme: `GeoJsonLayer`/`MvtLayer` set these ids on their
  *  paint layers, and the hover controller hit-tests exactly this set. */

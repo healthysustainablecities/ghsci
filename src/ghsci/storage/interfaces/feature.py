@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict
@@ -131,6 +132,13 @@ class FeatureRepository(Protocol):
     ) -> FeatureRow:
         """Single-row scenario-aware fetch. Raises ``NotFoundError``."""
 
+    def exists_current_feature_type(self, feature_type_slug: str) -> bool:
+        """Whether at least one current feature of ``feature_type_slug`` exists.
+
+        This is a scalar planning/readiness probe. Implementations must not
+        materialize ``FeatureRow`` objects or geometry to answer it.
+        """
+
     def list_current_feature_attribute(
         self,
         *,
@@ -233,6 +241,22 @@ class FeatureRepository(Protocol):
         a non-spatial backend would implement its own tiling. The MVT
         ``source-layer`` name is ``type_slug``. Tiles are baseline-only —
         ``scenario_id`` is accepted for interface symmetry but not overlaid.
+        ``simplify_tolerance_m`` is an optional Web-Mercator tolerance used for
+        line generalization before MVT encoding.
+        """
+
+    def export_layer_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+    ) -> None:
+        """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
+
+        This is the build-plane handoff to an external tile materializer. It
+        must use database-native export rather than materializing domain rows or
+        geometry in Python. ``output_path`` must not already exist.
         """
 
 

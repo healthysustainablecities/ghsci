@@ -282,17 +282,23 @@ fallback), heavy per-endpoint caps on apply / indicator-run.
 
 ### 5.4 Frontend auth/session integration (SvelteKit — client-only SPA, cloud)
 
-**The app is a client-only SPA (`ssr = false`, adapter-node) — deliberately** (SSR previously broke persisted
-UI state). So auth must **not** be designed around SSR page loads or `event.locals` (an earlier draft did — it
+**The app is a client-only SPA (`ssr = false`, adapter-static) — deliberately** (SSR previously broke persisted
+UI state).
+
+> **Superseded by the v1 static migration.** `hooks.server.ts` and the whole
+> adapter-node layer are **gone**: the app is built with `adapter-static` and
+> FastAPI serves it. There is no Node process to host a BFF, so the plan below
+> does not "reuse an existing proxy" — see the revised bullet. So auth must **not** be designed around SSR page loads or `event.locals` (an earlier draft did — it
 was wrong for this frontend). Correct model:
 - **Tokens in httpOnly cookies only** (`ghsci_session` access, `ghsci_refresh` refresh) — no
   localStorage/in-memory token (XSS posture: a map app loading third-party tiles + user data is a higher-XSS
   surface). Cookies work independent of SSR.
-- **A thin Node server layer** (from adapter-node) does two server-only jobs: **proxy `/api/*`** to FastAPI
-  (forwarding cookies) and host **`POST /auth/refresh`** (reads the httpOnly refresh cookie server-side, calls
-  FastAPI, sets the new `ghsci_session` cookie — the refresh token never reaches client JS). If a
-  `hooks.server.ts` `/api` proxy already exists it hosts these; if not, **P3 adds a minimal one**. **No SSR JWT
-  verification** — there is no SSR to optimize, and FastAPI is the authoritative check on every call.
+- **The refresh endpoint belongs to FastAPI, not to a Node layer.** The v1 migration deleted `hooks.server.ts`
+  and the adapter-node server with it, so there is no BFF to extend and reintroducing one would mean a second
+  place to get auth wrong. `POST /api/v1/auth/refresh` reads the httpOnly refresh cookie server-side and sets
+  the new `ghsci_session` cookie; the refresh token never reaches client JS, which was the whole requirement.
+  FastAPI is the resource server and the authoritative check on every call regardless, so this removes a hop
+  rather than adding a component. **No SSR JWT verification** — there is no SSR to optimize.
 - **Auth gating is client-side:** on load the client calls `GET /api/v1/auth/me` (cookie auto-sent); `401` →
   redirect to `/login?next=…`. A root-layout client guard + a client `requireAuth` helper wrap protected routes
   (**not** `+page.server.ts`). Public route group `(auth)/` (login/register/verify/forgot-password/
@@ -477,7 +483,7 @@ the `cloud/` tree (same open-core discipline as GitLab/Sentry).
   equivalent) for API replicas + worker pool + the SvelteKit node; **Neon** (managed Postgres + PostGIS) or Fly
   Postgres; **Upstash Redis**; **Cloudflare R2** (S3 API, zero egress) for object storage; **Pulumi** (typed
   IaC).
-- Two process types — `web` (uvicorn API + SvelteKit node behind edge TLS) and `worker` (Procrastinate) —
+- Two process types — `web` (uvicorn API, serving the static SPA, behind edge TLS) and `worker` (Procrastinate) —
   scale independently. Community edition = one process + **embedded DuckDB** (no external server, no Redis/S3/
   queue required).
 - Secrets via the platform store: RS256 keypair, DB DSN, Redis URL, S3 creds, PAT pepper injected as env.
@@ -673,7 +679,8 @@ overlay that imports it (Sentry model). *Edition / version* — the product ship
 core alone; cloud = core + overlay), selected by the composition root from `DeploymentConfig.edition`. *Seam* —
 a core-defined port/hook the overlay implements (FileStore, RunLauncher, OrchestrationEventBus, SessionContext,
 QuotaEnforcer). *RLS* — Postgres Row-Level Security. *GUC* — a `set_config`/`current_setting` variable, here the
-transaction-local tenant id. *BFF* — Backend-for-Frontend (the SvelteKit node proxy). *PAT* — Personal Access
+transaction-local tenant id. *BFF* — Backend-for-Frontend (in v1 the SvelteKit node proxy; removed by the
+static migration, its cookie-handling role folded into FastAPI). *PAT* — Personal Access
 Token. *Presigned POST* — a signed, size-bounded (`content-length-range`) direct-to-bucket upload. *Medallion
 zones* — raw/standardized/curated/serving. *Procrastinate* — a Postgres-native (no broker) durable job queue.
 *MVT* — Mapbox Vector Tile (Web Mercator tile space). *Composition root* — the single place (`compose_app.py`)
@@ -808,8 +815,9 @@ for counts); a dual-backend seed+diff harness that lists every divergence for tr
 - **`owner_id` is `TEXT` in community / `UUID` in cloud** — the graduation importer maps/validates the
   free-text label to a real user UUID.
 - **Silent-refresh cadence** derives from the TTL (~80% of the 15-min access TTL ≈ 12 min), not a magic 13.
-- **`hooks.server.ts` exists** as a transparent `/api` pass-through that authors no cookies — so P3 **adds** a
-  distinct server handler (e.g. `routes/auth/refresh/+server.ts`) that writes `Set-Cookie`.
+- **`hooks.server.ts` no longer exists** — the v1 static migration removed it along with the adapter-node
+  server. P3 therefore adds a FastAPI route (`POST /api/v1/auth/refresh`) that writes `Set-Cookie`, not a
+  SvelteKit `+server.ts`: adapter-static strips server routes, so one could not run even if written.
 
 **K. Existing-doc coherence (v1 docs stay frozen — Principle 7 — but note the supersessions).**
 - **`03_STORAGE_ABSTRACTION.md` reserves the 2nd backend at `storage/postgres/` inside core**; this doc places

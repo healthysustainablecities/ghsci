@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+# Build an immutable GHSCI release candidate under /opt/ghsci/releases/<id>.
+#
+# Builds only. It never touches `current`, never restarts a service and never
+# writes to `data/` — so a failed candidate leaves production exactly as it was,
+# and `switch.sh` is the only script that can change what is serving.
+#
+#     deploy/release.sh <git-ref> [release-id]
+#
+# Layout produced:
+#     releases/<id>/source/            checkout of <git-ref>
+#     releases/<id>/venv/              runtime venv, hash-installed
+#     releases/<id>/duckdb-extensions/ release-local spatial
+#     releases/<id>/web/build/         built frontend (static; NO node_modules)
+#     releases/<id>/ghsci-*.whl        the artifact that actually gets installed
+#     releases/<id>/release-manifest.json  written whole, validated, atomically
+#     releases/<id>/release.env        GHSCI_CODE_VERSION for both units
+set -euo pipefail
+
+APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
+REF="${1:?usage: release.sh <git-ref> [release-id]}"
+LOCK="$APP_DIR/.deploy.lock"
+
+# flock around the WHOLE script. Two concurrent builds would race on the shared
+# pip/npm caches and on the releases directory; the runner serializes its own
+# jobs, but an operator running this by hand does not know that.
+#
+# INHERITED when deploy.sh (or migrate-to-static.sh) already holds it. One lock
+# must span build -> switch -> prune -> asset GC, because those phases share a
+# retained-release snapshot: a second deploy slipping in between them could
+# collect an asset the first is about to publish against. Re-acquiring here
+# would deadlock against our own parent, so the parent exports this instead.
+if [ "${GHSCI_DEPLOY_LOCK_HELD:-}" != "1" ]; then
+  exec 9>"$LOCK"
+  flock -n 9 || { echo "another deploy holds $LOCK" >&2; exit 1; }
+fi
+
+SRC_REPO="${GHSCI_SOURCE_REPO:-$APP_DIR/source.git}"
+COMMIT="$(git -C "$SRC_REPO" rev-parse "$REF")"
+ID="${2:-$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:8}}"
+R="$APP_DIR/releases/$ID"
+
+[ -e "$R" ] && { echo "release $ID already exists" >&2; exit 1; }
+mkdir -p "$R"
+
+# One cleanup path for everything the build can leave behind. The smoke test
+# (step 11) starts a server and renames the source tree away, so a bare
+# `rm -rf "$R"` trap would strand a uvicorn process and a hidden source/ on any
+# failure between those points.
+SMOKE_DIR=""
+SMOKE_PID=""
+cleanup() {
+  rc=$?
+  # `if`, not `&&` chains: under `set -e` a chain whose test is false aborts the
+  # trap, so the FIRST inapplicable step silently skipped every step after it —
+  # which is how a failed build kept its release directory.
+  if [ -n "$SMOKE_PID" ]; then
+    kill "$SMOKE_PID" 2>/dev/null || true
+    wait "$SMOKE_PID" 2>/dev/null || true
+  fi
+  if [ -n "$SMOKE_DIR" ]; then rm -rf "$SMOKE_DIR"; fi
+  if [ -d "$R/.source-hidden" ]; then mv "$R/.source-hidden" "$R/source"; fi
+  # A half-built candidate must not be mistaken for a usable one. `switch.sh`
+  # refuses anything without a manifest anyway, but do not let releases/ fill
+  # with rubble.
+  if [ "$rc" -ne 0 ]; then rm -rf "$R"; fi
+  exit "$rc"
+}
+# INT/TERM as well as EXIT. A bare EXIT trap does not fire when the shell is
+# signalled, which on a killed run left the smoke uvicorn alive and a half-built
+# release on disk.
+trap cleanup EXIT INT TERM
+
+say() { echo "==> $*"; }
+die() { echo "FAIL: $*" >&2; exit 1; }
+
+say "1/9 materialising source at $COMMIT"
+git -C "$SRC_REPO" worktree add --detach "$R/source" "$COMMIT" >/dev/null
+git -C "$SRC_REPO" worktree prune >/dev/null 2>&1 || true
+# The worktree leaves a .git FILE pointing back into the shared repo. Remove it:
+# a release must not be able to resolve its version from a mutable repo that has
+# moved on — release.env is the single authority (step 6).
+rm -rf "$R/source/.git"
+
+say "2/9 creating venv and installing hash-locked dependencies"
+# NOT bare `python3`: on Ubuntu that is whatever the distro ships (3.10 on the
+# hpc4ai box) while pyproject requires >=3.12. pip's failure mode for that is a
+# resolution error naming some transitive dependency — "no matching distribution
+# found for contourpy==1.3.3" — which reads as a broken lockfile rather than a
+# wrong interpreter. Assert it here, where the message can say what is actually
+# wrong.
+PYTHON="${GHSCI_PYTHON:-python3.12}"
+command -v "$PYTHON" >/dev/null 2>&1 || die \
+  "interpreter '$PYTHON' not found. pyproject requires >=3.12; set GHSCI_PYTHON to
+   the right one (try: ls /usr/bin/python3.*)"
+[ "$("$PYTHON" -c 'import sys; print(sys.version_info >= (3, 12))')" = "True" ] \
+  || die "$PYTHON is $("$PYTHON" -V 2>&1) but pyproject requires >=3.12"
+"$PYTHON" -m venv "$R/venv"
+V="$R/venv/bin"
+"$V/python" -m pip install --quiet --upgrade pip
+"$V/pip" install --quiet --require-hashes -r "$R/source/build-requirements.lock.txt"
+"$V/pip" install --quiet --require-hashes -r "$R/source/requirements.lock.txt"
+
+say "3/9 building the wheel (isolation OFF, so nothing resolves at build time)"
+# --no-build-isolation is the point: with isolation on, pip fetches the build
+# backend itself from the network, outside every hash installed above.
+"$V/pip" wheel --quiet --no-deps --no-build-isolation -w "$R" "$R/source"
+WHEEL="$(ls "$R"/ghsci-*.whl)"
+[ -f "$WHEEL" ] || die "no wheel produced"
+
+say "4/9 installing the wheel with no index"
+# --no-index guarantees install-time fetches nothing; --no-deps because the
+# dependency set was already installed under --require-hashes.
+"$V/pip" install --quiet --no-deps --no-index "$WHEEL"
+"$V/pip" check || die "pip check failed"
+
+DUCKDB_VERSION="$("$V/python" -c 'import duckdb; print(duckdb.__version__)')"
+PINNED="$(grep -oE 'duckdb==[0-9.]+' "$R/source/pyproject.toml" | head -1 | cut -d= -f3)"
+[ "$DUCKDB_VERSION" = "$PINNED" ] || die "duckdb $DUCKDB_VERSION != pin $PINNED"
+
+say "5/9 installing release-local DuckDB spatial"
+mkdir -p "$R/duckdb-extensions"
+"$V/python" - "$R/duckdb-extensions" <<'PY'
+import sys, duckdb
+duckdb.connect(":memory:", config={"extension_directory": sys.argv[1]}).execute("INSTALL spatial")
+PY
+SPATIAL="$(find "$R/duckdb-extensions" -name 'spatial.duckdb_extension' | head -1)"
+[ -f "$SPATIAL" ] || die "spatial extension not installed"
+
+say "6/9 resolving the authoritative code version"
+PKG_VERSION="$("$V/python" -c 'from importlib import metadata; print(metadata.version("ghsci"))')"
+CODE_VERSION="${COMMIT:0:7}/$PKG_VERSION"
+printf 'GHSCI_CODE_VERSION=%s\n' "$CODE_VERSION" > "$R/release.env"
+# The candidate must be able to name itself. An immutable release has no .git,
+# so without release.env every run and incident row records "unknown" — losing
+# exactly the revision an incident exists to identify. Assert through the real
+# code path, with the env applied the way systemd will apply it.
+RESOLVED="$(GHSCI_CODE_VERSION="$CODE_VERSION" "$V/python" -c \
+  'from ghsci.code_version import code_version; print(code_version())')"
+[ "$RESOLVED" = "$CODE_VERSION" ] || die "code_version resolved to '$RESOLVED'"
+case "$RESOLVED" in unknown*|*/unknown) die "code_version is unknown" ;; esac
+
+say "7/9 probing DuckDB geometry storage from the INSTALLED wheel"
+# From the wheel, not the source tree: the gate must test the artifact that
+# ships. A probe run from `source/` would pass even if packaging dropped it.
+( cd "$R" && "$V/python" -m ghsci.tools.duckdb_geometry_probe --in-process \
+    --extension-dir "$R/duckdb-extensions" ) || die "geometry probe failed"
+
+say "8/11 building the frontend"
+# The toolchain is pinned so the same commit produces the same bytes. Recording
+# the versions afterwards would only tell us why they differed.
+NODE_VERSION="$(node --version)"
+NPM_VERSION="$(npm --version)"
+if [ -f "$R/source/svelte/.node-version" ]; then
+  # `.node-version` is conventionally a PREFIX — "22" pins the major, "22.23"
+  # the minor, "22.23.1" the exact build. Compare component-wise on dot
+  # boundaries rather than by string equality, which would reject v22.23.1
+  # against a pin of 22 (and, worse, accept nothing at all).
+  WANT="$(tr -d ' v\n' < "$R/source/svelte/.node-version")"
+  case "${NODE_VERSION#v}." in
+    "$WANT".*) : ;;
+    *) die "node $NODE_VERSION but svelte/.node-version pins $WANT. A build
+            container pinned by image digest is the stronger form of this —
+            see docs/DEPLOY.md." ;;
+  esac
+fi
+cp -a "$R/source/svelte" "$R/web"
+# npm ci needs package.json AND package-lock.json in its working directory.
+#
+# NOT --silent on `npm ci`. It suppresses the EUSAGE body, so a lockfile that is
+# out of sync with package.json fails the release with no reason attached — the
+# actual message ("Missing: @emnapi/core from lock file") is the whole diagnosis,
+# and losing it cost a build cycle. That desync happens whenever the lock is
+# regenerated on a different platform than it is installed on: npm prunes
+# optional dependencies that do not apply to the generating host, and Linux-only
+# entries vanish when `npm install` runs on macOS. Regenerate the lock on Linux.
+( cd "$R/web" && npm ci --no-audit --no-fund && npm run build --silent )
+# NOTE: no prod-only `npm ci --omit=dev` reinstall. adapter-static output is a
+# directory of files with no runtime dependencies — nothing in the release
+# executes JavaScript, so the release carries no node_modules at all.
+rm -rf "$R/web/node_modules"
+[ -f "$R/web/build/index.html" ] || die \
+  "no index.html in the build — adapter-static needs fallback:'index.html'"
+
+say "9/11 digesting the frontend"
+# Written before the smoke test because the smoke test checks the served shell
+# against it, and before the manifest because the manifest embeds it. One
+# implementation, shared with switch.sh, so build and verify cannot drift.
+"$V/python" -m ghsci.tools.frontend_assets digest "$R/web/build" \
+  > "$R/.frontend-manifest.json" || die "frontend digest failed"
+FRONTEND_FILES="$("$V/python" -c \
+  "import json;print(json.load(open('$R/.frontend-manifest.json'))['file_count'])")"
+INDEX_SHA="$("$V/python" -c \
+  "import json;print(json.load(open('$R/.frontend-manifest.json'))['index_html'])")"
+
+say "10/11 smoke-testing the candidate with the source tree renamed away"
+# The ONLY proof the wheel and the built frontend are self-sufficient. If either
+# still reaches into source/, this is where it shows — not in production.
+mv "$R/source" "$R/.source-hidden"
+"$V/python" -c 'import ghsci.api.app, ghsci.orchestration.worker' \
+  || die "wheel is not self-sufficient"
+
+# A real server, not a TestClient: create_app_from_deployment has production
+# requirements (uploads_dir and friends) and TestClient would let whatever .env
+# happens to be on the build box leak in. `env -i` clears every inherited
+# GHSCI_* so the candidate is exercised under exactly the config named here.
+SMOKE_DIR="$(mktemp -d)"
+SMOKE_PORT="$("$V/python" -c \
+  'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')"
+# `9>&-` closes the flock descriptor for the smoke server. Without it the child
+# INHERITS the deployment lock, so an orphaned uvicorn — one that outlives a
+# killed release — holds `.deploy.lock` indefinitely and every later deploy fails
+# with "another deploy holds the lock" while nothing that looks like a deploy is
+# running. Observed exactly once, which was enough.
+#
+# Run from / so nothing can resolve out of the (hidden) source tree by cwd.
+# That makes every RELATIVE default in DeploymentConfig resolve against /, which
+# is not writable — so each one has to be pinned into $SMOKE_DIR above, not just
+# the obviously stateful ones. `lineage.file_path` defaults to `logs/openlineage`
+# and is how this was discovered.
+( cd / && env -i PATH="/usr/bin:/bin" HOME="$SMOKE_DIR" \
+    GHSCI_CODE_VERSION="$CODE_VERSION" \
+    GHSCI_STORAGE__DATA_DIR="$SMOKE_DIR/data" \
+    GHSCI_STORAGE__UPLOADS_DIR="$SMOKE_DIR/uploads" \
+    GHSCI_CACHE__DIR="$SMOKE_DIR/cache" \
+    GHSCI_LINEAGE__FILE_PATH="$SMOKE_DIR/lineage" \
+    GHSCI_SERVER__FRONTEND_DIR="$R/web/build" \
+    GHSCI_SERVER__SERVE_FRONTEND=true \
+    GHSCI_SERVER__ENABLE_DOCS=false \
+    "$V/uvicorn" ghsci.api:create_app_from_deployment --factory \
+      --host 127.0.0.1 --port "$SMOKE_PORT" > "$SMOKE_DIR/uvicorn.log" 2>&1 ) 9>&- &
+SMOKE_PID=$!
+B="http://127.0.0.1:$SMOKE_PORT"
+for _ in $(seq 1 60); do
+  curl -fsS "$B/api/v1/health" >/dev/null 2>&1 && break
+  kill -0 "$SMOKE_PID" 2>/dev/null || { cat "$SMOKE_DIR/uvicorn.log"; die "candidate died on startup"; }
+  sleep 1
+done
+smoke() {  # smoke <label> <expected-status> <path> [curl args...]
+  local label=$1 want=$2 path=$3; shift 3
+  local got; got="$(curl -s -o "$SMOKE_DIR/body" -w '%{http_code}' "$@" "$B$path")"
+  [ "$got" = "$want" ] || die "smoke: $label — $path returned $got, wanted $want"
+}
+smoke "shell"        200 /
+[ "$(shasum -a 256 < "$SMOKE_DIR/body" | cut -d' ' -f1)" = "$INDEX_SHA" ] \
+  || die "smoke: / did not serve the index.html this release built"
+smoke "deep link"    200 /settings/population
+smoke "health"       200 /api/v1/health
+"$V/python" -c "
+import json,sys; d=json.load(open('$SMOKE_DIR/body'))
+sys.exit(0 if d.get('code_version')=='$CODE_VERSION' else 1)" \
+  || die "smoke: /api/v1/health does not report code_version $CODE_VERSION"
+# */* is what curl and requests send, and it is what makes FastAPI's frontend
+# fallback treat an unmatched path as a navigation. Without the /api guard this
+# is where HTML-200 would appear on the API surface.
+smoke "unknown api"  404 /api/v1/nonexistent -H 'Accept: */*'
+grep -q 'application/problem+json' "$SMOKE_DIR/body" 2>/dev/null \
+  || "$V/python" -c "
+import json,sys; d=json.load(open('$SMOKE_DIR/body'))
+sys.exit(0 if d.get('code')=='not_found' else 1)" \
+  || die "smoke: unknown /api path did not return an RFC 9457 problem"
+# NOT a 404: the SPA is mounted at "/", so a disabled /docs falls through to the
+# shell and correctly answers 200 (tests/e2e/test_docs_gate.py pins this). What
+# must be true is that Swagger itself is not served.
+smoke "docs gated"   200 /docs
+grep -qi 'swagger\|redoc' "$SMOKE_DIR/body" \
+  && die "smoke: /docs served Swagger UI despite enable_docs=false"
+# An asset the shell actually names, not one we hope exists.
+ASSET="$(grep -oE '/_app/immutable/[A-Za-z0-9./_-]+\.js' "$R/web/build/index.html" | head -1)"
+[ -n "$ASSET" ] || die "smoke: the shell references no immutable asset"
+smoke "entry asset"  200 "$ASSET"
+
+kill "$SMOKE_PID" 2>/dev/null; wait "$SMOKE_PID" 2>/dev/null || true
+SMOKE_PID=""
+rm -rf "$SMOKE_DIR"; SMOKE_DIR=""
+mv "$R/.source-hidden" "$R/source"
+
+say "11/11 writing the manifest"
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+WHEEL_SHA="$(sha "$WHEEL")"
+SPATIAL_SHA="$(sha "$SPATIAL")"
+
+# Built whole in memory and os.replace'd. Appending `sha256sum >> manifest.json`
+# would produce a file that is no longer valid JSON, which nothing downstream
+# could read — including the switch script's hash re-comparison.
+"$V/python" - "$R" <<PY
+import json, os, pathlib
+r = pathlib.Path("$R")
+frontend = json.loads((r / ".frontend-manifest.json").read_text())
+frontend["node_version"] = "$NODE_VERSION"
+frontend["npm_version"] = "$NPM_VERSION"
+frontend["package_lock_sha256"] = "$(sha "$R/web/package-lock.json")"
+doc = {
+    "release_id": "$ID",
+    "commit": "$COMMIT",
+    "code_version": "$CODE_VERSION",
+    "package_version": "$PKG_VERSION",
+    "duckdb_version": "$DUCKDB_VERSION",
+    # Which web runtime this release expects. Rollback reads it to choose the
+    # nginx topology. ABSENT MEANS "node": every release built before the static
+    # migration predates this field, and defaulting the other way would point
+    # nginx at a uvicorn that cannot serve the SPA.
+    "frontend_runtime": "static",
+    "wheel": {"path": os.path.relpath("$WHEEL", r), "sha256": "$WHEEL_SHA"},
+    "spatial": {"path": os.path.relpath("$SPATIAL", r), "sha256": "$SPATIAL_SHA"},
+    "frontend": frontend,
+    "locks": {
+        "requirements": "$(sha "$R/source/requirements.lock.txt")",
+        "build_requirements": "$(sha "$R/source/build-requirements.lock.txt")",
+    },
+}
+tmp = r / "release-manifest.json.tmp"
+tmp.write_text(json.dumps(doc, indent=2) + "\n")
+json.loads(tmp.read_text())          # validate before it becomes the manifest
+os.replace(tmp, r / "release-manifest.json")
+PY
+rm -f "$R/.frontend-manifest.json"
+"$V/pip" freeze > "$R/pip-freeze.txt"
+
+say "applying permissions PER FILE TYPE"
+# A recursive 0640 would strip +x from venv/bin/python and venv/bin/uvicorn and
+# the release would not start. Directories and executables keep their bit.
+find "$R" -type d -exec chmod 0750 {} +
+find "$R" -type f -perm -u+x -exec chmod 0750 {} +
+find "$R" -type f ! -perm -u+x -exec chmod 0640 {} +
+if [ -n "${GHSCI_DEPLOY_OWNER:-}" ]; then
+  chown -R "$GHSCI_DEPLOY_OWNER" "$R"   # deploy owns; the service reads via group
+fi
+chmod -R a-w "$R"                       # strip write AFTER modes are set
+[ -x "$R/venv/bin/python" ]  || die "venv/bin/python lost its executable bit"
+[ -x "$R/venv/bin/uvicorn" ] || die "venv/bin/uvicorn lost its executable bit"
+
+trap - EXIT
+echo
+echo "release $ID built and verified"
+echo "  commit        $COMMIT"
+echo "  code_version  $CODE_VERSION"
+echo "  duckdb        $DUCKDB_VERSION"
+echo "  wheel sha256  $WHEEL_SHA"
+echo "  frontend      $FRONTEND_FILES files, node $NODE_VERSION / npm $NPM_VERSION"
+echo
+echo "switch with: deploy/switch.sh $ID"

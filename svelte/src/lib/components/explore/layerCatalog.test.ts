@@ -11,6 +11,8 @@ import {
 	paintLayerIds,
 	resolveDisplayCutoff,
 	resolveLayerStyle,
+	sourceZoomRange,
+	tileSourceUrls,
 	tooltipFor
 } from './layerCatalog';
 import { fieldRow } from '$lib/components/map/tooltip';
@@ -292,5 +294,73 @@ describe('layerFilter + displayedValues agree (one cutoff, two representations)'
 	it('null cutoff or non-choropleth layer → no filter (show all)', () => {
 		expect(layerFilter(grid, null)).toBeUndefined();
 		expect(layerFilter(manifestLayer('region'), { min: 0, inclusive: false })).toBeUndefined();
+	});
+});
+
+describe('sourceZoomRange', () => {
+	const tiled = (maxzoom: number | null): LayerManifestEntry => ({
+		...manifestLayer('network'),
+		transport: 'mvt',
+		minzoom: 0,
+		maxzoom,
+		tile_url_template: '/tiles/{z}/{x}/{y}.mvt'
+	});
+
+	it("uses the ARCHIVE's maximum, not a deeper constant", () => {
+		// A PMTiles archive built to z14: claiming 22 here is what made the layer
+		// disappear above z14 (MapLibre requests tiles the archive does not contain
+		// instead of overzooming z14).
+		expect(sourceZoomRange(tiled(14)).maxzoom).toBe(14);
+	});
+
+	it('passes the dynamic route maximum through unchanged', () => {
+		expect(sourceZoomRange(tiled(22)).maxzoom).toBe(22);
+	});
+
+	it('substitutes no ceiling when the server states none', () => {
+		expect(sourceZoomRange(tiled(null)).maxzoom).toBeUndefined();
+	});
+});
+
+describe('tileSourceUrls', () => {
+	const base = manifestLayer('network');
+	const V = 'abc:11111111-2222-3333-4444-555555555555.deadbeefcafe';
+
+	it('returns a PMTiles template, never an empty list beside a url', () => {
+		// MapLibre resolves `extend(tileJSON, options)` — explicit options WIN. A
+		// source given `url: pmtiles://…` plus `tiles: []` keeps the empty array,
+		// and `urls[(x + y) % 0]` is `urls[NaN]` → every tile load dies on
+		// `undefined.replace` before one request is made.
+		const layer = { ...base, transport: 'mvt', pmtiles_url: '/api/a.pmtiles?v=' + V };
+		const urls = tileSourceUrls(layer as LayerManifestEntry, 'http://h', V);
+		expect(urls).toEqual([`pmtiles://http://h/api/a.pmtiles?v=${V}/{z}/{x}/{y}`]);
+	});
+
+	it('the PMTiles template still splits into archive + z/x/y after a query string', () => {
+		const layer = { ...base, transport: 'mvt', pmtiles_url: '/api/a.pmtiles?v=' + V };
+		const [tpl] = tileSourceUrls(layer as LayerManifestEntry, 'http://h', V);
+		const m = tpl
+			.replace('{z}', '3')
+			.replace('{x}', '4')
+			.replace('{y}', '5')
+			.match(/pmtiles:\/\/(.+)\/(\d+)\/(\d+)\/(\d+)/);
+		expect(m?.[1]).toBe(`http://h/api/a.pmtiles?v=${V}`);
+		expect([m?.[2], m?.[3], m?.[4]]).toEqual(['3', '4', '5']);
+	});
+
+	it('falls back to the dynamic route, version-stamped, when no archive exists', () => {
+		const layer = { ...base, transport: 'mvt', tile_url_template: '/t/{z}/{x}/{y}.mvt' };
+		expect(tileSourceUrls(layer as LayerManifestEntry, 'http://h', V)).toEqual([
+			`http://h/t/{z}/{x}/{y}.mvt?v=${encodeURIComponent(V)}`
+		]);
+	});
+
+	it('never yields an empty list for a layer that has any transport', () => {
+		for (const l of [
+			{ ...base, pmtiles_url: '/a.pmtiles?v=1' },
+			{ ...base, tile_url_template: '/t/{z}/{x}/{y}.mvt' }
+		]) {
+			expect(tileSourceUrls(l as LayerManifestEntry, 'http://h', null).length).toBe(1);
+		}
 	});
 });

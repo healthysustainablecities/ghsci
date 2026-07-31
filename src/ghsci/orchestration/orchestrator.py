@@ -38,10 +38,12 @@ import concurrent.futures as _cf
 import graphlib
 import logging
 from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
@@ -63,6 +65,11 @@ from ghsci.orchestration.lineage import (
     make_run_event,
 )
 from ghsci.orchestration.run_finalize import finalize_run
+from ghsci.redaction import Redactor
+from ghsci.storage.errors import (
+    DatabaseInvalidatedError,
+    OrchestrationInvariantError,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -71,7 +78,11 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
-from ghsci.storage.interfaces.backend import ProjectBackend, RunTaskBackend
+from ghsci.storage.interfaces.backend import (
+    OrchestrationProgressBackend,
+    ProjectBackend,
+)
+from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunRow, RunStatus
 
 _log = logging.getLogger("ghsci.orchestration")
@@ -89,7 +100,7 @@ class Orchestrator:
     def __init__(
         self,
         *,
-        global_backend: RunTaskBackend,
+        global_backend: OrchestrationProgressBackend,
         project_backend: ProjectBackend,
         project_id: ProjectId,
         config_snapshot_id: ConfigSnapshotId,
@@ -113,7 +124,35 @@ class Orchestrator:
         lineage_emitter: LineageEmitter | None = None,
         cleanup_paths_on_terminal: list[Path] | None = None,
         force_refresh: bool = False,
+        pmtiles_enabled: bool = False,
+        tippecanoe_path: str = "tippecanoe",
+        pmtiles_timeout_s: int = 600,
+        envelope_factory: FailureEnvelopeFactory | None = None,
+        on_project_database_invalidated: Callable[[], None] | None = None,
     ) -> None:
+        self._envelope_factory = envelope_factory or FailureEnvelopeFactory(
+            redactor=Redactor(scratch_dir),
+            runtime_manifest=dict,
+        )
+        """Builds a ``FailureEnvelope`` at each ``except`` site. Defaulted so
+        existing callers keep working; production injects one carrying the real
+        redactor, runtime manifest and diagnostics log URI."""
+        self._on_project_database_invalidated = on_project_database_invalidated
+        """Called once, AFTER the run is finalized, when the project database was
+        invalidated.
+
+        The orchestrator cannot evict the poisoned handle itself: it holds the
+        narrow progress backend and the project backend, never the owning
+        ``GlobalBackend`` that caches per-project connections. This matters for
+        in-process runs (``indicator_only``, ``report_only``) which share the
+        API's cached connection — without eviction, one failed run leaves every
+        later read for that project failing until the API restarts."""
+        self._db_invalidated = False
+        """Set when a fatal invalidated the project database, in either phase.
+        Drives fail-stop and the post-finalization eviction callback."""
+        self._failure_envelopes: list[FailureEnvelope] = []
+        """Envelopes recorded this run. Persisted as incidents once the incident
+        ports land; already load-bearing for the ``_complete`` invariant."""
         self._global = global_backend
         self._project = project_backend
         self._project_id = project_id
@@ -133,6 +172,9 @@ class Orchestrator:
         cache kill switch."""
         self._force_refresh = force_refresh
         """Per-apply 'refresh sources' intent — see ``LoaderRunner.force_refresh``."""
+        self._pmtiles_enabled = pmtiles_enabled
+        self._tippecanoe_path = tippecanoe_path
+        self._pmtiles_timeout_s = pmtiles_timeout_s
         """Durable per-project artifact root, threaded into
         ``LoaderRunner.artifact_dir`` so loaders that produce
         durable side-artifacts referenced from canonical rows
@@ -347,6 +389,11 @@ class Orchestrator:
             ),
         )
         self._cleanup_terminal_paths()
+        # AFTER the run is terminal and side-effects have run: evicting the
+        # poisoned handle earlier could pull the connection out from under work
+        # that is still settling.
+        if self._db_invalidated:
+            self._notify_database_invalidated()
         return self._global.run.get(run_id)
 
     def run(self) -> RunRow:
@@ -452,11 +499,47 @@ class Orchestrator:
                 self._complete(
                     tid, "succeeded", ingestion_run_id=result.ingestion_run_id
                 )
+            except DatabaseInvalidatedError as exc:
+                # FAIL-STOP. Unlike an ordinary loader failure below, nothing
+                # downstream can run: the project database is dead, so every
+                # remaining loader would fail identically on the same dead
+                # connection and bury the one root cause under N copies of its
+                # consequences. Stop dispatching and skip the rest.
+                loader_failed = True
+                any_failed = True
+                self._db_invalidated = True
+                failed_roles.add(spec.integration_role)
+                failure = self._envelope(
+                    exc,
+                    component=f"loader.{spec.integration_role}",
+                    operation="execute",
+                    role="invalidation_root",
+                )
+                self._complete(
+                    tid, "failed", error=failure.technical_summary, failure=failure
+                )
+                # ``idx + 1``, not ``idx``: this task is already terminal from
+                # the _complete above (the cancellation path at the top of the
+                # loop uses ``idx`` because there it has NOT been completed).
+                self._cancel_remaining(
+                    plan.loader_task_ids[idx + 1 :],
+                    error=(
+                        "project database invalidated by a fatal error; "
+                        "remaining loaders not attempted"
+                    ),
+                    terminal_status="skipped",
+                )
+                break
             except Exception as exc:
                 loader_failed = True
                 any_failed = True
                 failed_roles.add(spec.integration_role)
-                self._complete(tid, "failed", error=str(exc))
+                failure = self._envelope(
+                    exc,
+                    component=f"loader.{spec.integration_role}",
+                    operation="execute",
+                )
+                self._complete(tid, "failed", error=str(exc), failure=failure)
                 # Do NOT break — independent loaders downstream in the
                 # iteration may still be runnable. Their own ``blocking``
                 # check decides whether they skip.
@@ -479,6 +562,30 @@ class Orchestrator:
                 terminal_status="skipped",
             )
             return "failed"
+
+        # Build-plane publication: after every successful ingest chain, stream
+        # heavy layers to versioned PMTiles once. Serving-artifact failure does
+        # not invalidate canonical data; the API retains its dynamic MVT
+        # fallback and the failure is explicit in structured logs.
+        if plan.loader_classes and self._pmtiles_enabled and self._artifact_root:
+            from ghsci.spatial.pmtiles import (
+                TippecanoeUnavailableError,
+                materialize_pmtiles,
+            )
+
+            try:
+                materialize_pmtiles(
+                    project_backend=self._project,
+                    artifact_root=self._artifact_root,
+                    data_generation=str(run_id),
+                    tippecanoe_path=self._tippecanoe_path,
+                    timeout_s=self._pmtiles_timeout_s,
+                )
+            except TippecanoeUnavailableError:
+                _log.warning(
+                    "PMTiles materialization skipped: tippecanoe is unavailable",
+                    exc_info=True,
+                )
 
         worker = IndicatorWorker(
             project_backend=self._project,
@@ -563,10 +670,42 @@ class Orchestrator:
                     tid_by_slug[slug], "succeeded", indicator_result_set_id=rs.id
                 )
                 succeeded += 1
+            except DatabaseInvalidatedError as exc:
+                any_failed = True
+                failed_slugs.add(slug)
+                # Three-way, so exactly ONE fatal exists per run while every
+                # genuinely failed task still gets a record. The first task to
+                # hit the invalidation is the root; later in-flight tasks are
+                # hitting the SAME dead connection, so they are consequences —
+                # filing them as fatals too would leave the run with several
+                # equally-plausible root causes.
+                role: FailureRole = (
+                    "invalidation_consequence"
+                    if self._db_invalidated
+                    else "invalidation_root"
+                )
+                self._db_invalidated = True
+                failure = self._envelope(
+                    exc,
+                    component=f"indicator.{slug}",
+                    operation="compute",
+                    role=role,
+                )
+                self._complete(
+                    tid_by_slug[slug],
+                    "failed",
+                    error=failure.technical_summary,
+                    failure=failure,
+                )
             except Exception as exc:  # noqa: BLE001 — task-scoped failure
                 any_failed = True
                 failed_slugs.add(slug)
-                self._complete(tid_by_slug[slug], "failed", error=str(exc))
+                failure = self._envelope(
+                    exc, component=f"indicator.{slug}", operation="compute"
+                )
+                self._complete(
+                    tid_by_slug[slug], "failed", error=str(exc), failure=failure
+                )
             terminal.add(slug)
             sorter.done(slug)
 
@@ -576,6 +715,13 @@ class Orchestrator:
             while sorter.is_active() or ready or in_flight:
                 if self._is_cancelled(run_id):
                     cancelled = True
+                    break
+                if self._db_invalidated:
+                    # Stop SCHEDULING, but fall through to the drain below
+                    # rather than cancelling in-flight futures: they hold the
+                    # serialization lock and are executing native work, so
+                    # yanking them is both impossible and unsafe. They settle
+                    # normally and classify as consequences.
                     break
                 ready.extend(sorter.get_ready())
                 while ready and len(in_flight) < max_workers:
@@ -634,7 +780,58 @@ class Orchestrator:
                     if slug not in terminal
                 ]
             )
+        elif self._db_invalidated:
+            # Never-scheduled tasks are `skipped` with NO incident: they are an
+            # effect of the fatal, not failures in their own right, and filing
+            # incidents for them would bury the root cause again by a different
+            # route.
+            self._cancel_remaining(
+                [
+                    tid_by_slug[slug]
+                    for slug in plan.indicator_slugs
+                    if slug not in terminal
+                ],
+                error=(
+                    "project database invalidated by a fatal error; "
+                    "remaining indicators not attempted"
+                ),
+                terminal_status="skipped",
+            )
         return succeeded, any_failed, cancelled
+
+    # ---- failure capture --------------------------------------------
+
+    def _envelope(
+        self,
+        exc: BaseException,
+        *,
+        component: str,
+        operation: str,
+        role: FailureRole = "default",
+    ) -> FailureEnvelope:
+        """Build the envelope while the exception is still live.
+
+        By the time a failure reaches ``_complete`` as ``str(exc)`` the type, the
+        stable error code, the cause chain and the traceback are all gone — so
+        this cannot be deferred to the completion call.
+        """
+        return self._envelope_factory.from_exception(
+            exc, component=component, operation=operation, role=role
+        )
+
+    def _notify_database_invalidated(self) -> None:
+        """Evict the poisoned cached handle, after finalization.
+
+        Deliberately last: doing it mid-flight would pull the connection out from
+        under an indicator future that still holds the serialization lock. A
+        callback failure is logged and never replaces the fatal being reported.
+        """
+        if self._on_project_database_invalidated is None:
+            return
+        try:
+            self._on_project_database_invalidated()
+        except Exception:  # noqa: BLE001
+            _log.exception("project-database eviction callback failed")
 
     # ---- helpers that emit SSE events on transitions ----------------
 
@@ -709,15 +906,43 @@ class Orchestrator:
         ingestion_run_id: Any = None,
         indicator_result_set_id: Any = None,
         error: str | None = None,
+        failure: FailureEnvelope | None = None,
     ) -> None:
-        row = self._global.task.complete_task(
-            tid,
-            status=status,
-            completed_at=datetime.now(UTC),
-            ingestion_run_id=ingestion_run_id,
-            indicator_result_set_id=indicator_result_set_id,
-            error=error,
-        )
+        if status == "failed" and failure is None:
+            # Raised, not asserted: `python -O` strips assertions, and an
+            # invariant that silently disappears in production is worse than no
+            # invariant. This is what stops a NEW failure path being added that
+            # quietly skips incident creation — the envelope must be built at
+            # the `except` site, where the exception is still live.
+            raise OrchestrationInvariantError(
+                "a task marked 'failed' must carry a FailureEnvelope",
+                context={"task_id": str(tid)},
+            )
+        if failure is not None:
+            self._failure_envelopes.append(failure)
+            # ONE transaction for the incident and the terminal state. Composing
+            # them here as two calls would let a crash in between leave a failed
+            # task nobody can explain, or an incident whose run still looks in
+            # flight — which is the whole reason this is a backend port rather
+            # than two orchestrator calls.
+            row = self._global.complete_task_with_incident(
+                tid,
+                failure=failure,
+                status=status,
+                completed_at=datetime.now(UTC),
+                ingestion_run_id=ingestion_run_id,
+                indicator_result_set_id=indicator_result_set_id,
+                error=error,
+            )
+        else:
+            row = self._global.task.complete_task(
+                tid,
+                status=status,
+                completed_at=datetime.now(UTC),
+                ingestion_run_id=ingestion_run_id,
+                indicator_result_set_id=indicator_result_set_id,
+                error=error,
+            )
         # Record only genuine failures (the exceptions), not cascade "skipped"
         # tasks — those are effects, not the reason. Feeds ``_failure_summary``.
         if status == "failed" and error:

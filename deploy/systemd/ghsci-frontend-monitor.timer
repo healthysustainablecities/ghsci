@@ -1,0 +1,13 @@
+[Unit]
+Description=Probe the GHSCI frontend over its public URL every 5 minutes
+
+[Timer]
+# Slower than the API watchdog's 30s on purpose: this one cannot fix anything, so
+# its only job is to notice, and noticing within five minutes is enough. It also
+# leaves the public host and the TLS terminator alone the rest of the time.
+OnBootSec=180
+OnUnitActiveSec=5min
+AccuracySec=30
+
+[Install]
+WantedBy=timers.target

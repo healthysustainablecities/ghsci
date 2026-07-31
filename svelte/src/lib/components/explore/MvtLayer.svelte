@@ -4,27 +4,36 @@
 	// on demand for the current viewport — no client-side fetch needed. The MVT
 	// `source-layer` name is the type_slug. No GeoJSON-style clustering on vector
 	// tiles (heavy point layers render as raw circles).
+	//
+	// The source's `maxzoom` comes from the MANIFEST, never a constant: a PMTiles
+	// archive stops at the zoom tippecanoe built (z14 today), and claiming a deeper
+	// ceiling makes MapLibre request tiles the archive lacks — so the layer vanishes
+	// on zoom-in instead of overzooming the deepest zoom it actually has.
 	import { browser } from '$app/environment';
 	import { VectorTileSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { type LayerManifestEntry } from '$lib/api/layers';
-	import { layerPaint, layerFilter, displayedValues, resolveDisplayCutoff } from './layerCatalog';
+	import {
+		layerPaint,
+		layerFilter,
+		displayedValues,
+		resolveDisplayCutoff,
+		sourceZoomRange,
+		tileSourceUrls
+	} from './layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { ensurePmtilesProtocol } from './pmtilesProtocol';
 
 	let { layer, version = null }: { layer: LayerManifestEntry; version?: string | null } = $props();
+	if (browser) ensurePmtilesProtocol();
 
 	// MapLibre fetches vector tiles in a Web Worker (no document base), so the
 	// tile URL must be ABSOLUTE — a relative `/api/...` URL throws
 	// "Failed to parse URL". The map subtree is client-only, so `origin` is safe.
-	const tiles = $derived(
-		browser && layer.tile_url_template
-			? [
-					window.location.origin +
-						layer.tile_url_template +
-						(version ? `?v=${encodeURIComponent(version)}` : '')
-				]
-			: []
-	);
+	// ONE `tiles` list, PMTiles archive or dynamic route — never a `url` alongside
+	// it, which MapLibre resolves in favour of the explicit option (see
+	// `tileSourceUrls`).
+	const tiles = $derived(browser ? tileSourceUrls(layer, window.location.origin, version) : []);
 
 	// FILTER FIRST, THEN CLASSIFY (same pipeline as GeoJsonLayer). One resolved cutoff
 	// drives both twins: `displayedValues` filters the manifest's global value summary
@@ -32,6 +41,7 @@
 	// same cells on the tiles. MVT tiles bake each feature's value for the `step` paint,
 	// but a tile is a viewport SUBSET — so breaks come from the global summary, exactly
 	// as for geojson. `layerPaint` is FILTER-BLIND. Reactive config → live.
+	const zoom = $derived(sourceZoomRange(layer));
 	const cutoff = $derived(resolveDisplayCutoff(layer, projectStore.config));
 	const values = $derived(displayedValues(layer.choropleth_stats?.percentiles ?? [], cutoff));
 	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
@@ -46,8 +56,8 @@
 	<VectorTileSource
 		id={`mvt-${layer.type_slug}`}
 		{tiles}
-		minzoom={0}
-		maxzoom={22}
+		minzoom={zoom.minzoom}
+		maxzoom={zoom.maxzoom}
 		promoteId={{ [layer.type_slug]: 'id' }}
 	>
 		{#if layer.render_as === 'fill'}
