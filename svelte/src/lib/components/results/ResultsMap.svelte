@@ -82,6 +82,11 @@
 	} = $props();
 
 	const ATTR = '__value';
+	// The result surface gets its OWN source + layer ids. They used to be bare
+	// `${grain}:fill` etc, which collide with the manifest layer of the same slug —
+	// `grid_cell` is both an input layer and the usual result grain — so MapLibre
+	// threw "Layer already exists" and one of the two silently failed to render.
+	const SRC = $derived(`result-${grain}`);
 	const NO_PAINT_TRANSITION = { duration: 0, delay: 0 };
 	type ValueRange = [number, number] | null;
 
@@ -215,7 +220,7 @@
 
 	$effect(() => {
 		if (!map) return;
-		const layerId = grain === 'sample_point' ? `${grain}:circle` : `${grain}:fill`;
+		const layerId = grain === 'sample_point' ? `${SRC}:circle` : `${SRC}:fill`;
 		const prop = grain === 'sample_point' ? 'circle-opacity' : 'fill-opacity';
 		// Dim the whole choropleth while a newer metric loads (we're showing the
 		// previous frame); reading `pending` here re-applies opacity when it flips.
@@ -275,23 +280,23 @@
 	{#if joined && hasValues}
 		<!-- promoteId='_id' makes the feature uuid the MapLibre feature id so the
 			 feature-state hover key matches the values join key. -->
-		<GeoJSONSource id={grain} data={joined} promoteId="_id">
+		<GeoJSONSource id={SRC} data={joined} promoteId="_id">
 			{#if grain === 'sample_point'}
 				<CircleLayer
-					id={`${grain}:circle`}
+					id={`${SRC}:circle`}
 					paint={circlePaint}
 					onmousemove={onMove}
 					onmouseleave={onLeave}
 				/>
 			{:else}
 				<FillLayer
-					id={`${grain}:fill`}
+					id={`${SRC}:fill`}
 					paint={fillPaint}
 					filter={mapFilter}
 					onmousemove={onMove}
 					onmouseleave={onLeave}
 				/>
-				<LineLayer id={`${grain}:outline`} paint={fillBase.outline} filter={mapFilter} />
+				<LineLayer id={`${SRC}:outline`} paint={fillBase.outline} filter={mapFilter} />
 			{/if}
 		</GeoJSONSource>
 	{/if}
@@ -304,8 +309,8 @@
 	{/if}
 
 	{#if hoveredId != null}
-		{#key `${grain}:${hoveredId}`}
-			<FeatureState source={grain} id={hoveredId} state={{ hover: true }} />
+		{#key `${SRC}:${hoveredId}`}
+			<FeatureState source={SRC} id={hoveredId} state={{ hover: true }} />
 		{/key}
 	{/if}
 	{#if hoveredLngLat && hoveredProps}

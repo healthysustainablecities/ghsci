@@ -337,8 +337,8 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 		valuesPromiseByRsid: { 'rs-1': delayedValues }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	await screen.getByTestId('metric-trigger').click();
-	await screen.getByRole('option', { name: /population density/i }).click();
+	// Selection is a click on the rail's list — the list IS the selector now.
+	await screen.getByRole('button', { name: /population density/i }).click();
 
 	await expect
 		.element(screen.getByText('Preparing the map, summary and distribution.'))
@@ -381,8 +381,8 @@ test('switching metrics keeps the previous map frame (dimmed) + shows loading, t
 	await expect.element(map).toHaveAttribute('data-pending', 'false');
 
 	// Switch to the other metric (its values are still loading).
-	await screen.getByTestId('metric-trigger').click();
-	await screen.getByRole('option', { name: /population density/i }).click();
+	// Selection is a click on the rail's list — the list IS the selector now.
+	await screen.getByRole('button', { name: /population density/i }).click();
 
 	// Awareness: the loading card is shown during the switch.
 	await expect
@@ -588,29 +588,28 @@ test('default metric follows the first visible picker option, not raw API order'
 		.toBeInTheDocument();
 });
 
-test('the metric palette opens, filters by search, and selecting switches the metric', async () => {
+test('the rail list filters by search, and selecting switches the metric', async () => {
+	// One list, one search. There used to be a ⌘K palette AND a catalog below it
+	// showing the same metrics twice; the palette's search filtered one of them.
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem, samplePointItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	await screen.getByTestId('metric-trigger').click();
-	// Both computed indicators are listed once the palette is open.
+	// Both computed indicators are listed without opening anything.
 	await expect
-		.element(screen.getByRole('option', { name: /population density/i }))
+		.element(screen.getByRole('button', { name: /population density/i }))
 		.toBeInTheDocument();
 	await expect
-		.element(screen.getByRole('option', { name: /distance to fresh food/i }))
+		.element(screen.getByRole('button', { name: /distance to fresh food/i }))
 		.toBeInTheDocument();
-	// Typing filters the PALETTE (Command fuzzy-matches value + keywords). Scoped to
-	// the palette's own options — the catalog list in the rail is always on and is
-	// not what the search filters.
-	await screen.getByTestId('metric-search').fill('density');
+	// Typing filters the list in place.
+	await screen.getByTestId('indicator-search').fill('density');
 	await expect
-		.poll(() => screen.getByRole('option', { name: /distance to fresh food/i }).elements())
+		.poll(() => screen.getByRole('button', { name: /distance to fresh food/i }).elements())
 		.toHaveLength(0);
 	// Selecting the surviving match switches the headline.
-	await screen.getByRole('option', { name: /population density/i }).click();
+	await screen.getByRole('button', { name: /population density/i }).click();
 	await expect
 		.element(screen.getByRole('heading', { name: 'Population density' }))
 		.toBeInTheDocument();
