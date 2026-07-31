@@ -31,6 +31,13 @@ RenderAs = Literal["fill", "line", "circle", "raster"]
 # ``layers_service.resolve_transport`` (which logs every promotion).
 GEOJSON_MAX_FEATURES = 15_000
 
+# The deepest zoom the DYNAMIC tile route will generate — the route's own path
+# bound and what the manifest advertises for a layer served that way. A
+# PMTiles-served layer advertises its ARCHIVE's maximum instead, which is
+# lower; a client that assumes this value for an archive asks for tiles the
+# archive does not contain and the layer vanishes above the archive's top zoom.
+MAX_TILE_ZOOM = 22
+
 
 class LayerStyle(BaseModel):
     """Static presentation + transport metadata for one ``type_slug``."""
@@ -65,14 +72,16 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         transport_hint="geojson",
         default_visible=True,
     ),
-    # Only the region is shown by default; every other layer is opt-in via the
-    # Explore legend (a fresh map opens clean — just the study-area boundary).
+    # Every available layer is visible at the initial camera zoom. Visibility is
+    # predictable and independent of zoom; users may still toggle layers in the
+    # Explore panel.
     "grid_cell": LayerStyle(
         name="Population",
         render_as="fill",
         color="#6366f1",
         z_index=20,
         transport_hint="geojson",
+        default_visible=True,
         # Grid cells carry the vectorised population raster as a per-cell
         # ``population_total`` observation; render them as a population choropleth.
         choropleth_attribute="population_total",
@@ -83,6 +92,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         color="#22c55e",
         z_index=30,
         transport_hint="geojson",
+        default_visible=True,
     ),
     "pt_stop": LayerStyle(
         name="Transit stops",
@@ -91,6 +101,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         z_index=50,
         transport_hint="geojson",
         cluster=True,
+        default_visible=True,
     ),
     "poi": LayerStyle(
         name="Points of interest",
@@ -99,6 +110,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         z_index=60,
         transport_hint="geojson",
         cluster=True,
+        default_visible=True,
     ),
     # Heavy layer (~20k LINESTRING edges at Las Palmas) → MVT. Edges live in the
     # network sentinel's on-disk GeoParquet (not curated.feature); served via the
@@ -109,6 +121,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         color="#737373",
         z_index=40,
         transport_hint="mvt",
+        default_visible=True,
         scenario_aware=False,
     ),
     # Heavy layer (~41k points at Las Palmas) → MVT. No GeoJSON clustering with
@@ -119,12 +132,14 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         color="#b07aa1",
         z_index=70,
         transport_hint="mvt",
+        default_visible=True,
     ),
 }
 
 
 __all__ = [
     "GEOJSON_MAX_FEATURES",
+    "MAX_TILE_ZOOM",
     "LAYER_REGISTRY",
     "LayerStyle",
     "RenderAs",

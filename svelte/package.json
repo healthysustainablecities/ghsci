@@ -92,6 +92,7 @@
 		"js-yaml": "^4.3.0",
 		"maplibre-gl": "^5.24.0",
 		"openapi-fetch": "^0.17.0",
+		"pmtiles": "^4.4.1",
 		"simple-statistics": "^7.9.1",
 		"svelte-maplibre-gl": "^1.0.3",
 		"svelte-sonner": "^1.1.1",

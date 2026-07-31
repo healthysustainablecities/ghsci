@@ -2114,6 +2114,67 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles": {
+      "get": {
+        "tags": [
+          "layers"
+        ],
+        "summary": "Get Layer Pmtiles",
+        "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.",
+        "operationId": "get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "type_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Type Slug"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt": {
       "get": {
         "tags": [
@@ -2147,6 +2208,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 22,
+              "minimum": 0,
               "title": "Z"
             }
           },
@@ -2156,6 +2219,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "minimum": 0,
               "title": "X"
             }
           },
@@ -2165,6 +2229,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "minimum": 0,
               "title": "Y"
             }
           },
@@ -2183,6 +2248,23 @@
                 }
               ],
               "title": "Scenario Id"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
             }
           }
         ],
@@ -3940,6 +4022,17 @@
             "type": "integer",
             "title": "Minzoom"
           },
+          "maxzoom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxzoom"
+          },
           "cluster": {
             "type": "boolean",
             "title": "Cluster"
@@ -3994,6 +4087,17 @@
               }
             ],
             "title": "Tile Url Template"
+          },
+          "pmtiles_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pmtiles Url"
           }
         },
         "additionalProperties": false,

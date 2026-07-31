@@ -306,6 +306,14 @@ class CacheSettings(BaseModel):
         backend="file",
         ttl_s=2_592_000,  # 30 days
     )
+    map_tiles: CacheNamespacePolicy = CacheNamespacePolicy(
+        backend="file",
+        ttl_s=604_800,  # one build generation is immutable for seven days
+        threshold=256,
+    )
+    """Version-keyed baseline MVT responses. The deliberately conservative
+    entry bound prevents large vector tiles from growing the disposable cache
+    without limit while PMTiles materialization is rolled out."""
     default: CacheNamespacePolicy = CacheNamespacePolicy(backend="memory", ttl_s=3_600)
     """Fallback policy for any namespace without an explicit entry."""
 
@@ -313,6 +321,7 @@ class CacheSettings(BaseModel):
         return {
             "geocoding": self.geocoding,
             "region_preview": self.region_preview,
+            "map_tiles": self.map_tiles,
         }.get(namespace, self.default)
 
     def dir_for(self, namespace: str) -> Path:
@@ -334,6 +343,16 @@ class GtfsSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     transitland_api_key: str | None = None
+
+
+class SpatialServingSettings(BaseModel):
+    """Build-once spatial serving artifacts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pmtiles_enabled: bool = True
+    tippecanoe_path: str = "tippecanoe"
+    materialization_timeout_s: int = Field(default=600, ge=1)
 
 
 class DeploymentConfig(BaseSettings):
@@ -362,6 +381,9 @@ class DeploymentConfig(BaseSettings):
     geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
     gtfs: GtfsSettings = Field(default_factory=GtfsSettings)
+    spatial_serving: SpatialServingSettings = Field(
+        default_factory=SpatialServingSettings
+    )
 
     @model_validator(mode="after")
     def _derive_cache_dir_from_data_dir(self) -> "DeploymentConfig":

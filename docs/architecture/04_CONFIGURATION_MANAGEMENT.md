@@ -87,7 +87,13 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     dir                              Path                = "data/cache"  # derives from data_dir if unset
     geocoding                        {backend,ttl_s,threshold} = {file, 7d, 2048}  # Nominatim policy
     region_preview                   {backend,ttl_s,threshold} = {file, 30d, 2048}
+    map_tiles                        {backend,ttl_s,threshold} = {file, 7d, 256}
     default                          {backend,ttl_s,threshold} = {memory, 1h, 2048}
+
+  spatial_serving: SpatialServingSettings
+    pmtiles_enabled                  bool                = True
+    tippecanoe_path                  str                 = "tippecanoe"
+    materialization_timeout_s        int                 = 600
 
   gtfs: GtfsSettings                 # public-transport (GTFS) service-fetch keys
     transitland_api_key              str | None          = None   # GHSCI_GTFS__TRANSITLAND_API_KEY;

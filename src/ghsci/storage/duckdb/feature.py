@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -407,6 +408,17 @@ class DuckdbFeatureRepository:
             raise NotFoundError(str(feature_id))
         return resolved
 
+    def exists_current_feature_type(self, feature_type_slug: str) -> bool:
+        """Scalar presence probe with no geometry or domain-row materialization."""
+        row = self._con.execute(
+            "SELECT EXISTS ("
+            "SELECT 1 FROM curated.feature "
+            "WHERE is_current = TRUE AND type_slug = ?"
+            ")",
+            [feature_type_slug],
+        ).fetchone()
+        return bool(row and row[0])
+
     def list_current_features(
         self,
         *,
@@ -421,10 +433,25 @@ class DuckdbFeatureRepository:
             clauses.append("type_slug = ?")
             params.append(feature_type_slug)
 
+        # Baseline pagination belongs in DuckDB. Scenario reads still need the
+        # complete baseline before applying add/remove/override deltas, so they
+        # retain the bounded-in-Python compatibility path below.
+        if scenario_id is None and cursor is not None:
+            clauses.append(
+                "row(created_at, id) > ("
+                "SELECT row(created_at, id) "
+                "FROM curated.feature WHERE id = ? LIMIT 1"
+                ")"
+            )
+            params.append(cursor)
+
         sql = (
             f"SELECT {_READ_COLUMNS} FROM curated.feature "
             f"WHERE {' AND '.join(clauses)} ORDER BY created_at, id"
         )
+        if scenario_id is None and limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
         baseline_dicts = fetch_all_dicts(self._con.execute(sql, params))
         rows = [_row_from_dict(d) for d in baseline_dicts]
 
@@ -439,7 +466,7 @@ class DuckdbFeatureRepository:
 
         rows.sort(key=lambda r: (r.created_at, str(r.id)))
 
-        if cursor is not None:
+        if scenario_id is not None and cursor is not None:
             for index, row in enumerate(rows):
                 if str(row.id) == cursor:
                     rows = rows[index + 1 :]
@@ -447,7 +474,7 @@ class DuckdbFeatureRepository:
             else:
                 return []
 
-        if limit is not None:
+        if scenario_id is not None and limit is not None:
             rows = rows[: int(limit)]
         return rows
 
@@ -699,6 +726,20 @@ class DuckdbFeatureRepository:
             extent=extent,
             buffer=buffer,
             simplify_tolerance_m=simplify_tolerance_m,
+            include_observation=include_observation,
+        )
+
+    def export_layer_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+    ) -> None:
+        """Database-native, streaming build-plane export for PMTiles."""
+        self._tiles.export_layer_flatgeobuf(
+            type_slug=type_slug,
+            output_path=output_path,
             include_observation=include_observation,
         )
 
