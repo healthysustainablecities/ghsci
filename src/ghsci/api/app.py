@@ -18,6 +18,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import NoReturn
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -29,6 +30,7 @@ from ghsci.api.body import JsonParseError
 from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.dependencies import require_shared_maintenance_lease
 from ghsci.api.errors import (
+    ApiRouteNotFoundError,
     ProblemError,
     idempotency_error_handler,
     invalid_cursor_handler,
@@ -139,6 +141,7 @@ def create_app(
     db_admission_timeout_s: float = 2.0,
     db_max_concurrent_execution: int = 8,
     admission_marker_path: Path | None = None,
+    frontend_dir: Path | None = None,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -317,6 +320,42 @@ def create_app(
     app.include_router(analysis_router)
     app.include_router(layers_router)
     app.include_router(system_router)
+
+    # KEEP LAST among normal routes. Any router included below this point would be
+    # shadowed by the catch-all, which matches every unclaimed /api path.
+    #
+    # It exists because the SPA is mounted at "/" (below): FastAPI's frontend
+    # fallback returns index.html for any request whose Accept admits HTML *or a
+    # bare */* — the default for curl and requests — so `GET /api/v1/typo` would
+    # answer HTML 200 instead of a problem document.
+    #
+    # GET/HEAD only, which is the entire method set the frontend mount serves, so
+    # every other method still reaches Starlette's own 405 handling untouched. The
+    # one behaviour this *could* change is a GET against a path that exists but has
+    # no GET handler — 404 here instead of 405. No such route exists today (every
+    # POST path also serves GET); test_api_fallback.py pins that, so adding one
+    # fails loudly rather than silently downgrading its 405.
+    # response_model=None: the handler only ever raises, and FastAPI would
+    # otherwise try to build a response field out of the NoReturn annotation.
+    @app.api_route(
+        "/api", methods=["GET", "HEAD"], include_in_schema=False, response_model=None
+    )
+    @app.api_route(
+        "/api/{rest:path}",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+        response_model=None,
+    )
+    async def _api_path_not_found(rest: str = "") -> NoReturn:
+        raise ApiRouteNotFoundError(f"no API route matches {rest!r}")
+
+    # Low-priority by contract: FastAPI checks every path operation above first and
+    # only falls back to the static build, so this cannot shadow the API. Mounted
+    # only when configured — `check_dir=True` would otherwise raise at construction
+    # for the many callers that build an app with no frontend present.
+    if frontend_dir is not None:
+        app.frontend("/", directory=frontend_dir, fallback="index.html")
+
     return app
 
 
@@ -355,6 +394,25 @@ def create_app_from_deployment(
             "DeploymentConfig.storage.allow_unrestricted_uploads=True "
             "to explicitly opt in to unsandboxed paths (dev only)."
         )
+    # Production safety: ``frontend_dir`` is optional so tests and API-only
+    # deployments can skip it, but that makes a dropped environment variable
+    # indistinguishable from a healthy API — /health passes either way and the
+    # UI is simply gone. ``serve_frontend`` turns that into a startup failure.
+    frontend_dir = deployment.server.frontend_dir
+    if deployment.server.serve_frontend:
+        if frontend_dir is None:
+            raise ValueError(
+                "DeploymentConfig.server.serve_frontend is True but "
+                "server.frontend_dir is unset. Point it at the built SPA "
+                "(adapter-static output), or set serve_frontend=False for an "
+                "API-only deployment."
+            )
+        if not (frontend_dir / "index.html").is_file():
+            raise ValueError(
+                f"DeploymentConfig.server.frontend_dir ({frontend_dir}) has no "
+                "readable index.html. Expected the adapter-static build output; "
+                "run `npm run build` in svelte/ or correct the path."
+            )
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
 
@@ -400,6 +458,7 @@ def create_app_from_deployment(
         db_admission_timeout_s=deployment.server.db_admission_timeout_s,
         db_max_concurrent_execution=deployment.server.db_max_concurrent_execution,
         admission_marker_path=deployment.executor.admission_marker_path,
+        frontend_dir=frontend_dir,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment

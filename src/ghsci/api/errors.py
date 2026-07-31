@@ -226,6 +226,25 @@ class DraftNotFoundError(ProblemError):
         return {"project_id": self.project_id}
 
 
+class ApiRouteNotFoundError(ProblemError):
+    """No API route matched the request path.
+
+    Raised by the ``/api`` catch-all guard, which exists because the SPA is
+    mounted at ``/``: FastAPI's frontend fallback serves ``index.html`` for any
+    request whose ``Accept`` admits HTML *or a bare* ``*/*`` — the default for
+    ``curl`` and ``requests`` — so a mistyped API path would otherwise answer
+    HTML 200 instead of a problem document.
+
+    Deliberately an API-owned error rather than ``storage.NotFoundError``: a
+    transport-routing failure is not a storage lookup, and reusing the storage
+    vocabulary for it would blur that boundary. The wire shape is identical.
+    """
+
+    http_status = 404
+    problem_code = "not_found"
+    problem_title = "Resource not found"
+
+
 class ProtectedProjectError(ProblemError):
     """``DELETE /projects/{id}`` targeted a built-in example fixture. Fixtures
     are seeded + reconciled by the server and can't be removed via the API (a
