@@ -5,13 +5,14 @@ import { test, expect, collectConsoleErrors, waitForMapReady } from './fixtures'
 // the app. The component tier stubs the map and never produces real CSS, so it is
 // structurally blind to all of them.
 //
-// NOT yet covered, and worth adding: driving the rail's collapsible sections
-// (toggling a layer to prove the result/input surfaces coexist, selecting a metric
-// to prove the painted surface follows the list). Those interactions were written
-// and did not run green — the layer toggle and catalog rows are inside capped,
-// scrollable `<details>`, so they need scroll-into-view handling this tier does not
-// have yet. Left out rather than committed red: a suite people ignore guards
-// nothing.
+// STILL MISSING, and known: driving the rail's controls — toggling a layer to
+// prove the result and input surfaces coexist, clicking a catalog row to prove
+// the readout follows the selection. Both were written and neither runs green.
+// The workspace polls run state, so the rail re-renders on a timer and
+// Playwright's actionability check never settles; `force` gets the click through
+// but the assertions then read stale state. The fix is a test seam that exposes
+// selection without depending on a quiet DOM — not more waiting. Left out rather
+// than committed red.
 
 test.describe('Analysis workspace', () => {
 	test('the map is the dominant surface, and it paints', async ({ page, project }) => {
@@ -63,5 +64,24 @@ test.describe('Analysis workspace', () => {
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 		expect(errors).toEqual([]);
+	});
+
+	test('all three rail sections are reachable without scrolling past one', async ({
+		page,
+		project
+	}) => {
+		// This one earned its place immediately: it FAILED against the layout it was
+		// written for. "Summary statistics" was open and uncapped (~520px of KPI,
+		// export and distribution), so "Map layers" sat at y=908 in a 672px rail —
+		// exactly the "present but only reachable by scrolling the whole catalog"
+		// problem the collapsible structure was meant to end. Both open sections cap
+		// their body now.
+		await page.goto(`/projects/${project.id}/analysis`);
+		await waitForMapReady(page);
+
+		// `<summary>` is not exposed with a button role here, so target the element.
+		for (const name of ['Indicator catalog', 'Summary statistics', 'Map layers']) {
+			await expect(page.locator('summary').filter({ hasText: name })).toBeInViewport();
+		}
 	});
 });
