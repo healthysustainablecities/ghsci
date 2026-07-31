@@ -558,18 +558,22 @@ test('region-grain-only indicators → the empty state, not a redirect', async (
 	expect(goto).not.toHaveBeenCalled();
 });
 
-test('non-selected indicators are not shown until the ⌘K palette is opened', async () => {
+test('the catalog is an always-on list in the rail, with per-metric status', async () => {
+	// This REVERSES the previous design, deliberately. The catalog used to be its
+	// own destination and the picker hid every unselected metric behind ⌘K, so
+	// "which of these has been computed?" needed a different page. The rail answers
+	// it in place; the palette is now a shortcut into the same list.
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem, samplePointItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	// The first indicator is auto-selected (its name shows in the header + trigger)…
 	await expect
 		.element(screen.getByRole('heading', { name: 'Population density' }))
 		.toBeInTheDocument();
-	// …but OTHER indicators aren't rendered until the palette opens (no always-on list).
-	expect(screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
+	await expect.element(screen.getByTestId('indicator-catalog')).toBeInTheDocument();
+	// The unselected metric is listed too — no second page to go looking for it.
+	await expect.element(screen.getByText(/distance to fresh food/i).first()).toBeInTheDocument();
 });
 
 test('default metric follows the first visible picker option, not raw API order', async () => {
@@ -582,7 +586,6 @@ test('default metric follows the first visible picker option, not raw API order'
 	await expect
 		.element(screen.getByRole('heading', { name: 'Population density' }))
 		.toBeInTheDocument();
-	expect(screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
 });
 
 test('the metric palette opens, filters by search, and selecting switches the metric', async () => {
@@ -599,9 +602,13 @@ test('the metric palette opens, filters by search, and selecting switches the me
 	await expect
 		.element(screen.getByRole('option', { name: /distance to fresh food/i }))
 		.toBeInTheDocument();
-	// Typing filters the list (Command fuzzy-matches value + keywords).
+	// Typing filters the PALETTE (Command fuzzy-matches value + keywords). Scoped to
+	// the palette's own options — the catalog list in the rail is always on and is
+	// not what the search filters.
 	await screen.getByTestId('metric-search').fill('density');
-	await expect.poll(() => screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
+	await expect
+		.poll(() => screen.getByRole('option', { name: /distance to fresh food/i }).elements())
+		.toHaveLength(0);
 	// Selecting the surviving match switches the headline.
 	await screen.getByRole('option', { name: /population density/i }).click();
 	await expect

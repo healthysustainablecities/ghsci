@@ -18,6 +18,15 @@
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
+	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
+	import RunProgressSteps from '$lib/components/analysis/RunProgressSteps.svelte';
+	import IndicatorCatalog from '$lib/components/analysis/IndicatorCatalog.svelte';
+	import { runProgressQuery, RUN_TERMINAL } from '$lib/api/layers';
+	import { liveFromSteps } from '$lib/api/runProgress';
+	import { groupByMetricFamily } from '$lib/components/indicators/logical';
+	import { api } from '$lib/api/client';
+	import { queryKeys } from '$lib/api/queryKeys';
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import { isViewableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
 	import type { IndicatorListItem } from '$lib/api/indicators';
 	import { catalogMetricsQuery } from '$lib/api/metrics';
@@ -160,6 +169,59 @@
 	);
 	const runProg = activeRunProgress(() => listing.data?.items ?? []);
 	const running = $derived(runProg.running || analysis?.overall_status === 'running');
+	const qc = useQueryClient();
+
+	// --- run progress + failure, absorbed from the Explore page ----------------
+	// Follow whichever run is in flight — ours via the global tracker, or one the
+	// manifest reports (started elsewhere, or before this page mounted).
+	const followedRunId = $derived(
+		activeRun.runId ?? (running ? (m?.last_run?.run_id ?? null) : null)
+	);
+	const progress = runProgressQuery(() => followedRunId);
+	const progressStatus = $derived(progress.data?.status ?? null);
+	const progressTerminal = $derived(!!progressStatus && RUN_TERMINAL.has(progressStatus));
+	const steps = $derived(progress.data?.steps ?? []);
+	const currentStep = $derived(progress.data?.currentStep ?? null);
+	const live = $derived(running ? liveFromSteps(progress.data?.steps) : null);
+	const phaseLabel = $derived(
+		runProg.kind === 'indicator_only' || runProg.kind === 'report_only'
+			? 'Computing indicators'
+			: 'Building input layers'
+	);
+	// A failed run explains itself here rather than on a page the user has to find.
+	const failedRunId = $derived(
+		analysis?.overall_status === 'failed' ? (m?.last_run?.run_id ?? null) : null
+	);
+	let rebuilding = $state(false);
+	async function rebuildProjectData() {
+		if (!projectStore.id) return;
+		rebuilding = true;
+		try {
+			await api.POST('/api/v1/projects/{project_id}/reset', {
+				params: { path: { project_id: projectStore.id } }
+			});
+			await qc.invalidateQueries({ queryKey: queryKeys.layersAll() });
+			await updateAnalysis();
+		} finally {
+			rebuilding = false;
+		}
+	}
+
+	// The catalog, absorbed from the Indicators page: one row per metric with its
+	// real computed status (never blanked when stale — see resultsExist).
+	const catalogGroups = $derived(
+		groupByMetricFamily(metricsQuery.data?.items ?? [], listing.data?.items ?? [])
+	);
+
+	// Refresh everything a finished run touched, once, when it lands.
+	let notified: string | null = null;
+	$effect(() => {
+		if (progressTerminal && notified !== followedRunId) {
+			notified = followedRunId;
+			qc.invalidateQueries({ queryKey: queryKeys.layers(projectStore.id) });
+			qc.invalidateQueries({ queryKey: queryKeys.layerGeojsonForProject(projectStore.id) });
+		}
+	});
 
 	let updating = $state(false);
 	async function updateAnalysis() {
@@ -432,14 +494,16 @@
 	{#if running}
 		<RunIndicator label={activeRun.label} done={runProg.count} total={runProg.total} />
 	{:else}
-		<Button class="gap-2" onclick={updateAnalysis} disabled={updating}>
-			<Play class="size-4" />
-			{runLabel}
-		</Button>
+		<span data-tour="analysis-run" class="contents">
+			<Button class="gap-2" onclick={updateAnalysis} disabled={updating}>
+				<Play class="size-4" />
+				{runLabel}
+			</Button>
+		</span>
 	{/if}
 {/snippet}
 
-<div class="relative h-full">
+<div class="relative h-full" data-tour="analysis-map">
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
 	{:else if manifest.isPending || listing.isPending || analysisState.isPending}
@@ -447,6 +511,32 @@
 	{:else if manifest.isError}
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
 			Could not load results. Is the backend running?
+		</div>
+	{:else if running && !viewable}
+		<!-- A run owns the surface ONLY when there is nothing else to show. With prior
+			 results on disk they stay painted (the whole point of Phase 2 — a run does
+			 not delete what came before it), and progress rides in the top-bar badge.
+			 The per-step checklist is what makes a multi-minute FIRST run watchable. -->
+		<div class="flex h-full items-center justify-center overflow-y-auto">
+			<RunProgressSteps
+				{steps}
+				{phaseLabel}
+				{currentStep}
+				done={runProg.count}
+				total={runProg.total}
+			/>
+		</div>
+	{:else if failedRunId && !viewable}
+		<!-- Likewise the failure explanation: one title, one action, details on
+			 disclosure. Absorbed from Explore rather than lost with it. -->
+		<div class="flex h-full items-center justify-center overflow-y-auto">
+			<RunFailure
+				runId={failedRunId}
+				fallbackError={m?.last_run?.error ?? null}
+				onRetry={updateAnalysis}
+				onRebuild={rebuildProjectData}
+				{rebuilding}
+			/>
 		</div>
 	{:else if viewable}
 		{@render resultsView()}
@@ -488,6 +578,7 @@
 			<aside
 				class="bg-background w-[260px] shrink-0 space-y-4 overflow-y-auto border-r p-3"
 				aria-label="Indicators and layers"
+				data-tour="analysis-rail"
 			>
 				<div class="space-y-2">
 					<h2 class="text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase">
@@ -507,16 +598,21 @@
 				{#if layers.length}
 					<LayerPanel {layers} floating={false} />
 				{/if}
-				<!-- ponytail: per-indicator status/failure detail and the per-step build
-					 checklist still live on their original pages; the workspace links to
-					 them rather than losing them. Fold them in here (a catalog list in
-					 this rail + the run diagnostics in the header) and these go. -->
-				<div class="text-muted-foreground space-y-1 border-t px-1 pt-3 text-xs">
-					<a class="block underline underline-offset-4" href="/indicators">
-						Per-indicator status and failures
-					</a>
-					<a class="block underline underline-offset-4" href="/explore">Run progress detail</a>
-				</div>
+				{#if catalogGroups.length}
+					<div class="space-y-2 border-t pt-3">
+						<h2
+							class="text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase"
+						>
+							Catalog
+						</h2>
+						<IndicatorCatalog
+							groups={catalogGroups}
+							{running}
+							{live}
+							onSelect={(key) => selectFamily(key)}
+						/>
+					</div>
+				{/if}
 			</aside>
 			<div class="relative min-w-0 flex-1">
 				<ResultsMap

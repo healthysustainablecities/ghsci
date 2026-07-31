@@ -8,7 +8,7 @@ const { get, put, goto, pageState } = vi.hoisted(() => ({
 	get: vi.fn(),
 	put: vi.fn(),
 	goto: vi.fn(),
-	pageState: { url: { pathname: '/indicators' } }
+	pageState: { url: { pathname: '/analysis' } }
 }));
 vi.mock('$lib/api/client', () => ({ api: { GET: get, PUT: put } }));
 vi.mock('$app/navigation', () => ({ goto }));
@@ -73,7 +73,7 @@ beforeEach(() => {
 	topbar.clear();
 	activeRun.clear();
 	activeRun.lastFinished = null;
-	pageState.url.pathname = '/indicators';
+	pageState.url.pathname = '/analysis';
 });
 
 test('renders the brand + every section link', async () => {
@@ -173,7 +173,7 @@ test('no project open → only the brand (no section nav, no switcher)', async (
 });
 
 test('a run in flight shows the badge on a route that does NOT own it', async () => {
-	pageState.url.pathname = '/analysis'; // not the indicator run's owner route
+	pageState.url.pathname = '/settings/general'; // does not own any run
 	activeRun.runId = 'r1';
 	activeRun.kind = 'indicator_only';
 	activeRun.status = 'running';
@@ -182,7 +182,7 @@ test('a run in flight shows the badge on a route that does NOT own it', async ()
 });
 
 test('the badge is suppressed on the route that OWNS the run (no duplicate)', async () => {
-	pageState.url.pathname = '/indicators'; // the indicator run's owner route
+	pageState.url.pathname = '/analysis'; // the indicator run's owner route
 	activeRun.runId = 'r1';
 	activeRun.kind = 'indicator_only';
 	activeRun.status = 'running';
@@ -209,10 +209,10 @@ test('clicking the run badge always routes to the analysis workspace', async () 
 	expect(goto).toHaveBeenCalledWith('/analysis');
 });
 
-test('an apply run on /indicators is owned there (no duplicate badge)', async () => {
+test('an apply run on /analysis is owned there (no duplicate badge)', async () => {
 	// Regression: /indicators chains apply→indicators and shows the apply phase
 	// inline, so the global badge must stay hidden (else two run pills).
-	pageState.url.pathname = '/indicators';
+	pageState.url.pathname = '/analysis';
 	activeRun.runId = 'r1';
 	activeRun.kind = 'apply';
 	activeRun.status = 'running';

@@ -59,7 +59,7 @@ describe('project readiness', () => {
 		};
 		const readiness = getProjectReadiness(config);
 		expect(readiness.complete).toBe(true);
-		expect(readiness.firstMissingHref).toBe('/explore');
+		expect(readiness.firstMissingHref).toBe('/analysis');
 	});
 
 	it('requires bounds, files, WKT and GeoJSON to carry their region payload', () => {
