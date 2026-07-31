@@ -86,7 +86,20 @@
 </script>
 
 <div class={cn('relative overflow-hidden', className)}>
-	<MapLibre bind:map style={activeStyle} class="h-full w-full" {center} {zoom} onerror={onMapError}>
+	<!-- `autoloadGlobalCss={false}`: svelte-maplibre-gl injects maplibre's stylesheet
+	     from unpkg unless it finds a `link[href$="/maplibre-gl.css"]`. We import it in
+	     `app.css`, so it is BUNDLED rather than a <link> — the guard misses it and the
+	     CDN copy gets requested on every page load, where the CSP (rightly) blocks it.
+	     The styles are already present; only the redundant request goes. -->
+	<MapLibre
+		bind:map
+		style={activeStyle}
+		class="h-full w-full"
+		{center}
+		{zoom}
+		autoloadGlobalCss={false}
+		onerror={onMapError}
+	>
 		{@render children?.()}
 	</MapLibre>
 

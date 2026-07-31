@@ -45,6 +45,15 @@
 		input: 'Inputs',
 		reference: 'Reference'
 	};
+	// Inputs are ingested across the ACQUISITION BUFFER — a ring beyond the analysis
+	// region that exists so edge effects (a park or shop just outside the boundary
+	// still being reachable) don't bias the results. Indicator surfaces are scoped to
+	// the analysis region itself. So an input layer visibly extends past the
+	// choropleth, which reads as a bug unless the panel says why.
+	const ROLE_HINTS: Record<string, string> = {
+		input: 'Ingested across the acquisition buffer, so they extend beyond the analysis region.',
+		reference: 'Boundaries and context.'
+	};
 	const groups = $derived(
 		ROLE_ORDER.map((role) => ({
 			role,
@@ -70,6 +79,15 @@
 		>
 			{group.label}
 		</h3>
+		{#if ROLE_HINTS[group.role]}
+			<p
+				class={floating
+					? 'px-1 text-[11px] text-white/45'
+					: 'text-muted-foreground/80 px-1 text-[11px]'}
+			>
+				{ROLE_HINTS[group.role]}
+			</p>
+		{/if}
 		<ul class="space-y-1">
 			{#each group.items as layer (layer.type_slug)}
 				{@const style = resolveLayerStyle(layer.type_slug, layer.color, prefs)}
