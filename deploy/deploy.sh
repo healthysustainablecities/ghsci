@@ -83,7 +83,12 @@ echo "==> Switching to $ID"
 echo "==> Pruning old releases (keeping $KEEP)"
 PREV="$(cat "$APP_DIR/.previous-release" 2>/dev/null || true)"
 LIVE="$(basename "$(readlink -f "$APP_DIR/current")")"
-# shellcheck disable=SC2012 — release ids are timestamp-prefixed, so `ls` sorts them
+# Release ids are timestamp-prefixed, so `ls` sorts them correctly and the
+# SC2012 "use find instead" advice buys nothing here.
+# NOTE: the explanation goes on its own line. shellcheck parses everything after
+# `disable=` as more codes, so trailing prose is SC1125 ("invalid key=value
+# pair") and the directive is silently dropped along with it.
+# shellcheck disable=SC2012
 ls -1 "$APP_DIR/releases" | sort -r | tail -n "+$((KEEP + 1))" | while read -r old; do
   [ "$old" = "$LIVE" ] && continue
   [ "$old" = "$PREV" ] && continue
