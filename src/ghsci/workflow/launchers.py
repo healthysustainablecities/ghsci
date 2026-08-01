@@ -50,6 +50,7 @@ def make_launcher(
     context: LaunchContext,
     backend: Any,
     thunks_for: dict[str, ThunkFactory],
+    progress_for: Callable[[Any, Any], Any] | None = None,
 ) -> Callable[[LaunchRequest], None]:
     """Build the ``PhaseLauncherFn`` the engine calls.
 
@@ -71,6 +72,11 @@ def make_launcher(
         # NewType keeps the checker able to catch a genuinely wrong id.
         project_id = ProjectId(UUID(request.workflow.project_id))
         paths = resolve_paths(context, project_id)
+        # The worker replays its events through this, so a subprocess phase
+        # records against its phase run rather than the retired run model.
+        progress = (
+            progress_for(request.workflow, request.phase) if progress_for else None
+        )
         build_job, build_orch = factory(
             context=context,
             backend=backend,
@@ -91,6 +97,7 @@ def make_launcher(
             project_id=project_id,
             build_job=build_job,
             build_orch=build_orch,
+            progress_backend=progress,
         )
         _log.info(
             "launched phase %s for workflow %s (worker=%s)",
