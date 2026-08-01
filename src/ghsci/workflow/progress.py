@@ -28,6 +28,8 @@ renaming, with every one of those behaviours re-verified for nothing.
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -52,6 +54,8 @@ from ghsci.storage.interfaces.workflow import (
 # interesting one: the phase vocabulary deliberately has no such value (ADR D6),
 # because optional-task failures are warnings on a succeeded phase. Collapsing
 # it here is what keeps that promise while the executor still produces it.
+_log = logging.getLogger("ghsci.workflow.progress")
+
 _RUN_TO_PHASE: dict[str, str] = {
     "pending": "pending",
     "running": "running",
@@ -74,6 +78,7 @@ class WorkflowProgressBackend:
         config_snapshot_id: str | None,
         code_version: str,
         incidents: Any | None = None,
+        on_phase_terminal: Callable[[str], None] | None = None,
     ) -> None:
         self._workflows = workflows
         self._phase = phase
@@ -84,6 +89,14 @@ class WorkflowProgressBackend:
         # no global database, so the two *_with_incident ports have to tolerate
         # its absence rather than assuming a writer exists.
         self._incidents = incidents
+        # Fired once, after the phase's terminal state is durable.
+        #
+        # This is where workflow advancement belongs, and the reason it is
+        # here rather than inside finalize_run: the phase becoming terminal
+        # IS the event, and this adapter is the only thing that knows a run
+        # completing means a phase completed. finalize_run would have to be
+        # taught about workflows to do the same job.
+        self._on_phase_terminal = on_phase_terminal
         self._run = _RunNamespace(self)
         self._task = _TaskNamespace(self)
 
@@ -258,6 +271,18 @@ class _RunNamespace:
             # is the whole reason `partial_success` does not exist here.
             warning_count=1 if status == "partial_success" else 0,
         )
+        # After the durable write, never before: a workflow advanced on a
+        # phase whose terminal state had not committed would plan its successor
+        # against state a crash could still undo.
+        if self._p._on_phase_terminal is not None:
+            try:
+                self._p._on_phase_terminal(self._p._phase.id)
+            except Exception:
+                # The phase is terminal either way. A failed advance is
+                # recoverable — reconciliation resumes non-terminal workflows —
+                # whereas raising here would corrupt the executor's own
+                # finalization path, which is best-effort by design.
+                _log.exception("advancing after phase %s failed", self._p._phase.id)
         return self._p._as_run_row(self._refreshed())
 
     def get(self, run_id: RunId) -> RunRow:

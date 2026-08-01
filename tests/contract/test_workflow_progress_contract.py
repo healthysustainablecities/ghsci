@@ -245,3 +245,63 @@ def test_reads_project_a_phase_in_the_shape_the_executor_expects(
 
     assert str(row.id) == phase.id
     assert row.kind == DATA
+
+
+def test_the_workflow_advances_after_the_phase_is_durable(
+    plane: SqliteControlPlane, phase: PhaseRunRow, project: str
+) -> None:
+    """Where advancement belongs.
+
+    The phase becoming terminal IS the event, and this adapter is the only
+    thing that knows a completing run means a completing phase. Putting the
+    hook in finalize_run would mean teaching it about workflows.
+    """
+    advanced: list[str] = []
+    backend = WorkflowProgressBackend(
+        workflows=plane.workflow,
+        phase=phase,
+        project_id=project,
+        config_snapshot_id=None,
+        code_version="v1",
+        on_phase_terminal=advanced.append,
+    )
+
+    backend.run.mark_run_running(phase.id, started_at=NOW)
+    assert advanced == [], "not while it is still running"
+
+    backend.run.complete_run(phase.id, status="succeeded", completed_at=NOW)
+    assert advanced == [phase.id]
+
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.status == "succeeded", "terminal BEFORE the hook fired"
+
+
+def test_a_failing_advance_does_not_break_finalization(
+    plane: SqliteControlPlane, phase: PhaseRunRow, project: str
+) -> None:
+    """The phase is terminal either way.
+
+    A failed advance is recoverable — reconciliation resumes non-terminal
+    workflows — whereas raising would corrupt the executor's finalization path,
+    which is best-effort by design.
+    """
+
+    def explode(_phase_id: str) -> None:
+        raise RuntimeError("engine unavailable")
+
+    backend = WorkflowProgressBackend(
+        workflows=plane.workflow,
+        phase=phase,
+        project_id=project,
+        config_snapshot_id=None,
+        code_version="v1",
+        on_phase_terminal=explode,
+    )
+    backend.run.mark_run_running(phase.id, started_at=NOW)
+
+    backend.run.complete_run(phase.id, status="succeeded", completed_at=NOW)
+
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.status == "succeeded"
