@@ -35,6 +35,7 @@ from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 # Prefer: wait, dispatch) lives in api.run_launcher so the two run-launching
 # routes can never drift and neither imports the other.
 from ghsci.api.run_launcher import (
+    LaunchContext,
     dispatch_and_wait,
     launch_run,
     parse_wait_seconds,
@@ -388,7 +389,7 @@ async def run_indicators(
     # default; ``should_use_worker`` returns False for this kind.
     orch, handle, run_row = await gate.run(
         lambda: launch_run(
-            request=request,
+            context=LaunchContext.from_app_state(request.app.state),
             backend=backend,
             run_row=run_row,
             use_worker=use_worker,

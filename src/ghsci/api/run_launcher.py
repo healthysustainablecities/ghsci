@@ -211,9 +211,44 @@ def fail_owned_run(
         cleanup()
 
 
+@dataclass(frozen=True)
+class LaunchContext:
+    """Everything launching a run needs from the application.
+
+    ``launch_run`` used to take a FastAPI ``Request``, which read like a
+    coupling to HTTP and was not one: every access was ``request.app.state.*``,
+    i.e. process-lifetime objects that exist long before any request arrives.
+
+    That distinction is what lets the workflow engine launch a phase. Only one
+    of its three callers has a request — the route — while ``advance()`` after a
+    phase completes and startup reconciliation have none, and a launcher that
+    demanded one would have forced them into a second execution path. Which is
+    the one thing this architecture exists to prevent.
+    """
+
+    worker_supervisor: Any
+    event_bus: Any = None
+    deployment: Any = None
+
+    @classmethod
+    def from_app_state(cls, state: Any) -> LaunchContext:
+        """Read the context off ``app.state``, tolerating a partial test app.
+
+        The same defensive read the rest of this module already uses: an app
+        wired via ``create_app(backend)`` binds no deployment, and the right
+        answer there is "no ceiling", not a made-up one.
+        """
+
+        return cls(
+            worker_supervisor=getattr(state, "worker_supervisor", None),
+            event_bus=getattr(state, "event_bus", None),
+            deployment=getattr(state, "deployment", None),
+        )
+
+
 def launch_run(
     *,
-    request: Request,
+    context: LaunchContext,
     backend: GlobalBackend,
     run_row: Any,
     use_worker: bool,
@@ -244,17 +279,17 @@ def launch_run(
         # Same defensive read the rest of this module uses: a test app wired
         # with create_app(backend) has no deployment bound, and no ceiling is
         # the right default there rather than an arbitrary one.
-        _deployment = getattr(request.app.state, "deployment", None)
+        _deployment = context.deployment
         _timeout_s = (
             float(_deployment.executor.run_timeout_s) or None
             if _deployment is not None
             else None
         )
         try:
-            handle = request.app.state.worker_supervisor.spawn(
+            handle = context.worker_supervisor.spawn(
                 build_job(),
                 backend=backend,
-                bus=request.app.state.event_bus,
+                bus=context.event_bus,
                 timeout_s=_timeout_s,
             )
         except Exception as exc:
