@@ -35,7 +35,11 @@ from ghsci.workflow.creation import NothingToDoError, WorkflowRequest, create_wo
 from ghsci.workflow.freshness import phase_states
 from ghsci.workflow.scope import PrerequisiteStaleError, derive_freshness
 
-router = APIRouter(tags=["workflow"])
+# Same prefix as every other project-scoped router. Declared here rather
+# than at include time because that is where the others declare it, and a
+# route that mounted at /projects/... instead of /api/v1/projects/... would
+# be reachable but invisible to any client following the convention.
+router = APIRouter(prefix="/api/v1/projects", tags=["workflow"])
 
 
 class CreateWorkflowRequest(BaseModel):
@@ -85,7 +89,7 @@ class CreateWorkflowResponse(BaseModel):
 
 
 @router.post(
-    "/projects/{project_id}/workflow-runs",
+    "/{project_id}/workflow-runs",
     response_model=CreateWorkflowResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )

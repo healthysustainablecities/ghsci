@@ -19,6 +19,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import NoReturn
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -79,6 +80,7 @@ from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.runs import project_runs_router, runs_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
+from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.caching import get_cache
 from ghsci.observability import configure_logging
 from ghsci.orchestration import (
@@ -192,6 +194,7 @@ def create_app(
     # deployment / apply_in_subprocess off). Replaces the bare
     # ``app.state.workers`` dict + per-route drop closures.
     app.state.worker_supervisor = WorkerSupervisor()
+
     # Default emitter: in-memory (test-friendly, zero filesystem
     # I/O). create_app_from_deployment overwrites with a
     # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
@@ -307,6 +310,7 @@ def create_app(
     app.add_exception_handler(StorageError, storage_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
+    app.include_router(workflow_router)
     app.include_router(health_router)
     app.include_router(projects_router)
     app.include_router(regions_router)
@@ -476,4 +480,70 @@ def create_app_from_deployment(
     # lineage must never stop an apply). Selection lives in
     # orchestration.lineage.build_lineage_emitter.
     app.state.lineage_emitter = build_lineage_emitter(deployment, strict=True)
+
+    # ---- Server-owned workflow (ADR 0003) -------------------------------
+    #
+    # The control plane is opened here rather than lazily, so that a schema or
+    # migration problem surfaces at startup instead of on the first user action
+    # — the same reason the DuckDB backend migrates on construction.
+    #
+    # Registered even when the analysis-state service is absent (a test app
+    # wired with a bare backend): the route reads it off app.state and would
+    # fail clearly, which beats a router that silently is not there.
+    from ghsci.api.run_launcher import LaunchContext
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+    from ghsci.workflow.engine import WorkflowExecutionEngine
+    from ghsci.workflow.launchers import make_launcher
+    from ghsci.workflow.phase_thunks import indicator_thunks
+    from ghsci.workflow.recovery import WorkflowReconciler
+    from ghsci.workflow.registry import build_default_registry
+
+    control_plane = SqliteControlPlane.for_deployment(deployment)
+    app.state.control_plane = control_plane
+    # One id per process, so recovery can tell attempts abandoned by a dead
+    # process from ones this process is still running.
+    app.state.process_boot_id = str(uuid4())
+
+    def _advance(phase_run_id: str) -> None:
+        """Advance the workflow that owns a phase which has just gone terminal."""
+        phase = control_plane.workflow.get_phase(phase_run_id)
+        if phase is not None:
+            app.state.workflow_engine.advance(phase.workflow_run_id)
+
+    registry = build_default_registry(
+        indicator_computation={
+            "planner": lambda **kwargs: None,
+            "launcher": lambda **kwargs: None,
+            "fingerprint": lambda **kwargs: "",
+            "output_validator": lambda **kwargs: None,
+        }
+    )
+    app.state.phase_registry = registry
+    app.state.workflow_engine = WorkflowExecutionEngine(
+        workflows=control_plane.workflow,
+        events=control_plane.workflow_event,
+        registry=registry,
+        launch=make_launcher(
+            context=LaunchContext.from_app_state(app.state),
+            backend=manager.open_global_backend(),
+            thunks_for={
+                "indicator_computation": indicator_thunks(
+                    workflows=control_plane.workflow,
+                    plane_incidents=control_plane.incident,
+                    on_phase_terminal=_advance,
+                ),
+            },
+        ),
+        boot_id=app.state.process_boot_id,
+    )
+    app.state.workflow_reconciler = WorkflowReconciler(
+        workflows=control_plane.workflow,
+        engine=app.state.workflow_engine,
+        boot_id=app.state.process_boot_id,
+    )
+    # Recover work a previous process abandoned, before serving anything. An
+    # interrupted phase whose attempts remain is requeued, not failed — the
+    # blanket sweep this replaces destroyed in-flight work on every restart.
+    app.state.workflow_reconciler.on_startup()
+
     return app

@@ -4,6 +4,30 @@
  */
 
 export interface paths {
+    "/api/v1/projects/{project_id}/workflow-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Workflow Run
+         * @description Plan and start a workflow.
+         *
+         *     202, not 201: the workflow is durably planned when this returns, but the
+         *     work it describes has barely begun. A 201 would imply the thing the client
+         *     asked for exists, and what exists is the intention to produce it.
+         */
+        post: operations["create_workflow_run_api_v1_projects__project_id__workflow_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -1449,6 +1473,47 @@ export interface components {
             /** Percentiles */
             percentiles: number[];
         };
+        /** CreateWorkflowRequest */
+        CreateWorkflowRequest: {
+            /**
+             * Scope
+             * @default required
+             * @enum {string}
+             */
+            scope: "required" | "phase_only" | "through_descendants";
+            /** Start Phase */
+            start_phase?: string | null;
+            /**
+             * Target Phase
+             * @default indicator_computation
+             */
+            target_phase: string;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+            /**
+             * Stop After Phase
+             * @default false
+             */
+            stop_after_phase: boolean;
+            /** Scenario Id */
+            scenario_id?: string | null;
+        };
+        /** CreateWorkflowResponse */
+        CreateWorkflowResponse: {
+            /** Workflow Run Id */
+            workflow_run_id: string;
+            /** Status */
+            status: string;
+            /** Scope */
+            scope: string;
+            /** Target Phase */
+            target_phase: string;
+            /** Phases */
+            phases?: components["schemas"]["PhaseSummary"][];
+        };
         /**
          * CuratedIntegrityAudit
          * @description Canonical dependent-row integrity report for one project backend.
@@ -1983,6 +2048,19 @@ export interface components {
              */
             total_estimate?: number | null;
         };
+        /** PhaseSummary */
+        PhaseSummary: {
+            /** Id */
+            id: string;
+            /** Phase Key */
+            phase_key: string;
+            /** Position */
+            position: number;
+            /** Status */
+            status: string;
+            /** Freshness */
+            freshness: string;
+        };
         /** PlaceResolveResponse */
         PlaceResolveResponse: {
             /** Kind */
@@ -2391,6 +2469,43 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    create_workflow_run_api_v1_projects__project_id__workflow_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkflowRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateWorkflowResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_api_v1_health_get: {
         parameters: {
             query?: never;

@@ -74,7 +74,7 @@ def app(tmp_path: Path, started: list[str]) -> Iterator[FastAPI]:
     # pulling create_app in would drag the DuckDB run/task tier with it.
     instance.add_exception_handler(ProblemError, problem_error_handler)
     instance.add_exception_handler(UnknownProjectError, unknown_project_handler)
-    instance.include_router(router, prefix="/api/v1")
+    instance.include_router(router)
     instance.state.control_plane = plane
     instance.state.phase_registry = registry
     instance.state.analysis_state = _AnalysisState()
