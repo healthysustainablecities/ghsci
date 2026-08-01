@@ -1,0 +1,514 @@
+"""Workflow control-plane ports (ADR 0003 §9).
+
+Four execution levels plus output state, deliberately kept apart:
+
+    WorkflowRun -> PhaseRun -> TaskRun -> TaskAttempt
+    PhaseOutput / ProjectPhaseState / WorkflowEvent
+
+A phase run that succeeded stays succeeded forever. Whether its output is still
+*current* is a different question, answered by ``ProjectPhaseState``, and
+answering it must never rewrite history.
+
+Every method that transfers ownership returns a **bool or an id, not None** —
+ADR D7 decides who executes by whether a conditional UPDATE matched, so callers
+branch on the return value rather than re-reading the row they tried to claim.
+Anything that reads-then-writes without that guard is a race in a process that
+runs a worker-reader thread, a dispatch thread and request threads at once.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+WorkflowStatus = Literal[
+    "pending", "running", "succeeded", "failed", "cancelling", "cancelled"
+]
+WorkflowScope = Literal["required", "phase_only", "through_descendants"]
+
+# No 'partial_success' and no 'reused' (ADR D6): optional-task failures are
+# warnings on a succeeded phase, and reuse is succeeded with reused_output_id
+# set. A closed terminal set means no consumer handles a fourth success-ish value.
+PhaseStatus = Literal[
+    "pending",
+    "blocked",
+    "ready",
+    "running",
+    "cancelling",
+    "succeeded",
+    "failed",
+    "cancelled",
+    "skipped",
+    "unavailable",
+]
+PublicationStatus = Literal[
+    "not_required", "pending", "marker_committed", "published", "failed"
+]
+TaskStatus = Literal[
+    "pending",
+    "blocked",
+    "ready",
+    "running",
+    "waiting_retry",
+    "succeeded",
+    "failed",
+    "skipped",
+    "cancelling",
+    "cancelled",
+]
+AttemptStatus = Literal[
+    "starting",
+    "running",
+    "succeeded",
+    "failed",
+    "interrupted",
+    "timed_out",
+    "cancelled",
+]
+
+TERMINAL_WORKFLOW_STATUSES: frozenset[str] = frozenset(
+    {"succeeded", "failed", "cancelled"}
+)
+TERMINAL_PHASE_STATUSES: frozenset[str] = frozenset(
+    {"succeeded", "failed", "cancelled", "skipped", "unavailable"}
+)
+TERMINAL_TASK_STATUSES: frozenset[str] = frozenset(
+    {"succeeded", "failed", "skipped", "cancelled"}
+)
+
+# Derived, never stored: ``ProjectPhaseState`` records what was published and
+# what invalidated it, and freshness is computed from that plus the desired
+# fingerprint. Storing it would create a second thing to keep in sync.
+Freshness = Literal["unavailable", "missing", "current", "stale", "blocked"]
+
+
+class WorkflowRunRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    project_id: str
+    scenario_id: str | None
+    scenario_key: str
+    scope: WorkflowScope
+    start_phase: str | None
+    target_phase: str
+    force: bool
+    stop_after_phase: bool
+    status: WorkflowStatus
+    config_snapshot_id: str | None
+    # The COMPLETE definition, not only its hash: a hash proves a registry has
+    # not drifted, but cannot tell a resumed workflow which phases it planned.
+    workflow_definition_json: dict[str, Any]
+    workflow_definition_hash: str
+    idempotency_key: str | None
+    request_fingerprint: str | None
+    created_by: str
+    code_version: str
+    trace_context: str | None
+    created_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    error: str | None = None
+
+
+class PhaseRunRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    workflow_run_id: str
+    phase_key: str
+    phase_version: int
+    position: int
+    status: PhaseStatus
+    desired_input_fingerprint: str | None = None
+    actual_input_fingerprint: str | None = None
+    generation: int | None = None
+    reused_output_id: str | None = None
+    publication_status: PublicationStatus = "not_required"
+    artifact_manifest_json: dict[str, Any] | None = None
+    warning_count: int = 0
+    warning_summary_json: dict[str, Any] | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    error: str | None = None
+    created_at: datetime
+
+
+class TaskRunRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    phase_run_id: str
+    task_key: str
+    task_kind: str
+    node_ref: str
+    # The phase-completion contract (ADR D6): a phase succeeds when every
+    # required task succeeded and the output validator passed.
+    required: bool
+    status: TaskStatus
+    retry_policy_json: dict[str, Any] | None = None
+    current_attempt_number: int = 0
+    next_attempt_at: datetime | None = None
+    canonical_output_reference: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    error: str | None = None
+    created_at: datetime
+
+
+class TaskAttemptRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    task_run_id: str
+    attempt_number: int = Field(ge=1)
+    # A completion event is applied only when this matches the task's current
+    # attempt: the worker reader thread can deliver one for a superseded attempt.
+    execution_token: str
+    process_boot_id: str
+    worker_pid: int | None = None
+    status: AttemptStatus
+    heartbeat_at: datetime | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    error: str | None = None
+    diagnostics_log_uri: str | None = None
+
+
+class PhaseOutputRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    project_id: str
+    scenario_id: str | None
+    scenario_key: str
+    phase_key: str
+    phase_version: int
+    generation: int = Field(ge=1)
+    phase_run_id: str
+    input_fingerprint: str
+    semantic_fingerprint: str | None = None
+    upstream_output_ids_json: list[str] = Field(default_factory=list)
+    artifact_manifest_json: dict[str, Any] | None = None
+    validation_result_json: dict[str, Any] | None = None
+    created_at: datetime
+
+
+class ProjectPhaseStateRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str
+    scenario_key: str
+    phase_key: str
+    current_output_id: str
+    generation: int
+    input_fingerprint: str
+    stale_since: datetime | None = None
+    invalidated_by_output_id: str | None = None
+    invalidation_reason: str | None = None
+    updated_at: datetime
+
+
+class WorkflowEventRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    workflow_run_id: str
+    sequence: int = Field(ge=1)
+    phase_run_id: str | None = None
+    task_run_id: str | None = None
+    event_type: str
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class DuplicateIdempotencyKeyError(RuntimeError):
+    """Same key, different request. Maps to HTTP 409."""
+
+    code = "idempotency_key_conflict"
+
+
+class ActiveWorkflowExistsError(RuntimeError):
+    """A workflow is already in flight for this project and scenario.
+
+    Structural: the partial unique index rejects the insert, so this cannot be
+    lost to a read-before-write race.
+    """
+
+    code = "active_workflow_exists"
+
+
+class WorkflowRepository(Protocol):
+    """Workflow, phase, task and attempt lifecycle on the control plane."""
+
+    # --- Workflow ---------------------------------------------------
+
+    def create_workflow(self, row: WorkflowRunRow) -> WorkflowRunRow:
+        """Insert one workflow.
+
+        Raises ``ActiveWorkflowExistsError`` when one is already in flight for
+        the project and scenario, and ``DuplicateIdempotencyKeyError`` when the
+        key was used for a different request. An identical repeat returns the
+        existing workflow rather than raising — that is what makes a retried
+        POST safe across a restart.
+        """
+        ...
+
+    def get_workflow(self, workflow_run_id: str) -> WorkflowRunRow | None: ...
+
+    def find_active_workflow(
+        self, project_id: str, scenario_key: str
+    ) -> WorkflowRunRow | None: ...
+
+    def list_non_terminal_workflows(self) -> list[WorkflowRunRow]:
+        """Every workflow startup reconciliation has to resume."""
+        ...
+
+    def set_workflow_status(
+        self,
+        workflow_run_id: str,
+        *,
+        status: WorkflowStatus,
+        expected: WorkflowStatus | None = None,
+        error: str | None = None,
+        completed_at: datetime | None = None,
+        started_at: datetime | None = None,
+    ) -> bool:
+        """Compare-and-set the workflow status; ``True`` when it matched."""
+        ...
+
+    # --- Advancement claim (ADR D8) ---------------------------------
+
+    def claim_advance(
+        self, workflow_run_id: str, *, token: str, boot_id: str, now: datetime
+    ) -> bool:
+        """Take the advancement claim; ``True`` when this caller won it.
+
+        Task-level compare-and-set does not prevent two completion signals from
+        each selecting and launching the same next phase. Only this does.
+        """
+        ...
+
+    def release_advance(self, workflow_run_id: str, *, token: str) -> bool: ...
+
+    def clear_stale_advance_claims(self, *, current_boot_id: str) -> int:
+        """Release claims held by a dead process. Startup only."""
+        ...
+
+    # --- Phases -----------------------------------------------------
+
+    def create_phases(self, rows: list[PhaseRunRow]) -> None: ...
+
+    def list_phases(self, workflow_run_id: str) -> list[PhaseRunRow]:
+        """Ordered by ``position``."""
+        ...
+
+    def get_phase(self, phase_run_id: str) -> PhaseRunRow | None: ...
+
+    def claim_phase_start(
+        self, phase_run_id: str, *, now: datetime, fingerprint: str | None
+    ) -> bool:
+        """Move a ``ready`` phase to ``running`` and stamp its fingerprint.
+
+        Stamped here and never recomputed: the defect this replaces re-derived a
+        historical fingerprint with whatever code happened to be reading it.
+        """
+        ...
+
+    def complete_phase(
+        self,
+        phase_run_id: str,
+        *,
+        status: PhaseStatus,
+        now: datetime,
+        error: str | None = None,
+        warning_count: int = 0,
+        warning_summary_json: dict[str, Any] | None = None,
+    ) -> bool: ...
+
+    def set_publication_status(
+        self,
+        phase_run_id: str,
+        *,
+        status: PublicationStatus,
+        expected: PublicationStatus | None = None,
+    ) -> bool: ...
+
+    def list_unresolved_publications(self) -> list[PhaseRunRow]:
+        """Phases whose publication a crash left mid-flight."""
+        ...
+
+    # --- Tasks ------------------------------------------------------
+
+    def create_tasks(
+        self, rows: list[TaskRunRow], edges: list[tuple[str, str]]
+    ) -> None:
+        """Persist a phase's task DAG. ``edges`` are ``(task, depends_on)``.
+
+        One unit: a task set without its edges would schedule everything at once.
+        """
+        ...
+
+    def list_tasks(self, phase_run_id: str) -> list[TaskRunRow]: ...
+
+    def list_dependencies(self, phase_run_id: str) -> list[tuple[str, str]]: ...
+
+    def promote_ready_tasks(self, phase_run_id: str) -> list[str]:
+        """Move tasks whose dependencies all succeeded to ``ready``.
+
+        The frontier is computed from the persisted edges, never from the
+        current registry — that is what makes resume safe.
+        """
+        ...
+
+    def promote_due_retries(self, *, now: datetime) -> list[str]:
+        """Move ``waiting_retry`` tasks whose backoff has elapsed to ``ready``.
+
+        Separate from :meth:`promote_ready_tasks`: a retrying task's
+        dependencies already succeeded, and what gates it is the clock.
+        """
+        ...
+
+    def claim_task(
+        self,
+        task_run_id: str,
+        *,
+        attempt_id: str,
+        token: str,
+        boot_id: str,
+        now: datetime,
+    ) -> int | None:
+        """Claim a ``ready`` task and open its attempt in one transaction.
+
+        Returns the attempt number, or ``None`` when another caller won.
+        """
+        ...
+
+    def complete_task(
+        self,
+        task_run_id: str,
+        *,
+        status: TaskStatus,
+        token: str,
+        now: datetime,
+        canonical_output_reference: str | None = None,
+        error: str | None = None,
+        next_attempt_at: datetime | None = None,
+    ) -> bool:
+        """Record a terminal task outcome, if ``token`` is the current attempt.
+
+        A stale token is rejected rather than applied: a delayed completion from
+        a superseded attempt must not overwrite current state.
+        """
+        ...
+
+    def get_current_attempt(self, task_run_id: str) -> TaskAttemptRow | None: ...
+
+    def interrupt_attempts_from_earlier_boots(
+        self, *, current_boot_id: str, now: datetime
+    ) -> list[str]:
+        """Mark attempts owned by a dead process ``interrupted``.
+
+        Returns their task ids. Replaces the blanket orphan sweep, which failed
+        every non-terminal row regardless of who owned it.
+        """
+        ...
+
+    def record_heartbeat(self, attempt_id: str, *, now: datetime) -> bool: ...
+
+
+class PhaseOutputRepository(Protocol):
+    """Publication, current-output pointers and invalidation."""
+
+    def publish(
+        self,
+        output: PhaseOutputRow,
+        *,
+        invalidates: list[str],
+        now: datetime,
+    ) -> PhaseOutputRow:
+        """Publish an output and invalidate descendants, in one transaction.
+
+        ``invalidates`` are descendant phase keys, supplied by the registry —
+        the repository does not know the phase graph. Idempotent on
+        ``phase_run_id``: a reconciler retrying after a crash between the
+        project marker and this commit returns the existing output.
+        """
+        ...
+
+    def next_generation(
+        self, project_id: str, scenario_key: str, phase_key: str
+    ) -> int: ...
+
+    def get_current(
+        self, project_id: str, scenario_key: str, phase_key: str
+    ) -> ProjectPhaseStateRow | None: ...
+
+    def list_current(
+        self, project_id: str, scenario_key: str
+    ) -> list[ProjectPhaseStateRow]: ...
+
+    def get_output(self, output_id: str) -> PhaseOutputRow | None: ...
+
+
+class WorkflowEventRepository(Protocol):
+    """Durable events — the source of truth for SSE.
+
+    The in-memory bus drops on overflow, so it carries wake-ups only and every
+    payload is read from here.
+    """
+
+    def append(
+        self,
+        workflow_run_id: str,
+        *,
+        event_type: str,
+        payload: dict[str, Any],
+        now: datetime,
+        phase_run_id: str | None = None,
+        task_run_id: str | None = None,
+    ) -> WorkflowEventRow:
+        """Allocate the next sequence and append, in one transaction."""
+        ...
+
+    def read_after(
+        self, workflow_run_id: str, *, cursor: int = 0, limit: int = 500
+    ) -> list[WorkflowEventRow]:
+        """Committed events with ``sequence > cursor``, in order."""
+        ...
+
+    def high_water_mark(self, workflow_run_id: str) -> int:
+        """The highest committed sequence, or 0.
+
+        Not ``next_event_sequence - 1``: allocation burns numbers that a rolled
+        back transaction never commits, so the allocator runs ahead of what a
+        reader can actually retrieve.
+        """
+        ...
+
+
+__all__ = [
+    "TERMINAL_PHASE_STATUSES",
+    "TERMINAL_TASK_STATUSES",
+    "TERMINAL_WORKFLOW_STATUSES",
+    "ActiveWorkflowExistsError",
+    "AttemptStatus",
+    "DuplicateIdempotencyKeyError",
+    "Freshness",
+    "PhaseOutputRepository",
+    "PhaseOutputRow",
+    "PhaseRunRow",
+    "PhaseStatus",
+    "ProjectPhaseStateRow",
+    "PublicationStatus",
+    "TaskAttemptRow",
+    "TaskRunRow",
+    "TaskStatus",
+    "WorkflowEventRepository",
+    "WorkflowEventRow",
+    "WorkflowRepository",
+    "WorkflowRunRow",
+    "WorkflowScope",
+    "WorkflowStatus",
+]
