@@ -261,6 +261,7 @@ def launch_run(
     build_job: Callable[[], Any],
     build_orch: Callable[[], tuple[Any, Any]],
     cleanup: Callable[[], None] | None = None,
+    progress_backend: Any | None = None,
 ) -> tuple[Any, Any, Any]:
     """Shared launch tail for the apply + indicator-run routes, so the two paths
     can never drift.
@@ -293,7 +294,12 @@ def launch_run(
         try:
             handle = context.worker_supervisor.spawn(
                 build_job(),
-                backend=backend,
+                # Where the worker's replayed events LAND. Distinct from
+                # ``backend``, which is used above for project-handle
+                # lifecycle: a workflow-driven phase reports progress to its
+                # phase run, and passing the global tier here would file the
+                # worker's whole DAG under the retired model instead.
+                backend=progress_backend or backend,
                 bus=context.event_bus,
                 timeout_s=_timeout_s,
             )

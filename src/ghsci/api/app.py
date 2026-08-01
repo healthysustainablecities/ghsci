@@ -493,6 +493,7 @@ def create_app_from_deployment(
     # wired with a bare backend): the route reads it off app.state and would
     # fail clearly, which beats a router that silently is not there.
     from ghsci.api.run_launcher import LaunchContext
+    from ghsci.code_version import code_version
     from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.workflow.engine import WorkflowExecutionEngine
     from ghsci.workflow.launchers import make_launcher
@@ -500,6 +501,7 @@ def create_app_from_deployment(
         data_preparation_thunks,
         indicator_thunks,
     )
+    from ghsci.workflow.progress import WorkflowProgressBackend
     from ghsci.workflow.recovery import WorkflowReconciler
     from ghsci.workflow.registry import build_default_registry
 
@@ -536,6 +538,15 @@ def create_app_from_deployment(
         launch=make_launcher(
             context=LaunchContext.from_app_state(app.state),
             backend=manager.open_global_backend(),
+            progress_for=lambda workflow, phase: WorkflowProgressBackend(
+                workflows=control_plane.workflow,
+                phase=phase,
+                project_id=workflow.project_id,
+                config_snapshot_id=workflow.config_snapshot_id,
+                code_version=code_version(),
+                incidents=control_plane.incident,
+                on_phase_terminal=_advance,
+            ),
             thunks_for={
                 "data_preparation": data_preparation_thunks(
                     workflows=control_plane.workflow,
