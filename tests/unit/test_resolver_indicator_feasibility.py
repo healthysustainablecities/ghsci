@@ -214,7 +214,7 @@ def test_prior_succeeded_result_set_satisfies_indicator_result_input(
     snap = ConfigSnapshotId(uuid4())
     rs = empty_backend.indicator_result.open_result_set(
         indicator_slug="sp_access_pt_osm_any_score",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=snap,
         parameters_hash="prior-fp",
@@ -230,7 +230,7 @@ def test_prior_succeeded_result_set_satisfies_indicator_result_input(
     # input set is satisfiable.
     rs2 = empty_backend.indicator_result.open_result_set(
         indicator_slug="sp_access_pt_gtfs_any_score",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=snap,
         parameters_hash="prior-fp-2",
@@ -528,7 +528,7 @@ def test_disabled_producer_cascades_to_dependent_composite(
         empty_backend.indicator_catalog.sync(indicator_registry.to_manifest())
         rs = empty_backend.indicator_result.open_result_set(
             indicator_slug="distest_producer",
-            task_id=TaskId(uuid4()),
+            task_run_id=TaskId(uuid4()),
             scenario_id=None,
             network_mode=StreetNetworkConfig().profile,
             config_snapshot_id=ConfigSnapshotId(uuid4()),

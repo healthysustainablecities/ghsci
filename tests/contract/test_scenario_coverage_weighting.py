@@ -83,7 +83,7 @@ def _seed(pb: Any) -> dict[str, Any]:
     run = pb.ingestion_run.start_ingestion_run(
         source_id=src.id,
         orchestrator="test",
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"scn_{uuid4()}",

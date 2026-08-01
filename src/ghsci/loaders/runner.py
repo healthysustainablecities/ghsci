@@ -70,7 +70,7 @@ class LoaderRunner:
         project_backend: Any,
         project_id: ProjectId,
         config_snapshot_id: ConfigSnapshotId,
-        orchestrator_run_id: RunId,
+        phase_run_id: RunId,
         scratch_dir: Path,
         artifact_dir: Path | None = None,
         cache_dir: Path | None = None,
@@ -82,7 +82,7 @@ class LoaderRunner:
         self._backend = project_backend
         self._project_id = project_id
         self._config_snapshot_id = config_snapshot_id
-        self._orchestrator_run_id = orchestrator_run_id
+        self._phase_run_id = phase_run_id
         self._scratch_dir = scratch_dir
         self._artifact_dir = artifact_dir
         self._cache_dir = cache_dir
@@ -111,7 +111,7 @@ class LoaderRunner:
             backend=project_backend,
             project_id=project_id,
             code_version=code_version,
-            orchestrator_run_id=orchestrator_run_id,
+            phase_run_id=phase_run_id,
             config_snapshot_id=config_snapshot_id,
         )
         self._asset_recorder = RawAssetRecorder(backend=project_backend)

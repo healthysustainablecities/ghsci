@@ -14,9 +14,9 @@ CREATE TABLE IF NOT EXISTS catalog.ingestion_run (
     id                       UUID     PRIMARY KEY,
     source_id                UUID     NOT NULL REFERENCES catalog.data_source(id),
     orchestrator             TEXT     NOT NULL,
-    -- orchestrator_run_id references the global runs.id; cross-DB
+    -- phase_run_id references the control plane phase_runs.id; cross-DB
     -- application-level reference, not a DB FK.
-    orchestrator_run_id      UUID     NOT NULL,
+    phase_run_id             UUID     NOT NULL,
     transformation_step      TEXT     NOT NULL,
     code_version             TEXT     NOT NULL,
     idempotency_key          TEXT     NOT NULL,

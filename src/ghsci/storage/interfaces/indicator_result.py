@@ -14,7 +14,7 @@ from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
     ScenarioId,
-    TaskId,
+    TaskRunId,
 )
 from ghsci.storage.interfaces.observation import QualityFlag, ValueType
 
@@ -28,7 +28,7 @@ class IndicatorResultSetRow(BaseModel):
 
     id: IndicatorResultSetId
     indicator_slug: str
-    task_id: TaskId
+    task_run_id: TaskRunId
     scenario_id: ScenarioId | None = None
     network_mode: str | None = None
     source_ingestion_run_id: IngestionRunId | None = None
@@ -91,7 +91,7 @@ class IndicatorResultRepository(Protocol):
         self,
         *,
         indicator_slug: str,
-        task_id: TaskId,
+        task_run_id: TaskRunId,
         scenario_id: ScenarioId | None,
         config_snapshot_id: ConfigSnapshotId,
         parameters_hash: str,

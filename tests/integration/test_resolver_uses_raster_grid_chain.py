@@ -347,7 +347,7 @@ def test_full_apply_via_resolver_writes_population_observations(
         project_backend=pb,
         project_id=project_id,
         config_snapshot_id=snapshot_id,
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -426,7 +426,7 @@ def test_indicator_run_schedules_population_per_sqkm_after_ingest(
         project_backend=pb,
         project_id=project_id,
         config_snapshot_id=snapshot_id,
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )

@@ -34,7 +34,7 @@ from ghsci.storage.interfaces.ingestion_run import (
 )
 
 _COLUMNS = (
-    "id, source_id, orchestrator, orchestrator_run_id, "
+    "id, source_id, orchestrator, phase_run_id, "
     "transformation_step, code_version, idempotency_key, "
     "source_content_sha256, status, started_at, completed_at, "
     "parameters_json, details_json, error, config_snapshot_id"
@@ -46,7 +46,7 @@ def _row_from_dict(d: dict[str, Any]) -> IngestionRunRow:
         id=IngestionRunId(d["id"]),
         source_id=DataSourceId(d["source_id"]),
         orchestrator=d["orchestrator"],
-        orchestrator_run_id=RunId(d["orchestrator_run_id"]),
+        phase_run_id=RunId(d["phase_run_id"]),
         transformation_step=d["transformation_step"],
         code_version=d["code_version"],
         idempotency_key=d["idempotency_key"],
@@ -70,7 +70,7 @@ class DuckdbIngestionRunRepository:
         *,
         source_id: DataSourceId,
         orchestrator: str,
-        orchestrator_run_id: RunId,
+        phase_run_id: RunId,
         transformation_step: str,
         code_version: str,
         idempotency_key: str,
@@ -105,7 +105,7 @@ class DuckdbIngestionRunRepository:
                     str(new_id),
                     str(source_id),
                     orchestrator,
-                    str(orchestrator_run_id),
+                    str(phase_run_id),
                     transformation_step,
                     code_version,
                     idempotency_key,

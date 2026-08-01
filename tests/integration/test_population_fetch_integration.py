@@ -57,7 +57,7 @@ def test_population_fetch_vectorizes_population(tmp_path: Path, preset: str) -> 
             project_backend=pb,
             project_id=pid,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
-            orchestrator_run_id=RunId(uuid4()),
+            phase_run_id=RunId(uuid4()),
             scratch_dir=tmp_path / "scratch",
             registry=loader_registry,
         )

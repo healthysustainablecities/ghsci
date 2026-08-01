@@ -125,7 +125,7 @@ def _seed_two_parents_four_children(
     run = pb.ingestion_run.start_ingestion_run(
         source_id=src.id,
         orchestrator="bench",
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"agg_bp_{uuid4()}",
@@ -201,7 +201,7 @@ def _seed_two_parents_four_children(
     )
     rs = pb.indicator_result.open_result_set(
         indicator_slug="upstream_for_agg",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -251,7 +251,7 @@ def _seed_weight_observations(
     obs_run = pb.ingestion_run.start_ingestion_run(
         source_id=obs_src.id,
         orchestrator="bench",
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"weights_{uuid4()}",

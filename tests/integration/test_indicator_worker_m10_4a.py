@@ -211,7 +211,7 @@ def test_find_current_succeeded_result_set_returns_most_recent(
 
     older = backend.indicator_result.open_result_set(
         indicator_slug="m10test_upstream",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=snap_id,
         parameters_hash="h1",
@@ -224,7 +224,7 @@ def test_find_current_succeeded_result_set_returns_most_recent(
     )
     newer = backend.indicator_result.open_result_set(
         indicator_slug="m10test_upstream",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=snap_id,
         parameters_hash="h2",
@@ -434,7 +434,7 @@ def test_worker_recomputes_stale_running_duplicate_result_set(
     )
     stale = backend.indicator_result.open_result_set(
         indicator_slug="m10test_upstream",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         network_mode=None,
         config_snapshot_id=snap_id,

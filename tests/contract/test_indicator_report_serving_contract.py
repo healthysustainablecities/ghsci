@@ -198,7 +198,7 @@ def test_open_result_set_returns_running(project_backend: Any) -> None:
     _seed_indicator(project_backend)
     rs = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -215,7 +215,7 @@ def test_duplicate_result_set_rejected(project_backend: Any) -> None:
     _seed_indicator(project_backend)
     project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -226,7 +226,7 @@ def test_duplicate_result_set_rejected(project_backend: Any) -> None:
     with pytest.raises(DuplicateRunError):
         project_backend.indicator_result.open_result_set(
             indicator_slug="pop_per_sqkm",
-            task_id=TaskId(uuid4()),
+            task_run_id=TaskId(uuid4()),
             scenario_id=None,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
             parameters_hash="h",
@@ -242,7 +242,7 @@ def test_reconcile_orphaned_indicator_result_sets(project_backend: Any) -> None:
     repo = project_backend.indicator_result
     stale = repo.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -264,7 +264,7 @@ def test_reconcile_orphaned_indicator_result_sets(project_backend: Any) -> None:
 def _open_set(backend: Any, *, mode: str, fp: str = "fp") -> Any:
     return backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         network_mode=mode,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
@@ -343,7 +343,7 @@ def test_write_results_and_complete(project_backend: Any) -> None:
     feat_id, _, _, _ = _seed_feature(project_backend)
     rs = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -385,7 +385,7 @@ def test_scenario_tagged_result_set_locks_scenario(project_backend: Any) -> None
     )
     project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=sid,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -433,7 +433,7 @@ def test_indicator_result_quality_flag_null_path(project_backend: Any) -> None:
     feat_id, _, _, _ = _seed_feature(project_backend)
     rs = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -477,7 +477,7 @@ def test_report_run_with_output_asset_id(project_backend: Any) -> None:
     )
     run = project_backend.report_run.open_report_run(
         report_slug="policy",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         language="en",
         parameters_json={},
@@ -508,7 +508,7 @@ def test_report_run_lifecycle(project_backend: Any) -> None:
     )
     run = project_backend.report_run.open_report_run(
         report_slug="policy",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         language="en",
         parameters_json={},
@@ -539,7 +539,7 @@ def test_serving_indicator_results_baseline(project_backend: Any) -> None:
     feat_id, _, _, _ = _seed_feature(project_backend)
     rs = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -577,7 +577,7 @@ def test_serving_indicator_results_pagination(project_backend: Any) -> None:
     feat_id, _, _, _ = _seed_feature(project_backend)
     rs = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -624,7 +624,7 @@ def test_serving_indicator_compare_baseline_vs_scenario(
     # Baseline run.
     rs_b = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -656,7 +656,7 @@ def test_serving_indicator_compare_baseline_vs_scenario(
     )
     rs_s = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=sid,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -714,7 +714,7 @@ def test_serving_results_dedup_to_latest_succeeded_set(
     # First succeeded result_set: value 1.0, completed at t1.
     rs1 = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -742,7 +742,7 @@ def test_serving_results_dedup_to_latest_succeeded_set(
     # feature, value 2.0, completed later at t2.
     rs2 = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -786,7 +786,7 @@ def test_delete_all_indicator_results(project_backend: Any) -> None:
     for fp in ("fpA", "fpB"):
         rs = repo.open_result_set(
             indicator_slug="pop_per_sqkm",
-            task_id=TaskId(uuid4()),
+            task_run_id=TaskId(uuid4()),
             scenario_id=None,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
             parameters_hash="h",

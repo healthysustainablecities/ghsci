@@ -31,7 +31,7 @@ class IngestionRunRow(BaseModel):
     id: IngestionRunId
     source_id: DataSourceId
     orchestrator: str
-    orchestrator_run_id: RunId
+    phase_run_id: RunId
     transformation_step: str
     code_version: str
     idempotency_key: str
@@ -53,7 +53,7 @@ class IngestionRunRepository(Protocol):
         *,
         source_id: DataSourceId,
         orchestrator: str,
-        orchestrator_run_id: RunId,
+        phase_run_id: RunId,
         transformation_step: str,
         code_version: str,
         idempotency_key: str,

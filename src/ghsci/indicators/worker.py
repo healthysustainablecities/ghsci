@@ -137,7 +137,7 @@ class IndicatorWorker:
 
         rs = self._backend.indicator_result.open_result_set(
             indicator_slug=slug,
-            task_id=task_id or TaskId(uuid4()),
+            task_run_id=task_id or TaskId(uuid4()),
             scenario_id=scenario_id,
             network_mode=network_mode,
             config_snapshot_id=self._config_snapshot_id,

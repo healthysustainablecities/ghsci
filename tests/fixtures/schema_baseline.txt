@@ -69,8 +69,8 @@
   id	UUID	NOT NULL
   idempotency_key	VARCHAR	NOT NULL
   orchestrator	VARCHAR	NOT NULL
-  orchestrator_run_id	UUID	NOT NULL
   parameters_json	JSON	NOT NULL
+  phase_run_id	UUID	NOT NULL
   source_content_sha256	VARCHAR	NULL
   source_id	UUID	NOT NULL
   started_at	TIMESTAMP	NOT NULL
@@ -209,7 +209,7 @@
   scenario_id	UUID	NULL
   source_ingestion_run_id	UUID	NULL
   status	VARCHAR	NOT NULL
-  task_id	UUID	NOT NULL
+  task_run_id	UUID	NOT NULL
 
 # TABLE curated.observation
   attribute_key	VARCHAR	NOT NULL
@@ -254,7 +254,7 @@
   sources_json	JSON	NOT NULL
   started_at	TIMESTAMP	NOT NULL
   status	VARCHAR	NOT NULL
-  task_id	UUID	NOT NULL
+  task_run_id	UUID	NOT NULL
 
 # TABLE curated.scenario_delta
   created_at	TIMESTAMP	NOT NULL
@@ -599,7 +599,7 @@
   scenario_id	UUID	NULL
   source_ingestion_run_id	UUID	NULL
   status	VARCHAR	NULL
-  task_id	UUID	NULL
+  task_run_id	UUID	NULL
 
 # VIEW serving.observation_current_v
   attribute_key	VARCHAR	NOT NULL

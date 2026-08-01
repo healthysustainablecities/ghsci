@@ -39,7 +39,7 @@ from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
     ScenarioId,
-    TaskId,
+    TaskRunId,
 )
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow,
@@ -57,7 +57,7 @@ def _scenario_predicate(scenario_id: ScenarioId | None) -> tuple[str, list[Any]]
 
 
 _SET_COLUMNS = (
-    "id, indicator_slug, task_id, scenario_id, source_ingestion_run_id, "
+    "id, indicator_slug, task_run_id, scenario_id, source_ingestion_run_id, "
     "config_snapshot_id, parameters_hash, parameters_json, "
     "input_fingerprint, code_version, status, lineage_json, "
     "created_at, completed_at, network_mode"
@@ -74,7 +74,7 @@ def _set_from_dict(d: dict[str, Any]) -> IndicatorResultSetRow:
     return IndicatorResultSetRow(
         id=IndicatorResultSetId(d["id"]),
         indicator_slug=d["indicator_slug"],
-        task_id=TaskId(d["task_id"]),
+        task_run_id=TaskRunId(d["task_run_id"]),
         scenario_id=ScenarioId(d["scenario_id"])
         if d["scenario_id"] is not None
         else None,
@@ -119,7 +119,7 @@ class DuckdbIndicatorResultRepository:
         self,
         *,
         indicator_slug: str,
-        task_id: TaskId,
+        task_run_id: TaskRunId,
         scenario_id: ScenarioId | None,
         config_snapshot_id: ConfigSnapshotId,
         parameters_hash: str,
@@ -158,7 +158,7 @@ class DuckdbIndicatorResultRepository:
             [
                 str(new_id),
                 indicator_slug,
-                str(task_id),
+                str(task_run_id),
                 str(scenario_id) if scenario_id is not None else None,
                 str(source_ingestion_run_id)
                 if source_ingestion_run_id is not None

@@ -208,7 +208,7 @@ def test_immutability_after_indicator_reference(
     )
     con.execute(
         "INSERT INTO curated.indicator_result_set "
-        "(id, indicator_slug, task_id, scenario_id, "
+        "(id, indicator_slug, task_run_id, scenario_id, "
         " config_snapshot_id, parameters_hash, input_fingerprint, "
         " code_version, status) "
         "VALUES (?, 'pop_per_sqkm', ?, ?, ?, 'h', 'fp', 'test', "

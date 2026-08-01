@@ -161,7 +161,7 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "id",
         "source_id",
         "orchestrator",
-        "orchestrator_run_id",
+        "phase_run_id",
         "transformation_step",
         "code_version",
         "idempotency_key",
@@ -329,7 +329,7 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
     ("curated", "indicator_result_set"): {
         "id",
         "indicator_slug",
-        "task_id",
+        "task_run_id",
         "scenario_id",
         "network_mode",
         "source_ingestion_run_id",
@@ -372,7 +372,7 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
     ("curated", "report_run"): {
         "id",
         "report_slug",
-        "task_id",
+        "task_run_id",
         "config_snapshot_id",
         "language",
         "parameters_json",
@@ -993,7 +993,7 @@ def test_indicator_result_set_status_check(
     with pytest.raises(duckdb.ConstraintException):
         project_db.execute(
             "INSERT INTO curated.indicator_result_set "
-            "(id, indicator_slug, task_id, config_snapshot_id, parameters_hash, "
+            "(id, indicator_slug, task_run_id, config_snapshot_id, parameters_hash, "
             " input_fingerprint, code_version, status) "
             "VALUES (?, 'i', ?, ?, 'h', 'fp', 'abc/0.1.0', 'crystallized')",
             [
@@ -1078,7 +1078,7 @@ def _seed_feature(con: duckdb.DuckDBPyConnection) -> None:
     )
     con.execute(
         "INSERT INTO catalog.ingestion_run "
-        "(id, source_id, orchestrator, orchestrator_run_id, "
+        "(id, source_id, orchestrator, phase_run_id, "
         " transformation_step, code_version, idempotency_key, status, "
         " config_snapshot_id) "
         "VALUES (?, ?, 'in_process', ?, 'raw_fetch', 'abc/0.1.0', "
@@ -1126,7 +1126,7 @@ def _seed_ingestion_run(con: duckdb.DuckDBPyConnection) -> None:
     )
     con.execute(
         "INSERT INTO catalog.ingestion_run "
-        "(id, source_id, orchestrator, orchestrator_run_id, "
+        "(id, source_id, orchestrator, phase_run_id, "
         " transformation_step, code_version, idempotency_key, status, "
         " config_snapshot_id) "
         "VALUES (?, ?, 'in_process', ?, 'raw_fetch', 'abc/0.1.0', "

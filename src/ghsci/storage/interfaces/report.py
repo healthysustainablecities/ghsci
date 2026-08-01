@@ -17,7 +17,7 @@ from ghsci.storage.ids import (
     FileAssetId,
     IndicatorResultSetId,
     ReportRunId,
-    TaskId,
+    TaskRunId,
 )
 
 OutputKind = Literal["pdf", "html", "png", "svg", "csv", "json"]
@@ -47,7 +47,7 @@ class ReportRunRow(BaseModel):
 
     id: ReportRunId
     report_slug: str
-    task_id: TaskId
+    task_run_id: TaskRunId
     config_snapshot_id: ConfigSnapshotId
     language: str
     parameters_json: dict[str, Any] = {}
@@ -80,7 +80,7 @@ class ReportRunRepository(Protocol):
         self,
         *,
         report_slug: str,
-        task_id: TaskId,
+        task_run_id: TaskRunId,
         config_snapshot_id: ConfigSnapshotId,
         language: str,
         parameters_json: dict[str, Any],

@@ -171,7 +171,7 @@ def seed_synthetic_city(
     run = pb.ingestion_run.start_ingestion_run(
         source_id=src.id,
         orchestrator="synthetic_bench",
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"synthetic_bench_{scale}_{seed}",
