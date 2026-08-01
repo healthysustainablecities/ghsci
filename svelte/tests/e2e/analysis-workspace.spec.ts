@@ -79,9 +79,13 @@ test.describe('Analysis workspace', () => {
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 
-		// `<summary>` is not exposed with a button role here, so target the element.
+		// The sections are registry entries rendered as ui/collapsible triggers now,
+		// not hand-written <summary> elements. Retargeting to the trigger is the
+		// signal the extraction preserved behaviour — the assertion is unchanged.
 		for (const name of ['Indicator catalog', 'Summary statistics', 'Map layers']) {
-			await expect(page.locator('summary').filter({ hasText: name })).toBeInViewport();
+			await expect(
+				page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: name })
+			).toBeInViewport();
 		}
 	});
 
@@ -94,7 +98,10 @@ test.describe('Analysis workspace', () => {
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 
-		await page.locator('summary').filter({ hasText: 'Map layers' }).click();
+		await page
+			.locator('[data-slot="collapsible-trigger"]')
+			.filter({ hasText: 'Map layers' })
+			.click();
 		const toggle = page.getByRole('checkbox').first();
 		await expect(toggle).toBeVisible();
 		await toggle.check();

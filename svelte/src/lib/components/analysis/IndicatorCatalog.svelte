@@ -1,4 +1,10 @@
 <script lang="ts">
+	// ponytail: UNUSED as of 2026-08-01 — superseded by panels/IndicatorCatalogPanel.svelte
+	// when the metric picker and the catalog were merged into one rail list. Kept
+	// deliberately: this is where per-indicator DETAIL (slug, unit, computed date,
+	// status badge, description) is already built, for a future expandable-row view.
+	// It is the only importer of IndicatorFamilySection, which dies with it.
+	// Delete in a cleanup pass if that view never lands.
 	// The indicator catalog: every registered metric grouped into families, each row
 	// carrying its own computed/pending status and timestamp.
 	//
