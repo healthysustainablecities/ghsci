@@ -51,6 +51,7 @@ from ghsci.api.pagination import (
     encode_cursor,
 )
 from ghsci.api.run_launcher import (
+    LaunchContext,
     dispatch_and_wait,
     launch_run,
     parse_wait_seconds,
@@ -536,7 +537,7 @@ async def run_data_preparation(
         # run_launcher.launch_run so the two paths can never drift. ----
         orch, handle, run_row = await gate.run(
             lambda: launch_run(
-                request=request,
+                context=LaunchContext.from_app_state(request.app.state),
                 backend=backend,
                 run_row=run_row,
                 use_worker=use_worker,
