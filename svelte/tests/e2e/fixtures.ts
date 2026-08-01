@@ -39,7 +39,6 @@ async function findAnalysedProject(): Promise<AnalysedProject | null> {
 }
 
 export const test = base.extend<{ project: AnalysedProject }>({
-	// eslint-disable-next-line no-empty-pattern -- Playwright's fixture signature
 	project: async ({ page }, use, testInfo) => {
 		await suppressOnboarding(page);
 		const project = await findAnalysedProject();
