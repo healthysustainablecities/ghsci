@@ -11,7 +11,8 @@
 	//
 	import { goto } from '$app/navigation';
 	import { analysisStateQuery, resultsCurrent, resultsExist } from '$lib/api/analysis';
-	import { advanceProject } from '$lib/api/advanceProject';
+	import { useQueryClient } from '@tanstack/svelte-query';
+	import { startWorkflow, workflowStateQuery, isWorkflowTerminal } from '$lib/api/workflow';
 	import { triggerRefreshSources } from '$lib/api/assets';
 	import { problemMessage } from '$lib/api/submit';
 	import { toast } from 'svelte-sonner';
@@ -28,7 +29,6 @@
 	import { groupByMetricFamily } from '$lib/components/indicators/logical';
 	import { api } from '$lib/api/client';
 	import { queryKeys } from '$lib/api/queryKeys';
-	import { useQueryClient } from '@tanstack/svelte-query';
 	import { isViewableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
 	import type { IndicatorListItem } from '$lib/api/indicators';
 	import { catalogMetricsQuery } from '$lib/api/metrics';
@@ -222,74 +222,70 @@
 	});
 
 	let updating = $state(false);
-	// One user command must finish the job. `POST /analysis/run` launches exactly ONE
-	// run — ingest when map layers aren't current, else compute — so reaching
-	// `current` from scratch takes two. Something has to fire the second, and today
-	// that is this page: `awaitingCompute` arms when an ingest launches and fires one
-	// more reconcile when it succeeds.
+	// One user command finishes the job, and the SERVER finishes it.
 	//
-	// ponytail: the client is the wrong owner and this is deliberately the small fix.
-	// Close the tab between the two runs and the project is stranded half-built with
-	// no one to resume it. The durable answer is a server-owned chain (a parent run
-	// that owns both phases and yields one history entry); until then this at least
-	// restores "one click does the whole thing".
-	let awaitingCompute = $state(false);
-	/** Bounds the chain to ONE follow-up per user click.
-	 *
-	 *  Without it the follow-up re-arms from its own reply: if the reconciler
-	 *  answers `apply` again — which it does whenever an apply leaves `map_layers`
-	 *  short of `current` — the effect below fires forever, POSTing on every
-	 *  re-render. Found by a test that hung rather than failed. The chain is a
-	 *  handoff (ingest → compute), not a retry loop; a project that will not
-	 *  converge is a bug to surface, not to hammer. */
-	let chainRemaining = $state(0);
+	// This page used to own the chain: POST, watch the run, POST again. The
+	// comment that stood here said the client was the wrong owner and that
+	// closing the tab between the two runs stranded the project half-built with
+	// nobody to resume it. That is now fixed rather than described — a workflow
+	// owns the sequence, survives this tab, and resumes after an API restart.
+	//
+	// So there is no `awaitingCompute`, no `chainRemaining`, and no effect that
+	// launches anything. This component starts a workflow and then only watches.
+	/** The workflow this page is following, if it started one. */
+	let workflowRunId = $state<string | null>(null);
+	// Durable state, polled. Not a delta stream: a reload mid-workflow has to
+	// land on the same answer as a tab that watched throughout, which is the
+	// property that makes closing this one harmless.
+	const workflow = workflowStateQuery(() => workflowRunId);
+	let workflowSettled = $state(false);
 
-	async function updateAnalysis({ chain = true }: { chain?: boolean } = {}) {
+	$effect(() => {
+		const status = workflow.data?.status;
+		if (!isWorkflowTerminal(status) || workflowSettled) return;
+		// Disarm before doing anything, so a re-render cannot re-announce it.
+		workflowSettled = true;
+		if (status === 'succeeded') toast.success('Analysis finished.');
+		else if (status === 'failed') toast.error(workflow.data?.error ?? 'The analysis failed.');
+		// Everything the workflow produced is now visible to the read models.
+		void qc.invalidateQueries();
+	});
+
+	async function updateAnalysis() {
 		if (updating) return;
 		updating = true;
-		if (chain) chainRemaining = 1;
 		try {
 			if (isCurrent) {
-				// Nothing is stale, so the reconciler would decline. Force a re-fetch
+				// Nothing is stale, so a workflow would decline. Force a re-fetch
 				// instead — the action the user is actually asking for.
 				const { data, error } = await triggerRefreshSources(projectStore.id, projectStore.config);
 				if (error) toast.error(problemMessage(error, 'Could not refresh sources.'));
 				else {
 					const runId = (data as { run_id?: string } | undefined)?.run_id;
 					if (runId) activeRun.track(runId, 'data_preparation', projectStore.id);
-					// A refresh rebuilds inputs, so indicators follow — same handoff.
-					awaitingCompute = !!runId && chainRemaining > 0;
 				}
 				return;
 			}
-			const r = await advanceProject(projectStore.id, projectStore.config, analysis);
-			// Never let a no-op be silent: the reconciler declines for real reasons
-			// and the user is owed one. (The dashboard has always said so; the
-			// workspace dropped it when the rail was built.)
-			if (!r.ok) toast.error(r.message);
-			else if (!r.started) {
-				if (r.reason === 'incomplete') toast.warning('Finish the project setup first.');
-				else toast.success('Everything is already up to date.');
+
+			// ONE request. The server decides which phases follow, and keeps going
+			// whether or not this tab is still open — which is the whole reason the
+			// chaining that used to live here is gone.
+			const { data, error } = await startWorkflow(projectStore.id);
+			if (error || !data) {
+				toast.error(problemMessage(error, 'Could not start the analysis.'));
+				return;
 			}
-			// Only an ingest has a follow-up; a compute is the terminal phase.
-			awaitingCompute = r.ok && r.started === 'data_preparation' && chainRemaining > 0;
+			const started = data as { workflow_run_id: string; status: string };
+			if (!started.workflow_run_id) {
+				toast.success('Everything is already up to date.');
+				return;
+			}
+			workflowSettled = false;
+			workflowRunId = started.workflow_run_id;
 		} finally {
 			updating = false;
 		}
 	}
-
-	// Convergence: when the ingest we launched succeeds, advance once more so the
-	// reconciler computes indicators. Fires at most once — `awaitingCompute` disarms
-	// before the call, so a re-render cannot double-launch.
-	$effect(() => {
-		if (!awaitingCompute || !progressTerminal) return;
-		awaitingCompute = false;
-		if (progressStatus === 'succeeded' || progressStatus === 'partial_success') {
-			chainRemaining -= 1;
-			// `chain: false` — the follow-up must not arm another follow-up.
-			void updateAnalysis({ chain: false });
-		}
-	});
 
 	// The map↔chart link + metric selection. Reset when the open project changes.
 	const selection = new ResultsSelection();

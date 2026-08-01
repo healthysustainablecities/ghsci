@@ -74,6 +74,49 @@
         }
       }
     },
+    "/api/v1/workflow-runs/{workflow_run_id}": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Get Workflow Run",
+        "description": "The durable state of one workflow.\n\nRead from the control plane, not from process memory, so a client that\nreconnects after a restart \u2014 or one that was never connected \u2014 sees the same\nanswer as one that watched the whole thing.",
+        "operationId": "get_workflow_run_api_v1_workflow_runs__workflow_run_id__get",
+        "parameters": [
+          {
+            "name": "workflow_run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -4558,6 +4601,32 @@
             "type": "string",
             "title": "Status"
           },
+          "tasks_total": {
+            "type": "integer",
+            "title": "Tasks Total",
+            "default": 0
+          },
+          "tasks_succeeded": {
+            "type": "integer",
+            "title": "Tasks Succeeded",
+            "default": 0
+          },
+          "warning_count": {
+            "type": "integer",
+            "title": "Warning Count",
+            "default": 0
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "freshness": {
             "type": "string",
             "title": "Freshness"
@@ -5512,6 +5581,54 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WorkflowStateResponse": {
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "title": "Workflow Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "target_phase": {
+            "type": "string",
+            "title": "Target Phase"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/PhaseSummary"
+            },
+            "type": "array",
+            "title": "Phases"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workflow_run_id",
+          "status",
+          "scope",
+          "target_phase"
+        ],
+        "title": "WorkflowStateResponse",
+        "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases measure different things (tasks\nfor data preparation, indicators for computation), so one bar spanning both\nwould be a fiction."
       }
     }
   }
