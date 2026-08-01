@@ -137,6 +137,38 @@ class IngestRequiredError(ProblemError):
         return {"project_id": self.project_id}
 
 
+class ActiveWorkflowConflictError(ProblemError):
+    """A workflow is already in flight for this project and scenario.
+
+    Structural rather than advisory: a partial unique index rejects the second
+    insert, so this cannot be lost to a read-before-write race. The client's
+    remedy is to follow the running one, not to retry.
+    """
+
+    http_status = 409
+    problem_code = "active_workflow_exists"
+    problem_title = "A workflow is already running for this project"
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(f"project {project_id} already has a workflow in flight")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"project_id": self.project_id}
+
+
+class IdempotencyKeyConflictError(ProblemError):
+    """One key, two different requests.
+
+    Returning the first workflow for the second would hide a client bug behind
+    a success, so the mismatch is reported rather than absorbed.
+    """
+
+    http_status = 409
+    problem_code = "idempotency_key_conflict"
+    problem_title = "Idempotency key was used for a different request"
+
+
 class PhasePrerequisiteStaleError(ProblemError):
     """A workflow phase was requested whose upstream phase is not current.
 
