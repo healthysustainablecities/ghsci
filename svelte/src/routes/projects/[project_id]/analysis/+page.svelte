@@ -12,6 +12,9 @@
 	import { goto } from '$app/navigation';
 	import { analysisStateQuery, resultsCurrent, resultsExist } from '$lib/api/analysis';
 	import { advanceProject } from '$lib/api/advanceProject';
+	import { triggerRefreshSources } from '$lib/api/assets';
+	import { problemMessage } from '$lib/api/submit';
+	import { toast } from 'svelte-sonner';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { Button } from '$lib/components/ui/button';
 	import { Play } from '@lucide/svelte';
@@ -144,13 +147,22 @@
 	const activeLayers = $derived(layers.filter((l) => l.visible));
 
 	// One label table, shared with every other run affordance in the app.
+	// `current` used to read "Re-run analysis", which the reconciler REFUSES to
+	// honour — `_NO_LAUNCH_STATUS = {current, incomplete}` (routes/analysis.py:40)
+	// returns `run_id: null`. The button was a guaranteed no-op.
+	//
+	// `current` means the CONFIG has not changed; it does not mean the upstream
+	// data hasn't. OSM, GTFS and population sources drift, so the honest action in
+	// that state is a forced re-fetch — `apply?refresh=true` — under the one name
+	// the app already uses for it. One command still, labelled for what it does.
+	const isCurrent = $derived(analysis?.overall_status === 'current');
 	const runLabel = $derived(
 		analysis?.overall_status === 'failed'
 			? 'Run again'
 			: analysis?.overall_status === 'stale'
 				? 'Update analysis'
-				: analysis?.overall_status === 'current'
-					? 'Re-run analysis'
+				: isCurrent
+					? 'Refresh sources'
 					: 'Run analysis'
 	);
 	const runProg = activeRunProgress(() => listing.data?.items ?? []);
@@ -237,7 +249,28 @@
 		updating = true;
 		if (chain) chainRemaining = 1;
 		try {
+			if (isCurrent) {
+				// Nothing is stale, so the reconciler would decline. Force a re-fetch
+				// instead — the action the user is actually asking for.
+				const { data, error } = await triggerRefreshSources(projectStore.id, projectStore.config);
+				if (error) toast.error(problemMessage(error, 'Could not refresh sources.'));
+				else {
+					const runId = (data as { run_id?: string } | undefined)?.run_id;
+					if (runId) activeRun.track(runId, 'apply', projectStore.id);
+					// A refresh rebuilds inputs, so indicators follow — same handoff.
+					awaitingCompute = !!runId && chainRemaining > 0;
+				}
+				return;
+			}
 			const r = await advanceProject(projectStore.id, projectStore.config, analysis);
+			// Never let a no-op be silent: the reconciler declines for real reasons
+			// and the user is owed one. (The dashboard has always said so; the
+			// workspace dropped it when the rail was built.)
+			if (!r.ok) toast.error(r.message);
+			else if (!r.started) {
+				if (r.reason === 'incomplete') toast.warning('Finish the project setup first.');
+				else toast.success('Everything is already up to date.');
+			}
 			// Only an ingest has a follow-up; a compute is the terminal phase.
 			awaitingCompute = r.ok && r.started === 'apply' && chainRemaining > 0;
 		} finally {

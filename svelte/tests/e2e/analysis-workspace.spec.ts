@@ -133,4 +133,35 @@ test.describe('Analysis workspace', () => {
 		await expect(row).toHaveAttribute('aria-current', 'true');
 		await expect(page.getByTestId('metric-readout-title')).toBeVisible();
 	});
+
+	test('the primary action is never a dead button', async ({ page, project }) => {
+		// It was. `current` offered "Re-run analysis" while the reconciler declines to
+		// launch anything in that state (`_NO_LAUNCH_STATUS`), and the workspace threw
+		// the reply away — so the click did nothing at all, silently.
+		//
+		// `current` means the CONFIG is unchanged, not that upstream OSM/GTFS/population
+		// data is; the honest action there is a forced re-fetch. Assert the label
+		// matches what the state can actually do. Deliberately NOT clicked — this
+		// fixture's project is real, and a refresh is a ~15-minute job.
+		await page.goto(`/projects/${project.id}/analysis`);
+		await waitForMapReady(page);
+
+		const state = await page.evaluate(async (id) => {
+			const r = await fetch(`/api/v1/projects/${id}/analysis/state`);
+			return (await r.json()).overall_status as string;
+		}, project.id);
+
+		const expected: Record<string, RegExp> = {
+			current: /^Refresh sources$/,
+			stale: /^Update analysis$/,
+			missing: /^Run analysis$/,
+			failed: /^Run again$/
+		};
+		const label = expected[state];
+		test.skip(!label, `no primary-action contract for overall_status='${state}'`);
+
+		const action = page.getByRole('button', { name: label });
+		await expect(action).toBeVisible();
+		await expect(action).toBeEnabled();
+	});
 });
