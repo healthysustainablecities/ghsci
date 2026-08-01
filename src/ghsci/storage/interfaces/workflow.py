@@ -306,6 +306,14 @@ class WorkflowRepository(Protocol):
 
     def get_phase(self, phase_run_id: str) -> PhaseRunRow | None: ...
 
+    def set_phase_ready(self, phase_run_id: str) -> bool:
+        """Promote a planned phase to ``ready``; ``True`` when it matched.
+
+        Compare-and-set from pending/blocked, so two advancers cannot both
+        promote — and hence launch — the same phase.
+        """
+        ...
+
     def claim_phase_start(
         self, phase_run_id: str, *, now: datetime, fingerprint: str | None
     ) -> bool:
