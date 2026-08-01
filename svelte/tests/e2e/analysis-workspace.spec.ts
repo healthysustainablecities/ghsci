@@ -84,4 +84,46 @@ test.describe('Analysis workspace', () => {
 			await expect(page.locator('summary').filter({ hasText: name })).toBeInViewport();
 		}
 	});
+
+	test('an input layer overlays the indicator surface in one map', async ({ page, project }) => {
+		// The result surface and the manifest layer both claimed `grid_cell:fill` —
+		// grid_cell is both an input layer and the usual result grain — so MapLibre
+		// threw "Layer already exists" and one of the two silently failed to render.
+		// Switching an input on while a result is painted is that collision.
+		const errors = collectConsoleErrors(page);
+		await page.goto(`/projects/${project.id}/analysis`);
+		await waitForMapReady(page);
+
+		await page.locator('summary').filter({ hasText: 'Map layers' }).click();
+		const toggle = page.getByRole('checkbox').first();
+		await expect(toggle).toBeVisible();
+		await toggle.check();
+		await expect(toggle).toBeChecked();
+		// Give MapLibre a beat to add the layer and throw if the ids clash.
+		await page.waitForTimeout(1500);
+
+		expect(
+			errors.filter((e) => /already exists|Cannot remove non-existing/i.test(e)),
+			'result and input layers must not collide on MapLibre ids'
+		).toEqual([]);
+	});
+
+	test('selecting an indicator from the catalog drives the readout', async ({ page, project }) => {
+		// The catalog IS the selector — there is no separate picker any more, so the
+		// highlighted row and what the workspace reports must not disagree.
+		await page.goto(`/projects/${project.id}/analysis`);
+		await waitForMapReady(page);
+
+		await page.getByTestId('indicator-search').fill('density');
+		const row = page.getByTestId('indicator-catalog').getByRole('button').first();
+		await expect(row).toBeVisible();
+		await row.click();
+
+		// Assert the SELECTION state rather than the readout's text: the title is the
+		// metric-FAMILY label, which is not always the row's own words. `aria-current`
+		// is what the list uses to mark the painted metric, so this cannot pass while
+		// the map shows something else.
+		await expect(row).toHaveAttribute('aria-current', 'true');
+		await expect(page.getByTestId('metric-readout-title')).toBeVisible();
+	});
 });

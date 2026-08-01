@@ -40,7 +40,8 @@ async function findAnalysedProject(): Promise<AnalysedProject | null> {
 
 export const test = base.extend<{ project: AnalysedProject }>({
 	// eslint-disable-next-line no-empty-pattern -- Playwright's fixture signature
-	project: async ({}, use, testInfo) => {
+	project: async ({ page }, use, testInfo) => {
+		await suppressOnboarding(page);
 		const project = await findAnalysedProject();
 		testInfo.skip(
 			project === null,
@@ -63,12 +64,21 @@ export function collectConsoleErrors(page: Page): string[] {
 	return errors;
 }
 
-/** Dismiss the first-run welcome dialog. Playwright starts from a clean profile,
- *  so the onboarding flag is always unset and the dialog covers the workspace on
- *  every single run. */
-export async function dismissWelcome(page: Page): Promise<void> {
-	const skip = page.getByRole('button', { name: 'Skip' });
-	if (await skip.isVisible().catch(() => false)) await skip.click();
+/** Suppress the first-run welcome dialog BEFORE the app boots.
+ *
+ *  Playwright starts from a clean profile, so the onboarding flag is unset and the
+ *  dialog opens on every run. Clicking "Skip" after navigating looks like it works
+ *  and does not: the dialog mounts asynchronously, so a visibility check straight
+ *  after `goto` finds nothing, skips the click, and the dialog then opens over the
+ *  workspace. Its overlay is `fixed inset-0`, so every later click is rejected with
+ *  "intercepts pointer events" — while the target itself reports visible, enabled
+ *  and stable, which sends you looking in the wrong place entirely.
+ *
+ *  Seeding the flag removes the race rather than timing it. */
+export async function suppressOnboarding(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		window.localStorage.setItem('ghsci_onboarding', JSON.stringify({ welcomeSeen: true }));
+	});
 }
 
 /** Wait for the map to actually be on screen: MapLibre's canvas present, and the
@@ -79,7 +89,6 @@ export async function dismissWelcome(page: Page): Promise<void> {
  *  It fades via `opacity-0` and stays in the layout, so `toBeHidden()` would never
  *  pass; `data-revealed` is the state itself. */
 export async function waitForMapReady(page: Page): Promise<void> {
-	await dismissWelcome(page);
 	await expect(page.locator('.maplibregl-canvas')).toBeAttached();
 	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
 }
