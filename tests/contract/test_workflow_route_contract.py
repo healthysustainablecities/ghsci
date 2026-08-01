@@ -1,0 +1,199 @@
+"""Tier 3 — the workflow creation route.
+
+Driven through a real FastAPI app against a real control plane, because the
+things worth checking here are the boundary translations: a domain error
+becoming an RFC 9457 problem, "nothing to do" becoming a 200 rather than an
+error, and the engine being handed a workflow that is already durable.
+
+The app is assembled by hand rather than through ``create_app``: the executor
+has not been repointed onto the workflow model yet, so a full app still wires
+the DuckDB run/task tier. Assembling only the workflow surface is what lets this
+route be tested before that migration rather than after it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from ghsci.api.errors import (
+    ProblemError,
+    problem_error_handler,
+    unknown_project_handler,
+)
+from ghsci.api.routes.workflow import router
+from ghsci.storage.interfaces.project_config import UnknownProjectError
+from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.testing import make_project_config
+from ghsci.workflow.engine import WorkflowExecutionEngine
+from ghsci.workflow.registry import build_default_registry
+
+pytestmark = pytest.mark.contract
+
+DATA = "data_preparation"
+INDICATORS = "indicator_computation"
+
+
+def _impl() -> dict[str, Any]:
+    return {
+        "planner": lambda **kwargs: None,
+        "launcher": lambda **kwargs: None,
+        "fingerprint": lambda **kwargs: "fp",
+        "output_validator": lambda **kwargs: None,
+    }
+
+
+class _AnalysisState:
+    """Only the one method the route uses."""
+
+    def compute_fingerprints(self, config: Any) -> Any:
+        from ghsci.api.analysis_state import AnalysisFingerprints
+
+        return AnalysisFingerprints(map_layers="fp-map", indicators="fp-ind")
+
+
+@pytest.fixture
+def started() -> list[str]:
+    return []
+
+
+@pytest.fixture
+def app(tmp_path: Path, started: list[str]) -> Iterator[FastAPI]:
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    registry = build_default_registry(
+        data_preparation=_impl(), indicator_computation=_impl()
+    )
+    instance = FastAPI()
+    # Only the two this route can raise. The full app registers more, but
+    # pulling create_app in would drag the DuckDB run/task tier with it.
+    instance.add_exception_handler(ProblemError, problem_error_handler)
+    instance.add_exception_handler(UnknownProjectError, unknown_project_handler)
+    instance.include_router(router, prefix="/api/v1")
+    instance.state.control_plane = plane
+    instance.state.phase_registry = registry
+    instance.state.analysis_state = _AnalysisState()
+    instance.state.workflow_engine = WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=registry,
+        launch=lambda request: started.append(request.phase.phase_key),
+        boot_id="boot-1",
+    )
+    try:
+        yield instance
+    finally:
+        plane.close()
+
+
+@pytest.fixture
+def client(app: FastAPI) -> TestClient:
+    return TestClient(app)
+
+
+@pytest.fixture
+def project(app: FastAPI) -> str:
+    pid = str(uuid4())
+    config = make_project_config(name="Las Palmas", codename="las-palmas")
+    app.state.control_plane.project_config.save_draft(
+        pid,
+        name="Las Palmas",
+        codename="las-palmas",
+        config=config.model_dump(mode="json"),
+    )
+    return pid
+
+
+def _post(client: TestClient, project_id: str, **body: Any) -> Any:
+    return client.post(f"/api/v1/projects/{project_id}/workflow-runs", json=body)
+
+
+def test_creating_a_workflow_plans_and_starts_it(
+    client: TestClient, project: str, started: list[str]
+) -> None:
+    """One command; the server works out the sequence."""
+    response = _post(client, project)
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["status"] == "running"
+    assert [p["phase_key"] for p in body["phases"]] == [DATA, INDICATORS]
+    assert started == [DATA], "the first phase was handed to its launcher"
+
+
+def test_the_response_separates_execution_from_freshness(
+    client: TestClient, project: str
+) -> None:
+    """A phase can be succeeded and stale at once, so the UI needs both."""
+    phases = _post(client, project).json()["phases"]
+
+    assert phases[0]["status"] == "ready"
+    assert phases[0]["freshness"] == "missing"
+
+
+def test_a_second_active_workflow_is_a_conflict(
+    client: TestClient, project: str
+) -> None:
+    _post(client, project)
+
+    response = _post(client, project)
+
+    assert response.status_code == 409
+
+
+def test_an_identical_retry_returns_the_same_workflow(
+    client: TestClient, project: str, started: list[str]
+) -> None:
+    headers = {"Idempotency-Key": str(uuid4())}
+    url = f"/api/v1/projects/{project}/workflow-runs"
+
+    first = client.post(url, json={}, headers=headers).json()
+    second = client.post(url, json={}, headers=headers).json()
+
+    assert second["workflow_run_id"] == first["workflow_run_id"]
+    assert started == [DATA], "the retry did not start a second run"
+
+
+def test_the_same_key_with_a_different_body_is_a_conflict(
+    client: TestClient, project: str
+) -> None:
+    headers = {"Idempotency-Key": str(uuid4())}
+    url = f"/api/v1/projects/{project}/workflow-runs"
+    client.post(url, json={}, headers=headers)
+
+    response = client.post(url, json={"force": True}, headers=headers)
+
+    assert response.status_code == 409
+
+
+def test_a_stale_prerequisite_is_an_rfc_9457_problem(
+    client: TestClient, project: str
+) -> None:
+    """The refusal names what a broader request would have to start from, so
+    the client can offer it rather than the server deciding."""
+    response = _post(
+        client,
+        project,
+        scope="phase_only",
+        start_phase=INDICATORS,
+        target_phase=INDICATORS,
+    )
+
+    assert response.status_code == 409
+    problem = response.json()
+    assert problem["code"] == "phase_prerequisite_stale"
+    assert problem["context"]["blocking_phase"] == DATA
+    assert problem["context"]["recommended_start_phase"] == DATA
+
+
+def test_an_unknown_project_is_a_404(client: TestClient) -> None:
+    assert _post(client, str(uuid4())).status_code == 404
+
+
+def test_an_unknown_scope_is_rejected(client: TestClient, project: str) -> None:
+    assert _post(client, project, scope="whenever").status_code == 422
