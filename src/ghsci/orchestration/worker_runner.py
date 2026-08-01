@@ -164,8 +164,14 @@ class WorkerHandle:
         project_id: Any | None = None,
         log_writer: BoundedRotatingWriter | None = None,
         diagnostics_log_uri: str | None = None,
+        timeout_s: float | None = None,
     ) -> None:
         self.run_id = run_id
+        # Wall-clock ceiling. Without one, a loader wedged on a socket with
+        # no read deadline hangs its run forever and only an API restart
+        # recovers it — the run stays 'running' and nothing surfaces why.
+        self._timeout_s = timeout_s
+        self._timer: threading.Timer | None = None
         # Carried so the crash path can build a run-scoped incident: a worker
         # that dies before reporting has no task to attach one to, and the parent
         # is the only side that still knows which project and log it belonged to.
@@ -191,11 +197,35 @@ class WorkerHandle:
 
     def start(self) -> None:
         self._thread.start()
+        if self._timeout_s:
+            # Cooperative first: SIGTERM the process group so the worker's
+            # handler flips the cancel flag and its tasks record truthful
+            # outcomes. The EOF-driven _finish then reaps it, and escalates
+            # to SIGKILL on the existing shutdown path if it ignores that.
+            self._timer = threading.Timer(self._timeout_s, self._on_timeout)
+            self._timer.daemon = True
+            self._timer.start()
         if self._log_writer is not None and self._proc.stdout is not None:
             self._pump = threading.Thread(
                 target=self._pump_output, name=f"apply-log-{self.run_id}", daemon=True
             )
             self._pump.start()
+
+    def _on_timeout(self) -> None:
+        """Fired by the timer thread when the run outlived its ceiling."""
+        if self._proc.poll() is not None:
+            return  # finished between the timer firing and this running
+        _log.error(
+            "data-preparation run %s exceeded its %ss ceiling; terminating",
+            self.run_id,
+            self._timeout_s,
+        )
+        self.terminate()
+
+    def _disarm_timeout(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
 
     def _pump_output(self) -> None:
         """Drain the worker's stdout/stderr into the bounded log.
@@ -286,6 +316,9 @@ class WorkerHandle:
             self._liveness_write_fd = None
 
     def _finish(self) -> None:
+        # First, so a run that finishes just before its ceiling cannot be
+        # signalled after the fact.
+        self._disarm_timeout()
         try:
             rc: int | None = self._proc.wait(timeout=30)
         except Exception:  # noqa: BLE001
@@ -407,6 +440,7 @@ def spawn_worker(
     backend: Any,
     bus: Any | None,
     on_done: Callable[[WorkerHandle], None] | None = None,
+    timeout_s: float | None = None,
     _argv: list[str] | None = None,
 ) -> WorkerHandle:
     """Launch ``python -m ghsci.orchestration.worker`` for ``job`` and start its
@@ -486,6 +520,7 @@ def spawn_worker(
     proc.stdin.close()
 
     handle = WorkerHandle(
+        timeout_s=timeout_s,
         run_id=job.run_id,
         project_id=job.project_id,
         proc=proc,
@@ -526,12 +561,19 @@ class WorkerSupervisor:
         self._lock = threading.Lock()
 
     def spawn(
-        self, job: WorkerJob, *, backend: GlobalBackend, bus: Any | None
+        self,
+        job: WorkerJob,
+        *,
+        backend: GlobalBackend,
+        bus: Any | None,
+        timeout_s: float | None = None,
     ) -> WorkerHandle:
         """Spawn + track an apply worker. The handle removes itself from the map
         when its run reaches a terminal state (via the reader thread's
         ``on_done``)."""
-        handle = self._spawn(job, backend=backend, bus=bus, on_done=self._forget)
+        handle = self._spawn(
+            job, backend=backend, bus=bus, on_done=self._forget, timeout_s=timeout_s
+        )
         with self._lock:
             # Completion-before-registration guard: ``spawn_worker`` starts the
             # reader thread before returning, so a fast worker can fire
