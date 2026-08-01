@@ -17,8 +17,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from fastapi import Request
-
 from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
@@ -56,10 +54,17 @@ class ApplyPaths:
     it, so an unauthenticated API response never discloses the host layout."""
 
 
-def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
+def resolve_paths(source: Any, project_id: ProjectId) -> ApplyPaths:
     """Resolve the per-request filesystem locations from the bound deployment
     (or the OS tempdir + disabled uploads when no deployment is bound)."""
-    deployment = getattr(request.app.state, "deployment", None)
+    # Accepts a Request or a LaunchContext. Same misdiagnosis as launch_run:
+    # this only ever wanted the deployment, and demanding a Request would
+    # have kept the workflow engine out of a path it has every right to use.
+    deployment = (
+        source.deployment
+        if isinstance(source, LaunchContext)
+        else getattr(source.app.state, "deployment", None)
+    )
     if deployment is None:
         tmp = Path(tempfile.gettempdir())
         return ApplyPaths(
