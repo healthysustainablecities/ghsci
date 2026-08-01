@@ -423,6 +423,18 @@ class WorkflowRepository(Protocol):
         """
         ...
 
+    def resolve_interrupted_task(
+        self, task_run_id: str, *, requeue: bool, now: datetime, error: str | None
+    ) -> bool:
+        """Settle a task whose attempt was interrupted by a dead process.
+
+        ``requeue`` sends it back to ``ready`` for a fresh attempt; otherwise it
+        fails. Token-free on purpose: the attempt that owned the token belonged
+        to a process that no longer exists, so requiring one would make the very
+        tasks recovery exists for unrecoverable.
+        """
+        ...
+
     def record_heartbeat(self, attempt_id: str, *, now: datetime) -> bool: ...
 
 

@@ -624,6 +624,26 @@ class SqliteWorkflowRepository:
             )
             return [r["task_run_id"] for r in rows]
 
+    def resolve_interrupted_task(
+        self, task_run_id: str, *, requeue: bool, now: datetime, error: str | None
+    ) -> bool:
+        status = "ready" if requeue else "failed"
+        return (
+            execute(
+                self._con,
+                "UPDATE task_runs SET status = ?, error = ?, completed_at = ?, "
+                "next_attempt_at = NULL WHERE id = ? "
+                "AND status IN ('running', 'waiting_retry')",
+                (
+                    status,
+                    error,
+                    None if requeue else to_timestamp_text(now),
+                    to_uuid_text(task_run_id),
+                ),
+            )
+            == 1
+        )
+
     def record_heartbeat(self, attempt_id: str, *, now: datetime) -> bool:
         return (
             execute(
