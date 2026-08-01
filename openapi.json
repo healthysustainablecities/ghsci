@@ -5,6 +5,75 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/projects/{project_id}/workflow-runs": {
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Create Workflow Run",
+        "description": "Plan and start a workflow.\n\n202, not 201: the workflow is durably planned when this returns, but the\nwork it describes has barely begun. A 201 would imply the thing the client\nasked for exists, and what exists is the intention to produce it.",
+        "operationId": "create_workflow_run_api_v1_projects__project_id__workflow_runs_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkflowRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateWorkflowResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -2900,6 +2969,96 @@
         "title": "ChoroplethStats",
         "description": "The DATA summary a choropleth layer needs for CLIENT-SIDE classification \u2014 the\nglobal value distribution the frontend can't derive from vector tiles (which are\nviewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary\nrides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson\nand MVT layers classify identically.\n\n``percentiles`` is an evenly-spaced quantile array (0%,1%,\u2026,100% \u2192 101 points): a\nfixed-size sorted resample of the distribution that serves every classification\nmethod client-side \u2014 ``min``/``max`` for equal-interval, interpolation for\nquantile, a faithful input for ckmeans natural breaks \u2014 regardless of feature\ncount. It is DATA, not a classification DECISION: the frontend still picks the\nmethod, class count, and ramp and computes the breaks."
       },
+      "CreateWorkflowRequest": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "required",
+              "phase_only",
+              "through_descendants"
+            ],
+            "title": "Scope",
+            "default": "required"
+          },
+          "start_phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Phase"
+          },
+          "target_phase": {
+            "type": "string",
+            "title": "Target Phase",
+            "default": "indicator_computation"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          },
+          "stop_after_phase": {
+            "type": "boolean",
+            "title": "Stop After Phase",
+            "default": false
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CreateWorkflowRequest"
+      },
+      "CreateWorkflowResponse": {
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "title": "Workflow Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "target_phase": {
+            "type": "string",
+            "title": "Target Phase"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/PhaseSummary"
+            },
+            "type": "array",
+            "title": "Phases"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workflow_run_id",
+          "status",
+          "scope",
+          "target_phase"
+        ],
+        "title": "CreateWorkflowResponse"
+      },
       "CuratedIntegrityAudit": {
         "properties": {
           "current_observations_on_retired_features": {
@@ -4380,6 +4539,40 @@
           "items"
         ],
         "title": "PageEnvelope[TaskResponse]"
+      },
+      "PhaseSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "phase_key": {
+            "type": "string",
+            "title": "Phase Key"
+          },
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "freshness": {
+            "type": "string",
+            "title": "Freshness"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "phase_key",
+          "position",
+          "status",
+          "freshness"
+        ],
+        "title": "PhaseSummary"
       },
       "PlaceResolveResponse": {
         "properties": {
