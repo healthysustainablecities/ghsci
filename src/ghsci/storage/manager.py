@@ -15,6 +15,7 @@ from __future__ import annotations
 from ghsci.settings.deployment import DeploymentConfig, StorageSettings
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 __all__ = ["StorageManager"]
 
@@ -36,6 +37,7 @@ class StorageManager:
         self._settings: StorageSettings = self._deployment.storage
         self._backend_kind: str = backend_kind or self._settings.backend
         self._global_backend: GlobalBackend | None = None
+        self._control_plane: SqliteControlPlane | None = None
 
     @property
     def backend_kind(self) -> str:
@@ -61,6 +63,33 @@ class StorageManager:
             self._global_backend = DuckdbBackend(self._deployment)
         assert self._global_backend is not None  # assigned just above when None
         return self._global_backend
+
+    def open_control_plane(self) -> SqliteControlPlane:
+        """Return the SQLite control-plane handle (process-singleton).
+
+        Separate from :meth:`open_global_backend` on purpose, and only for as
+        long as both exist. ``GlobalBackend`` still declares ``run`` and
+        ``task``, whose tables the workflow model supersedes with ``phase_runs``
+        and ``task_runs`` — so the control plane cannot satisfy that protocol,
+        and making it pretend to would mean writing the very compatibility shim
+        the clean start exists to avoid (ADR 0003 D4).
+
+        Two accessors is the honest shape while the executor migrates: code that
+        has moved to the workflow model asks for this one, code that has not
+        keeps asking for the other, and the day the second has no callers left
+        is the day it is deleted rather than quietly re-implemented.
+        """
+
+        if self._control_plane is None:
+            self._control_plane = SqliteControlPlane.for_deployment(self._deployment)
+        return self._control_plane
+
+    def close_control_plane(self) -> None:
+        """Release the control-plane connection, checkpointing its WAL."""
+
+        if self._control_plane is not None:
+            self._control_plane.close()
+            self._control_plane = None
 
     def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return a per-project handle scoped to ``project_id``.
