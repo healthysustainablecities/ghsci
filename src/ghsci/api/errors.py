@@ -137,6 +137,39 @@ class IngestRequiredError(ProblemError):
         return {"project_id": self.project_id}
 
 
+class PhasePrerequisiteStaleError(ProblemError):
+    """A workflow phase was requested whose upstream phase is not current.
+
+    The server never silently broadens a request (ADR 0003 §13): running the
+    blocking phase too might be what the user wants, but deciding that for them
+    turns "recompute indicators" into a fifteen-minute data-preparation run
+    they did not ask for. So the refusal names the blocking phase and the phase
+    a broader request would have to start from, and the client offers it.
+    """
+
+    http_status = 409
+    problem_code = "phase_prerequisite_stale"
+    problem_title = "Phase prerequisite is not current"
+
+    def __init__(
+        self, *, requested_phase: str, blocking_phase: str, recommended_start_phase: str
+    ) -> None:
+        self.requested_phase = requested_phase
+        self.blocking_phase = blocking_phase
+        self.recommended_start_phase = recommended_start_phase
+        super().__init__(
+            f"phase {requested_phase!r} cannot run because {blocking_phase!r} is "
+            "not current"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {
+            "requested_phase": self.requested_phase,
+            "blocking_phase": self.blocking_phase,
+            "recommended_start_phase": self.recommended_start_phase,
+        }
+
+
 class NoSchedulableIndicatorsError(ProblemError):
     """``POST …/indicators/run`` resolved zero schedulable indicators against
     the project's ingested data. Maps to RFC 9457 422
