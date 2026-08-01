@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
 import threading
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
@@ -52,6 +51,7 @@ from ghsci.storage.interfaces.incident import (
 )
 from ghsci.storage.interfaces.project_config import ProjectInUseError
 from ghsci.storage.lifecycle_lock import LifecycleLock
+from ghsci.storage.project_lifecycle import ProjectLifecycle
 
 if TYPE_CHECKING:
     # Port Protocols typed onto the composed-backend attributes below so
@@ -297,6 +297,10 @@ class DuckdbBackend:
 
     def __init__(self, deployment: DeploymentConfig) -> None:
         self._deployment = deployment
+        # Project-tier filesystem work, deliberately a collaborator rather than
+        # methods on this class (ADR 0003 §6.1): it is not control-plane work and
+        # the SQLite control plane must not inherit an rmtree it cannot use.
+        self.project_lifecycle = ProjectLifecycle(deployment)
 
         global_path = _resolve_global_path(deployment)
         # Acquire the shared cross-process lifecycle lock BEFORE opening DuckDB, so
@@ -606,19 +610,10 @@ class DuckdbBackend:
         self.project_config.delete_project(project_id)  # internally atomic
         # Release the cached connection (frees the DuckDB file lock) before unlink.
         self.close_project_backend(project_id)
-        # Per-project DB dir + durable artifacts dir.
-        shutil.rmtree(
-            _resolve_project_path(self._deployment, project_id).parent,
-            ignore_errors=True,
-        )
-        # Full wipe here, diagnostics included: the project itself is being
-        # deleted, so there is nothing left for its incident records to explain
-        # (delete_project drops those too). Contrast reset_project, which keeps
-        # runs/ precisely because the project survives the wipe.
-        shutil.rmtree(
-            Path(self._deployment.storage.data_dir) / "artifacts" / str(project_id),
-            ignore_errors=True,
-        )
+        # Full wipe, diagnostics included: the project itself is being deleted,
+        # so nothing is left for its incident records to explain. Contrast
+        # ``reset_project``, which keeps runs/ because the project survives.
+        self.project_lifecycle.remove_all(project_id)
 
     def reset_project(self, project_id: ProjectId) -> None:
         """Wipe a project's DATA but KEEP its identity. Deletes the project's
@@ -647,36 +642,10 @@ class DuckdbBackend:
             self.project_layers_manifest.delete(project_id)
         # Release the cached connection (frees the DuckDB file lock) before unlink.
         self.close_project_backend(project_id)
-        shutil.rmtree(
-            _resolve_project_path(self._deployment, project_id).parent,
-            ignore_errors=True,
-        )
-        # Artifacts are wiped EXCEPT ``runs/``, which holds per-run diagnostics.
-        #
-        # Reset is the recovery action for exactly the failures those logs
-        # explain, so deleting them here would destroy the evidence that
-        # justified the reset — and the incident rows that survive (§ incidents)
-        # point at these files by URI. Loader artifacts live in sibling
-        # per-integration-role directories, so nothing else is affected.
-        artifacts = (
-            Path(self._deployment.storage.data_dir) / "artifacts" / str(project_id)
-        )
-        if artifacts.exists():
-            for child in artifacts.iterdir():
-                if child.name == "runs":
-                    continue
-                if child.is_dir():
-                    shutil.rmtree(child, ignore_errors=True)
-                else:
-                    child.unlink(missing_ok=True)
-            # Nothing worth preserving: drop the now-empty root so behaviour is
-            # unchanged from a full wipe when the project has no diagnostics.
-            # The observable difference is confined to the case that motivated
-            # this — a run whose failure evidence still exists.
-            try:
-                next(artifacts.iterdir())
-            except StopIteration:
-                artifacts.rmdir()
+        # Artifacts are wiped EXCEPT ``runs/``: reset is the recovery action for
+        # exactly the failures those logs explain, and the incident rows that
+        # survive a reset point at these files by URI.
+        self.project_lifecycle.remove_data_keeping_diagnostics(project_id)
 
     def delete_all_projects(self) -> None:
         """Delete every project across both tiers + the filesystem (loops

@@ -165,6 +165,9 @@ ignore = [
 # rule ("domain code uses repository ports") still applies to every
 # other test module.
 "tests/unit/storage/test_migration_runner.py" = ["TID251"]
+# Asserts on the driver's own error types (a duplicate CREATE must leave the
+# ledger untouched), so it has to name sqlite3.OperationalError.
+"tests/unit/storage/test_sqlite_control_plane.py" = ["TID251"]
 "tests/unit/storage/test_threadsafe_connection.py" = ["TID251"]
 "tests/contract/duckdb/**" = ["TID251"]
 
