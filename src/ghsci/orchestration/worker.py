@@ -34,6 +34,11 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 # died). Distinct from 0 (clean run) and 1 (crash) so the worker log is unambiguous.
 _EXIT_ORPHANED = 3
 
+# Well under any reconciliation window, so a missed tick is not a dead worker.
+# The cost is one tiny JSON line per interval on a pipe the parent is already
+# draining continuously.
+_HEARTBEAT_INTERVAL_S = 10.0
+
 # The spawner (worker_runner.spawn_worker) passes the READ end of a liveness pipe
 # whose WRITE end the API holds open for this worker's lifetime; its fd number
 # arrives via this env var.
@@ -173,6 +178,7 @@ def main() -> int:
     import traceback
 
     from ghsci.orchestration.worker_ipc import (
+        Heartbeat,
         LogEvent,
         RunComplete,
         WorkerJob,
@@ -196,6 +202,29 @@ def main() -> int:
             pid=os.getpid(),
         )
     )
+
+    # Liveness ticks. The Heartbeat event has existed in the protocol since the
+    # worker was written and never had an emitter, which left the parent unable
+    # to tell a slow phase from a dead one: a loader can legitimately run for
+    # fifteen minutes without producing a single task transition. Without this,
+    # periodic reconciliation cannot touch a running attempt at all, because a
+    # live one and an abandoned one look identical.
+    #
+    # A daemon thread, so it can never hold the process open, and it writes to
+    # the same line-buffered fd the real events use — the emit path is already
+    # the only writer contract that matters here.
+    stop_heartbeat = threading.Event()
+
+    def _heartbeat() -> None:
+        while not stop_heartbeat.wait(_HEARTBEAT_INTERVAL_S):
+            try:
+                _emit(Heartbeat(ts=datetime.now(UTC)))
+            except Exception:  # noqa: BLE001 - liveness must never kill the run
+                return
+
+    threading.Thread(
+        target=_heartbeat, name=f"worker-heartbeat-{job.run_id}", daemon=True
+    ).start()
 
     from ghsci.orchestration.worker_adapters import (
         WorkerEventBus,

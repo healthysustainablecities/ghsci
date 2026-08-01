@@ -30,6 +30,7 @@ from ghsci.diagnostics_log import BoundedRotatingWriter
 from ghsci.orchestration.events import publish_run_status, publish_task_transition
 from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.orchestration.worker_ipc import (
+    Heartbeat,
     LogEvent,
     RunComplete,
     RunRunning,
@@ -137,7 +138,9 @@ def apply_event(
             event.message,
         )
         return None
-    # Heartbeat (and any future liveness-only event): nothing to apply.
+    # Heartbeat carries no durable state, so there is nothing to apply here.
+    # The handle records it (see WorkerHandle._run) — liveness belongs to the
+    # thing that owns the process, not to the event replayer.
     return None
 
 
@@ -172,6 +175,13 @@ class WorkerHandle:
         # recovers it — the run stays 'running' and nothing surfaces why.
         self._timeout_s = timeout_s
         self._timer: threading.Timer | None = None
+        self.last_heartbeat_at: datetime | None = None
+        """When this worker last reported being alive.
+
+        The distinction reconciliation needs: a loader can legitimately run
+        for fifteen minutes without producing a task transition, so silence
+        on the event stream is not evidence of death — but silence on the
+        heartbeat is."""
         # Carried so the crash path can build a run-scoped incident: a worker
         # that dies before reporting has no task to attach one to, and the parent
         # is the only side that still knows which project and log it belonged to.
@@ -296,6 +306,12 @@ class WorkerHandle:
         try:
             with os.fdopen(self._read_fd, "r") as stream:
                 for event in read_events(stream):
+                    if isinstance(event, Heartbeat):
+                        # Recorded here rather than in apply_event: liveness
+                        # is a property of this process's handle, not durable
+                        # state to replay onto the control plane.
+                        self.last_heartbeat_at = event.ts
+                        continue
                     status = apply_event(event, backend=self._backend, bus=self._bus)
                     if status is not None:
                         self.terminal_status = status
