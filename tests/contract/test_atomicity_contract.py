@@ -341,7 +341,7 @@ def test_indicator_catalog_resyncs_after_results_recorded(
     feat_id = feat.id
     rs = backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -413,7 +413,7 @@ def test_report_catalog_resyncs_after_runs_recorded(
     )
     backend.report_run.open_report_run(
         report_slug="policy",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         language="en",
         parameters_json={},
@@ -702,7 +702,7 @@ def test_indicator_results_reject_unknown_feature_id(
     _seed_indicator(backend)
     rs = backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",

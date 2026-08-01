@@ -912,7 +912,7 @@ def test_failed_producer_skips_dependent_composite(
         # composite would "succeed" against the stale epoch.
         prior = project_backend.indicator_result.open_result_set(
             indicator_slug="orchtest_producer",
-            task_id=TaskId(_uuid4()),
+            task_run_id=TaskId(_uuid4()),
             scenario_id=None,
             config_snapshot_id=snap.id,
             parameters_hash="prior",
@@ -1043,7 +1043,7 @@ def test_failed_optional_producer_skips_dependent_consumer(
         # resolve this prior result_set and "succeed" against the stale epoch.
         prior = project_backend.indicator_result.open_result_set(
             indicator_slug="orchtest_opt_producer",
-            task_id=TaskId(_uuid4()),
+            task_run_id=TaskId(_uuid4()),
             scenario_id=None,
             config_snapshot_id=snap.id,
             parameters_hash="prior",

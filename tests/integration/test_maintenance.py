@@ -251,7 +251,7 @@ def _seed_project_with_results(
     feat_id, *_ = _seed_feature(pb)
     rs = pb.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -341,7 +341,7 @@ def _seed_succeeded_result(
 ) -> None:
     rs = pb.indicator_result.open_result_set(
         indicator_slug=slug,
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",

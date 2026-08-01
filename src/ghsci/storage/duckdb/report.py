@@ -33,7 +33,7 @@ from ghsci.storage.ids import (
     FileAssetId,
     IndicatorResultSetId,
     ReportRunId,
-    TaskId,
+    TaskRunId,
 )
 from ghsci.storage.interfaces.report import (
     ReportDefinitionRow,
@@ -45,7 +45,7 @@ _DEF_COLUMNS = (
     "inputs_json, parameters_json, metadata_json, synced_at"
 )
 _RUN_COLUMNS = (
-    "id, report_slug, task_id, config_snapshot_id, language, "
+    "id, report_slug, task_run_id, config_snapshot_id, language, "
     "parameters_json, sources_json, indicator_result_set_ids, "
     "output_asset_id, status, error, started_at, completed_at"
 )
@@ -70,7 +70,7 @@ def _run_from_dict(d: dict[str, Any]) -> ReportRunRow:
     return ReportRunRow(
         id=ReportRunId(d["id"]),
         report_slug=d["report_slug"],
-        task_id=TaskId(d["task_id"]),
+        task_run_id=TaskRunId(d["task_run_id"]),
         config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
         language=d["language"],
         parameters_json=coerce_json(d["parameters_json"]) or {},
@@ -149,7 +149,7 @@ class DuckdbReportRunRepository:
         self,
         *,
         report_slug: str,
-        task_id: TaskId,
+        task_run_id: TaskRunId,
         config_snapshot_id: ConfigSnapshotId,
         language: str,
         parameters_json: dict[str, Any],
@@ -164,7 +164,7 @@ class DuckdbReportRunRepository:
             [
                 str(new_id),
                 report_slug,
-                str(task_id),
+                str(task_run_id),
                 str(config_snapshot_id),
                 language,
                 json.dumps(parameters_json or {}),

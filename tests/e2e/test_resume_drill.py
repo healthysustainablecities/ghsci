@@ -157,7 +157,7 @@ def test_project_backend_open_reconciles_orphaned_indicator_result_sets(
         )
         stale = pb.indicator_result.open_result_set(
             indicator_slug="pop_per_sqkm",
-            task_id=TaskId(uuid4()),
+            task_run_id=TaskId(uuid4()),
             scenario_id=None,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
             parameters_hash="h",

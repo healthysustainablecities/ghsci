@@ -62,7 +62,7 @@ def test_region_loader_writes_one_feature(
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -123,7 +123,7 @@ def test_region_loader_place_mode_end_to_end(
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -172,7 +172,7 @@ def test_region_loader_reapply_creates_new_current_row(
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -219,7 +219,7 @@ def test_region_loader_validates_bbox(
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -255,7 +255,7 @@ def test_region_loader_unsupported_kind_raises(
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )

@@ -84,8 +84,9 @@ CREATE TABLE IF NOT EXISTS curated.indicator_dependency (
 CREATE TABLE IF NOT EXISTS curated.indicator_result_set (
     id                          UUID     PRIMARY KEY,
     indicator_slug              TEXT     NOT NULL REFERENCES curated.indicator_definition(slug),
-    -- task_id references the global tasks.id; cross-DB application-level reference.
-    task_id                     UUID     NOT NULL,
+    -- task_run_id references the control plane task_runs.id; cross-DB
+    -- application-level reference (ADR 0003 §11).
+    task_run_id                     UUID     NOT NULL,
     -- baseline = NULL; references catalog.scenario.id — application-
     -- level (DuckDB has no cross-schema FK support).
     scenario_id                 UUID,

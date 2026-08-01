@@ -104,7 +104,7 @@ def _seed_current_region(backend: Any, project_id: ProjectId) -> None:
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=Path("/tmp") / f"ghsci-region-api-{uuid4()}",
         registry=loader_registry,
     )

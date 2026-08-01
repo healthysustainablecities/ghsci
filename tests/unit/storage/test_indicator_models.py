@@ -105,7 +105,7 @@ def _result_set() -> IndicatorResultSetRow:
     return IndicatorResultSetRow(
         id=IndicatorResultSetId(uuid4()),
         indicator_slug="population_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="phash",
         input_fingerprint="fphash",
@@ -143,7 +143,7 @@ def _report_run() -> ReportRunRow:
     return ReportRunRow(
         id=ReportRunId(uuid4()),
         report_slug="policy_report",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         language="en",
         output_asset_id=FileAssetId(uuid4()),
