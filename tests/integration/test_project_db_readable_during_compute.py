@@ -156,7 +156,7 @@ def _open_apply_run_in_flight(backend: DuckdbBackend, pid: ProjectId) -> Any:
     return backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",

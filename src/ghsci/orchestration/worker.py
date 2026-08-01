@@ -132,12 +132,12 @@ def _resolve_run_phases(
     """Orchestrator phase arguments for this job's ``run_kind``.
 
     ``apply`` = the ingest loader chain, no indicators (resolved via
-    ``resolve_apply_args``); ``indicator_only`` = the schedulable indicator
+    ``resolve_apply_args``); ``indicator_computation`` = the schedulable indicator
     set against prior ingested state, no loaders (resolved via
     ``resolve_indicator_run_args``). Extracted so the branch is
     unit-testable without the stdin/subprocess harness (cf.
     ``_resolve_worker_apply_args``)."""
-    if job.run_kind == "indicator_only":
+    if job.run_kind == "indicator_computation":
         from ghsci.orchestration.resolver import resolve_indicator_run_args
 
         ind_args = resolve_indicator_run_args(config, project_backend)
@@ -251,7 +251,7 @@ def main() -> int:
 
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
 
-        # Apply jobs run the ingest loader chain (no indicators); indicator_only
+        # Apply jobs run the ingest loader chain (no indicators); indicator_computation
         # jobs run the schedulable-indicator set against prior ingested state
         # (no loaders). Same Orchestrator either way — one phase is just empty.
         phases = _resolve_run_phases(deployment, config, project_backend, job)
@@ -295,7 +295,7 @@ def main() -> int:
             disabled_slugs=phases["disabled_slugs"],
             indicator_max_workers=deployment.executor.indicator_workers,
             network_mode=phases["network_mode"],
-            force_refresh=job.run_kind == "apply" and job.force_refresh,
+            force_refresh=job.run_kind == "data_preparation" and job.force_refresh,
             pmtiles_enabled=deployment.spatial_serving.pmtiles_enabled,
             tippecanoe_path=deployment.spatial_serving.tippecanoe_path,
             pmtiles_timeout_s=(deployment.spatial_serving.materialization_timeout_s),

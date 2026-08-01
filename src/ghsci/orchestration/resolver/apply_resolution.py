@@ -8,7 +8,7 @@ performs **no** project-DB writes — provisioning already did those — so the
 ``_shape_*`` helpers are unit-testable on plain inputs.
 
 Apply runs are **ingest-only**: they carry the loader chain and no indicator
-slugs. Indicator computation is a separate ``indicator_only`` run resolved via
+slugs. Indicator computation is a separate ``indicator_computation`` run resolved via
 ``ghsci.indicators.planner.resolve_indicator_run_args``.
 """
 
@@ -100,7 +100,7 @@ class ResolvedApplyArgs(BaseModel):
     """Output of ``resolve_apply_args``.
 
     Apply runs are **ingest-only**: they carry the loader chain and no
-    indicator slugs. Indicator computation is a separate ``indicator_only``
+    indicator slugs. Indicator computation is a separate ``indicator_computation``
     run resolved via ``resolve_indicator_run_args``.
     """
 

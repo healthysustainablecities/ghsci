@@ -98,7 +98,7 @@ def _run(
     snap_id: Any,
     status: str,
     *,
-    kind: str = "apply",
+    kind: str = "data_preparation",
 ) -> Any:
     row = backend.run.open_run(
         project_id=pid,
@@ -221,7 +221,7 @@ def test_running_while_apply_in_flight(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_failed_indicator_run_leaves_data_state_current(tmp_path: Path) -> None:
     """``data_state`` reflects INGEST freshness only: a newer FAILED
-    ``indicator_only`` run must not flip the Explore map to "failed" (the
+    ``indicator_computation`` run must not flip the Explore map to "failed" (the
     ingested layers are intact) nor shadow the build's config hash."""
     with _client_backend(tmp_path) as (client, backend):
         pid = ProjectId(uuid4())
@@ -229,7 +229,7 @@ def test_failed_indicator_run_leaves_data_state_current(tmp_path: Path) -> None:
         _save_full_draft(backend, pid, cfg)
         snap = _snapshot(backend, pid, cfg)
         _run(backend, pid, snap.id, "succeeded")
-        _run(backend, pid, snap.id, "failed", kind="indicator_only")
+        _run(backend, pid, snap.id, "failed", kind="indicator_computation")
         body = _manifest(client, pid)
         assert body["data_state"] == "current"
         assert body["version"].startswith(snap.config_hash)
@@ -238,7 +238,7 @@ def test_failed_indicator_run_leaves_data_state_current(tmp_path: Path) -> None:
 
 @pytest.mark.e2e
 def test_succeeded_indicator_run_does_not_mask_stale_ingest(tmp_path: Path) -> None:
-    """A succeeded ``indicator_only`` run after a draft edit must not make a
+    """A succeeded ``indicator_computation`` run after a draft edit must not make a
     stale build look fresh — only an apply (ingest) run rebuilds layers."""
     with _client_backend(tmp_path) as (client, backend):
         pid = ProjectId(uuid4())
@@ -251,14 +251,14 @@ def test_succeeded_indicator_run_does_not_mask_stale_ingest(tmp_path: Path) -> N
         cfg2 = cfg.model_copy(update={"target_year": cfg.target_year + 1})
         _save_full_draft(backend, pid, cfg2)
         snap2 = _snapshot(backend, pid, cfg2)
-        _run(backend, pid, snap2.id, "succeeded", kind="indicator_only")
+        _run(backend, pid, snap2.id, "succeeded", kind="indicator_computation")
         body = _manifest(client, pid)
         assert body["data_state"] == "stale"
         assert body["version"].startswith(snap.config_hash)
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("kind", ["indicator_only", "report_only"])
+@pytest.mark.parametrize("kind", ["indicator_computation", "report_generation"])
 def test_compute_run_in_flight_is_not_building(kind: str, tmp_path: Path) -> None:
     """A non-ingest run (indicator/report) holds the project DB but does NOT
     rebuild the map. The manifest must report ``compute_running`` — NOT
@@ -309,7 +309,7 @@ def test_materialized_manifest_served_during_compute(tmp_path: Path) -> None:
         assert [layer["type_slug"] for layer in body["layers"]] == ["grid_cell"]
         assert body["compute_running"] is False
         # Still served (map stays up) while a compute holds the project DB.
-        _run(backend, pid, snap.id, "running", kind="indicator_only")
+        _run(backend, pid, snap.id, "running", kind="indicator_computation")
         body = _manifest(client, pid)
         assert [layer["type_slug"] for layer in body["layers"]] == ["grid_cell"]
         assert body["compute_running"] is True

@@ -49,7 +49,7 @@ def test_apply_emits_start_then_complete_lineage_events(
     on prepare, COMPLETE on succeeded dispatch)."""
     pid = str(uuid4())
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10", "traceparent": _VALID_TRACEPARENT},
     )
@@ -83,7 +83,7 @@ def test_apply_emits_start_then_complete_lineage_events(
 
     # Job naming convention.
     assert start.job.namespace == "ghsci"
-    assert start.job.name == f"apply.{pid}"
+    assert start.job.name == f"data_preparation.{pid}"
 
 
 @pytest.mark.e2e
@@ -157,7 +157,7 @@ def test_lineage_emit_failure_does_not_crash_orchestrator(
     client.app.state.lineage_emitter = BrokenEmitter()
 
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )

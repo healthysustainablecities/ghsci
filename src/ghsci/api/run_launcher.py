@@ -92,18 +92,18 @@ def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
     )
 
 
-def should_use_worker(deployment: Any, *, run_kind: str = "apply") -> bool:
+def should_use_worker(deployment: Any, *, run_kind: str = "data_preparation") -> bool:
     """Whether the run dispatches in a separate worker process.
 
     Kind-aware by design:
 
-    - **apply / partial_apply** → subprocess (when ``executor.apply_in_subprocess``,
+    - **apply / partial_data_preparation** → subprocess (when ``executor.apply_in_subprocess``,
       the production default): the INGEST stack is heavy + crash-prone
       (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow), so it runs in its own
       process — a crash fails only that run, not the API. An apply rebuilds the map
       anyway, so the Explore "building" state (not live layers) is what's wanted.
 
-    - **indicator_only / report_only** → ALWAYS in-process. A subprocess would open
+    - **indicator_computation / report_generation** → ALWAYS in-process. A subprocess would open
       the per-project DuckDB read-write and hold an EXCLUSIVE cross-process lock;
       DuckDB then blocks the API from even READing the file (verified: a read-only
       open fails while another process holds read-write), so the Explore map goes
@@ -117,7 +117,7 @@ def should_use_worker(deployment: Any, *, run_kind: str = "apply") -> bool:
     ``apply_in_subprocess=False``."""
     if deployment is None or not deployment.executor.apply_in_subprocess:
         return False
-    return run_kind in ("apply", "partial_apply")
+    return run_kind in ("data_preparation", "partial_data_preparation")
 
 
 def parse_wait_seconds(prefer: str | None) -> float:

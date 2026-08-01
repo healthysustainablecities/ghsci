@@ -78,7 +78,7 @@ def test_delete_in_flight_project_returns_409(tmp_path: Path) -> None:
         backend.run.open_run(
             project_id=pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={},
             scenario_id=None,
             created_by="t",

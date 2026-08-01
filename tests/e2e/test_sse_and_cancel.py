@@ -70,7 +70,7 @@ def test_sse_snapshots_then_streams_to_terminal(
     pid = str(uuid4())
 
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -119,7 +119,9 @@ def test_cancel_run_marks_remaining_tasks_cancelled(
     # We need to slip cancellation in before dispatch starts. Easiest
     # way that's race-free: call apply WITHOUT wait (fire-and-forget),
     # then immediately request cancel, then poll terminal status.
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload())
+    response = client.post(
+        f"/api/v1/projects/{pid}/data-preparation/run", json=_payload()
+    )
     assert response.status_code == 202
     run_id = response.json()["run_id"]
 
@@ -179,7 +181,7 @@ def test_cancel_already_terminal_run_is_idempotent_no_op(
 
     # Drive the run to terminal.
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )

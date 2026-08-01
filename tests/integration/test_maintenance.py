@@ -71,7 +71,7 @@ def _seed_applied_project(
     run = backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -138,7 +138,7 @@ def test_reset_blocked_by_in_flight_run(backend: DuckdbBackend) -> None:
     backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -222,7 +222,7 @@ def test_factory_reset_blocked_by_in_flight_run(
     backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -376,7 +376,7 @@ def _seed_succeeded_indicator_run(
     ir = backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="indicator_only",
+        kind="indicator_computation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -390,7 +390,7 @@ def test_analysis_state_recomputes_after_deleting_results(
     backend: DuckdbBackend, tmp_path: Path
 ) -> None:
     """After Maintenance deletes indicator results, analysis state must leave
-    "current" so the reconciler recomputes. The succeeded ``indicator_only`` run
+    "current" so the reconciler recomputes. The succeeded ``indicator_computation`` run
     row survives the delete, but the results it produced don't — a run-history-only
     check would report "current" forever and refuse to recompute."""
     from ghsci.api.analysis_state import AnalysisStateService
@@ -500,7 +500,7 @@ def test_delete_all_indicator_results_blocked_by_in_flight(
     backend.run.open_run(
         project_id=other,
         config_snapshot_id=snap.id,
-        kind="indicator_only",
+        kind="indicator_computation",
         intent_json={},
         scenario_id=None,
         created_by="t",

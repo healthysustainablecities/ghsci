@@ -79,7 +79,7 @@ def test_worker_events_replay_mirrors_in_process_dispatch(tmp_path: Path) -> Non
         run = replay.run.open_run(
             project_id=pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={},
             scenario_id=None,
             created_by="api",
@@ -95,7 +95,7 @@ def test_worker_events_replay_mirrors_in_process_dispatch(tmp_path: Path) -> Non
             id=run_id,
             project_id=pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             status="pending",
             created_by="api",
             code_version="test",

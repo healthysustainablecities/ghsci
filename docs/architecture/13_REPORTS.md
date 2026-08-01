@@ -235,7 +235,7 @@ In an orchestrator-driven apply (`12_ORCHESTRATION.md`), reports are **leaf task
 
 Reports can also be re-triggered independently of a full apply:
 
-- `POST /api/v1/projects/{id}/reports/{slug}?language=en` returns a task id. The orchestrator creates a tiny single-task run of `kind='report_only'`. Inputs are read from current canonical state.
+- `POST /api/v1/projects/{id}/reports/{slug}?language=en` returns a task id. The orchestrator creates a tiny single-task run of `kind='report_generation'`. Inputs are read from current canonical state.
 
 ## Output kinds and rendering
 

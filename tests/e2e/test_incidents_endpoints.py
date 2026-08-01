@@ -65,7 +65,7 @@ def _seed_failed_run(backend: Any) -> tuple[ProjectId, RunId, TaskId]:
     run = backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -135,7 +135,7 @@ def test_diagnostics_falls_back_to_the_run_root_for_a_task_without_one(
         run = backend.run.open_run(
             project_id=pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={},
             scenario_id=None,
             created_by="t",
@@ -195,7 +195,7 @@ def test_a_failed_task_with_no_incident_reports_unknown(tmp_path: Path) -> None:
         run = backend.run.open_run(
             project_id=pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={},
             scenario_id=None,
             created_by="t",

@@ -82,7 +82,7 @@ def _build_generation(backend: Any, project_id: ProjectId) -> MapGeneration:
     row = backend.run.open_run(
         project_id=project_id,
         config_snapshot_id=snapshot.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",

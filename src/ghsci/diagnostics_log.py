@@ -6,7 +6,7 @@ Two writers, because the two sources have genuinely different shapes:
   native GDAL/GEOS chatter and ``PYTHONFAULTHANDLER`` stack dumps, which are not
   logging records and may not even be valid UTF-8. Decoding or reformatting that
   would destroy the crash evidence it exists to preserve.
-* **In-process** runs (``indicator_only``, ``report_only``, dev applies) produce
+* **In-process** runs (``indicator_computation``, ``report_generation``, dev applies) produce
   ordinary ``LogRecord``s.
 
 Why not ``logging.handlers.RotatingFileHandler`` for either: it rotates *after*

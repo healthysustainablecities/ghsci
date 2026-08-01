@@ -4,17 +4,17 @@
 // and the bar can never disagree (same function, same query caches), without a
 // second progress mechanism.
 //
-// - indicator_only / report_only → "computed indicators": the authoritative
+// - indicator_computation / report_generation → "computed indicators": the authoritative
 //   read-model count (an indicator is computed per `isComputed`, fed by the live
 //   catalog + the run's task statuses). Denominator = catalog size.
-// - apply / partial_apply → "build steps done": terminal task count / total.
+// - apply / partial_data_preparation → "build steps done": terminal task count / total.
 import { isComputed } from '$lib/components/indicators/logical';
 import type { IndicatorListItem } from './indicators';
 import type { components } from './schema';
 
 type TaskCounts = components['schemas']['TaskCounts'];
 
-const COMPUTE_KINDS = new Set(['indicator_only', 'report_only']);
+const COMPUTE_KINDS = new Set(['indicator_computation', 'report_generation']);
 
 export type RunProgressCount = { count: number; total: number };
 
@@ -27,7 +27,7 @@ export function liveFromSteps(
 }
 
 /** Canonical headline count for a run. `items`/`live` are only consulted for
- *  compute runs; `taskCounts` only for apply runs — so callers may pass empty
+ *  compute runs; `taskCounts` only for data-preparation runs — so callers may pass empty
  *  defaults for the dimension that doesn't apply to their run kind.
  *
  *  `running` distinguishes "idle" from "a compute just started but no task status

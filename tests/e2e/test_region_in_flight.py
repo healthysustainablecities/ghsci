@@ -43,7 +43,7 @@ def test_region_blocked_only_while_subprocess_holds_db(tmp_path: Path) -> None:
         run = backend.run.open_run(  # pending ⇒ in-flight
             project_id=pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={},
             scenario_id=None,
             created_by="t",

@@ -91,7 +91,7 @@ def test_orchestrator_runs_apply_end_to_end(
     assert final.status == "succeeded"
     assert final.completed_at is not None
     assert final.started_at is not None
-    assert final.kind == "apply"
+    assert final.kind == "data_preparation"
 
     # Tasks: 2 loaders (region + raster_grid) + 1 indicator, all
     # succeeded with proper cross-DB ids recorded. Reduced from the
@@ -358,7 +358,7 @@ def test_mark_task_running_rejects_non_ready_state_transition(
     run = global_backend.run.open_run(
         project_id=project_id,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="test",
@@ -403,7 +403,7 @@ def test_list_for_run_preserves_insertion_order(
     run = global_backend.run.open_run(
         project_id=project_id,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="test",
@@ -532,16 +532,16 @@ def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
     )
 
 
-# ---- indicator_only runs (the ingest/indicator pipeline split) -----------
+# ---- indicator_computation runs (the ingest/indicator pipeline split) -----------
 
 
 @pytest.mark.integration
-def test_indicator_only_run_computes_against_prior_ingest(
+def test_indicator_computation_run_computes_against_prior_ingest(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
     """An ``Orchestrator`` with ``loader_classes=[]`` +
     ``indicator_slugs=[...]`` runs the indicator phase against the data a
-    prior ingest-only apply wrote: run kind ``indicator_only``, one
+    prior ingest-only apply wrote: run kind ``indicator_computation``, one
     ``indicator_compute`` task with NO dependencies, result rows landed."""
     global_backend, project_backend, project_id = backends
 
@@ -565,7 +565,7 @@ def test_indicator_only_run_computes_against_prior_ingest(
         with_indicator=False,
     ).run()
     assert ingest.status == "succeeded"
-    assert ingest.kind == "apply"
+    assert ingest.kind == "data_preparation"
     ingest_tasks = global_backend.task.list_for_run(ingest.id)
     assert all(t.kind == "loader_step" for t in ingest_tasks)
 
@@ -585,7 +585,7 @@ def test_indicator_only_run_computes_against_prior_ingest(
     final = orch.run()
 
     assert final.status == "succeeded"
-    assert final.kind == "indicator_only"
+    assert final.kind == "indicator_computation"
     tasks = global_backend.task.list_for_run(final.id)
     assert len(tasks) == 1
     (task,) = tasks
@@ -598,7 +598,7 @@ def test_indicator_only_run_computes_against_prior_ingest(
 
 
 @pytest.mark.integration
-def test_indicator_only_run_with_all_indicators_failed_is_failed(
+def test_indicator_computation_run_with_all_indicators_failed_is_failed(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
     """``partial_success`` means "the loader chain completed but some

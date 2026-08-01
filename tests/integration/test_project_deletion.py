@@ -55,7 +55,7 @@ def _seed_applied_project(backend: DuckdbBackend):
     run = backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -109,7 +109,7 @@ def test_delete_blocked_by_in_flight_run(backend: DuckdbBackend) -> None:
     backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",

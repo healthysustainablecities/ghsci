@@ -175,7 +175,7 @@ test('no project open → only the brand (no section nav, no switcher)', async (
 test('a run in flight shows the badge on a route that does NOT own it', async () => {
 	pageState.url.pathname = '/projects/p1/settings/general'; // does not own any run
 	activeRun.runId = 'r1';
-	activeRun.kind = 'indicator_only';
+	activeRun.kind = 'indicator_computation';
 	activeRun.status = 'running';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('run-badge')).toBeInTheDocument();
@@ -184,7 +184,7 @@ test('a run in flight shows the badge on a route that does NOT own it', async ()
 test('the badge is suppressed on the route that OWNS the run (no duplicate)', async () => {
 	pageState.url.pathname = '/projects/p1/analysis'; // the indicator run's owner route
 	activeRun.runId = 'r1';
-	activeRun.kind = 'indicator_only';
+	activeRun.kind = 'indicator_computation';
 	activeRun.status = 'running';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	expect(screen.getByTestId('run-badge').query()).toBeNull();
@@ -203,7 +203,7 @@ test('clicking the run badge always routes to the analysis workspace', async () 
 	pageState.url.pathname = '/projects/p1/settings/general';
 	activeRun.runId = 'r1';
 	activeRun.status = 'running';
-	activeRun.kind = 'apply';
+	activeRun.kind = 'data_preparation';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByTestId('run-badge').click();
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
@@ -214,7 +214,7 @@ test('an apply run on /analysis is owned there (no duplicate badge)', async () =
 	// inline, so the global badge must stay hidden (else two run pills).
 	pageState.url.pathname = '/projects/p1/analysis';
 	activeRun.runId = 'r1';
-	activeRun.kind = 'apply';
+	activeRun.kind = 'data_preparation';
 	activeRun.status = 'running';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	expect(screen.getByTestId('run-badge').query()).toBeNull();

@@ -66,7 +66,7 @@ class ProblemError(Exception):
 
 
 class InFlightConfigConflictError(ProblemError):
-    """``POST /apply`` received a config whose hash differs from the
+    """``POST /data-preparation/run`` received a config whose hash differs from the
     project's currently-in-flight run. We refuse to silently swap
     snapshots underneath the running orchestrator. Maps to RFC 9457
     409 ``in_flight_config_conflict`` so the client can wait for
@@ -119,7 +119,7 @@ class RegionResolutionError(ProblemError):
 
 class IngestRequiredError(ProblemError):
     """``POST …/indicators/run`` for a project with no successful ingest
-    (kind=``apply``) run — there is no data to compute indicators against.
+    (kind=``data_preparation``) run — there is no data to compute indicators against.
     Maps to RFC 9457 409 ``ingest_required``: build the project first."""
 
     http_status = 409

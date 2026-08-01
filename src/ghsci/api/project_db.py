@@ -28,7 +28,7 @@ from ghsci.storage.ids import ProjectId
 
 def in_flight_run(request: Request, project_id: UUID) -> Any:
     """The in-flight (pending/running) ``RunRow`` for the project — of ANY kind
-    (apply, indicator_only, report_only) — or ``None``. Use this when you need the
+    (apply, indicator_computation, report_generation) — or ``None``. Use this when you need the
     run's *kind* (e.g. the layers manifest reports an apply as "building" but an
     indicator run as "computing"). For deciding whether a READ must wait, use
     :func:`project_db_locked` instead — an in-process compute is in flight but does

@@ -1,13 +1,13 @@
 """``/api/v1/projects/{project_id}/indicators`` endpoints.
 
-Indicator computation is a separate pipeline from data ingestion: apply runs
+Indicator computation is a separate pipeline from ingestion: data-preparation runs
 are ingest-only (loader chain, no indicator tasks), and this module's
-``POST …/indicators/run`` launches a ``kind="indicator_only"`` run that
+``POST …/indicators/run`` launches a ``kind="indicator_computation"`` run that
 computes every schedulable indicator against the project's already-ingested
 curated data. The run references the **last successful ingest's** immutable
 config snapshot — no new snapshot is created.
 
-Idempotency mirrors apply's project-level guard: a second POST while an
+Idempotency mirrors data preparation's project-level guard: a second POST while an
 indicator run is in flight returns the existing run (202); any other
 in-flight run for the project is a 409 conflict.
 """
@@ -93,7 +93,7 @@ class IndicatorListItem(BaseModel):
     parameters_schema: dict[str, Any] = {}
     """JSON Schema (2020-12) of the indicator's parameter model — empty ``{}``
     for indicators that take no parameters. The UI generates a config form from
-    this; an override is validated against it at apply."""
+    this; an override is validated during data preparation."""
     computed: bool
     result_set_id: UUID | None = None
     completed_at: datetime | None = None
@@ -109,19 +109,19 @@ class IndicatorListResponse(BaseModel):
     network_mode: str
     """The travel-mode dimension the computed statuses were looked up for
     (the last successful ingest's ``street_network.profile``; before any
-    ingest, the draft's profile — or the config default — a fresh apply
+    ingest, the draft's profile — or the config default — fresh data preparation
     would use)."""
 
 
 def _indicator_identity(config_hash: str) -> str:
-    """Identity hash for an indicator-only run, derived from the ingest
+    """Identity hash for an indicator-computation run, derived from the ingest
     snapshot's ``config_hash`` under a distinct prefix so it can never
-    collide with (or replay against) an apply identity."""
+    collide with (or replay against) a data-preparation identity."""
     return tagged_digest("indicator", config_hash)
 
 
 def _draft_profile_or_default(draft: dict[str, object] | None) -> str:
-    """The travel-mode profile a fresh apply would use: the saved draft's
+    """The travel-mode profile fresh data preparation would use: the saved draft's
     ``street_network.profile`` when present and a registered profile (the
     draft is permissive partial JSON — validate before trusting), else the
     ``StreetNetworkConfig`` default."""
@@ -247,7 +247,7 @@ async def run_indicators(
     repo: ProjectConfigRepoDep,
     request: Request,
 ) -> Response:
-    """Launch an ``indicator_only`` run against the last successful ingest.
+    """Launch an ``indicator_computation`` run against the last successful ingest.
 
     - 409 ``ingest_required`` when nothing has been ingested yet.
     - 202 idempotent replay when the same indicator run is already in flight.
@@ -261,7 +261,7 @@ async def run_indicators(
 
     def _load() -> Any:
         repo.get_project(pid)  # → 404 not_found if absent
-        ingest = backend.run.latest_succeeded(pid, kind="apply")
+        ingest = backend.run.latest_succeeded(pid, kind="data_preparation")
         if ingest is None:
             raise IngestRequiredError(str(pid))
         return repo.get_snapshot(ingest.config_snapshot_id)
@@ -314,7 +314,7 @@ async def run_indicators(
         run_row, was_opened = backend.run.open_run_if_none_in_flight(
             project_id=pid,
             config_snapshot_id=snapshot.id,
-            kind="indicator_only",
+            kind="indicator_computation",
             intent_json={
                 "source": "api",
                 "identity_hash": identity,
@@ -334,7 +334,7 @@ async def run_indicators(
         # Race loser: someone opened a run between the pre-flight and here.
         return _check_in_flight(run_row)
 
-    use_worker = should_use_worker(deployment, run_kind="indicator_only")
+    use_worker = should_use_worker(deployment, run_kind="indicator_computation")
 
     def _build_job() -> WorkerJob:
         assert deployment is not None
@@ -342,7 +342,7 @@ async def run_indicators(
             run_id=run_row.id,
             project_id=pid,
             config_snapshot_id=snapshot.id,
-            run_kind="indicator_only",
+            run_kind="indicator_computation",
             config_json=config.model_dump_json(),
             deployment_json=deployment.model_dump_json(),
             scratch_dir=str(paths.scratch_root),
@@ -354,7 +354,7 @@ async def run_indicators(
         )
 
     def _build_orch() -> tuple[Orchestrator, Any]:
-        # In-process (indicator_only) so the API can read the project DB
+        # In-process (indicator_computation) so the API can read the project DB
         # concurrently (MVCC) — the Explore map stays readable while indicators
         # compute. Reuses the project_backend opened for the pre-resolve.
         orch = Orchestrator(
@@ -384,7 +384,7 @@ async def run_indicators(
 
     # Worker-vs-in-process launch + best-effort fail-marking is shared with the
     # apply route (run_launcher.launch_run) so the two paths can't drift. An
-    # indicator_only run uses the in-process path (shared API connection) by
+    # indicator_computation run uses the in-process path (shared API connection) by
     # default; ``should_use_worker`` returns False for this kind.
     orch, handle, run_row = await gate.run(
         lambda: launch_run(

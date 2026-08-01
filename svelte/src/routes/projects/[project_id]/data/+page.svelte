@@ -69,7 +69,7 @@
 			refreshRunId = (data as { run_id: string }).run_id;
 			// Register with the global tracker so the top-bar badge + completion toast
 			// follow this apply across routes (consistent with Explore + Indicators).
-			activeRun.track(refreshRunId, 'apply', projectStore.id);
+			activeRun.track(refreshRunId, 'data_preparation', projectStore.id);
 		} finally {
 			posting = false;
 		}

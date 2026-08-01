@@ -127,12 +127,12 @@ class LayersManifestResponse(BaseModel):
     can't read layers. The Explore UI shows a "building" state with per-step
     progress and polls until it clears (then layers appear)."""
     compute_running: bool = False
-    """True while a NON-ingest run (indicator_only / report_only) holds the
+    """True while a NON-ingest run (indicator_computation / report_generation) holds the
     project DB. The map data is current — only the per-project DB is momentarily
     locked — so ``data_state`` stays at its real verdict (typically ``current``)
     and the materialized layer list is still served. The Explore UI keeps the
     map and shows a subtle "indicators computing" hint; it must NOT follow this
-    run's steps (that's the apply-only ``running`` path). Orthogonal to
+    run's steps (that's the data-preparation ``running`` path). Orthogonal to
     ``pipeline_running`` (mutually exclusive: runs are serialized per project)."""
     data_state: AnalysisStatus = "current"
     """Map-freshness verdict (the ``map_layers`` component of Analysis State,

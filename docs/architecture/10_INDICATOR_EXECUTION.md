@@ -43,7 +43,7 @@ sequenceDiagram
 
 ## How indicator execution is triggered
 
-An indicator computation is triggered as part of a project apply: the orchestrator (see `12_ORCHESTRATION.md`) creates one `indicator_compute` task per indicator request, and at task dispatch time invokes the planner described below. Direct API calls to compute a single indicator outside an apply are also supported but go through the same planner → worker → kernel path; the orchestrator just creates a single-task `indicator_only` run for those cases.
+An indicator computation is triggered as part of a project apply: the orchestrator (see `12_ORCHESTRATION.md`) creates one `indicator_compute` task per indicator request, and at task dispatch time invokes the planner described below. Direct API calls to compute a single indicator outside an apply are also supported but go through the same planner → worker → kernel path; the orchestrator just creates a single-task `indicator_computation` run for those cases.
 
 The planner therefore does not own scheduling or concurrency — those belong to the orchestrator. The planner owns only the metadata work: DAG-of-canonical-inputs resolution and fingerprint computation for one indicator request.
 
@@ -232,7 +232,7 @@ The scenario data model + worker plumbing are implemented in v1 (the authoring/c
 
 How `scenario_id` flows through a run:
 
-1. **Request.** The API surface accepts an optional `scenario_id` on `POST /api/v1/projects/{id}/apply` and on indicator-only requests. The orchestrator stamps it on the `runs.scenario_id` field at run creation time.
+1. **Request.** The API surface accepts an optional `scenario_id` on `POST /api/v1/projects/{id}/data-preparation/run` and on indicator-only requests. The orchestrator stamps it on the `runs.scenario_id` field at run creation time.
 2. **Planner.** Reads `scenario_id` from the run. Resolves any scenario-level parameter overrides (from `catalog.scenario` plus the project config snapshot). Includes `scenario_id` in `input_fingerprint` composition (see `06_CANONICAL_DATA_MODEL.md`), so two runs against different scenarios never collide on cache reuse.
 3. **Worker.** Passes `scenario_id` to every repository read. The repositories apply the scenario overlay automatically — resolving the ancestor chain via `ScenarioRepository.resolve_ancestor_chain`, unioning baseline with scenario adds, filtering removes, applying overrides — and return the unified view. Application code never composes overlays manually.
 4. **Result set.** The worker stamps `scenario_id` on the `indicator_result_set` row it opens. The duplicate-run guard composite key includes `scenario_id`.

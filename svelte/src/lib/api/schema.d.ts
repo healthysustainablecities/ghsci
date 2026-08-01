@@ -205,7 +205,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/apply": {
+    "/api/v1/projects/{project_id}/data-preparation/run": {
         parameters: {
             query?: never;
             header?: never;
@@ -214,8 +214,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply */
-        post: operations["apply_api_v1_projects__project_id__apply_post"];
+        /** Run Data Preparation */
+        post: operations["run_data_preparation_api_v1_projects__project_id__data_preparation_run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -464,7 +464,7 @@ export interface paths {
         };
         /**
          * Get In Flight Run
-         * @description The run (of ANY kind — apply / indicator_only / report_only) currently
+         * @description The run (of any kind) currently
          *     pending or running for this project, or ``null`` when idle. The web app calls
          *     this on load / project-open to **re-attach** its cross-route run tracker to a
          *     job already in flight (the durable run keeps executing in its worker
@@ -877,7 +877,7 @@ export interface paths {
         put?: never;
         /**
          * Run Indicators
-         * @description Launch an ``indicator_only`` run against the last successful ingest.
+         * @description Launch an ``indicator_computation`` run against the last successful ingest.
          *
          *     - 409 ``ingest_required`` when nothing has been ingested yet.
          *     - 202 idempotent replay when the same indicator run is already in flight.
@@ -1025,8 +1025,8 @@ export interface paths {
          * Run Analysis
          * @description Reconcile the project toward ``current`` by launching the next run.
          *
-         *     Map layers stale/missing → ``apply`` (worker, build page). Otherwise, only
-         *     indicators stale → ``indicator_only`` (in-process, map stays live). Already
+         *     Map layers stale/missing → ``data_preparation`` (worker, build page). Otherwise, only
+         *     indicators stale → ``indicator_computation`` (in-process, map stays live). Already
          *     current or config incomplete → launch nothing.
          */
         post: operations["run_analysis_api_v1_projects__project_id__analysis_run_post"];
@@ -1334,40 +1334,6 @@ export interface components {
             /** Active Run Id */
             active_run_id?: string | null;
         };
-        /** ApplyResponse */
-        ApplyResponse: {
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /**
-             * Snapshot Id
-             * Format: uuid
-             */
-            snapshot_id: string;
-            /** Config Hash */
-            config_hash: string;
-            /** Config Version */
-            config_version: number;
-            /** Code Version */
-            code_version: string;
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "pending" | "running" | "succeeded" | "partial_success" | "failed" | "cancelled";
-            /**
-             * Idempotent Replayed
-             * @default false
-             */
-            idempotent_replayed: boolean;
-        };
         /**
          * AssetItem
          * @description One file asset + its source's citation block.
@@ -1544,6 +1510,40 @@ export interface components {
             attributes: {
                 [key: string]: unknown;
             };
+        };
+        /** DataPreparationRunResponse */
+        DataPreparationRunResponse: {
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Config Hash */
+            config_hash: string;
+            /** Config Version */
+            config_version: number;
+            /** Code Version */
+            code_version: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "succeeded" | "partial_success" | "failed" | "cancelled";
+            /**
+             * Idempotent Replayed
+             * @default false
+             */
+            idempotent_replayed: boolean;
         };
         /**
          * DraftBody
@@ -2643,7 +2643,7 @@ export interface operations {
             };
         };
     };
-    apply_api_v1_projects__project_id__apply_post: {
+    run_data_preparation_api_v1_projects__project_id__data_preparation_run_post: {
         parameters: {
             query?: {
                 refresh?: boolean;
@@ -2662,7 +2662,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApplyResponse"];
+                    "application/json": components["schemas"]["DataPreparationRunResponse"];
                 };
             };
             /** @description Validation Error */

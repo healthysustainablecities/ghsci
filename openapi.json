@@ -341,13 +341,13 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/apply": {
+    "/api/v1/projects/{project_id}/data-preparation/run": {
       "post": {
         "tags": [
           "projects"
         ],
-        "summary": "Apply",
-        "operationId": "apply_api_v1_projects__project_id__apply_post",
+        "summary": "Run Data Preparation",
+        "operationId": "run_data_preparation_api_v1_projects__project_id__data_preparation_run_post",
         "parameters": [
           {
             "name": "project_id",
@@ -376,7 +376,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApplyResponse"
+                  "$ref": "#/components/schemas/DataPreparationRunResponse"
                 }
               }
             }
@@ -910,7 +910,7 @@
           "runs"
         ],
         "summary": "Get In Flight Run",
-        "description": "The run (of ANY kind \u2014 apply / indicator_only / report_only) currently\npending or running for this project, or ``null`` when idle. The web app calls\nthis on load / project-open to **re-attach** its cross-route run tracker to a\njob already in flight (the durable run keeps executing in its worker\nregardless of the UI \u2014 this just lets the UI find it again). Runs are\nserialized per project, so there is at most one.",
+        "description": "The run (of any kind) currently\npending or running for this project, or ``null`` when idle. The web app calls\nthis on load / project-open to **re-attach** its cross-route run tracker to a\njob already in flight (the durable run keeps executing in its worker\nregardless of the UI \u2014 this just lets the UI find it again). Runs are\nserialized per project, so there is at most one.",
         "operationId": "get_in_flight_run_api_v1_projects__project_id__runs_in_flight_get",
         "parameters": [
           {
@@ -1611,7 +1611,7 @@
           "indicators"
         ],
         "summary": "Run Indicators",
-        "description": "Launch an ``indicator_only`` run against the last successful ingest.\n\n- 409 ``ingest_required`` when nothing has been ingested yet.\n- 202 idempotent replay when the same indicator run is already in flight.\n- 409 ``in_flight_config_conflict`` when any *other* run is in flight.\n- 422 ``no_schedulable_indicators`` when the ingested state satisfies no\n  registered indicator's inputs (no run row is opened).",
+        "description": "Launch an ``indicator_computation`` run against the last successful ingest.\n\n- 409 ``ingest_required`` when nothing has been ingested yet.\n- 202 idempotent replay when the same indicator run is already in flight.\n- 409 ``in_flight_config_conflict`` when any *other* run is in flight.\n- 422 ``no_schedulable_indicators`` when the ingested state satisfies no\n  registered indicator's inputs (no run row is opened).",
         "operationId": "run_indicators_api_v1_projects__project_id__indicators_run_post",
         "parameters": [
           {
@@ -1932,7 +1932,7 @@
           "analysis"
         ],
         "summary": "Run Analysis",
-        "description": "Reconcile the project toward ``current`` by launching the next run.\n\nMap layers stale/missing \u2192 ``apply`` (worker, build page). Otherwise, only\nindicators stale \u2192 ``indicator_only`` (in-process, map stays live). Already\ncurrent or config incomplete \u2192 launch nothing.",
+        "description": "Reconcile the project toward ``current`` by launching the next run.\n\nMap layers stale/missing \u2192 ``data_preparation`` (worker, build page). Otherwise, only\nindicators stale \u2192 ``indicator_computation`` (in-process, map stays live). Already\ncurrent or config incomplete \u2192 launch nothing.",
         "operationId": "run_analysis_api_v1_projects__project_id__analysis_run_post",
         "parameters": [
           {
@@ -2637,66 +2637,6 @@
         ],
         "title": "AnalysisState"
       },
-      "ApplyResponse": {
-        "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "snapshot_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Snapshot Id"
-          },
-          "config_hash": {
-            "type": "string",
-            "title": "Config Hash"
-          },
-          "config_version": {
-            "type": "integer",
-            "title": "Config Version"
-          },
-          "code_version": {
-            "type": "string",
-            "title": "Code Version"
-          },
-          "run_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Run Id"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "running",
-              "succeeded",
-              "partial_success",
-              "failed",
-              "cancelled"
-            ],
-            "title": "Status"
-          },
-          "idempotent_replayed": {
-            "type": "boolean",
-            "title": "Idempotent Replayed",
-            "default": false
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "project_id",
-          "snapshot_id",
-          "config_hash",
-          "config_version",
-          "code_version",
-          "run_id",
-          "status"
-        ],
-        "title": "ApplyResponse"
-      },
       "AssetItem": {
         "properties": {
           "id": {
@@ -3120,6 +3060,66 @@
           "attributes"
         ],
         "title": "CurrentRegionResponse"
+      },
+      "DataPreparationRunResponse": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Snapshot Id"
+          },
+          "config_hash": {
+            "type": "string",
+            "title": "Config Hash"
+          },
+          "config_version": {
+            "type": "integer",
+            "title": "Config Version"
+          },
+          "code_version": {
+            "type": "string",
+            "title": "Code Version"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "partial_success",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "idempotent_replayed": {
+            "type": "boolean",
+            "title": "Idempotent Replayed",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "snapshot_id",
+          "config_hash",
+          "config_version",
+          "code_version",
+          "run_id",
+          "status"
+        ],
+        "title": "DataPreparationRunResponse"
       },
       "DraftBody": {
         "properties": {

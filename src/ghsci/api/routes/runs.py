@@ -382,7 +382,7 @@ async def list_project_runs(
 
 @project_runs_router.get("/{project_id}/runs/in-flight", status_code=status.HTTP_200_OK)
 async def get_in_flight_run(project_id: UUID, request: Request) -> RunResponse | None:
-    """The run (of ANY kind — apply / indicator_only / report_only) currently
+    """The run (of any kind) currently
     pending or running for this project, or ``null`` when idle. The web app calls
     this on load / project-open to **re-attach** its cross-route run tracker to a
     job already in flight (the durable run keeps executing in its worker

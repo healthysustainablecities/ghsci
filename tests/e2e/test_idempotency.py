@@ -1,4 +1,4 @@
-"""Tier 5 — Idempotency-Key behavior on POST /api/v1/projects/{id}/apply."""
+"""Tier 5 — Idempotency-Key behavior on POST /api/v1/projects/{id}/data-preparation/run."""
 
 from __future__ import annotations
 
@@ -36,7 +36,9 @@ def test_missing_idempotency_key_is_allowed(
     client: TestClient, stub_apply_chain
 ) -> None:
     pid = str(uuid4())
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload())
+    response = client.post(
+        f"/api/v1/projects/{pid}/data-preparation/run", json=_payload()
+    )
     assert response.status_code == 202
     assert "idempotent-replayed" not in response.headers
 
@@ -48,11 +50,11 @@ def test_retry_with_same_key_returns_cached_body(
     pid = str(uuid4())
     headers = {"Idempotency-Key": _KEY_A}
     first = client.post(
-        f"/api/v1/projects/{pid}/apply", json=_payload(), headers=headers
+        f"/api/v1/projects/{pid}/data-preparation/run", json=_payload(), headers=headers
     )
     assert first.status_code == 202
     second = client.post(
-        f"/api/v1/projects/{pid}/apply", json=_payload(), headers=headers
+        f"/api/v1/projects/{pid}/data-preparation/run", json=_payload(), headers=headers
     )
     assert second.status_code == 202
     assert second.headers.get("idempotent-replayed") == "true"
@@ -66,12 +68,16 @@ def test_same_key_different_body_returns_409_conflict(
     pid = str(uuid4())
     headers = {"Idempotency-Key": _KEY_A}
     first = client.post(
-        f"/api/v1/projects/{pid}/apply", json=_payload(year=2024), headers=headers
+        f"/api/v1/projects/{pid}/data-preparation/run",
+        json=_payload(year=2024),
+        headers=headers,
     )
     assert first.status_code == 202
 
     conflict = client.post(
-        f"/api/v1/projects/{pid}/apply", json=_payload(year=2025), headers=headers
+        f"/api/v1/projects/{pid}/data-preparation/run",
+        json=_payload(year=2025),
+        headers=headers,
     )
     assert conflict.status_code == 409
     body = conflict.json()
@@ -85,12 +91,12 @@ def test_distinct_keys_create_distinct_snapshots(
 ) -> None:
     pid = str(uuid4())
     a = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(year=2024),
         headers={"Idempotency-Key": _KEY_A},
     ).json()
     b = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(year=2024),
         headers={"Idempotency-Key": _KEY_B},
     ).json()
@@ -104,7 +110,7 @@ def test_invalid_idempotency_key_returns_problem_json(
 ) -> None:
     pid = str(uuid4())
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Idempotency-Key": "not-a-uuid"},
     )

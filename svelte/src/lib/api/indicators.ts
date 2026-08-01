@@ -65,7 +65,7 @@ export type IndicatorRun = {
  *
  *  `staleTime: Infinity` so a fetch while an APPLY holds the DB (computed reads
  *  false) can't clobber the last-known state. But while an in-process
- *  `indicator_only`/`report_only` run is in flight the per-project DB is readable
+ *  `indicator_computation`/`report_generation` run is in flight the per-project DB is readable
  *  via MVCC, so we POLL (`refetchInterval`) to track committed result-sets live —
  *  this is the authoritative progress source (replacing the lossy SSE task tally).
  *  The reactive options thunk re-runs when `activeRun.running`/`kind` change, so
@@ -74,7 +74,7 @@ export function projectIndicatorsQuery(projectId: () => string) {
 	return createQuery(() => {
 		const computeRunning =
 			activeRun.running &&
-			(activeRun.kind === 'indicator_only' || activeRun.kind === 'report_only');
+			(activeRun.kind === 'indicator_computation' || activeRun.kind === 'report_generation');
 		return {
 			queryKey: queryKeys.projectIndicators(projectId()),
 			enabled: browser && !!projectId(),
@@ -93,7 +93,7 @@ export function projectIndicatorsQuery(projectId: () => string) {
 	});
 }
 
-/** Launch the `indicator_only` run. Returns the raw response so callers can
+/** Launch the `indicator_computation` run. Returns the raw response so callers can
  *  branch on 409 `ingest_required` / 422 `no_schedulable_indicators`. */
 export async function triggerIndicatorRun(projectId: string) {
 	return api.POST('/api/v1/projects/{project_id}/indicators/run', {

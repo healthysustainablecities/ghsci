@@ -6,7 +6,7 @@ This document defines how a GHSCI project apply executes end-to-end: the run mod
 
 ## Quick reference
 
-**One project apply = one row in `runs` = a DAG of `tasks`.** Current v1 `apply` runs schedule loader-invocation tasks; each task opens one `ingestion_run` carrying the loader's declared transformation steps. `indicator_only` runs schedule indicator computation tasks, each producing an `indicator_result_set`. Both task kinds can emit OpenLineage events.
+**One project apply = one row in `runs` = a DAG of `tasks`.** Current v1 `data_preparation` runs schedule loader-invocation tasks; each task opens one `ingestion_run` carrying the loader's declared transformation steps. `indicator_computation` runs schedule indicator computation tasks, each producing an `indicator_result_set`. Both task kinds can emit OpenLineage events.
 
 **Architectural rules at a glance:**
 
@@ -21,7 +21,7 @@ This document defines how a GHSCI project apply executes end-to-end: the run mod
 - **Pluggable executor.** The v1 implementation is in-process (asyncio + ProcessPool + DuckDB-backed state). The `Orchestrator` port has ~10 methods; v2 may swap in Celery/Dagster/Prefect behind the same port.
 - **Single Python process deployment.** No broker, no scheduler daemon, no separate webserver — the orchestrator runs inside the FastAPI process.
 
-**API surface:** `POST /projects/{id}/apply`, `GET /runs/{id}`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `GET /projects/{id}/runs`, `GET /runs/{id}/tasks/{task_id}`.
+**API surface:** `POST /projects/{id}/data-preparation/run`, `GET /runs/{id}`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`, `GET /projects/{id}/runs`, `GET /runs/{id}/tasks/{task_id}`.
 
 The architectural commitment is the **orchestration contract** — what every conformant orchestrator implementation must provide. The v1 reference implementation is custom in-process Python (asyncio + ProcessPoolExecutor + DuckDB), chosen so GHSCI can be deployed without any standalone server, broker, scheduler, or daemon process.
 
@@ -80,7 +80,7 @@ flowchart TD
 | `id` | uuid | run identifier |
 | `project_id` | uuid → `projects.id` | scope |
 | `config_snapshot_id` | uuid → `project_config_snapshots.id` | reproducibility anchor |
-| `kind` | enum | `apply` (**ingest-only**: the loader chain, no indicator tasks — the ingest half of the single Run analysis command) \| `partial_apply` (reserved: subset re-ingest) \| `indicator_only` (indicator computation against already-ingested state; launched by `POST …/indicators/run`, referencing the last successful ingest's snapshot — no new snapshot) |
+| `kind` | enum | `data_preparation` (**ingest-only**: the loader chain, no indicator tasks — the ingest half of the single Run analysis command) \| `partial_data_preparation` (reserved: subset re-ingest) \| `indicator_computation` (indicator computation against already-ingested state; launched by `POST …/indicators/run`, referencing the last successful ingest's snapshot — no new snapshot) |
 | `intent_json` | json | the resolved selection of loaders + indicators for this run; audit-only, planner uses the snapshot |
 | `scenario_id` | uuid \| null | baseline = NULL; **active in v1**. References `catalog.scenario.id`. Flows from this column to every task's canonical output record (`ingestion_run.scenario_id`, `indicator_result_set.scenario_id`) and into all repository reads dispatched by the run. |
 | `status` | enum | `pending`, `running`, `succeeded`, `partial_success`, `failed`, `cancelled` |
@@ -129,8 +129,8 @@ Run
   project_id                        UUID
   config_snapshot_id                UUID
   scenario_id                       UUID | None        # baseline = None
-  kind                              Literal["apply", "partial_apply",
-                                            "indicator_only", "report_only"]
+  kind                              Literal["data_preparation", "partial_data_preparation",
+                                            "indicator_computation", "report_generation"]
   intent                            RunIntent          # see below
 
   status                            Literal["pending", "running",
@@ -276,7 +276,7 @@ OrchestrationEvent  (tagged union; discriminator = "event")
 
 `ProblemDetails` is the RFC 9457 shape from `17_API_DESIGN.md`; reused so the SDK has one error type across the whole API.
 
-### Request body for `POST /api/v1/projects/{id}/apply`
+### Request body for `POST /api/v1/projects/{id}/data-preparation/run`
 
 The apply handler takes **the full `ProjectConfig`** as its request body (parsed
 and completeness-validated at apply, then frozen as an immutable snapshot — see
@@ -296,8 +296,8 @@ body fingerprint is the `ProjectConfig` hash, not a separate body field.
 ### Closed enums
 
 ```text
-RunKind        = Literal["apply", "partial_apply",
-                         "indicator_only", "report_only"]
+RunKind        = Literal["data_preparation", "partial_data_preparation",
+                         "indicator_computation", "report_generation"]
 
 RunStatus      = Literal["pending", "running", "succeeded",
                          "partial_success", "failed", "cancelled"]
@@ -318,9 +318,9 @@ These enums are closed and defined in code. (The catalog API's `GET /api/v1/cata
 Since the **ingest/indicator split** (see "Quick reference" and the `runs.kind`
 table), the two run kinds build two different DAGs:
 
-- **`apply` runs are loader-only** — the resolved loader chain, **zero indicator
+- **`data_preparation` runs are loader-only** — the resolved loader chain, **zero indicator
   tasks** (the ingest half of the single Run analysis command).
-- **`indicator_only` runs are indicator-only** — they reference the last
+- **`indicator_computation` runs are indicator-only** — they reference the last
   successful ingest's snapshot (no new ingest) and schedule indicators whose
   inputs are satisfied by prior project state, resolved by
   `resolve_indicator_run_args` (`src/ghsci/indicators/planner.py`) probing the
@@ -329,9 +329,9 @@ table), the two run kinds build two different DAGs:
 ```mermaid
 flowchart TD
     snap["config_snapshot"] --> kind{"run.kind"}
-    kind -->|apply| lchain["Resolve loader chain<br/>(ProjectConfig → loaders + sources)"]
+    kind -->|data_preparation| lchain["Resolve loader chain<br/>(ProjectConfig → loaders + sources)"]
     lchain --> steps["Expand loaders to loader tasks<br/>(current v1: one task per loader invocation,<br/>NO indicator tasks)"]
-    kind -->|indicator_only| probe["resolve_indicator_run_args<br/>(probe prior features / observations / result-sets)"]
+    kind -->|indicator_computation| probe["resolve_indicator_run_args<br/>(probe prior features / observations / result-sets)"]
     probe --> rev1["Reverse-walk indicator dependencies<br/>(IndicatorResultInput chain)"]
     rev1 --> ind_tasks["One task per schedulable indicator"]
     steps --> edges["Compute edges from input/output<br/>relationships"]
@@ -342,7 +342,7 @@ flowchart TD
     topo --> ready["Mark leaf tasks 'ready'"]
 ```
 
-Algorithm, **`apply` (loader-only)**:
+Algorithm, **`data_preparation` (loader-only)**:
 
 1. Resolve the loader chain for the snapshot (`ProjectConfig` → loaders + sources + params per integration_role).
 2. Expand each included loader into one task per loader invocation. The task runs that loader's declared `transformation_steps` in order.
@@ -350,7 +350,7 @@ Algorithm, **`apply` (loader-only)**:
 4. Detect cycles defensively (sync should already reject; this is defense in depth).
 5. Persist all `tasks` rows under the new `run_id`. Mark tasks with no incomplete predecessors as `ready`.
 
-Algorithm, **`indicator_only` (indicator-only)**:
+Algorithm, **`indicator_computation` (indicator-only)**:
 
 1. `resolve_indicator_run_args` selects schedulable slugs by probing the **actual** features / observations / result-sets a prior ingest wrote — not a stored selection.
 2. Resolve the *transitive closure* of indicator dependencies: for each indicator, include all `IndicatorResultInput` upstream indicators recursively. (The loader inputs are already satisfied by the referenced ingest; this run adds no loader tasks.)
@@ -359,7 +359,7 @@ Algorithm, **`indicator_only` (indicator-only)**:
 5. Compute edges: an indicator depends on the indicators referenced by its `IndicatorResultInput`s.
 6. Detect cycles defensively, then persist all `tasks` rows under the new `run_id` and mark leaf tasks `ready`.
 
-DAG construction is **read-only against the project spatial DB**: it inspects synced indicator metadata, the loader registry, and (for `indicator_only`) prior canonical state, but writes no canonical rows. All writes are to the orchestration DB.
+DAG construction is **read-only against the project spatial DB**: it inspects synced indicator metadata, the loader registry, and (for `indicator_computation`) prior canonical state, but writes no canonical rows. All writes are to the orchestration DB.
 
 ## Execution semantics
 
@@ -456,14 +456,14 @@ All endpoints under `/api/v1`. Pydantic-modelled request/response shapes; OpenAP
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/projects/{id}/apply` | Trigger a project apply (ingest-only). Body: the full `ProjectConfig`. Query: `refresh: bool` (cache-bust). `scenario_id` is currently hardcoded `None` (scenarios parked — slice 2c). Returns `{run_id}`. Idempotent against an in-flight `running` run for the same `(project_id, scenario_id)` — returns the existing run rather than starting a new one. |
+| `POST` | `/projects/{id}/data-preparation/run` | Trigger a project apply (ingest-only). Body: the full `ProjectConfig`. Query: `refresh: bool` (cache-bust). `scenario_id` is currently hardcoded `None` (scenarios parked — slice 2c). Returns `{run_id}`. Idempotent against an in-flight `running` run for the same `(project_id, scenario_id)` — returns the existing run rather than starting a new one. |
 | `GET` | `/runs/{run_id}` | Run state + task list. Pageable task list with status counts. |
 | `GET` | `/runs/{run_id}/events` | SSE stream of `task_started`, `task_completed`, `task_failed`, `task_skipped`, `run_completed` events. Used by the SvelteKit run-detail page. |
 | `POST` | `/runs/{run_id}/cancel` | Returns 202; cancellation is asynchronous (cooperative). |
 | `GET` | `/projects/{id}/runs?limit=…&since=…` | Paginated run history. |
 | `GET` | `/runs/{run_id}/tasks/{task_id}` | Detail for one task, including the linked `ingestion_run_id` / `indicator_result_set_id` and any quarantine summary. |
 
-The `apply` endpoint is **idempotent at the project level** in v1: only one `running` or `pending` run per `(project_id, scenario_id)` may exist at a time. A second `POST /apply` while one is in flight returns the existing run. v2 may relax this to allow concurrent applies for different scenarios.
+The `data_preparation` endpoint is **idempotent at the project level** in v1: only one `running` or `pending` run per `(project_id, scenario_id)` may exist at a time. A second `POST /data-preparation/run` while one is in flight returns the existing run. v2 may relax this to allow concurrent applies for different scenarios.
 
 ## SSE event stream
 
@@ -536,7 +536,7 @@ The architectural commitment is the contract above. The v1 implementation is cus
 
   src/ghsci/indicators/
     planner.py          # schedulable-indicator resolution (probes prior
-                        # project state for indicator_only runs)
+                        # project state for indicator_computation runs)
   ```
 
 - **Lines of code (target)**: ~600–900 LOC for the orchestrator core, not counting the DAG-construction logic which is bounded by indicator/ loader catalog size and is covered by the existing typed metadata.
@@ -554,7 +554,7 @@ class Orchestrator(Protocol):
         *,
         project_id: ProjectId,
         snapshot_id: ConfigSnapshotId,
-        kind: Literal["apply", "partial_apply", "indicator_only", "report_only"],
+        kind: Literal["data_preparation", "partial_data_preparation", "indicator_computation", "report_generation"],
         scenario_id: ScenarioId | None = None,
         created_by: str,
     ) -> RunId: ...
@@ -694,7 +694,7 @@ The orchestration contract is validated when:
 2. **Resume.** Killing the process mid-apply leaves the run with some `succeeded` tasks and some `running` tasks. Re-issuing the apply transitions `running` tasks to `failed` (orphan detection on restart) and creates a new run that reuses canonical records where available, re-running loader bodies as needed to reconstruct in-memory downstream inputs.
 3. **Partial success.** Forcing one non-critical indicator to fail results in `partial_success` with other indicators' results present and queryable.
 4. **Cancellation.** `POST /runs/{id}/cancel` during a long-running task transitions in-flight tasks to `cancelled` within one cooperative-checkpoint window (≤ several seconds for typical work).
-5. **Idempotent re-apply.** Re-issuing an `apply` for an unchanged snapshot creates a new run whose loader tasks reuse the same logical `ingestion_run` identities while re-executing the loader bodies in current v1; indicator tasks can skip execution when their result-set fingerprint already exists.
+5. **Idempotent re-apply.** Re-issuing an `data_preparation` for an unchanged snapshot creates a new run whose loader tasks reuse the same logical `ingestion_run` identities while re-executing the loader bodies in current v1; indicator tasks can skip execution when their result-set fingerprint already exists.
 6. **No standalone process.** `pip install -e .` and `uvicorn ghsci.api:create_app --factory` is sufficient to run the entire orchestrator. No Redis, no broker, no scheduler daemon.
 
 ## Cross-references

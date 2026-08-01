@@ -42,7 +42,7 @@ All M6 territory. M5 ships the underlying loader-runner + indicator-worker chain
 
 | # | Claim | Status | Where it lands |
 |---|---|---|---|
-| 13 | End-to-end apply (POST /api/v1/projects/{id}/apply → run_id) | **closed in M6** | see `M6_ACCEPTANCE.md` |
+| 13 | End-to-end apply (POST /api/v1/projects/{id}/data-preparation/run → run_id) | **closed in M6** | see `M6_ACCEPTANCE.md` |
 | 14 | Task DAG construction visible at GET /runs/{id}/tasks | **closed in M6** | see `M6_ACCEPTANCE.md` |
 | 15 | Resume after partial failure (kill -9 mid-apply) | **closed in M6** | see `M6_ACCEPTANCE.md` |
 | 16 | Cancellation transitions tasks within ≤ 10s | **closed in M6** | see `M6_ACCEPTANCE.md` |
@@ -75,7 +75,7 @@ All M6 territory. M5 ships the underlying loader-runner + indicator-worker chain
 
 M5 ships every claim that's verifiable without M6's orchestration API surface. The deferred-to-M6 claims are explicit:
 
-* `POST /api/v1/projects/{id}/apply` (the HTTP wrapper around the loader runner + indicator worker)
+* `POST /api/v1/projects/{id}/data-preparation/run` (the HTTP wrapper around the loader runner + indicator worker)
 * SSE event stream + cancellation + resume drills
 * OpenLineage emission
 

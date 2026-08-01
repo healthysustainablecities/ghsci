@@ -357,7 +357,7 @@ def test_optional_inputs_do_not_block_scheduling(empty_backend: Any) -> None:
     assert "req_ir" not in schedulable
 
 
-# ---- resolve_indicator_run_args (the indicator_only run's planner) --------
+# ---- resolve_indicator_run_args (the indicator_computation run's planner) --------
 
 
 def test_indicator_run_args_empty_project_schedules_nothing(

@@ -503,7 +503,7 @@ class DuckdbBackend:
         project_id: ProjectId,
         config: Any,
         *,
-        kind: Any = "apply",
+        kind: Any = "data_preparation",
         intent_json: dict[str, Any],
         scenario_id: Any,
         created_by: str,
