@@ -308,6 +308,17 @@ class SqliteWorkflowRepository:
         )
         return None if row is None else _to_phase(row)
 
+    def set_phase_ready(self, phase_run_id: str) -> bool:
+        return (
+            execute(
+                self._con,
+                "UPDATE phase_runs SET status = 'ready' WHERE id = ? "
+                "AND status IN ('pending', 'blocked')",
+                (to_uuid_text(phase_run_id),),
+            )
+            == 1
+        )
+
     def claim_phase_start(
         self, phase_run_id: str, *, now: datetime, fingerprint: str | None
     ) -> bool:

@@ -1,0 +1,441 @@
+"""Tier 3 — the workflow engine against a real control plane.
+
+Not fakes: the engine's whole job is to be correct about *stored* state under
+concurrent callers, and a fake repository would agree with whatever the engine
+believed. These run against real SQLite so the claims are the real claims.
+
+The scenario that motivates the whole design is
+:func:`test_a_workflow_runs_data_preparation_then_indicators`: the browser is
+not involved anywhere in it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
+from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.workflow.engine import LaunchRequest, WorkflowExecutionEngine
+from ghsci.workflow.registry import build_default_registry
+
+pytestmark = pytest.mark.contract
+
+NOW = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+DATA = "data_preparation"
+INDICATORS = "indicator_computation"
+
+
+def _impl() -> dict[str, Any]:
+    return {
+        "planner": lambda **kwargs: None,
+        "launcher": lambda **kwargs: None,
+        "fingerprint": lambda **kwargs: "fp",
+        "output_validator": lambda **kwargs: None,
+    }
+
+
+class _Launcher:
+    """Records what it was asked to start, and can be told to fail."""
+
+    def __init__(self) -> None:
+        self.started: list[str] = []
+        self.explode = False
+
+    def __call__(self, request: LaunchRequest) -> None:
+        if self.explode:
+            raise RuntimeError("spawn failed")
+        self.started.append(request.phase.phase_key)
+
+
+@pytest.fixture
+def plane(tmp_path: Path) -> Iterator[SqliteControlPlane]:
+    instance = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        yield instance
+    finally:
+        instance.close()
+
+
+@pytest.fixture
+def launcher() -> _Launcher:
+    return _Launcher()
+
+
+@pytest.fixture
+def engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionEngine:
+    return WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=launcher,
+        boot_id="boot-1",
+        now=lambda: NOW,
+    )
+
+
+@pytest.fixture
+def project(plane: SqliteControlPlane) -> str:
+    pid = str(uuid4())
+    plane.project_config.save_draft(pid, name="LP", codename="lp", config={})
+    return pid
+
+
+def _workflow(
+    plane: SqliteControlPlane, project_id: str, *, stop_after_phase: bool = False
+) -> WorkflowRunRow:
+    return plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=project_id,
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase=INDICATORS,
+            force=False,
+            stop_after_phase=stop_after_phase,
+            status="pending",
+            config_snapshot_id=None,
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="tester",
+            code_version="v1",
+            trace_context=None,
+            created_at=NOW,
+        )
+    )
+
+
+def _plan(
+    plane: SqliteControlPlane, workflow_id: str, keys: tuple[str, ...]
+) -> list[PhaseRunRow]:
+    rows = [
+        PhaseRunRow(
+            id=str(uuid4()),
+            workflow_run_id=workflow_id,
+            phase_key=key,
+            phase_version=1,
+            position=(index + 1) * 100,
+            status="pending",
+            created_at=NOW,
+        )
+        for index, key in enumerate(keys)
+    ]
+    plane.workflow.create_phases(rows)
+    return rows
+
+
+def _status(plane: SqliteControlPlane, workflow_id: str) -> str:
+    workflow = plane.workflow.get_workflow(workflow_id)
+    assert workflow is not None
+    return workflow.status
+
+
+# --- The server-owned chain ------------------------------------------
+
+
+def test_a_workflow_runs_data_preparation_then_indicators(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    """The whole point. No browser anywhere in this sequence.
+
+    Each phase completion drives the next, from stored state alone — which is
+    what makes closing the tab between them irrelevant.
+    """
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+
+    engine.advance(workflow.id)
+    assert launcher.started == [DATA]
+    assert _status(plane, workflow.id) == "running"
+
+    plane.workflow.claim_phase_start(phases[0].id, now=NOW, fingerprint="fp")
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    engine.advance(workflow.id)
+    assert launcher.started == [DATA, INDICATORS]
+
+    plane.workflow.claim_phase_start(phases[1].id, now=NOW, fingerprint="fp")
+    plane.workflow.complete_phase(phases[1].id, status="succeeded", now=NOW)
+    engine.advance(workflow.id)
+
+    assert _status(plane, workflow.id) == "succeeded"
+    assert launcher.started == [DATA, INDICATORS], "no phase started twice"
+
+
+def test_advance_is_idempotent(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    """Duplicate signals are the normal case, not an error case."""
+    workflow = _workflow(plane, project)
+    _plan(plane, workflow.id, (DATA, INDICATORS))
+
+    engine.advance(workflow.id)
+    engine.advance(workflow.id)
+    engine.advance(workflow.id)
+
+    assert launcher.started == [DATA]
+
+
+def test_advance_does_nothing_while_a_phase_is_running(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+    engine.advance(workflow.id)
+    plane.workflow.claim_phase_start(phases[0].id, now=NOW, fingerprint="fp")
+
+    engine.advance(workflow.id)
+
+    assert launcher.started == [DATA], "indicators must wait for data preparation"
+
+
+def test_a_failed_phase_fails_the_workflow_and_stops(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+    engine.advance(workflow.id)
+    plane.workflow.claim_phase_start(phases[0].id, now=NOW, fingerprint="fp")
+    plane.workflow.complete_phase(
+        phases[0].id, status="failed", now=NOW, error="loader exploded"
+    )
+
+    engine.advance(workflow.id)
+
+    assert _status(plane, workflow.id) == "failed"
+    assert launcher.started == [DATA], "downstream must not run after a failure"
+
+
+def test_stop_after_phase_ends_a_succeeding_workflow_early(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    """Let the running phase finish and publish; do not start the next."""
+    workflow = _workflow(plane, project, stop_after_phase=True)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+    engine.advance(workflow.id)
+    plane.workflow.claim_phase_start(phases[0].id, now=NOW, fingerprint="fp")
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+
+    engine.advance(workflow.id)
+
+    assert _status(plane, workflow.id) == "succeeded"
+    assert launcher.started == [DATA]
+
+
+def test_an_unavailable_phase_is_passed_over_not_failed(
+    plane: SqliteControlPlane, launcher: _Launcher, project: str
+) -> None:
+    """Reports are registered but unimplemented.
+
+    Planning one must not fail the workflow — the phase records why it could
+    not run and the workflow completes on what it did.
+    """
+    registry = build_default_registry(data_preparation=_impl())
+    engine = WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=registry,
+        launch=launcher,
+        boot_id="boot-1",
+        now=lambda: NOW,
+    )
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, "report_generation"))
+
+    engine.advance(workflow.id)
+    plane.workflow.claim_phase_start(phases[0].id, now=NOW, fingerprint="fp")
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    engine.advance(workflow.id)
+
+    stored = plane.workflow.get_phase(phases[1].id)
+    assert stored is not None
+    assert stored.status == "unavailable"
+    assert "not implemented" in (stored.error or "")
+    assert _status(plane, workflow.id) == "succeeded"
+
+
+# --- Launch failure ---------------------------------------------------
+
+
+def test_a_launcher_that_raises_fails_the_phase_rather_than_hanging(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    """The phase is durably ready but nothing is running it.
+
+    Left alone the workflow looks merely slow forever, which is worse than a
+    failure because nothing ever surfaces it.
+    """
+    launcher.explode = True
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+
+    engine.advance(workflow.id)
+
+    stored = plane.workflow.get_phase(phases[0].id)
+    assert stored is not None
+    assert stored.status == "failed"
+    assert "launch failed" in (stored.error or "")
+    assert _status(plane, workflow.id) == "failed"
+
+
+# --- Claims and resume ------------------------------------------------
+
+
+def test_the_claim_is_released_after_a_successful_advance(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+) -> None:
+    workflow = _workflow(plane, project)
+    _plan(plane, workflow.id, (DATA,))
+    engine.advance(workflow.id)
+
+    # Freely claimable again, so the next completion signal can advance.
+    assert plane.workflow.claim_advance(
+        workflow.id, token="next", boot_id="boot-1", now=NOW
+    )
+
+
+def test_the_claim_is_released_even_when_advancing_raises(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """A leaked claim is indistinguishable from one held by a dead process,
+    and only a restart would clear it."""
+
+    class _Boom:
+        def __call__(self, request: LaunchRequest) -> None:
+            raise KeyboardInterrupt("not caught by the launcher guard")
+
+    engine = WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=_Boom(),
+        boot_id="boot-1",
+        now=lambda: NOW,
+    )
+    workflow = _workflow(plane, project)
+    _plan(plane, workflow.id, (DATA,))
+
+    with pytest.raises(KeyboardInterrupt):
+        engine.advance(workflow.id)
+
+    assert plane.workflow.claim_advance(
+        workflow.id, token="next", boot_id="boot-1", now=NOW
+    )
+
+
+def test_a_terminal_workflow_is_never_advanced(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    workflow = _workflow(plane, project)
+    _plan(plane, workflow.id, (DATA,))
+    plane.workflow.set_workflow_status(workflow.id, status="cancelled")
+
+    engine.advance(workflow.id)
+
+    assert launcher.started == []
+
+
+def test_resume_advances_workflows_left_by_a_dead_process(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    """Restart recovery, end to end.
+
+    The previous process died holding the advancement claim; without clearing
+    it the workflow would be permanently unadvanceable and would look merely
+    slow rather than stuck.
+    """
+    workflow = _workflow(plane, project)
+    _plan(plane, workflow.id, (DATA, INDICATORS))
+    plane.workflow.claim_advance(
+        workflow.id, token="orphan", boot_id="dead-boot", now=NOW
+    )
+
+    assert engine.resume_all() == 1
+    assert launcher.started == [DATA]
+
+
+def test_resume_leaves_terminal_workflows_alone(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    workflow = _workflow(plane, project)
+    _plan(plane, workflow.id, (DATA,))
+    plane.workflow.set_workflow_status(workflow.id, status="succeeded")
+
+    assert engine.resume_all() == 0
+    assert launcher.started == []
+
+
+def test_cancelling_becomes_cancelled_once_nothing_is_running(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    project: str,
+) -> None:
+    workflow = _workflow(plane, project)
+    _plan(plane, workflow.id, (DATA, INDICATORS))
+    plane.workflow.set_workflow_status(workflow.id, status="cancelling")
+
+    engine.advance(workflow.id)
+
+    assert _status(plane, workflow.id) == "cancelled"
+    assert launcher.started == [], "cancellation must not start another phase"
+
+
+# --- Events -----------------------------------------------------------
+
+
+def test_advancing_records_durable_events(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+) -> None:
+    """SSE reads these, so they have to exist before anyone subscribes."""
+    workflow = _workflow(plane, project)
+    _plan(plane, workflow.id, (DATA,))
+
+    engine.advance(workflow.id)
+
+    types = [e.event_type for e in plane.workflow_event.read_after(workflow.id)]
+    assert "workflow_started" in types
+    assert "phase_ready" in types
