@@ -24,8 +24,11 @@ from ghsci.storage.sqlite.connection import open_connection
 from ghsci.storage.sqlite.migrations import MigrationRunner
 from ghsci.storage.sqlite.repositories import (
     SqliteIncidentRepository,
+    SqlitePhaseOutputRepository,
     SqliteProjectConfigRepository,
     SqliteProjectLayersManifestRepository,
+    SqliteWorkflowEventRepository,
+    SqliteWorkflowRepository,
 )
 from ghsci.storage.sqlite.transaction import atomic, forget_connection
 
@@ -68,6 +71,9 @@ class SqliteControlPlane:
         self.project_config = SqliteProjectConfigRepository(self._con)
         self.incident = SqliteIncidentRepository(self._con)
         self.project_layers_manifest = SqliteProjectLayersManifestRepository(self._con)
+        self.workflow = SqliteWorkflowRepository(self._con)
+        self.phase_output = SqlitePhaseOutputRepository(self._con)
+        self.workflow_event = SqliteWorkflowEventRepository(self._con)
 
     @classmethod
     def for_deployment(cls, deployment: DeploymentConfig) -> SqliteControlPlane:

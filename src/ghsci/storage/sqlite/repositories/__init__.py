@@ -9,9 +9,17 @@ from ghsci.storage.sqlite.repositories.project_config import (
 from ghsci.storage.sqlite.repositories.project_layers_manifest import (
     SqliteProjectLayersManifestRepository,
 )
+from ghsci.storage.sqlite.repositories.workflow import (
+    SqlitePhaseOutputRepository,
+    SqliteWorkflowEventRepository,
+    SqliteWorkflowRepository,
+)
 
 __all__ = [
     "SqliteIncidentRepository",
+    "SqlitePhaseOutputRepository",
     "SqliteProjectConfigRepository",
     "SqliteProjectLayersManifestRepository",
+    "SqliteWorkflowEventRepository",
+    "SqliteWorkflowRepository",
 ]
