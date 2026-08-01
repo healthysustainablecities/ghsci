@@ -494,7 +494,10 @@ def create_app_from_deployment(
     from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.workflow.engine import WorkflowExecutionEngine
     from ghsci.workflow.launchers import make_launcher
-    from ghsci.workflow.phase_thunks import indicator_thunks
+    from ghsci.workflow.phase_thunks import (
+        data_preparation_thunks,
+        indicator_thunks,
+    )
     from ghsci.workflow.recovery import WorkflowReconciler
     from ghsci.workflow.registry import build_default_registry
 
@@ -510,13 +513,18 @@ def create_app_from_deployment(
         if phase is not None:
             app.state.workflow_engine.advance(phase.workflow_run_id)
 
+    # Both phases are wired, so a `required` workflow runs the whole chain
+    # server-side. The callables are placeholders for the registry's own
+    # validation — availability is what the engine reads, and the real work is
+    # in the thunks below.
+    _wired = {
+        "planner": lambda **kwargs: None,
+        "launcher": lambda **kwargs: None,
+        "fingerprint": lambda **kwargs: "",
+        "output_validator": lambda **kwargs: None,
+    }
     registry = build_default_registry(
-        indicator_computation={
-            "planner": lambda **kwargs: None,
-            "launcher": lambda **kwargs: None,
-            "fingerprint": lambda **kwargs: "",
-            "output_validator": lambda **kwargs: None,
-        }
+        data_preparation=dict(_wired), indicator_computation=dict(_wired)
     )
     app.state.phase_registry = registry
     app.state.workflow_engine = WorkflowExecutionEngine(
@@ -527,6 +535,11 @@ def create_app_from_deployment(
             context=LaunchContext.from_app_state(app.state),
             backend=manager.open_global_backend(),
             thunks_for={
+                "data_preparation": data_preparation_thunks(
+                    workflows=control_plane.workflow,
+                    plane_incidents=control_plane.incident,
+                    on_phase_terminal=_advance,
+                ),
                 "indicator_computation": indicator_thunks(
                     workflows=control_plane.workflow,
                     plane_incidents=control_plane.incident,

@@ -109,30 +109,41 @@ def _reject_conflict(
     )
 
 
-def prepare_data_preparation(
+@dataclass
+class PreparedInputs:
+    """Everything a data-preparation execution needs before a record exists.
+
+    Split out so the workflow model can use it: a phase run is created by the
+    workflow that planned it, so nothing on that path may open a second
+    execution record — but the staging, validation and identity work is
+    identical either way, and duplicating it would mean two places deciding
+    whether an upload is inside the sandbox.
+    """
+
+    static_apply: StaticApplyConfigResult
+    staged_paths: list[str]
+    request_identity: str
+
+
+def prepare_data_preparation_inputs(
     *,
     config: ProjectConfig,
     paths: Any,
-    backend: GlobalBackend,
     repo: Any,
     project_pid: ProjectId,
-    force_refresh: bool,
-    trace_context: str | None,
-    run_kind: str = "data_preparation",
     identity_tag: str = "data_preparation",
-    extra_intent: dict[str, Any] | None = None,
-) -> DataPreparationPlan | ExistingDataPreparation:
-    """Run the backend-touching pre-dispatch phases (see module docstring).
+) -> PreparedInputs:
+    """Validate, stage, and compute the request identity. Opens no run.
 
-    ``backend`` is the global ``StorageBackend`` (runs + ``open_apply_atomic``);
-    ``repo`` is the ``ProjectConfigRepository`` (project + snapshot reads). All
-    non-owner exits clean up staged source copies; the owner exit hands them off
-    via ``DataPreparationPlan.staged_paths``.
+    Raises ``UnresolvableConfigError`` if the project exists under a different
+    codename or name, and cleans up anything it staged before doing so — a
+    rejected request must not leave files behind.
     """
+
     # ---- Phase 1: backend-free static validation + staging -------------
     # Validate region kind / source_path / sandbox BEFORE any DB mutation; with
     # uploads_dir set, staging the file here gives the content fingerprint the
-    # in-flight identity folds in (Codex M6 review #14).
+    # in-flight identity folds in.
     static_apply = validate_static_apply_config(
         config,
         uploads_dir=paths.uploads_dir,
@@ -148,10 +159,8 @@ def prepare_data_preparation(
         request_identity = tagged_digest(identity_tag, request_identity)
 
     # ---- Phase 2a: project identity immutability check ----------------
-    # codename/name are immutable post-creation (architecture + DuckDB v1.x
-    # UPDATE-on-FK-referenced-parent block). Reject up-front with 400, before any
-    # DB mutation, so a rename can't strand a run that would never dispatch
-    # (Codex M6 review #27).
+    # codename/name are immutable post-creation. Reject up front, before any DB
+    # mutation, so a rename cannot strand a run that would never dispatch.
     try:
         existing_project = repo.get_project(project_pid)
         if (
@@ -172,8 +181,46 @@ def prepare_data_preparation(
                 "new project."
             )
     except UnknownProjectError:
-        # Brand-new project — open_apply_atomic will insert it.
+        # Brand-new project — the caller's open path will insert it.
         pass
+
+    return PreparedInputs(
+        static_apply=static_apply,
+        staged_paths=staged_paths,
+        request_identity=request_identity,
+    )
+
+
+def prepare_data_preparation(
+    *,
+    config: ProjectConfig,
+    paths: Any,
+    backend: GlobalBackend,
+    repo: Any,
+    project_pid: ProjectId,
+    force_refresh: bool,
+    trace_context: str | None,
+    run_kind: str = "data_preparation",
+    identity_tag: str = "data_preparation",
+    extra_intent: dict[str, Any] | None = None,
+) -> DataPreparationPlan | ExistingDataPreparation:
+    """Run the backend-touching pre-dispatch phases (see module docstring).
+
+    ``backend`` is the global ``StorageBackend`` (runs + ``open_apply_atomic``);
+    ``repo`` is the ``ProjectConfigRepository`` (project + snapshot reads). All
+    non-owner exits clean up staged source copies; the owner exit hands them off
+    via ``DataPreparationPlan.staged_paths``.
+    """
+    prepared = prepare_data_preparation_inputs(
+        config=config,
+        paths=paths,
+        repo=repo,
+        project_pid=project_pid,
+        identity_tag=identity_tag,
+    )
+    static_apply = prepared.static_apply
+    staged_paths = prepared.staged_paths
+    request_identity = prepared.request_identity
 
     # ---- Phase 2b: in-flight check on the FULL identity ---------------
     # Different identity (config OR content) -> 409. Same identity -> idempotent
@@ -244,6 +291,8 @@ def prepare_data_preparation(
 
 __all__ = [
     "DataPreparationPlan",
+    "PreparedInputs",
+    "prepare_data_preparation_inputs",
     "ExistingDataPreparation",
     "data_preparation_identity",
     "cleanup_staged",
