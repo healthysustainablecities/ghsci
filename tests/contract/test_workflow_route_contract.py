@@ -22,6 +22,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from ghsci.api.dependencies import get_backend
 from ghsci.api.errors import (
     ProblemError,
     not_found_handler,
@@ -35,6 +36,7 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from ghsci.workflow.engine import WorkflowExecutionEngine
 from ghsci.workflow.registry import build_default_registry
+from tests._support.duckdb_backend import duckdb_backend
 
 pytestmark = pytest.mark.contract
 
@@ -67,6 +69,14 @@ def started() -> list[str]:
 
 @pytest.fixture
 def app(tmp_path: Path, started: list[str]) -> Iterator[FastAPI]:
+    # A real DuckDB global tier as well as the control plane: the route reads
+    # project identity and the draft from the former and plans against the
+    # latter, and faking either would hide the foreign key between them.
+    with duckdb_backend(tmp_path / "duck") as duck:
+        yield from _app(tmp_path, started, duck)
+
+
+def _app(tmp_path: Path, started: list[str], duck: Any) -> Iterator[FastAPI]:
     plane = SqliteControlPlane(tmp_path / "global.sqlite")
     registry = build_default_registry(
         data_preparation=_impl(), indicator_computation=_impl()
@@ -79,6 +89,7 @@ def app(tmp_path: Path, started: list[str]) -> Iterator[FastAPI]:
     instance.add_exception_handler(NotFoundError, not_found_handler)
     instance.include_router(router)
     instance.include_router(runs_router)
+    instance.dependency_overrides[get_backend] = lambda: duck
     instance.state.control_plane = plane
     instance.state.phase_registry = registry
     instance.state.analysis_state = _AnalysisState()
@@ -102,15 +113,22 @@ def client(app: FastAPI) -> TestClient:
 
 @pytest.fixture
 def project(app: FastAPI) -> str:
-    pid = str(uuid4())
+    """Seeded in the DuckDB tier, which is where project identity lives today.
+
+    The route mirrors it into the control plane, so seeding both here would hide
+    whether that mirroring actually happens.
+    """
+    from ghsci.storage.ids import ProjectId
+
+    pid = ProjectId(uuid4())
     config = make_project_config(name="Las Palmas", codename="las-palmas")
-    app.state.control_plane.project_config.save_draft(
+    app.dependency_overrides[get_backend]().project_config.save_draft(
         pid,
         name="Las Palmas",
         codename="las-palmas",
         config=config.model_dump(mode="json"),
     )
-    return pid
+    return str(pid)
 
 
 def _post(client: TestClient, project_id: str, **body: Any) -> Any:

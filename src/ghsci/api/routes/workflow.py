@@ -14,10 +14,13 @@ changes, which is exactly the coupling being removed.
 from __future__ import annotations
 
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Header, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.api.dependencies import BackendDep
 from ghsci.api.errors import (
     ActiveWorkflowConflictError,
     IdempotencyKeyConflictError,
@@ -26,6 +29,7 @@ from ghsci.api.errors import (
 from ghsci.code_version import code_version
 from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
@@ -126,6 +130,7 @@ def create_workflow_run(
     body: CreateWorkflowRequest,
     request: Request,
     response: Response,
+    backend: BackendDep,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> CreateWorkflowResponse:
     """Plan and start a workflow.
@@ -138,16 +143,41 @@ def create_workflow_run(
     plane = request.app.state.control_plane
     registry = request.app.state.phase_registry
     engine = request.app.state.workflow_engine
-    analysis_state = request.app.state.analysis_state
+    # Built per request from the injected backend, the way every other route
+    # builds it. It was read off app.state here, which nothing sets — an
+    # AttributeError that surfaced as a 500 the first time this was called
+    # against a real server.
+    analysis_state = AnalysisStateService(backend)
 
     # The DRAFT, not a snapshot. Freshness answers "is what was published
     # still what you want", and what the user wants is what they have most
     # recently edited — a snapshot would compare a past run against a past
     # intent and always agree.
-    draft = plane.project_config.get_draft(project_id)
+    project_pid = ProjectId(UUID(project_id))
+    draft = backend.project_config.get_draft(project_pid)
     if draft is None:
         raise UnknownProjectError(project_id)
     config = ProjectConfig.model_validate(draft)
+
+    # Mirror the project into the control plane.
+    #
+    # workflow_runs.project_id is a real foreign key to the control plane's own
+    # projects table, and projects still live in the DuckDB global tier — so a
+    # workflow for a project the control plane has never heard of fails that
+    # constraint. Verified: it does.
+    #
+    # A bridge, and deliberately one-directional: DuckDB stays the source of
+    # truth for project identity until the tier moves, and this only ensures the
+    # row the foreign key needs exists. It disappears when projects move, not
+    # before — dropping the FK instead would have removed the thing that caught
+    # this in the first place.
+    identity = backend.project_config.get_project(project_pid)
+    plane.project_config.save_draft(
+        project_pid,
+        name=identity.name,
+        codename=identity.codename,
+        config=draft,
+    )
 
     freshness_states = phase_states(
         registry=registry,
