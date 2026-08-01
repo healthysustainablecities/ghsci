@@ -54,6 +54,19 @@ class WorkerJob(BaseModel):
     run_id: RunId
     project_id: ProjectId
     config_snapshot_id: ConfigSnapshotId
+
+    # Which workflow phase this execution belongs to, when one owns it.
+    #
+    # Optional because the two models coexist until the repoint: a run launched
+    # by the legacy routes has no phase, and a worker that demanded one could
+    # not be started by them. Carried in the job rather than looked up because
+    # the worker cannot read the control plane at all — everything it needs
+    # travels here, which is the same reason the config and deployment do.
+    #
+    # The parent replays the worker's events onto the control plane, so this is
+    # what will let those events name a phase run instead of a run.
+    workflow_run_id: str | None = None
+    phase_run_id: str | None = None
     run_kind: Literal["data_preparation", "indicator_computation"] = "data_preparation"
     """Which pipeline this job runs: ``apply`` = the ingest loader chain,
     ``indicator_computation`` = indicator computation against already-ingested

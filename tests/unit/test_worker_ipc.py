@@ -376,3 +376,35 @@ def test_resolve_run_phases_indicator_computation_has_no_loaders(
     assert phases["params_by_role"] == {}
     assert phases["indicator_slugs"] == ["population_per_sqkm"]
     assert phases["network_mode"] == "cycling"
+
+
+@pytest.mark.unit
+def test_a_job_carries_phase_identity_when_a_workflow_owns_it(
+    tmp_path: Path,
+) -> None:
+    """The worker cannot read the control plane, so phase identity travels in
+    the job — the same reason the config and deployment do."""
+    from ghsci.orchestration.worker_ipc import WorkerJob
+
+    base = _job(tmp_path)
+    owned = base.model_copy(
+        update={"workflow_run_id": "wf-1", "phase_run_id": "phase-1"}
+    )
+
+    restored = WorkerJob.model_validate_json(owned.model_dump_json())
+    assert restored.workflow_run_id == "wf-1"
+    assert restored.phase_run_id == "phase-1"
+
+
+@pytest.mark.unit
+def test_a_job_without_a_workflow_is_still_valid(tmp_path: Path) -> None:
+    """Both models coexist until the repoint.
+
+    A run launched by the legacy routes has no phase, and a worker that
+    demanded one could not be started by them.
+    """
+    from ghsci.orchestration.worker_ipc import WorkerJob
+
+    restored = WorkerJob.model_validate_json(_job(tmp_path).model_dump_json())
+    assert restored.workflow_run_id is None
+    assert restored.phase_run_id is None
