@@ -80,6 +80,9 @@ if TYPE_CHECKING:
         SourceCatalogRepository,
     )
     from ghsci.storage.interfaces.incident import IncidentRepository
+    from ghsci.storage.interfaces.phase_output_marker import (
+        PhaseOutputMarkerRepository,
+    )
     from ghsci.storage.interfaces.run import RunRepository, RunRow, RunStatus
     from ghsci.storage.interfaces.task import TaskRepository, TaskRow, TaskStatus
 
@@ -117,6 +120,7 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "report_run",
     "serving",
     "scenario",
+    "phase_output_marker",
 )
 
 
@@ -170,6 +174,9 @@ class DuckdbProjectBackend:
         )
         from ghsci.storage.duckdb.ingestion_run import DuckdbIngestionRunRepository
         from ghsci.storage.duckdb.observation import DuckdbObservationRepository
+        from ghsci.storage.duckdb.phase_output_marker import (
+            DuckdbPhaseOutputMarkerRepository,
+        )
         from ghsci.storage.duckdb.report import (
             DuckdbReportCatalogRepository,
             DuckdbReportRunRepository,
@@ -195,7 +202,13 @@ class DuckdbProjectBackend:
         self.feature_type: FeatureTypeRepository = DuckdbFeatureTypeRepository(
             connection
         )
-        self.scenario: ScenarioRepository = DuckdbScenarioRepository(connection)
+        self.scenario: ScenarioRepository = DuckdbScenarioRepository(
+            connection
+        )  # The project side of cross-database publication (ADR 0003 D12).
+        self.phase_output_marker: PhaseOutputMarkerRepository = (
+            DuckdbPhaseOutputMarkerRepository(connection)
+        )
+
         # Feature + Observation + FeatureRelationship overlay reads
         # need ScenarioRepository.
         self.feature: FeatureRepository = DuckdbFeatureRepository(
