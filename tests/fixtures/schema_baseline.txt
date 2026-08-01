@@ -77,6 +77,16 @@
   status	VARCHAR	NOT NULL
   transformation_step	VARCHAR	NOT NULL
 
+# TABLE catalog.phase_output_marker
+  artifact_manifest_json	JSON	NOT NULL
+  committed_at	TIMESTAMP	NOT NULL
+  input_fingerprint	VARCHAR	NOT NULL
+  phase_key	VARCHAR	NOT NULL
+  phase_output_id	UUID	NOT NULL
+  phase_run_id	UUID	NOT NULL
+  semantic_fingerprint	VARCHAR	NULL
+  workflow_run_id	UUID	NOT NULL
+
 # TABLE catalog.scenario
   config_snapshot_id	UUID	NOT NULL
   created_at	TIMESTAMP	NOT NULL
