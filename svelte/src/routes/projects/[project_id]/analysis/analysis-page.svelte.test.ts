@@ -630,28 +630,36 @@ test('the rail list filters by search, and selecting switches the metric', async
 		.toBeInTheDocument();
 });
 
-test('one Run analysis click drives ingest THEN compute — the chain, guarded', async () => {
-	// This is the test whose absence let the chain be deleted. It lived on the
-	// Indicators page and was removed in the SAME commit as the page it guarded
-	// (6e9994e), so nothing failed and "Run analysis" silently stopped after the
-	// ingest for several commits.
+test('one Run analysis click sends exactly ONE request — the server owns the chain', async () => {
+	// The inverse of the test that used to be here.
 	//
-	// `POST /analysis/run` launches exactly ONE run, so reaching `current` from
-	// scratch takes two. Assert the SECOND one fires.
+	// That one asserted the page fired a SECOND POST after the ingest finished,
+	// because reaching `current` from scratch took two runs and the browser had
+	// to drive the second. Its own preamble recorded why it existed: the chain
+	// had once been deleted silently, and nothing failed.
+	//
+	// The server owns the sequence now, so a second POST from here would be a
+	// regression, not a feature — it would mean two workflows racing for one
+	// project, which the control plane's one-active-workflow index would reject
+	// anyway. Asserting exactly one is what keeps the browser out of it.
 	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } },
 		resultsStatus: 'stale',
 		runStatus: 'succeeded'
 	});
-	// The reconciler's reply must name the kind — `advanceProject` arms the chain
-	// only for an `apply`, because a compute has no follow-up.
+	// One workflow, planning both phases. The client is told what was planned,
+	// not asked to drive it.
 	post.mockResolvedValue({
 		data: {
-			project_id: 'p1',
-			run_id: 'r1',
-			run_kind: 'data_preparation',
-			status: 'pending'
+			workflow_run_id: 'wf-1',
+			status: 'running',
+			scope: 'required',
+			target_phase: 'indicator_computation',
+			phases: [
+				{ id: 'ph-1', phase_key: 'data_preparation', position: 100, status: 'ready' },
+				{ id: 'ph-2', phase_key: 'indicator_computation', position: 200, status: 'blocked' }
+			]
 		},
 		error: undefined,
 		response: { status: 202 }
@@ -665,5 +673,9 @@ test('one Run analysis click drives ingest THEN compute — the chain, guarded',
 	const run = screen.getByRole('button', { name: /run analysis|update analysis/i }).first();
 	await run.click();
 
-	await expect.poll(() => post.mock.calls.length, { timeout: 5000 }).toBe(2);
+	await expect.poll(() => post.mock.calls.length, { timeout: 5000 }).toBe(1);
+	// And it stays one: the old chain fired on the run reaching a terminal
+	// status, so waiting past that point is what would have caught it.
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(post.mock.calls.length).toBe(1);
 });

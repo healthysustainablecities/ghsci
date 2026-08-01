@@ -28,6 +28,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workflow-runs/{workflow_run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workflow Run
+         * @description The durable state of one workflow.
+         *
+         *     Read from the control plane, not from process memory, so a client that
+         *     reconnects after a restart — or one that was never connected — sees the same
+         *     answer as one that watched the whole thing.
+         */
+        get: operations["get_workflow_run_api_v1_workflow_runs__workflow_run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -2058,6 +2082,23 @@ export interface components {
             position: number;
             /** Status */
             status: string;
+            /**
+             * Tasks Total
+             * @default 0
+             */
+            tasks_total: number;
+            /**
+             * Tasks Succeeded
+             * @default 0
+             */
+            tasks_succeeded: number;
+            /**
+             * Warning Count
+             * @default 0
+             */
+            warning_count: number;
+            /** Error */
+            error?: string | null;
             /** Freshness */
             freshness: string;
         };
@@ -2460,6 +2501,29 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /**
+         * WorkflowStateResponse
+         * @description What a client polls while a workflow runs.
+         *
+         *     Carries execution and freshness separately for every phase, and task counts
+         *     rather than a single percentage: the phases measure different things (tasks
+         *     for data preparation, indicators for computation), so one bar spanning both
+         *     would be a fiction.
+         */
+        WorkflowStateResponse: {
+            /** Workflow Run Id */
+            workflow_run_id: string;
+            /** Status */
+            status: string;
+            /** Scope */
+            scope: string;
+            /** Target Phase */
+            target_phase: string;
+            /** Error */
+            error?: string | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseSummary"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -2493,6 +2557,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreateWorkflowResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workflow_run_api_v1_workflow_runs__workflow_run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowStateResponse"];
                 };
             };
             /** @description Validation Error */

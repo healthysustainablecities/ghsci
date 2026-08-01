@@ -81,6 +81,7 @@ from ghsci.api.routes.runs import project_runs_router, runs_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
+from ghsci.api.routes.workflow import runs_router as workflow_runs_router
 from ghsci.caching import get_cache
 from ghsci.observability import configure_logging
 from ghsci.orchestration import (
@@ -311,6 +312,7 @@ def create_app(
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     app.include_router(workflow_router)
+    app.include_router(workflow_runs_router)
     app.include_router(health_router)
     app.include_router(projects_router)
     app.include_router(regions_router)

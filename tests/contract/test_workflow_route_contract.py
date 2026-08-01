@@ -24,10 +24,12 @@ from fastapi.testclient import TestClient
 
 from ghsci.api.errors import (
     ProblemError,
+    not_found_handler,
     problem_error_handler,
     unknown_project_handler,
 )
-from ghsci.api.routes.workflow import router
+from ghsci.api.routes.workflow import router, runs_router
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
@@ -74,7 +76,9 @@ def app(tmp_path: Path, started: list[str]) -> Iterator[FastAPI]:
     # pulling create_app in would drag the DuckDB run/task tier with it.
     instance.add_exception_handler(ProblemError, problem_error_handler)
     instance.add_exception_handler(UnknownProjectError, unknown_project_handler)
+    instance.add_exception_handler(NotFoundError, not_found_handler)
     instance.include_router(router)
+    instance.include_router(runs_router)
     instance.state.control_plane = plane
     instance.state.phase_registry = registry
     instance.state.analysis_state = _AnalysisState()
@@ -197,3 +201,40 @@ def test_an_unknown_project_is_a_404(client: TestClient) -> None:
 
 def test_an_unknown_scope_is_rejected(client: TestClient, project: str) -> None:
     assert _post(client, project, scope="whenever").status_code == 422
+
+
+def test_the_workflow_state_endpoint_reports_durable_state(
+    client: TestClient, project: str
+) -> None:
+    """Read from the control plane, not process memory.
+
+    A client that reconnects after a restart — or was never connected — must
+    see the same answer as one that watched the whole thing.
+    """
+    created = _post(client, project).json()
+
+    state = client.get(f"/api/v1/workflow-runs/{created['workflow_run_id']}").json()
+
+    assert state["workflow_run_id"] == created["workflow_run_id"]
+    assert state["status"] == "running"
+    assert [p["phase_key"] for p in state["phases"]] == [DATA, INDICATORS]
+
+
+def test_task_counts_are_per_phase_not_a_single_percentage(
+    client: TestClient, project: str
+) -> None:
+    """The phases measure different things — tasks for data preparation,
+    indicators for computation — so one bar spanning both would be a fiction."""
+    created = _post(client, project).json()
+
+    phases = client.get(f"/api/v1/workflow-runs/{created['workflow_run_id']}").json()[
+        "phases"
+    ]
+
+    for phase in phases:
+        assert "tasks_total" in phase
+        assert "tasks_succeeded" in phase
+
+
+def test_an_unknown_workflow_run_is_a_404(client: TestClient) -> None:
+    assert client.get(f"/api/v1/workflow-runs/{uuid4()}").status_code == 404

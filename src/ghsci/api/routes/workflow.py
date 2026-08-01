@@ -25,6 +25,7 @@ from ghsci.api.errors import (
 )
 from ghsci.code_version import code_version
 from ghsci.settings import ProjectConfig
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
@@ -40,6 +41,10 @@ from ghsci.workflow.scope import PrerequisiteStaleError, derive_freshness
 # route that mounted at /projects/... instead of /api/v1/projects/... would
 # be reachable but invisible to any client following the convention.
 router = APIRouter(prefix="/api/v1/projects", tags=["workflow"])
+# Workflow runs are not project-scoped in the URL once they exist — the id
+# identifies them — so they get their own router rather than a nested path
+# that would repeat a project id the server already knows.
+runs_router = APIRouter(prefix="/api/v1/workflow-runs", tags=["workflow"])
 
 
 class CreateWorkflowRequest(BaseModel):
@@ -73,9 +78,32 @@ class PhaseSummary(BaseModel):
     phase_key: str
     position: int
     status: str
+    tasks_total: int = 0
+    tasks_succeeded: int = 0
+    warning_count: int = 0
+    error: str | None = None
     # Execution and freshness are separate answers and the UI shows them
     # separately: a phase can be succeeded and stale at the same time.
     freshness: str
+
+
+class WorkflowStateResponse(BaseModel):
+    """What a client polls while a workflow runs.
+
+    Carries execution and freshness separately for every phase, and task counts
+    rather than a single percentage: the phases measure different things (tasks
+    for data preparation, indicators for computation), so one bar spanning both
+    would be a fiction.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_run_id: str
+    status: str
+    scope: str
+    target_phase: str
+    error: str | None = None
+    phases: list[PhaseSummary] = Field(default_factory=list)
 
 
 class CreateWorkflowResponse(BaseModel):
@@ -217,4 +245,48 @@ def _fingerprint(body: CreateWorkflowRequest) -> str:
     return canonical_json(payload)
 
 
-__all__ = ["router"]
+__all__ = ["router", "runs_router"]
+
+
+@runs_router.get("/{workflow_run_id}", response_model=WorkflowStateResponse)
+def get_workflow_run(workflow_run_id: str, request: Request) -> WorkflowStateResponse:
+    """The durable state of one workflow.
+
+    Read from the control plane, not from process memory, so a client that
+    reconnects after a restart — or one that was never connected — sees the same
+    answer as one that watched the whole thing.
+    """
+
+    plane = request.app.state.control_plane
+    workflow = plane.workflow.get_workflow(workflow_run_id)
+    if workflow is None:
+        raise NotFoundError(f"workflow run {workflow_run_id} not found")
+
+    phases = []
+    for phase in plane.workflow.list_phases(workflow_run_id):
+        tasks = plane.workflow.list_tasks(phase.id)
+        phases.append(
+            PhaseSummary(
+                id=phase.id,
+                phase_key=phase.phase_key,
+                position=phase.position,
+                status=phase.status,
+                tasks_total=len(tasks),
+                tasks_succeeded=sum(1 for t in tasks if t.status == "succeeded"),
+                warning_count=phase.warning_count,
+                error=phase.error,
+                # Freshness needs the desired fingerprint, which is a config
+                # read; the create response carries it because it has just done
+                # that work. Polling does not repeat it per tick.
+                freshness="",
+            )
+        )
+
+    return WorkflowStateResponse(
+        workflow_run_id=workflow.id,
+        status=workflow.status,
+        scope=workflow.scope,
+        target_phase=workflow.target_phase,
+        error=workflow.error,
+        phases=phases,
+    )
