@@ -241,9 +241,21 @@ def launch_run(
         # Release any cached project-DB handle so the worker can open the project
         # DB read-write exclusively (DuckDB is single-writer/file).
         backend.close_project_backend(project_id)
+        # Same defensive read the rest of this module uses: a test app wired
+        # with create_app(backend) has no deployment bound, and no ceiling is
+        # the right default there rather than an arbitrary one.
+        _deployment = getattr(request.app.state, "deployment", None)
+        _timeout_s = (
+            float(_deployment.executor.run_timeout_s) or None
+            if _deployment is not None
+            else None
+        )
         try:
             handle = request.app.state.worker_supervisor.spawn(
-                build_job(), backend=backend, bus=request.app.state.event_bus
+                build_job(),
+                backend=backend,
+                bus=request.app.state.event_bus,
+                timeout_s=_timeout_s,
             )
         except Exception as exc:
             fail_owned_run(backend, run_row, "worker_spawn", exc, cleanup=cleanup)

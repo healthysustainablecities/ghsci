@@ -110,6 +110,20 @@ class ExecutorSettings(BaseModel):
     4 by default — per-kernel routing structures (rustworkx graph + KDTree +
     edge index) are rebuilt per task, so peak memory grows with each concurrent
     worker."""
+    run_timeout_s: int = 7200
+    """Wall-clock ceiling on one data-preparation subprocess.
+
+    There was no per-run or per-task timeout at all: a loader wedged on a socket
+    with no read deadline hung its run forever, and the only recovery was
+    restarting the API. This converts that into a failure the workflow can see
+    and retry.
+
+    Two hours, not the retry policy's 30 minutes, because this is the crude
+    outer bound rather than the expected duration — a full chain is ~15 minutes
+    on a city-sized region, and a slow-but-progressing run on a large region
+    must not be killed for being slow. Set 0 to disable.
+    """
+
     reconcile_orphaned_at_startup: bool = True
     """Run the global-tier reconciliation pass on app construction.
 
