@@ -1,0 +1,342 @@
+"""SQLite-backed ``ProjectConfigRepository``.
+
+Semantics are identical to the DuckDB adapter — the contract tier runs the same
+suite against both — with the differences that follow from the control plane
+being a real transactional store:
+
+* ``save_intent`` still skips a no-op UPDATE, but for a different reason. The
+  DuckDB adapter *had* to skip it (DuckDB v1.x rejects UPDATE on a row any
+  foreign key references, which ``project_config_snapshot`` does as soon as one
+  snapshot exists). SQLite has no such restriction; the skip is kept because
+  codename and name are immutable post-creation in v1, so writing them again is
+  pointless work, and dropping it would make the two backends diverge on write
+  counts that contract tests can observe.
+* ``delete_project`` does not depend on the caller having deleted child rows in
+  a *prior committed* transaction. Real foreign keys with ``ON DELETE CASCADE``
+  make the whole deletion one unit (ADR 0003 D2, D19).
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+from ghsci.catalog.resolution import hash_project_config, resolve_project_sources_json
+from ghsci.settings import ProjectConfig
+from ghsci.settings.draft import normalize_draft
+from ghsci.storage.codenames import free_codename
+from ghsci.storage.errors import codename_conflict
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+from ghsci.storage.interfaces.project_config import (
+    ConfigSnapshot,
+    ProjectRecord,
+    SnapshotSource,
+    UnknownProjectError,
+    UnknownSnapshotError,
+)
+from ghsci.storage.sqlite._serde import (
+    from_json_text,
+    require_timestamp,
+    to_json_text,
+    to_timestamp_text,
+    to_uuid_text,
+)
+from ghsci.storage.sqlite.transaction import atomic, fetch_all, fetch_one
+
+_SNAPSHOT_COLUMNS = (
+    "id, project_id, config_version, config_hash, config_json, "
+    "resolved_sources_json, source, code_version, created_by, created_at"
+)
+
+
+class SqliteProjectConfigRepository:
+    """``projects`` + ``project_config_snapshot`` adapter against SQLite."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._con = connection
+
+    # --- Helpers ----------------------------------------------------
+
+    def _project_record(self, project_id: ProjectId) -> ProjectRecord | None:
+        row = fetch_one(
+            self._con,
+            "SELECT id, codename, name, created_at, owner_id "
+            "FROM projects WHERE id = ?",
+            (to_uuid_text(project_id),),
+        )
+        if row is None:
+            return None
+        return _to_project(row)
+
+    def _codename_taken_by_other(self, codename: str, project_id: ProjectId) -> bool:
+        """True when a DIFFERENT project already holds ``codename``."""
+
+        return (
+            fetch_one(
+                self._con,
+                "SELECT 1 FROM projects WHERE codename = ? AND id <> ?",
+                (codename, to_uuid_text(project_id)),
+            )
+            is not None
+        )
+
+    def _next_version(self, project_id: ProjectId) -> int:
+        row = fetch_one(
+            self._con,
+            "SELECT COALESCE(MAX(config_version), 0) AS v "
+            "FROM project_config_snapshot WHERE project_id = ?",
+            (to_uuid_text(project_id),),
+        )
+        return (int(row["v"]) if row is not None else 0) + 1
+
+    # --- Protocol methods -------------------------------------------
+
+    def save_intent(
+        self, project_id: ProjectId, config: ProjectConfig
+    ) -> ProjectRecord:
+        with atomic(self._con):
+            existing = self._project_record(project_id)
+            now = datetime.now(UTC)
+            if existing is None:
+                # Apply is the committed path, so a codename collision is a
+                # typed 409 rather than a raw UNIQUE 500 — and raising inside
+                # the enclosing transaction rolls back the whole apply, leaving
+                # no orphan project/snapshot/run behind.
+                if self._codename_taken_by_other(config.codename, project_id):
+                    raise codename_conflict(config.codename)
+                self._con.execute(
+                    "INSERT INTO projects (id, codename, name, created_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (
+                        to_uuid_text(project_id),
+                        config.codename,
+                        config.name,
+                        to_timestamp_text(now),
+                    ),
+                )
+                return ProjectRecord(
+                    id=project_id,
+                    codename=config.codename,
+                    name=config.name,
+                    created_at=now,
+                )
+            if existing.codename == config.codename and existing.name == config.name:
+                return existing
+            if config.codename != existing.codename and self._codename_taken_by_other(
+                config.codename, project_id
+            ):
+                raise codename_conflict(config.codename)
+            self._con.execute(
+                "UPDATE projects SET codename = ?, name = ? WHERE id = ?",
+                (config.codename, config.name, to_uuid_text(project_id)),
+            )
+            return existing.model_copy(
+                update={"codename": config.codename, "name": config.name}
+            )
+
+    def create_snapshot(
+        self,
+        project_id: ProjectId,
+        config: ProjectConfig,
+        *,
+        source: SnapshotSource,
+        code_version: str,
+        created_by: str | None = None,
+    ) -> ConfigSnapshot:
+        canonical_json, config_hash = hash_project_config(config)
+
+        # The read-max-then-insert of ``_next_version`` is only safe inside a
+        # transaction; the DuckDB adapter relied on its caller
+        # (``open_apply_atomic``) to provide one. Here the repository owns it,
+        # so a direct call is as safe as one nested in a larger unit.
+        with atomic(self._con):
+            if self._project_record(project_id) is None:
+                raise UnknownProjectError(str(project_id))
+
+            existing = fetch_one(
+                self._con,
+                "SELECT id FROM project_config_snapshot "
+                "WHERE project_id = ? AND config_hash = ?",
+                (to_uuid_text(project_id), config_hash),
+            )
+            if existing is not None:
+                return self.get_snapshot(ConfigSnapshotId(existing["id"]))
+
+            resolved_sources_json = resolve_project_sources_json(config)
+            version = self._next_version(project_id)
+            snapshot_id = ConfigSnapshotId(uuid4())
+            now = datetime.now(UTC)
+
+            self._con.execute(
+                f"INSERT INTO project_config_snapshot ({_SNAPSHOT_COLUMNS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    to_uuid_text(snapshot_id),
+                    to_uuid_text(project_id),
+                    version,
+                    config_hash,
+                    canonical_json,
+                    resolved_sources_json,
+                    source,
+                    code_version,
+                    created_by,
+                    to_timestamp_text(now),
+                ),
+            )
+            return ConfigSnapshot(
+                id=snapshot_id,
+                project_id=project_id,
+                config_version=version,
+                config_hash=config_hash,
+                config_json=canonical_json,
+                resolved_sources_json=resolved_sources_json,
+                source=source,
+                code_version=code_version,
+                created_by=created_by,
+                created_at=now,
+            )
+
+    def get_project(self, project_id: ProjectId) -> ProjectRecord:
+        record = self._project_record(project_id)
+        if record is None:
+            raise UnknownProjectError(str(project_id))
+        return record
+
+    def list_projects(self) -> list[ProjectRecord]:
+        rows = fetch_all(
+            self._con,
+            "SELECT id, codename, name, created_at, owner_id FROM projects "
+            "ORDER BY created_at DESC",
+        )
+        return [_to_project(r) for r in rows]
+
+    def save_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+    ) -> ProjectRecord:
+        # ``json.dumps`` rather than the canonical form: the draft is stored
+        # verbatim as the user authored it, and canonicalising would reorder
+        # their keys on every autosave.
+        payload = to_json_text(config)
+        now = datetime.now(UTC)
+        with atomic(self._con):
+            existing = self._project_record(project_id)
+            if existing is None:
+                # ``codename`` is UNIQUE, so several blank projects defaulting
+                # to the same candidate would collide. Uniquify instead — an
+                # autosave must never fail. The transaction serializes
+                # check-then-insert so two concurrent first autosaves cannot
+                # both claim the same free candidate.
+                codename = free_codename(
+                    codename,
+                    is_taken=lambda c: self._codename_taken_by_other(c, project_id),
+                )
+                self._con.execute(
+                    "INSERT INTO projects "
+                    "(id, codename, name, created_at, draft_config_json) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        to_uuid_text(project_id),
+                        codename,
+                        name,
+                        to_timestamp_text(now),
+                        payload,
+                    ),
+                )
+                return ProjectRecord(
+                    id=project_id, codename=codename, name=name, created_at=now
+                )
+            # Adopt a changed codename only when it is free; otherwise keep the
+            # existing one. The user's intended codename still rides in the
+            # draft JSON and is resolved authoritatively at apply.
+            new_codename = codename
+            if codename != existing.codename and self._codename_taken_by_other(
+                codename, project_id
+            ):
+                new_codename = existing.codename
+            self._con.execute(
+                "UPDATE projects SET codename = ?, name = ?, draft_config_json = ? "
+                "WHERE id = ?",
+                (new_codename, name, payload, to_uuid_text(project_id)),
+            )
+            return existing.model_copy(update={"codename": new_codename, "name": name})
+
+    def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
+        row = fetch_one(
+            self._con,
+            "SELECT draft_config_json FROM projects WHERE id = ?",
+            (to_uuid_text(project_id),),
+        )
+        if row is None or row["draft_config_json"] is None:
+            return None
+        parsed: dict[str, object] = from_json_text(row["draft_config_json"])
+        return normalize_draft(parsed)
+
+    def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_SNAPSHOT_COLUMNS} FROM project_config_snapshot WHERE id = ?",
+            (to_uuid_text(snapshot_id),),
+        )
+        if row is None:
+            raise UnknownSnapshotError(str(snapshot_id))
+        return _to_snapshot(row)
+
+    def list_snapshots(self, project_id: ProjectId) -> list[ConfigSnapshot]:
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_SNAPSHOT_COLUMNS} FROM project_config_snapshot "
+            "WHERE project_id = ? ORDER BY created_at DESC, config_version DESC",
+            (to_uuid_text(project_id),),
+        )
+        return [_to_snapshot(r) for r in rows]
+
+    def delete_project(self, project_id: ProjectId) -> None:
+        with atomic(self._con):
+            if self._project_record(project_id) is None:
+                raise UnknownProjectError(str(project_id))
+            # The snapshot DELETE is redundant under ON DELETE CASCADE and kept
+            # deliberately: it states the intent at the call site, and it keeps
+            # the two backends' observable behaviour identical if foreign keys
+            # are ever disabled on a connection.
+            self._con.execute(
+                "DELETE FROM project_config_snapshot WHERE project_id = ?",
+                (to_uuid_text(project_id),),
+            )
+            self._con.execute(
+                "DELETE FROM projects WHERE id = ?", (to_uuid_text(project_id),)
+            )
+
+
+def _to_project(row: Any) -> ProjectRecord:
+    return ProjectRecord(
+        id=ProjectId(row["id"]),
+        codename=row["codename"],
+        name=row["name"],
+        created_at=require_timestamp(row["created_at"], column="created_at"),
+        owner_id=row["owner_id"],
+    )
+
+
+def _to_snapshot(row: Any) -> ConfigSnapshot:
+    return ConfigSnapshot(
+        id=ConfigSnapshotId(row["id"]),
+        project_id=ProjectId(row["project_id"]),
+        config_version=int(row["config_version"]),
+        config_hash=row["config_hash"],
+        config_json=row["config_json"],
+        resolved_sources_json=row["resolved_sources_json"],
+        source=row["source"],
+        code_version=row["code_version"],
+        created_by=row["created_by"],
+        created_at=require_timestamp(row["created_at"], column="created_at"),
+    )
+
+
+__all__ = ["SqliteProjectConfigRepository"]

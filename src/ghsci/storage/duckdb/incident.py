@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
 
-from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
+from ghsci.storage.duckdb._shared import (
+    aware,
+    coerce_json,
+    fetch_all_dicts,
+    fetch_one_dict,
+)
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.incident import IncidentRecord, IncidentWrite
 
@@ -31,7 +37,7 @@ def _row_from_dict(d: dict[str, Any]) -> IncidentRecord:
         project_id=str(d["project_id"]),
         run_id=str(d["run_id"]) if d["run_id"] is not None else None,
         task_id=str(d["task_id"]) if d["task_id"] is not None else None,
-        occurred_at=d["occurred_at"],
+        occurred_at=aware(d["occurred_at"]),
         severity=d["severity"],
         error_code=d["error_code"],
         error_subtype=d["error_subtype"],
@@ -45,8 +51,24 @@ def _row_from_dict(d: dict[str, Any]) -> IncidentRecord:
         runtime_versions=coerce_json(d["runtime_versions_json"]) or {},
         diagnostic_context=coerce_json(d["diagnostic_context_json"]) or {},
         log_artifact_uri=d["log_artifact_uri"],
-        created_at=d["created_at"],
+        created_at=aware(d["created_at"]),
     )
+
+
+def _naive_utc(value: datetime) -> datetime:
+    """Bind an aware datetime to a DuckDB ``TIMESTAMP`` without shifting it.
+
+    ``TIMESTAMP`` is timezone-naive, and DuckDB converts an aware value to the
+    *host's local wall clock* before storing it, then returns it naive. Written
+    12:00Z on a UTC+2 host, an incident came back as 14:00 — and re-attaching
+    UTC on read turned that into 14:00Z, still wrong by the local offset. Every
+    other adapter avoids this by binding naive values; incidents bound
+    ``FailureEnvelope.occurred_at``, which is aware. Normalizing to UTC first
+    makes the stored wall clock UTC, which is what :func:`aware` then asserts on
+    the way out. Caught by tests/contract/test_incident_repository_contract.py.
+    """
+
+    return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo else value
 
 
 class DuckdbIncidentRepository:
@@ -75,7 +97,7 @@ class DuckdbIncidentRepository:
                 incident.project_id,
                 incident.run_id,
                 incident.task_id,
-                incident.occurred_at,
+                _naive_utc(incident.occurred_at),
                 incident.severity,
                 incident.error_code,
                 incident.error_subtype,
@@ -132,8 +154,25 @@ class DuckdbIncidentRepository:
             #   and type STRUCT(TIMESTAMP, TIMESTAMP, VARCHAR)
             # Casting the parameter rather than the column keeps the comparison
             # on the column's own type.
+            #
+            # The two timestamps go through ``_naive_utc`` for the same reason
+            # the INSERT does: a cursor read back from a prior page is aware, and
+            # binding it aware shifts it to local wall clock. On a UTC+2 host
+            # that put the cursor two hours in the *future*, so the comparison
+            # matched every row and the next page repeated the previous one.
             cursor_clause = " AND (occurred_at, created_at, id) < (?, ?, ?::UUID)"
-            params.extend(before)
+            occurred_at, created_at, incident_id = before
+            params.extend(
+                [
+                    _naive_utc(occurred_at)
+                    if isinstance(occurred_at, datetime)
+                    else occurred_at,
+                    _naive_utc(created_at)
+                    if isinstance(created_at, datetime)
+                    else created_at,
+                    incident_id,
+                ]
+            )
         params.append(limit)
         rows = fetch_all_dicts(
             self._con.execute(

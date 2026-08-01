@@ -103,6 +103,7 @@ include = ["ghsci*"]
 [tool.setuptools.package-data]
 "ghsci" = [
     "loaders/data/*",
+    "migrations/v1/control_sqlite/*.sql",
     "migrations/v1/global/*.sql",
     "migrations/v1/project/*.sql",
 ]
@@ -156,6 +157,9 @@ ignore = [
 # only legal importer of duckdb in the v2 architecture per
 # 03_STORAGE_ABSTRACTION.md.
 "src/ghsci/storage/duckdb/**" = ["TID251"]
+# SQLite control-plane adapter (ADR 0003) — the only legal importer of
+# sqlite3, on the same terms the DuckDB adapter holds for duckdb.
+"src/ghsci/storage/sqlite/**" = ["TID251"]
 # Tests for the DuckDB adapter / migration runner need to ``import
 # duckdb`` to exercise the SQL surface they wrap; the architectural
 # rule ("domain code uses repository ports") still applies to every
@@ -171,6 +175,10 @@ ignore = [
 # src/ghsci/storage/duckdb/ is the only legal importer (M4+);
 # everywhere else, domain code goes through repository ports.
 "duckdb".msg = "import duckdb only allowed under src/ghsci/storage/duckdb/ (per 03_STORAGE_ABSTRACTION.md). Domain code uses repository ports."
+# Same rule for the control plane (docs/adr/0003-server-owned-project-workflow.md
+# D1). Without it the workflow engine would grow ad-hoc SQL against the tables
+# the repositories own, which is exactly how the DuckDB tier avoided drifting.
+"sqlite3".msg = "import sqlite3 only allowed under src/ghsci/storage/sqlite/ (per ADR 0003). Domain code uses repository ports."
 
 [tool.ruff.lint.isort]
 known-first-party = ["ghsci"]
