@@ -210,15 +210,53 @@
 	});
 
 	let updating = $state(false);
-	async function updateAnalysis() {
+	// One user command must finish the job. `POST /analysis/run` launches exactly ONE
+	// run — ingest when map layers aren't current, else compute — so reaching
+	// `current` from scratch takes two. Something has to fire the second, and today
+	// that is this page: `awaitingCompute` arms when an ingest launches and fires one
+	// more reconcile when it succeeds.
+	//
+	// ponytail: the client is the wrong owner and this is deliberately the small fix.
+	// Close the tab between the two runs and the project is stranded half-built with
+	// no one to resume it. The durable answer is a server-owned chain (a parent run
+	// that owns both phases and yields one history entry); until then this at least
+	// restores "one click does the whole thing".
+	let awaitingCompute = $state(false);
+	/** Bounds the chain to ONE follow-up per user click.
+	 *
+	 *  Without it the follow-up re-arms from its own reply: if the reconciler
+	 *  answers `apply` again — which it does whenever an apply leaves `map_layers`
+	 *  short of `current` — the effect below fires forever, POSTing on every
+	 *  re-render. Found by a test that hung rather than failed. The chain is a
+	 *  handoff (ingest → compute), not a retry loop; a project that will not
+	 *  converge is a bug to surface, not to hammer. */
+	let chainRemaining = $state(0);
+
+	async function updateAnalysis({ chain = true }: { chain?: boolean } = {}) {
 		if (updating) return;
 		updating = true;
+		if (chain) chainRemaining = 1;
 		try {
-			await advanceProject(projectStore.id, projectStore.config, analysis);
+			const r = await advanceProject(projectStore.id, projectStore.config, analysis);
+			// Only an ingest has a follow-up; a compute is the terminal phase.
+			awaitingCompute = r.ok && r.started === 'apply' && chainRemaining > 0;
 		} finally {
 			updating = false;
 		}
 	}
+
+	// Convergence: when the ingest we launched succeeds, advance once more so the
+	// reconciler computes indicators. Fires at most once — `awaitingCompute` disarms
+	// before the call, so a re-render cannot double-launch.
+	$effect(() => {
+		if (!awaitingCompute || !progressTerminal) return;
+		awaitingCompute = false;
+		if (progressStatus === 'succeeded' || progressStatus === 'partial_success') {
+			chainRemaining -= 1;
+			// `chain: false` — the follow-up must not arm another follow-up.
+			void updateAnalysis({ chain: false });
+		}
+	});
 
 	// The map↔chart link + metric selection. Reset when the open project changes.
 	const selection = new ResultsSelection();
