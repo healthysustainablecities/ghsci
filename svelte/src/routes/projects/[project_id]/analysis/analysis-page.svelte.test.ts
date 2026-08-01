@@ -99,6 +99,8 @@ function wireGet(
 		resultsStatus?: string;
 		// Reason codes on the `results` component — what the stale banner names.
 		resultsReasonCodes?: string[];
+		/** Status reported by GET /runs/{id} — 'succeeded' arms the apply→compute chain. */
+		runStatus?: string;
 	} = {}
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
@@ -160,6 +162,16 @@ function wireGet(
 			if (valuesPromise) return valuesPromise.then(valuesResponse);
 			const values = opts.valuesByRsid?.[rsid] ?? opts.values ?? {};
 			return Promise.resolve(valuesResponse(values));
+		}
+		// Run progress — the chain effect waits on a TERMINAL status here.
+		if (path === '/api/v1/runs/{run_id}/tasks') {
+			return Promise.resolve({ data: { items: [] }, error: undefined });
+		}
+		if (path === '/api/v1/runs/{run_id}') {
+			return Promise.resolve({
+				data: { id: 'r1', status: opts.runStatus ?? 'running', task_counts: null },
+				error: undefined
+			});
 		}
 		if (path.includes('/geojson')) return Promise.resolve({ data: gridGeojson, error: undefined });
 		if (path.includes('/region'))
@@ -616,4 +628,37 @@ test('the rail list filters by search, and selecting switches the metric', async
 	await expect
 		.element(screen.getByRole('heading', { name: 'Population density' }))
 		.toBeInTheDocument();
+});
+
+test('one Run analysis click drives ingest THEN compute — the chain, guarded', async () => {
+	// This is the test whose absence let the chain be deleted. It lived on the
+	// Indicators page and was removed in the SAME commit as the page it guarded
+	// (6e9994e), so nothing failed and "Run analysis" silently stopped after the
+	// ingest for several commits.
+	//
+	// `POST /analysis/run` launches exactly ONE run, so reaching `current` from
+	// scratch takes two. Assert the SECOND one fires.
+	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } },
+		resultsStatus: 'stale',
+		runStatus: 'succeeded'
+	});
+	// The reconciler's reply must name the kind — `advanceProject` arms the chain
+	// only for an `apply`, because a compute has no follow-up.
+	post.mockResolvedValue({
+		data: { project_id: 'p1', run_id: 'r1', run_kind: 'apply', status: 'pending' },
+		error: undefined,
+		response: { status: 202 }
+	});
+
+	const screen = render(Harness, { client: new QueryClient() });
+	await screen
+		.getByTestId('rail-toggle')
+		.click()
+		.catch(() => {});
+	const run = screen.getByRole('button', { name: /run analysis|update analysis/i }).first();
+	await run.click();
+
+	await expect.poll(() => post.mock.calls.length, { timeout: 5000 }).toBe(2);
 });
