@@ -1,0 +1,105 @@
+"""Phase launchers.
+
+The join between the workflow model and the execution runtimes it drives
+(ADR 0003 §16). A launcher's whole job is to start one phase and return —
+every decision about *whether* it should start was made before it was called.
+
+Deliberately built on the same ``launch_run`` the HTTP routes use, not beside
+it. Two launch paths would drift, and the drift would be invisible until one of
+them mishandled a spawn failure: the route path marks the owned run failed and
+cleans up staged files, and a parallel implementation that forgot either would
+leave a wedged run and a directory of orphaned uploads.
+
+What a launcher does **not** do is decide the run's identity. The workflow
+already pinned a configuration snapshot at creation, so the launcher resolves
+against that rather than freezing a new one — otherwise a phase started an hour
+after its workflow would run against whatever the draft had become in the
+meantime, and the workflow's own record of what it ran would be wrong.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+from ghsci.api.run_launcher import LaunchContext, resolve_paths, should_use_worker
+from ghsci.storage.ids import ProjectId
+from ghsci.workflow.engine import LaunchRequest
+
+_log = logging.getLogger("ghsci.workflow.launchers")
+
+# Builds the pair of thunks launch_run needs for one phase. Kept as a callable
+# rather than a class per phase: the difference between the two phases is which
+# thunks they build, and nothing else.
+ThunkFactory = Callable[..., tuple[Callable[[], Any], Callable[[], tuple[Any, Any]]]]
+
+
+class PhaseLaunchError(RuntimeError):
+    """A phase could not be started.
+
+    Raised rather than swallowed so the engine records it: it fails the phase
+    and the workflow reports why, instead of leaving a phase durably ready with
+    nothing running it and a workflow that looks merely slow.
+    """
+
+
+def make_launcher(
+    *,
+    context: LaunchContext,
+    backend: Any,
+    thunks_for: dict[str, ThunkFactory],
+) -> Callable[[LaunchRequest], None]:
+    """Build the ``PhaseLauncherFn`` the engine calls.
+
+    ``thunks_for`` maps a phase key to the factory that builds its
+    ``build_job`` / ``build_orch`` pair. A phase with no factory raises rather
+    than silently doing nothing — a launcher that quietly declines is a
+    workflow that hangs.
+    """
+
+    def launch(request: LaunchRequest) -> None:
+        factory = thunks_for.get(request.phase.phase_key)
+        if factory is None:
+            raise PhaseLaunchError(
+                f"no launcher registered for phase {request.phase.phase_key!r}"
+            )
+
+        # The control plane stores ids as canonical text; the project tier's
+        # NewType is over UUID. Converting here rather than widening the
+        # NewType keeps the checker able to catch a genuinely wrong id.
+        project_id = ProjectId(UUID(request.workflow.project_id))
+        paths = resolve_paths(context, project_id)
+        build_job, build_orch = factory(
+            context=context,
+            backend=backend,
+            paths=paths,
+            workflow=request.workflow,
+            phase=request.phase,
+        )
+
+        from ghsci.api.run_launcher import launch_run
+
+        _, handle, _ = launch_run(
+            context=context,
+            backend=backend,
+            run_row=None,
+            use_worker=should_use_worker(
+                context.deployment, run_kind=request.phase.phase_key
+            ),
+            project_id=project_id,
+            build_job=build_job,
+            build_orch=build_orch,
+        )
+        _log.info(
+            "launched phase %s for workflow %s (worker=%s)",
+            request.phase.phase_key,
+            request.workflow.id,
+            handle is not None,
+        )
+
+    return launch
+
+
+__all__ = ["PhaseLaunchError", "ThunkFactory", "make_launcher"]
