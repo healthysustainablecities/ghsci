@@ -20,75 +20,24 @@ with a higher number that performs the additive change.
 
 from __future__ import annotations
 
-import hashlib
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
+from ghsci.storage._migrations import (
+    Migration,
+    MigrationChecksumMismatch,
+    MigrationError,
+    discover_migrations,
+)
 from ghsci.storage.duckdb.transactions import atomic
 
-# --- Errors ----------------------------------------------------------
-
-
-class MigrationError(Exception):
-    """Base for migration-runner failures."""
-
-
-class MigrationChecksumMismatch(MigrationError):
-    """A migration file's checksum changed since it was applied.
-
-    Recovery: the migration is already in production. Author a new
-    migration that performs the additive change you intended.
-    """
-
-    def __init__(
-        self,
-        *,
-        migration_id: str,
-        applied_checksum: str,
-        file_checksum: str,
-    ) -> None:
-        super().__init__(
-            f"checksum drift on already-applied migration {migration_id!r}: "
-            f"applied={applied_checksum} file={file_checksum}"
-        )
-        self.migration_id = migration_id
-        self.applied_checksum = applied_checksum
-        self.file_checksum = file_checksum
-
-
-# --- Data ------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Migration:
-    """One ``.sql`` file resolved from disk."""
-
-    id: str  # filename (e.g. ``0001_orchestration.sql``)
-    path: Path
-    sql: str
-    checksum: str  # sha256 of the raw bytes
-
-
-def _checksum(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def discover_migrations(directory: Path) -> list[Migration]:
-    """Return ``.sql`` files in lexical order, hashed for drift detection."""
-
-    if not directory.exists():
-        return []
-    items: list[Migration] = []
-    for path in sorted(directory.glob("*.sql")):
-        text = path.read_text(encoding="utf-8")
-        items.append(
-            Migration(id=path.name, path=path, sql=text, checksum=_checksum(text))
-        )
-    return items
-
+# Discovery, the checksum and the drift exception moved to the backend-neutral
+# ``storage/_migrations`` when the SQLite control plane landed (ADR 0003). They
+# are re-exported here because ``MigrationChecksumMismatch`` is caught by class
+# identity across the codebase, and because every existing import site names
+# this module.
 
 # --- Runner ----------------------------------------------------------
 
@@ -169,3 +118,12 @@ class MigrationRunner:
             newly_applied.append(migration)
 
         return newly_applied
+
+
+__all__ = [
+    "Migration",
+    "MigrationChecksumMismatch",
+    "MigrationError",
+    "MigrationRunner",
+    "discover_migrations",
+]

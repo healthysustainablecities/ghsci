@@ -1,7 +1,12 @@
 """Tier 3 — ``ProjectConfigRepository`` contract test.
 
-Exercises the DuckDB adapter — the single v1 persistence implementation
-(see ``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
+Runs against **both** control-plane backends. DuckDB is the current one;
+SQLite is the one the global tier is moving to
+(``docs/adr/0003-server-owned-project-workflow.md`` §6.3), and the move is only
+safe if the same contract holds on both before anything switches over.
+
+The project *analytical* tier is unaffected and stays DuckDB-only per
+``docs/adr/0001-eliminate-in-memory-storage-adapter.md``.
 """
 
 from __future__ import annotations
@@ -25,12 +30,12 @@ from ghsci.storage.interfaces.project_config import (
     UnknownSnapshotError,
 )
 from ghsci.testing import make_population_source, make_project_config
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.control_plane import CONTROL_PLANE_BACKENDS, control_plane
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Iterator[Any]:
-    with duckdb_backend(tmp_path) as backend:
+@pytest.fixture(params=CONTROL_PLANE_BACKENDS)
+def repo(request: Any, tmp_path: Path) -> Iterator[Any]:
+    with control_plane(request.param, tmp_path) as backend:
         yield backend.project_config
 
 
