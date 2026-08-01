@@ -1,4 +1,8 @@
 <script lang="ts">
+	// ponytail: UNUSED as of 2026-08-01 — its only importer is IndicatorCatalog.svelte,
+	// itself superseded. Holds the rich per-indicator row (slug, unit, completed_at,
+	// status badge, description tooltip) that the compact rail list deliberately drops.
+	// Kept as the raw material for an expandable-row view; delete with IndicatorCatalog.
 	// One collapsible category card (read-only status view): a header (icon, name,
 	// computed-grain count, progress bar) over a list of the category's metrics —
 	// ONE expandable row per metric, not one row per slug. A multi-grain metric

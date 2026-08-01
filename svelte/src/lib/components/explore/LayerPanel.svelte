@@ -17,18 +17,17 @@
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { CATALOG_BY_SLUG, resolveLayerStyle } from './layerCatalog';
 	import PaletteMenu from './PaletteMenu.svelte';
+	import { Checkbox } from '$lib/components/ui/checkbox';
+	import { ColorInput } from '$lib/components/ui/color-input';
 
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
 
-	let {
-		layers,
-		floating = true
-	}: {
-		layers: VisibleLayer[];
-		/** Explore floats this over its map; the Analysis workspace docks it in the
-		 *  left rail, where it must not be absolutely positioned or dark-on-light. */
-		floating?: boolean;
-	} = $props();
+	// `floating` is gone: the Explore route that floated this over its own map is
+	// now an 18-line redirect, so the docked rail is the only caller. The dark
+	// skin it carried (white text, white accents) was applied REGARDLESS of the
+	// flag, which rendered white-on-light once docked — invisible only because the
+	// app defaults to dark. Theme tokens now, one skin.
+	let { layers }: { layers: VisibleLayer[] } = $props();
 
 	const prefs = $derived(prefsStore.prefs);
 
@@ -63,76 +62,46 @@
 	);
 </script>
 
-<div
-	class={floating
-		? 'absolute top-16 right-3 left-3 z-10 max-h-[42vh] w-auto space-y-2 overflow-y-auto rounded-lg border border-white/15 bg-zinc-950/88 p-3 text-white shadow-xl shadow-black/25 backdrop-blur sm:top-4 sm:right-4 sm:left-auto sm:max-h-[calc(100vh-2rem)] sm:w-72'
-		: 'space-y-2 text-inherit'}
->
-	{#if floating}
-		<h2 class="px-1 text-[11px] font-semibold tracking-wide text-white/55 uppercase">Layers</h2>
-	{/if}
+<div class="min-w-0 space-y-2">
 	{#each groups as group (group.role)}
-		<h3
-			class={floating
-				? 'px-1 text-[11px] font-semibold tracking-wide text-white/55 uppercase'
-				: 'text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase'}
-		>
+		<h3 class="text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase">
 			{group.label}
 		</h3>
 		{#if ROLE_HINTS[group.role]}
-			<p
-				class={floating
-					? 'px-1 text-[11px] text-white/45'
-					: 'text-muted-foreground/80 px-1 text-[11px]'}
-			>
-				{ROLE_HINTS[group.role]}
-			</p>
+			<p class="text-muted-foreground/80 px-1 text-[11px]">{ROLE_HINTS[group.role]}</p>
 		{/if}
 		<ul class="space-y-1">
 			{#each group.items as layer (layer.type_slug)}
 				{@const style = resolveLayerStyle(layer.type_slug, layer.color, prefs)}
 				{@const label = displayName(layer)}
 				<li
-					class="rounded-md px-1.5 py-1.5 text-sm transition-colors hover:bg-white/8 focus-within:bg-white/8"
+					class="hover:bg-muted/60 focus-within:bg-muted/60 rounded-md px-1.5 py-1.5 text-sm transition-colors"
 					data-testid={`layer-row-${layer.type_slug}`}
 				>
 					<div class="flex items-center gap-2">
-						<input
-							type="checkbox"
-							bind:checked={layer.visible}
-							class="size-3.5 accent-white"
-							aria-label={`Show ${label}`}
-						/>
+						<Checkbox bind:checked={layer.visible} aria-label={`Show ${label}`} />
 						{#if layer.choropleth_attribute}
 							<PaletteMenu label={`Change ${label} palette`} />
 						{:else}
 							<!-- Chip = colour at the layer's opacity over white (matches the map over
 							the light basemap); the invisible native picker fills it for editing. -->
-							<label
-								class="relative inline-block size-4 shrink-0 cursor-pointer overflow-hidden rounded-sm border border-white/45 bg-white"
+							<ColorInput
+								value={style.color}
+								aria-label={`Color for ${label}`}
 								title={`Color for ${label}`}
-							>
-								<span
-									class="absolute inset-0"
-									style={`background-color:${style.color};opacity:${style.opacity}`}
-								></span>
-								<input
-									type="color"
-									value={style.color}
-									aria-label={`Color for ${label}`}
-									class="absolute inset-0 cursor-pointer opacity-0"
-									oninput={(e) =>
-										prefsStore.setLayerStyle(layer.type_slug, { color: e.currentTarget.value })}
-								/>
-							</label>
+								oninput={(e) =>
+									prefsStore.setLayerStyle(layer.type_slug, {
+										color: (e.currentTarget as HTMLInputElement).value
+									})}
+							/>
 						{/if}
 						<span class="min-w-0 flex-1">
-							<span class="block truncate font-medium leading-5 text-white/92">{label}</span>
+							<span class="text-foreground block truncate font-medium leading-5">{label}</span>
 						</span>
 						{#if !layer.choropleth_attribute && prefs.layers[layer.type_slug]?.color}
 							<button
 								type="button"
-								class="shrink-0 text-white/50 hover:text-white"
+								class="text-muted-foreground hover:text-foreground shrink-0"
 								title="Reset to default color"
 								aria-label={`Reset ${label} color`}
 								onclick={() => prefsStore.clearLayerStyle(layer.type_slug, 'color')}
@@ -140,7 +109,7 @@
 								<RotateCcw class="size-3.5" />
 							</button>
 						{/if}
-						<span class="shrink-0 font-mono text-xs text-white/50 tabular-nums">
+						<span class="text-muted-foreground shrink-0 font-mono text-xs tabular-nums">
 							{layer.count.toLocaleString()}
 						</span>
 					</div>

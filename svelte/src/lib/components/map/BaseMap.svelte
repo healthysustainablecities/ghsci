@@ -182,7 +182,7 @@
 						>
 							<span>{option.label}</span>
 							{#if activeStyle === option.url}
-								<Check class="h-4 w-4" />
+								<Check class="size-4" />
 							{/if}
 						</button>
 					{/each}

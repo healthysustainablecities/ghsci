@@ -1,4 +1,7 @@
 <script lang="ts">
+	// ponytail: UNUSED as of 2026-08-01 — lost its consumer when the duplicate ⌘K
+	// picker was removed from the rail (the catalog list is the selector now). Kept
+	// for its Command-palette wiring if a jump-to-metric shortcut is wanted again.
 	// A ⌘K-style metric selector for the Results explorer. A Popover-anchored
 	// Command palette: the trigger shows the active metric; opening reveals a
 	// searchable, family-grouped list (reusing the catalog's family grouping +
