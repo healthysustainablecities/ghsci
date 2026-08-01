@@ -148,4 +148,144 @@ def _uuid(value: Any) -> Any:
     return value if isinstance(value, UUID) else UUID(str(value))
 
 
-__all__ = ["NoSchedulableWorkError", "indicator_thunks"]
+def data_preparation_thunks(
+    *,
+    workflows: WorkflowRepository,
+    plane_incidents: Any,
+    on_phase_terminal: Any,
+) -> Any:
+    """Build the data-preparation phase's ``(build_job, build_orch)`` factory.
+
+    Subprocess by default: the apply's native stack (DuckDB-spatial, GDAL, GEOS,
+    PROJ, pyrosm, rasterio, Arrow) is crash-prone, and isolation means a crash
+    fails this phase rather than the API.
+
+    Validation, staging and identity come from
+    ``prepare_data_preparation_inputs`` — the same code the legacy route uses.
+    What is *not* reused is the run-opening half: the phase run already exists,
+    created by the workflow that planned it, and opening a second execution
+    record is exactly what the split exists to prevent.
+    """
+
+    def factory(
+        *,
+        context: LaunchContext,
+        backend: Any,
+        paths: Any,
+        workflow: Any,
+        phase: PhaseRunRow,
+    ) -> tuple[Any, Any]:
+        from pathlib import Path
+
+        from ghsci.api.data_preparation_service import (
+            prepare_data_preparation_inputs,
+        )
+        from ghsci.orchestration.resolver import resolve_apply_args
+        from ghsci.orchestration.worker_ipc import WorkerJob
+
+        project_id = ProjectId(_uuid(workflow.project_id))
+        config = _config_for(backend, workflow, project_id)
+        prepared = prepare_data_preparation_inputs(
+            config=config,
+            paths=paths,
+            repo=backend.project_config,
+            project_pid=project_id,
+        )
+        static = prepared.static_apply
+        # Idempotent on the config hash, so re-planning the same configuration
+        # reuses the snapshot rather than consuming a version each time.
+        snapshot = backend.project_config.create_snapshot(
+            project_id, config, source="api", code_version=code_version()
+        )
+
+        def build_job() -> Any:
+            if context.deployment is None:
+                raise NoSchedulableWorkError(
+                    "the subprocess path needs a bound deployment to serialize"
+                )
+            return WorkerJob(
+                # The phase run IS the execution record the worker reports
+                # against; its events replay onto that phase.
+                run_id=_uuid(phase.id),
+                workflow_run_id=workflow.id,
+                phase_run_id=phase.id,
+                project_id=project_id,
+                config_snapshot_id=snapshot.id,
+                config_json=config.model_dump_json(),
+                deployment_json=context.deployment.model_dump_json(),
+                canonical_pop_params=static.canonical_pop_params,
+                canonical_osm_params=static.canonical_osm_params,
+                canonical_region_params=static.canonical_region_params,
+                canonical_gtfs_params=static.canonical_gtfs_params,
+                uploads_dir=(
+                    str(paths.uploads_dir) if paths.uploads_dir is not None else None
+                ),
+                uploads_max_size_bytes=paths.uploads_max_size_bytes,
+                staging_dir=(
+                    str(paths.staging_dir) if paths.staging_dir is not None else None
+                ),
+                scratch_dir=str(paths.scratch_root),
+                data_dir=str(paths.data_root) if paths.data_root else None,
+                artifact_dir=str(paths.artifact_root),
+                cache_dir=str(paths.cache_root),
+                staged_paths=list(prepared.staged_paths),
+                code_version=code_version(),
+                created_by="workflow",
+                trace_context=workflow.trace_context,
+            )
+
+        def build_orch() -> tuple[Any, Any]:
+            project_backend = backend.open_project_backend(project_id)
+            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+            args = resolve_apply_args(
+                config,
+                project_backend,
+                static_config=static,
+                population_cache_dir=paths.population_cache_dir,
+                gtfs_cache_dir=paths.gtfs_cache_dir,
+                transitland_api_key=paths.transitland_api_key,
+            )
+            progress = WorkflowProgressBackend(
+                workflows=workflows,
+                phase=phase,
+                project_id=workflow.project_id,
+                config_snapshot_id=str(snapshot.id),
+                code_version=code_version(),
+                incidents=plane_incidents,
+                on_phase_terminal=on_phase_terminal,
+            )
+            orch = Orchestrator(
+                global_backend=progress,
+                project_backend=project_backend,
+                project_id=project_id,
+                config_snapshot_id=snapshot.id,
+                scratch_dir=paths.scratch_root,
+                artifact_dir=paths.artifact_root,
+                cache_dir=paths.cache_root,
+                code_version=code_version(),
+                loader_classes=args.loader_classes,
+                # Ingest only. Indicators are their own phase, which is the
+                # whole point of the workflow owning the sequence.
+                indicator_slugs=[],
+                sources=args.sources,
+                params_by_role=args.params_by_role,
+                network_mode=args.network_mode,
+                created_by="workflow",
+                trace_context=workflow.trace_context,
+                event_bus=context.event_bus,
+                # The orchestrator owns the staged file from here and unlinks it
+                # on terminal status.
+                cleanup_paths_on_terminal=[Path(p) for p in prepared.staged_paths],
+            )
+            return orch, orch.prepare(run_row=progress.run.get(phase.id))
+
+        return build_job, build_orch
+
+    return factory
+
+
+__all__ = [
+    "NoSchedulableWorkError",
+    "data_preparation_thunks",
+    "indicator_thunks",
+]
