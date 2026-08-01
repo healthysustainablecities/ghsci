@@ -50,7 +50,6 @@ from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.orchestration.dag import (
     ApplyDagPlan,
     build_apply_dag,
-    result_dependency_slugs,
 )
 from ghsci.orchestration.events import (
     OrchestrationEventBus,
@@ -613,6 +612,41 @@ class Orchestrator:
             return "partial_success"
         return "succeeded"
 
+    @staticmethod
+    def _planned_indicator_edges(plan: ApplyDagPlan) -> dict[str, list[str]]:
+        """The indicator graph, taken from the plan's own dependency edges.
+
+        Deliberately NOT ``result_dependency_slugs(slug)``, which this used to
+        call. That is a lookup against the *live* registry, so the scheduler
+        answered "what depends on what" with today's code rather than with the
+        graph the run was planned from — while ``depends_on_task_ids``, written
+        at plan time and persisted, was never read back (ADR 0003 D5).
+
+        These are the same edge values that ``bulk_insert_tasks`` wrote, so this
+        is the planned graph in both the fresh and the resumed case. Reading
+        them back from the database instead would be stricter still, but
+        ``OrchestrationProgressBackend.task`` is a write-only port on purpose —
+        the worker runs this orchestrator against an in-memory stand-in with no
+        global database to query. Recomputing the frontier from stored rows is
+        P6's recovery work, where the reader exists.
+
+        Only indicator-to-indicator edges are returned. A task's dependency list
+        also names every loader task, but the loader phase has finished by the
+        time this runs, so those would be constraints on nodes the sorter does
+        not contain.
+        """
+
+        rows = [t for t in plan.tasks if t.kind == "indicator_compute"]
+        slug_by_id = {str(row.id): row.node_ref for row in rows}
+        return {
+            row.node_ref: sorted(
+                slug_by_id[str(dep)]
+                for dep in row.depends_on_task_ids
+                if str(dep) in slug_by_id
+            )
+            for row in rows
+        }
+
     def _dispatch_indicators(
         self, run_id: RunId, plan: ApplyDagPlan, worker: IndicatorWorker
     ) -> tuple[int, bool, bool]:
@@ -642,11 +676,11 @@ class Orchestrator:
         tid_by_slug = dict(
             zip(plan.indicator_slugs, plan.indicator_task_ids, strict=True)
         )
-        run_slugs = set(plan.indicator_slugs)
 
+        planned_edges = self._planned_indicator_edges(plan)
         sorter: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter()
-        for slug in plan.indicator_slugs:
-            sorter.add(slug, *sorted(result_dependency_slugs(slug) & run_slugs))
+        for slug, dependencies in planned_edges.items():
+            sorter.add(slug, *dependencies)
         sorter.prepare()
 
         max_workers = max(
@@ -726,7 +760,11 @@ class Orchestrator:
                 ready.extend(sorter.get_ready())
                 while ready and len(in_flight) < max_workers:
                     slug = ready.popleft()
-                    blocking = result_dependency_slugs(slug) & failed_slugs
+                    # The planned graph, not the live registry — the same
+                    # source the sorter was built from. Asking the registry
+                    # here could skip a slug whose edge does not exist in
+                    # this run's plan, or run one whose edge does.
+                    blocking = set(planned_edges.get(slug, ())) & failed_slugs
                     if blocking:
                         any_failed = True
                         failed_slugs.add(slug)
