@@ -111,25 +111,24 @@ def apply_event(
         publish_task_transition(bus, row)
         return None
     if isinstance(event, RunComplete):
-        if event.failure is not None:
-            backend.complete_run_with_incident(
-                event.run_id,
-                failure=event.failure,
-                status=event.status,
-                completed_at=event.completed_at,
-                error=event.error or event.failure.technical_summary,
-            )
-        else:
-            backend.run.complete_run(
-                event.run_id,
-                status=event.status,
-                completed_at=event.completed_at,
-                error=event.error,
-            )
-        publish_run_status(bus, event.run_id, event.status)
-        if bus is not None:
-            bus.clear_cancellation(event.run_id)
-        return event.status
+        # Through the shared finalizer, not straight at the backend. This is the
+        # NORMAL subprocess completion path, and while it hand-rolled the
+        # terminal trio itself, ``finalize_run`` was reached only when a run
+        # crashed — so anything hooked there would have fired on failure and not
+        # on success (ADR 0003 D9).
+        #
+        # ``completed_at`` comes from the event: the worker's own timestamp, not
+        # the moment the parent got round to reading its pipe.
+        return finalize_run(
+            run_repo=backend.run,
+            bus=bus,
+            run_id=event.run_id,
+            status=event.status,
+            error=event.error,
+            failure=event.failure,
+            incident_backend=backend,
+            completed_at=event.completed_at,
+        )
     if isinstance(event, LogEvent):
         _log.log(
             logging.WARNING if event.level in ("warning", "error") else logging.INFO,

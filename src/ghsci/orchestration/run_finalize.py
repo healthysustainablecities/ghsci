@@ -1,20 +1,28 @@
 """Shared run terminalization.
 
-The single best-effort "drive a run to its terminal state" sequence, so the three
-sites that end a run can't drift on it:
+The single "drive a run to its terminal state" sequence, so that **every** path
+that ends a run goes through one place:
 
 - :meth:`Orchestrator._finalize` — the normal dispatch exit (success / failure /
   cancel), with lineage + staged-path cleanup;
-- :meth:`WorkerHandle._finalize_failed` — the apply worker crashed without
-  reporting a terminal state (also fails its in-flight tasks first);
+- :func:`ghsci.orchestration.worker_runner.apply_event` — **normal** subprocess
+  completion, replayed from the worker's fd-3 ``RunComplete`` event;
+- :meth:`WorkerHandle._finalize_failed` — the worker crashed without reporting a
+  terminal state (also fails its in-flight tasks first);
 - :func:`ghsci.api.run_launcher.fail_owned_run` — a pre-dispatch setup/spawn step
   raised (no bus yet; runs a cleanup callback after).
 
-Each previously hand-rolled the same "best-effort ``complete_run`` → publish SSE
-``run_status`` → clear the cancellation flag" trio with its own ``try/except``
-logging — four duplicated best-effort blocks on the most correctness-sensitive
-path. This module owns that trio once; callers keep only their genuinely-distinct
-extras (failing tasks, staged-path cleanup, returning the row).
+The second one is why this matters now. It used to hand-roll the same trio
+directly against the backend, so ``finalize_run`` was reached only when a run
+*crashed*. Hanging workflow advancement off this module in that state would have
+produced a system that advances when a phase fails and hangs when it succeeds —
+visible only on the happy path. ADR 0003 D9 makes convergence a prerequisite for
+the engine rather than a cleanup task.
+
+Each step is independently guarded — the durable run row is the record of
+record, so an SSE or lineage hiccup must not strand a run. Callers keep only
+their genuinely distinct extras (failing tasks, staged-path cleanup, returning
+the row).
 """
 
 from __future__ import annotations
@@ -26,6 +34,8 @@ from typing import Any
 
 from ghsci.orchestration.events import publish_run_status
 from ghsci.storage.ids import RunId
+from ghsci.storage.interfaces.backend import OrchestrationProgressBackend
+from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunProgressWriter, RunStatus
 
 _log = logging.getLogger("ghsci.orchestration.run_finalize")
@@ -40,6 +50,9 @@ def finalize_run(
     error: str | None,
     retry_as_failed: bool = False,
     emit_lineage: Callable[[RunStatus], None] | None = None,
+    failure: FailureEnvelope | None = None,
+    incident_backend: OrchestrationProgressBackend | None = None,
+    completed_at: datetime | None = None,
 ) -> RunStatus:
     """Best-effort drive ``run_id`` to ``status`` and run the terminal
     side-effects; **never raises**. Returns the status actually persisted
@@ -58,12 +71,32 @@ def finalize_run(
 
     ``bus=None`` is the pre-dispatch caller (``fail_owned_run``) that has no event
     bus yet; it gets just the durable ``complete_run``.
+
+    ``failure`` + ``incident_backend`` select the incident-atomic write: the
+    incident row and the terminal run state commit together, so a failure can
+    never be persisted without the record that explains it. Both are required
+    together; a ``failure`` with no recorder falls back to a plain
+    ``complete_run`` rather than dropping the envelope silently.
+
+    ``completed_at`` defaults to now, and is passed explicitly by the worker
+    path: a subprocess failure happened when the worker saw it, not when the
+    parent got round to reading its pipe.
     """
+    finished = completed_at or datetime.now(UTC)
     final = status
     try:
-        run_repo.complete_run(
-            run_id, status=status, completed_at=datetime.now(UTC), error=error
-        )
+        if failure is not None and incident_backend is not None:
+            incident_backend.complete_run_with_incident(
+                run_id,
+                failure=failure,
+                status=status,
+                completed_at=finished,
+                error=error or failure.technical_summary,
+            )
+        else:
+            run_repo.complete_run(
+                run_id, status=status, completed_at=finished, error=error
+            )
     except Exception as exc:
         _log.exception("complete_run failed for run %s (status=%s)", run_id, status)
         if retry_as_failed:
