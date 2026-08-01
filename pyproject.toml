@@ -168,6 +168,9 @@ ignore = [
 # Asserts on the driver's own error types (a duplicate CREATE must leave the
 # ledger untouched), so it has to name sqlite3.OperationalError.
 "tests/unit/storage/test_sqlite_control_plane.py" = ["TID251"]
+# Asserts that the SCHEMA rejects a write, so it must catch the driver's
+# IntegrityError — a repository-level check would prove something weaker.
+"tests/contract/test_workflow_schema_invariants.py" = ["TID251"]
 "tests/unit/storage/test_threadsafe_connection.py" = ["TID251"]
 "tests/contract/duckdb/**" = ["TID251"]
 

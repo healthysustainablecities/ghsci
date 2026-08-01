@@ -62,19 +62,37 @@ def test_bootstrap_is_repeatable(tmp_path: Path) -> None:
         second.close()
 
 
-def test_bootstrap_declares_every_baseline_table(tmp_path: Path) -> None:
+def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
+    """The full inventory, asserted exactly.
+
+    An equality assertion rather than a subset: a table that appears without
+    anyone noticing is how two databases claiming the same ledger version end up
+    with different schemas.
+    """
     plane = SqliteControlPlane(tmp_path / "global.sqlite")
     try:
-        assert _tables(plane) == {
+        tables = _tables(plane)
+        assert tables == {
             "_migration",
+            # 0001 — control plane
             "incidents",
             "project_config_snapshot",
             "project_layers_manifest",
             "projects",
+            # 0002 — workflow
+            "workflow_runs",
+            "phase_runs",
+            "task_runs",
+            "task_dependencies",
+            "task_attempts",
+            "phase_outputs",
+            "project_phase_state",
+            "workflow_events",
         }
-        # runs/tasks are superseded by phase_runs/task_runs in 0002 (ADR D4).
-        assert "runs" not in _tables(plane)
-        assert "tasks" not in _tables(plane)
+        # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
+        # recreated for compatibility.
+        assert "runs" not in tables
+        assert "tasks" not in tables
     finally:
         plane.close()
 
