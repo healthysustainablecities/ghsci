@@ -144,7 +144,7 @@ class Orchestrator:
         The orchestrator cannot evict the poisoned handle itself: it holds the
         narrow progress backend and the project backend, never the owning
         ``GlobalBackend`` that caches per-project connections. This matters for
-        in-process runs (``indicator_only``, ``report_only``) which share the
+        in-process runs (``indicator_computation``, ``report_generation``) which share the
         API's cached connection — without eviction, one failed run leaves every
         later read for that project failing until the API restarts."""
         self._db_invalidated = False
@@ -256,12 +256,12 @@ class Orchestrator:
         pair with ``dispatch()`` from a background thread."""
         if run_row is None:
             # Self-opened rows (tests / run()) derive the kind from the
-            # phases: no loaders + indicators only = an indicator_only run.
+            # phases: no loaders + indicators only = an indicator_computation run.
             # Production passes a pre-opened row with the kind already set.
             self_kind: Any = (
-                "indicator_only"
+                "indicator_computation"
                 if not self._loader_classes and self._indicator_slugs
-                else "apply"
+                else "data_preparation"
             )
             run_row = self._global.run.open_run(
                 project_id=self._project_id,

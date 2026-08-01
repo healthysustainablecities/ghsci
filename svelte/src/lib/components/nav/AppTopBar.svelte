@@ -49,18 +49,18 @@
 	// The page that OWNS the running run shows its own inline progress (the update /
 	// refresh button, or Explore's building view), so the global badge would be a
 	// duplicate there — show it only on OTHER routes (cross-route tracking).
-	// /indicators owns apply runs too: its Compute action chains apply→indicators, so
-	// the page shows the ingest phase inline (it FOLLOWs {apply, indicator_only}). Must
+	// /indicators owns data-preparation runs too: Compute chains preparation→indicators, so
+	// the page shows the ingest phase inline (it FOLLOWs {apply, indicator_computation}). Must
 	// stay in sync with the indicators page's FOLLOWED set or the badge double-renders.
 	// With ONE workspace this collapses: /analysis owns every run kind (it shows the
 	// per-step checklist and the failure detail inline), and /data owns the applies
 	// its own refresh action starts.
 	const RUN_OWNER_ROUTES: Record<string, string[]> = {
-		indicator_only: ['analysis'],
+		indicator_computation: ['analysis'],
 		analysis: ['analysis'],
-		report_only: ['analysis'],
-		apply: ['analysis', 'data'],
-		partial_apply: ['analysis', 'data']
+		report_generation: ['analysis'],
+		data_preparation: ['analysis', 'data'],
+		partial_data_preparation: ['analysis', 'data']
 	};
 	const showRunBadge = $derived(
 		activeRun.running &&

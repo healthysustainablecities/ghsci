@@ -37,7 +37,7 @@ def _seed(client: TestClient, project_id: str, *years: int) -> list[str]:
     snapshot_ids: list[str] = []
     for year in years:
         response = client.post(
-            f"/api/v1/projects/{project_id}/apply",
+            f"/api/v1/projects/{project_id}/data-preparation/run",
             json=_payload(year=year, codename=codename),
         )
         assert response.status_code == 202, response.text

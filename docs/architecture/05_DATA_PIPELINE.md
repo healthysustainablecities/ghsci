@@ -876,7 +876,7 @@ Stored on `ingestion_run.details_json`; emitted as a custom facet on the OpenLin
 
 ### Loader DAG
 
-The orchestrator (see `12_ORCHESTRATION.md`) computes a DAG from `upstream_loaders` and indicator `IndicatorResultInput` declarations. In current v1, `apply` runs are ingest-only: each selected loader is executed as a loader-step task that opens one `ingestion_run` for the loader invocation and runs the loader's declared `transformation_steps` in order. Indicator computation is launched separately as an `indicator_only` run against already-ingested state. A loader task is "ready" when all tasks for its declared upstream loaders have completed successfully.
+The orchestrator (see `12_ORCHESTRATION.md`) computes a DAG from `upstream_loaders` and indicator `IndicatorResultInput` declarations. In current v1, `data_preparation` runs are ingest-only: each selected loader is executed as a loader-step task that opens one `ingestion_run` for the loader invocation and runs the loader's declared `transformation_steps` in order. Indicator computation is launched separately as an `indicator_computation` run against already-ingested state. A loader task is "ready" when all tasks for its declared upstream loaders have completed successfully.
 
 The DAG is reusable across projects: each project apply triggers only the subset of loaders relevant to its config (e.g. a project that does not use GTFS does not run the GTFS loader).
 

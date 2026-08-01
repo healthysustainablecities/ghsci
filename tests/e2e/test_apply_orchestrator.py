@@ -1,4 +1,4 @@
-"""Tier 5 — ``POST /api/v1/projects/{id}/apply`` launches an orchestrator
+"""Tier 5 — ``POST /api/v1/projects/{id}/data-preparation/run`` launches an orchestrator
 run; ``GET /runs/{id}`` and ``GET /runs/{id}/tasks`` expose its state.
 
 Per ``12_ORCHESTRATION.md`` "API surface": apply is project-level
@@ -63,7 +63,7 @@ def test_apply_creates_run_and_returns_run_id(
     pid = str(uuid4())
 
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -96,13 +96,13 @@ def test_apply_creates_run_and_returns_run_id(
 def test_apply_refresh_query_records_force_refresh_on_run(
     client: TestClient, stub_apply_chain
 ) -> None:
-    """``POST /apply?refresh=true`` is the 'refresh sources' cache bust: it runs
+    """``POST /data-preparation/run?refresh=true`` is the source-refresh cache bust: it runs
     a normal apply (operational, not a config change) and records the intent on
     the run for audit. The flag threads to the loader runtime (the artifact-cache
     bypass is unit-tested in the loader suite)."""
     pid = str(uuid4())
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         params={"refresh": "true"},
         json=_payload(),
         headers={"Prefer": "wait=10"},
@@ -151,7 +151,7 @@ def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
     # wait=10 so the first run completes before we open a manual
     # pending run.
     first = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -166,7 +166,7 @@ def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
     seeded = backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=snapshots[0].id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={"identity_hash": snapshots[0].config_hash},
         scenario_id=None,
         created_by="seed",
@@ -175,7 +175,7 @@ def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
 
     # Next apply should return the seeded in-flight run.
     second = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
     )
     assert second.status_code == 202
@@ -193,7 +193,7 @@ def test_apply_failed_loader_marks_run_failed_visible_via_get(
     descendants to skip."""
     pid = str(uuid4())
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -229,7 +229,7 @@ def test_apply_does_not_create_zero_uuid_scratch_dir(
 
     pid = str(uuid4())
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -261,7 +261,7 @@ def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
     # fresh pending run referencing that snapshot — simulates a
     # concurrent in-flight apply.
     first = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -276,7 +276,7 @@ def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
     seeded = backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=snap_id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="seed",
@@ -287,7 +287,7 @@ def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
     different = _payload()
     different["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=different,
     )
     assert response.status_code == 409
@@ -337,7 +337,7 @@ def test_apply_with_short_wait_does_not_abort_background_dispatch(
 
     pid = str(uuid4())
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=1"},  # less than the 0.3s sleep + dispatch work
     )
@@ -510,7 +510,7 @@ def test_create_app_from_deployment_honors_reconcile_at_startup_setting(
         live = seed_backend.run.open_run(
             project_id=pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={},
             scenario_id=None,
             created_by="t",
@@ -691,7 +691,7 @@ async def test_concurrent_applies_create_at_most_one_active_run(
     stub_apply_chain,
 ) -> None:
     """Regression (Codex M6 review #8): the find-then-open window
-    must be atomic. Fire many concurrent ``POST /apply`` calls through
+    must be atomic. Fire concurrent ``POST /data-preparation/run`` calls through
     an async ASGI client; assert exactly one new run was created across
     all of them. A shared synchronous ``TestClient`` is deliberately not
     used here: its per-request blocking portals deadlock under threaded use
@@ -741,7 +741,7 @@ async def test_concurrent_applies_create_at_most_one_active_run(
         responses = await asyncio.gather(
             *(
                 async_client.post(
-                    f"/api/v1/projects/{pid}/apply",
+                    f"/api/v1/projects/{pid}/data-preparation/run",
                     json=payload,
                     # Wait for the winning dispatch to finish before the backend fixture
                     # closes. Losing requests return the shared in-flight run
@@ -786,7 +786,7 @@ def test_unresolvable_config_apply_does_not_strand_a_pending_run(
     payload = make_project_config(
         population=make_population_source(params={}),
     ).model_dump(mode="json", by_alias=True)
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=payload)
+    response = client.post(f"/api/v1/projects/{pid}/data-preparation/run", json=payload)
     assert response.status_code == 400
     assert response.json()["code"] == "unresolvable_config"
 
@@ -838,7 +838,7 @@ def test_in_flight_config_conflict_does_not_save_intent_or_snapshot(
     seeded = backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=snap_a.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="seed",
@@ -855,7 +855,9 @@ def test_in_flight_config_conflict_does_not_save_intent_or_snapshot(
     # with 400 BEFORE the in-flight gate, separate from this test).
     config_b = _payload()
     config_b["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=config_b)
+    response = client.post(
+        f"/api/v1/projects/{pid}/data-preparation/run", json=config_b
+    )
     assert response.status_code == 409
     assert response.json()["code"] == "in_flight_config_conflict"
 
@@ -1041,7 +1043,7 @@ def test_rejected_concurrent_apply_does_not_drift_project_intent(
 
     # Establish project + a terminal run with the canonical config.
     first = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -1055,7 +1057,7 @@ def test_rejected_concurrent_apply_does_not_drift_project_intent(
     seeded = backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={"source": "race", "identity_hash": "sentinel-other"},
         scenario_id=None,
         created_by="seed",
@@ -1070,7 +1072,9 @@ def test_rejected_concurrent_apply_does_not_drift_project_intent(
     # via a benign mutable-field difference.).
     drifted_payload = _payload()
     drifted_payload["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=drifted_payload)
+    response = client.post(
+        f"/api/v1/projects/{pid}/data-preparation/run", json=drifted_payload
+    )
     assert response.status_code == 409, response.text
 
     # The rejected request MUST NOT have rewritten codename/name.
@@ -1187,7 +1191,7 @@ def test_uploads_dir_sandbox_rejects_source_path_outside_root(
 
         # source_path OUTSIDE uploads_dir → 400.
         bad = client.post(
-            f"/api/v1/projects/{pid}/apply",
+            f"/api/v1/projects/{pid}/data-preparation/run",
             json=_payload(outside),
         )
         assert bad.status_code == 400
@@ -1198,7 +1202,7 @@ def test_uploads_dir_sandbox_rejects_source_path_outside_root(
         # (the dispatch may itself fail because the CSV is minimal
         # — but at least the sandbox check passed).
         good = client.post(
-            f"/api/v1/projects/{pid}/apply",
+            f"/api/v1/projects/{pid}/data-preparation/run",
             json=_payload(inside),
             headers={"Prefer": "wait=10"},
         )
@@ -1214,7 +1218,7 @@ def test_uploads_dir_sandbox_rejects_source_path_outside_root(
         sneaky = uploads / "sneaky.csv"
         sneaky.symlink_to(outside)
         sym_resp = client.post(
-            f"/api/v1/projects/{pid}/apply",
+            f"/api/v1/projects/{pid}/data-preparation/run",
             json=_payload(sneaky),
         )
         assert sym_resp.status_code == 400
@@ -1262,7 +1266,9 @@ def test_uploads_dir_sandbox_resists_symlink_toctou_swap(
     app = create_app_from_deployment(deployment)
     try:
         client = TestClient(app)
-        response = client.post(f"/api/v1/projects/{uuid4()}/apply", json=_payload(link))
+        response = client.post(
+            f"/api/v1/projects/{uuid4()}/data-preparation/run", json=_payload(link)
+        )
         assert response.status_code == 400, response.text
         body = response.json()
         assert body["code"] == "unresolvable_config"
@@ -1310,7 +1316,7 @@ def test_rejected_apply_does_not_create_orphan_project_db(
         # unresolvable_config; static validation rejects before any
         # backend mutation.
         response = client.post(
-            f"/api/v1/projects/{bogus_pid}/apply",
+            f"/api/v1/projects/{bogus_pid}/data-preparation/run",
             json={
                 "name": "X",
                 "codename": "x",
@@ -1396,7 +1402,7 @@ def test_uploads_dir_changed_content_does_not_replay_in_flight_run(
         # dispatch run synchronously to terminal so we have stable
         # state to seed against.
         first = client.post(
-            f"/api/v1/projects/{pid}/apply",
+            f"/api/v1/projects/{pid}/data-preparation/run",
             json=_payload(csv),
             headers={"Prefer": "wait=10"},
         )
@@ -1412,14 +1418,14 @@ def test_uploads_dir_changed_content_does_not_replay_in_flight_run(
         # again now (test wrote it once and hasn't modified).
         import hashlib as _h
 
-        from ghsci.api.apply_service import apply_identity
+        from ghsci.api.data_preparation_service import data_preparation_identity
 
         content_hash = _h.sha256(csv.read_bytes()).hexdigest()
-        original_identity = apply_identity(snap.config_hash, content_hash)
+        original_identity = data_preparation_identity(snap.config_hash, content_hash)
         seeded = backend.run.open_run(
             project_id=project_pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={"source": "test", "identity_hash": original_identity},
             scenario_id=None,
             created_by="seed",
@@ -1435,7 +1441,9 @@ def test_uploads_dir_changed_content_does_not_replay_in_flight_run(
         # Second apply: same config, different content → 409
         # because the staged file's hash differs from the seeded
         # in-flight run's identity_hash.
-        second = client.post(f"/api/v1/projects/{pid}/apply", json=_payload(csv))
+        second = client.post(
+            f"/api/v1/projects/{pid}/data-preparation/run", json=_payload(csv)
+        )
         assert second.status_code == 409
         body = second.json()
         assert body["code"] == "in_flight_config_conflict"
@@ -1479,7 +1487,7 @@ def test_create_app_from_deployment_refuses_default_uploads(
 def test_in_flight_replay_does_not_leak_staged_copies(
     tmp_path: Path, stub_apply_chain
 ) -> None:
-    """Regression (Codex M6 review #15): repeated POST /apply
+    """Regression (Codex M6 review #15): repeated POST /data-preparation/run
     against the same in-flight run must NOT pile staged copies
     in ``staging_dir`` (one per retry would let a slow client
     fill disk under normal retry behavior). The handler unlinks
@@ -1516,7 +1524,7 @@ def test_in_flight_replay_does_not_leak_staged_copies(
         # Drive the first apply to a known terminal state, then
         # seed a fresh in-flight run so we have a stable target.
         first = client.post(
-            f"/api/v1/projects/{pid}/apply",
+            f"/api/v1/projects/{pid}/data-preparation/run",
             json=_payload(csv),
             headers={"Prefer": "wait=10"},
         )
@@ -1527,16 +1535,16 @@ def test_in_flight_replay_does_not_leak_staged_copies(
         snap = backend.project_config.list_snapshots(project_pid)[0]
         import hashlib as _h
 
-        from ghsci.api.apply_service import apply_identity
+        from ghsci.api.data_preparation_service import data_preparation_identity
 
         content_hash = _h.sha256(csv.read_bytes()).hexdigest()
         # Use the production identity function so the seed can't drift from the
         # apply path's formula (the retries below compute it the same way).
-        identity = apply_identity(snap.config_hash, content_hash)
+        identity = data_preparation_identity(snap.config_hash, content_hash)
         seeded = backend.run.open_run(
             project_id=project_pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={"source": "test", "identity_hash": identity},
             scenario_id=None,
             created_by="seed",
@@ -1553,7 +1561,9 @@ def test_in_flight_replay_does_not_leak_staged_copies(
         # restages the file (computes content hash) and returns
         # the existing run. The staged copies should NOT pile up.
         for _ in range(5):
-            r = client.post(f"/api/v1/projects/{pid}/apply", json=_payload(csv))
+            r = client.post(
+                f"/api/v1/projects/{pid}/data-preparation/run", json=_payload(csv)
+            )
             assert r.status_code == 202
             assert r.json()["run_id"] == str(seeded.id)
 
@@ -1615,7 +1625,7 @@ def test_owner_path_does_not_leak_staged_copies_per_run(
             payload["codename"] = f"proj-{i}"
             payload["name"] = f"Project {i}"
             response = client.post(
-                f"/api/v1/projects/{pid}/apply",
+                f"/api/v1/projects/{pid}/data-preparation/run",
                 json=payload,
                 headers={"Prefer": "wait=10"},
             )
@@ -1684,7 +1694,7 @@ def test_uploads_dir_sandbox_rejects_symlinked_parent_directory(
     try:
         client = TestClient(app)
         response = client.post(
-            f"/api/v1/projects/{uuid4()}/apply",
+            f"/api/v1/projects/{uuid4()}/data-preparation/run",
             json=_payload(candidate),
         )
         assert response.status_code == 400, response.text
@@ -1735,7 +1745,7 @@ def test_uploads_dir_sandbox_rejects_parent_traversal_in_source_path(
             uploads / "." / ".." / "outside.csv",
         ]:
             response = client.post(
-                f"/api/v1/projects/{uuid4()}/apply",
+                f"/api/v1/projects/{uuid4()}/data-preparation/run",
                 json=_payload(traversal),
             )
             assert response.status_code == 400, (
@@ -1784,7 +1794,7 @@ def test_uploads_dir_sandbox_rejects_directory_source_path(
     try:
         client = TestClient(app)
         response = client.post(
-            f"/api/v1/projects/{uuid4()}/apply",
+            f"/api/v1/projects/{uuid4()}/data-preparation/run",
             json=_payload(bad),
         )
         assert response.status_code == 400, response.text
@@ -1821,7 +1831,7 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
 
     # First apply creates project + snapshot + a terminal run.
     first = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -1841,7 +1851,7 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
     seeded = backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={"source": "race", "identity_hash": "different-identity"},
         scenario_id=None,
         created_by="seed",
@@ -1851,7 +1861,9 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
 
     # Second apply: same payload as the first, distinct identity
     # from the seeded in-flight row → 409 in_flight_config_conflict.
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload())
+    response = client.post(
+        f"/api/v1/projects/{pid}/data-preparation/run", json=_payload()
+    )
     assert response.status_code == 409, response.text
     assert response.json()["code"] == "in_flight_config_conflict"
 
@@ -1886,7 +1898,7 @@ def test_rename_request_rejected_400_before_any_db_mutation(
     project_pid = ProjectId(uuid4().__class__(pid))
 
     first = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -1898,7 +1910,7 @@ def test_rename_request_rejected_400_before_any_db_mutation(
     rename = _payload()
     rename["codename"] = "renamed"
     rename["name"] = "Renamed"
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=rename)
+    response = client.post(f"/api/v1/projects/{pid}/data-preparation/run", json=rename)
     assert response.status_code == 400, response.text
     body = response.json()
     assert body["code"] == "unresolvable_config"
@@ -2050,7 +2062,7 @@ def test_rejected_concurrent_apply_does_not_persist_snapshot(
     project_pid = ProjectId(uuid4().__class__(pid))
 
     first = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -2061,7 +2073,7 @@ def test_rejected_concurrent_apply_does_not_persist_snapshot(
     seeded = backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=snapshots_before[0].id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={"source": "race", "identity_hash": "sentinel-other"},
         scenario_id=None,
         created_by="seed",
@@ -2073,7 +2085,9 @@ def test_rejected_concurrent_apply_does_not_persist_snapshot(
     # bbox → different config_hash → would be a NEW snapshot row).
     drifted_payload = _payload()
     drifted_payload["region"] = {"kind": "bounds", "bbox": [0.0, 0.0, 0.5, 0.5]}
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=drifted_payload)
+    response = client.post(
+        f"/api/v1/projects/{pid}/data-preparation/run", json=drifted_payload
+    )
     assert response.status_code == 409, response.text
 
     snapshots_after = backend.project_config.list_snapshots(project_pid)
@@ -2132,7 +2146,7 @@ def test_in_flight_run_without_identity_hash_does_not_match(
         pid = str(uuid4())
         # First apply creates project + snapshot + a terminal run.
         first = client.post(
-            f"/api/v1/projects/{pid}/apply",
+            f"/api/v1/projects/{pid}/data-preparation/run",
             json=_payload(csv),
             headers={"Prefer": "wait=10"},
         )
@@ -2146,7 +2160,7 @@ def test_in_flight_run_without_identity_hash_does_not_match(
         seeded = backend.run.open_run(
             project_id=project_pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={"source": "non-api"},
             scenario_id=None,
             created_by="seed",
@@ -2157,7 +2171,9 @@ def test_in_flight_run_without_identity_hash_does_not_match(
         # The API call MUST NOT silently replay against this row.
         # Pre-fix it would have fallen back to existing_snap.config_hash
         # and (under uploads_dir) compared incompatible shapes.
-        response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload(csv))
+        response = client.post(
+            f"/api/v1/projects/{pid}/data-preparation/run", json=_payload(csv)
+        )
         assert response.status_code == 409, response.text
         body = response.json()
         assert body["code"] == "in_flight_config_conflict"
@@ -2178,7 +2194,7 @@ def test_apply_with_unresolvable_config_returns_400_problem_json(
     payload = make_project_config(
         population=make_population_source(params={}),
     ).model_dump(mode="json", by_alias=True)
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=payload)
+    response = client.post(f"/api/v1/projects/{pid}/data-preparation/run", json=payload)
     assert response.status_code == 400
     body = response.json()
     assert body["code"] == "unresolvable_config"

@@ -32,7 +32,7 @@ def test_apply_accepts_yaml_body(client: TestClient, stub_apply_chain) -> None:
     pid = str(uuid4())
     yaml_body = yaml.safe_dump(_payload(), sort_keys=False)
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         content=yaml_body,
         headers={"Content-Type": "application/yaml"},
     )
@@ -94,7 +94,9 @@ def test_validate_rejects_unknown_field_with_problem_json(
 @pytest.mark.e2e
 def test_get_snapshot_yaml_export(client: TestClient, stub_apply_chain) -> None:
     pid = str(uuid4())
-    apply_resp = client.post(f"/api/v1/projects/{pid}/apply", json=_payload())
+    apply_resp = client.post(
+        f"/api/v1/projects/{pid}/data-preparation/run", json=_payload()
+    )
     snapshot_id = apply_resp.json()["snapshot_id"]
     response = client.get(
         f"/api/v1/projects/{pid}/snapshots/{snapshot_id}",
@@ -112,7 +114,9 @@ def test_get_snapshot_json_default_when_accept_omitted(
     client: TestClient, stub_apply_chain
 ) -> None:
     pid = str(uuid4())
-    apply_resp = client.post(f"/api/v1/projects/{pid}/apply", json=_payload())
+    apply_resp = client.post(
+        f"/api/v1/projects/{pid}/data-preparation/run", json=_payload()
+    )
     snapshot_id = apply_resp.json()["snapshot_id"]
     response = client.get(f"/api/v1/projects/{pid}/snapshots/{snapshot_id}")
     assert response.status_code == 200

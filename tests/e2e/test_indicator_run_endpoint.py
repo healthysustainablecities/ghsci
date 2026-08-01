@@ -1,7 +1,7 @@
 """Tier 5 — ``POST /api/v1/projects/{id}/indicators/run``.
 
 The ingest/indicator pipeline split: apply runs are ingest-only, and this
-endpoint launches the separate ``indicator_only`` run against the last
+endpoint launches the separate ``indicator_computation`` run against the last
 successful ingest's snapshot. Loader execution is stubbed (``stub_apply_chain``)
 — the endpoint, planner probes, orchestrator, and IndicatorWorker all run for
 real against the DuckDB backend.
@@ -66,7 +66,7 @@ def _ingest(client: TestClient, pid: str, **payload_extra: Any) -> dict[str, Any
     threaded into the applied config (and thus the snapshot the indicator run
     plans against) — e.g. ``indicators=`` to pin an ``indicators.disabled`` set."""
     response = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(**payload_extra),
         headers={"Prefer": "wait=10"},
     )
@@ -132,7 +132,7 @@ def test_indicator_run_unknown_project_is_404(client: TestClient) -> None:
 @pytest.mark.e2e
 def test_indicator_run_end_to_end(client: TestClient, stub_apply_chain) -> None:
     """Ingest (stub, no indicator tasks) → seed observations → indicator run
-    computes ``population_per_sqkm`` for real: ``indicator_only`` run kind,
+    computes ``population_per_sqkm`` for real: ``indicator_computation`` run kind,
     only ``indicator_compute`` tasks, result rows written."""
     pid = str(uuid4())
     apply_body = _ingest(client, pid)
@@ -160,7 +160,7 @@ def test_indicator_run_end_to_end(client: TestClient, stub_apply_chain) -> None:
     assert response.headers["Location"] == f"/api/v1/runs/{run_id}"
 
     detail = client.get(f"/api/v1/runs/{run_id}").json()
-    assert detail["kind"] == "indicator_only"
+    assert detail["kind"] == "indicator_computation"
     assert detail["status"] == "succeeded"
 
     tasks = client.get(f"/api/v1/runs/{run_id}/tasks").json()["items"]
@@ -229,7 +229,7 @@ def test_in_flight_endpoint_tracks_run_lifecycle(
     run = backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=uuid4().__class__(apply_body["snapshot_id"]),
-        kind="indicator_only",
+        kind="indicator_computation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -238,7 +238,7 @@ def test_in_flight_endpoint_tracks_run_lifecycle(
     body = client.get(f"/api/v1/projects/{pid}/runs/in-flight").json()
     assert body is not None
     assert body["id"] == str(run.id)
-    assert body["kind"] == "indicator_only"
+    assert body["kind"] == "indicator_computation"
     assert body["status"] in ("pending", "running")
 
     # Terminal → in-flight is null again (a finished run won't be re-attached).
@@ -275,7 +275,7 @@ def test_indicator_run_without_schedulable_indicators_is_422(
 
     backend = client.app.state.backend
     runs = backend.run.list_for_project(
-        ProjectId(uuid4().__class__(pid)), kind="indicator_only"
+        ProjectId(uuid4().__class__(pid)), kind="indicator_computation"
     )
     assert runs == []
 
@@ -342,7 +342,7 @@ def test_indicator_listing_readable_during_run(
     backend.run.open_run(
         project_id=ProjectId(uuid4().__class__(pid)),
         config_snapshot_id=uuid4().__class__(apply_body["snapshot_id"]),
-        kind="indicator_only",
+        kind="indicator_computation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -374,7 +374,7 @@ def test_indicator_run_in_flight_replay_and_conflict(
     in_flight = backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=snap.id,
-        kind="indicator_only",
+        kind="indicator_computation",
         intent_json={
             "source": "api",
             "identity_hash": _indicator_identity(snap.config_hash),
@@ -397,7 +397,7 @@ def test_indicator_run_in_flight_replay_and_conflict(
     backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={"source": "api", "identity_hash": "some-other-apply"},
         scenario_id=None,
         created_by="api",

@@ -85,7 +85,7 @@ def _analysis_data_state(
     analysis_state = AnalysisStateService(backend).get_state(project_id)
     latest = None
     for row in backend.run.list_for_project(project_id, limit=50):
-        if row.kind in ("apply", "partial_apply"):
+        if row.kind in ("data_preparation", "partial_data_preparation"):
             latest = row
             break
     last_run = _last_run_payload(latest) if latest is not None else None
@@ -109,9 +109,12 @@ async def get_layers_manifest(
 
         # An APPLY (ingest) in flight = the map is being rebuilt: don't open the
         # locked project DB; report "building" + the in-flight run for live progress.
-        # A non-ingest run (indicator_only/report_only) also locks the DB but does
+        # A non-ingest run (indicator_computation/report_generation) also locks the DB but does
         # NOT rebuild the map — it's handled below as compute_running, NOT building.
-        if in_flight is not None and in_flight.kind in ("apply", "partial_apply"):
+        if in_flight is not None and in_flight.kind in (
+            "data_preparation",
+            "partial_data_preparation",
+        ):
             built = resolve_current_map_generation(backend, pid)
             manifest = LayersManifestResponse(
                 project_id=str(project_id),

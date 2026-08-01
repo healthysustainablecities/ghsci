@@ -51,7 +51,7 @@ beforeEach(() => {
 
 test('track opens an SSE stream and reports running', () => {
 	const run = new ActiveRun(factory);
-	run.track('r1', 'indicator_only', 'p1');
+	run.track('r1', 'indicator_computation', 'p1');
 	expect(run.running).toBe(true);
 	// ONE label for the one command; the phase lives in `phaseLabel`.
 	expect(run.label).toBe('Running analysis');
@@ -72,7 +72,7 @@ test('this store no longer exposes progress counts (read-model owns them)', () =
 
 test('run_status for a different run id is ignored', () => {
 	const run = new ActiveRun(factory);
-	run.track('r1', 'indicator_only', 'p1');
+	run.track('r1', 'indicator_computation', 'p1');
 	sources[0].emit('run_status', { run_id: 'OTHER', status: 'succeeded' });
 	expect(run.running).toBe(true); // unchanged — not our run
 	expect(run.runId).toBe('r1');
@@ -80,7 +80,7 @@ test('run_status for a different run id is ignored', () => {
 
 test('terminal run_status fires a toast, sets lastFinished (with kind), closes + clears', () => {
 	const run = new ActiveRun(factory);
-	run.track('r1', 'indicator_only', 'p1');
+	run.track('r1', 'indicator_computation', 'p1');
 	const es = sources[0];
 	es.emit('run_status', { run_id: 'r1', status: 'running' }); // seen running this session
 	es.emit('run_status', { run_id: 'r1', status: 'succeeded' });
@@ -89,7 +89,7 @@ test('terminal run_status fires a toast, sets lastFinished (with kind), closes +
 		runId: 'r1',
 		status: 'succeeded',
 		projectId: 'p1',
-		kind: 'indicator_only'
+		kind: 'indicator_computation'
 	});
 	expect(run.running).toBe(false);
 	expect(run.runId).toBeNull(); // cleared, ready for the next run
@@ -98,7 +98,7 @@ test('terminal run_status fires a toast, sets lastFinished (with kind), closes +
 
 test('a failed run toasts an error', () => {
 	const run = new ActiveRun(factory);
-	run.track('r1', 'indicator_only', 'p1');
+	run.track('r1', 'indicator_computation', 'p1');
 	sources[0].emit('run_status', { run_id: 'r1', status: 'running' });
 	sources[0].emit('run_status', { run_id: 'r1', status: 'failed' });
 	expect(toastFns.error).toHaveBeenCalledTimes(1);
@@ -109,25 +109,25 @@ test('a re-attach replaying a terminal snapshot signals completion WITHOUT a toa
 	// very first event is terminal (never running). No spurious toast, but the data
 	// still gets refreshed (lastFinished is set for the app-shell bridge).
 	const run = new ActiveRun(factory);
-	run.track('r1', 'indicator_only', 'p1');
+	run.track('r1', 'indicator_computation', 'p1');
 	sources[0].emit('run_status', { run_id: 'r1', status: 'succeeded' });
 	expect(toastFns.success).not.toHaveBeenCalled();
 	expect(run.lastFinished).toEqual({
 		runId: 'r1',
 		status: 'succeeded',
 		projectId: 'p1',
-		kind: 'indicator_only'
+		kind: 'indicator_computation'
 	});
 });
 
 test('attachForProject discovers + tracks an in-flight run', async () => {
 	get.mockResolvedValue({
-		data: { id: 'r9', kind: 'apply', status: 'running' }
+		data: { id: 'r9', kind: 'data_preparation', status: 'running' }
 	});
 	const run = new ActiveRun(factory);
 	await run.attachForProject('p1');
 	expect(run.runId).toBe('r9');
-	expect(run.kind).toBe('apply');
+	expect(run.kind).toBe('data_preparation');
 	expect(run.label).toBe('Running analysis');
 	expect(run.phaseLabel).toBe('Building input layers');
 	expect(run.running).toBe(true);

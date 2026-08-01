@@ -28,7 +28,7 @@ _log = logging.getLogger("ghsci.indicators.planner")
 
 
 class IndicatorRunArgs(BaseModel):
-    """Output of ``resolve_indicator_run_args`` (an ``indicator_only`` run)."""
+    """Output of ``resolve_indicator_run_args`` (an ``indicator_computation`` run)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -302,7 +302,7 @@ def resolve_indicator_run_args(
     project_config: Any,
     project_backend: Any,
 ) -> IndicatorRunArgs:
-    """Resolve the schedulable indicator set for an ``indicator_only`` run.
+    """Resolve the schedulable indicator set for an ``indicator_computation`` run.
 
     Pure read-only planning against **prior project state**: with no loaders in
     the run, ``_resolve_schedulable_indicator_slugs`` probes the project's

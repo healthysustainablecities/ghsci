@@ -1,18 +1,18 @@
-"""Prepare an apply — the backend-touching pre-dispatch phases of POST /apply.
+"""Prepare data ingestion — pre-dispatch phases of POST /data-preparation/run.
 
 Extracted from the route handler so the phases (validate+stage -> identity ->
 immutability -> in-flight -> atomic open) are one legible, unit-testable unit and
-the route is left with idempotency + dispatch. ``prepare_apply`` returns a typed
+the route is left with idempotency + dispatch. ``prepare_data_preparation`` returns a typed
 outcome:
 
-- ``ApplyPlan`` — this request owns a freshly-opened run; the route dispatches it.
-- ``ExistingApply`` — an apply with the SAME identity is already in flight; the
+- ``DataPreparationPlan`` — this request owns a newly opened run; the route dispatches it.
+- ``ExistingDataPreparation`` — a run with the same identity is already in flight; the
   route returns its 202 (and caches it under the Idempotency-Key).
 - raises ``InFlightConfigConflictError`` (a DIFFERENT identity is in flight) or
   ``UnresolvableConfigError`` (immutable codename/name) after cleaning up any
   staged source copies.
 
-Idempotency-store writes stay in the route (request-scoped); ``prepare_apply``
+Idempotency-store writes stay in the route (request-scoped); ``prepare_data_preparation``
 only owns the DB + filesystem side, so it is testable without HTTP.
 """
 
@@ -40,7 +40,7 @@ from ghsci.storage.interfaces.project_config import UnknownProjectError
 _log = logging.getLogger(__name__)
 
 
-def apply_identity(config_hash: str, content_sha256: str | None) -> str:
+def data_preparation_identity(config_hash: str, content_sha256: str | None) -> str:
     """Apply identity = config_hash folded with the staged source-file content
     fingerprint. With the sandbox off (no content_sha256) the identity equals
     the config_hash (v1 dev-mode behaviour), so the in-flight comparison needs no
@@ -48,7 +48,7 @@ def apply_identity(config_hash: str, content_sha256: str | None) -> str:
     pre-staging config_hash (Codex M6 review #14)."""
     if content_sha256 is None:
         return config_hash
-    return tagged_digest("apply", config_hash, content_sha256)
+    return tagged_digest("data_preparation", config_hash, content_sha256)
 
 
 def cleanup_staged(staged_paths: list[str]) -> None:
@@ -66,7 +66,7 @@ def cleanup_staged(staged_paths: list[str]) -> None:
 
 
 @dataclass
-class ApplyPlan:
+class DataPreparationPlan:
     """This request owns a freshly-opened run; the route dispatches it (Phase 5)."""
 
     run_row: Any
@@ -77,7 +77,7 @@ class ApplyPlan:
 
 
 @dataclass
-class ExistingApply:
+class ExistingDataPreparation:
     """A same-identity apply is already in flight; the route returns its 202."""
 
     existing_run: Any
@@ -109,7 +109,7 @@ def _reject_conflict(
     )
 
 
-def prepare_apply(
+def prepare_data_preparation(
     *,
     config: ProjectConfig,
     paths: Any,
@@ -118,16 +118,16 @@ def prepare_apply(
     project_pid: ProjectId,
     force_refresh: bool,
     trace_context: str | None,
-    run_kind: str = "apply",
-    identity_tag: str = "apply",
+    run_kind: str = "data_preparation",
+    identity_tag: str = "data_preparation",
     extra_intent: dict[str, Any] | None = None,
-) -> ApplyPlan | ExistingApply:
+) -> DataPreparationPlan | ExistingDataPreparation:
     """Run the backend-touching pre-dispatch phases (see module docstring).
 
     ``backend`` is the global ``StorageBackend`` (runs + ``open_apply_atomic``);
     ``repo`` is the ``ProjectConfigRepository`` (project + snapshot reads). All
     non-owner exits clean up staged source copies; the owner exit hands them off
-    via ``ApplyPlan.staged_paths``.
+    via ``DataPreparationPlan.staged_paths``.
     """
     # ---- Phase 1: backend-free static validation + staging -------------
     # Validate region kind / source_path / sandbox BEFORE any DB mutation; with
@@ -141,8 +141,10 @@ def prepare_apply(
     )
     staged_paths = list(static_apply.staged_paths)
     _canonical, config_hash = hash_project_config(config)
-    request_identity = apply_identity(config_hash, static_apply.content_sha256)
-    if identity_tag != "apply":
+    request_identity = data_preparation_identity(
+        config_hash, static_apply.content_sha256
+    )
+    if identity_tag != "data_preparation":
         request_identity = tagged_digest(identity_tag, request_identity)
 
     # ---- Phase 2a: project identity immutability check ----------------
@@ -193,7 +195,9 @@ def prepare_apply(
         # Same identity -> replay. Drop our staged copy; the in-flight run has
         # its own staged file.
         cleanup_staged(staged_paths)
-        return ExistingApply(existing_run=existing, existing_snap=existing_snap)
+        return ExistingDataPreparation(
+            existing_run=existing, existing_snap=existing_snap
+        )
 
     # ---- Phase 3+4: atomic project + snapshot + ownership gate --------
     # ``open_apply_atomic`` folds find_in_flight + create_snapshot + the run
@@ -227,9 +231,9 @@ def prepare_apply(
                 project_pid=project_pid,
             )
         cleanup_staged(staged_paths)
-        return ExistingApply(existing_run=run_row, existing_snap=snapshot)
+        return ExistingDataPreparation(existing_run=run_row, existing_snap=snapshot)
 
-    return ApplyPlan(
+    return DataPreparationPlan(
         run_row=run_row,
         snapshot=snapshot,
         static_apply=static_apply,
@@ -239,9 +243,9 @@ def prepare_apply(
 
 
 __all__ = [
-    "ApplyPlan",
-    "ExistingApply",
-    "apply_identity",
+    "DataPreparationPlan",
+    "ExistingDataPreparation",
+    "data_preparation_identity",
     "cleanup_staged",
-    "prepare_apply",
+    "prepare_data_preparation",
 ]

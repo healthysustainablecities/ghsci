@@ -480,7 +480,7 @@ def test_update_projects_allowed_with_snapshot_and_run(
         "INSERT INTO runs "
         "(id, project_id, config_snapshot_id, kind, intent_json, "
         " status, created_by, code_version) "
-        "VALUES (?, ?, ?, 'apply', '{}', 'pending', 'system', 'abc/0.1.0')",
+        "VALUES (?, ?, ?, 'data_preparation', '{}', 'pending', 'system', 'abc/0.1.0')",
         [rid, pid, sid],
     )
 
@@ -513,7 +513,7 @@ def test_runs_status_check_rejects_unknown(
             "INSERT INTO runs "
             "(id, project_id, config_snapshot_id, kind, intent_json, "
             " status, created_by, code_version) "
-            "VALUES (?, ?, ?, 'apply', '{}', 'ghosted', 'system', 'abc/0.1.0')",
+            "VALUES (?, ?, ?, 'data_preparation', '{}', 'ghosted', 'system', 'abc/0.1.0')",
             [
                 "00000000-0000-0000-0000-0000000000cc",
                 "00000000-0000-0000-0000-0000000000aa",

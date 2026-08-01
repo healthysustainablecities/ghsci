@@ -2,7 +2,7 @@
 
 Owns the global-tier ``runs`` table per
 ``docs/architecture/12_ORCHESTRATION.md`` "Run model". One row per
-``POST /api/v1/projects/{id}/apply`` invocation; status aggregates
+``POST /api/v1/projects/{id}/data-preparation/run`` invocation; status aggregates
 from child task statuses.
 
 Slice 1 surfaces the minimum needed for an end-to-end apply path:
@@ -24,10 +24,16 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId
 
 # "analysis" is a legacy run kind, no longer produced (the combined ingest+
 # indicator run was retired for the reconcile-over-two-runs model). It is kept
-# in the Literal + the migration 0005 CHECK constraint only so existing rows
-# from before the change still read. No code path creates it; the analysis-state
+# in the Literal + the current database CHECK constraint only so existing rows
+# from before the split still read. No code path creates it; the analysis-state
 # read-model ignores it. See routes/analysis.py for the current model.
-RunKind = Literal["apply", "partial_apply", "indicator_only", "report_only", "analysis"]
+RunKind = Literal[
+    "data_preparation",
+    "partial_data_preparation",
+    "indicator_computation",
+    "report_generation",
+    "analysis",
+]
 RunStatus = Literal[
     "pending",
     "running",
@@ -129,7 +135,7 @@ class RunRepository(RunProgressWriter, Protocol):
           ``was_opened=False``.
 
         The check + insert run inside one transaction (DuckDB) or
-        under one lock (memory) so concurrent ``POST /apply`` calls
+        under one lock (memory) so concurrent ``POST /data-preparation/run`` calls
         cannot both observe "no in-flight" and both create new
         runs. Codex M6 review #8 caught the prior find-then-open
         sequence relying on single-process-single-event-loop
@@ -168,7 +174,7 @@ class RunRepository(RunProgressWriter, Protocol):
         later failure). ``None`` when the project has no such run. Its
         ``config_snapshot_id`` identifies the config that built the live
         data, which the Explore manifest uses to decide freshness.
-        ``kind`` filters to one run kind (``kind="apply"`` = the newest
+        ``kind`` filters to one run kind (``kind="data_preparation"`` = the newest
         successful **ingest**, ignoring indicator/report runs)."""
         ...
 

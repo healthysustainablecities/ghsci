@@ -64,7 +64,7 @@ export class ActiveRun {
 	/** Which phase the run is in, for the detail line beside {@link label}. This is
 	 *  the ONLY place the internal phase names are user-visible. */
 	get phaseLabel(): string {
-		if (this.kind === 'indicator_only' || this.kind === 'report_only') {
+		if (this.kind === 'indicator_computation' || this.kind === 'report_generation') {
 			return 'Computing indicators';
 		}
 		return 'Building input layers';
@@ -153,7 +153,7 @@ export class ActiveRun {
 	#finish(status: string): void {
 		const runId = this.runId;
 		const projectId = this.#projectId;
-		const kind = this.kind ?? 'indicator_only';
+		const kind = this.kind ?? 'indicator_computation';
 		const sawRunning = this.#sawRunning;
 		this.#closeStream();
 		const label = this.label;

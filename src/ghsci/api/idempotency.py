@@ -11,7 +11,7 @@ response for 24 hours and:
 
 Single-process in-memory store in v1; M6 may swap. Cache key is
 ``sha256(method + path + key)`` so the same client-supplied key for
-``POST /apply`` and ``POST /cancel`` doesn't collide.
+``POST /data-preparation/run`` and ``POST /cancel`` do not collide.
 """
 
 from __future__ import annotations

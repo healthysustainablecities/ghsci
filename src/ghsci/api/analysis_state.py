@@ -83,10 +83,10 @@ class AnalysisFingerprints(BaseModel):
 
 
 # Both ingest kinds count as "what built the map" — the in-flight branch already
-# treats them as one, so excluding `partial_apply` here made a succeeded partial
+# treats them as one, so excluding `partial_data_preparation` here made a succeeded partial
 # re-ingest invisible to `latest_current_ingestion`.
-_INGEST_RUN_KINDS = {"apply", "partial_apply"}
-_INDICATOR_RUN_KINDS = {"indicator_only"}
+_INGEST_RUN_KINDS = {"data_preparation", "partial_data_preparation"}
+_INDICATOR_RUN_KINDS = {"indicator_computation"}
 
 
 def _stable_digest(payload: Any) -> str:
@@ -172,7 +172,7 @@ class AnalysisStateService:
 
         if in_flight is not None:
             # An ingest (apply) run is (re)building the map → map layers running.
-            if in_flight.kind in ("apply", "partial_apply"):
+            if in_flight.kind in ("data_preparation", "partial_data_preparation"):
                 running = _component("running", in_flight)
                 return AnalysisState(
                     project_id=str(project_id),
@@ -185,7 +185,7 @@ class AnalysisStateService:
                     reasons=[],
                     active_run_id=str(in_flight.id),
                 )
-            # An indicator_only compute reads the existing (committed) map layers
+            # An indicator_computation compute reads the existing (committed) map layers
             # in-process — the map stays current; only indicators/results run.
             running_indicators = _component("running", in_flight)
             map_state = self._map_state(
@@ -304,7 +304,7 @@ class AnalysisStateService:
         if not pending and indicator_run is not None:
             return _component("current", indicator_run)
         # Work remains: schedulable indicators without a current result set. Report
-        # non-current so the reconciler launches an indicator_only run for the rest
+        # non-current so the reconciler launches an indicator_computation run for the rest
         # ("missing" when nothing is computed, "stale" for a partial sweep).
         if pending:
             return _component(
@@ -381,7 +381,7 @@ class AnalysisStateService:
     ) -> tuple[bool, set[str]]:
         """``(any_computed, pending)`` for the ingest's travel mode, where
         ``pending`` is the schedulable indicator slugs that have no current
-        succeeded result set. Mirrors exactly what an ``indicator_only`` reconcile
+        succeeded result set. Mirrors exactly what an ``indicator_computation`` reconcile
         would plan (``resolve_indicator_run_args`` against the ingest config) minus
         what is already computed (``current_succeeded_sets_by_slug`` — the same
         presence signal ``GET /indicators`` trusts)."""

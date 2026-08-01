@@ -647,7 +647,12 @@ test('one Run analysis click drives ingest THEN compute — the chain, guarded',
 	// The reconciler's reply must name the kind — `advanceProject` arms the chain
 	// only for an `apply`, because a compute has no follow-up.
 	post.mockResolvedValue({
-		data: { project_id: 'p1', run_id: 'r1', run_kind: 'apply', status: 'pending' },
+		data: {
+			project_id: 'p1',
+			run_id: 'r1',
+			run_kind: 'data_preparation',
+			status: 'pending'
+		},
 		error: undefined,
 		response: { status: 202 }
 	});

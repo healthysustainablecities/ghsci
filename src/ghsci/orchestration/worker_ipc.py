@@ -54,9 +54,9 @@ class WorkerJob(BaseModel):
     run_id: RunId
     project_id: ProjectId
     config_snapshot_id: ConfigSnapshotId
-    run_kind: Literal["apply", "indicator_only"] = "apply"
+    run_kind: Literal["data_preparation", "indicator_computation"] = "data_preparation"
     """Which pipeline this job runs: ``apply`` = the ingest loader chain,
-    ``indicator_only`` = indicator computation against already-ingested
+    ``indicator_computation`` = indicator computation against already-ingested
     project state."""
     config_json: str
     deployment_json: str

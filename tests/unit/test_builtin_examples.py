@@ -40,7 +40,7 @@ def _seed_applied_project(backend: object, cfg: ProjectConfig) -> ProjectId:
     run = backend.run.open_run(  # type: ignore[attr-defined]
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -65,7 +65,10 @@ def test_reconcile_seeds_example_when_absent(tmp_path: Path) -> None:
         assert hash_project_config(ProjectConfig.model_validate(draft))[1] == (
             _example_hash()
         )
-        assert backend.run.latest_succeeded(projects[0].id, kind="apply") is None
+        assert (
+            backend.run.latest_succeeded(projects[0].id, kind="data_preparation")
+            is None
+        )
 
 
 def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
@@ -75,12 +78,12 @@ def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
         reconcile_builtin_examples(backend)
 
         # Data was built from the current config → NOT wiped; no duplicate row.
-        assert backend.run.latest_succeeded(pid, kind="apply") is not None
+        assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
         assert len(backend.project_config.list_projects()) == 1
 
         # Idempotent: a second pass is a no-op on the steady state.
         reconcile_builtin_examples(backend)
-        assert backend.run.latest_succeeded(pid, kind="apply") is not None
+        assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
         assert len(backend.project_config.list_projects()) == 1
 
 
@@ -91,12 +94,12 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
 
     with duckdb_backend(tmp_path) as backend:
         pid = _seed_applied_project(backend, old)
-        assert backend.run.latest_succeeded(pid, kind="apply") is not None
+        assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
 
         reconcile_builtin_examples(backend)
 
         # Stale data (built from the old snapshot) is wiped — reset deletes runs.
-        assert backend.run.latest_succeeded(pid, kind="apply") is None
+        assert backend.run.latest_succeeded(pid, kind="data_preparation") is None
         # And the draft is healed to the current frozen config.
         draft = backend.project_config.get_draft(pid)
         assert draft is not None

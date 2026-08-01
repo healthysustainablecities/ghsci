@@ -182,7 +182,7 @@
 	const currentStep = $derived(progress.data?.currentStep ?? null);
 	const live = $derived(running ? liveFromSteps(progress.data?.steps) : null);
 	const phaseLabel = $derived(
-		runProg.kind === 'indicator_only' || runProg.kind === 'report_only'
+		runProg.kind === 'indicator_computation' || runProg.kind === 'report_generation'
 			? 'Computing indicators'
 			: 'Building input layers'
 	);
@@ -256,7 +256,7 @@
 				if (error) toast.error(problemMessage(error, 'Could not refresh sources.'));
 				else {
 					const runId = (data as { run_id?: string } | undefined)?.run_id;
-					if (runId) activeRun.track(runId, 'apply', projectStore.id);
+					if (runId) activeRun.track(runId, 'data_preparation', projectStore.id);
 					// A refresh rebuilds inputs, so indicators follow — same handoff.
 					awaitingCompute = !!runId && chainRemaining > 0;
 				}
@@ -272,7 +272,7 @@
 				else toast.success('Everything is already up to date.');
 			}
 			// Only an ingest has a follow-up; a compute is the terminal phase.
-			awaitingCompute = r.ok && r.started === 'apply' && chainRemaining > 0;
+			awaitingCompute = r.ok && r.started === 'data_preparation' && chainRemaining > 0;
 		} finally {
 			updating = false;
 		}

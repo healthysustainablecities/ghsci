@@ -152,8 +152,8 @@ def test_results_are_stale_not_missing_when_a_previous_run_produced_them() -> No
     report the stored set — with the run and the time that produced it, so the
     UI can say *when* what is on screen was computed.
     """
-    ingest = _run("apply")
-    compute = _run("indicator_only")
+    ingest = _run("data_preparation")
+    compute = _run("indicator_computation")
     # The draft disables an indicator, so the indicator fingerprint no longer
     # matches the one the stored results were computed under — the ordinary
     # "I changed a setting" case. The map payload is untouched, so only the
@@ -184,7 +184,8 @@ def test_results_are_missing_when_the_stored_sets_were_deleted() -> None:
     render.
     """
     service = _service(
-        rows=[_run("indicator_only"), _run("apply")], stored_results=set()
+        rows=[_run("indicator_computation"), _run("data_preparation")],
+        stored_results=set(),
     )
 
     state = service.get_state(PROJECT_ID)
@@ -196,7 +197,9 @@ def test_results_are_missing_when_the_stored_sets_were_deleted() -> None:
 @pytest.mark.unit
 def test_results_are_missing_when_nothing_was_ever_computed() -> None:
     """Ingest done, no compute yet — the genuine empty state."""
-    service = _service(rows=[_run("apply")], stored_results={"population_per_sqkm"})
+    service = _service(
+        rows=[_run("data_preparation")], stored_results={"population_per_sqkm"}
+    )
 
     state = service.get_state(PROJECT_ID)
 
@@ -210,11 +213,11 @@ def test_a_rebuild_keeps_the_previous_results_visible() -> None:
     Reporting ``missing`` here would blank the map for the ~15 minutes a
     city-sized rebuild takes, for data that is still perfectly on disk.
     """
-    compute = _run("indicator_only")
+    compute = _run("indicator_computation")
     service = _service(
-        rows=[compute, _run("apply")],
+        rows=[compute, _run("data_preparation")],
         stored_results={"population_per_sqkm"},
-        in_flight=_run("apply", status="running", completed_at=None),
+        in_flight=_run("data_preparation", status="running", completed_at=None),
     )
 
     state = service.get_state(PROJECT_ID)
@@ -226,11 +229,11 @@ def test_a_rebuild_keeps_the_previous_results_visible() -> None:
 
 
 @pytest.mark.unit
-def test_a_succeeded_partial_apply_counts_as_a_built_map() -> None:
-    """``partial_apply`` is an ingest kind everywhere else, including the in-flight
+def test_a_succeeded_partial_data_preparation_counts_as_a_built_map() -> None:
+    """``partial_data_preparation`` is an ingest kind everywhere else, including the in-flight
     branch — excluding it here made a succeeded partial re-ingest invisible, so the
     map reported ``missing`` on data that exists."""
-    service = _service(rows=[_run("partial_apply")], stored_results=set())
+    service = _service(rows=[_run("partial_data_preparation")], stored_results=set())
 
     state = service.get_state(PROJECT_ID)
 
@@ -258,7 +261,8 @@ def test_the_read_model_survives_an_unavailable_project_database() -> None:
     """``get_state`` powers a GET polled every 1.5 s during a run. An absent or
     locked project DB must degrade to a verdict, never raise."""
     service = _service(
-        rows=[_run("indicator_only"), _run("apply")], stored_results=None
+        rows=[_run("indicator_computation"), _run("data_preparation")],
+        stored_results=None,
     )
 
     state = service.get_state(PROJECT_ID)

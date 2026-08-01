@@ -1,16 +1,18 @@
 """Analysis state (read-model) + the reconcile action.
 
 ``analysis`` is the *namespace* for a project's analytical outputs — it is NOT a
-run kind. A run is only ever ``apply`` (ingest) or ``indicator_only`` (compute).
+run kind. A run is either ``data_preparation`` (ingest and transform) or
+``indicator_computation`` (compute).
 
 - ``GET  /analysis/state`` exposes the freshness oracle (``AnalysisStateService``):
   the observed-vs-desired state of map layers, indicators and results.
 - ``POST /analysis/run`` is a thin **reconciler**: it launches the single next
-  run needed to converge the project toward ``current`` — an ``apply`` when the
-  map layers aren't current, otherwise an ``indicator_only`` compute. It owns the
+  run needed to converge the project toward ``current`` — ``data_preparation`` when
+  map layers aren't current, otherwise ``indicator_computation``. It owns the
   one domain rule "indicators require a *fresh* ingest"; the client just tracks
   the returned run and re-invokes after a successful completion until ``current``.
-  Each launch delegates to the canonical ``/apply`` and ``/indicators/run``
+  Each launch delegates to the canonical ``/data-preparation/run`` and
+  ``/indicators/run``
   handlers, reusing their single-flight + idempotency machinery verbatim.
 """
 
@@ -26,7 +28,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.analysis_state import AnalysisState, AnalysisStateService
 from ghsci.api.dependencies import BackendDep, DbGateDep, ProjectConfigRepoDep
 from ghsci.api.routes.indicators import run_indicators
-from ghsci.api.routes.projects import apply
+from ghsci.api.routes.projects import run_data_preparation
 from ghsci.storage.ids import ProjectId, RunId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["analysis"])
@@ -45,7 +47,7 @@ class AnalysisRunResponse(BaseModel):
 
     project_id: UUID
     run_id: UUID | None = None
-    # The kind of run launched (``apply`` | ``indicator_only``), or ``None`` when
+    # The launched kind (``data_preparation`` | ``indicator_computation``), or ``None`` when
     # nothing was launched (already current / blocked). The client tracks the run
     # under this kind so Explore renders the right phase (build page vs map).
     run_kind: str | None = None
@@ -80,8 +82,8 @@ async def run_analysis(
 ) -> Response:
     """Reconcile the project toward ``current`` by launching the next run.
 
-    Map layers stale/missing → ``apply`` (worker, build page). Otherwise, only
-    indicators stale → ``indicator_only`` (in-process, map stays live). Already
+    Map layers stale/missing → ``data_preparation`` (worker, build page). Otherwise, only
+    indicators stale → ``indicator_computation`` (in-process, map stays live). Already
     current or config incomplete → launch nothing.
     """
     pid = ProjectId(project_id)
@@ -119,11 +121,11 @@ async def run_analysis(
     # Launch the single next canonical run, reusing the standalone handlers (which gate
     # their own DB work). The awaits stay on the loop.
     if state.map_layers.status != "current":
-        delegated = await apply(project_id, repo, request)
-        run_kind = "apply"
+        delegated = await run_data_preparation(project_id, repo, request)
+        run_kind = "data_preparation"
     else:
         delegated = await run_indicators(project_id, repo, request)
-        run_kind = "indicator_only"
+        run_kind = "indicator_computation"
 
     run_id = _run_id_from(delegated)
     fresh = await gate.run(
@@ -141,7 +143,7 @@ async def run_analysis(
 
 
 def _run_id_from(response: Response) -> UUID | None:
-    """Pull ``run_id`` out of a delegated ``apply``/``run_indicators`` 202 body."""
+    """Pull ``run_id`` out of a delegated preparation/indicator 202 body."""
     try:
         body = json.loads(bytes(response.body))
     except (ValueError, TypeError):

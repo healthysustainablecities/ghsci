@@ -85,7 +85,7 @@ def test_reconciliation_clears_orphaned_runs_on_app_startup(
         stale = backend.run.open_run(
             project_id=pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={},
             scenario_id=None,
             created_by="t",
@@ -203,7 +203,7 @@ def test_loader_reuse_uses_same_ingestion_run_id_across_applies(
     pid = str(uuid4())
 
     a = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -212,7 +212,7 @@ def test_loader_reuse_uses_same_ingestion_run_id_across_applies(
     run_a = a.json()["run_id"]
 
     b = client.post(
-        f"/api/v1/projects/{pid}/apply",
+        f"/api/v1/projects/{pid}/data-preparation/run",
         json=_payload(),
         headers={"Prefer": "wait=10"},
     )
@@ -288,7 +288,7 @@ def test_uploads_dir_reuse_uses_same_ingestion_run_id_across_applies(
         client = TestClient(app)
         pid = str(uuid4())
         a = client.post(
-            f"/api/v1/projects/{pid}/apply",
+            f"/api/v1/projects/{pid}/data-preparation/run",
             json=_payload(csv),
             headers={"Prefer": "wait=10"},
         )
@@ -297,7 +297,7 @@ def test_uploads_dir_reuse_uses_same_ingestion_run_id_across_applies(
         run_a = a.json()["run_id"]
 
         b = client.post(
-            f"/api/v1/projects/{pid}/apply",
+            f"/api/v1/projects/{pid}/data-preparation/run",
             json=_payload(csv),
             headers={"Prefer": "wait=10"},
         )

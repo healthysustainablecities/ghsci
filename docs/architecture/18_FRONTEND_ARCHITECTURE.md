@@ -59,7 +59,7 @@ one Analysis workspace now. The flat paths survive only as compatibility
 redirects, to be deleted after one release.
 
 **Navigation never starts work.** A route load never issues a mutation. Opening
-`/explore` used to fire `POST /apply` from a mount effect, so "show me the map"
+`/explore` used to fire `POST /data-preparation/run` from a mount effect, so "show me the map"
 silently began a ~15-minute job; per [RFC 9110
 §9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#name-safe-methods) a
 navigation is a safe, read-only request. Runs are explicit, and the *one* command
@@ -67,7 +67,7 @@ navigation is a safe, read-only request. Runs are explicit, and the *one* comman
 `analysis.overall_status`.
 
 **The ingest/compute split is progress detail, never structure.** GHSCI runs two
-kinds (`apply`, `indicator_only`) and the reconciler picks. That split may appear
+kinds (`data_preparation`, `indicator_computation`) and the reconciler picks. That split may appear
 in a detail line describing what a run is doing right now — never as two
 commands, two cards, two destinations, two statuses or two vocabularies. In
 particular there is no combined progress percentage: the phases count different

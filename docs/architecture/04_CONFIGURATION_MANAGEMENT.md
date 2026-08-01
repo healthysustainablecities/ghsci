@@ -645,7 +645,7 @@ Different concepts use different "kind"-like field names depending on context, b
 | `relationship_kind` | `feature_relationship` table + `FeatureRelationshipRow` | `spatial_containment` \| `network_proximity` \| `euclidean_proximity` (closed enum, additively extensible) |
 | `delta_kind` (DB column) / `kind` (schema) | `scenario_delta` table + `ScenarioDelta` | `feature_add` \| `feature_remove` \| `observation_override` \| `observation_remove` \| `relationship_add` \| `relationship_remove` |
 | `task_kind` (DB column) / `kind` (schema) | `tasks` table + `Task` | `loader_step` \| `indicator_compute` \| `materialize` |
-| `run_kind` (DB column) / `kind` (schema) | `runs` table + `Run` | `apply` \| `partial_apply` \| `indicator_only` \| `report_only` |
+| `run_kind` (DB column) / `kind` (schema) | `runs` table + `Run` | `data_preparation` \| `partial_data_preparation` \| `indicator_computation` \| `report_generation` |
 | `value_type` | `indicator_result` + `IndicatorResultRow` | `numeric` \| `integer` \| `boolean` \| `text` \| `categorical` \| `object` \| `array` |
 | `output_kind` | `ReportSpec` | `pdf` \| `html` \| `png` \| `svg` \| `csv` \| `json` |
 | `worker_profile` | `LoaderSpec`, `Task` | `io` \| `cpu` |
@@ -790,7 +790,7 @@ Saving and applying config are related but distinct.
 
 - Validates a **complete** `ProjectConfig` and upserts project identity. (Distinct from the draft path; the web UI autosaves via the draft path.)
 
-**Applying config** (`POST …/apply`):
+**Starting data preparation** (`POST …/data-preparation/run`):
 
 - Validates the config as complete, then creates an immutable config snapshot.
 - Compares desired sources against catalog state.

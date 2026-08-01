@@ -133,7 +133,7 @@ def apply_event(
     if isinstance(event, LogEvent):
         _log.log(
             logging.WARNING if event.level in ("warning", "error") else logging.INFO,
-            "apply worker[pid=%s]: %s",
+            "data-preparation worker[pid=%s]: %s",
             event.pid,
             event.message,
         )
@@ -143,7 +143,7 @@ def apply_event(
 
 
 class WorkerHandle:
-    """Owns one apply worker subprocess + the thread draining its fd-3 events.
+    """Owns one data-preparation worker subprocess and its fd-3 reader thread.
 
     The reader thread applies each event to the real global ``backend`` and
     republishes SSE on ``bus`` via :func:`apply_event`. When the worker's pipe
@@ -187,7 +187,7 @@ class WorkerHandle:
         self.terminal_status: RunStatus | None = None
         self.completed = threading.Event()
         self._thread = threading.Thread(
-            target=self._run, name=f"apply-worker-{run_id}", daemon=True
+            target=self._run, name=f"data-preparation-worker-{run_id}", daemon=True
         )
 
     def start(self) -> None:
@@ -271,7 +271,9 @@ class WorkerHandle:
                     if status is not None:
                         self.terminal_status = status
         except Exception:
-            _log.exception("apply-worker reader for run %s failed", self.run_id)
+            _log.exception(
+                "data-preparation worker reader for run %s failed", self.run_id
+            )
         finally:
             self._finish()
 
@@ -306,13 +308,14 @@ class WorkerHandle:
                 self._on_done(self)
             except Exception:  # noqa: BLE001
                 _log.exception(
-                    "apply-worker on_done hook failed for run %s", self.run_id
+                    "data-preparation worker on_done hook failed for run %s",
+                    self.run_id,
                 )
 
     def _finalize_failed(self, rc: int | None) -> None:
         """The worker died without reporting a terminal run state — mark the run
         and any non-terminal tasks failed so polling/SSE see a terminal state."""
-        err = f"apply worker exited (code={rc}) without a terminal run state"
+        err = f"data-preparation worker exited (code={rc}) without a terminal run state"
         now = datetime.now(UTC)
         # Fail the worker's in-flight tasks (worker-specific); the shared run-end
         # trio (complete_run → publish → clear cancellation) is delegated below.

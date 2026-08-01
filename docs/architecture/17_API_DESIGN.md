@@ -29,7 +29,7 @@ GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboard
 | Compression | `gzip` minimum; `br` (Brotli) supported. Negotiated via `Accept-Encoding`. |
 | Rate-limit headers | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` per IETF `draft-ietf-httpapi-ratelimit-headers`, **emitted in v1 with non-binding values** so clients learn the format; enforcement ships in v2. |
 | Tracing | **W3C Trace Context** (`traceparent`, `tracestate` request headers; emitted on every response). `X-Request-ID` for human-friendly correlation. |
-| Async long-running operations | **202 Accepted + `Location` header** pointing to a status resource; RFC 7240 `Prefer: respond-async` honored where ambiguous. Used for `POST /apply` and `POST /reports/{slug}` (rendering). |
+| Async long-running operations | **202 Accepted + `Location` header** pointing to a status resource; RFC 7240 `Prefer: respond-async` honored where ambiguous. Used for `POST /data-preparation/run` and `POST /reports/{slug}` (rendering). |
 | Real-time | **Server-Sent Events (SSE)** for run progress. WebSockets and WebTransport considered and rejected for v1 — SSE is HTTP/2-multiplexable, simpler, fits our one-way push pattern. |
 | CORS | **No origins by default.** The frontend is co-served by this process, so the browser is same-origin and needs no grant. Set explicitly for a split-origin deployment; v2 multi-tenant restricts per project. Not a CSRF control — see "CORS policy". |
 | Auth | None in v1 (single-tenant deployment per `16_SECURITY_AND_DEPLOYMENT.md`); OAuth2/OIDC reservation for v2. |
@@ -75,14 +75,14 @@ GET    /api/v1/projects/{project_id}/region
 GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
 GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
-POST   /api/v1/projects/{project_id}/apply            # ingest-only → {run_id}
+POST   /api/v1/projects/{project_id}/data-preparation/run            # ingest-only → {run_id}
 GET    /api/v1/config/schema                          # ProjectConfig JSON Schema (drives SJSF forms)
 GET    /api/v1/config/example                         # bundled Las Palmas example config
 POST   /api/v1/config/validate
 POST   /api/v1/config/annotate
 # Indicators (ingest/indicator split) + results
 GET    /api/v1/projects/{project_id}/indicators       # per-project indicator listing
-POST   /api/v1/projects/{project_id}/indicators/run   # indicator_only run → 202
+POST   /api/v1/projects/{project_id}/indicators/run   # indicator_computation run → 202
 GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/values
 GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/export
 # Map layers + tiles (project-scoped)
@@ -117,7 +117,7 @@ GET    /api/v1/catalog/metrics                        # indicator catalog as met
 Verbs as actions on resources (not RPC), `POST` always:
 
 ```text
-POST /api/v1/projects/{project_id}/apply
+POST /api/v1/projects/{project_id}/data-preparation/run
 POST /api/v1/runs/{run_id}/cancel
 ```
 
@@ -286,7 +286,7 @@ Repository-port reads should expose an `etag` / `last_modified` property so the 
 
 Per IETF `draft-ietf-httpapi-idempotency-key-header` (the Stripe pattern, now in IETF standards-track):
 
-Clients retrying a non-idempotent write (`POST /apply`, `POST /cancel`, `POST /scenarios`) **must** include an `Idempotency-Key` header (UUIDv4 or v7). The server stores the header value keyed to the resulting resource for **24 hours** and returns the same response on retry, even if the original request is still in flight.
+Clients retrying a non-idempotent write (`POST /data-preparation/run`, `POST /cancel`, `POST /scenarios`) **must** include an `Idempotency-Key` header (UUIDv4 or v7). The server stores the header value keyed to the resulting resource for **24 hours** and returns the same response on retry, even if the original request is still in flight.
 
 **Conflict semantics:**
 
@@ -297,7 +297,7 @@ Clients retrying a non-idempotent write (`POST /apply`, `POST /cancel`, `POST /s
 **Generation rules:**
 
 - Clients SHOULD use UUIDv7 (sortable; encodes generation timestamp).
-- Server-side cache key is the SHA-256 of `(method + path + idempotency_key)` so the same key for `POST /apply` and `POST /cancel` doesn't collide.
+- Server-side cache key is the SHA-256 of `(method + path + idempotency_key)` so the same key for `POST /data-preparation/run` and `POST /cancel` doesn't collide.
 
 **Cache expiry semantics:**
 
@@ -341,7 +341,7 @@ Operations that may exceed ~1 second of server work return **`202 Accepted` + `L
 
 | Operation | Status resource |
 |---|---|
-| `POST /api/v1/projects/{id}/apply` | `Location: /api/v1/runs/{run_id}` ; SSE stream at `/runs/{run_id}/events` |
+| `POST /api/v1/projects/{id}/data-preparation/run` | `Location: /api/v1/runs/{run_id}` ; SSE stream at `/runs/{run_id}/events` |
 | `POST /api/v1/projects/{id}/reports/{slug}` | `Location: /api/v1/reports/runs/{report_run_id}` ; check `status` field |
 | `POST /api/v1/runs/{run_id}/cancel` | `Location: /api/v1/runs/{run_id}` ; client polls `status` |
 
@@ -497,7 +497,7 @@ Server-side request handling timeouts (uvicorn / proxy):
 | Catalog reads (`/indicators`, `/loaders`, etc.) | 5 s |
 | Run / task state reads | 10 s |
 | File-asset downloads (streamed) | 5 minutes |
-| `POST /apply`, `POST /reports/{slug}` (returns 202 quickly; long work runs async) | 30 s for the synchronous handler |
+| `POST /data-preparation/run`, `POST /reports/{slug}` (returns 202 quickly; long work runs async) | 30 s for the synchronous handler |
 | `POST /scenarios` (validation can be heavy) | 30 s |
 | SSE streams | Unlimited (heartbeat keeps connection alive) |
 
@@ -513,7 +513,7 @@ Every state-changing request (`POST`, `PUT`, `DELETE`, plus `GET` on `/file-asse
   "request_id": "01HXY3M0K7E9V0F2CDS8N0XK3R",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "method": "POST",
-  "path": "/api/v1/projects/<id>/apply",
+  "path": "/api/v1/projects/<id>/data-preparation/run",
   "status": 202,
   "actor": "<created_by attribution>",
   "remote_addr": "...",
@@ -536,7 +536,7 @@ The audit log is the human-readable counterpart to OpenLineage events; OpenLinea
 
 ### Trace propagation through to OpenLineage
 
-When a request triggers downstream work (a `POST /apply` that spawns a run that spawns tasks), the W3C `traceparent` from the original HTTP request **propagates as the parent trace ID** for every OpenLineage event the run emits. The orchestrator stores `traceparent` on the `runs.trace_context` column (added in `migrations/v1/0001`) and emits OpenLineage events with the same trace ID; observability tools see one trace from API request → run → tasks → per-step records.
+When a request triggers downstream work (a `POST /data-preparation/run` that spawns a run that spawns tasks), the W3C `traceparent` from the original HTTP request **propagates as the parent trace ID** for every OpenLineage event the run emits. The orchestrator stores `traceparent` on the `runs.trace_context` column (added in `migrations/v1/0001`) and emits OpenLineage events with the same trace ID; observability tools see one trace from API request → run → tasks → per-step records.
 
 For requests that do not arrive with a `traceparent`, the API generates one and stamps it on every emitted event.
 
@@ -649,7 +649,7 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |
 | `GET` | `/api/v1/config/schema` | `04_CONFIGURATION_MANAGEMENT.md` (live `ProjectConfig` JSON Schema; drives the SJSF forms) |
 | `GET` | `/api/v1/config/example` | `04_CONFIGURATION_MANAGEMENT.md` (bundled Las Palmas example config; seeds the web "Open example" draft) |
-| `POST` | `/api/v1/projects/{id}/apply` | `12_ORCHESTRATION.md` (ingest-only) |
+| `POST` | `/api/v1/projects/{id}/data-preparation/run` | `12_ORCHESTRATION.md` (ingest-only) |
 | `GET` | `/api/v1/projects/{id}/runs` | `12_ORCHESTRATION.md` |
 | `GET` | `/api/v1/projects/{id}/snapshots` | `04_CONFIGURATION_MANAGEMENT.md` |
 | `GET` | `/api/v1/projects/{id}/snapshots/{snapshot_id}` | `04_CONFIGURATION_MANAGEMENT.md` (full snapshot; honors `Accept: application/yaml` for download) |
@@ -690,7 +690,7 @@ The ingest/indicator-split trigger and the per-feature result surface are routed
 | Method | Path | Owner doc |
 |---|---|---|
 | `GET` | `/api/v1/projects/{id}/indicators` | `10_INDICATOR_EXECUTION.md` (per-project indicator listing + schedulability) |
-| `POST` | `/api/v1/projects/{id}/indicators/run` | `12_ORCHESTRATION.md` (launch an `indicator_only` run against the last successful ingest; `202 Accepted`) |
+| `POST` | `/api/v1/projects/{id}/indicators/run` | `12_ORCHESTRATION.md` (launch an `indicator_computation` run against the last successful ingest; `202 Accepted`) |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values; powers the choropleth + distribution) |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`) |
 

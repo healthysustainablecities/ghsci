@@ -184,7 +184,7 @@ def test_assets_listing_readable_unless_subprocess_holds_db(client: TestClient) 
     run = backend.run.open_run(
         project_id=cfg_pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",

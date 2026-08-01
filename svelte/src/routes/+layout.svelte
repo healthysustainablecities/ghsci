@@ -52,7 +52,7 @@
 			queryKeys.projectAssets(pid)
 		]) {
 			// Prefix-match (e.g. ['layer-geojson', pid] covers every grain's 3-element key)
-			// so a finished apply refreshes geometry too, not just the manifest/values.
+			// so finished data preparation refreshes geometry and the manifest/values.
 			void queryClient.invalidateQueries({ queryKey: key });
 		}
 	});

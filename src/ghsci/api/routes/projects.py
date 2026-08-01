@@ -2,7 +2,7 @@
 
 - ``PUT  /api/v1/projects/{project_id}/draft`` — autosave the partial
   work-in-progress config (permissive; validated only at apply).
-- ``POST /api/v1/projects/{project_id}/apply`` — snapshot the config
+- ``POST /api/v1/projects/{project_id}/data-preparation/run`` — snapshot the config
   and launch an orchestrator run; returns ``run_id`` immediately.
 - ``GET  /api/v1/projects/{project_id}/snapshots`` — cursor-paged list,
   newest-first.
@@ -25,13 +25,13 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci.api.apply_service import (
-    ExistingApply,
-    cleanup_staged,
-    prepare_apply,
-)
 from ghsci.api.body import parse_project_config
 from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
+from ghsci.api.data_preparation_service import (
+    ExistingDataPreparation,
+    cleanup_staged,
+    prepare_data_preparation,
+)
 from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
 from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
 from ghsci.api.idempotency import (
@@ -124,7 +124,7 @@ class DraftBody(BaseModel):
     codename: str = Field(min_length=1)
 
 
-class ApplyResponse(BaseModel):
+class DataPreparationRunResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: UUID
@@ -297,12 +297,12 @@ async def repair_project_curated_integrity(
     return await gate.run(_repair, label="curated-integrity:repair")
 
 
-def _build_apply_payload(
+def _build_data_preparation_payload(
     snapshot: ConfigSnapshot, run_id: UUID, run_status: str
 ) -> dict[str, object]:
     # ``run_status`` comes from the runs table, whose CHECK constraint
     # matches the ``RunStatus`` literal; Pydantic re-validates at runtime.
-    return ApplyResponse(
+    return DataPreparationRunResponse(
         project_id=snapshot.project_id,
         snapshot_id=snapshot.id,
         config_hash=snapshot.config_hash,
@@ -314,11 +314,11 @@ def _build_apply_payload(
 
 
 @router.post(
-    "/{project_id}/apply",
+    "/{project_id}/data-preparation/run",
     status_code=status.HTTP_202_ACCEPTED,
-    responses={202: {"model": ApplyResponse}},
+    responses={202: {"model": DataPreparationRunResponse}},
 )
-async def apply(
+async def run_data_preparation(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
     request: Request,
@@ -378,7 +378,7 @@ async def apply(
         ) -> Response:
             """The 202 for "an apply with this identity is already in flight".
             Caches itself under the Idempotency-Key (route-scoped store)."""
-            payload = _build_apply_payload(
+            payload = _build_data_preparation_payload(
                 existing_snap, existing_run.id, existing_run.status
             )
             body = json.dumps(payload).encode("utf-8")
@@ -401,12 +401,13 @@ async def apply(
             )
 
         # Phases 1-4 (validate+stage -> identity -> immutability -> in-flight ->
-        # atomic open) live in apply_service.prepare_apply. It owns staged-copy
+        # atomic open) live in data_preparation_service.prepare_data_preparation.
+        # It owns staged-copy
         # cleanup on every non-owner exit; the route keeps idempotency (the store
         # is request-scoped: a different-identity conflict or any error is
         # discarded by the ``except`` below) and dispatch.
         outcome = await gate.run(
-            lambda: prepare_apply(
+            lambda: prepare_data_preparation(
                 config=config,
                 paths=paths,
                 backend=backend,
@@ -415,11 +416,11 @@ async def apply(
                 force_refresh=force_refresh,
                 trace_context=request.state.traceparent,
             ),
-            label="apply:prepare",
+            label="data-preparation:prepare",
         )
-        if isinstance(outcome, ExistingApply):
+        if isinstance(outcome, ExistingDataPreparation):
             return _existing_run_response(outcome.existing_run, outcome.existing_snap)
-        # ApplyPlan — this request owns the freshly-opened run.
+        # DataPreparationPlan — this request owns the freshly-opened run.
         run_row = outcome.run_row
         snapshot = outcome.snapshot
         static_apply = outcome.static_apply
@@ -436,10 +437,10 @@ async def apply(
         # ingested project DB.
         await gate.run(
             lambda: backend.project_layers_manifest.delete(project_pid),
-            label="apply:manifest-delete",
+            label="data-preparation:manifest-delete",
         )
 
-        use_worker = should_use_worker(deployment, run_kind="apply")
+        use_worker = should_use_worker(deployment, run_kind="data_preparation")
 
         def _build_job() -> WorkerJob:
             # Worker path (production default for a real DuckDB deployment): process
@@ -500,8 +501,8 @@ async def apply(
                 cache_dir=paths.cache_root,
                 code_version=code_version(),
                 loader_classes=args.loader_classes,
-                # Apply = ingest-only. Indicators run as a separate
-                # ``indicator_only`` run (POST …/indicators/run).
+                # Data preparation = ingest-only. Indicators run as a separate
+                # ``indicator_computation`` run (POST …/indicators/run).
                 indicator_slugs=[],
                 sources=args.sources,
                 params_by_role=args.params_by_role,
@@ -544,7 +545,7 @@ async def apply(
                 build_orch=_build_orch,
                 cleanup=lambda: cleanup_staged(staged_paths),
             ),
-            label="apply:launch",
+            label="data-preparation:launch",
         )
     except Exception:
         if cache_key is not None:
@@ -566,7 +567,7 @@ async def apply(
         gate=gate,
     )
 
-    payload = _build_apply_payload(snapshot, run_row.id, final_status)
+    payload = _build_data_preparation_payload(snapshot, run_row.id, final_status)
     body = json.dumps(payload).encode("utf-8")
     headers = {
         "content-type": "application/json",

@@ -129,7 +129,7 @@ def _reconcile_one(
 
     # Wipe materialized data ONLY when it was built from a different config. The
     # last successful apply's snapshot hash is the provenance of that data.
-    last = backend.run.latest_succeeded(project_id, kind="apply")
+    last = backend.run.latest_succeeded(project_id, kind="data_preparation")
     if last is None:
         return
     snapshot = backend.project_config.get_snapshot(last.config_snapshot_id)
