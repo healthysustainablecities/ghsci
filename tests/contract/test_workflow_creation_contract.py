@@ -299,3 +299,27 @@ def test_a_created_workflow_is_immediately_advanceable(
     stored = plane.workflow.get_workflow(workflow.id)
     assert stored is not None
     assert stored.status == "running"
+
+
+def test_refresh_rides_the_row_but_never_the_plan(
+    plane: SqliteControlPlane, registry: Any, project: str
+) -> None:
+    """'Refresh sources' intent is execution-only: it reaches the executor
+    (loader cache bypass) via the durable row, while phase selection and the
+    planning fingerprint stay identical to a non-refresh request — otherwise a
+    refresh would permanently change the published fingerprint and every later
+    non-refresh run would read stale."""
+    workflow, phases = _create(
+        plane,
+        registry,
+        project,
+        refresh=True,
+        states={DATA: _stale(DATA), INDICATORS: _stale(INDICATORS)},
+    )
+
+    stored = plane.workflow.get_workflow(workflow.id)
+    assert stored is not None
+    assert stored.force_refresh is True
+    assert stored.force is False, "refresh does not widen the scope"
+    baseline_keys = [p.phase_key for p in phases]
+    assert baseline_keys == [DATA, INDICATORS]

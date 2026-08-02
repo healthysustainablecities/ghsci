@@ -46,7 +46,8 @@ from ghsci.storage.sqlite.transaction import atomic, execute, fetch_all, fetch_o
 
 _WORKFLOW_COLUMNS = (
     "id, project_id, scenario_id, scenario_key, scope, start_phase, target_phase, "
-    "force, stop_after_phase, status, config_snapshot_id, workflow_definition_json, "
+    "force, force_refresh, stop_after_phase, status, config_snapshot_id, "
+    "workflow_definition_json, "
     "workflow_definition_hash, idempotency_key, request_fingerprint, created_by, "
     "code_version, trace_context, created_at, started_at, completed_at, error"
 )
@@ -110,7 +111,8 @@ class SqliteWorkflowRepository:
             try:
                 self._con.execute(
                     f"INSERT INTO workflow_runs ({_WORKFLOW_COLUMNS}) VALUES "
-                    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                    "?, ?, ?)",
                     (
                         to_uuid_text(row.id),
                         to_uuid_text(row.project_id),
@@ -120,6 +122,7 @@ class SqliteWorkflowRepository:
                         row.start_phase,
                         row.target_phase,
                         to_bool_int(row.force),
+                        to_bool_int(row.force_refresh),
                         to_bool_int(row.stop_after_phase),
                         row.status,
                         to_uuid_text(row.config_snapshot_id),
@@ -985,6 +988,7 @@ def _to_workflow(row: Any) -> WorkflowRunRow:
         start_phase=row["start_phase"],
         target_phase=row["target_phase"],
         force=require_bool(row["force"], column="force"),
+        force_refresh=require_bool(row["force_refresh"], column="force_refresh"),
         stop_after_phase=require_bool(
             row["stop_after_phase"], column="stop_after_phase"
         ),

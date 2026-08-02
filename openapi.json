@@ -547,59 +547,6 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/data-preparation/run": {
-      "post": {
-        "tags": [
-          "projects"
-        ],
-        "summary": "Run Data Preparation",
-        "operationId": "run_data_preparation_api_v1_projects__project_id__data_preparation_run_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "refresh",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Refresh"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DataPreparationRunResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}/snapshots": {
       "get": {
         "tags": [
@@ -1212,7 +1159,7 @@
           "incidents"
         ],
         "summary": "Get Run Diagnostics",
-        "description": "The failure view for one run: root cause plus per-failed-step detail.\n\nDegrades rather than 404s when the run row is gone \u2014 the incidents are the\ndurable part.",
+        "description": "The failure view for one run: root cause plus per-failed-step detail.\n\nDual-read by id. A workflow phase's incidents and task rows live in the\nSQLite control plane (recorded against the phase run id); the legacy\nledger's live in DuckDB. The id says which \u2014 a phase run never has a\nDuckDB run row \u2014 so one endpoint serves both and ``RunFailure`` keeps\nexplaining failures across the cutover. Degrades rather than 404s when\nneither knows the id: the incidents are the durable part.",
         "operationId": "get_run_diagnostics_api_v1_runs__run_id__diagnostics_get",
         "parameters": [
           {
@@ -1794,50 +1741,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IndicatorListResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}/indicators/run": {
-      "post": {
-        "tags": [
-          "indicators"
-        ],
-        "summary": "Run Indicators",
-        "description": "Launch an ``indicator_computation`` run against the last successful ingest.\n\n- 409 ``ingest_required`` when nothing has been ingested yet.\n- 202 idempotent replay when the same indicator run is already in flight.\n- 409 ``in_flight_config_conflict`` when any *other* run is in flight.\n- 422 ``no_schedulable_indicators`` when the ingested state satisfies no\n  registered indicator's inputs (no run row is opened).",
-        "operationId": "run_indicators_api_v1_projects__project_id__indicators_run_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IndicatorRunResponse"
                 }
               }
             }
@@ -3071,6 +2974,11 @@
             "title": "Force",
             "default": false
           },
+          "refresh": {
+            "type": "boolean",
+            "title": "Refresh",
+            "default": false
+          },
           "stop_after_phase": {
             "type": "boolean",
             "title": "Stop After Phase",
@@ -3288,66 +3196,6 @@
           "attributes"
         ],
         "title": "CurrentRegionResponse"
-      },
-      "DataPreparationRunResponse": {
-        "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "snapshot_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Snapshot Id"
-          },
-          "config_hash": {
-            "type": "string",
-            "title": "Config Hash"
-          },
-          "config_version": {
-            "type": "integer",
-            "title": "Config Version"
-          },
-          "code_version": {
-            "type": "string",
-            "title": "Code Version"
-          },
-          "run_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Run Id"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "running",
-              "succeeded",
-              "partial_success",
-              "failed",
-              "cancelled"
-            ],
-            "title": "Status"
-          },
-          "idempotent_replayed": {
-            "type": "boolean",
-            "title": "Idempotent Replayed",
-            "default": false
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "project_id",
-          "snapshot_id",
-          "config_hash",
-          "config_version",
-          "code_version",
-          "run_id",
-          "status"
-        ],
-        "title": "DataPreparationRunResponse"
       },
       "DraftBody": {
         "properties": {
@@ -4114,43 +3962,6 @@
           "network_mode"
         ],
         "title": "IndicatorListResponse"
-      },
-      "IndicatorRunResponse": {
-        "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "snapshot_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Snapshot Id"
-          },
-          "run_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Run Id"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "indicator_count": {
-            "type": "integer",
-            "title": "Indicator Count"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "project_id",
-          "snapshot_id",
-          "run_id",
-          "status",
-          "indicator_count"
-        ],
-        "title": "IndicatorRunResponse"
       },
       "IndicatorValuesResponse": {
         "properties": {

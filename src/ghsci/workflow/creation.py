@@ -55,6 +55,9 @@ class WorkflowRequest:
     target_phase: str
     start_phase: str | None = None
     force: bool = False
+    refresh: bool = False
+    """Re-fetch declared sources. Execution-only — never part of phase
+    selection or the planning fingerprint (``force`` is the scope knob)."""
     stop_after_phase: bool = False
     scenario_id: str | None = None
     config_snapshot_id: str | None = None
@@ -116,6 +119,7 @@ def create_workflow(
         start_phase=request.start_phase,
         target_phase=request.target_phase,
         force=request.force,
+        force_refresh=request.refresh,
         stop_after_phase=request.stop_after_phase,
         status="pending",
         config_snapshot_id=request.config_snapshot_id,

@@ -95,6 +95,10 @@ class WorkflowRunRow(BaseModel):
     start_phase: str | None
     target_phase: str
     force: bool
+    force_refresh: bool = False
+    """Re-fetch declared sources (loader cache bypass). Execution-only:
+    deliberately absent from identity/planning fingerprints, or a refresh
+    would permanently change the published fingerprint."""
     stop_after_phase: bool
     status: WorkflowStatus
     config_snapshot_id: str | None

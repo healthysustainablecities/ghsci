@@ -1,19 +1,13 @@
-"""Prepare data ingestion — pre-dispatch phases of POST /data-preparation/run.
+"""Prepare data-preparation inputs — validation, staging and identity.
 
-Extracted from the route handler so the phases (validate+stage -> identity ->
-immutability -> in-flight -> atomic open) are one legible, unit-testable unit and
-the route is left with idempotency + dispatch. ``prepare_data_preparation`` returns a typed
-outcome:
+``prepare_data_preparation_inputs`` is the pre-execution unit the workflow's
+data-preparation thunk runs: canonicalize + stage the declared sources, fold
+the config hash with the staged content fingerprint into the apply identity,
+and enforce codename/name immutability. The phase run the workflow planned is
+the execution record; nothing here opens one.
 
-- ``DataPreparationPlan`` — this request owns a newly opened run; the route dispatches it.
-- ``ExistingDataPreparation`` — a run with the same identity is already in flight; the
-  route returns its 202 (and caches it under the Idempotency-Key).
-- raises ``InFlightConfigConflictError`` (a DIFFERENT identity is in flight) or
-  ``UnresolvableConfigError`` (immutable codename/name) after cleaning up any
-  staged source copies.
-
-Idempotency-store writes stay in the route (request-scoped); ``prepare_data_preparation``
-only owns the DB + filesystem side, so it is testable without HTTP.
+(The legacy route half — in-flight arbitration over the DuckDB run ledger and
+``open_apply_atomic`` — was deleted with POST /data-preparation/run.)
 """
 
 from __future__ import annotations
@@ -21,12 +15,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
 from ghsci._hashing import tagged_digest
-from ghsci.api.errors import InFlightConfigConflictError
 from ghsci.catalog.resolution import hash_project_config
-from ghsci.code_version import code_version
 from ghsci.orchestration.resolver import (
     StaticApplyConfigResult,
     UnresolvableConfigError,
@@ -34,7 +26,6 @@ from ghsci.orchestration.resolver import (
 )
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 
 _log = logging.getLogger(__name__)
@@ -63,50 +54,6 @@ def cleanup_staged(staged_paths: list[str]) -> None:
             # Best-effort — operator visibility comes through the staging dir's
             # eventual TTL cleanup (v1.x).
             pass
-
-
-@dataclass
-class DataPreparationPlan:
-    """This request owns a freshly-opened run; the route dispatches it (Phase 5)."""
-
-    run_row: Any
-    snapshot: Any
-    static_apply: StaticApplyConfigResult
-    staged_paths: list[str]
-    request_identity: str
-
-
-@dataclass
-class ExistingDataPreparation:
-    """A same-identity apply is already in flight; the route returns its 202."""
-
-    existing_run: Any
-    existing_snap: Any
-
-
-def _reject_conflict(
-    staged_paths: list[str],
-    *,
-    in_flight_run_id: Any,
-    in_flight_identity: Any,
-    request_identity: str,
-    project_pid: ProjectId,
-) -> NoReturn:
-    """A same-project apply with a DIFFERENT identity is already in flight -> 409.
-    Clean the staged copy first; the route's ``except`` discards the
-    idempotency reservation."""
-    cleanup_staged(staged_paths)
-    _log.info(
-        "apply rejected for project %s: in-flight run %s holds a different "
-        "config identity",
-        project_pid,
-        in_flight_run_id,
-    )
-    raise InFlightConfigConflictError(
-        in_flight_run_id=str(in_flight_run_id),
-        in_flight_config_hash=in_flight_identity,
-        request_config_hash=request_identity,
-    )
 
 
 @dataclass
@@ -191,110 +138,9 @@ def prepare_data_preparation_inputs(
     )
 
 
-def prepare_data_preparation(
-    *,
-    config: ProjectConfig,
-    paths: Any,
-    backend: GlobalBackend,
-    repo: Any,
-    project_pid: ProjectId,
-    force_refresh: bool,
-    trace_context: str | None,
-    run_kind: str = "data_preparation",
-    identity_tag: str = "data_preparation",
-    extra_intent: dict[str, Any] | None = None,
-) -> DataPreparationPlan | ExistingDataPreparation:
-    """Run the backend-touching pre-dispatch phases (see module docstring).
-
-    ``backend`` is the global ``StorageBackend`` (runs + ``open_apply_atomic``);
-    ``repo`` is the ``ProjectConfigRepository`` (project + snapshot reads). All
-    non-owner exits clean up staged source copies; the owner exit hands them off
-    via ``DataPreparationPlan.staged_paths``.
-    """
-    prepared = prepare_data_preparation_inputs(
-        config=config,
-        paths=paths,
-        repo=repo,
-        project_pid=project_pid,
-        identity_tag=identity_tag,
-    )
-    static_apply = prepared.static_apply
-    staged_paths = prepared.staged_paths
-    request_identity = prepared.request_identity
-
-    # ---- Phase 2b: in-flight check on the FULL identity ---------------
-    # Different identity (config OR content) -> 409. Same identity -> idempotent
-    # retry, return the existing run. A missing identity_hash can only come from
-    # a non-API direct repository caller; we deliberately let it miss and surface
-    # a 409 (no backwards-compat in-flight shape to coddle — Codex M6 review #19).
-    existing = backend.run.find_in_flight(project_pid, scenario_id=None)
-    if existing is not None:
-        existing_snap = repo.get_snapshot(existing.config_snapshot_id)
-        existing_identity = existing.intent_json.get("identity_hash")
-        if existing_identity != request_identity:
-            _reject_conflict(
-                staged_paths,
-                in_flight_run_id=existing.id,
-                in_flight_identity=existing_identity,
-                request_identity=request_identity,
-                project_pid=project_pid,
-            )
-        # Same identity -> replay. Drop our staged copy; the in-flight run has
-        # its own staged file.
-        cleanup_staged(staged_paths)
-        return ExistingDataPreparation(
-            existing_run=existing, existing_snap=existing_snap
-        )
-
-    # ---- Phase 3+4: atomic project + snapshot + ownership gate --------
-    # ``open_apply_atomic`` folds find_in_flight + create_snapshot + the run
-    # INSERT into one repository transaction. A concurrent applier that already
-    # owns this project returns was_opened=False with NO new snapshot written
-    # (Codex M6 review #23 — race-losers must not persist snapshots they never
-    # owned and consume config_version unboundedly).
-    run_row, snapshot, was_opened = backend.open_apply_atomic(
-        project_pid,
-        config,
-        intent_json={
-            "source": "api",
-            "identity_hash": request_identity,
-            "force_refresh": force_refresh,
-            **(extra_intent or {}),
-        },
-        kind=run_kind,
-        scenario_id=None,
-        created_by="api",
-        code_version=code_version(),
-        trace_context=trace_context,
-    )
-    if not was_opened:
-        existing_identity = run_row.intent_json.get("identity_hash")
-        if existing_identity != request_identity:
-            _reject_conflict(
-                staged_paths,
-                in_flight_run_id=run_row.id,
-                in_flight_identity=existing_identity,
-                request_identity=request_identity,
-                project_pid=project_pid,
-            )
-        cleanup_staged(staged_paths)
-        return ExistingDataPreparation(existing_run=run_row, existing_snap=snapshot)
-
-    return DataPreparationPlan(
-        run_row=run_row,
-        snapshot=snapshot,
-        static_apply=static_apply,
-        staged_paths=staged_paths,
-        request_identity=request_identity,
-    )
-
-
 __all__ = [
-    "DataPreparationPlan",
     "PreparedInputs",
-    "prepare_data_preparation_inputs",
-    "ExistingDataPreparation",
-    "data_preparation_identity",
     "cleanup_staged",
-    "prepare_data_preparation",
+    "data_preparation_identity",
+    "prepare_data_preparation_inputs",
 ]

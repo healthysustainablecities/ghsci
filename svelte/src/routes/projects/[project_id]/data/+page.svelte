@@ -12,10 +12,12 @@
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
-	import { activeRun } from '$lib/stores/activeRun.svelte';
-	import { projectAssetsQuery, triggerRefreshSources } from '$lib/api/assets';
-	import { runProgressQuery, RUN_TERMINAL } from '$lib/api/layers';
-	import { runProgressCount } from '$lib/api/runProgress';
+	import { projectAssetsQuery } from '$lib/api/assets';
+	import {
+		isWorkflowTerminal,
+		projectWorkflowStateQuery,
+		startWorkflow
+	} from '$lib/api/workflow';
 	import { formatBytes } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
 	import { LoadingState } from '$lib/components/ui/loading-state';
@@ -40,36 +42,48 @@
 	const qc = useQueryClient();
 
 	// --- "Refresh sources" — re-download/re-compute, pull the latest snapshot ---
-	let refreshRunId = $state<string | null>(null);
+	// One name, one request, everywhere (CLAUDE.md): a forced workflow from
+	// data preparation through its descendants, with refresh=true carrying the
+	// cache bust the deleted legacy route used to. The server owns the run;
+	// this page only watches the shared workflow poll.
 	let refreshError = $state<string | null>(null);
 	let posting = $state(false);
-	let notified: string | null = null;
+	let watchedRunId: string | null = null;
 
-	const progress = runProgressQuery(() => refreshRunId);
-	const progressStatus = $derived(progress.data?.status ?? null);
+	const projectWorkflow = projectWorkflowStateQuery(() => projectStore.id);
 	const refreshing = $derived(
-		posting || (!!refreshRunId && !(progressStatus && RUN_TERMINAL.has(progressStatus)))
+		posting ||
+			!!(projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status))
 	);
-	// Apply pill via the shared definition (build steps done / total).
-	const applyProgress = $derived(
-		runProgressCount({ kind: activeRun.kind, taskCounts: progress.data?.task_counts })
-	);
+	const workflowProgress = $derived.by(() => {
+		const phases = projectWorkflow.data?.phases ?? [];
+		const active = phases.find((phase) =>
+			['ready', 'running', 'cancelling'].includes(phase.status)
+		);
+		return {
+			count: active?.tasks_succeeded ?? 0,
+			total: active?.tasks_total ?? 0
+		};
+	});
 
 	async function refreshSources() {
 		refreshError = null;
-		notified = null;
-		refreshRunId = null;
 		posting = true;
 		try {
-			const { data, error } = await triggerRefreshSources(projectStore.id, projectStore.config);
+			const { data, error } = await startWorkflow(projectStore.id, {
+				scope: 'through_descendants',
+				start_phase: 'data_preparation',
+				target_phase: 'indicator_computation',
+				force: true,
+				refresh: true
+			});
 			if (error || !data) {
 				refreshError = problemMessage(error);
 				return;
 			}
-			refreshRunId = (data as { run_id: string }).run_id;
-			// Register with the global tracker so the top-bar badge + completion toast
-			// follow this apply across routes (consistent with Explore + Indicators).
-			activeRun.track(refreshRunId, 'data_preparation', projectStore.id);
+			void qc.invalidateQueries({
+				queryKey: queryKeys.projectWorkflowState(projectStore.id)
+			});
 		} finally {
 			posting = false;
 		}
@@ -78,11 +92,16 @@
 	// On terminal, refresh the inventory + the Explore layers (the rebuild rewrote them).
 	$effect(() => {
 		if (!browser) return;
-		if (progressStatus && RUN_TERMINAL.has(progressStatus) && notified !== refreshRunId) {
-			notified = refreshRunId;
-			qc.invalidateQueries({ queryKey: queryKeys.projectAssets(projectStore.id) });
-			qc.invalidateQueries({ queryKey: queryKeys.layers(projectStore.id) });
+		const wf = projectWorkflow.data;
+		if (!wf) return;
+		if (!isWorkflowTerminal(wf.status)) {
+			watchedRunId = wf.workflow_run_id;
+			return;
 		}
+		if (watchedRunId !== wf.workflow_run_id) return;
+		watchedRunId = null;
+		qc.invalidateQueries({ queryKey: queryKeys.projectAssets(projectStore.id) });
+		qc.invalidateQueries({ queryKey: queryKeys.layers(projectStore.id) });
 	});
 
 	function fmtWhen(iso: string | null | undefined): string {
@@ -104,7 +123,11 @@
 	{#if refreshing}
 		<!-- Same pill as the global badge (RunIndicator) so the indicator looks
 			 identical here and on every other route; the badge is suppressed here. -->
-		<RunIndicator label={activeRun.label} done={applyProgress.count} total={applyProgress.total} />
+		<RunIndicator
+			label="Running analysis"
+			done={workflowProgress.count}
+			total={workflowProgress.total}
+		/>
 	{:else}
 		<Button
 			variant="outline"

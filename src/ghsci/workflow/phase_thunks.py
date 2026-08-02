@@ -262,6 +262,9 @@ def data_preparation_thunks(
                 cache_dir=str(paths.cache_root),
                 staged_paths=list(prepared.staged_paths),
                 completed_task_keys=sorted(_completed_keys(workflows, phase)),
+                # The workflow carries the user's "Refresh sources" intent to
+                # the loader cache layer; identity/fingerprints never see it.
+                force_refresh=workflow.force_refresh,
                 code_version=code_version(),
                 created_by="workflow",
                 trace_context=workflow.trace_context,
@@ -310,6 +313,7 @@ def data_preparation_thunks(
                 # on terminal status.
                 cleanup_paths_on_terminal=[Path(p) for p in prepared.staged_paths],
                 completed_task_keys=_completed_keys(workflows, phase),
+                force_refresh=workflow.force_refresh,
             )
             return orch, orch.prepare(run_row=progress.run.get(phase.id))
 
