@@ -36,6 +36,23 @@ class NoSchedulableWorkError(RuntimeError):
     """
 
 
+class PhaseAlreadyFailedError(RuntimeError):
+    """A required task of this phase is durably, terminally failed.
+
+    Relaunching would re-execute exhausted work on every boot — the retry
+    policy already spent its attempts. The launch fails fast instead; a new
+    workflow re-runs the phase with fresh task rows.
+    """
+
+
+class StoredPlanDriftError(RuntimeError):
+    """The durable task rows name work this build no longer knows.
+
+    A deployment changed the catalog underneath a pinned, partially-executed
+    phase. Refusing is correct: executing a different plan against rows from
+    another one merges two planner generations (ADR D5)."""
+
+
 def indicator_thunks(
     *,
     workflows: WorkflowRepository,
@@ -69,7 +86,17 @@ def indicator_thunks(
             config = _config_for(backend, workflow, project_id)
             project_backend = backend.open_project_backend(project_id)
             project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-            args = resolve_indicator_run_args(config, project_backend)
+            stored = workflows.list_tasks(phase.id)
+            if stored:
+                # Relaunch: re-derive the plan from the durable rows, never
+                # from a fresh schedulability probe. The probe reads *prior
+                # project state*, which the interrupted attempt itself already
+                # changed — replanning against it yields a different DAG and
+                # the plan-immutability guard would (correctly) reject it.
+                _assert_resumable(stored)
+                args = _stored_indicator_args(config, stored)
+            else:
+                args = resolve_indicator_run_args(config, project_backend)
             if not args.indicator_slugs:
                 raise NoSchedulableWorkError(
                     f"no indicators are schedulable for project {project_id}"
@@ -185,6 +212,10 @@ def data_preparation_thunks(
         from ghsci.orchestration.worker_ipc import WorkerJob
 
         project_id = ProjectId(_uuid(workflow.project_id))
+        # The loader plan is a pure function of the pinned snapshot, so a
+        # relaunch replans identically and needs no stored-row reconstruction —
+        # but required work that already failed terminally must not re-run.
+        _assert_resumable(workflows.list_tasks(phase.id))
         config = _config_for(backend, workflow, project_id)
         prepared = prepare_data_preparation_inputs(
             config=config,
@@ -295,8 +326,62 @@ def _completed_keys(workflows: WorkflowRepository, phase: PhaseRunRow) -> set[st
     }
 
 
+def _assert_resumable(stored: list[Any]) -> None:
+    """Fail a relaunch fast when required work is already terminally failed.
+
+    Without this, every boot re-executes the exhausted task (its retry policy
+    already spent its attempts) and the phase loops instead of settling.
+    """
+
+    failed = sorted(
+        task.task_key
+        for task in stored
+        if task.required and task.status in ("failed", "cancelled")
+    )
+    if failed:
+        raise PhaseAlreadyFailedError(
+            "required tasks permanently failed: "
+            + ", ".join(failed)
+            + "; start a new workflow to re-run this phase"
+        )
+
+
+def _stored_indicator_args(config: ProjectConfig, stored: list[Any]) -> Any:
+    """Rebuild ``IndicatorRunArgs`` from the phase's durable task rows.
+
+    Only the *slug set* comes from the rows — parameters, disabled set and
+    network mode are pure functions of the pinned config. Ordering follows the
+    catalog's topological order, and the deterministic uuid5 task identity
+    then reproduces the exact stored DAG, so ``create_tasks`` sees a byte-equal
+    replay.
+    """
+
+    from ghsci.indicators.config import disabled_slugs, indicator_params_by_slug
+    from ghsci.indicators.planner import IndicatorRunArgs, catalog_execution_order
+
+    stored_slugs = {
+        task.node_ref for task in stored if task.task_kind == "indicator_compute"
+    }
+    ordered = [slug for slug in catalog_execution_order() if slug in stored_slugs]
+    unknown = stored_slugs.difference(ordered)
+    if unknown:
+        raise StoredPlanDriftError(
+            "durable task rows reference indicators this build does not have: "
+            + ", ".join(sorted(unknown))
+            + "; bump the phase implementation version"
+        )
+    return IndicatorRunArgs(
+        indicator_slugs=ordered,
+        network_mode=config.street_network.profile,
+        params_by_slug=indicator_params_by_slug(config, ordered),
+        disabled_slugs=sorted(disabled_slugs(config)),
+    )
+
+
 __all__ = [
     "NoSchedulableWorkError",
+    "PhaseAlreadyFailedError",
+    "StoredPlanDriftError",
     "data_preparation_thunks",
     "indicator_thunks",
 ]

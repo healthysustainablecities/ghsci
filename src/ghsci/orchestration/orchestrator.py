@@ -148,9 +148,15 @@ class Orchestrator:
         API's cached connection — without eviction, one failed run leaves every
         later read for that project failing until the API restarts."""
         self._db_invalidated = False
-        self._completed_task_keys = completed_task_keys or set()
         """Set when a fatal invalidated the project database, in either phase.
         Drives fail-stop and the post-finalization eviction callback."""
+        self._completed_task_keys = completed_task_keys or set()
+        """node_refs of tasks a previous attempt durably completed. A resumed
+        task's row is immutable here: it re-executes only to rebuild in-memory
+        state, and no dispatch outcome may rewrite it."""
+        self._resumed_task_ids: set[TaskId] = set()
+        """Task ids of ``_completed_task_keys``, resolved once the plan exists.
+        The single filter every terminal write path checks."""
         self._failure_envelopes: list[FailureEnvelope] = []
         """Envelopes recorded this run. Persisted as incidents once the incident
         ports land; already load-bearing for the ``_complete`` invariant."""
@@ -319,6 +325,9 @@ class Orchestrator:
             )
             raise
         self._plan = plan
+        self._resumed_task_ids = {
+            task.id for task in plan.tasks if task.node_ref in self._completed_task_keys
+        }
         self._run_id = run_row.id
         self._publish_run_status(running_row.id, "running")
         self._emit_lineage(RunState.START, running_row.id)
@@ -471,28 +480,29 @@ class Orchestrator:
                 break
 
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
-            node_ref = next(task.node_ref for task in plan.tasks if task.id == tid)
+            # A relaunched phase keeps succeeded task rows. A resumed loader
+            # still runs through its idempotent/cache-aware adapter to rebuild
+            # the in-memory result map downstream loaders need, but its durable
+            # row is immutable: no dispatch outcome on THIS attempt — skip,
+            # failure, cancellation — may rewrite work that already completed.
+            resumed = tid in self._resumed_task_ids
 
             blocking = set(spec.upstream_loaders) & failed_roles
             if blocking:
-                # An upstream this loader depends on already failed — it
-                # cannot run. Mark it skipped and propagate the block to
-                # its own downstreams.
+                # An upstream this loader depends on failed on this attempt —
+                # it cannot (re-)run, so its in-memory result is unavailable
+                # and its own downstreams must block too.
                 loader_failed = True
                 any_failed = True
                 failed_roles.add(spec.integration_role)
-                self._complete(
-                    tid,
-                    "skipped",
-                    error=f"upstream task failed: {sorted(blocking)}",
-                )
+                if not resumed:
+                    self._complete(
+                        tid,
+                        "skipped",
+                        error=f"upstream task failed: {sorted(blocking)}",
+                    )
                 continue
 
-            # A relaunched phase keeps succeeded task rows. Loaders still run
-            # through their idempotent/cache-aware adapter to reconstruct the
-            # in-memory result map required by downstream loaders, but their
-            # durable task is not reopened or completed a second time.
-            resumed = node_ref in self._completed_task_keys
             if not resumed:
                 self._transition_ready(tid)
                 self._mark_running(tid)
@@ -524,9 +534,10 @@ class Orchestrator:
                     operation="execute",
                     role="invalidation_root",
                 )
-                self._complete(
-                    tid, "failed", error=failure.technical_summary, failure=failure
-                )
+                if not resumed:
+                    self._complete(
+                        tid, "failed", error=failure.technical_summary, failure=failure
+                    )
                 # ``idx + 1``, not ``idx``: this task is already terminal from
                 # the _complete above (the cancellation path at the top of the
                 # loop uses ``idx`` because there it has NOT been completed).
@@ -548,7 +559,8 @@ class Orchestrator:
                     component=f"loader.{spec.integration_role}",
                     operation="execute",
                 )
-                self._complete(tid, "failed", error=str(exc), failure=failure)
+                if not resumed:
+                    self._complete(tid, "failed", error=str(exc), failure=failure)
                 # Do NOT break — independent loaders downstream in the
                 # iteration may still be runnable. Their own ``blocking``
                 # check decides whether they skip.
@@ -1026,8 +1038,14 @@ class Orchestrator:
     ) -> None:
         """Mark ``task_ids`` cancelled (default) or skipped (used
         when an upstream failure cascades). Each transition emits
-        a task_status event so SSE consumers see the cascade."""
+        a task_status event so SSE consumers see the cascade.
+
+        Resumed tasks are exempt: their rows are durably succeeded from a
+        previous attempt, and a cascade on THIS attempt says nothing about
+        work that already completed."""
         for tid in task_ids:
+            if tid in self._resumed_task_ids:
+                continue
             self._complete(
                 tid,
                 terminal_status,

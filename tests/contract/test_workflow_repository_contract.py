@@ -811,3 +811,31 @@ def test_workflow_status_is_compare_and_set(
     assert plane.workflow.set_workflow_status(
         workflow.id, status="succeeded", expected="running"
     )
+
+
+def test_a_terminal_task_row_is_immutable(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """A relaunch re-executes settled tasks only to rebuild in-memory state.
+
+    Its completion arrives with the still-current attempt token, so the token
+    fence alone would let it flip a terminal row — failed back to succeeded
+    silently grants exhausted retries another attempt, and succeeded to failed
+    destroys the resume frontier recovery relies on."""
+    phase = _phase(plane, _workflow(plane, project).id)
+    tasks = _tasks(plane, phase.id, ["region"])
+    plane.workflow.promote_ready_tasks(phase.id)
+    plane.workflow.claim_task(
+        tasks[0].id, attempt_id=str(uuid4()), token="tok", boot_id="b", now=NOW
+    )
+    plane.workflow.complete_task(
+        tasks[0].id, status="failed", token="tok", now=NOW, error="exhausted"
+    )
+
+    assert not plane.workflow.complete_task(
+        tasks[0].id, status="succeeded", token="tok", now=NOW
+    ), "the token still matches, but the row is terminal"
+
+    stored = plane.workflow.list_tasks(phase.id)[0]
+    assert stored.status == "failed"
+    assert stored.error == "exhausted"
