@@ -518,6 +518,21 @@ class PhaseOutputRepository(Protocol):
         self, project_id: str, scenario_key: str
     ) -> list[ProjectPhaseStateRow]: ...
 
+    def invalidate_current(
+        self,
+        project_id: str,
+        scenario_key: str,
+        phase_key: str,
+        *,
+        now: datetime,
+        reason: str = "data_removed",
+    ) -> bool:
+        """Maintenance invalidation: the data behind the current output was
+        removed or changed outside a workflow (results deleted, project
+        reset). Without this the projection keeps reporting a freshness the
+        storage can no longer honour."""
+        ...
+
     def get_output(self, output_id: str) -> PhaseOutputRow | None: ...
 
 

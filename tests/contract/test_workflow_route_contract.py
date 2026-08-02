@@ -326,7 +326,11 @@ def test_analysis_freshness_reads_workflow_publications_not_legacy_runs(
 
     assert state.map_layers.status == "current"
     assert state.indicators.status == "current"
-    assert state.overall_status == "current"
+    # No result sets exist in this fixture's project database, and overall
+    # folds the results component now — reporting "current" with nothing to
+    # show was exactly the dashboard-says-Ready / page-says-No-results split.
+    assert state.results.status == "missing"
+    assert state.overall_status == "missing"
 
 
 def test_analysis_state_surfaces_the_latest_workflow_failure_after_reload(

@@ -19,12 +19,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from uuid import uuid4
+from typing import Any
+from uuid import UUID, uuid4
 
 from ghsci.catalog.resolution import hash_project_config
 from ghsci.settings.examples import las_palmas_example_config
 from ghsci.settings.project_config import ProjectConfig
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import ProjectInUseError
 
@@ -43,7 +44,9 @@ BUILTIN_EXAMPLE_CODENAMES: frozenset[str] = frozenset(
 )
 
 
-def reconcile_builtin_examples(backend: GlobalBackend, *, strict: bool = False) -> None:
+def reconcile_builtin_examples(
+    backend: GlobalBackend, plane: Any | None = None, *, strict: bool = False
+) -> None:
     """Reconcile every built-in example fixture against its frozen definition.
 
     ``strict=False`` (startup): safe to run on every boot — a current fixture costs one
@@ -58,7 +61,7 @@ def reconcile_builtin_examples(backend: GlobalBackend, *, strict: bool = False) 
     failures: list[Exception] = []
     for factory in BUILTIN_EXAMPLES:
         try:
-            _reconcile_one(backend, factory(), strict=strict)
+            _reconcile_one(backend, plane, factory(), strict=strict)
         except Exception as exc:  # noqa: BLE001 - a fixture must never crash startup
             if strict:
                 failures.append(exc)
@@ -85,7 +88,11 @@ class BuiltinExampleReseedError(RuntimeError):
 
 
 def _reconcile_one(
-    backend: GlobalBackend, desired: ProjectConfig, *, strict: bool = False
+    backend: GlobalBackend,
+    plane: Any | None,
+    desired: ProjectConfig,
+    *,
+    strict: bool = False,
 ) -> None:
     desired_hash = hash_project_config(desired)[1]
     # Same serialization the ``GET /config/example`` endpoint serves, so a
@@ -127,13 +134,13 @@ def _reconcile_one(
         config=dump,
     )
 
-    # Wipe materialized data ONLY when it was built from a different config. The
-    # last successful apply's snapshot hash is the provenance of that data.
-    last = backend.run.latest_succeeded(project_id, kind="data_preparation")
-    if last is None:
+    # Wipe materialized data ONLY when it was built from a different config.
+    # Provenance comes from the workflow publication chain: the current
+    # data-preparation output's pinned snapshot hash.
+    built_hash = _built_config_hash(backend, plane, project_id)
+    if built_hash is None:
         return
-    snapshot = backend.project_config.get_snapshot(last.config_snapshot_id)
-    if snapshot.config_hash == desired_hash:
+    if built_hash == desired_hash:
         return
     try:
         backend.reset_project(project_id)
@@ -152,3 +159,32 @@ def _reconcile_one(
             "skipping data reset (heals next startup)",
             desired.codename,
         )
+
+
+def _built_config_hash(
+    backend: GlobalBackend, plane: Any | None, project_id: Any
+) -> str | None:
+    """The config hash the project's current build was produced under."""
+    if plane is None:
+        return None
+    state = plane.phase_output.get_current(str(project_id), "", "data_preparation")
+    if state is None:
+        return None
+    output = plane.phase_output.get_output(state.current_output_id)
+    phase = (
+        plane.workflow.get_phase(output.phase_run_id) if output is not None else None
+    )
+    workflow = (
+        plane.workflow.get_workflow(phase.workflow_run_id)
+        if phase is not None
+        else None
+    )
+    if workflow is None or workflow.config_snapshot_id is None:
+        return None
+    try:
+        snapshot = backend.project_config.get_snapshot(
+            ConfigSnapshotId(UUID(workflow.config_snapshot_id))
+        )
+    except Exception:
+        return None
+    return str(snapshot.config_hash)

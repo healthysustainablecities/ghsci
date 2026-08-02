@@ -255,7 +255,10 @@ def create_app(
     if seed_builtin_examples:
         from ghsci.api.builtin_examples import reconcile_builtin_examples
 
-        reconcile_builtin_examples(backend)
+        # No control plane exists yet at this point in assembly, so this pass
+        # seeds/heals drafts only; the from-deployment factory re-runs it with
+        # the plane so drifted fixtures also get their stale data wiped.
+        reconcile_builtin_examples(backend, None)
 
     # Starlette runs the *last-added* middleware outermost, so order is:
     #   0. GZipMiddleware (compresses large JSON/MVT responses; skips SSE)
@@ -540,6 +543,13 @@ def create_app_from_deployment(
 
     control_plane = SqliteControlPlane.for_deployment(deployment)
     app.state.control_plane = control_plane
+    if deployment.executor.seed_builtin_examples:
+        from ghsci.api.builtin_examples import reconcile_builtin_examples
+
+        # Second pass, with provenance: wipe a fixture's materialized data when
+        # its current build's pinned snapshot no longer matches the frozen
+        # definition. Idempotent over the draft-healing pass above.
+        reconcile_builtin_examples(backend, control_plane)
     # One id per process, so recovery can tell attempts abandoned by a dead
     # process from ones this process is still running.
     app.state.process_boot_id = str(uuid4())

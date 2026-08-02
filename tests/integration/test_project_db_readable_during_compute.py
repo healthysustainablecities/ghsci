@@ -147,28 +147,65 @@ def _seed_built_project(backend: DuckdbBackend, pid: ProjectId) -> None:
     )
 
 
-def _open_apply_run_in_flight(backend: DuckdbBackend, pid: ProjectId) -> Any:
-    """Open a pending apply run so ``in_flight_run`` finds it; registering its id in
-    ``app.state.workers`` is what flips ``project_db_locked`` to True."""
-    snap = backend.project_config.create_snapshot(
-        pid, _config(), source="api", code_version="t"
+def _open_running_data_preparation(plane: Any, pid: ProjectId) -> Any:
+    """A running workflow with a running data-preparation phase — what
+    ``executing_phase`` finds; registering the PHASE id with the supervisor is
+    what flips ``project_db_locked`` to True."""
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
+
+    now = datetime.now(UTC)
+    plane.project_config.save_draft(pid, name="x", codename="x", config={})
+    workflow = plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(_uuid4()),
+            project_id=str(pid),
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase="data_preparation",
+            force=False,
+            stop_after_phase=False,
+            status="running",
+            config_snapshot_id=None,
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="t",
+            code_version="t",
+            trace_context=None,
+            created_at=now,
+        )
     )
-    return backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
+    phase = PhaseRunRow(
+        id=str(_uuid4()),
+        workflow_run_id=workflow.id,
+        phase_key="data_preparation",
+        phase_version=1,
+        position=100,
+        status="running",
+        created_at=now,
     )
+    plane.workflow.create_phases([phase])
+    return phase
 
 
 @pytest.mark.integration
 def test_project_db_reads_served_in_process_blocked_by_subprocess(
     duckdb_backend: DuckdbBackend,
 ) -> None:
-    app = create_app(duckdb_backend)
+    import pathlib
+    import tempfile
+
+    from tests._support.workflow_plane import attach_workflow_plane
+
+    app = attach_workflow_plane(
+        create_app(duckdb_backend), pathlib.Path(tempfile.mkdtemp())
+    )
     pid = ProjectId(uuid4())
     _seed_built_project(duckdb_backend, pid)
     client = TestClient(app)
@@ -198,11 +235,13 @@ def test_project_db_reads_served_in_process_blocked_by_subprocess(
 
     # --- A subprocess apply now holds the file read-write (in-flight run + worker
     # entry). Project-DB reads must 409 (DuckDB blocks the cross-process open). ---
-    run = _open_apply_run_in_flight(duckdb_backend, pid)
+    from uuid import UUID as _UUID
+
+    phase = _open_running_data_preparation(app.state.control_plane, pid)
     # Simulate a tracked subprocess worker (the WorkerSupervisor's map is what
     # project_db_locked checks); a placeholder entry is enough — is_tracked only
     # tests membership.
-    app.state.worker_supervisor._workers[run.id] = object()  # noqa: SLF001
+    app.state.worker_supervisor._workers[_UUID(phase.id)] = object()  # noqa: SLF001
 
     blocked_region = client.get(f"{base}/region")
     assert blocked_region.status_code == 409, blocked_region.text
@@ -218,6 +257,6 @@ def test_project_db_reads_served_in_process_blocked_by_subprocess(
     assert client.get(f"{base}/layers").status_code == 200
 
     # --- Subprocess exits (mutex handoff back to the API): reads served again. ---
-    del app.state.worker_supervisor._workers[run.id]  # noqa: SLF001
+    del app.state.worker_supervisor._workers[_UUID(phase.id)]  # noqa: SLF001
     assert client.get(f"{base}/region").status_code == 200
     assert client.get(f"{base}/layers/grid_cell/geojson").status_code == 200

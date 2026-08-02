@@ -1,66 +1,57 @@
 """Tier 2 — the analysis-state verdicts, especially ``results`` vs ``indicators``.
 
 ``AnalysisStateService.get_state`` is the read model every freshness surface in
-the app trusts: the nav, the dashboard card, the Results route guard. Until now
-it had no direct unit coverage — the only test file for this module covered
-``compute_fingerprints`` alone — so the ~190 lines deciding *which* of the six
-statuses each component reports were unpinned.
+the app trusts: the nav, the dashboard card, the Results route guard. It reads
+one authority — the workflow control plane's publications — so the fixtures
+here are a real (tmp) ``SqliteControlPlane`` with published outputs, plus a
+thin global-backend fake for the draft and the per-project result presence.
 
 The distinction this file exists to hold: ``indicators`` answers "is a compute
 needed?" while ``results`` answers "is there anything to look at right now?".
-They are NOT the same question, and collapsing them (``results=indicator_state``,
-as the module used to do) is what made a settings edit read as "my previous work
-disappeared" — the previous run's results are still stored and still worth
-showing, out of date rather than gone.
-
-The fakes below are deliberately thin. ``_indicator_progress`` and
-``_has_stored_results`` both swallow exceptions by design (a read model powering
-a GET must never raise), so a fake that omits the project backend exercises the
-degraded path, and one that supplies it exercises the normal one.
+They are NOT the same question, and collapsing them is what made a settings
+edit read as "my previous work disappeared" — the previous run's results are
+still stored and still worth showing, out of date rather than gone.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
 
 from ghsci.api.analysis_state import AnalysisStateService
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
-from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.workflow import (
+    PhaseOutputRow,
+    PhaseRunRow,
+    WorkflowRunRow,
+)
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
+from ghsci.workflow.registry import build_default_registry
+
+pytestmark = pytest.mark.unit
 
 PROJECT_ID = ProjectId(UUID("11111111-1111-1111-1111-111111111111"))
-SNAPSHOT_ID = ConfigSnapshotId(UUID("22222222-2222-2222-2222-222222222222"))
-BUILT_AT = datetime(2026, 7, 27, 9, 30, tzinfo=UTC)
-COMPUTED_AT = datetime(2026, 7, 27, 10, 15, tzinfo=UTC)
-
+NOW = datetime(2026, 7, 27, 9, 30, tzinfo=UTC)
 CONFIG = make_project_config()
+DATA = "data_preparation"
+INDICATORS = "indicator_computation"
 
 
-def _run(
-    kind: RunKind,
-    status: RunStatus = "succeeded",
-    completed_at: datetime | None = COMPUTED_AT,
-) -> RunRow:
-    return RunRow(
-        id=RunId(uuid4()),
-        project_id=PROJECT_ID,
-        config_snapshot_id=SNAPSHOT_ID,
-        kind=kind,
-        status=status,
-        completed_at=completed_at,
-        created_by="test",
-        code_version="test",
-        created_at=BUILT_AT,
-    )
+def _impl() -> dict[str, Any]:
+    return {
+        "planner": lambda **kwargs: None,
+        "launcher": lambda **kwargs: None,
+        "fingerprint": lambda **kwargs: "fp",
+        "output_validator": lambda **kwargs: None,
+    }
 
 
 class _Snapshot:
-    """Just enough of ``ConfigSnapshot`` for ``_config_for_run``."""
-
     config_json = CONFIG.model_dump_json()
 
 
@@ -74,22 +65,8 @@ class _ProjectConfigRepo:
     def get_draft(self, project_id: ProjectId) -> dict[str, Any] | None:
         return self._draft
 
-    def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> _Snapshot:
+    def get_snapshot(self, snapshot_id: Any) -> _Snapshot:
         return _Snapshot()
-
-
-class _RunRepo:
-    def __init__(self, rows: list[RunRow], in_flight: RunRow | None) -> None:
-        self._rows = rows
-        self._in_flight = in_flight
-
-    def find_in_flight(self, project_id: ProjectId, scenario_id: Any) -> RunRow | None:
-        return self._in_flight
-
-    def list_for_project(
-        self, project_id: ProjectId, *, limit: int = 50, kind: Any = None
-    ) -> list[RunRow]:
-        return self._rows[:limit]
 
 
 class _IndicatorResultRepo:
@@ -106,13 +83,10 @@ class _Backend:
     def __init__(
         self,
         *,
-        rows: list[RunRow],
         draft: dict[str, Any] | None,
         stored_results: set[str] | None,
-        in_flight: RunRow | None = None,
     ) -> None:
         self.project_config = _ProjectConfigRepo(draft)
-        self.run = _RunRepo(rows, in_flight)
         self._stored_results = stored_results
 
     def open_project_backend(self, project_id: ProjectId) -> Any:
@@ -127,144 +101,254 @@ class _Backend:
         return _Opened()
 
 
+@pytest.fixture
+def plane(tmp_path: Path) -> Any:
+    instance = SqliteControlPlane(tmp_path / "global.sqlite")
+    instance.project_config.save_draft(PROJECT_ID, name="LP", codename="lp", config={})
+    yield instance
+    instance.close()
+
+
 def _service(
+    plane: Any,
     *,
-    rows: list[RunRow],
     stored_results: set[str] | None = None,
     draft: dict[str, Any] | None = None,
-    in_flight: RunRow | None = None,
 ) -> AnalysisStateService:
     backend = _Backend(
-        rows=rows,
         draft=draft if draft is not None else CONFIG.model_dump(mode="json"),
         stored_results=stored_results,
-        in_flight=in_flight,
     )
-    return AnalysisStateService(cast(Any, backend))
+    return AnalysisStateService(
+        cast(Any, backend),
+        workflow_outputs=plane.phase_output,
+        workflow_repository=plane.workflow,
+        phase_registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+    )
 
 
-@pytest.mark.unit
-def test_results_are_stale_not_missing_when_a_previous_run_produced_them() -> None:
-    """The whole point: a settings edit must not hide the previous results.
+def _workflow(plane: Any, status: str = "succeeded") -> WorkflowRunRow:
+    return plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=str(PROJECT_ID),
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase=INDICATORS,
+            force=False,
+            stop_after_phase=False,
+            status=status,
+            # No mirrored snapshot in this fixture; _built_config falls back to
+            # the draft, which is the same CONFIG here.
+            config_snapshot_id=None,
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="tester",
+            code_version="v1",
+            trace_context=None,
+            created_at=NOW,
+        )
+    )
 
-    The map is built and indicators were computed, but the schedulable set no
-    longer matches, so ``indicators`` is non-current. ``results`` must still
-    report the stored set — with the run and the time that produced it, so the
-    UI can say *when* what is on screen was computed.
-    """
-    ingest = _run("data_preparation")
-    compute = _run("indicator_computation")
-    # The draft disables an indicator, so the indicator fingerprint no longer
-    # matches the one the stored results were computed under — the ordinary
-    # "I changed a setting" case. The map payload is untouched, so only the
-    # indicator side goes non-current.
-    edited = CONFIG.model_copy(
-        update={"indicators": CONFIG.indicators.model_copy(update={"disabled": ["x"]})}
+
+def _phase(
+    plane: Any,
+    workflow_id: str,
+    key: str,
+    *,
+    status: str,
+    position: int,
+    desired_fingerprint: str | None = None,
+) -> PhaseRunRow:
+    row = PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=workflow_id,
+        phase_key=key,
+        phase_version=1,
+        position=position,
+        status=status,
+        desired_input_fingerprint=desired_fingerprint,
+        created_at=NOW,
     )
-    service = _service(
-        rows=[compute, ingest],
-        stored_results={"population_per_sqkm"},
-        draft=edited.model_dump(mode="json"),
+    plane.workflow.create_phases([row])
+    return row
+
+
+def _publish(
+    plane: Any, workflow_id: str, key: str, fingerprint: str, *, position: int
+) -> PhaseRunRow:
+    phase = _phase(plane, workflow_id, key, status="succeeded", position=position)
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=str(uuid4()),
+            project_id=str(PROJECT_ID),
+            scenario_id=None,
+            scenario_key="",
+            phase_key=key,
+            phase_version=1,
+            generation=1,
+            phase_run_id=phase.id,
+            input_fingerprint=fingerprint,
+            created_at=NOW,
+        ),
+        invalidates=[],
+        now=NOW,
     )
+    return phase
+
+
+def _desired(service: AnalysisStateService) -> Any:
+    return service.compute_fingerprints(CONFIG)
+
+
+def test_everything_current_when_publications_match_and_results_exist(
+    plane: Any,
+) -> None:
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
 
     state = service.get_state(PROJECT_ID)
 
-    assert state.indicators.status != "current"
-    assert state.results.status == "stale"
-    assert state.results.run_id == str(compute.id)
-    assert state.results.completed_at == COMPUTED_AT
+    assert state.map_layers.status == "current"
+    assert state.indicators.status == "current"
+    assert state.results.status == "current"
+    assert state.overall_status == "current"
+    assert state.results.completed_at is not None
 
 
-@pytest.mark.unit
-def test_results_are_missing_when_the_stored_sets_were_deleted() -> None:
-    """Maintenance "Delete indicator results" leaves the succeeded run row behind.
-
-    A run row is therefore not evidence that anything is paintable — the stored
-    sets are. Without this discriminator the view would promise results it cannot
-    render.
-    """
-    service = _service(
-        rows=[_run("indicator_computation"), _run("data_preparation")],
-        stored_results=set(),
-    )
+def test_results_are_stale_not_missing_when_a_previous_run_produced_them(
+    plane: Any,
+) -> None:
+    """The signature distinction: a settings edit makes a compute necessary,
+    while what is on screen stays viewable — out of date, not gone."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, "superseded-fp", position=200)
 
     state = service.get_state(PROJECT_ID)
 
+    assert state.indicators.status == "stale"
+    assert state.results.status == "stale", "stored results stay viewable"
+    assert state.overall_status == "stale"
+
+
+def test_results_are_missing_when_the_stored_sets_were_deleted(plane: Any) -> None:
+    """Maintenance 'Delete indicator results' wipes the sets but not history.
+    Promising a view that cannot render is the failure this component
+    prevents."""
+    service = _service(plane, stored_results=set())
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.indicators.status == "current"
     assert state.results.status == "missing"
-    assert state.results.run_id is None
+    assert state.overall_status == "missing"
 
 
-@pytest.mark.unit
-def test_results_are_missing_when_nothing_was_ever_computed() -> None:
-    """Ingest done, no compute yet — the genuine empty state."""
-    service = _service(
-        rows=[_run("data_preparation")], stored_results={"population_per_sqkm"}
-    )
+def test_results_are_missing_when_nothing_was_ever_computed(plane: Any) -> None:
+    service = _service(plane, stored_results=set())
 
     state = service.get_state(PROJECT_ID)
 
+    assert state.map_layers.status == "missing"
+    assert state.indicators.status == "missing"
     assert state.results.status == "missing"
+    assert "missing_map_layers" in state.reasons
 
 
-@pytest.mark.unit
-def test_a_rebuild_keeps_the_previous_results_visible() -> None:
-    """An in-flight ingest does not delete results, so they stay viewable.
-
-    Reporting ``missing`` here would blank the map for the ~15 minutes a
-    city-sized rebuild takes, for data that is still perfectly on disk.
-    """
-    compute = _run("indicator_computation")
-    service = _service(
-        rows=[compute, _run("data_preparation")],
-        stored_results={"population_per_sqkm"},
-        in_flight=_run("data_preparation", status="running", completed_at=None),
-    )
+def test_a_rebuild_keeps_the_previous_results_visible(plane: Any) -> None:
+    """An active data-preparation phase reports running without hiding what the
+    previous generation produced."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    done = _workflow(plane)
+    _publish(plane, done.id, DATA, desired.map_layers, position=100)
+    _publish(plane, done.id, INDICATORS, desired.indicators, position=200)
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, DATA, status="running", position=100)
 
     state = service.get_state(PROJECT_ID)
 
-    assert state.overall_status == "running"
     assert state.map_layers.status == "running"
-    assert state.results.status == "stale"
-    assert state.results.run_id == str(compute.id)
+    assert state.overall_status == "running"
+    assert state.active_run_id == active.id
+    assert state.results.status in ("stale", "current"), "previous results visible"
 
 
-@pytest.mark.unit
-def test_a_succeeded_partial_data_preparation_counts_as_a_built_map() -> None:
-    """``partial_data_preparation`` is an ingest kind everywhere else, including the in-flight
-    branch — excluding it here made a succeeded partial re-ingest invisible, so the
-    map reported ``missing`` on data that exists."""
-    service = _service(rows=[_run("partial_data_preparation")], stored_results=set())
+def test_a_blocked_phase_surfaces_the_upstream_gap(plane: Any) -> None:
+    """Indicators whose own fingerprint matches but whose prerequisite is stale
+    are blocked — the actionable reason is the upstream gap, not 'settings'."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, "superseded-map-fp", position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
 
     state = service.get_state(PROJECT_ID)
 
-    assert state.map_layers.status != "missing"
-    assert state.map_layers.completed_at == COMPUTED_AT
+    assert state.map_layers.status == "stale"
+    assert state.indicators.status == "stale"
+    assert "missing_map_layers" in state.indicators.reason_codes
 
 
-@pytest.mark.unit
-def test_an_invalid_draft_reports_incomplete_everywhere() -> None:
-    """A draft that will not validate cannot be fingerprinted, so no component can
-    claim currency — including ``results``, which must not advertise a view built
-    from settings that no longer parse."""
-    service = _service(rows=[], draft={"name": "only a name"})
+def test_a_failed_publication_is_visible_without_a_failed_phase(plane: Any) -> None:
+    """A workflow can fail with every phase succeeded (its publication was
+    abandoned). That failure must reach the read model — it used to vanish."""
+    service = _service(plane, stored_results=set())
+    desired = _desired(service)
+    workflow = _workflow(plane, status="failed")
+    phase = _phase(
+        plane,
+        workflow.id,
+        DATA,
+        status="succeeded",
+        position=100,
+        desired_fingerprint=desired.map_layers,
+    )
+    plane.workflow.set_publication_status(phase.id, status="failed")
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "failed"
+    assert "previous_run_failed" in state.reasons
+
+
+def test_an_invalid_draft_reports_incomplete_everywhere(plane: Any) -> None:
+    service = _service(plane, draft={"name": "not a valid config"})
 
     state = service.get_state(PROJECT_ID)
 
     assert state.overall_status == "incomplete"
     assert state.map_layers.status == "incomplete"
-    assert state.indicators.status == "incomplete"
     assert state.results.status == "incomplete"
 
 
-@pytest.mark.unit
-def test_the_read_model_survives_an_unavailable_project_database() -> None:
-    """``get_state`` powers a GET polled every 1.5 s during a run. An absent or
-    locked project DB must degrade to a verdict, never raise."""
-    service = _service(
-        rows=[_run("indicator_computation"), _run("data_preparation")],
-        stored_results=None,
-    )
+def test_the_read_model_survives_an_unavailable_project_database(plane: Any) -> None:
+    """A read model powering a GET must never raise. A locked/absent project DB
+    degrades the results verdict, nothing else."""
+    service = _service(plane, stored_results=None)
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
 
     state = service.get_state(PROJECT_ID)
 
+    assert state.map_layers.status == "current"
+    assert state.indicators.status == "current"
     assert state.results.status == "missing"

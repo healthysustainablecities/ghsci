@@ -89,14 +89,87 @@ def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
 
 def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
     # A "previous version" of the example: same codename, different hash.
+    # Provenance now comes from the workflow publication chain, so the drift
+    # is expressed as a published data-preparation output whose workflow pins
+    # the OLD snapshot. The legacy run row stays as the wipe tripwire —
+    # ``reset_project`` deletes runs, so ``latest_succeeded`` observes it.
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.storage.interfaces.workflow import (
+        PhaseOutputRow,
+        PhaseRunRow,
+        WorkflowRunRow,
+    )
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+
     old = las_palmas_example_config().model_copy(update={"target_year": 2020})
     assert hash_project_config(old)[1] != _example_hash()
 
     with duckdb_backend(tmp_path) as backend:
         pid = _seed_applied_project(backend, old)
         assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
+        snap = backend.project_config.create_snapshot(
+            pid, old, source="api", code_version="t"
+        )
+        plane = SqliteControlPlane(tmp_path / "control.sqlite")
+        try:
+            plane.project_config.save_draft(pid, name="x", codename="x", config={})
+            plane.project_config.mirror_snapshot(snap)
+            now = datetime.now(UTC)
+            workflow = plane.workflow.create_workflow(
+                WorkflowRunRow(
+                    id=str(_uuid4()),
+                    project_id=str(pid),
+                    scenario_id=None,
+                    scenario_key="",
+                    scope="required",
+                    start_phase=None,
+                    target_phase="data_preparation",
+                    force=False,
+                    stop_after_phase=False,
+                    status="succeeded",
+                    config_snapshot_id=str(snap.id),
+                    workflow_definition_json={"phases": []},
+                    workflow_definition_hash="h",
+                    idempotency_key=None,
+                    request_fingerprint=None,
+                    created_by="t",
+                    code_version="t",
+                    trace_context=None,
+                    created_at=now,
+                )
+            )
+            phase = PhaseRunRow(
+                id=str(_uuid4()),
+                workflow_run_id=workflow.id,
+                phase_key="data_preparation",
+                phase_version=1,
+                position=100,
+                status="succeeded",
+                created_at=now,
+            )
+            plane.workflow.create_phases([phase])
+            plane.phase_output.publish(
+                PhaseOutputRow(
+                    id=str(_uuid4()),
+                    project_id=str(pid),
+                    scenario_id=None,
+                    scenario_key="",
+                    phase_key="data_preparation",
+                    phase_version=1,
+                    generation=1,
+                    phase_run_id=phase.id,
+                    input_fingerprint="fp",
+                    created_at=now,
+                ),
+                invalidates=[],
+                now=now,
+            )
 
-        reconcile_builtin_examples(backend)
+            reconcile_builtin_examples(backend, plane)
+        finally:
+            plane.close()
 
         # Stale data (built from the old snapshot) is wiped — reset deletes runs.
         assert backend.run.latest_succeeded(pid, kind="data_preparation") is None
