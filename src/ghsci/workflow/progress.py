@@ -79,6 +79,7 @@ class WorkflowProgressBackend:
         code_version: str,
         incidents: Any | None = None,
         on_phase_terminal: Callable[[str], None] | None = None,
+        advance_on_terminal: bool = True,
     ) -> None:
         self._workflows = workflows
         self._phase = phase
@@ -97,8 +98,36 @@ class WorkflowProgressBackend:
         # completing means a phase completed. finalize_run would have to be
         # taught about workflows to do the same job.
         self._on_phase_terminal = on_phase_terminal
+        # Whether *this* adapter fires it, or something else does later.
+        #
+        # A subprocess phase reports RunComplete and then takes its time
+        # exiting, and until it has exited it still holds the project
+        # database's exclusive writer lock. Everything advancement does next
+        # wants that database — publication writes the marker into it, and the
+        # in-process indicator phase opens it — so advancing on the report
+        # rather than on the exit fails with `DbLockedError`. Verified: it
+        # does, on the first chain that got far enough to try.
+        #
+        # So for the worker path the supervisor fires it from on_exit, after
+        # the process is reaped. The in-process path has no such gap and fires
+        # here, where the phase's terminal write just committed.
+        self._advance_on_terminal = advance_on_terminal
         self._run = _RunNamespace(self)
         self._task = _TaskNamespace(self)
+
+    def advance_now(self) -> None:
+        """Fire the advancement hook. For whoever owns the deferred case."""
+
+        if self._on_phase_terminal is None:
+            return
+        try:
+            self._on_phase_terminal(self._phase.id)
+        except Exception:
+            # The phase is terminal either way. A failed advance is
+            # recoverable — reconciliation resumes non-terminal workflows —
+            # whereas raising would corrupt a finalization path that is
+            # best-effort by design.
+            _log.exception("advancing after phase %s failed", self._phase.id)
 
     @property
     def run(self) -> Any:
@@ -274,15 +303,8 @@ class _RunNamespace:
         # After the durable write, never before: a workflow advanced on a
         # phase whose terminal state had not committed would plan its successor
         # against state a crash could still undo.
-        if self._p._on_phase_terminal is not None:
-            try:
-                self._p._on_phase_terminal(self._p._phase.id)
-            except Exception:
-                # The phase is terminal either way. A failed advance is
-                # recoverable — reconciliation resumes non-terminal workflows —
-                # whereas raising here would corrupt the executor's own
-                # finalization path, which is best-effort by design.
-                _log.exception("advancing after phase %s failed", self._p._phase.id)
+        if self._p._advance_on_terminal:
+            self._p.advance_now()
         return self._p._as_run_row(self._refreshed())
 
     def get(self, run_id: RunId) -> RunRow:
