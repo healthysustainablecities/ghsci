@@ -431,6 +431,20 @@ class SqliteWorkflowRepository:
         )
         return [_to_phase(r) for r in rows]
 
+    def count_task_stats(self, workflow_run_id: str) -> dict[str, tuple[int, int]]:
+        rows = fetch_all(
+            self._con,
+            "SELECT t.phase_run_id AS phase_run_id, COUNT(*) AS total, "
+            "SUM(CASE WHEN t.status = 'succeeded' THEN 1 ELSE 0 END) AS done "
+            "FROM task_runs t JOIN phase_runs p ON p.id = t.phase_run_id "
+            "WHERE p.workflow_run_id = ? GROUP BY t.phase_run_id",
+            (to_uuid_text(workflow_run_id),),
+        )
+        return {
+            row["phase_run_id"]: (int(row["total"]), int(row["done"] or 0))
+            for row in rows
+        }
+
     def increment_publication_attempts(self, phase_run_id: str) -> int:
         return self._increment(phase_run_id, column="publication_attempts")
 

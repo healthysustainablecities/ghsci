@@ -17,10 +17,15 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ghsci.api.analysis_state import AnalysisStateService
-from ghsci.api.dependencies import BackendDep
+from ghsci.api.dependencies import (
+    BackendDep,
+    DbGateDep,
+    EventBusDep,
+    WorkerSupervisorDep,
+)
 from ghsci.api.errors import (
     ActiveWorkflowConflictError,
     IdempotencyKeyConflictError,
@@ -34,6 +39,7 @@ from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.workflow import (
+    TERMINAL_WORKFLOW_STATUSES,
     ActiveWorkflowExistsError,
     DuplicateIdempotencyKeyError,
     Freshness,
@@ -167,34 +173,54 @@ def _control_plane(request: Request) -> Any:
 
 
 def _workflow_state_response(
-    *, workflow: Any, plane: Any, registry: Any, backend: Any
+    *,
+    workflow: Any,
+    plane: Any,
+    registry: Any,
+    backend: Any,
+    include_tasks: bool,
 ) -> WorkflowStateResponse:
     draft = backend.project_config.get_draft(ProjectId(UUID(workflow.project_id)))
     freshness: dict[str, Freshness] = {}
     if draft is not None:
-        config = ProjectConfig.model_validate(draft)
-        desired = AnalysisStateService(backend).compute_fingerprints(config)
-        freshness = derive_freshness(
-            registry,
-            phase_states(
-                registry=registry,
-                outputs=plane.phase_output,
-                project_id=workflow.project_id,
-                scenario_key=workflow.scenario_key,
-                desired=desired,
-            ),
-        )
+        try:
+            config = ProjectConfig.model_validate(draft)
+        except ValidationError:
+            # Partial drafts are first-class (PUT /draft accepts them and
+            # completeness is validated only at apply). Freshness is simply
+            # unanswerable against an incomplete intent — the phases render
+            # 'unavailable' — but the workflow's execution state must keep
+            # flowing: erroring here blanked the status bar and the Cancel
+            # button mid-run the moment a required setting was cleared.
+            config = None
+        if config is not None:
+            desired = AnalysisStateService(backend).compute_fingerprints(config)
+            freshness = derive_freshness(
+                registry,
+                phase_states(
+                    registry=registry,
+                    outputs=plane.phase_output,
+                    project_id=workflow.project_id,
+                    scenario_key=workflow.scenario_key,
+                    desired=desired,
+                ),
+            )
+    stats = plane.workflow.count_task_stats(workflow.id)
     phases: list[PhaseSummary] = []
     for phase in plane.workflow.list_phases(workflow.id):
-        tasks = plane.workflow.list_tasks(phase.id)
+        total, succeeded = stats.get(phase.id, (0, 0))
+        # The full task rows ride only on the per-run detail endpoint, polled
+        # while the inspector is open. The always-on summary poll pays for two
+        # integers, not N serialized rows per tick.
+        tasks = plane.workflow.list_tasks(phase.id) if include_tasks else []
         phases.append(
             PhaseSummary(
                 id=phase.id,
                 phase_key=phase.phase_key,
                 position=phase.position,
                 status=phase.status,
-                tasks_total=len(tasks),
-                tasks_succeeded=sum(1 for task in tasks if task.status == "succeeded"),
+                tasks_total=total,
+                tasks_succeeded=succeeded,
                 warning_count=phase.warning_count,
                 error=phase.error,
                 freshness=freshness.get(phase.phase_key, "unavailable"),
@@ -224,31 +250,41 @@ def _workflow_state_response(
 
 
 @router.get("/{project_id}/workflow-state", response_model=WorkflowStateResponse | None)
-def get_project_workflow_state(
-    project_id: str, request: Request, backend: BackendDep
+async def get_project_workflow_state(
+    project_id: str, request: Request, backend: BackendDep, gate: DbGateDep
 ) -> WorkflowStateResponse | None:
     """The project's active workflow, or its latest terminal workflow.
 
     Returning terminal state keeps the phase timeline useful after completion;
     a reload must not erase the user's execution history from the Analysis UI.
+
+    This is the always-on summary poll: task *counts* per phase, no task rows
+    — the per-run detail endpoint carries those for the opened inspector.
     """
 
-    # Validate both syntax and project existence at the same boundary as the
-    # create command; an unknown project is not equivalent to "no workflow".
-    project_pid = ProjectId(UUID(project_id))
-    backend.project_config.get_project(project_pid)
-    plane = _control_plane(request)
-    workflow = plane.workflow.find_active_workflow(
-        project_id, ""
-    ) or plane.workflow.get_latest_workflow(project_id, "")
-    if workflow is None:
-        return None
-    return _workflow_state_response(
-        workflow=workflow,
-        plane=plane,
-        registry=request.app.state.phase_registry,
-        backend=backend,
-    )
+    def read() -> WorkflowStateResponse | None:
+        # Validate both syntax and project existence at the same boundary as
+        # the create command; an unknown project is not "no workflow".
+        project_pid = ProjectId(UUID(project_id))
+        backend.project_config.get_project(project_pid)
+        plane = _control_plane(request)
+        workflow = plane.workflow.find_active_workflow(
+            project_id, ""
+        ) or plane.workflow.get_latest_workflow(project_id, "")
+        if workflow is None:
+            return None
+        return _workflow_state_response(
+            workflow=workflow,
+            plane=plane,
+            registry=request.app.state.phase_registry,
+            backend=backend,
+            include_tasks=False,
+        )
+
+    # Through the admission gate like every sibling read: this is the app's
+    # most frequent request, and as a bare sync handler it competed for the
+    # shared threadpool the gate exists to protect.
+    return await gate.run(read, label="workflow:project-state")
 
 
 @router.post(
@@ -439,27 +475,32 @@ __all__ = ["router", "runs_router"]
 
 
 @runs_router.get("/{workflow_run_id}", response_model=WorkflowStateResponse)
-def get_workflow_run(
-    workflow_run_id: str, request: Request, backend: BackendDep
+async def get_workflow_run(
+    workflow_run_id: str, request: Request, backend: BackendDep, gate: DbGateDep
 ) -> WorkflowStateResponse:
-    """The durable state of one workflow.
+    """The durable state of one workflow, with full per-task detail.
 
     Read from the control plane, not from process memory, so a client that
     reconnects after a restart — or one that was never connected — sees the same
-    answer as one that watched the whole thing.
+    answer as one that watched the whole thing. Polled only while the task
+    inspector is open, which is why the task rows ride here and not on the
+    project summary.
     """
 
-    plane = _control_plane(request)
-    workflow = plane.workflow.get_workflow(workflow_run_id)
-    if workflow is None:
-        raise NotFoundError(f"workflow run {workflow_run_id} not found")
+    def read() -> WorkflowStateResponse:
+        plane = _control_plane(request)
+        workflow = plane.workflow.get_workflow(workflow_run_id)
+        if workflow is None:
+            raise NotFoundError(f"workflow run {workflow_run_id} not found")
+        return _workflow_state_response(
+            workflow=workflow,
+            plane=plane,
+            registry=request.app.state.phase_registry,
+            backend=backend,
+            include_tasks=True,
+        )
 
-    return _workflow_state_response(
-        workflow=workflow,
-        plane=plane,
-        registry=request.app.state.phase_registry,
-        backend=backend,
-    )
+    return await gate.run(read, label="workflow:run-state")
 
 
 @runs_router.post(
@@ -468,7 +509,10 @@ def get_workflow_run(
     status_code=status.HTTP_202_ACCEPTED,
 )
 def cancel_workflow_run(
-    workflow_run_id: str, request: Request
+    workflow_run_id: str,
+    request: Request,
+    worker_supervisor: WorkerSupervisorDep,
+    event_bus: EventBusDep,
 ) -> CancelWorkflowResponse:
     """Request cancellation of the workflow's currently executing phase."""
 
@@ -476,7 +520,7 @@ def cancel_workflow_run(
     workflow = plane.workflow.get_workflow(workflow_run_id)
     if workflow is None:
         raise NotFoundError(f"workflow run {workflow_run_id} not found")
-    if workflow.status in ("succeeded", "failed", "cancelled"):
+    if workflow.status in TERMINAL_WORKFLOW_STATUSES:
         return CancelWorkflowResponse(
             workflow_run_id=workflow.id, status="already_terminal"
         )
@@ -487,8 +531,10 @@ def cancel_workflow_run(
         if phase.status not in ("ready", "running", "cancelling"):
             continue
         phase_run_id = RunId(UUID(phase.id))
-        request.app.state.worker_supervisor.cancel(phase_run_id)
-        request.app.state.event_bus.request_cancel(phase_run_id)
+        # Both signals on purpose: the supervisor terminates a subprocess
+        # executor, the bus reaches an in-process one.
+        worker_supervisor.cancel(phase_run_id)
+        event_bus.request_cancel(phase_run_id)
     # Covers cancellation before any phase launched. Active execution observes
     # the signal and calls back after its durable terminal transition.
     request.app.state.workflow_engine.advance(workflow.id)

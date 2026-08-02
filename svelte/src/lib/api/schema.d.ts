@@ -17,6 +17,9 @@ export interface paths {
          *
          *     Returning terminal state keeps the phase timeline useful after completion;
          *     a reload must not erase the user's execution history from the Analysis UI.
+         *
+         *     This is the always-on summary poll: task *counts* per phase, no task rows
+         *     — the per-run detail endpoint carries those for the opened inspector.
          */
         get: operations["get_project_workflow_state_api_v1_projects__project_id__workflow_state_get"];
         put?: never;
@@ -60,11 +63,13 @@ export interface paths {
         };
         /**
          * Get Workflow Run
-         * @description The durable state of one workflow.
+         * @description The durable state of one workflow, with full per-task detail.
          *
          *     Read from the control plane, not from process memory, so a client that
          *     reconnects after a restart — or one that was never connected — sees the same
-         *     answer as one that watched the whole thing.
+         *     answer as one that watched the whole thing. Polled only while the task
+         *     inspector is open, which is why the task rows ride here and not on the
+         *     project summary.
          */
         get: operations["get_workflow_run_api_v1_workflow_runs__workflow_run_id__get"];
         put?: never;

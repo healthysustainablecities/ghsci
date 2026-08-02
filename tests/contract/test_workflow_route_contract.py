@@ -25,6 +25,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.dependencies import get_backend
 from ghsci.api.errors import (
     ProblemError,
@@ -106,6 +107,9 @@ def _app(tmp_path: Path, started: list[str], duck: Any) -> Iterator[FastAPI]:
         boot_id="boot-1",
     )
     instance.state.worker_supervisor = SimpleNamespace(cancel=lambda _run_id: True)
+    instance.state.db_gate = DbExecutionGate(
+        max_pending=8, admission_timeout_s=5.0, max_concurrent_execution=1
+    )
     instance.state.event_bus = SimpleNamespace(request_cancel=lambda _run_id: None)
     try:
         yield instance
@@ -410,3 +414,49 @@ def test_task_counts_are_per_phase_not_a_single_percentage(
 
 def test_an_unknown_workflow_run_is_a_404(client: TestClient) -> None:
     assert client.get(f"/api/v1/workflow-runs/{uuid4()}").status_code == 404
+
+
+def test_the_summary_poll_carries_counts_not_task_rows(
+    client: TestClient, project: str
+) -> None:
+    """The always-on poll pays for two integers per phase; the full rows ride
+    only on the per-run detail endpoint the opened inspector polls."""
+    created = _post(client, project).json()
+
+    summary = client.get(f"/api/v1/projects/{project}/workflow-state").json()
+    detail = client.get(f"/api/v1/workflow-runs/{created['workflow_run_id']}").json()
+
+    for phase in summary["phases"]:
+        assert phase["tasks"] == []
+        assert "tasks_total" in phase
+    assert detail["workflow_run_id"] == summary["workflow_run_id"]
+    # The engine's fake launcher plans no tasks here; the contract is the
+    # field's presence on the detail response, not its population.
+    for phase in detail["phases"]:
+        assert "tasks" in phase
+
+
+def test_an_incomplete_draft_does_not_break_the_workflow_polls(
+    client: TestClient, app: FastAPI, project: str
+) -> None:
+    """PUT /draft explicitly accepts partial configs; completeness is
+    validated only at apply. Clearing a required setting mid-run used to 4xx
+    both polls — the status bar emptied and Cancel disappeared while the
+    workflow kept executing. Freshness is simply unanswerable: phases render
+    'unavailable', execution state keeps flowing."""
+    created = _post(client, project).json()
+    app.dependency_overrides[get_backend]().project_config.save_draft(
+        project,
+        name="Las Palmas",
+        codename="las-palmas",
+        config={"name": "no longer a valid ProjectConfig"},
+    )
+
+    summary = client.get(f"/api/v1/projects/{project}/workflow-state")
+    detail = client.get(f"/api/v1/workflow-runs/{created['workflow_run_id']}")
+
+    assert summary.status_code == 200, summary.text
+    assert detail.status_code == 200, detail.text
+    assert all(
+        phase["freshness"] == "unavailable" for phase in summary.json()["phases"]
+    )

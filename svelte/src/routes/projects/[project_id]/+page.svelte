@@ -5,6 +5,7 @@
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
 	import { isWorkflowTerminal, projectWorkflowStateQuery, startWorkflow } from '$lib/api/workflow';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import { problemMessage } from '$lib/api/submit';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
@@ -79,7 +80,7 @@
 			: null
 	);
 	const activePhase = $derived(
-		activeWorkflow?.phases.find((phase) =>
+		(activeWorkflow?.phases ?? []).find((phase) =>
 			['ready', 'running', 'cancelling'].includes(phase.status)
 		) ?? null
 	);
@@ -123,7 +124,17 @@
 				return;
 			}
 			if (!data.workflow_run_id) toast.success('Everything is already up to date.');
-			await qc.invalidateQueries();
+			// Scoped: only what a workflow start can change. Unkeyed, this
+			// refetched every mounted query — layer GeoJSON included — for a
+			// POST that touched one workflow row.
+			for (const key of [
+				queryKeys.analysisState(projectStore.id),
+				queryKeys.projectWorkflowState(projectStore.id),
+				queryKeys.layers(projectStore.id),
+				queryKeys.projectIndicators(projectStore.id)
+			]) {
+				void qc.invalidateQueries({ queryKey: key });
+			}
 		} finally {
 			launching = false;
 		}
