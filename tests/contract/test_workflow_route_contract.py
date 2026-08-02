@@ -14,7 +14,9 @@ route be tested before that migration rather than after it.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -22,6 +24,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.api.dependencies import get_backend
 from ghsci.api.errors import (
     ProblemError,
@@ -30,8 +33,10 @@ from ghsci.api.errors import (
     unknown_project_handler,
 )
 from ghsci.api.routes.workflow import router, runs_router
+from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.project_config import UnknownProjectError
+from ghsci.storage.interfaces.workflow import PhaseOutputRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from ghsci.workflow.engine import WorkflowExecutionEngine
@@ -100,6 +105,8 @@ def _app(tmp_path: Path, started: list[str], duck: Any) -> Iterator[FastAPI]:
         launch=lambda request: started.append(request.phase.phase_key),
         boot_id="boot-1",
     )
+    instance.state.worker_supervisor = SimpleNamespace(cancel=lambda _run_id: True)
+    instance.state.event_bus = SimpleNamespace(request_cancel=lambda _run_id: None)
     try:
         yield instance
     finally:
@@ -236,6 +243,153 @@ def test_the_workflow_state_endpoint_reports_durable_state(
     assert state["workflow_run_id"] == created["workflow_run_id"]
     assert state["status"] == "running"
     assert [p["phase_key"] for p in state["phases"]] == [DATA, INDICATORS]
+    # A phase may still be waiting for its planner when first observed, but the
+    # durable detail shape is always present and fills as soon as tasks exist.
+    assert state["phases"][0]["tasks"] == []
+
+
+def test_project_state_reattaches_to_the_active_workflow(
+    client: TestClient, project: str
+) -> None:
+    created = _post(client, project).json()
+
+    state = client.get(f"/api/v1/projects/{project}/workflow-state")
+
+    assert state.status_code == 200
+    assert state.json()["workflow_run_id"] == created["workflow_run_id"]
+
+
+def test_workflow_pins_and_mirrors_one_immutable_snapshot(
+    app: FastAPI, client: TestClient, project: str
+) -> None:
+    created = _post(client, project).json()
+    plane = app.state.control_plane
+    workflow = plane.workflow.get_workflow(created["workflow_run_id"])
+
+    assert workflow is not None
+    assert workflow.config_snapshot_id is not None
+    snapshot = plane.project_config.get_snapshot(workflow.config_snapshot_id)
+    assert str(snapshot.id) == workflow.config_snapshot_id
+    assert str(snapshot.project_id) == project
+
+
+def test_analysis_freshness_reads_workflow_publications_not_legacy_runs(
+    app: FastAPI, client: TestClient, project: str
+) -> None:
+    """Workflow phases deliberately do not create duplicate legacy run rows."""
+    created = _post(client, project).json()
+    plane = app.state.control_plane
+    workflow = plane.workflow.get_workflow(created["workflow_run_id"])
+    assert workflow is not None
+    phases = {p.phase_key: p for p in plane.workflow.list_phases(workflow.id)}
+    backend = app.dependency_overrides[get_backend]()
+    config = ProjectConfig.model_validate(
+        backend.project_config.get_draft(workflow.project_id)
+    )
+    desired = AnalysisStateService(backend).compute_fingerprints(config)
+    now = datetime.now(UTC)
+
+    for generation, (key, fingerprint) in enumerate(
+        ((DATA, desired.map_layers), (INDICATORS, desired.indicators)), start=1
+    ):
+        phase = phases[key]
+        plane.phase_output.publish(
+            PhaseOutputRow(
+                id=str(uuid4()),
+                project_id=project,
+                scenario_id=None,
+                scenario_key="",
+                phase_key=key,
+                phase_version=phase.phase_version,
+                generation=generation,
+                phase_run_id=phase.id,
+                input_fingerprint=fingerprint,
+                created_at=now,
+            ),
+            invalidates=[INDICATORS] if key == DATA else [],
+            now=now,
+        )
+    plane.workflow.set_workflow_status(
+        workflow.id, status="succeeded", expected="running", completed_at=now
+    )
+
+    state = AnalysisStateService(
+        backend,
+        workflow_outputs=plane.phase_output,
+        workflow_repository=plane.workflow,
+        phase_registry=app.state.phase_registry,
+    ).get_state(workflow.project_id)
+
+    assert state.map_layers.status == "current"
+    assert state.indicators.status == "current"
+    assert state.overall_status == "current"
+
+
+def test_analysis_state_surfaces_the_latest_workflow_failure_after_reload(
+    app: FastAPI, client: TestClient, project: str
+) -> None:
+    created = _post(client, project).json()
+    plane = app.state.control_plane
+    workflow = plane.workflow.get_workflow(created["workflow_run_id"])
+    assert workflow is not None
+    first = plane.workflow.list_phases(workflow.id)[0]
+    now = datetime.now(UTC)
+    plane.workflow.complete_phase(first.id, status="failed", now=now, error="boom")
+    app.state.workflow_engine.advance(workflow.id)
+
+    backend = app.dependency_overrides[get_backend]()
+    state = AnalysisStateService(
+        backend,
+        workflow_outputs=plane.phase_output,
+        workflow_repository=plane.workflow,
+        phase_registry=app.state.phase_registry,
+    ).get_state(workflow.project_id)
+
+    assert state.map_layers.status == "failed"
+    assert state.map_layers.run_id == first.id
+    assert state.overall_status == "failed"
+    timeline = client.get(f"/api/v1/projects/{project}/workflow-state").json()
+    assert timeline["workflow_run_id"] == workflow.id
+    assert timeline["status"] == "failed"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"scope": "phase_only"},
+        {"scope": "through_descendants"},
+        {"scenario_id": "future-scenario"},
+        {
+            "scope": "phase_only",
+            "start_phase": DATA,
+            "target_phase": INDICATORS,
+        },
+    ],
+)
+def test_invalid_workflow_intent_is_rejected_before_creation(
+    client: TestClient, project: str, body: dict[str, Any]
+) -> None:
+    response = _post(client, project, **body)
+
+    assert response.status_code == 422
+    assert client.get(f"/api/v1/projects/{project}/workflow-state").json() is None
+
+
+def test_cancellation_is_durable_and_idempotent(
+    client: TestClient, project: str
+) -> None:
+    created = _post(client, project).json()
+    url = f"/api/v1/workflow-runs/{created['workflow_run_id']}/cancel"
+
+    first = client.post(url)
+    second = client.post(url)
+
+    assert first.status_code == 202
+    assert first.json()["status"] == "cancellation_requested"
+    assert second.status_code == 202
+    assert second.json()["status"] == "cancellation_requested"
+    state = client.get(f"/api/v1/workflow-runs/{created['workflow_run_id']}").json()
+    assert state["status"] == "cancelling"
 
 
 def test_task_counts_are_per_phase_not_a_single_percentage(

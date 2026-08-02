@@ -281,6 +281,28 @@ class PhaseRegistry:
                 continue
             self.get(entry["key"], version=entry["version"])
 
+    @staticmethod
+    def pinned_descendants(pinned: dict[str, Any], key: str) -> tuple[str, ...]:
+        """Descendants from an immutable workflow definition, in pinned order."""
+
+        entries = list(pinned.get("phases", []))
+        keys = {entry.get("key") for entry in entries}
+        if key not in keys:
+            raise UnknownPhaseError(key)
+        found: set[str] = set()
+        changed = True
+        while changed:
+            changed = False
+            for entry in entries:
+                candidate = entry.get("key")
+                if candidate == key or candidate in found:
+                    continue
+                dependencies = entry.get("depends_on", [])
+                if any(dep == key or dep in found for dep in dependencies):
+                    found.add(candidate)
+                    changed = True
+        return tuple(entry["key"] for entry in entries if entry.get("key") in found)
+
 
 # --- The v1 registry -------------------------------------------------
 

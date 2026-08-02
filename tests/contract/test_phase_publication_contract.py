@@ -270,6 +270,14 @@ def test_a_crash_after_the_marker_is_finished_by_reconciliation(
     current.
     """
     workflow = _workflow(plane, project)
+    downstream_phase = _phase(plane, workflow.id, INDICATORS, position=200)
+    downstream_output = publisher.publish(
+        downstream_phase,
+        project_id=project,
+        scenario_id=None,
+        scenario_key="",
+        input_fingerprint="fp-indicators",
+    )
     phase = _phase(plane, workflow.id, DATA)
 
     # Simulate the crash: marker committed, control plane never reached.
@@ -283,15 +291,31 @@ def test_a_crash_after_the_marker_is_finished_by_reconciliation(
             phase_run_id=phase.id,
             phase_key=DATA,
             input_fingerprint="fp-1",
+            generation=7,
+            upstream_output_ids_json=["upstream-output"],
+            artifact_manifest_json={"manifest": "artifact.json"},
+            validation_result_json={"valid": True},
+            invalidates_json=[INDICATORS],
         )
     )
     plane.workflow.set_publication_status(phase.id, status="marker_committed")
 
-    assert publisher.reconcile(project_ids={workflow.id: project}) == 1
+    assert publisher.reconcile() == 1
 
     current = plane.phase_output.get_current(project, "", DATA)
     assert current is not None
     assert current.current_output_id == output_id, "the marker's id, not a new one"
+    output = plane.phase_output.get_output(output_id)
+    assert output is not None
+    assert output.generation == 7
+    assert output.upstream_output_ids_json == ["upstream-output"]
+    assert output.artifact_manifest_json == {"manifest": "artifact.json"}
+    assert output.validation_result_json == {"valid": True}
+    downstream = plane.phase_output.get_current(project, "", INDICATORS)
+    assert downstream is not None
+    assert downstream.current_output_id == downstream_output.id
+    assert downstream.stale_since is not None
+    assert downstream.invalidated_by_output_id == output_id
     stored = plane.workflow.get_phase(phase.id)
     assert stored is not None
     assert stored.publication_status == "published"
@@ -309,7 +333,7 @@ def test_a_crash_before_the_marker_leaves_nothing_published(
     phase = _phase(plane, workflow.id, DATA)
     plane.workflow.set_publication_status(phase.id, status="pending")
 
-    assert publisher.reconcile(project_ids={workflow.id: project}) == 1
+    assert publisher.reconcile() == 1
 
     assert plane.phase_output.get_current(project, "", DATA) is None
     stored = plane.workflow.get_phase(phase.id)
@@ -330,7 +354,7 @@ def test_reconciliation_is_idempotent(
         input_fingerprint="fp-1",
     )
 
-    assert publisher.reconcile(project_ids={workflow.id: project}) == 0
+    assert publisher.reconcile() == 0
 
 
 def test_reconciliation_scans_only_unresolved_phases(
@@ -340,7 +364,7 @@ def test_reconciliation_scans_only_unresolved_phases(
     workflow = _workflow(plane, project)
     _phase(plane, workflow.id, DATA)
 
-    assert publisher.reconcile(project_ids={workflow.id: project}) == 0
+    assert publisher.reconcile() == 0
 
 
 # --- Failed reruns ----------------------------------------------------

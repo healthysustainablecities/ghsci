@@ -26,7 +26,9 @@ from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarker
 
 _COLUMNS = (
     "phase_output_id, workflow_run_id, phase_run_id, phase_key, "
-    "input_fingerprint, semantic_fingerprint, artifact_manifest_json, committed_at"
+    "input_fingerprint, scenario_id, scenario_key, generation, "
+    "semantic_fingerprint, upstream_output_ids_json, artifact_manifest_json, "
+    "validation_result_json, invalidates_json, committed_at"
 )
 
 
@@ -47,16 +49,28 @@ class DuckdbPhaseOutputMarkerRepository:
             self._con.execute(
                 "INSERT INTO catalog.phase_output_marker ("
                 " phase_output_id, workflow_run_id, phase_run_id, phase_key,"
-                " input_fingerprint, semantic_fingerprint, artifact_manifest_json) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                " input_fingerprint, scenario_id, scenario_key, generation,"
+                " semantic_fingerprint, upstream_output_ids_json,"
+                " artifact_manifest_json, validation_result_json, invalidates_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     marker.phase_output_id,
                     marker.workflow_run_id,
                     marker.phase_run_id,
                     marker.phase_key,
                     marker.input_fingerprint,
+                    marker.scenario_id,
+                    marker.scenario_key,
+                    marker.generation,
                     marker.semantic_fingerprint,
+                    json.dumps(marker.upstream_output_ids_json),
                     json.dumps(marker.artifact_manifest_json),
+                    (
+                        json.dumps(marker.validation_result_json)
+                        if marker.validation_result_json is not None
+                        else None
+                    ),
+                    json.dumps(marker.invalidates_json),
                 ],
             )
             committed = self.get_marker(marker.phase_run_id)
@@ -94,8 +108,14 @@ def _to_marker(row: dict[str, Any]) -> PhaseOutputMarker:
         phase_run_id=str(row["phase_run_id"]),
         phase_key=row["phase_key"],
         input_fingerprint=row["input_fingerprint"],
+        scenario_id=str(row["scenario_id"]) if row["scenario_id"] else None,
+        scenario_key=row["scenario_key"],
+        generation=int(row["generation"]) if row["generation"] is not None else None,
         semantic_fingerprint=row["semantic_fingerprint"],
+        upstream_output_ids_json=(coerce_json(row["upstream_output_ids_json"]) or []),
         artifact_manifest_json=coerce_json(row["artifact_manifest_json"]) or {},
+        validation_result_json=coerce_json(row["validation_result_json"]),
+        invalidates_json=coerce_json(row["invalidates_json"]) or [],
         committed_at=aware(row["committed_at"]),
     )
 

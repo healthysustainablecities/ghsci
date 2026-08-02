@@ -397,6 +397,7 @@ def test_a_phase_whose_process_died_does_not_run_forever(
     plane: SqliteControlPlane,
     reconciler: WorkflowReconciler,
     project: str,
+    started: list[str],
 ) -> None:
     """The stuck-workflow case, seen live.
 
@@ -413,9 +414,13 @@ def test_a_phase_whose_process_died_does_not_run_forever(
     report = reconciler.on_startup()
 
     assert report.abandoned_phases == 1
+    assert report.relaunched_phases == 1
+    assert started == [DATA]
     stored = plane.workflow.get_phase(phase.id)
     assert stored is not None
-    assert stored.status == "failed"
+    assert stored.status == "ready", "the fake launcher leaves the claimed phase ready"
     workflow_row = plane.workflow.get_workflow(workflow.id)
     assert workflow_row is not None
-    assert workflow_row.status == "failed", "terminal, so a re-run is possible"
+    assert workflow_row.status == "running", (
+        "the durable workflow continues automatically"
+    )

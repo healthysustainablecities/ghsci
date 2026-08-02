@@ -313,6 +313,35 @@ def test_dag_builder_resolves_upstream_loaders_via_registry(
 
 
 @pytest.mark.integration
+def test_dag_task_identity_is_stable_for_restart_replanning(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """The same phase adopts its durable tasks after a process restart."""
+    from ghsci.orchestration import build_apply_dag
+    from ghsci.storage.ids import RunId
+
+    run_id = RunId(uuid4())
+    first = build_apply_dag(
+        run_id=run_id,
+        loader_classes=[RasterGridLoader],
+        indicator_slugs=["population_per_sqkm"],
+    )
+    replay = build_apply_dag(
+        run_id=run_id,
+        loader_classes=[RasterGridLoader],
+        indicator_slugs=["population_per_sqkm"],
+    )
+    another_run = build_apply_dag(
+        run_id=RunId(uuid4()),
+        loader_classes=[RasterGridLoader],
+        indicator_slugs=["population_per_sqkm"],
+    )
+
+    assert [task.id for task in replay.tasks] == [task.id for task in first.tasks]
+    assert [task.id for task in another_run.tasks] != [task.id for task in first.tasks]
+
+
+@pytest.mark.integration
 def test_bulk_insert_tasks_validates_run_id_exists(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
@@ -569,7 +598,7 @@ def test_indicator_computation_run_computes_against_prior_ingest(
     ingest_tasks = global_backend.task.list_for_run(ingest.id)
     assert all(t.kind == "loader_step" for t in ingest_tasks)
 
-    # Phase 2: indicator-only run over the ingested state.
+    # Phase 2: recompute indicators from the prepared project data.
     orch = Orchestrator(
         global_backend=global_backend,
         project_backend=project_backend,
@@ -602,7 +631,7 @@ def test_indicator_computation_run_with_all_indicators_failed_is_failed(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
     """``partial_success`` means "the loader chain completed but some
-    indicators failed" — an indicator-only run where EVERY indicator failed
+    indicators failed" — an indicator computation phase where EVERY indicator failed
     produced nothing and must aggregate to ``failed``."""
     from collections.abc import Iterator as _Iterator
 
@@ -660,7 +689,7 @@ def test_indicator_computation_run_with_all_indicators_failed_is_failed(
         indicator_registry.unregister("orchtest_always_fails")
 
     assert final.status == "failed", (
-        "an indicator-only run with zero successful indicators must be "
+        "an indicator computation phase with zero successful indicators must be "
         f"'failed', not {final.status!r}"
     )
     tasks = global_backend.task.list_for_run(final.id)

@@ -43,6 +43,7 @@ class ReconciliationReport:
     requeued_tasks: int = 0
     failed_tasks: int = 0
     abandoned_phases: int = 0
+    relaunched_phases: int = 0
     promoted_retries: int = 0
     resolved_publications: int = 0
     resumed_workflows: int = 0
@@ -56,6 +57,7 @@ class ReconciliationReport:
                 self.requeued_tasks,
                 self.failed_tasks,
                 self.abandoned_phases,
+                self.relaunched_phases,
                 self.promoted_retries,
                 self.resolved_publications,
                 self.resumed_workflows,
@@ -83,9 +85,7 @@ class WorkflowReconciler:
         self._policy = policy
         self._now = now
 
-    def on_startup(
-        self, *, project_ids: dict[str, str] | None = None
-    ) -> ReconciliationReport:
+    def on_startup(self) -> ReconciliationReport:
         """Recover work abandoned by a previous process.
 
         Ordered so each step can rely on the previous one. Attempts are settled
@@ -98,9 +98,12 @@ class WorkflowReconciler:
 
         report = ReconciliationReport()
         self._settle_interrupted_attempts(report)
-        self._settle_abandoned_phases(report)
-        self._resolve_publications(report, project_ids=project_ids)
+        abandoned = self._settle_abandoned_phases(report)
+        self._resolve_publications(report)
         report.resumed_workflows = self._engine.resume_all()
+        for workflow_id in abandoned:
+            if self._engine.relaunch_ready_phase(workflow_id):
+                report.relaunched_phases += 1
         if report.touched_anything:
             _log.info("startup reconciliation: %s", report)
         return report
@@ -118,6 +121,7 @@ class WorkflowReconciler:
         report.promoted_retries = len(
             self._workflows.promote_due_retries(now=self._now())
         )
+        self._resolve_publications(report)
         report.resumed_workflows = self._engine.resume_all()
         return report
 
@@ -162,8 +166,8 @@ class WorkflowReconciler:
             else:
                 report.failed_tasks += 1
 
-    def _settle_abandoned_phases(self, report: ReconciliationReport) -> None:
-        """Fail phases whose executor died with them.
+    def _settle_abandoned_phases(self, report: ReconciliationReport) -> list[str]:
+        """Return phases whose executor died to ``ready`` for relaunch.
 
         A phase left ``ready`` or ``running`` at startup has no executor: this
         deployment runs one API process, and it has just started. Nothing else
@@ -173,35 +177,22 @@ class WorkflowReconciler:
         mid-ingest left a workflow running forever with five succeeded tasks, a
         sixth requeued, and no process anywhere.
 
-        Failed rather than relaunched, for now. Relaunching means re-planning
-        onto the task rows that already exist, and the planner mints a fresh
-        ``uuid4`` per task — so a second plan produces different ids for the
-        same keys and cannot adopt the frontier the first one left. Making that
-        work is real executor surgery (deterministic ids, an idempotent insert,
-        and a dispatch loop that skips what already succeeded); failing here is
-        the honest interim, because a visibly failed workflow can be re-run and
-        a silently stuck one cannot.
-
-        The re-run is cheaper than it looks: the succeeded tasks' output is
-        already in the project database and the Tier-1 download cache is keyed
-        by source identity, so nothing is re-fetched.
+        Task ids are deterministic within a phase and DAG insertion is
+        idempotent, so the relaunched executor adopts the existing task rows
+        and opens new fenced attempts for interrupted tasks.
         """
 
+        workflows_to_relaunch: list[str] = []
         for workflow in self._workflows.list_non_terminal_workflows():
             for phase in self._workflows.list_phases(workflow.id):
                 if phase.status not in ("ready", "running", "cancelling"):
                     continue
-                self._workflows.complete_phase(
-                    phase.id,
-                    status="failed",
-                    now=self._now(),
-                    error="the process running this phase died; re-run to continue",
-                )
-                report.abandoned_phases += 1
+                if self._workflows.reset_phase_for_resume(phase.id):
+                    workflows_to_relaunch.append(workflow.id)
+                    report.abandoned_phases += 1
+        return workflows_to_relaunch
 
-    def _resolve_publications(
-        self, report: ReconciliationReport, *, project_ids: dict[str, str] | None
-    ) -> None:
+    def _resolve_publications(self, report: ReconciliationReport) -> None:
         if self._publisher is None:
             unresolved = self._workflows.list_unresolved_publications()
             if unresolved:
@@ -214,9 +205,7 @@ class WorkflowReconciler:
                 )
                 _log.warning(report.notes[-1])
             return
-        report.resolved_publications = self._publisher.reconcile(
-            project_ids=project_ids
-        )
+        report.resolved_publications = self._publisher.reconcile()
 
 
 __all__ = ["ReconciliationReport", "WorkflowReconciler"]

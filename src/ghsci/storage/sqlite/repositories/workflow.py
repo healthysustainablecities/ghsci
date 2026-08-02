@@ -196,6 +196,18 @@ class SqliteWorkflowRepository:
         )
         return [_to_workflow(r) for r in rows]
 
+    def get_latest_workflow(
+        self, project_id: str, scenario_key: str
+    ) -> WorkflowRunRow | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_WORKFLOW_COLUMNS} FROM workflow_runs "
+            "WHERE project_id = ? AND scenario_key = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (to_uuid_text(project_id), scenario_key),
+        )
+        return None if row is None else _to_workflow(row)
+
     def set_workflow_status(
         self,
         workflow_run_id: str,
@@ -331,6 +343,18 @@ class SqliteWorkflowRepository:
             == 1
         )
 
+    def reset_phase_for_resume(self, phase_run_id: str) -> bool:
+        return (
+            execute(
+                self._con,
+                "UPDATE phase_runs SET status = 'ready', completed_at = NULL, "
+                "error = NULL WHERE id = ? AND status IN "
+                "('ready', 'running', 'cancelling')",
+                (to_uuid_text(phase_run_id),),
+            )
+            == 1
+        )
+
     def claim_phase_start(
         self, phase_run_id: str, *, now: datetime, fingerprint: str | None
     ) -> bool:
@@ -407,7 +431,34 @@ class SqliteWorkflowRepository:
     def create_tasks(
         self, rows: list[TaskRunRow], edges: list[tuple[str, str]]
     ) -> None:
+        if not rows:
+            return
         with atomic(self._con):
+            phase_ids = {row.phase_run_id for row in rows}
+            if len(phase_ids) != 1:
+                raise ValueError("one task DAG cannot span multiple phase runs")
+            phase_run_id = next(iter(phase_ids))
+            existing = self.list_tasks(phase_run_id)
+            if existing:
+                planned_shape = {
+                    (row.id, row.task_key, row.task_kind, row.node_ref, row.required)
+                    for row in rows
+                }
+                stored_shape = {
+                    (row.id, row.task_key, row.task_kind, row.node_ref, row.required)
+                    for row in existing
+                }
+                planned_edges = {
+                    (to_uuid_text(task_id), to_uuid_text(dependency_id))
+                    for task_id, dependency_id in edges
+                }
+                stored_edges = set(self.list_dependencies(phase_run_id))
+                if planned_shape != stored_shape or planned_edges != stored_edges:
+                    raise ValueError(
+                        "replanned task DAG differs from the phase's durable DAG; "
+                        "bump the phase implementation version before changing its plan"
+                    )
+                return
             self._con.executemany(
                 f"INSERT INTO task_runs ({_TASK_COLUMNS}) VALUES "
                 "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

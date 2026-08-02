@@ -168,6 +168,17 @@ class WorkflowRequestInvalidError(ProblemError):
         super().__init__(detail)
 
 
+class WorkflowUnavailableError(ProblemError):
+    """The API was assembled without its durable workflow control plane."""
+
+    http_status = 503
+    problem_code = "workflow_unavailable"
+    problem_title = "Workflow execution is not available"
+    problem_detail = (
+        "This server instance has no durable workflow control plane configured."
+    )
+
+
 class IdempotencyKeyConflictError(ProblemError):
     """One key, two different requests.
 

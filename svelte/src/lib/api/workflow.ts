@@ -9,6 +9,14 @@ import { api } from '$lib/api/client';
 
 export type WorkflowScope = 'required' | 'phase_only' | 'through_descendants';
 
+export type WorkflowStartRequest = {
+	scope?: WorkflowScope;
+	start_phase?: string;
+	target_phase?: string;
+	force?: boolean;
+	stop_after_phase?: boolean;
+};
+
 export type WorkflowPhase = {
 	id: string;
 	phase_key: string;
@@ -19,6 +27,18 @@ export type WorkflowPhase = {
 	warning_count: number;
 	error: string | null;
 	freshness: string;
+	tasks: WorkflowTask[];
+};
+
+export type WorkflowTask = {
+	id: string;
+	task_key: string;
+	task_kind: string;
+	node_ref: string;
+	required: boolean;
+	status: string;
+	current_attempt_number: number;
+	error: string | null;
 };
 
 export type WorkflowState = {
@@ -35,10 +55,7 @@ export function isWorkflowTerminal(status: string | undefined): boolean {
 	return status !== undefined && TERMINAL.has(status);
 }
 
-export async function startWorkflow(
-	projectId: string,
-	body: { scope?: WorkflowScope; start_phase?: string; force?: boolean } = {}
-) {
+export async function startWorkflow(projectId: string, body: WorkflowStartRequest = {}) {
 	return api.POST('/api/v1/projects/{project_id}/workflow-runs', {
 		params: { path: { project_id: projectId } },
 		// target_phase and stop_after_phase have server defaults but the generated
@@ -50,6 +67,12 @@ export async function startWorkflow(
 			force: false,
 			...body
 		}
+	});
+}
+
+export async function cancelWorkflow(workflowRunId: string) {
+	return api.POST('/api/v1/workflow-runs/{workflow_run_id}/cancel', {
+		params: { path: { workflow_run_id: workflowRunId } }
 	});
 }
 
@@ -72,6 +95,27 @@ export function workflowStateQuery(workflowRunId: () => string | null) {
 			});
 			if (error || !data) return null;
 			return data as WorkflowState;
+		}
+	}));
+}
+
+/** Active workflow, or the latest completed workflow, for a project.
+ * This is both the reattachment source after reload and the durable timeline
+ * shown when no work is running. */
+export function projectWorkflowStateQuery(projectId: () => string | null) {
+	return createQuery<WorkflowState | null>(() => ({
+		queryKey: ['project-workflow-state', projectId()],
+		enabled: projectId() !== null,
+		refetchInterval: (query: { state: { data?: WorkflowState | null } }) =>
+			query.state.data && !isWorkflowTerminal(query.state.data.status) ? 1500 : 5000,
+		queryFn: async (): Promise<WorkflowState | null> => {
+			const id = projectId();
+			if (!id) return null;
+			const { data, error } = await api.GET('/api/v1/projects/{project_id}/workflow-state', {
+				params: { path: { project_id: id } }
+			});
+			if (error) return null;
+			return (data as WorkflowState | null | undefined) ?? null;
 		}
 	}));
 }

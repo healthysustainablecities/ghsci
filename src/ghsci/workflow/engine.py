@@ -50,6 +50,13 @@ _UNLOCKS_DOWNSTREAM = frozenset({"succeeded"})
 _PASSED_OVER = frozenset({"skipped", "unavailable"})
 
 
+class _PublicationDeferred:
+    """Marker exists; reconciliation must finish the control-plane commit."""
+
+
+_PUBLICATION_DEFERRED = _PublicationDeferred()
+
+
 @dataclass(frozen=True)
 class LaunchRequest:
     """What a phase launcher is handed. Deliberately small.
@@ -139,6 +146,44 @@ class WorkflowExecutionEngine:
                 _log.exception("failed to resume workflow %s", workflow.id)
         return len(workflows)
 
+    def relaunch_ready_phase(self, workflow_run_id: str) -> bool:
+        """Relaunch the phase startup recovery returned to ``ready``.
+
+        This is startup-only: steady-state ``ready`` may already be between
+        durable promotion and process spawn, while an earlier-boot phase is
+        known to have no living executor.
+        """
+
+        workflow = self._workflows.get_workflow(workflow_run_id)
+        if workflow is None or workflow.status in TERMINAL_WORKFLOW_STATUSES:
+            return False
+        with self._claim(workflow_run_id) as won:
+            if not won:
+                return False
+            phases = self._workflows.list_phases(workflow_run_id)
+            ready = [phase for phase in phases if phase.status == "ready"]
+            if len(ready) != 1:
+                return False
+            phase = ready[0]
+            try:
+                self._launch(LaunchRequest(workflow=workflow, phase=phase))
+            except Exception as exc:
+                # A failed recovery spawn must not abort startup or leave a
+                # durably-ready phase with no executor. Settle it exactly like
+                # the ordinary launch path, then let the engine close the
+                # workflow from stored state.
+                _log.exception("relaunching phase %s failed", phase.phase_key)
+                self._workflows.complete_phase(
+                    phase.id,
+                    status="failed",
+                    now=self._now(),
+                    error=f"relaunch failed: {type(exc).__name__}: {exc}",
+                )
+                self._event(workflow.id, "phase_failed", phase_run_id=phase.id)
+                self._advance_claimed(workflow.id)
+                return False
+            return True
+
     # --- Internals --------------------------------------------------
 
     @contextmanager
@@ -176,6 +221,10 @@ class WorkflowExecutionEngine:
         # ahead of it would be selected against the previous generation's view
         # of the project.
         unpublished = self._publish_succeeded(workflow, phases)
+        if isinstance(unpublished, _PublicationDeferred):
+            # The project marker committed but the SQLite half did not. The
+            # reconciler owns that recoverable gap; downstream must wait.
+            return
         if unpublished is not None:
             # A phase whose output never published produced nothing anything
             # can use — no output row, no current pointer, no invalidation —
@@ -213,7 +262,7 @@ class WorkflowExecutionEngine:
 
     def _publish_succeeded(
         self, workflow: WorkflowRunRow, phases: list[PhaseRunRow]
-    ) -> str | None:
+    ) -> str | _PublicationDeferred | None:
         """Publish every succeeded phase that has not published yet.
 
         Returns the error of the first phase that could not publish, or
@@ -247,6 +296,12 @@ class WorkflowExecutionEngine:
                     phase.phase_key,
                     workflow.id,
                 )
+                fresh = self._workflows.get_phase(phase.id)
+                if fresh is not None and fresh.publication_status in (
+                    "pending",
+                    "marker_committed",
+                ):
+                    return _PUBLICATION_DEFERRED
                 self._workflows.set_publication_status(phase.id, status="failed")
                 return (
                     f"publishing {phase.phase_key} failed: {type(exc).__name__}: {exc}"
@@ -273,7 +328,9 @@ class WorkflowExecutionEngine:
         leave an orphan doing real work with nothing tracking it.
         """
 
-        definition = self._registry.get(phase.phase_key)
+        # A workflow executes the implementation it pinned, never whichever
+        # version happens to be current after a deployment.
+        definition = self._registry.get(phase.phase_key, version=phase.phase_version)
         if not definition.available:
             self._workflows.complete_phase(
                 phase.id,

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -62,6 +63,7 @@ class PhasePublisher:
         events: WorkflowEventRepository,
         registry: PhaseRegistry,
         markers_for: MarkerRepositoryFor,
+        unit_of_work: Callable[[], Any] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._workflows = workflows
@@ -69,6 +71,7 @@ class PhasePublisher:
         self._events = events
         self._registry = registry
         self._markers_for = markers_for
+        self._unit_of_work = unit_of_work
         self._now = now
 
     def publish(
@@ -83,6 +86,7 @@ class PhasePublisher:
         semantic_fingerprint: str | None = None,
         artifact_manifest: dict[str, Any] | None = None,
         validation_result: dict[str, Any] | None = None,
+        invalidates: list[str] | None = None,
     ) -> PhaseOutputRow:
         """Publish ``phase``'s output. Idempotent at both commits.
 
@@ -107,8 +111,18 @@ class PhasePublisher:
                 phase_run_id=phase.id,
                 phase_key=phase.phase_key,
                 input_fingerprint=input_fingerprint,
+                scenario_id=scenario_id,
+                scenario_key=scenario_key,
+                generation=generation,
                 semantic_fingerprint=semantic_fingerprint,
+                upstream_output_ids_json=upstream_output_ids or [],
                 artifact_manifest_json=artifact_manifest or {},
+                validation_result_json=validation_result,
+                invalidates_json=(
+                    invalidates
+                    if invalidates is not None
+                    else list(self._registry.descendants(phase.phase_key))
+                ),
             )
         )
         self._workflows.set_publication_status(phase.id, status="marker_committed")
@@ -120,19 +134,10 @@ class PhasePublisher:
             phase,
             marker=marker,
             project_id=project_id,
-            scenario_id=scenario_id,
-            scenario_key=scenario_key,
-            generation=generation,
-            upstream_output_ids=upstream_output_ids or [],
-            validation_result=validation_result,
         )
 
-    def reconcile(self, *, project_ids: dict[str, str] | None = None) -> int:
+    def reconcile(self) -> int:
         """Finish or abandon publications a crash left mid-flight.
-
-        ``project_ids`` maps workflow id to project id; the phase row does not
-        carry one, and looking it up is the caller's job because only they know
-        how workflows relate to projects.
 
         Returns how many phases were resolved. Scans only phases whose
         publication_status says they are unresolved, so a healthy deployment
@@ -141,7 +146,8 @@ class PhasePublisher:
 
         resolved = 0
         for phase in self._workflows.list_unresolved_publications():
-            project_id = (project_ids or {}).get(phase.workflow_run_id)
+            workflow = self._workflows.get_workflow(phase.workflow_run_id)
+            project_id = workflow.project_id if workflow is not None else None
             if project_id is None:
                 _log.warning(
                     "cannot reconcile publication for phase %s: no project id",
@@ -160,13 +166,6 @@ class PhasePublisher:
                 phase,
                 marker=marker,
                 project_id=project_id,
-                scenario_id=None,
-                scenario_key="",
-                generation=self._outputs.next_generation(
-                    project_id, "", phase.phase_key
-                ),
-                upstream_output_ids=[],
-                validation_result=None,
             )
             resolved += 1
         return resolved
@@ -179,57 +178,54 @@ class PhasePublisher:
         *,
         marker: PhaseOutputMarker,
         project_id: str,
-        scenario_id: str | None,
-        scenario_key: str,
-        generation: int,
-        upstream_output_ids: list[str],
-        validation_result: dict[str, Any] | None,
     ) -> PhaseOutputRow:
         """The second commit: output, pointer, invalidation, events, all at once.
 
-        Descendants come from the registry rather than from a stored list — the
-        repository does not know the phase graph, and the graph is exactly what
-        the registry is for.
+        Every recovery-sensitive value comes from the project marker. Passing
+        a second copy from live code would allow the normal and recovery paths
+        to disagree about lineage, scenario, validation, or invalidation.
         """
 
         now = self._now()
-        output = self._outputs.publish(
-            PhaseOutputRow(
-                id=marker.phase_output_id,
-                project_id=project_id,
-                scenario_id=scenario_id,
-                scenario_key=scenario_key,
-                phase_key=phase.phase_key,
-                phase_version=phase.phase_version,
-                generation=generation,
-                phase_run_id=phase.id,
-                input_fingerprint=marker.input_fingerprint,
-                semantic_fingerprint=marker.semantic_fingerprint,
-                upstream_output_ids_json=upstream_output_ids,
-                artifact_manifest_json=marker.artifact_manifest_json,
-                validation_result_json=validation_result,
-                created_at=now,
-            ),
-            invalidates=list(self._registry.descendants(phase.phase_key)),
-            now=now,
+        generation = marker.generation or self._outputs.next_generation(
+            project_id, marker.scenario_key, phase.phase_key
         )
-        self._workflows.set_publication_status(phase.id, status="published")
-        self._event(phase, "output_published")
-        return output
-
-    def _event(self, phase: PhaseRunRow, event_type: str) -> None:
-        try:
+        scope = (
+            self._unit_of_work() if self._unit_of_work is not None else nullcontext()
+        )
+        with scope:
+            output = self._outputs.publish(
+                PhaseOutputRow(
+                    id=marker.phase_output_id,
+                    project_id=project_id,
+                    scenario_id=marker.scenario_id,
+                    scenario_key=marker.scenario_key,
+                    phase_key=phase.phase_key,
+                    phase_version=phase.phase_version,
+                    generation=generation,
+                    phase_run_id=phase.id,
+                    input_fingerprint=marker.input_fingerprint,
+                    semantic_fingerprint=marker.semantic_fingerprint,
+                    upstream_output_ids_json=marker.upstream_output_ids_json,
+                    artifact_manifest_json=marker.artifact_manifest_json,
+                    validation_result_json=marker.validation_result_json,
+                    created_at=now,
+                ),
+                invalidates=marker.invalidates_json,
+                now=now,
+            )
+            self._workflows.set_publication_status(phase.id, status="published")
+            # The event is the durable outbox record for this state change, so
+            # it belongs in the same transaction rather than best-effort after
+            # the fact.
             self._events.append(
                 phase.workflow_run_id,
-                event_type=event_type,
+                event_type="output_published",
                 payload={"phase_key": phase.phase_key},
-                now=self._now(),
+                now=now,
                 phase_run_id=phase.id,
             )
-        except Exception:
-            # A published output that failed to announce itself is still
-            # published. The durable state is the record, not the event.
-            _log.debug("publication event failed for %s", phase.id, exc_info=True)
+        return output
 
 
 __all__ = ["MarkerRepositoryFor", "PhasePublisher"]

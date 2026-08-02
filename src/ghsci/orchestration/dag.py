@@ -19,7 +19,7 @@ compatible because the task ``node_ref`` already encodes
 from __future__ import annotations
 
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel, ConfigDict
 
@@ -98,16 +98,29 @@ def build_apply_dag(
     """
     ordered = topological_order(loader_classes, registry=registry or loader_registry)
 
-    loader_task_ids = [TaskId(uuid4()) for _ in ordered]
-    indicator_task_ids = [TaskId(uuid4()) for _ in indicator_slugs]
+    loader_node_refs: list[str] = []
+    for cls in ordered:
+        spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
+        loader_node_refs.append(
+            f"{spec.provider}.{spec.integration_role}."
+            + "|".join(spec.transformation_steps)
+        )
+    # Stable within a phase run: recovery replans onto the same durable task
+    # identities instead of creating a parallel DAG after every restart.
+    loader_task_ids = [
+        TaskId(uuid5(NAMESPACE_URL, f"ghsci:{run_id}:loader:{node_ref}"))
+        for node_ref in loader_node_refs
+    ]
+    indicator_task_ids = [
+        TaskId(uuid5(NAMESPACE_URL, f"ghsci:{run_id}:indicator:{slug}"))
+        for slug in indicator_slugs
+    ]
 
     tasks: list[TaskWrite] = []
 
-    for idx, (cls, tid) in enumerate(zip(ordered, loader_task_ids, strict=True)):
-        spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
-        node_ref = f"{spec.provider}.{spec.integration_role}." + "|".join(
-            spec.transformation_steps
-        )
+    for idx, (_cls, tid, node_ref) in enumerate(
+        zip(ordered, loader_task_ids, loader_node_refs, strict=True)
+    ):
         depends = [loader_task_ids[idx - 1]] if idx > 0 else []
         tasks.append(
             TaskWrite(

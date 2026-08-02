@@ -28,8 +28,14 @@ class PhaseOutputMarker(BaseModel):
     phase_run_id: str
     phase_key: str
     input_fingerprint: str
+    scenario_id: str | None = None
+    scenario_key: str = ""
+    generation: int | None = None
     semantic_fingerprint: str | None = None
+    upstream_output_ids_json: list[str] = Field(default_factory=list)
     artifact_manifest_json: dict[str, Any] = Field(default_factory=dict)
+    validation_result_json: dict[str, Any] | None = None
+    invalidates_json: list[str] = Field(default_factory=list)
     committed_at: datetime | None = None
 
 

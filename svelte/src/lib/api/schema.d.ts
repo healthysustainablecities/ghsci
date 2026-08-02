@@ -4,6 +4,29 @@
  */
 
 export interface paths {
+    "/api/v1/projects/{project_id}/workflow-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Workflow State
+         * @description The project's active workflow, or its latest terminal workflow.
+         *
+         *     Returning terminal state keeps the phase timeline useful after completion;
+         *     a reload must not erase the user's execution history from the Analysis UI.
+         */
+        get: operations["get_project_workflow_state_api_v1_projects__project_id__workflow_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/workflow-runs": {
         parameters: {
             query?: never;
@@ -46,6 +69,26 @@ export interface paths {
         get: operations["get_workflow_run_api_v1_workflow_runs__workflow_run_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflow-runs/{workflow_run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Workflow Run
+         * @description Request cancellation of the workflow's currently executing phase.
+         */
+        post: operations["cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1060,30 +1103,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/analysis/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Run Analysis
-         * @description Reconcile the project toward ``current`` by launching the next run.
-         *
-         *     Map layers stale/missing → ``data_preparation`` (worker, build page). Otherwise, only
-         *     indicators stale → ``indicator_computation`` (in-process, map stays live). Already
-         *     current or config incomplete → launch nothing.
-         */
-        post: operations["run_analysis_api_v1_projects__project_id__analysis_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/layers": {
         parameters: {
             query?: never;
@@ -1347,21 +1366,6 @@ export interface components {
              */
             reason_codes: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "previous_run_failed")[];
         };
-        /** AnalysisRunResponse */
-        AnalysisRunResponse: {
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /** Run Id */
-            run_id?: string | null;
-            /** Run Kind */
-            run_kind?: string | null;
-            /** Status */
-            status: string;
-            state: components["schemas"]["AnalysisState"];
-        };
         /** AnalysisState */
         AnalysisState: {
             /** Project Id */
@@ -1452,6 +1456,16 @@ export interface components {
              * Format: uuid
              */
             run_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "cancellation_requested" | "already_terminal";
+        };
+        /** CancelWorkflowResponse */
+        CancelWorkflowResponse: {
+            /** Workflow Run Id */
+            workflow_run_id: string;
             /**
              * Status
              * @enum {string}
@@ -2101,6 +2115,8 @@ export interface components {
             error?: string | null;
             /** Freshness */
             freshness: string;
+            /** Tasks */
+            tasks?: components["schemas"]["TaskSummary"][];
         };
         /** PlaceResolveResponse */
         PlaceResolveResponse: {
@@ -2440,6 +2456,31 @@ export interface components {
             error: string | null;
         };
         /**
+         * TaskSummary
+         * @description One durable task row for the on-demand workflow detail view.
+         */
+        TaskSummary: {
+            /** Id */
+            id: string;
+            /** Task Key */
+            task_key: string;
+            /** Task Kind */
+            task_kind: string;
+            /** Node Ref */
+            node_ref: string;
+            /** Required */
+            required: boolean;
+            /** Status */
+            status: string;
+            /**
+             * Current Attempt Number
+             * @default 0
+             */
+            current_attempt_number: number;
+            /** Error */
+            error?: string | null;
+        };
+        /**
          * TimeOfDayWindow
          * @description An explicit ``HH:MM:SS`` measurement band — for every window TCQSM does
          *     not name (e.g. a 06:30–20:00 service day).
@@ -2533,6 +2574,37 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_project_workflow_state_api_v1_projects__project_id__workflow_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowStateResponse"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_workflow_run_api_v1_projects__project_id__workflow_runs_post: {
         parameters: {
             query?: never;
@@ -2588,6 +2660,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowStateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelWorkflowResponse"];
                 };
             };
             /** @description Validation Error */
@@ -3912,37 +4015,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalysisState"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    run_analysis_api_v1_projects__project_id__analysis_run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisRunResponse"];
                 };
             };
             /** @description Validation Error */

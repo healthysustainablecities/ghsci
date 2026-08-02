@@ -107,6 +107,7 @@ def indicator_thunks(
                 created_by="workflow",
                 trace_context=workflow.trace_context,
                 event_bus=context.event_bus,
+                completed_task_keys=_completed_keys(workflows, phase),
             )
             # The phase run IS the execution record, so prepare() is given the
             # row the adapter projects rather than one opened here.
@@ -229,6 +230,7 @@ def data_preparation_thunks(
                 artifact_dir=str(paths.artifact_root),
                 cache_dir=str(paths.cache_root),
                 staged_paths=list(prepared.staged_paths),
+                completed_task_keys=sorted(_completed_keys(workflows, phase)),
                 code_version=code_version(),
                 created_by="workflow",
                 trace_context=workflow.trace_context,
@@ -276,12 +278,21 @@ def data_preparation_thunks(
                 # The orchestrator owns the staged file from here and unlinks it
                 # on terminal status.
                 cleanup_paths_on_terminal=[Path(p) for p in prepared.staged_paths],
+                completed_task_keys=_completed_keys(workflows, phase),
             )
             return orch, orch.prepare(run_row=progress.run.get(phase.id))
 
         return build_job, build_orch
 
     return factory
+
+
+def _completed_keys(workflows: WorkflowRepository, phase: PhaseRunRow) -> set[str]:
+    return {
+        task.task_key
+        for task in workflows.list_tasks(phase.id)
+        if task.status == "succeeded"
+    }
 
 
 __all__ = [

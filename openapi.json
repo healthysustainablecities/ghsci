@@ -5,6 +5,57 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/projects/{project_id}/workflow-state": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Get Project Workflow State",
+        "description": "The project's active workflow, or its latest terminal workflow.\n\nReturning terminal state keeps the phase timeline useful after completion;\na reload must not erase the user's execution history from the Analysis UI.",
+        "operationId": "get_project_workflow_state_api_v1_projects__project_id__workflow_state_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkflowStateResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Project Workflow State Api V1 Projects  Project Id  Workflow State Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/workflow-runs": {
       "post": {
         "tags": [
@@ -100,6 +151,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkflowStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflow-runs/{workflow_run_id}/cancel": {
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Cancel Workflow Run",
+        "description": "Request cancellation of the workflow's currently executing phase.",
+        "operationId": "cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post",
+        "parameters": [
+          {
+            "name": "workflow_run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelWorkflowResponse"
                 }
               }
             }
@@ -2038,50 +2132,6 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/analysis/run": {
-      "post": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Run Analysis",
-        "description": "Reconcile the project toward ``current`` by launching the next run.\n\nMap layers stale/missing \u2192 ``data_preparation`` (worker, build page). Otherwise, only\nindicators stale \u2192 ``indicator_computation`` (in-process, map stays live). Already\ncurrent or config incomplete \u2192 launch nothing.",
-        "operationId": "run_analysis_api_v1_projects__project_id__analysis_run_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AnalysisRunResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}/layers": {
       "get": {
         "tags": [
@@ -2635,53 +2685,6 @@
         ],
         "title": "AnalysisComponentState"
       },
-      "AnalysisRunResponse": {
-        "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "run_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Id"
-          },
-          "run_kind": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Kind"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "state": {
-            "$ref": "#/components/schemas/AnalysisState"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "project_id",
-          "status",
-          "state"
-        ],
-        "title": "AnalysisRunResponse"
-      },
       "AnalysisState": {
         "properties": {
           "project_id": {
@@ -2948,6 +2951,29 @@
         ],
         "title": "CancelResponse",
         "description": "``POST /runs/{id}/cancel`` 202 body."
+      },
+      "CancelWorkflowResponse": {
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "title": "Workflow Run Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "cancellation_requested",
+              "already_terminal"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workflow_run_id",
+          "status"
+        ],
+        "title": "CancelWorkflowResponse"
       },
       "ChoroplethCoverageIssue": {
         "properties": {
@@ -4630,6 +4656,13 @@
           "freshness": {
             "type": "string",
             "title": "Freshness"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskSummary"
+            },
+            "type": "array",
+            "title": "Tasks"
           }
         },
         "additionalProperties": false,
@@ -5472,6 +5505,62 @@
           "error"
         ],
         "title": "TaskResponse"
+      },
+      "TaskSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "task_key": {
+            "type": "string",
+            "title": "Task Key"
+          },
+          "task_kind": {
+            "type": "string",
+            "title": "Task Kind"
+          },
+          "node_ref": {
+            "type": "string",
+            "title": "Node Ref"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "current_attempt_number": {
+            "type": "integer",
+            "title": "Current Attempt Number",
+            "default": 0
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "task_key",
+          "task_kind",
+          "node_ref",
+          "required",
+          "status"
+        ],
+        "title": "TaskSummary",
+        "description": "One durable task row for the on-demand workflow detail view."
       },
       "TimeOfDayWindow": {
         "properties": {
