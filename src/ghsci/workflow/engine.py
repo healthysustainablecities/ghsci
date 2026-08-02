@@ -49,6 +49,11 @@ _log = logging.getLogger("ghsci.workflow.engine")
 _UNLOCKS_DOWNSTREAM = frozenset({"succeeded"})
 _PASSED_OVER = frozenset({"skipped", "unavailable"})
 
+# Relaunches of one durably-ready phase before it is failed as unexecutable.
+# Durable (phase_runs.relaunch_attempts): a crash-looping deployment must not
+# re-earn a fresh allowance every boot.
+MAX_RELAUNCH_ATTEMPTS = 3
+
 
 class _PublicationDeferred:
     """Marker exists; reconciliation must finish the control-plane commit."""
@@ -98,6 +103,10 @@ class WorkflowExecutionEngine:
         self._publish = publish
         self._boot_id = boot_id
         self._now = now
+        self._launched_phase_ids: set[str] = set()
+        """Phase ids this boot handed to a launcher. The periodic sweep skips
+        these: a ready phase we launched is (briefly) between durable promotion
+        and the executor's own claim, not abandoned."""
 
     # --- Public -----------------------------------------------------
 
@@ -147,15 +156,22 @@ class WorkflowExecutionEngine:
         return len(workflows)
 
     def relaunch_ready_phase(self, workflow_run_id: str) -> bool:
-        """Relaunch the phase startup recovery returned to ``ready``.
+        """Relaunch a durably-ready phase that has no living executor.
 
-        This is startup-only: steady-state ``ready`` may already be between
-        durable promotion and process spawn, while an earlier-boot phase is
-        known to have no living executor.
+        Called from startup recovery and from the periodic sweep (for phases
+        this boot never handed to a launcher — see :meth:`has_launched`).
+        Bounded by a durable attempt counter: a phase that cannot get an
+        executor after ``MAX_RELAUNCH_ATTEMPTS`` tries is failed visibly
+        rather than sitting ``ready`` forever with the workflow reporting
+        ``running`` and every new workflow request rejected as a conflict.
         """
 
         workflow = self._workflows.get_workflow(workflow_run_id)
         if workflow is None or workflow.status in TERMINAL_WORKFLOW_STATUSES:
+            return False
+        if workflow.status == "cancelling":
+            # Recovery settles a cancelling workflow's phases to cancelled;
+            # never restart work the user asked to stop.
             return False
         with self._claim(workflow_run_id) as won:
             if not won:
@@ -165,6 +181,25 @@ class WorkflowExecutionEngine:
             if len(ready) != 1:
                 return False
             phase = ready[0]
+            attempts = self._workflows.increment_relaunch_attempts(phase.id)
+            if attempts > MAX_RELAUNCH_ATTEMPTS:
+                _log.error(
+                    "phase %s could not get an executor after %d relaunches",
+                    phase.phase_key,
+                    attempts - 1,
+                )
+                self._workflows.complete_phase(
+                    phase.id,
+                    status="failed",
+                    now=self._now(),
+                    error=(
+                        f"no executor could be started after {attempts - 1} relaunches"
+                    ),
+                )
+                self._event(workflow.id, "phase_failed", phase_run_id=phase.id)
+                self._advance_claimed(workflow.id)
+                return False
+            self._launched_phase_ids.add(phase.id)
             try:
                 self._launch(LaunchRequest(workflow=workflow, phase=phase))
             except Exception as exc:
@@ -183,6 +218,11 @@ class WorkflowExecutionEngine:
                 self._advance_claimed(workflow.id)
                 return False
             return True
+
+    def has_launched(self, phase_run_id: str) -> bool:
+        """Whether this boot handed ``phase_run_id`` to a launcher."""
+
+        return phase_run_id in self._launched_phase_ids
 
     # --- Internals --------------------------------------------------
 
@@ -371,6 +411,7 @@ class WorkflowExecutionEngine:
             self._event(workflow.id, "workflow_started")
 
         self._event(workflow.id, "phase_ready", phase_run_id=phase.id)
+        self._launched_phase_ids.add(phase.id)
         try:
             self._launch(LaunchRequest(workflow=workflow, phase=phase))
         except Exception as exc:

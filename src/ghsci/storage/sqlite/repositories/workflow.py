@@ -347,12 +347,14 @@ class SqliteWorkflowRepository:
         )
 
     def reset_phase_for_resume(self, phase_run_id: str) -> bool:
+        # No 'cancelling' here: recovery settles a cancelling workflow's
+        # phases to cancelled — resetting one to ready is how a restart used
+        # to resurrect work the user had already stopped.
         return (
             execute(
                 self._con,
                 "UPDATE phase_runs SET status = 'ready', completed_at = NULL, "
-                "error = NULL WHERE id = ? AND status IN "
-                "('ready', 'running', 'cancelling')",
+                "error = NULL WHERE id = ? AND status IN ('ready', 'running')",
                 (to_uuid_text(phase_run_id),),
             )
             == 1

@@ -664,6 +664,21 @@ def create_app_from_deployment(
     # Recover work a previous process abandoned, before serving anything. An
     # interrupted phase whose attempts remain is requeued, not failed — the
     # blanket sweep this replaces destroyed in-flight work on every restart.
-    app.state.workflow_reconciler.on_startup()
+    #
+    # Gated by the same flag as the legacy sweep above, and for the same
+    # reason (ADR D20): startup recovery assumes everything non-terminal
+    # belongs to a dead process, which is only true with one API process.
+    # A second worker booting would reset a phase the first is executing and
+    # spawn a second writer against the same project database.
+    if deployment.executor.reconcile_orphaned_at_startup:
+        app.state.workflow_reconciler.on_startup()
+    else:
+        unresolved = control_plane.workflow.list_non_terminal_workflows()
+        if unresolved:
+            logging.getLogger("ghsci.workflow.recovery").warning(
+                "startup reconciliation disabled; %d non-terminal workflows "
+                "await the periodic sweep or a reconciling process",
+                len(unresolved),
+            )
 
     return app
