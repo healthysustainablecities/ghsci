@@ -16,6 +16,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -46,10 +47,22 @@ async def delete_indicator_results(project_id: UUID, request: Request) -> Respon
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in
     flight. No-op (still ``204``) when the project has no results."""
     backend = request.app.state.backend
-    await get_db_gate(request).run(
-        lambda: backend.delete_indicator_results(ProjectId(project_id)),
-        label="indicator-results:delete",
-    )
+    plane = getattr(request.app.state, "control_plane", None)
+
+    def _delete() -> None:
+        backend.delete_indicator_results(ProjectId(project_id))
+        # The projection must not keep promising results the storage no longer
+        # holds — freshness flips to stale so the next workflow recomputes.
+        if plane is not None:
+            plane.phase_output.invalidate_current(
+                str(project_id),
+                "",
+                "indicator_computation",
+                now=datetime.now(UTC),
+                reason="results_deleted",
+            )
+
+    await get_db_gate(request).run(_delete, label="indicator-results:delete")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

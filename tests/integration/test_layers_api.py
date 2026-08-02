@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from cachelib import SimpleCache
@@ -29,6 +29,7 @@ from ghsci.storage.ids import DataSourceId, FeatureTypeId, IngestionRunId, Proje
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import attach_workflow_plane
 
 # VALID unit-square POLYGON((0 0,1 0,1 1,0 1,0 0)) — MVT (ST_AsMVTGeom) validates
 # rings, so the self-crossing shared fixture constant can't be used here.
@@ -71,28 +72,77 @@ def _write(
     )
 
 
-def _build_generation(backend: Any, project_id: ProjectId) -> MapGeneration:
+def _build_generation(backend: Any, plane: Any, project_id: ProjectId) -> MapGeneration:
     """Mint a real, resolvable map generation: a config snapshot plus the
-    successful apply run that produced it — exactly what
-    ``resolve_current_map_generation`` reads. A ``?v=`` is honoured only when it
-    matches this, so tests that want an immutable tile must build one."""
+    published data-preparation output that produced it — exactly the chain
+    ``resolve_current_map_generation`` reads. A ``?v=`` is honoured only when
+    it matches this, so tests that want an immutable tile must build one."""
+    from ghsci.storage.interfaces.workflow import (
+        PhaseOutputRow,
+        PhaseRunRow,
+        WorkflowRunRow,
+    )
+
     snapshot = backend.project_config.create_snapshot(
         project_id, _config(), source="api", code_version="t"
     )
-    row = backend.run.open_run(
-        project_id=project_id,
-        config_snapshot_id=snapshot.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
+    plane.project_config.save_draft(project_id, name="x", codename="x", config={})
+    plane.project_config.mirror_snapshot(snapshot)
+    now = datetime.now(UTC)
+    workflow = plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=str(project_id),
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase="data_preparation",
+            force=False,
+            stop_after_phase=False,
+            status="succeeded",
+            config_snapshot_id=str(snapshot.id),
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="t",
+            code_version="t",
+            trace_context=None,
+            created_at=now,
+        )
     )
-    backend.run.mark_run_running(row.id, started_at=datetime.now(UTC))
-    backend.run.complete_run(row.id, status="succeeded", completed_at=datetime.now(UTC))
+    phase = PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=workflow.id,
+        phase_key="data_preparation",
+        phase_version=1,
+        position=100,
+        status="succeeded",
+        created_at=now,
+    )
+    plane.workflow.create_phases([phase])
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=str(uuid4()),
+            project_id=str(project_id),
+            scenario_id=None,
+            scenario_key="",
+            phase_key="data_preparation",
+            phase_version=1,
+            generation=plane.phase_output.next_generation(
+                str(project_id), "", "data_preparation"
+            ),
+            phase_run_id=phase.id,
+            input_fingerprint="fp",
+            created_at=now,
+        ),
+        invalidates=[],
+        now=now,
+    )
     return MapGeneration(
         config_hash=str(snapshot.config_hash),
-        apply_run_id=row.id,
+        apply_run_id=UUID(phase.id),
         schema_version=manifest_schema_version(),
     )
 
@@ -139,7 +189,7 @@ def _seed_features(backend: Any, project_id: ProjectId) -> None:
 @pytest.mark.integration
 def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend)
+        app = attach_workflow_plane(create_app(backend), tmp_path)
         pid = ProjectId(uuid4())
         backend.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
@@ -165,7 +215,7 @@ def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
 @pytest.mark.integration
 def test_layers_manifest_unknown_project_404(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(attach_workflow_plane(create_app(backend), tmp_path))
         resp = client.get(f"/api/v1/projects/{uuid4()}/layers")
         assert resp.status_code == 404
         assert resp.json()["code"] == "not_found"
@@ -175,7 +225,7 @@ def test_layers_manifest_unknown_project_404(tmp_path: Path) -> None:
 def test_pmtiles_archive_supports_immutable_byte_ranges(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         deployment = DeploymentConfig(storage={"data_dir": str(tmp_path)})
-        app = create_app(backend)
+        app = attach_workflow_plane(create_app(backend), tmp_path)
         app.state.deployment = deployment
         pid = ProjectId(uuid4())
         run_id = uuid4()
@@ -228,7 +278,7 @@ def test_dynamic_tile_version_must_be_the_current_generation(tmp_path: Path) -> 
     or any client could churn the cache with invented versions.
     """
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend)
+        app = attach_workflow_plane(create_app(backend), tmp_path)
         cache = _RecordingCache()
         app.state.map_tile_cache = cache
         pid = ProjectId(uuid4())
@@ -237,8 +287,8 @@ def test_dynamic_tile_version_must_be_the_current_generation(tmp_path: Path) -> 
         client = TestClient(app)
         url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt"
 
-        superseded = _build_generation(backend, pid)
-        current = _build_generation(backend, pid)
+        superseded = _build_generation(backend, app.state.control_plane, pid)
+        current = _build_generation(backend, app.state.control_plane, pid)
 
         # The live generation: served, immutable, cached.
         live = client.get(url, params={"v": current.version})
@@ -301,10 +351,13 @@ def test_layer_geojson_returns_feature_collection(
         # give queued calls enough time to run under the process-wide statement lock;
         # otherwise scheduler jitter around the production 2 s admission deadline turns
         # a cursor-safety regression into a flaky 503 assertion.
-        app = create_app(
-            backend,
-            db_admission_timeout_s=10.0,
-            db_max_concurrent_execution=12,
+        app = attach_workflow_plane(
+            create_app(
+                backend,
+                db_admission_timeout_s=10.0,
+                db_max_concurrent_execution=12,
+            ),
+            tmp_path,
         )
         pid = ProjectId(uuid4())
         backend.project_config.save_intent(pid, _config())
@@ -371,7 +424,7 @@ def test_layer_geojson_returns_feature_collection(
             return original_read(**kwargs)
 
         monkeypatch.setattr(feature_repo, "read_layer_tile", _counted_read)
-        generation = _build_generation(backend, pid)
+        generation = _build_generation(backend, app.state.control_plane, pid)
         versioned_url = (
             f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt?v={generation.version}"
         )
@@ -418,7 +471,7 @@ def test_sample_point_tile_transforms_from_network_metric_crs(tmp_path: Path) ->
     )
     backend = DuckdbBackend(deployment)
     try:
-        app = create_app(backend)
+        app = attach_workflow_plane(create_app(backend), tmp_path)
         pid = ProjectId(uuid4())
         backend.project_config.save_intent(pid, _config())  # metric_crs EPSG:32631
         pb = backend.open_project_backend(pid)

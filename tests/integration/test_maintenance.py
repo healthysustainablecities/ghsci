@@ -386,66 +386,134 @@ def _seed_succeeded_indicator_run(
 
 
 @pytest.mark.integration
-def test_analysis_state_recomputes_after_deleting_results(
+def test_deleting_results_invalidates_the_projection(
     backend: DuckdbBackend, tmp_path: Path
 ) -> None:
-    """After Maintenance deletes indicator results, analysis state must leave
-    "current" so the reconciler recomputes. The succeeded ``indicator_computation`` run
-    row survives the delete, but the results it produced don't — a run-history-only
-    check would report "current" forever and refuse to recompute."""
+    """After Maintenance deletes indicator results, the publication projection
+    must stop reporting them current — the route stamps the invalidation, and
+    analysis state then reads stale/missing so the next workflow recomputes."""
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
     from ghsci.api.analysis_state import AnalysisStateService
+    from ghsci.settings import ProjectConfig
+    from ghsci.storage.interfaces.workflow import (
+        PhaseOutputRow,
+        PhaseRunRow,
+        WorkflowRunRow,
+    )
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+    from ghsci.workflow.registry import build_default_registry
+
+    def _impl() -> dict:
+        return {
+            "planner": lambda **kwargs: None,
+            "launcher": lambda **kwargs: None,
+            "fingerprint": lambda **kwargs: "fp",
+            "output_validator": lambda **kwargs: None,
+        }
 
     cfg = make_project_config(codename="astate-del")
     pid, pb, schedulable = _seed_computable_project(
         backend, tmp_path, codename="astate-del"
     )
     feat_id = pb.feature.list_current_features()[0].id
-    for slug in schedulable:  # everything the planner would schedule is computed
+    for slug in schedulable:
         _seed_succeeded_result(
             pb, slug, feat_id, network_mode=cfg.street_network.profile
         )
-    _seed_succeeded_indicator_run(backend, pid, cfg)
 
-    state_svc = AnalysisStateService(backend)
-    assert state_svc.get_state(pid).indicators.status == "current"
+    plane = SqliteControlPlane(tmp_path / "control.sqlite")
+    try:
+        registry = build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        )
+        service = AnalysisStateService(
+            backend,
+            workflow_outputs=plane.phase_output,
+            workflow_repository=plane.workflow,
+            phase_registry=registry,
+        )
+        draft = backend.project_config.get_draft(pid)
+        desired = service.compute_fingerprints(ProjectConfig.model_validate(draft))
+        plane.project_config.save_draft(pid, name="x", codename="x", config={})
+        now = datetime.now(UTC)
+        workflow = plane.workflow.create_workflow(
+            WorkflowRunRow(
+                id=str(uuid4()),
+                project_id=str(pid),
+                scenario_id=None,
+                scenario_key="",
+                scope="required",
+                start_phase=None,
+                target_phase="indicator_computation",
+                force=False,
+                stop_after_phase=False,
+                status="succeeded",
+                config_snapshot_id=None,
+                workflow_definition_json={"phases": []},
+                workflow_definition_hash="h",
+                idempotency_key=None,
+                request_fingerprint=None,
+                created_by="t",
+                code_version="t",
+                trace_context=None,
+                created_at=now,
+            )
+        )
+        for position, (key, fingerprint) in enumerate(
+            (
+                ("data_preparation", desired.map_layers),
+                ("indicator_computation", desired.indicators),
+            ),
+            start=1,
+        ):
+            phase = PhaseRunRow(
+                id=str(uuid4()),
+                workflow_run_id=workflow.id,
+                phase_key=key,
+                phase_version=1,
+                position=position * 100,
+                status="succeeded",
+                created_at=now,
+            )
+            plane.workflow.create_phases([phase])
+            plane.phase_output.publish(
+                PhaseOutputRow(
+                    id=str(uuid4()),
+                    project_id=str(pid),
+                    scenario_id=None,
+                    scenario_key="",
+                    phase_key=key,
+                    phase_version=1,
+                    generation=1,
+                    phase_run_id=phase.id,
+                    input_fingerprint=fingerprint,
+                    created_at=now,
+                ),
+                invalidates=[],
+                now=now,
+            )
 
-    backend.delete_indicator_results(pid)
+        assert service.get_state(pid).indicators.status == "current"
 
-    state = state_svc.get_state(pid)
-    assert state.indicators.status == "missing"  # not "current" → reconciler recomputes
-    assert state.overall_status != "current"
-    assert "missing_indicator_results" in state.indicators.reason_codes
+        # What the route does: delete + stamp the invalidation.
+        backend.delete_indicator_results(pid)
+        plane.phase_output.invalidate_current(
+            str(pid),
+            "",
+            "indicator_computation",
+            now=datetime.now(UTC),
+            reason="results_deleted",
+        )
 
-
-@pytest.mark.integration
-def test_analysis_state_not_current_after_partial_indicator_run(
-    backend: DuckdbBackend, tmp_path: Path
-) -> None:
-    """A partial/interrupted indicator run (some slugs computed, the rest orphaned)
-    must NOT read "current" just because an earlier run row is succeeded — the
-    reconciler needs to schedule the uncomputed remainder (the 8/52 "already up to
-    date" bug)."""
-    from ghsci.api.analysis_state import AnalysisStateService
-
-    cfg = make_project_config(codename="astate-partial")
-    pid, pb, schedulable = _seed_computable_project(
-        backend, tmp_path, codename="astate-partial"
-    )
-    feat_id = pb.feature.list_current_features()[0].id
-    mode = cfg.street_network.profile
-    # A partial sweep: SOME results landed (an already-computed producer), but a
-    # schedulable indicator is still uncomputed (the orphaned remainder). This is
-    # the 8/52 shape — result sets exist, yet work remains. A presence-only check
-    # ("any result exists → current") wrongly reads current here; the schedulable-
-    # vs-computed check must not.
-    assert schedulable and "pop_per_sqkm" not in schedulable  # left uncomputed below
-    _seed_succeeded_result(pb, "pop_per_sqkm", feat_id, network_mode=mode)
-    _seed_succeeded_indicator_run(backend, pid, cfg)
-
-    state = AnalysisStateService(backend).get_state(pid)
-    assert state.indicators.status == "stale"  # results exist, but schedulable remains
-    assert state.overall_status != "current"
-    assert "missing_indicator_results" in state.indicators.reason_codes
+        state = service.get_state(pid)
+        assert state.indicators.status == "stale"
+        assert state.results.status == "missing", "nothing left to paint"
+        assert state.overall_status != "current"
+        assert "missing_indicator_results" in state.reasons
+    finally:
+        plane.close()
 
 
 @pytest.mark.integration

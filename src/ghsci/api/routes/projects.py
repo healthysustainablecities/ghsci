@@ -14,7 +14,7 @@ existing run rather than starting a new one.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -34,6 +34,7 @@ from ghsci.api.pagination import (
     decode_cursor,
     encode_cursor,
 )
+from ghsci.api.project_db import assert_no_active_workflow
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
@@ -200,10 +201,19 @@ async def reset_project(project_id: UUID, request: Request) -> Response:
 
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
     in flight. The backend orchestrates the cross-tier + filesystem wipe."""
-    await request.app.state.db_gate.run(
-        lambda: request.app.state.backend.reset_project(ProjectId(project_id)),
-        label="projects:reset",
-    )
+    plane = getattr(request.app.state, "control_plane", None)
+
+    def _reset() -> None:
+        request.app.state.backend.reset_project(ProjectId(project_id))
+        # Everything material was wiped; the projection follows.
+        if plane is not None:
+            now = datetime.now(UTC)
+            for phase_key in ("data_preparation", "indicator_computation"):
+                plane.phase_output.invalidate_current(
+                    str(project_id), "", phase_key, now=now, reason="project_reset"
+                )
+
+    await request.app.state.db_gate.run(_reset, label="projects:reset")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -229,6 +239,7 @@ async def audit_project_curated_integrity(
         in_flight = backend.run.find_in_flight(pid, scenario_id=None)
         if in_flight is not None:
             raise ProjectInUseError(str(pid))
+        assert_no_active_workflow(request, project_id)
         project_backend = backend.open_project_backend(pid)
         return audit_curated_integrity(project_backend)
 
@@ -257,6 +268,7 @@ async def repair_project_curated_integrity(
         in_flight = backend.run.find_in_flight(pid, scenario_id=None)
         if in_flight is not None:
             raise ProjectInUseError(str(pid))
+        assert_no_active_workflow(request, project_id)
         project_backend = backend.open_project_backend(pid)
         audit = repair_curated_integrity(project_backend)
         backend.project_layers_manifest.delete(pid)

@@ -880,6 +880,40 @@ class SqlitePhaseOutputRepository:
         )
         return [_to_state(r) for r in rows]
 
+    def invalidate_current(
+        self,
+        project_id: str,
+        scenario_key: str,
+        phase_key: str,
+        *,
+        now: datetime,
+        reason: str = "data_removed",
+    ) -> bool:
+        # Only a currently-fresh pointer is stamped; a repeat call keeps the
+        # original stale_since instead of sliding it forward. The schema
+        # requires every stale row to name its invalidating output, and no
+        # workflow output caused this — the data under the CURRENT output was
+        # removed — so the pointer names itself and the reason says why.
+        return (
+            execute(
+                self._con,
+                "UPDATE project_phase_state SET stale_since = ?, "
+                "invalidated_by_output_id = current_output_id, "
+                "invalidation_reason = ?, updated_at = ? "
+                "WHERE project_id = ? AND scenario_key = ? AND phase_key = ? "
+                "AND stale_since IS NULL",
+                (
+                    to_timestamp_text(now),
+                    reason,
+                    to_timestamp_text(now),
+                    to_uuid_text(project_id),
+                    scenario_key,
+                    phase_key,
+                ),
+            )
+            == 1
+        )
+
     def get_output(self, output_id: str) -> PhaseOutputRow | None:
         row = fetch_one(
             self._con,

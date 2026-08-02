@@ -22,7 +22,6 @@ from fastapi import APIRouter, Request, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
-from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_db_gate
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 
@@ -32,7 +31,7 @@ from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.planner import catalog_execution_order
 from ghsci.settings import ProjectConfig, StreetNetworkConfig
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicators"])
 
@@ -136,19 +135,41 @@ async def list_indicators(
     the catalog must not depend on the compute being idle)."""
 
     def _build() -> IndicatorListResponse:
-        backend = request.app.state.backend
         pid = ProjectId(project_id)
         repo.get_project(pid)  # → 404 not_found if absent
 
-        analysis_service = AnalysisStateService(backend)
-        ingest = analysis_service.latest_current_ingestion(pid, fingerprint=None)
+        # "Ingested" = the workflow published a data-preparation output; its
+        # pinned snapshot carries the travel mode the results were built under.
+        plane = getattr(request.app.state, "control_plane", None)
+        built_snapshot_id: str | None = None
+        if plane is not None:
+            state = plane.phase_output.get_current(str(pid), "", "data_preparation")
+            output = (
+                plane.phase_output.get_output(state.current_output_id)
+                if state is not None
+                else None
+            )
+            phase = (
+                plane.workflow.get_phase(output.phase_run_id)
+                if output is not None
+                else None
+            )
+            workflow = (
+                plane.workflow.get_workflow(phase.workflow_run_id)
+                if phase is not None
+                else None
+            )
+            built_snapshot_id = (
+                workflow.config_snapshot_id if workflow is not None else None
+            )
+        ingested = built_snapshot_id is not None
         network_mode: str
-        if ingest is not None:
-            snapshot = repo.get_snapshot(ingest.config_snapshot_id)
+        if built_snapshot_id is not None:
+            snapshot = repo.get_snapshot(ConfigSnapshotId(UUID(built_snapshot_id)))
             config = ProjectConfig.model_validate_json(snapshot.config_json)
             network_mode = config.street_network.profile
         else:
-            # No ingest yet → the mode a fresh apply WOULD use: the saved draft's
+            # No build yet → the mode a fresh apply WOULD use: the saved draft's
             # profile when present and valid (the draft is permissive partial
             # JSON), else the config default — never a hardcoded literal that can
             # drift from StreetNetworkConfig.
@@ -178,7 +199,7 @@ async def list_indicators(
         # result_sets were persisted.) Read whenever there is an ingest to have
         # computed against and the DB is readable — an ingest subprocess holds the
         # lock; an in-process compute shares the API connection (MVCC).
-        if ingest is not None and not project_db_locked(request, project_id):
+        if ingested and not project_db_locked(request, project_id):
             project_backend = open_project_backend_or_404(request, project_id)
             project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
             # One query over the deduped serving view (was an N+1 per-slug loop) — cheap
@@ -213,7 +234,7 @@ async def list_indicators(
             )
         return IndicatorListResponse(
             items=items,
-            ingested=ingest is not None,
+            ingested=ingested,
             network_mode=network_mode,
         )
 

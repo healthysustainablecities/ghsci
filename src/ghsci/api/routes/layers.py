@@ -40,7 +40,7 @@ from ghsci.api.map_generation import (
     resolve_current_map_generation,
 )
 from ghsci.api.project_db import (
-    in_flight_run,
+    executing_phase,
     open_project_backend_or_404,
     project_db_locked,
 )
@@ -77,17 +77,33 @@ def _cache_shape_ok(cached: dict[str, Any]) -> bool:
 
 
 def _analysis_data_state(
-    backend: GlobalBackend, project_id: ProjectId
+    backend: GlobalBackend, plane: Any, registry: Any, project_id: ProjectId
 ) -> tuple[AnalysisStatus, MapGeneration | None, LastRun | None]:
     """The manifest ``data_state`` IS the ``map_layers`` component of Analysis
     State — one freshness vocabulary across the app, no synonym translation."""
-    built_generation = resolve_current_map_generation(backend, project_id)
-    analysis_state = AnalysisStateService(backend).get_state(project_id)
+    built_generation = resolve_current_map_generation(backend, plane, project_id)
+    analysis_state = AnalysisStateService(
+        backend,
+        workflow_outputs=plane.phase_output if plane is not None else None,
+        workflow_repository=plane.workflow if plane is not None else None,
+        phase_registry=registry,
+    ).get_state(project_id)
+    # ``last_run`` is the latest workflow's data-preparation phase — status and
+    # error for the manifest's provenance line.
     latest = None
-    for row in backend.run.list_for_project(project_id, limit=50):
-        if row.kind in ("data_preparation", "partial_data_preparation"):
-            latest = row
-            break
+    if plane is not None:
+        workflow = plane.workflow.find_active_workflow(
+            str(project_id), ""
+        ) or plane.workflow.get_latest_workflow(str(project_id), "")
+        if workflow is not None:
+            latest = next(
+                (
+                    phase
+                    for phase in plane.workflow.list_phases(workflow.id)
+                    if phase.phase_key == "data_preparation"
+                ),
+                None,
+            )
     last_run = _last_run_payload(latest) if latest is not None else None
     return analysis_state.map_layers.status, built_generation, last_run
 
@@ -104,18 +120,17 @@ async def get_layers_manifest(
 ) -> Response:
     def _build() -> Response:
         backend = request.app.state.backend
+        plane = getattr(request.app.state, "control_plane", None)
+        registry = getattr(request.app.state, "phase_registry", None)
         pid = ProjectId(project_id)
-        in_flight = in_flight_run(request, project_id)
+        executing = executing_phase(request, project_id)
 
-        # An APPLY (ingest) in flight = the map is being rebuilt: don't open the
-        # locked project DB; report "building" + the in-flight run for live progress.
-        # A non-ingest run (indicator_computation/report_generation) also locks the DB but does
-        # NOT rebuild the map — it's handled below as compute_running, NOT building.
-        if in_flight is not None and in_flight.kind in (
-            "data_preparation",
-            "partial_data_preparation",
-        ):
-            built = resolve_current_map_generation(backend, pid)
+        # A data-preparation phase in flight = the map is being rebuilt: don't
+        # open the locked project DB; report "building" + the phase for live
+        # progress. An indicator/report phase also holds the DB but does NOT
+        # rebuild the map — it's handled below as compute_running, NOT building.
+        if executing is not None and executing.phase_key == "data_preparation":
+            built = resolve_current_map_generation(backend, plane, pid)
             manifest = LayersManifestResponse(
                 project_id=str(project_id),
                 scenario_id=str(scenario_id) if scenario_id is not None else None,
@@ -124,7 +139,7 @@ async def get_layers_manifest(
                 layers=[],
                 pipeline_running=True,
                 data_state="running",
-                last_run=_last_run_payload(in_flight),
+                last_run=_last_run_payload(executing),
             )
             return etagged_json(
                 manifest.model_dump(mode="json"),
@@ -132,10 +147,12 @@ async def get_layers_manifest(
                 cache_control=_LAYERS_CACHE_CONTROL,
             )
 
-        # No apply rebuilding the map. A non-ingest run may still hold the project DB
-        # (compute_running). Freshness is decided from the global DB alone (lock-free).
-        compute_running = in_flight is not None
-        data_state, generation, last_run = _analysis_data_state(backend, pid)
+        # No rebuild in flight. An indicator/report phase may still hold the
+        # project DB (compute_running). Freshness is lock-free (control plane).
+        compute_running = executing is not None
+        data_state, generation, last_run = _analysis_data_state(
+            backend, plane, registry, pid
+        )
         # The exposed + cache version folds the manifest STRUCTURE fingerprint into the
         # data version, so a manifest-shape change (e.g. adding choropleth_stats)
         # invalidates stale cached rows even when the config — and thus config_hash — is
@@ -379,13 +396,14 @@ async def _require_current_generation(
     ``404`` when the version names no build of this project.
     """
     backend = request.app.state.backend
+    plane = getattr(request.app.state, "control_plane", None)
     pid = ProjectId(project_id)
 
     def _check() -> None:
-        current = resolve_current_map_generation(backend, pid)
+        current = resolve_current_map_generation(backend, plane, pid)
         if current == requested:
             return
-        if generation_was_built(backend, pid, requested):
+        if generation_was_built(backend, plane, pid, requested):
             raise SupersededGenerationError(
                 project_id=str(project_id),
                 requested=requested.version,

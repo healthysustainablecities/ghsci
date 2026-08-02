@@ -25,12 +25,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
-from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.api.layers_service import manifest_schema_version
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import ProjectId, RunId
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 
 _VERSION_RE = re.compile(
@@ -73,39 +73,60 @@ class MapGeneration:
 
 
 def resolve_current_map_generation(
-    backend: GlobalBackend, project_id: ProjectId
+    backend: GlobalBackend, plane: Any, project_id: ProjectId
 ) -> MapGeneration | None:
     """The generation the project's live map is built from, or ``None`` when it
-    has never been built. Reads the global DB only — never opens (or waits on)
-    the per-project database. Indicator/report runs never count as builds."""
-    succeeded = AnalysisStateService(backend).latest_current_ingestion(
-        project_id, fingerprint=None
-    )
-    if succeeded is None:
+    has never been built. Read from the workflow publication chain: current
+    data-preparation output -> its phase -> its workflow's pinned snapshot.
+    The phase run id IS the artifact directory key (``tiles/<phase_run_id>/``)
+    on the workflow path. Never opens (or waits on) the per-project database.
+    """
+    if plane is None:
         return None
-    snapshot = backend.project_config.get_snapshot(succeeded.config_snapshot_id)
+    state = plane.phase_output.get_current(str(project_id), "", "data_preparation")
+    if state is None:
+        return None
+    output = plane.phase_output.get_output(state.current_output_id)
+    if output is None:
+        return None
+    phase = plane.workflow.get_phase(output.phase_run_id)
+    workflow = (
+        plane.workflow.get_workflow(phase.workflow_run_id)
+        if phase is not None
+        else None
+    )
+    if workflow is None or workflow.config_snapshot_id is None:
+        return None
+    try:
+        snapshot = backend.project_config.get_snapshot(
+            ConfigSnapshotId(UUID(workflow.config_snapshot_id))
+        )
+    except NotFoundError:
+        return None
     return MapGeneration(
         config_hash=str(snapshot.config_hash),
-        apply_run_id=UUID(str(succeeded.id)),
+        apply_run_id=UUID(output.phase_run_id),
         schema_version=manifest_schema_version(),
     )
 
 
 def generation_was_built(
-    backend: GlobalBackend, project_id: ProjectId, generation: MapGeneration
+    backend: GlobalBackend, plane: Any, project_id: ProjectId, generation: MapGeneration
 ) -> bool:
-    """Whether this project ever ran the apply the generation names.
+    """Whether this project ever ran the phase the generation names.
 
     Separates *superseded* (410 — it existed, the dynamic path can no longer
     reproduce it) from *fiction* (404). Only the run identity is checked: a
-    well-formed version pairing a real run with the wrong config hash is not a
-    generation this project ever published.
+    well-formed version pairing a real phase with the wrong config hash is not
+    a generation this project ever published.
     """
-    try:
-        row = backend.run.get(RunId(generation.apply_run_id))
-    except NotFoundError:
+    if plane is None:
         return False
-    return row.project_id == project_id
+    phase = plane.workflow.get_phase(str(generation.apply_run_id))
+    if phase is None:
+        return False
+    workflow = plane.workflow.get_workflow(phase.workflow_run_id)
+    return workflow is not None and workflow.project_id == str(project_id)
 
 
 __all__ = [

@@ -15,6 +15,7 @@ Per-project "reset data" is **not** here — it lives next to ``delete_project``
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import anyio
@@ -37,12 +38,22 @@ def _deployment(request: Request) -> Any:
     return getattr(request.app.state, "deployment", None)
 
 
-def _guard_no_runs_in_flight(backend: GlobalBackend) -> None:
+def _plane(request: Request) -> Any | None:
+    return getattr(request.app.state, "control_plane", None)
+
+
+def _guard_no_runs_in_flight(backend: GlobalBackend, plane: Any | None = None) -> None:
     """Raise ``ProjectInUseError`` (→ 409) if any run is in flight, so a
-    system-wide cleanup never runs concurrently with an apply/indicator run."""
+    system-wide cleanup never runs concurrently with live work. Checks both
+    the frozen legacy ledger and the workflow control plane — workflow phases
+    never create legacy run rows, so the ledger alone is blind to them."""
     inflight = backend.run.find_any_in_flight()
     if inflight is not None:
         raise ProjectInUseError(str(inflight.project_id))
+    if plane is not None:
+        active = plane.workflow.list_non_terminal_workflows()
+        if active:
+            raise ProjectInUseError(str(active[0].project_id))
 
 
 class AdmissionState(BaseModel):
@@ -109,7 +120,7 @@ async def clear_download_cache(request: Request) -> Response:
     # Gate the DB in-flight guard only; the filesystem clear is not DB work and
     # must not hold a DB execution slot.
     await get_db_gate(request).run(
-        lambda: _guard_no_runs_in_flight(backend), label="system:guard"
+        lambda: _guard_no_runs_in_flight(backend, _plane(request)), label="system:guard"
     )
     maintenance_service.clear_downloads(_deployment(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -121,7 +132,7 @@ async def clear_scratch(request: Request) -> Response:
     canonical data lost. ``204`` on success, ``409`` if any run is in flight."""
     backend = request.app.state.backend
     await get_db_gate(request).run(
-        lambda: _guard_no_runs_in_flight(backend), label="system:guard"
+        lambda: _guard_no_runs_in_flight(backend, _plane(request)), label="system:guard"
     )
     maintenance_service.clear_scratch(_deployment(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -135,8 +146,19 @@ async def clear_all_indicator_results(request: Request) -> Response:
     backend = request.app.state.backend
 
     def _clear() -> None:
-        _guard_no_runs_in_flight(backend)  # under the slot: no run can start between
+        _guard_no_runs_in_flight(backend, _plane(request))  # under the slot
         backend.delete_all_indicator_results()
+        plane = _plane(request)
+        if plane is not None:
+            now = datetime.now(UTC)
+            for project in backend.project_config.list_projects():
+                plane.phase_output.invalidate_current(
+                    str(project.id),
+                    "",
+                    "indicator_computation",
+                    now=now,
+                    reason="results_deleted",
+                )
 
     await get_db_gate(request).run(_clear, label="system:clear-indicator-results")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -189,7 +211,7 @@ async def factory_reset(
     async with coordinator.exclusive():
         # Phase 1 — DB gate: in-flight guard + logical purge, then release the gate.
         def _guarded_purge() -> None:
-            _guard_no_runs_in_flight(backend)  # under the slot: no run can start
+            _guard_no_runs_in_flight(backend, _plane(request))  # under the slot
             backend.purge_global_state()
 
         await gate.run(_guarded_purge, label="system:purge-global-state")
@@ -210,12 +232,12 @@ async def factory_reset(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _strict_reseed(backend: GlobalBackend) -> None:
+def _strict_reseed(backend: GlobalBackend, plane: Any | None = None) -> None:
     """Strictly re-seed built-in examples; a failure to converge is reported as a
     cleanup failure (the reset is safe to retry)."""
     from ghsci.api.builtin_examples import reconcile_builtin_examples
 
     try:
-        reconcile_builtin_examples(backend, strict=True)
+        reconcile_builtin_examples(backend, plane, strict=True)
     except Exception as exc:  # noqa: BLE001 - surface as a clean, retryable problem
         raise MaintenanceCleanupError(["examples"]) from exc
