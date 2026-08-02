@@ -16,6 +16,8 @@ export type WorkflowStartRequest = {
 	start_phase?: string;
 	target_phase?: string;
 	force?: boolean;
+	/** Re-fetch declared sources (cache bust) — what "Refresh sources" sends. */
+	refresh?: boolean;
 	stop_after_phase?: boolean;
 };
 
@@ -43,6 +45,7 @@ export async function startWorkflow(projectId: string, body: WorkflowStartReques
 			target_phase: 'indicator_computation',
 			stop_after_phase: false,
 			force: false,
+			refresh: false,
 			...body
 		}
 	});

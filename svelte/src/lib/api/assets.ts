@@ -27,24 +27,3 @@ export function projectAssetsQuery(projectId: () => string) {
 			) as AssetList
 	}));
 }
-
-/** Launch the project's data-preparation pipeline. `refresh=true` forces a re-download /
- *  re-compute of cached external sources before rebuilding derived map data. */
-export async function triggerDataPreparation(
-	projectId: string,
-	config: unknown,
-	options: { refresh?: boolean } = {}
-) {
-	return api.POST('/api/v1/projects/{project_id}/data-preparation/run', {
-		params: { path: { project_id: projectId }, query: { refresh: options.refresh ?? false } },
-		body: config as never
-	});
-}
-
-/** Launch a source refresh (`POST /data-preparation/run?refresh=true`): re-download
- *  / re-compute every cached source for this project, pulling the latest upstream
- *  snapshot (e.g. the current OSM/Overpass extract). Returns the raw response so
- *  callers can branch on errors / read the run_id. */
-export async function triggerRefreshSources(projectId: string, config: unknown) {
-	return triggerDataPreparation(projectId, config, { refresh: true });
-}

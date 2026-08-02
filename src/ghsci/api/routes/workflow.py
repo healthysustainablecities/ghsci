@@ -80,6 +80,10 @@ class CreateWorkflowRequest(BaseModel):
     back to the furthest available phase."""
 
     force: bool = False
+    refresh: bool = False
+    """Re-fetch declared sources (bypass the download/artifact caches, pull the
+    latest OSM/GTFS/population snapshots). Execution-only; ``force`` is what
+    widens the phase selection. The "Refresh sources" button sends both."""
     stop_after_phase: bool = False
     scenario_id: str | None = None
 
@@ -390,6 +394,7 @@ def create_workflow_run(
                 target_phase=body.target_phase,
                 start_phase=body.start_phase,
                 force=body.force,
+                refresh=body.refresh,
                 stop_after_phase=body.stop_after_phase,
                 scenario_id=body.scenario_id,
                 config_snapshot_id=str(snapshot.id),

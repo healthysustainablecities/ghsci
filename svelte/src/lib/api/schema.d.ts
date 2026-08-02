@@ -301,23 +301,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/data-preparation/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Run Data Preparation */
-        post: operations["run_data_preparation_api_v1_projects__project_id__data_preparation_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/snapshots": {
         parameters: {
             query?: never;
@@ -608,8 +591,12 @@ export interface paths {
          * Get Run Diagnostics
          * @description The failure view for one run: root cause plus per-failed-step detail.
          *
-         *     Degrades rather than 404s when the run row is gone — the incidents are the
-         *     durable part.
+         *     Dual-read by id. A workflow phase's incidents and task rows live in the
+         *     SQLite control plane (recorded against the phase run id); the legacy
+         *     ledger's live in DuckDB. The id says which — a phase run never has a
+         *     DuckDB run row — so one endpoint serves both and ``RunFailure`` keeps
+         *     explaining failures across the cutover. Degrades rather than 404s when
+         *     neither knows the id: the incidents are the durable part.
          */
         get: operations["get_run_diagnostics_api_v1_runs__run_id__diagnostics_get"];
         put?: never;
@@ -956,32 +943,6 @@ export interface paths {
         get: operations["list_indicators_api_v1_projects__project_id__indicators_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{project_id}/indicators/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Run Indicators
-         * @description Launch an ``indicator_computation`` run against the last successful ingest.
-         *
-         *     - 409 ``ingest_required`` when nothing has been ingested yet.
-         *     - 202 idempotent replay when the same indicator run is already in flight.
-         *     - 409 ``in_flight_config_conflict`` when any *other* run is in flight.
-         *     - 422 ``no_schedulable_indicators`` when the ingested state satisfies no
-         *       registered indicator's inputs (no run row is opened).
-         */
-        post: operations["run_indicators_api_v1_projects__project_id__indicators_run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1537,6 +1498,11 @@ export interface components {
              */
             force: boolean;
             /**
+             * Refresh
+             * @default false
+             */
+            refresh: boolean;
+            /**
              * Stop After Phase
              * @default false
              */
@@ -1618,40 +1584,6 @@ export interface components {
             attributes: {
                 [key: string]: unknown;
             };
-        };
-        /** DataPreparationRunResponse */
-        DataPreparationRunResponse: {
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /**
-             * Snapshot Id
-             * Format: uuid
-             */
-            snapshot_id: string;
-            /** Config Hash */
-            config_hash: string;
-            /** Config Version */
-            config_version: number;
-            /** Code Version */
-            code_version: string;
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "pending" | "running" | "succeeded" | "partial_success" | "failed" | "cancelled";
-            /**
-             * Idempotent Replayed
-             * @default false
-             */
-            idempotent_replayed: boolean;
         };
         /**
          * DraftBody
@@ -1917,28 +1849,6 @@ export interface components {
             ingested: boolean;
             /** Network Mode */
             network_mode: string;
-        };
-        /** IndicatorRunResponse */
-        IndicatorRunResponse: {
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /**
-             * Snapshot Id
-             * Format: uuid
-             */
-            snapshot_id: string;
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /** Status */
-            status: string;
-            /** Indicator Count */
-            indicator_count: number;
         };
         /**
          * IndicatorValuesResponse
@@ -2961,39 +2871,6 @@ export interface operations {
             };
         };
     };
-    run_data_preparation_api_v1_projects__project_id__data_preparation_run_post: {
-        parameters: {
-            query?: {
-                refresh?: boolean;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DataPreparationRunResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_snapshots_api_v1_projects__project_id__snapshots_get: {
         parameters: {
             query?: {
@@ -3828,37 +3705,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IndicatorListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    run_indicators_api_v1_projects__project_id__indicators_run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IndicatorRunResponse"];
                 };
             };
             /** @description Validation Error */

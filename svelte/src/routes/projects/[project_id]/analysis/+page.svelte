@@ -358,7 +358,8 @@
 		return [
 			{
 				...dataPreparation,
-				action: observedWorkflow && !running ? { label: 'Refresh data', disabled: updating } : null
+				action:
+					observedWorkflow && !running ? { label: 'Refresh sources', disabled: updating } : null
 			},
 			{
 				...indicatorComputation,
@@ -461,7 +462,10 @@
 						scope: 'through_descendants',
 						start_phase: 'data_preparation',
 						target_phase: 'indicator_computation',
-						force: true
+						force: true,
+						// The cache bust the button's name promises: pull the
+						// latest upstream OSM/GTFS/population snapshots.
+						refresh: true
 					}
 				: {}
 		);
@@ -469,11 +473,13 @@
 
 	async function rerunPhase(phaseKey: 'data_preparation' | 'indicator_computation') {
 		if (phaseKey === 'data_preparation') {
+			// Identical to "Refresh sources" above — one name, one request.
 			await launchWorkflow({
 				scope: 'through_descendants',
 				start_phase: phaseKey,
 				target_phase: 'indicator_computation',
-				force: true
+				force: true,
+				refresh: true
 			});
 			return;
 		}

@@ -221,8 +221,12 @@ async def list_run_incidents(
 async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsResponse:
     """The failure view for one run: root cause plus per-failed-step detail.
 
-    Degrades rather than 404s when the run row is gone — the incidents are the
-    durable part.
+    Dual-read by id. A workflow phase's incidents and task rows live in the
+    SQLite control plane (recorded against the phase run id); the legacy
+    ledger's live in DuckDB. The id says which — a phase run never has a
+    DuckDB run row — so one endpoint serves both and ``RunFailure`` keeps
+    explaining failures across the cutover. Degrades rather than 404s when
+    neither knows the id: the incidents are the durable part.
     """
 
     def _get() -> RunDiagnosticsResponse:
@@ -235,10 +239,13 @@ async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsR
 
         records = backend.incident.list_for_run(str(run_id))
         root = backend.incident.root_for_run(str(run_id))
-        by_task = {r.task_id: r for r in records if r.task_id is not None}
 
         steps: list[FailedStep] = []
+        run_status: str | None = run.status if run is not None else None
+        run_error: str | None = run.error if run is not None else None
+        run_available = run is not None
         if run is not None:
+            by_task = {r.task_id: r for r in records if r.task_id is not None}
             for task in backend.task.list_for_run(rid):
                 # Cascade "skipped" tasks are excluded deliberately: they never
                 # ran, so presenting them as failures would bury the one step
@@ -246,12 +253,27 @@ async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsR
                 if task.status != "failed":
                     continue
                 steps.append(_failed_step(task, by_task.get(str(task.id)) or root))
+        else:
+            plane = getattr(request.app.state, "control_plane", None)
+            phase = None if plane is None else plane.workflow.get_phase(str(run_id))
+            if plane is not None and phase is not None:
+                run_available = True
+                run_status = phase.status
+                run_error = phase.error
+                if not records:
+                    records = plane.incident.list_for_run(str(run_id))
+                    root = plane.incident.root_for_run(str(run_id))
+                by_task = {r.task_id: r for r in records if r.task_id is not None}
+                for task in plane.workflow.list_tasks(phase.id):
+                    if task.status != "failed":
+                        continue
+                    steps.append(_failed_step(task, by_task.get(str(task.id)) or root))
 
         return RunDiagnosticsResponse(
             run_id=str(run_id),
-            run_available=run is not None,
-            run_status=run.status if run is not None else None,
-            run_error=run.error if run is not None else None,
+            run_available=run_available,
+            run_status=run_status,
+            run_error=run_error,
             root_incident=(
                 IncidentResponse.from_record(root) if root is not None else None
             ),

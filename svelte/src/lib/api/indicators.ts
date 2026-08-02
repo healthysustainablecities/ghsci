@@ -92,11 +92,3 @@ export function projectIndicatorsQuery(projectId: () => string) {
 		};
 	});
 }
-
-/** Launch the `indicator_computation` run. Returns the raw response so callers can
- *  branch on 409 `ingest_required` / 422 `no_schedulable_indicators`. */
-export async function triggerIndicatorRun(projectId: string) {
-	return api.POST('/api/v1/projects/{project_id}/indicators/run', {
-		params: { path: { project_id: projectId } }
-	});
-}
