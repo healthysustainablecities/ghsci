@@ -391,3 +391,31 @@ def test_a_clean_startup_reports_nothing(
 ) -> None:
     report = reconciler.on_startup()
     assert not report.touched_anything
+
+
+def test_a_phase_whose_process_died_does_not_run_forever(
+    plane: SqliteControlPlane,
+    reconciler: WorkflowReconciler,
+    project: str,
+) -> None:
+    """The stuck-workflow case, seen live.
+
+    An API restart mid-ingest left a phase `running` with five succeeded tasks
+    and no process anywhere. advance() reads a running phase as "something is
+    working on this, its completion will call back" — and for an abandoned
+    phase that callback never comes, so the workflow ran forever.
+
+    At startup there is nothing to be wrong about: this deployment runs one API
+    process and it has just started, so a running phase has no executor.
+    """
+    workflow, phase, _task = _running_phase_with_task(plane, project)
+
+    report = reconciler.on_startup()
+
+    assert report.abandoned_phases == 1
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.status == "failed"
+    workflow_row = plane.workflow.get_workflow(workflow.id)
+    assert workflow_row is not None
+    assert workflow_row.status == "failed", "terminal, so a re-run is possible"

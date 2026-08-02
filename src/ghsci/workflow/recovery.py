@@ -42,6 +42,7 @@ class ReconciliationReport:
     interrupted_tasks: int = 0
     requeued_tasks: int = 0
     failed_tasks: int = 0
+    abandoned_phases: int = 0
     promoted_retries: int = 0
     resolved_publications: int = 0
     resumed_workflows: int = 0
@@ -54,6 +55,7 @@ class ReconciliationReport:
                 self.interrupted_tasks,
                 self.requeued_tasks,
                 self.failed_tasks,
+                self.abandoned_phases,
                 self.promoted_retries,
                 self.resolved_publications,
                 self.resumed_workflows,
@@ -96,6 +98,7 @@ class WorkflowReconciler:
 
         report = ReconciliationReport()
         self._settle_interrupted_attempts(report)
+        self._settle_abandoned_phases(report)
         self._resolve_publications(report, project_ids=project_ids)
         report.resumed_workflows = self._engine.resume_all()
         if report.touched_anything:
@@ -158,6 +161,43 @@ class WorkflowReconciler:
                 report.requeued_tasks += 1
             else:
                 report.failed_tasks += 1
+
+    def _settle_abandoned_phases(self, report: ReconciliationReport) -> None:
+        """Fail phases whose executor died with them.
+
+        A phase left ``ready`` or ``running`` at startup has no executor: this
+        deployment runs one API process, and it has just started. Nothing else
+        settles it — ``advance`` reads a running phase as "something is working
+        on this, its completion will call back", and for an abandoned phase
+        that callback never comes. Observed exactly that way: an API restart
+        mid-ingest left a workflow running forever with five succeeded tasks, a
+        sixth requeued, and no process anywhere.
+
+        Failed rather than relaunched, for now. Relaunching means re-planning
+        onto the task rows that already exist, and the planner mints a fresh
+        ``uuid4`` per task — so a second plan produces different ids for the
+        same keys and cannot adopt the frontier the first one left. Making that
+        work is real executor surgery (deterministic ids, an idempotent insert,
+        and a dispatch loop that skips what already succeeded); failing here is
+        the honest interim, because a visibly failed workflow can be re-run and
+        a silently stuck one cannot.
+
+        The re-run is cheaper than it looks: the succeeded tasks' output is
+        already in the project database and the Tier-1 download cache is keyed
+        by source identity, so nothing is re-fetched.
+        """
+
+        for workflow in self._workflows.list_non_terminal_workflows():
+            for phase in self._workflows.list_phases(workflow.id):
+                if phase.status not in ("ready", "running", "cancelling"):
+                    continue
+                self._workflows.complete_phase(
+                    phase.id,
+                    status="failed",
+                    now=self._now(),
+                    error="the process running this phase died; re-run to continue",
+                )
+                report.abandoned_phases += 1
 
     def _resolve_publications(
         self, report: ReconciliationReport, *, project_ids: dict[str, str] | None
