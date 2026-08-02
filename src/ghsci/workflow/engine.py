@@ -212,19 +212,25 @@ class WorkflowExecutionEngine:
         if any(p.status in ("ready", "running", "cancelling") for p in phases):
             return
 
-        if workflow.status == "cancelling":
-            self._finish(workflow, status="cancelled")
-            return
-
-        # Before anything downstream is chosen. Publication is what makes an
-        # output current and marks descendants stale, so a next phase picked
-        # ahead of it would be selected against the previous generation's view
-        # of the project.
+        # Before anything downstream is chosen — and before a cancellation is
+        # honoured. Publication is what makes an output current and marks
+        # descendants stale; a phase that succeeded just as the cancel landed
+        # produced a complete output, and finishing the workflow first would
+        # drop that output forever (publication_status would stay not_required,
+        # which the reconciler never revisits).
         unpublished = self._publish_succeeded(workflow, phases)
         if isinstance(unpublished, _PublicationDeferred):
             # The project marker committed but the SQLite half did not. The
             # reconciler owns that recoverable gap; downstream must wait.
             return
+
+        if workflow.status == "cancelling":
+            # Any publish error was logged and the phase marked; the user's
+            # cancellation is the workflow's outcome either way — nothing was
+            # made current that a rerun would not redo.
+            self._finish(workflow, status="cancelled")
+            return
+
         if unpublished is not None:
             # A phase whose output never published produced nothing anything
             # can use — no output row, no current pointer, no invalidation —
@@ -288,6 +294,11 @@ class WorkflowExecutionEngine:
         for phase in sorted(phases, key=lambda p: p.position):
             if phase.status != "succeeded" or phase.publication_status == "published":
                 continue
+            if phase.publication_status == "failed":
+                # The reconciler exhausted its retries (or an earlier attempt
+                # already settled this). Retrying here would reopen the exact
+                # loop the durable bound exists to close.
+                return f"publishing {phase.phase_key} failed after repeated attempts"
             try:
                 self._publish(workflow, phase)
             except Exception as exc:
@@ -297,11 +308,15 @@ class WorkflowExecutionEngine:
                     workflow.id,
                 )
                 fresh = self._workflows.get_phase(phase.id)
-                if fresh is not None and fresh.publication_status in (
-                    "pending",
-                    "marker_committed",
-                ):
+                if fresh is not None and fresh.publication_status == "marker_committed":
+                    # The project database holds the output; only the
+                    # control-plane half is missing. That gap is recoverable
+                    # and belongs to the reconciler.
                     return _PUBLICATION_DEFERRED
+                # `pending` (or anything earlier) means the marker itself never
+                # committed: nothing was published, nothing is recoverable, and
+                # deferring would hand a deterministic failure to a 2s retry
+                # loop with no exit. Fail visibly; a re-run republishes.
                 self._workflows.set_publication_status(phase.id, status="failed")
                 return (
                     f"publishing {phase.phase_key} failed: {type(exc).__name__}: {exc}"

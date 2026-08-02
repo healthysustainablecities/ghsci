@@ -53,7 +53,8 @@ _WORKFLOW_COLUMNS = (
 _PHASE_COLUMNS = (
     "id, workflow_run_id, phase_key, phase_version, position, status, "
     "desired_input_fingerprint, actual_input_fingerprint, generation, "
-    "reused_output_id, publication_status, artifact_manifest_json, warning_count, "
+    "reused_output_id, publication_status, publication_attempts, "
+    "relaunch_attempts, artifact_manifest_json, warning_count, "
     "warning_summary_json, started_at, completed_at, error, created_at"
 )
 _TASK_COLUMNS = (
@@ -289,7 +290,7 @@ class SqliteWorkflowRepository:
         with atomic(self._con):
             self._con.executemany(
                 f"INSERT INTO phase_runs ({_PHASE_COLUMNS}) VALUES "
-                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         to_uuid_text(r.id),
@@ -303,6 +304,8 @@ class SqliteWorkflowRepository:
                         r.generation,
                         to_uuid_text(r.reused_output_id),
                         r.publication_status,
+                        r.publication_attempts,
+                        r.relaunch_attempts,
                         to_json_text(r.artifact_manifest_json),
                         r.warning_count,
                         to_json_text(r.warning_summary_json),
@@ -425,6 +428,22 @@ class SqliteWorkflowRepository:
             "WHERE publication_status IN ('pending', 'marker_committed')",
         )
         return [_to_phase(r) for r in rows]
+
+    def increment_publication_attempts(self, phase_run_id: str) -> int:
+        return self._increment(phase_run_id, column="publication_attempts")
+
+    def increment_relaunch_attempts(self, phase_run_id: str) -> int:
+        return self._increment(phase_run_id, column="relaunch_attempts")
+
+    def _increment(self, phase_run_id: str, *, column: str) -> int:
+        # Column names come from the two callers above, never from input.
+        row = fetch_one(
+            self._con,
+            f"UPDATE phase_runs SET {column} = {column} + 1 "  # noqa: S608
+            f"WHERE id = ? RETURNING {column}",
+            (to_uuid_text(phase_run_id),),
+        )
+        return 0 if row is None else int(row[column])
 
     # --- Tasks ------------------------------------------------------
 
@@ -977,6 +996,8 @@ def _to_phase(row: Any) -> PhaseRunRow:
         generation=row["generation"],
         reused_output_id=row["reused_output_id"],
         publication_status=row["publication_status"],
+        publication_attempts=int(row["publication_attempts"]),
+        relaunch_attempts=int(row["relaunch_attempts"]),
         artifact_manifest_json=from_json_text(row["artifact_manifest_json"]),
         warning_count=int(row["warning_count"]),
         warning_summary_json=from_json_text(row["warning_summary_json"]),

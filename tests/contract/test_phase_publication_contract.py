@@ -415,3 +415,114 @@ def test_a_republished_phase_takes_the_next_generation(
 
     assert first.generation == 1
     assert second.generation == 1, "generations are per phase, not per project"
+
+
+def test_one_unreconcilable_project_does_not_abort_the_sweep(
+    plane: SqliteControlPlane, markers: Any, project: str
+) -> None:
+    """Per-phase isolation. One deleted/locked/corrupt project database must
+    not stop every other project's publication from resolving — and on the
+    startup path an uncaught raise here would keep the API from booting."""
+    poisoned = str(uuid4())
+    plane.project_config.save_draft(poisoned, name="X", codename="x", config={})
+
+    def markers_for(project_id: str) -> Any:
+        if project_id == poisoned:
+            raise RuntimeError("project database is gone")
+        return markers(project_id)
+
+    publisher = PhasePublisher(
+        workflows=plane.workflow,
+        outputs=plane.phase_output,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        markers_for=markers_for,
+        now=lambda: NOW,
+    )
+    sick = _phase(plane, _workflow(plane, poisoned).id, DATA)
+    plane.workflow.set_publication_status(sick.id, status="marker_committed")
+    healthy = _phase(plane, _workflow(plane, project).id, DATA)
+    plane.workflow.set_publication_status(healthy.id, status="pending")
+
+    assert publisher.reconcile() == 1, "the healthy project still resolves"
+
+    stored = plane.workflow.get_phase(healthy.id)
+    assert stored is not None
+    assert stored.publication_status == "not_required"
+
+
+def test_a_repeatedly_failing_publication_is_abandoned_as_failed(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """The durable bound. Without it a deterministic commit failure loops on
+    the 2-second reconciler forever: the workflow stays active, every new
+    workflow request 409s, and nothing is ever visibly wrong."""
+    from ghsci.workflow.publication import MAX_PUBLICATION_ATTEMPTS
+
+    def markers_for(project_id: str) -> Any:
+        raise RuntimeError("still broken")
+
+    publisher = PhasePublisher(
+        workflows=plane.workflow,
+        outputs=plane.phase_output,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        markers_for=markers_for,
+        now=lambda: NOW,
+    )
+    phase = _phase(plane, _workflow(plane, project).id, DATA)
+    plane.workflow.set_publication_status(phase.id, status="marker_committed")
+
+    for _ in range(MAX_PUBLICATION_ATTEMPTS):
+        assert publisher.reconcile() == 0
+
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.publication_status == "failed"
+    assert stored.publication_attempts == MAX_PUBLICATION_ATTEMPTS
+    assert plane.workflow.list_unresolved_publications() == [], (
+        "an abandoned publication leaves the sweep"
+    )
+
+
+def test_an_event_append_failure_does_not_lose_the_publication(
+    plane: SqliteControlPlane, markers: Any, project: str
+) -> None:
+    """The publication row is the durable record; the event only announces it.
+
+    An append failure inside the commit would roll back a completed
+    publication and strand the phase at marker_committed forever — a cosmetic
+    failure converted into a lost output."""
+
+    class _ExplodingEvents:
+        def append(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("event table constraint")
+
+    publisher = PhasePublisher(
+        workflows=plane.workflow,
+        outputs=plane.phase_output,
+        events=_ExplodingEvents(),  # type: ignore[arg-type]
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        markers_for=markers,
+        now=lambda: NOW,
+    )
+    phase = _phase(plane, _workflow(plane, project).id, DATA)
+
+    output = publisher.publish(
+        phase,
+        project_id=project,
+        scenario_id=None,
+        scenario_key="",
+        input_fingerprint="fp-1",
+    )
+
+    assert plane.phase_output.get_output(output.id) is not None
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.publication_status == "published"

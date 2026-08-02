@@ -51,6 +51,13 @@ _log = logging.getLogger("ghsci.workflow.publication")
 # project_id -> the marker repository for that project's database.
 MarkerRepositoryFor = Callable[[str], PhaseOutputMarkerRepository]
 
+# Reconcile retries per marker_committed publication before it is abandoned as
+# failed. At the 2s sweep cadence this gives a transient outage (a project
+# database briefly locked by a finishing worker) ~16s to heal, while a
+# deterministic failure becomes a visible failed workflow instead of a silent
+# forever-loop.
+MAX_PUBLICATION_ATTEMPTS = 8
+
 
 def validate_required_tasks(
     workflows: WorkflowRepository, phase: PhaseRunRow
@@ -169,32 +176,61 @@ class PhasePublisher:
         Returns how many phases were resolved. Scans only phases whose
         publication_status says they are unresolved, so a healthy deployment
         pays nothing for this.
+
+        Each phase is isolated: one project whose database is locked, deleted
+        or corrupt must not abort the sweep for every other project — and on
+        the startup path an uncaught raise here would keep the whole API from
+        booting. A phase that keeps failing is retried up to
+        ``MAX_PUBLICATION_ATTEMPTS`` (durable — this runs every 2 seconds and
+        restarts must not reset the count) and then abandoned as
+        ``failed``, which the engine reports as a failed workflow instead of
+        an invisible forever-loop.
         """
 
         resolved = 0
         for phase in self._workflows.list_unresolved_publications():
-            workflow = self._workflows.get_workflow(phase.workflow_run_id)
-            project_id = workflow.project_id if workflow is not None else None
-            if project_id is None:
-                _log.warning(
-                    "cannot reconcile publication for phase %s: no project id",
-                    phase.id,
+            try:
+                workflow = self._workflows.get_workflow(phase.workflow_run_id)
+                project_id = workflow.project_id if workflow is not None else None
+                if project_id is None:
+                    _log.warning(
+                        "cannot reconcile publication for phase %s: no project id",
+                        phase.id,
+                    )
+                    continue
+                marker = self._markers_for(project_id).get_marker(phase.id)
+                if marker is None:
+                    # The crash landed before the marker, so nothing was
+                    # published. Back to not_required: the task frontier
+                    # resumes and the phase publishes normally when it
+                    # finishes.
+                    self._workflows.set_publication_status(
+                        phase.id, status="not_required"
+                    )
+                    resolved += 1
+                    continue
+                self._commit_control_plane(
+                    phase,
+                    marker=marker,
+                    project_id=project_id,
                 )
-                continue
-            marker = self._markers_for(project_id).get_marker(phase.id)
-            if marker is None:
-                # The crash landed before the marker, so nothing was published.
-                # Back to not_required: the task frontier resumes and the phase
-                # publishes normally when it finishes.
-                self._workflows.set_publication_status(phase.id, status="not_required")
                 resolved += 1
-                continue
-            self._commit_control_plane(
-                phase,
-                marker=marker,
-                project_id=project_id,
-            )
-            resolved += 1
+            except Exception:
+                attempts = self._workflows.increment_publication_attempts(phase.id)
+                if attempts >= MAX_PUBLICATION_ATTEMPTS:
+                    _log.exception(
+                        "abandoning publication of phase %s after %d attempts",
+                        phase.id,
+                        attempts,
+                    )
+                    self._workflows.set_publication_status(phase.id, status="failed")
+                else:
+                    _log.exception(
+                        "reconciling publication of phase %s failed (attempt %d of %d)",
+                        phase.id,
+                        attempts,
+                        MAX_PUBLICATION_ATTEMPTS,
+                    )
         return resolved
 
     # --- Internals --------------------------------------------------
@@ -242,9 +278,12 @@ class PhasePublisher:
                 now=now,
             )
             self._workflows.set_publication_status(phase.id, status="published")
-            # The event is the durable outbox record for this state change, so
-            # it belongs in the same transaction rather than best-effort after
-            # the fact.
+        # Best-effort, outside the transaction, exactly like the engine's own
+        # events. The publication row IS the durable record; the event only
+        # announces it, and an append failure inside the transaction would
+        # roll back a completed publication and strand the phase at
+        # marker_committed forever. Sequence gaps are legal (ADR D16).
+        try:
             self._events.append(
                 phase.workflow_run_id,
                 event_type="output_published",
@@ -252,7 +291,17 @@ class PhasePublisher:
                 now=now,
                 phase_run_id=phase.id,
             )
+        except Exception:
+            _log.exception(
+                "publishing phase %s succeeded but its event did not append",
+                phase.id,
+            )
         return output
 
 
-__all__ = ["MarkerRepositoryFor", "PhasePublisher"]
+__all__ = [
+    "MAX_PUBLICATION_ATTEMPTS",
+    "MarkerRepositoryFor",
+    "PhasePublisher",
+    "validate_required_tasks",
+]
