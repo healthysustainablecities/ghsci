@@ -534,7 +534,7 @@ def create_app_from_deployment(
         indicator_thunks,
     )
     from ghsci.workflow.progress import WorkflowProgressBackend
-    from ghsci.workflow.publication import PhasePublisher
+    from ghsci.workflow.publication import PhasePublisher, validate_required_tasks
     from ghsci.workflow.recovery import WorkflowReconciler
     from ghsci.workflow.registry import build_default_registry
 
@@ -555,30 +555,9 @@ def create_app_from_deployment(
     # validation — availability is what the engine reads, and the real work is
     # in the thunks below.
     def _validate_phase_output(*, phase: Any, **_: Any) -> dict[str, Any]:
-        """Minimum publication gate shared by the implemented phases.
-
-        The legacy executor can report ``partial_success`` for failed
-        indicators. Workflow tasks are currently all required, so publication
-        must derive success from their durable rows rather than trusting that
-        aggregate status and accidentally unlocking descendants.
-        """
-
-        tasks = control_plane.workflow.list_tasks(phase.id)
-        incomplete = [
-            task.task_key
-            for task in tasks
-            if task.required and task.status != "succeeded"
-        ]
-        if incomplete:
-            raise RuntimeError(
-                "required tasks did not succeed: " + ", ".join(sorted(incomplete))
-            )
-        if not tasks:
-            raise RuntimeError("phase produced no task execution record")
-        return {
-            "required_tasks": sum(1 for task in tasks if task.required),
-            "succeeded_tasks": sum(1 for task in tasks if task.status == "succeeded"),
-        }
+        # The gate itself lives beside the publisher so it is testable and
+        # reusable; this closure only binds the control plane.
+        return validate_required_tasks(control_plane.workflow, phase)
 
     _wired = {
         "planner": lambda **kwargs: None,

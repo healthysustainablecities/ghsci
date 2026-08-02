@@ -129,6 +129,9 @@ def build_apply_dag(
                 kind=_LOADER,
                 node_ref=node_ref,
                 depends_on_task_ids=depends,
+                # A failed loader invalidates everything downstream; loaders
+                # are always required (ADR D6).
+                required=True,
             )
         )
 
@@ -150,6 +153,10 @@ def build_apply_dag(
                 kind=_INDICATOR,
                 node_ref=slug,
                 depends_on_task_ids=list(loader_task_ids) + dep_tids,
+                # One broken indicator must not brick the phase: failures
+                # surface as warnings on a succeeded phase (ADR D6). Flips to
+                # per-indicator judgement when the is_critical slice lands.
+                required=False,
             )
         )
 

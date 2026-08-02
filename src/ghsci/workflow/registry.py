@@ -218,21 +218,12 @@ class PhaseRegistry:
         """Every phase that transitively depends on ``key``, in order.
 
         This is the invalidation closure: publishing ``key`` marks exactly these
-        stale.
+        stale. One implementation for both the live registry and a pinned
+        definition — the two paths must never diverge on what goes stale.
         """
 
         self.get(key)
-        found: set[str] = set()
-        changed = True
-        while changed:
-            changed = False
-            for phase in self.phases:
-                if phase.key in found or phase.key == key:
-                    continue
-                if any(d == key or d in found for d in phase.depends_on):
-                    found.add(phase.key)
-                    changed = True
-        return tuple(p.key for p in self.phases if p.key in found)
+        return self.pinned_descendants(self.definition_document(), key)
 
     def prerequisites(self, key: str) -> tuple[str, ...]:
         """Every phase ``key`` transitively depends on, in order."""

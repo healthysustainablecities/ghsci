@@ -87,6 +87,21 @@ def test_descendants_are_the_invalidation_closure() -> None:
     assert registry.descendants("report_generation") == ()
 
 
+def test_live_and_pinned_descendants_agree() -> None:
+    """One closure implementation for both paths.
+
+    ``publish`` falls back to the live registry while the app passes the
+    pinned document; if these ever diverged, what a publication marks stale
+    would depend on which path published.
+    """
+    registry = build_default_registry()
+    pinned = registry.definition_document()
+    for key in registry.keys():
+        assert registry.descendants(key) == PhaseRegistry.pinned_descendants(
+            pinned, key
+        )
+
+
 def test_descendants_are_transitive_not_just_direct() -> None:
     """report_generation depends on indicators, not on data preparation.
 
