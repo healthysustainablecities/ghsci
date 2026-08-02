@@ -642,19 +642,24 @@ class SqliteWorkflowRepository:
             # The token check is the fence. A delayed completion from a
             # superseded attempt must not overwrite current state, and matching
             # on attempt_number alone would let a retry's late reply land on the
-            # retry that replaced it.
+            # retry that replaced it. The terminal-status check makes terminal
+            # rows immutable: a relaunch re-executing an already-settled task
+            # (its token still current) must not flip failed to succeeded —
+            # that would silently grant exhausted retries another attempt.
             matched = execute(
                 self._con,
                 "UPDATE task_attempts SET status = ?, completed_at = ?, error = ? "
                 "WHERE execution_token = ? AND task_run_id = ? "
                 "AND attempt_number = ("
                 "  SELECT current_attempt_number FROM task_runs WHERE id = ?"
-                ")",
+                ") AND (SELECT status FROM task_runs WHERE id = ?) NOT IN "
+                "('succeeded', 'failed', 'cancelled', 'skipped')",
                 (
                     attempt_status,
                     to_timestamp_text(now),
                     error,
                     token,
+                    to_uuid_text(task_run_id),
                     to_uuid_text(task_run_id),
                     to_uuid_text(task_run_id),
                 ),

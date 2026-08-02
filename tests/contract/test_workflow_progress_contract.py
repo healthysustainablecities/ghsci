@@ -407,3 +407,23 @@ def test_a_deferred_advance_that_raises_does_not_escape(
     )
 
     backend.advance_now()
+
+
+def test_an_empty_replan_cannot_bury_a_durable_dag(
+    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
+) -> None:
+    """The repository's plan-immutability guard cannot see an empty replan
+    (no rows, no phase id to look up), so the adapter refuses it here — a
+    phase must not report succeeded with its original tasks still pending."""
+    backend.task.bulk_insert_tasks([_task(phase.id, "region")])
+
+    with pytest.raises(ValueError, match="empty but durable tasks exist"):
+        backend.task.bulk_insert_tasks([])
+
+
+def test_an_empty_plan_on_a_fresh_phase_is_a_no_op(
+    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
+) -> None:
+    backend.task.bulk_insert_tasks([])
+
+    assert plane.workflow.list_tasks(phase.id) == []

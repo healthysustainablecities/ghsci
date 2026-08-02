@@ -336,6 +336,18 @@ class _TaskNamespace:
         of asking the registry what depends on what today.
         """
 
+        if not tasks:
+            # An empty replan against a non-empty durable DAG would silently
+            # bypass the plan-immutability guard below (the repository cannot
+            # check it — with no rows it has no phase id to look up), and the
+            # phase would then "succeed" with its original tasks still pending.
+            if self._p._workflows.list_tasks(self._p._phase.id):
+                raise ValueError(
+                    "replanned task DAG is empty but durable tasks exist; "
+                    "bump the phase implementation version before changing "
+                    "its plan"
+                )
+            return
         now = datetime.now(UTC)
         rows = [
             TaskRunRow(
