@@ -34,6 +34,27 @@ _FINGERPRINT_FIELD: dict[str, str] = {
 }
 
 
+def desired_fingerprints(
+    *, registry: PhaseRegistry, desired: AnalysisFingerprints
+) -> dict[str, str | None]:
+    """What each phase's input fingerprint *should* be right now.
+
+    Read twice from one place: freshness compares it against what was
+    published, and creation stamps it onto the phase rows so publication has
+    something to record. Deriving it separately in the two callers is how a
+    phase ends up judged against one fingerprint and publishing another.
+    """
+
+    return {
+        phase.key: (
+            getattr(desired, _FINGERPRINT_FIELD[phase.key])
+            if phase.key in _FINGERPRINT_FIELD
+            else None
+        )
+        for phase in registry.phases
+    }
+
+
 def phase_states(
     *,
     registry: PhaseRegistry,
@@ -54,10 +75,11 @@ def phase_states(
         for state in outputs.list_current(project_id, scenario_key)
     }
 
+    wanted = desired_fingerprints(registry=registry, desired=desired)
+
     states: dict[str, PhaseState] = {}
     for phase in registry.phases:
         current = stored.get(phase.key)
-        field = _FINGERPRINT_FIELD.get(phase.key)
         states[phase.key] = PhaseState(
             key=phase.key,
             available=phase.available,
@@ -66,9 +88,9 @@ def phase_states(
             # the fingerprint comparison: the config did not change, the
             # generation it was derived from did.
             invalidated=bool(current and current.stale_since is not None),
-            desired_fingerprint=getattr(desired, field) if field else None,
+            desired_fingerprint=wanted[phase.key],
         )
     return states
 
 
-__all__ = ["phase_states"]
+__all__ = ["desired_fingerprints", "phase_states"]

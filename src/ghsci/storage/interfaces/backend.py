@@ -49,6 +49,9 @@ from ghsci.storage.interfaces.ingestion_quarantine import (
 )
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
 from ghsci.storage.interfaces.observation import ObservationRepository
+from ghsci.storage.interfaces.phase_output_marker import (
+    PhaseOutputMarkerRepository,
+)
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     ProjectConfigRepository,
@@ -113,6 +116,11 @@ class ProjectBackend(Protocol):
     report_run: ReportRunRepository
     serving: ServingRepository
     scenario: ScenarioRepository
+    # The project-side half of cross-database publication (ADR 0003 D12). It
+    # belongs to this tier rather than the control plane because the marker
+    # attests to analytical state, and the whole point of writing it first is
+    # that it commits with the database that state lives in.
+    phase_output_marker: PhaseOutputMarkerRepository
 
     def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
         """Atomically apply a ``CuratedWriteBatch`` (features + observations +

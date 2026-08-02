@@ -63,6 +63,11 @@ class LaunchRequest:
 
 
 PhaseLauncherFn = Callable[[LaunchRequest], None]
+# Publishes one succeeded phase's output across both databases. Injected rather
+# than constructed here: publication needs a marker repository per project,
+# which means opening project databases — something the engine has no business
+# knowing how to do.
+PhasePublishFn = Callable[[WorkflowRunRow, PhaseRunRow], None]
 
 
 class WorkflowExecutionEngine:
@@ -76,12 +81,14 @@ class WorkflowExecutionEngine:
         registry: PhaseRegistry,
         launch: PhaseLauncherFn,
         boot_id: str,
+        publish: PhasePublishFn | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._workflows = workflows
         self._events = events
         self._registry = registry
         self._launch = launch
+        self._publish = publish
         self._boot_id = boot_id
         self._now = now
 
@@ -164,6 +171,21 @@ class WorkflowExecutionEngine:
             self._finish(workflow, status="cancelled")
             return
 
+        # Before anything downstream is chosen. Publication is what makes an
+        # output current and marks descendants stale, so a next phase picked
+        # ahead of it would be selected against the previous generation's view
+        # of the project.
+        unpublished = self._publish_succeeded(workflow, phases)
+        if unpublished is not None:
+            # A phase whose output never published produced nothing anything
+            # can use — no output row, no current pointer, no invalidation —
+            # so reporting the workflow succeeded would be a lie about the one
+            # thing the caller asked for. The phase keeps its succeeded status
+            # and its tasks; only the workflow is failed, and the next run
+            # re-runs the phase because nothing was ever made current.
+            self._finish(workflow, status="failed", error=unpublished)
+            return
+
         last_terminal = self._last_terminal_phase(phases)
         if last_terminal is not None and last_terminal.status not in (
             _UNLOCKS_DOWNSTREAM | _PASSED_OVER
@@ -188,6 +210,48 @@ class WorkflowExecutionEngine:
             return
 
         self._start(workflow, nxt)
+
+    def _publish_succeeded(
+        self, workflow: WorkflowRunRow, phases: list[PhaseRunRow]
+    ) -> str | None:
+        """Publish every succeeded phase that has not published yet.
+
+        Returns the error of the first phase that could not publish, or
+        ``None`` when they all did.
+
+        Driven by ``publication_status`` rather than by "the phase that just
+        finished", because ``advance`` is not told what happened — it reads
+        state. That is also what makes it idempotent: a phase already published
+        is skipped, so the five callers can all arrive.
+
+        Recovery splits by *where* the failure landed. Everything from the
+        marker onward is the recoverable half and belongs to
+        :meth:`PhasePublisher.reconcile`, which finishes a control-plane write
+        the marker proves was intended. A failure before the marker published
+        nothing at all, so there is nothing to finish and re-running the phase
+        is the honest repair — reported here rather than retried, because a
+        terminal workflow never calls ``advance`` again and a retry that only
+        happens while the workflow is alive is not a retry.
+        """
+
+        if self._publish is None:
+            return None
+        for phase in sorted(phases, key=lambda p: p.position):
+            if phase.status != "succeeded" or phase.publication_status == "published":
+                continue
+            try:
+                self._publish(workflow, phase)
+            except Exception as exc:
+                _log.exception(
+                    "publishing phase %s of workflow %s failed",
+                    phase.phase_key,
+                    workflow.id,
+                )
+                self._workflows.set_publication_status(phase.id, status="failed")
+                return (
+                    f"publishing {phase.phase_key} failed: {type(exc).__name__}: {exc}"
+                )
+        return None
 
     def _last_terminal_phase(self, phases: list[PhaseRunRow]) -> PhaseRunRow | None:
         """The furthest phase that has finished, by plan position."""

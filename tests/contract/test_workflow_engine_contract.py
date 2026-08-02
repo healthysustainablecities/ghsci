@@ -439,3 +439,137 @@ def test_advancing_records_durable_events(
     types = [e.event_type for e in plane.workflow_event.read_after(workflow.id)]
     assert "workflow_started" in types
     assert "phase_ready" in types
+
+
+class _Publisher:
+    """Records publications, and can be told to fail."""
+
+    def __init__(self) -> None:
+        self.published: list[str] = []
+        self.explode = False
+
+    def __call__(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
+        if self.explode:
+            raise RuntimeError("marker write failed")
+        self.published.append(phase.phase_key)
+
+
+@pytest.fixture
+def publisher() -> _Publisher:
+    return _Publisher()
+
+
+@pytest.fixture
+def publishing_engine(
+    plane: SqliteControlPlane, launcher: _Launcher, publisher: _Publisher
+) -> WorkflowExecutionEngine:
+    return WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=launcher,
+        boot_id="boot-1",
+        publish=publisher,
+        now=lambda: NOW,
+    )
+
+
+def test_a_succeeded_phase_is_published_before_the_next_one_starts(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """The gap that made a live chain run produce no freshness at all.
+
+    Data preparation succeeded, indicators started, and `project_phase_state`
+    stayed empty — so the next workflow re-ran everything and invalidation
+    never happened. Publication has to precede selection, because publication
+    is what marks descendants stale.
+    """
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+
+    publishing_engine.advance(workflow.id)
+
+    assert publisher.published == [DATA]
+    assert launcher.started == [DATA, INDICATORS]
+
+
+def test_a_phase_is_not_published_twice(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """advance() is idempotent and called from five places. Publication reads
+    publication_status rather than "what just happened", so repeat calls are
+    free."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA,))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    plane.workflow.set_publication_status(phases[0].id, status="published")
+
+    publishing_engine.advance(workflow.id)
+    publishing_engine.advance(workflow.id)
+
+    assert publisher.published == []
+
+
+def test_a_failed_phase_is_never_published(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """Publication is what makes an output current and its descendants stale.
+    A failed rerun must leave the previous generation current."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA,))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(
+        phases[0].id, status="failed", now=NOW, error="loader exploded"
+    )
+
+    publishing_engine.advance(workflow.id)
+
+    assert publisher.published == []
+    assert _status(plane, workflow.id) == "failed"
+
+
+def test_a_failed_publication_fails_the_workflow_but_keeps_the_phase(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """Publication is what makes a phase's work usable.
+
+    Nothing published means no output row, no current pointer and no
+    invalidation — so calling the workflow succeeded would claim the one thing
+    the caller asked for and did not get. The phase keeps its succeeded status
+    and its tasks; only the workflow reports the failure, and the next run
+    re-runs the phase because nothing was ever made current.
+
+    Reported rather than retried on purpose: a terminal workflow never calls
+    advance() again, so a retry that only fires while it is alive is not one.
+    """
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA,))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    publisher.explode = True
+
+    publishing_engine.advance(workflow.id)
+
+    assert _status(plane, workflow.id) == "failed"
+    stored = plane.workflow.get_phase(phases[0].id)
+    assert stored is not None
+    assert stored.status == "succeeded", "its tasks really did succeed"
+    assert stored.publication_status == "failed"
