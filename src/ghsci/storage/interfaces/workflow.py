@@ -277,6 +277,10 @@ class WorkflowRepository(Protocol):
         """Every workflow startup reconciliation has to resume."""
         ...
 
+    def get_latest_workflow(
+        self, project_id: str, scenario_key: str
+    ) -> WorkflowRunRow | None: ...
+
     def set_workflow_status(
         self,
         workflow_run_id: str,
@@ -326,6 +330,10 @@ class WorkflowRepository(Protocol):
         """
         ...
 
+    def reset_phase_for_resume(self, phase_run_id: str) -> bool:
+        """Return an executor abandoned by an earlier boot to ``ready``."""
+        ...
+
     def claim_phase_start(
         self, phase_run_id: str, *, now: datetime, fingerprint: str | None
     ) -> bool:
@@ -367,6 +375,8 @@ class WorkflowRepository(Protocol):
         """Persist a phase's task DAG. ``edges`` are ``(task, depends_on)``.
 
         One unit: a task set without its edges would schedule everything at once.
+        An exact replay is a no-op; a different graph for an existing phase is
+        rejected so recovery cannot merge planner versions.
         """
         ...
 

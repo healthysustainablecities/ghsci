@@ -80,8 +80,7 @@ node_modules/*
 notebooks/*
 output/*
 profiling/
-projects/
-projects/*
+/projects/
 src/cache/*
 src/ghsci/api/cache/*
 test_output/*

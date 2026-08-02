@@ -85,6 +85,8 @@ class WorkerJob(BaseModel):
     cache_dir: str | None = None
     """Cross-project Tier-1 cache root (``deployment.cache.dir``)."""
     staged_paths: list[str] = []
+    completed_task_keys: list[str] = []
+    """Tasks already succeeded before a restart."""
     code_version: str
     created_by: str = "api"
     trace_context: str | None = None

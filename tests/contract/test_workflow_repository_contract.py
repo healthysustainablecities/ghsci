@@ -204,6 +204,62 @@ def test_find_active_workflow_ignores_terminal_ones(
     assert plane.workflow.find_active_workflow(project, "") is None
 
 
+def test_workflow_and_phase_plan_are_one_atomic_commit(
+    plane: SqliteControlPlane, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash or invalid phase plan cannot leave an empty workflow behind."""
+    workflow = WorkflowRunRow(
+        id=str(uuid4()),
+        project_id=project,
+        scenario_id=None,
+        scenario_key="",
+        scope="required",
+        start_phase=None,
+        target_phase="indicator_computation",
+        force=False,
+        stop_after_phase=False,
+        status="pending",
+        config_snapshot_id=None,
+        workflow_definition_json={"phases": []},
+        workflow_definition_hash="hash",
+        idempotency_key=None,
+        request_fingerprint=None,
+        created_by="tester",
+        code_version="v1",
+        trace_context=None,
+        created_at=NOW,
+    )
+    phases = [
+        PhaseRunRow(
+            id=str(uuid4()),
+            workflow_run_id=workflow.id,
+            phase_key="data_preparation",
+            phase_version=1,
+            position=100,
+            status="pending",
+            created_at=NOW,
+        ),
+        PhaseRunRow(
+            id=str(uuid4()),
+            workflow_run_id=workflow.id,
+            phase_key="indicator_computation",
+            phase_version=1,
+            position=200,
+            status="blocked",
+            created_at=NOW,
+        ),
+    ]
+
+    def crash_before_phase_insert(_phases: list[PhaseRunRow]) -> None:
+        raise RuntimeError("simulated crash")
+
+    monkeypatch.setattr(plane.workflow, "create_phases", crash_before_phase_insert)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        plane.workflow.create_workflow_with_phases(workflow, phases)
+
+    assert plane.workflow.get_workflow(workflow.id) is None
+
+
 # --- Advancement claim (ADR D8) ---------------------------------------
 
 
@@ -273,6 +329,32 @@ def test_dependencies_survive_a_round_trip(
     phase = _phase(plane, _workflow(plane, project).id)
     tasks = _tasks(plane, phase.id, ["region", "grid"], edges=[(1, 0)])
     assert plane.workflow.list_dependencies(phase.id) == [(tasks[1].id, tasks[0].id)]
+
+
+def test_an_identical_task_dag_replay_is_a_no_op(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    phase = _phase(plane, _workflow(plane, project).id)
+    tasks = _tasks(plane, phase.id, ["region", "grid"], edges=[(1, 0)])
+    edges = [(tasks[1].id, tasks[0].id)]
+
+    plane.workflow.create_tasks(tasks, edges)
+
+    assert plane.workflow.list_tasks(phase.id) == sorted(
+        tasks, key=lambda task: task.task_key
+    )
+    assert plane.workflow.list_dependencies(phase.id) == edges
+
+
+def test_restart_rejects_a_different_task_dag_for_the_same_phase(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    phase = _phase(plane, _workflow(plane, project).id)
+    tasks = _tasks(plane, phase.id, ["region"])
+    changed = tasks[0].model_copy(update={"node_ref": "different-planner-node"})
+
+    with pytest.raises(ValueError, match="durable DAG"):
+        plane.workflow.create_tasks([changed], [])
 
 
 def test_only_tasks_whose_dependencies_succeeded_become_ready(

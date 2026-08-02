@@ -9,11 +9,18 @@
 	// sample_point dots), with the scale computed client-side from those values.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import { analysisStateQuery, resultsCurrent, resultsExist } from '$lib/api/analysis';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { startWorkflow, workflowStateQuery, isWorkflowTerminal } from '$lib/api/workflow';
-	import { triggerRefreshSources } from '$lib/api/assets';
+	import {
+		startWorkflow,
+		workflowStateQuery,
+		projectWorkflowStateQuery,
+		cancelWorkflow,
+		isWorkflowTerminal,
+		type WorkflowStartRequest
+	} from '$lib/api/workflow';
 	import { problemMessage } from '$lib/api/submit';
 	import { toast } from 'svelte-sonner';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
@@ -50,6 +57,9 @@
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import type { LayerManifestEntry } from '$lib/api/layers';
+	import WorkflowStatusBar from '$lib/components/workflow/WorkflowStatusBar.svelte';
+	import WorkflowInspector from '$lib/components/workflow/WorkflowInspector.svelte';
+	import type { WorkflowPhaseView } from '$lib/components/workflow/model';
 
 	$effect(() => {
 		if (!projectStore.resuming && !projectStore.id) goto('/');
@@ -151,10 +161,9 @@
 	// honour — `_NO_LAUNCH_STATUS = {current, incomplete}` (routes/analysis.py:40)
 	// returns `run_id: null`. The button was a guaranteed no-op.
 	//
-	// `current` means the CONFIG has not changed; it does not mean the upstream
+	// `current` means the configuration has not changed; it does not mean the upstream
 	// data hasn't. OSM, GTFS and population sources drift, so the honest action in
-	// that state is a forced re-fetch — `apply?refresh=true` — under the one name
-	// the app already uses for it. One command still, labelled for what it does.
+	// that state is a forced refresh of data preparation and its descendants.
 	const isCurrent = $derived(analysis?.overall_status === 'current');
 	const runLabel = $derived(
 		analysis?.overall_status === 'failed'
@@ -166,7 +175,12 @@
 					: 'Run analysis'
 	);
 	const runProg = activeRunProgress(() => listing.data?.items ?? []);
-	const running = $derived(runProg.running || analysis?.overall_status === 'running');
+	const projectWorkflow = projectWorkflowStateQuery(projectId);
+	const running = $derived(
+		runProg.running ||
+			analysis?.overall_status === 'running' ||
+			!!(projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status))
+	);
 	const qc = useQueryClient();
 
 	// --- run progress + failure, absorbed from the Explore page ----------------
@@ -222,6 +236,35 @@
 	});
 
 	let updating = $state(false);
+	const workflowInspectorOpen = $derived(page.url.searchParams.get('panel') === 'workflow');
+
+	function openWorkflowInspector() {
+		const url = new URL(page.url);
+		url.searchParams.set('panel', 'workflow');
+		void goto(url, {
+			keepFocus: true,
+			noScroll: true,
+			state: { ...page.state, workflowInspector: true }
+		});
+	}
+
+	function closeWorkflowInspector() {
+		// A locally opened inspector is a real history entry, so Back closes it.
+		// A directly shared `?panel=workflow` URL has no such entry and is cleaned
+		// in place instead of unexpectedly navigating away from the project.
+		if (page.state.workflowInspector) {
+			window.history.back();
+			return;
+		}
+		const url = new URL(page.url);
+		url.searchParams.delete('panel');
+		replaceState(url, { ...page.state, workflowInspector: false });
+	}
+
+	function toggleWorkflowInspector() {
+		if (workflowInspectorOpen) closeWorkflowInspector();
+		else openWorkflowInspector();
+	}
 	// One user command finishes the job, and the SERVER finishes it.
 	//
 	// This page used to own the chain: POST, watch the run, POST again. The
@@ -234,11 +277,118 @@
 	// launches anything. This component starts a workflow and then only watches.
 	/** The workflow this page is following, if it started one. */
 	let workflowRunId = $state<string | null>(null);
+	$effect(() => {
+		const active = projectWorkflow.data;
+		if (!workflowRunId && active && !isWorkflowTerminal(active.status)) {
+			workflowRunId = active.workflow_run_id;
+			workflowSettled = false;
+		}
+	});
 	// Durable state, polled. Not a delta stream: a reload mid-workflow has to
 	// land on the same answer as a tab that watched throughout, which is the
 	// property that makes closing this one harmless.
 	const workflow = workflowStateQuery(() => workflowRunId);
 	let workflowSettled = $state(false);
+	let cancellingWorkflow = $state(false);
+	async function requestWorkflowCancellation() {
+		const id = activeObservedWorkflow?.workflow_run_id;
+		if (!id || cancellingWorkflow) return;
+		cancellingWorkflow = true;
+		try {
+			const { error } = await cancelWorkflow(id);
+			if (error) toast.error(problemMessage(error, 'Could not cancel the analysis.'));
+		} finally {
+			cancellingWorkflow = false;
+		}
+	}
+	const observedWorkflow = $derived(workflow.data ?? projectWorkflow.data ?? null);
+	const activeObservedWorkflow = $derived(
+		observedWorkflow && !isWorkflowTerminal(observedWorkflow.status) ? observedWorkflow : null
+	);
+	const workflowSteps = $derived(
+		(observedWorkflow?.phases ?? []).map((phase) => ({
+			key: phase.phase_key,
+			label:
+				phase.phase_key === 'data_preparation'
+					? 'Prepare project data'
+					: phase.phase_key === 'indicator_computation'
+						? 'Compute indicators'
+						: 'Generate report',
+			status: phase.status,
+			freshness: phase.freshness,
+			tasksTotal: phase.tasks_total,
+			tasksSucceeded: phase.tasks_succeeded,
+			warningCount: phase.warning_count,
+			error: phase.error,
+			tasks: (phase.tasks ?? []).map((task) => ({
+				key: task.task_key,
+				label: task.node_ref.replaceAll('_', ' ').replaceAll('-', ' '),
+				status: task.status,
+				kind: task.task_kind,
+				attempt: task.current_attempt_number,
+				required: task.required,
+				error: task.error
+			}))
+		}))
+	);
+	const workflowDone = $derived(
+		workflowSteps.filter((step) =>
+			['succeeded', 'failed', 'cancelled', 'skipped'].includes(step.status)
+		).length
+	);
+	const workflowCurrentStep = $derived(
+		workflowSteps.find((step) => ['ready', 'running'].includes(step.status))?.label ?? null
+	);
+	// The bar describes the complete project lifecycle, not merely the phases
+	// selected for the latest run. Recomputing indicators therefore still shows
+	// data preparation as its current prerequisite instead of making it disappear.
+	const workflowTimelineSteps = $derived.by<WorkflowPhaseView[]>(() => {
+		const planned = new Map(workflowSteps.map((step) => [step.key, step]));
+		const dataPreparation = planned.get('data_preparation') ?? {
+			key: 'data_preparation',
+			label: 'Prepare project data',
+			status: analysis?.map_layers.status === 'current' ? 'current' : 'not_started',
+			freshness: analysis?.map_layers.status
+		};
+		const indicatorComputation = planned.get('indicator_computation') ?? {
+			key: 'indicator_computation',
+			label: 'Compute indicators',
+			status: analysis?.indicators.status === 'current' ? 'current' : 'blocked',
+			freshness: analysis?.indicators.status
+		};
+		return [
+			{
+				...dataPreparation,
+				action: observedWorkflow && !running ? { label: 'Refresh data', disabled: updating } : null
+			},
+			{
+				...indicatorComputation,
+				action:
+					observedWorkflow && !running
+						? {
+								label: 'Recompute indicators',
+								disabled: updating || analysis?.map_layers.status !== 'current',
+								title:
+									analysis?.map_layers.status === 'current'
+										? 'Recompute indicators using the current prepared data'
+										: 'Prepare project data before computing indicators'
+							}
+						: null
+			},
+			planned.get('report_generation') ?? {
+				key: 'report_generation',
+				label: 'Generate report',
+				status: 'unavailable'
+			}
+		];
+	});
+	const workflowSummary = $derived(
+		activeObservedWorkflow
+			? (workflowCurrentStep ?? 'Running')
+			: observedWorkflow
+				? `Run ${observedWorkflow.status}`
+				: 'Not started'
+	);
 
 	$effect(() => {
 		const status = workflow.data?.status;
@@ -251,26 +401,11 @@
 		void qc.invalidateQueries();
 	});
 
-	async function updateAnalysis() {
+	async function launchWorkflow(body: WorkflowStartRequest = {}) {
 		if (updating) return;
 		updating = true;
 		try {
-			if (isCurrent) {
-				// Nothing is stale, so a workflow would decline. Force a re-fetch
-				// instead — the action the user is actually asking for.
-				const { data, error } = await triggerRefreshSources(projectStore.id, projectStore.config);
-				if (error) toast.error(problemMessage(error, 'Could not refresh sources.'));
-				else {
-					const runId = (data as { run_id?: string } | undefined)?.run_id;
-					if (runId) activeRun.track(runId, 'data_preparation', projectStore.id);
-				}
-				return;
-			}
-
-			// ONE request. The server decides which phases follow, and keeps going
-			// whether or not this tab is still open — which is the whole reason the
-			// chaining that used to live here is gone.
-			const { data, error } = await startWorkflow(projectStore.id);
+			const { data, error } = await startWorkflow(projectStore.id, body);
 			if (error || !data) {
 				toast.error(problemMessage(error, 'Could not start the analysis.'));
 				return;
@@ -285,6 +420,40 @@
 		} finally {
 			updating = false;
 		}
+	}
+
+	async function updateAnalysis() {
+		// One request. The server decides which phases follow and keeps going even
+		// if this tab closes. Refreshing deliberately starts with data preparation
+		// and includes every implemented descendant.
+		await launchWorkflow(
+			isCurrent
+				? {
+						scope: 'through_descendants',
+						start_phase: 'data_preparation',
+						target_phase: 'indicator_computation',
+						force: true
+					}
+				: {}
+		);
+	}
+
+	async function rerunPhase(phaseKey: 'data_preparation' | 'indicator_computation') {
+		if (phaseKey === 'data_preparation') {
+			await launchWorkflow({
+				scope: 'through_descendants',
+				start_phase: phaseKey,
+				target_phase: 'indicator_computation',
+				force: true
+			});
+			return;
+		}
+		await launchWorkflow({
+			scope: 'phase_only',
+			start_phase: phaseKey,
+			target_phase: phaseKey,
+			force: true
+		});
 	}
 
 	// The map↔chart link + metric selection. Reset when the open project changes.
@@ -586,7 +755,21 @@
 
 {#snippet pageActions()}
 	{#if running}
-		<RunIndicator label={activeRun.label} done={runProg.count} total={runProg.total} />
+		<div class="flex items-center gap-2">
+			<RunIndicator
+				label={activeObservedWorkflow ? 'Running analysis' : activeRun.label}
+				done={activeObservedWorkflow ? workflowDone : runProg.count}
+				total={activeObservedWorkflow ? workflowSteps.length : runProg.total}
+			/>
+			{#if activeObservedWorkflow}
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={cancellingWorkflow}
+					onclick={requestWorkflowCancellation}>Cancel</Button
+				>
+			{/if}
+		</div>
 	{:else}
 		<span data-tour="analysis-run" class="contents">
 			<Button class="gap-2" onclick={updateAnalysis} disabled={updating}>
@@ -597,55 +780,79 @@
 	{/if}
 {/snippet}
 
-<div class="relative h-full" data-tour="analysis-map">
-	{#if !projectStore.id}
-		<!-- redirecting to the selector -->
-	{:else if manifest.isPending || listing.isPending || analysisState.isPending}
-		<LoadingState message="Loading results…" />
-	{:else if manifest.isError}
-		<div class="text-destructive flex h-full items-center justify-center text-sm">
-			Could not load results. Is the backend running?
-		</div>
-	{:else if running && !viewable}
-		<!-- A run owns the surface ONLY when there is nothing else to show. With prior
+<div class="flex h-full min-h-0 flex-col">
+	<WorkflowStatusBar
+		title="Project workflow"
+		phases={workflowTimelineSteps}
+		detailsOpen={workflowInspectorOpen}
+		onDetailsToggle={toggleWorkflowInspector}
+	/>
+
+	<div class="relative flex min-h-0 flex-1 overflow-hidden">
+		<div class="relative min-h-0 min-w-0 flex-1" data-tour="analysis-map">
+			{#if !projectStore.id}
+				<!-- redirecting to the selector -->
+			{:else if manifest.isPending || listing.isPending || analysisState.isPending}
+				<LoadingState message="Loading results…" />
+			{:else if manifest.isError}
+				<div class="text-destructive flex h-full items-center justify-center text-sm">
+					Could not load results. Is the backend running?
+				</div>
+			{:else if running && !viewable}
+				<!-- A run owns the surface ONLY when there is nothing else to show. With prior
 			 results on disk they stay painted (the whole point of Phase 2 — a run does
 			 not delete what came before it), and progress rides in the top-bar badge.
 			 The per-step checklist is what makes a multi-minute FIRST run watchable. -->
-		<div class="flex h-full items-center justify-center overflow-y-auto">
-			<RunProgressSteps
-				{steps}
-				{phaseLabel}
-				{currentStep}
-				done={runProg.count}
-				total={runProg.total}
-			/>
-		</div>
-	{:else if failedRunId && !viewable}
-		<!-- Likewise the failure explanation: one title, one action, details on
+				<div class="flex h-full items-center justify-center overflow-y-auto">
+					<RunProgressSteps
+						steps={activeObservedWorkflow ? workflowSteps : steps}
+						phaseLabel={activeObservedWorkflow ? 'Server-owned workflow' : phaseLabel}
+						currentStep={activeObservedWorkflow ? workflowCurrentStep : currentStep}
+						done={activeObservedWorkflow ? workflowDone : runProg.count}
+						total={activeObservedWorkflow ? workflowSteps.length : runProg.total}
+					/>
+				</div>
+			{:else if failedRunId && !viewable}
+				<!-- Likewise the failure explanation: one title, one action, details on
 			 disclosure. Absorbed from Explore rather than lost with it. -->
-		<div class="flex h-full items-center justify-center overflow-y-auto">
-			<RunFailure
-				projectId={projectStore.id}
-				runId={failedRunId}
-				fallbackError={m?.last_run?.error ?? null}
-				onRetry={updateAnalysis}
-				onRebuild={rebuildProjectData}
-				{rebuilding}
-			/>
-		</div>
-	{:else if viewable}
-		{@render resultsView()}
-	{:else}
-		<!-- Reserved for a project that has genuinely never produced results. Out of
+				<div class="flex h-full items-center justify-center overflow-y-auto">
+					<RunFailure
+						projectId={projectStore.id}
+						runId={failedRunId}
+						fallbackError={m?.last_run?.error ?? null}
+						onRetry={updateAnalysis}
+						onRebuild={rebuildProjectData}
+						{rebuilding}
+					/>
+				</div>
+			{:else if viewable}
+				{@render resultsView()}
+			{:else}
+				<!-- Reserved for a project that has genuinely never produced results. Out of
 			 date is NOT this state — those results render above, marked. -->
-		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-			<p class="text-foreground text-sm font-medium">No results yet</p>
-			<p class="text-muted-foreground max-w-md text-xs">
-				Run the analysis to compute indicators for this project.
-			</p>
-			<Button onclick={updateAnalysis} disabled={updating}>Run analysis</Button>
+				<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+					<p class="text-foreground text-sm font-medium">No results yet</p>
+					<p class="text-muted-foreground max-w-md text-xs">
+						Run the analysis to compute indicators for this project.
+					</p>
+					<Button onclick={updateAnalysis} disabled={updating}>Run analysis</Button>
+				</div>
+			{/if}
 		</div>
-	{/if}
+		<WorkflowInspector
+			open={workflowInspectorOpen}
+			title="Project workflow"
+			summary={workflowSummary}
+			phases={workflowTimelineSteps}
+			busy={updating}
+			onClose={closeWorkflowInspector}
+			onPhaseAction={(phaseKey) => {
+				if (phaseKey === 'data_preparation' || phaseKey === 'indicator_computation') {
+					return rerunPhase(phaseKey);
+				}
+			}}
+		/>
+	</div>
 </div>
 
 {#snippet resultsView()}

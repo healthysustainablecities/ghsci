@@ -17,6 +17,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from ghsci.settings import ProjectConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.workflow import (
+    PhaseOutputRepository,
+    WorkflowRepository,
+)
+from ghsci.workflow.registry import PhaseRegistry
 
 AnalysisStatus = Literal[
     "missing", "current", "stale", "running", "failed", "incomplete"
@@ -105,8 +110,18 @@ def _model_dict(value: Any) -> Any:
 class AnalysisStateService:
     """Computes analysis state from the current draft plus durable run history."""
 
-    def __init__(self, backend: GlobalBackend) -> None:
+    def __init__(
+        self,
+        backend: GlobalBackend,
+        *,
+        workflow_outputs: PhaseOutputRepository | None = None,
+        workflow_repository: WorkflowRepository | None = None,
+        phase_registry: PhaseRegistry | None = None,
+    ) -> None:
         self._backend = backend
+        self._workflow_outputs = workflow_outputs
+        self._workflow_repository = workflow_repository
+        self._phase_registry = phase_registry
 
     def compute_fingerprints(self, config: ProjectConfig) -> AnalysisFingerprints:
         map_payload = {
@@ -146,6 +161,17 @@ class AnalysisStateService:
         )
 
     def get_state(self, project_id: ProjectId) -> AnalysisState:
+        legacy = self._get_legacy_state(project_id)
+        if (
+            self._workflow_outputs is None
+            or self._workflow_repository is None
+            or self._phase_registry is None
+            or legacy.overall_status == "incomplete"
+        ):
+            return legacy
+        return self._overlay_workflow_state(project_id, legacy)
+
+    def _get_legacy_state(self, project_id: ProjectId) -> AnalysisState:
         self._backend.project_config.get_project(project_id)
         in_flight = self._backend.run.find_in_flight(project_id, scenario_id=None)
         draft = self._backend.project_config.get_draft(project_id)
@@ -221,6 +247,180 @@ class AnalysisStateService:
             reasons=reasons,
             active_run_id=None,
         )
+
+    def _overlay_workflow_state(
+        self, project_id: ProjectId, legacy: AnalysisState
+    ) -> AnalysisState:
+        """Make workflow publications the freshness authority.
+
+        The legacy run ledger remains a compatibility source while old routes
+        exist, but workflow phases intentionally do not open duplicate legacy
+        runs. Without this overlay the workflow could publish successfully and
+        the Analysis page would still report its outputs missing forever.
+        """
+
+        from ghsci.workflow.freshness import phase_states
+        from ghsci.workflow.scope import derive_freshness
+
+        outputs = self._workflow_outputs
+        workflows = self._workflow_repository
+        registry = self._phase_registry
+        assert outputs is not None and workflows is not None and registry is not None
+        draft = self._backend.project_config.get_draft(project_id)
+        try:
+            config = ProjectConfig.model_validate(draft)
+        except ValidationError:
+            return legacy
+        desired = self.compute_fingerprints(config)
+        project_key = str(project_id)
+        active = workflows.find_active_workflow(project_key, "")
+        latest = active or workflows.get_latest_workflow(project_key, "")
+        stored_states = outputs.list_current(project_key, "")
+        # Existing installations can have valid legacy outputs but no workflow
+        # projection yet. Preserve that read model until the first workflow is
+        # started/published; a clean-start deployment never takes this branch.
+        if (
+            not stored_states
+            and active is None
+            and (latest is None or latest.status == "succeeded")
+        ):
+            return legacy
+        freshness = derive_freshness(
+            registry,
+            phase_states(
+                registry=registry,
+                outputs=outputs,
+                project_id=project_key,
+                scenario_key="",
+                desired=desired,
+            ),
+        )
+
+        def published_component(
+            phase_key: str, missing_reason: AnalysisReasonCode
+        ) -> AnalysisComponentState:
+            current = outputs.get_current(project_key, "", phase_key)
+            output = (
+                outputs.get_output(current.current_output_id)
+                if current is not None
+                else None
+            )
+            verdict = freshness.get(phase_key, "missing")
+            status_value: AnalysisStatus
+            if verdict == "current":
+                status_value = "current"
+            elif current is None:
+                status_value = "missing"
+            else:
+                status_value = "stale"
+            return AnalysisComponentState(
+                status=status_value,
+                run_id=output.phase_run_id if output is not None else None,
+                completed_at=output.created_at if output is not None else None,
+                reason_codes=(
+                    []
+                    if status_value == "current"
+                    else [missing_reason]
+                    if current is None
+                    else ["settings_changed"]
+                ),
+            )
+
+        map_state = published_component("data_preparation", "missing_map_layers")
+        indicator_state = published_component(
+            "indicator_computation", "missing_indicator_results"
+        )
+        active_id: str | None = None
+        if active is not None:
+            active_id = active.id
+            executing = next(
+                (
+                    phase
+                    for phase in workflows.list_phases(active.id)
+                    if phase.status in ("ready", "running", "cancelling")
+                ),
+                None,
+            )
+            if executing is not None and executing.phase_key == "data_preparation":
+                map_state = _component("running")
+                indicator_state = indicator_state.model_copy(
+                    update={"status": "stale" if indicator_state.run_id else "missing"}
+                )
+            elif (
+                executing is not None and executing.phase_key == "indicator_computation"
+            ):
+                indicator_state = _component("running")
+        elif latest is not None and latest.status in ("failed", "cancelled"):
+            failed_phase = next(
+                (
+                    phase
+                    for phase in reversed(workflows.list_phases(latest.id))
+                    if phase.status in ("failed", "cancelled")
+                ),
+                None,
+            )
+            wanted = {
+                "data_preparation": desired.map_layers,
+                "indicator_computation": desired.indicators,
+            }
+            if (
+                failed_phase is not None
+                and failed_phase.desired_input_fingerprint
+                == wanted.get(failed_phase.phase_key)
+            ):
+                failed = AnalysisComponentState(
+                    status="failed",
+                    run_id=failed_phase.id,
+                    completed_at=failed_phase.completed_at,
+                    reason_codes=["previous_run_failed"],
+                )
+                if failed_phase.phase_key == "data_preparation":
+                    map_state = failed
+                elif failed_phase.phase_key == "indicator_computation":
+                    indicator_state = failed
+
+        has_results = self._has_results_for_config(project_id, config)
+        if not has_results:
+            results_state = _component(
+                "missing", reason_codes=["missing_indicator_results"]
+            )
+        elif indicator_state.status == "current":
+            results_state = indicator_state
+        elif indicator_state.status == "running":
+            results_state = indicator_state
+        else:
+            results_state = indicator_state.model_copy(update={"status": "stale"})
+
+        reasons = list(
+            dict.fromkeys(map_state.reason_codes + indicator_state.reason_codes)
+        )
+        return AnalysisState(
+            project_id=project_key,
+            map_layers=map_state,
+            indicators=indicator_state,
+            results=results_state,
+            overall_status=(
+                "running"
+                if active is not None
+                else self._overall(map_state.status, indicator_state.status)
+            ),
+            reasons=reasons,
+            active_run_id=active_id,
+        )
+
+    def _has_results_for_config(
+        self, project_id: ProjectId, config: ProjectConfig
+    ) -> bool:
+        try:
+            project_backend = self._backend.open_project_backend(project_id)
+            return bool(
+                project_backend.indicator_result.current_succeeded_sets_by_slug(
+                    network_mode=config.street_network.profile,
+                    scenario_id=None,
+                )
+            )
+        except Exception:
+            return False
 
     def latest_current_ingestion(
         self, project_id: ProjectId, fingerprint: str | None

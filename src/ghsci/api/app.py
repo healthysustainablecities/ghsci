@@ -441,7 +441,15 @@ def create_app_from_deployment(
                 except TimeoutError:
                     reconciler = getattr(_app.state, "workflow_reconciler", None)
                     if reconciler is not None:
-                        await asyncio.to_thread(reconciler.periodically)
+                        try:
+                            await asyncio.to_thread(reconciler.periodically)
+                        except Exception:
+                            # Reconciliation is a safety sweep. A transient
+                            # failure is observable and retried on the next
+                            # interval; it must not tear down the API process.
+                            logging.getLogger("ghsci.workflow.recovery").exception(
+                                "periodic workflow reconciliation failed"
+                            )
 
         try:
             async with asyncio.TaskGroup() as tasks:
@@ -546,11 +554,37 @@ def create_app_from_deployment(
     # server-side. The callables are placeholders for the registry's own
     # validation — availability is what the engine reads, and the real work is
     # in the thunks below.
+    def _validate_phase_output(*, phase: Any, **_: Any) -> dict[str, Any]:
+        """Minimum publication gate shared by the implemented phases.
+
+        The legacy executor can report ``partial_success`` for failed
+        indicators. Workflow tasks are currently all required, so publication
+        must derive success from their durable rows rather than trusting that
+        aggregate status and accidentally unlocking descendants.
+        """
+
+        tasks = control_plane.workflow.list_tasks(phase.id)
+        incomplete = [
+            task.task_key
+            for task in tasks
+            if task.required and task.status != "succeeded"
+        ]
+        if incomplete:
+            raise RuntimeError(
+                "required tasks did not succeed: " + ", ".join(sorted(incomplete))
+            )
+        if not tasks:
+            raise RuntimeError("phase produced no task execution record")
+        return {
+            "required_tasks": sum(1 for task in tasks if task.required),
+            "succeeded_tasks": sum(1 for task in tasks if task.status == "succeeded"),
+        }
+
     _wired = {
         "planner": lambda **kwargs: None,
         "launcher": lambda **kwargs: None,
         "fingerprint": lambda **kwargs: "",
-        "output_validator": lambda **kwargs: None,
+        "output_validator": _validate_phase_output,
     }
     registry = build_default_registry(
         data_preparation=dict(_wired), indicator_computation=dict(_wired)
@@ -562,6 +596,7 @@ def create_app_from_deployment(
         outputs=control_plane.phase_output,
         events=control_plane.workflow_event,
         registry=registry,
+        unit_of_work=control_plane.unit_of_work,
         # The marker lives in the project's own database, because that is where
         # the analytical state it attests to lives. Resolved per call rather
         # than cached: the data-preparation subprocess takes the project's
@@ -584,12 +619,21 @@ def create_app_from_deployment(
         direction to be wrong in.
         """
 
+        implementation = registry.get(phase.phase_key, version=phase.phase_version)
+        assert implementation.output_validator is not None
+        validation = implementation.output_validator(workflow=workflow, phase=phase)
         publisher.publish(
             phase,
             project_id=workflow.project_id,
             scenario_id=workflow.scenario_id,
             scenario_key=workflow.scenario_key,
             input_fingerprint=phase.desired_input_fingerprint or "",
+            validation_result=validation,
+            invalidates=list(
+                registry.pinned_descendants(
+                    workflow.workflow_definition_json, phase.phase_key
+                )
+            ),
         )
 
     app.state.workflow_engine = WorkflowExecutionEngine(
@@ -633,14 +677,14 @@ def create_app_from_deployment(
         publisher=publisher,
         boot_id=app.state.process_boot_id,
     )
+    # Deployment preflight: never resume a pinned workflow with a different
+    # implementation. Keeping the service unready is safer than silently
+    # changing semantics halfway through a durable request.
+    for active in control_plane.workflow.list_non_terminal_workflows():
+        registry.assert_can_resume(active.workflow_definition_json)
     # Recover work a previous process abandoned, before serving anything. An
     # interrupted phase whose attempts remain is requeued, not failed — the
     # blanket sweep this replaces destroyed in-flight work on every restart.
-    unresolved_project_ids: dict[str, str] = {}
-    for unresolved in control_plane.workflow.list_unresolved_publications():
-        owner = control_plane.workflow.get_workflow(unresolved.workflow_run_id)
-        if owner is not None:
-            unresolved_project_ids[owner.id] = owner.project_id
-    app.state.workflow_reconciler.on_startup(project_ids=unresolved_project_ids)
+    app.state.workflow_reconciler.on_startup()
 
     return app

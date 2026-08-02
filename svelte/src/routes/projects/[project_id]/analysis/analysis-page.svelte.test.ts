@@ -7,8 +7,8 @@ const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('$lib/api/client', () => ({
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
-const { goto } = vi.hoisted(() => ({ goto: vi.fn() }));
-vi.mock('$app/navigation', () => ({ goto }));
+const { goto, replaceState } = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto, replaceState }));
 // Stub the map so the page renders without MapLibre/WebGL.
 vi.mock('$lib/components/results/ResultsMap.svelte', async () => ({
 	default: (await import('$lib/test/ResultsMapStub.svelte')).default
@@ -99,8 +99,9 @@ function wireGet(
 		resultsStatus?: string;
 		// Reason codes on the `results` component — what the stale banner names.
 		resultsReasonCodes?: string[];
-		/** Status reported by GET /runs/{id} — 'succeeded' arms the apply→compute chain. */
+		/** Status reported by GET /runs/{id} for legacy per-phase progress. */
 		runStatus?: string;
+		workflow?: Record<string, unknown> | null;
 	} = {}
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
@@ -125,6 +126,9 @@ function wireGet(
 				},
 				error: undefined
 			});
+		}
+		if (path.endsWith('/workflow-state')) {
+			return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
 		}
 		// The indicator catalog+status listing (NOT the /indicator-results values path).
 		if (path.endsWith('/indicators')) {
@@ -247,6 +251,7 @@ beforeEach(() => {
 		response: { status: 202 }
 	});
 	goto.mockReset();
+	replaceState.mockReset();
 	projectStore.id = 'p1';
 	projectStore.config = { ...projectStore.config, name: 'Test City' };
 });
@@ -628,6 +633,38 @@ test('the rail list filters by search, and selecting switches the metric', async
 	await expect
 		.element(screen.getByRole('heading', { name: 'Population density' }))
 		.toBeInTheDocument();
+});
+
+test('the workflow bar keeps data preparation visible after indicators are recomputed', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } },
+		workflow: {
+			workflow_run_id: 'wf-indicators',
+			status: 'succeeded',
+			scope: 'phase_only',
+			target_phase: 'indicator_computation',
+			phases: [
+				{
+					id: 'ph-indicators',
+					phase_key: 'indicator_computation',
+					position: 200,
+					status: 'succeeded',
+					tasks_total: 1,
+					tasks_succeeded: 1,
+					warning_count: 0,
+					error: null,
+					freshness: 'current'
+				}
+			]
+		}
+	});
+
+	const screen = render(Harness, { client: new QueryClient() });
+	const timeline = screen.getByTestId('workflow-status-bar');
+	await expect.element(timeline.getByText('Prepare project data')).toBeInTheDocument();
+	await expect.element(timeline.getByText('Compute indicators')).toBeInTheDocument();
+	await expect.element(timeline.getByText('Generate report')).toBeInTheDocument();
 });
 
 test('one Run analysis click sends exactly ONE request — the server owns the chain', async () => {

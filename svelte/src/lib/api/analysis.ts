@@ -11,7 +11,6 @@ import type { components } from '$lib/api/schema';
 // hand-typed mirrors, so the frontend types can't drift from the API contract.
 export type AnalysisState = components['schemas']['AnalysisState'];
 export type AnalysisComponentState = components['schemas']['AnalysisComponentState'];
-export type AnalysisRunResponse = components['schemas']['AnalysisRunResponse'];
 export type AnalysisStatus = AnalysisState['overall_status'];
 
 export function analysisStateQuery(projectId: () => string) {
@@ -27,18 +26,6 @@ export function analysisStateQuery(projectId: () => string) {
 				})
 			)
 	}));
-}
-
-/** Reconcile the project toward `current`: launch the single next run needed
- *  (ingest if map layers are stale, else compute indicators). The server owns the
- *  ingest→indicator dependency rule; the client just tracks the returned run and
- *  re-invokes after a successful completion until `state.overall_status` is
- *  `current`. */
-export async function reconcileAnalysis(projectId: string, config: unknown) {
-	return api.POST('/api/v1/projects/{project_id}/analysis/run', {
-		params: { path: { project_id: projectId } },
-		body: config as never
-	});
 }
 
 export function analysisNeedsUpdate(state: AnalysisState | null | undefined): boolean {

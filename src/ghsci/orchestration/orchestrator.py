@@ -128,6 +128,7 @@ class Orchestrator:
         pmtiles_timeout_s: int = 600,
         envelope_factory: FailureEnvelopeFactory | None = None,
         on_project_database_invalidated: Callable[[], None] | None = None,
+        completed_task_keys: set[str] | None = None,
     ) -> None:
         self._envelope_factory = envelope_factory or FailureEnvelopeFactory(
             redactor=Redactor(scratch_dir),
@@ -147,6 +148,7 @@ class Orchestrator:
         API's cached connection — without eviction, one failed run leaves every
         later read for that project failing until the API restarts."""
         self._db_invalidated = False
+        self._completed_task_keys = completed_task_keys or set()
         """Set when a fatal invalidated the project database, in either phase.
         Drives fail-stop and the post-finalization eviction callback."""
         self._failure_envelopes: list[FailureEnvelope] = []
@@ -469,6 +471,7 @@ class Orchestrator:
                 break
 
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
+            node_ref = next(task.node_ref for task in plan.tasks if task.id == tid)
 
             blocking = set(spec.upstream_loaders) & failed_roles
             if blocking:
@@ -485,8 +488,14 @@ class Orchestrator:
                 )
                 continue
 
-            self._transition_ready(tid)
-            self._mark_running(tid)
+            # A relaunched phase keeps succeeded task rows. Loaders still run
+            # through their idempotent/cache-aware adapter to reconstruct the
+            # in-memory result map required by downstream loaders, but their
+            # durable task is not reopened or completed a second time.
+            resumed = node_ref in self._completed_task_keys
+            if not resumed:
+                self._transition_ready(tid)
+                self._mark_running(tid)
             try:
                 loader_results = runner.run_one(
                     cls,
@@ -495,9 +504,10 @@ class Orchestrator:
                     params_by_role=self._params_by_role,
                 )
                 result = loader_results[spec.integration_role]
-                self._complete(
-                    tid, "succeeded", ingestion_run_id=result.ingestion_run_id
-                )
+                if not resumed:
+                    self._complete(
+                        tid, "succeeded", ingestion_run_id=result.ingestion_run_id
+                    )
             except DatabaseInvalidatedError as exc:
                 # FAIL-STOP. Unlike an ordinary loader failure below, nothing
                 # downstream can run: the project database is dead, so every
@@ -760,6 +770,11 @@ class Orchestrator:
                 ready.extend(sorter.get_ready())
                 while ready and len(in_flight) < max_workers:
                     slug = ready.popleft()
+                    if slug in self._completed_task_keys:
+                        succeeded += 1
+                        terminal.add(slug)
+                        sorter.done(slug)
+                        continue
                     # The planned graph, not the live registry — the same
                     # source the sorter was built from. Asking the registry
                     # here could skip a slug whose edge does not exist in
