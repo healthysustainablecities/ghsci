@@ -52,6 +52,33 @@ _log = logging.getLogger("ghsci.workflow.publication")
 MarkerRepositoryFor = Callable[[str], PhaseOutputMarkerRepository]
 
 
+def validate_required_tasks(
+    workflows: WorkflowRepository, phase: PhaseRunRow
+) -> dict[str, Any]:
+    """Minimum publication gate shared by the implemented phases (ADR D6).
+
+    The legacy executor can report ``partial_success`` for failed indicators.
+    Publication derives success from the durable task rows rather than
+    trusting that aggregate status: every *required* task must have
+    succeeded, and failed optional tasks are the phase's warnings, not vetoes.
+    """
+
+    tasks = workflows.list_tasks(phase.id)
+    incomplete = [
+        task.task_key for task in tasks if task.required and task.status != "succeeded"
+    ]
+    if incomplete:
+        raise RuntimeError(
+            "required tasks did not succeed: " + ", ".join(sorted(incomplete))
+        )
+    if not tasks:
+        raise RuntimeError("phase produced no task execution record")
+    return {
+        "required_tasks": sum(1 for task in tasks if task.required),
+        "succeeded_tasks": sum(1 for task in tasks if task.status == "succeeded"),
+    }
+
+
 class PhasePublisher:
     """Publishes phase outputs across the two databases, recoverably."""
 

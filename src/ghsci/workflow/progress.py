@@ -290,15 +290,24 @@ class _RunNamespace:
         completed_at: datetime,
         error: str | None = None,
     ) -> RunRow:
+        # A run that ended `partial_success` had optional tasks fail. The
+        # phase records those as warnings rather than a status, which is the
+        # whole reason `partial_success` does not exist here — and the durable
+        # task rows, not the aggregate status, say which ones and how many.
+        warnings = [
+            task.task_key
+            for task in self._p._workflows.list_tasks(self._p._phase.id)
+            if not task.required and task.status in ("failed", "skipped")
+        ]
         self._p._workflows.complete_phase(
             self._p._phase.id,
             status=_RUN_TO_PHASE.get(status, "failed"),  # type: ignore[arg-type]
             now=completed_at,
             error=error,
-            # A run that ended `partial_success` had optional tasks fail. The
-            # phase records that as a warning count rather than a status, which
-            # is the whole reason `partial_success` does not exist here.
-            warning_count=1 if status == "partial_success" else 0,
+            warning_count=len(warnings),
+            warning_summary_json=(
+                {"optional_tasks_not_succeeded": sorted(warnings)} if warnings else None
+            ),
         )
         # After the durable write, never before: a workflow advanced on a
         # phase whose terminal state had not committed would plan its successor
@@ -335,9 +344,9 @@ class _TaskNamespace:
                 task_key=task.node_ref,
                 task_kind=task.kind,
                 node_ref=task.node_ref,
-                # Every task the executor plans is required. Optional tasks
-                # arrive with the report phase, which declares its own.
-                required=True,
+                # The planner decides (ADR D6): loaders are required, indicator
+                # failures are warnings on a succeeded phase.
+                required=task.required,
                 status="pending",
                 created_at=now,
             )

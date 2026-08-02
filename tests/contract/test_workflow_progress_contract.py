@@ -101,7 +101,11 @@ def backend(
 
 
 def _task(
-    run_id: Any, key: str, *, depends_on: list[TaskId] | None = None
+    run_id: Any,
+    key: str,
+    *,
+    depends_on: list[TaskId] | None = None,
+    required: bool = True,
 ) -> TaskWrite:
     return TaskWrite(
         id=TaskId(uuid4()),
@@ -109,6 +113,7 @@ def _task(
         kind="loader_step",
         node_ref=key,
         depends_on_task_ids=depends_on or [],
+        required=required,
     )
 
 
@@ -181,21 +186,60 @@ def test_a_full_progress_sequence_reaches_a_succeeded_phase(
     assert [t.status for t in plane.workflow.list_tasks(phase.id)] == ["succeeded"]
 
 
-def test_partial_success_becomes_a_succeeded_phase_with_a_warning(
+def test_partial_success_becomes_a_succeeded_phase_with_warnings(
     backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
 ) -> None:
     """ADR D6: the phase vocabulary has no partial_success.
 
     Collapsing it here is what keeps that promise while the executor still
-    produces the value — an optional GTFS failure must not block indicators.
+    produces the value — an optional indicator failure must not block the
+    phase. The warning count comes from the durable task rows, and it names
+    the tasks so the UI can say *what* degraded, not just that something did.
     """
+    region = _task(phase.id, "region")
+    walk = _task(phase.id, "walkability", required=False)
+    bike = _task(phase.id, "bikeability", required=False)
+    backend.task.bulk_insert_tasks([region, walk, bike])
     backend.run.mark_run_running(phase.id, started_at=NOW)
+    for write in (region, walk, bike):
+        backend.task.transition_ready([write.id])
+        backend.task.mark_task_running(write.id, started_at=NOW)
+    backend.task.complete_task(region.id, status="succeeded", completed_at=NOW)
+    backend.task.complete_task(walk.id, status="succeeded", completed_at=NOW)
+    backend.task.complete_task(bike.id, status="failed", completed_at=NOW, error="boom")
     backend.run.complete_run(phase.id, status="partial_success", completed_at=NOW)
 
     stored = plane.workflow.get_phase(phase.id)
     assert stored is not None
     assert stored.status == "succeeded"
     assert stored.warning_count == 1
+    assert stored.warning_summary_json == {
+        "optional_tasks_not_succeeded": ["bikeability"]
+    }
+
+
+def test_a_failed_required_task_is_not_a_warning(
+    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
+) -> None:
+    """The warning summary counts optional casualties only; a failed required
+    task is the phase's failure, not a footnote on its success."""
+    region = _task(phase.id, "region")
+    backend.task.bulk_insert_tasks([region])
+    backend.run.mark_run_running(phase.id, started_at=NOW)
+    backend.task.transition_ready([region.id])
+    backend.task.mark_task_running(region.id, started_at=NOW)
+    backend.task.complete_task(
+        region.id, status="failed", completed_at=NOW, error="boom"
+    )
+    backend.run.complete_run(
+        phase.id, status="failed", completed_at=NOW, error="region failed"
+    )
+
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.status == "failed"
+    assert stored.warning_count == 0
+    assert stored.warning_summary_json is None
 
 
 def test_a_failed_run_fails_the_phase(

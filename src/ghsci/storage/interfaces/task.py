@@ -73,6 +73,9 @@ class TaskWrite(BaseModel):
     node_ref: str
     depends_on_task_ids: list[TaskId] = []
     status: TaskStatus = "pending"
+    required: bool = True
+    """Whether phase success depends on this task (ADR D6). Optional tasks
+    that fail become warnings on a succeeded phase, not phase failures."""
 
 
 class TaskProgressWriter(Protocol):
