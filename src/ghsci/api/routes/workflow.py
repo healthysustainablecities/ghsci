@@ -37,7 +37,7 @@ from ghsci.storage.interfaces.workflow import (
     WorkflowScope,
 )
 from ghsci.workflow.creation import NothingToDoError, WorkflowRequest, create_workflow
-from ghsci.workflow.freshness import phase_states
+from ghsci.workflow.freshness import desired_fingerprints, phase_states
 from ghsci.workflow.scope import PrerequisiteStaleError, derive_freshness
 
 # Same prefix as every other project-scoped router. Declared here rather
@@ -179,14 +179,18 @@ def create_workflow_run(
         config=draft,
     )
 
+    desired = analysis_state.compute_fingerprints(config)
     freshness_states = phase_states(
         registry=registry,
         outputs=plane.phase_output,
         project_id=project_id,
         scenario_key=body.scenario_id or "",
-        desired=analysis_state.compute_fingerprints(config),
+        desired=desired,
     )
     freshness = derive_freshness(registry, freshness_states)
+    # Stamped onto the phase rows so publication records the fingerprint the
+    # phase was planned against, which is what the next run compares to.
+    fingerprints = desired_fingerprints(registry=registry, desired=desired)
 
     try:
         workflow, phases = create_workflow(
@@ -207,6 +211,7 @@ def create_workflow_run(
             registry=registry,
             freshness=freshness,
             code_version=code_version(),
+            fingerprints=fingerprints,
         )
     except PrerequisiteStaleError as exc:
         # Translated at the boundary: the domain error knows the phase graph,

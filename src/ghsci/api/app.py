@@ -18,8 +18,8 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import NoReturn
-from uuid import uuid4
+from typing import Any, NoReturn
+from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -494,6 +494,7 @@ def create_app_from_deployment(
     # fail clearly, which beats a router that silently is not there.
     from ghsci.api.run_launcher import LaunchContext
     from ghsci.code_version import code_version
+    from ghsci.storage.ids import ProjectId
     from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.workflow.engine import WorkflowExecutionEngine
     from ghsci.workflow.launchers import make_launcher
@@ -502,6 +503,7 @@ def create_app_from_deployment(
         indicator_thunks,
     )
     from ghsci.workflow.progress import WorkflowProgressBackend
+    from ghsci.workflow.publication import PhasePublisher
     from ghsci.workflow.recovery import WorkflowReconciler
     from ghsci.workflow.registry import build_default_registry
 
@@ -531,6 +533,42 @@ def create_app_from_deployment(
         data_preparation=dict(_wired), indicator_computation=dict(_wired)
     )
     app.state.phase_registry = registry
+
+    publisher = PhasePublisher(
+        workflows=control_plane.workflow,
+        outputs=control_plane.phase_output,
+        events=control_plane.workflow_event,
+        registry=registry,
+        # The marker lives in the project's own database, because that is where
+        # the analytical state it attests to lives. Resolved per call rather
+        # than cached: the data-preparation subprocess takes the project's
+        # exclusive writer lock, so a handle held across a phase would be the
+        # wrong one by the time publication needs it.
+        markers_for=lambda project_id: (
+            manager.open_global_backend()
+            .open_project_backend(ProjectId(UUID(project_id)))
+            .phase_output_marker
+        ),
+    )
+
+    def _publish_phase(workflow: Any, phase: Any) -> None:
+        """Publish one succeeded phase.
+
+        The fingerprint is the one stamped when the workflow was planned. A
+        phase that somehow has none publishes an empty string rather than
+        nothing — a published output with no fingerprint compares unequal to
+        every desired one, so the next run recomputes it, which is the safe
+        direction to be wrong in.
+        """
+
+        publisher.publish(
+            phase,
+            project_id=workflow.project_id,
+            scenario_id=workflow.scenario_id,
+            scenario_key=workflow.scenario_key,
+            input_fingerprint=phase.desired_input_fingerprint or "",
+        )
+
     app.state.workflow_engine = WorkflowExecutionEngine(
         workflows=control_plane.workflow,
         events=control_plane.workflow_event,
@@ -561,6 +599,7 @@ def create_app_from_deployment(
             },
         ),
         boot_id=app.state.process_boot_id,
+        publish=_publish_phase,
     )
     app.state.workflow_reconciler = WorkflowReconciler(
         workflows=control_plane.workflow,

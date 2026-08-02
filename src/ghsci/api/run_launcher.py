@@ -204,14 +204,22 @@ def fail_owned_run(
     Pre-dispatch, so there is no event bus yet (``bus=None``): :func:`finalize_run`
     does just the durable best-effort ``complete_run`` here — the same terminal
     write the orchestrator + worker supervisor use (on failure it strands
-    ``pending`` until startup reconciliation, logged there)."""
-    finalize_run(
-        run_repo=backend.run,
-        bus=None,
-        run_id=run_row.id,
-        status="failed",
-        error=f"{label}: {type(exc).__name__}: {exc}",
-    )
+    ``pending`` until startup reconciliation, logged there).
+
+    ``run_row`` is ``None`` on the workflow path, where the phase run is the
+    execution record and the engine fails it from the re-raised exception. There
+    is nothing to mark here, and marking it anyway is worse than doing nothing:
+    dereferencing the absent row raises out of the failure handler and replaces
+    the real setup error with an ``AttributeError``. Cleanup still runs — the
+    staged files exist whether or not a run row does."""
+    if run_row is not None:
+        finalize_run(
+            run_repo=backend.run,
+            bus=None,
+            run_id=run_row.id,
+            status="failed",
+            error=f"{label}: {type(exc).__name__}: {exc}",
+        )
     if cleanup is not None:
         cleanup()
 

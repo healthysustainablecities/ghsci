@@ -71,6 +71,7 @@ def create_workflow(
     registry: PhaseRegistry,
     freshness: dict[str, Freshness],
     code_version: str,
+    fingerprints: dict[str, str | None] | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[WorkflowRunRow, list[PhaseRunRow]]:
     """Plan and persist one workflow.
@@ -150,7 +151,13 @@ def create_workflow(
             # The engine promotes each in turn, so this only has to be the
             # honest starting state, not a running commentary.
             status="pending" if index == 0 else "blocked",
-            desired_input_fingerprint=None,
+            # Stamped at creation, from the same derivation the freshness
+            # comparison just used. It has to be the plan's own value rather
+            # than one computed when the phase finishes: a phase that publishes
+            # a fingerprint taken at completion records what the config had
+            # become by then, and the next run compares against an input this
+            # one never actually ran on.
+            desired_input_fingerprint=(fingerprints or {}).get(key),
             created_at=created_at,
         )
         for index, key in enumerate(selected)
