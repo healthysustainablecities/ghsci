@@ -583,12 +583,26 @@ class WorkerSupervisor:
         backend: GlobalBackend,
         bus: Any | None,
         timeout_s: float | None = None,
+        on_exit: Callable[[WorkerHandle], None] | None = None,
     ) -> WorkerHandle:
         """Spawn + track an apply worker. The handle removes itself from the map
         when its run reaches a terminal state (via the reader thread's
-        ``on_done``)."""
+        ``on_done``).
+
+        ``on_exit`` runs after the subprocess has been **reaped**, not when it
+        reports its terminal status. The two moments differ by however long the
+        worker takes to shut down, and in that window it still holds the
+        project database's exclusive writer lock — so anything that opens the
+        project database has to wait for this one, not for the status.
+        """
+
+        def _done(handle: WorkerHandle) -> None:
+            self._forget(handle)
+            if on_exit is not None:
+                on_exit(handle)
+
         handle = self._spawn(
-            job, backend=backend, bus=bus, on_done=self._forget, timeout_s=timeout_s
+            job, backend=backend, bus=bus, on_done=_done, timeout_s=timeout_s
         )
         with self._lock:
             # Completion-before-registration guard: ``spawn_worker`` starts the

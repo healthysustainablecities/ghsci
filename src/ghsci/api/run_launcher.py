@@ -310,6 +310,16 @@ def launch_run(
                 backend=progress_backend or backend,
                 bus=context.event_bus,
                 timeout_s=_timeout_s,
+                # After the process is REAPED, not when it reports terminal.
+                # Between those two moments it still holds the project
+                # database's exclusive writer lock, and everything advancement
+                # does next needs that database — publication writes the marker
+                # into it, and the next phase opens it.
+                on_exit=(
+                    (lambda _handle: progress_backend.advance_now())
+                    if progress_backend is not None
+                    else None
+                ),
             )
         except Exception as exc:
             fail_owned_run(backend, run_row, "worker_spawn", exc, cleanup=cleanup)

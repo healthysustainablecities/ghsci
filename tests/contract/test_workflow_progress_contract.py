@@ -305,3 +305,61 @@ def test_a_failing_advance_does_not_break_finalization(
     stored = plane.workflow.get_phase(phase.id)
     assert stored is not None
     assert stored.status == "succeeded"
+
+
+def test_a_subprocess_phase_does_not_advance_when_it_reports_terminal(
+    plane: SqliteControlPlane, phase: PhaseRunRow, project: str
+) -> None:
+    """The lock window, found on the first chain that got far enough to try it.
+
+    A worker reports RunComplete and then takes its time exiting, and until it
+    has exited it still holds the project database's exclusive writer lock.
+    Everything advancement does next wants that database — publication writes
+    the marker into it, and the in-process indicator phase opens it — so
+    advancing on the report rather than on the exit fails with DbLockedError.
+
+    The phase still goes terminal here. Only the signal waits.
+    """
+    advanced: list[str] = []
+    backend = WorkflowProgressBackend(
+        workflows=plane.workflow,
+        phase=phase,
+        project_id=project,
+        config_snapshot_id=None,
+        code_version="v1",
+        on_phase_terminal=advanced.append,
+        advance_on_terminal=False,
+    )
+
+    backend.run.mark_run_running(phase.id, started_at=NOW)
+    backend.run.complete_run(phase.id, status="succeeded", completed_at=NOW)
+
+    assert advanced == [], "the process still holds the project database"
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.status == "succeeded", "durable regardless"
+
+    backend.advance_now()
+    assert advanced == [phase.id]
+
+
+def test_a_deferred_advance_that_raises_does_not_escape(
+    plane: SqliteControlPlane, phase: PhaseRunRow, project: str
+) -> None:
+    """advance_now runs on the supervisor's reaper thread, where an escaping
+    exception would take out worker teardown rather than one workflow."""
+
+    def explode(_phase_id: str) -> None:
+        raise RuntimeError("engine unavailable")
+
+    backend = WorkflowProgressBackend(
+        workflows=plane.workflow,
+        phase=phase,
+        project_id=project,
+        config_snapshot_id=None,
+        code_version="v1",
+        on_phase_terminal=explode,
+        advance_on_terminal=False,
+    )
+
+    backend.advance_now()

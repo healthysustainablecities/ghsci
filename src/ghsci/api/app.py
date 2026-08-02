@@ -576,7 +576,7 @@ def create_app_from_deployment(
         launch=make_launcher(
             context=LaunchContext.from_app_state(app.state),
             backend=manager.open_global_backend(),
-            progress_for=lambda workflow, phase: WorkflowProgressBackend(
+            progress_for=lambda workflow, phase, use_worker: WorkflowProgressBackend(
                 workflows=control_plane.workflow,
                 phase=phase,
                 project_id=workflow.project_id,
@@ -584,6 +584,9 @@ def create_app_from_deployment(
                 code_version=code_version(),
                 incidents=control_plane.incident,
                 on_phase_terminal=_advance,
+                # A subprocess still holds the project database when it reports
+                # terminal; the supervisor fires this once it has exited.
+                advance_on_terminal=not use_worker,
             ),
             thunks_for={
                 "data_preparation": data_preparation_thunks(
