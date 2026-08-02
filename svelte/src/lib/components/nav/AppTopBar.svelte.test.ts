@@ -17,7 +17,30 @@ vi.mock('$app/state', () => ({ page: pageState }));
 import AppTopBarHarness from './AppTopBarHarness.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { topbar } from '$lib/stores/topbar.svelte';
-import { activeRun } from '$lib/stores/activeRun.svelte';
+import { workflowActivity } from '$lib/workflow/activity.svelte';
+
+let workflowResponse: unknown = null;
+const RUNNING_WORKFLOW = {
+	workflow_run_id: 'wf1',
+	status: 'running',
+	scope: 'required',
+	target_phase: 'indicator_computation',
+	error: null,
+	phases: [
+		{
+			id: 'ph1',
+			phase_key: 'indicator_computation',
+			position: 100,
+			status: 'running',
+			tasks_total: 10,
+			tasks_succeeded: 3,
+			warning_count: 0,
+			error: null,
+			freshness: 'missing',
+			tasks: []
+		}
+	]
+};
 
 const PROJECTS = [
 	{ project_id: 'p1', codename: 'alpha', name: 'Alpha City', created_at: '2026-01-01T00:00:00Z' },
@@ -46,7 +69,10 @@ beforeEach(() => {
 	// URL-aware: projectsQuery hits /projects; the Results gate reads BOTH the
 	// indicators listing (renderable?) and analysis-state (current?). All return the
 	// openapi-fetch `{ data, error }` shape.
+	workflowResponse = null;
 	get.mockImplementation((url: string) => {
+		if (url === '/api/v1/projects/{project_id}/workflow-state')
+			return Promise.resolve({ data: workflowResponse, error: undefined });
 		if (url === '/api/v1/projects') return Promise.resolve({ data: PROJECTS, error: undefined });
 		if (url === '/api/v1/projects/{project_id}/indicators')
 			return Promise.resolve({
@@ -71,8 +97,7 @@ beforeEach(() => {
 	projectStore.id = 'p1';
 	projectStore.config = { ...projectStore.config, name: 'Alpha City', codename: 'alpha' };
 	topbar.clear();
-	activeRun.clear();
-	activeRun.lastFinished = null;
+	workflowActivity.state = null;
 	pageState.url.pathname = '/projects/p1/analysis';
 });
 
@@ -174,18 +199,14 @@ test('no project open → only the brand (no section nav, no switcher)', async (
 
 test('a run in flight shows the badge on a route that does NOT own it', async () => {
 	pageState.url.pathname = '/projects/p1/settings/general'; // does not own any run
-	activeRun.runId = 'r1';
-	activeRun.kind = 'indicator_computation';
-	activeRun.status = 'running';
+	workflowResponse = RUNNING_WORKFLOW;
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('run-badge')).toBeInTheDocument();
 });
 
 test('the badge is suppressed on the route that OWNS the run (no duplicate)', async () => {
 	pageState.url.pathname = '/projects/p1/analysis'; // the indicator run's owner route
-	activeRun.runId = 'r1';
-	activeRun.kind = 'indicator_computation';
-	activeRun.status = 'running';
+	workflowResponse = RUNNING_WORKFLOW;
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	expect(screen.getByTestId('run-badge').query()).toBeNull();
 });
@@ -201,9 +222,7 @@ test('clicking the run badge always routes to the analysis workspace', async () 
 	// depending on which internal phase happened to be in flight when they clicked.
 	// A route that does not own an apply run, so the global badge renders.
 	pageState.url.pathname = '/projects/p1/settings/general';
-	activeRun.runId = 'r1';
-	activeRun.status = 'running';
-	activeRun.kind = 'data_preparation';
+	workflowResponse = RUNNING_WORKFLOW;
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByTestId('run-badge').click();
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
@@ -213,9 +232,7 @@ test('an apply run on /analysis is owned there (no duplicate badge)', async () =
 	// Regression: /indicators chains apply→indicators and shows the apply phase
 	// inline, so the global badge must stay hidden (else two run pills).
 	pageState.url.pathname = '/projects/p1/analysis';
-	activeRun.runId = 'r1';
-	activeRun.kind = 'data_preparation';
-	activeRun.status = 'running';
+	workflowResponse = RUNNING_WORKFLOW;
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	expect(screen.getByTestId('run-badge').query()).toBeNull();
 });

@@ -22,12 +22,13 @@ from ghsci.api import create_app
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import attach_workflow_plane
 
 
 @contextmanager
 def _seeded(tmp_path: Path) -> Iterator[tuple[TestClient, Any, ProjectId]]:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(attach_workflow_plane(create_app(backend), tmp_path))
         pid = ProjectId(uuid4())
         cfg = make_project_config()
         backend.project_config.save_intent(pid, cfg)
@@ -37,24 +38,17 @@ def _seeded(tmp_path: Path) -> Iterator[tuple[TestClient, Any, ProjectId]]:
 @pytest.mark.e2e
 def test_region_blocked_only_while_subprocess_holds_db(tmp_path: Path) -> None:
     with _seeded(tmp_path) as (client, backend, pid):
-        snap = backend.project_config.create_snapshot(
-            pid, make_project_config(), source="api", code_version="t"
-        )
-        run = backend.run.open_run(  # pending ⇒ in-flight
-            project_id=pid,
-            config_snapshot_id=snap.id,
-            kind="data_preparation",
-            intent_json={},
-            scenario_id=None,
-            created_by="t",
-            code_version="t",
-        )
+        from uuid import UUID as _UUID
+
+        from tests._support.workflow_plane import open_running_data_preparation
+
+        phase = open_running_data_preparation(client.app.state.control_plane, pid)
         # In flight but NO subprocess holds the DB → the guard passes; the
         # endpoint opens the DB and (no region feature) returns a normal 404,
         # NOT 409.
         assert client.get(f"/api/v1/projects/{pid}/region").status_code == 404
         # A subprocess ingest holds the file cross-process → 409 until it exits.
-        client.app.state.worker_supervisor._workers[run.id] = object()  # noqa: SLF001
+        client.app.state.worker_supervisor._workers[_UUID(phase.id)] = object()  # noqa: SLF001
         resp = client.get(f"/api/v1/projects/{pid}/region")
         assert resp.status_code == 409, resp.text
         assert resp.json()["code"] == "pipeline_running"

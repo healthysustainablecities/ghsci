@@ -7,7 +7,7 @@ import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
-import { activeRun } from '$lib/stores/activeRun.svelte';
+import { workflowActivity } from '$lib/workflow/activity.svelte';
 import type { components } from '$lib/api/schema';
 
 export type IndicatorListItem = components['schemas']['IndicatorListItem'];
@@ -73,8 +73,8 @@ export type IndicatorRun = {
 export function projectIndicatorsQuery(projectId: () => string) {
 	return createQuery(() => {
 		const computeRunning =
-			activeRun.running &&
-			(activeRun.kind === 'indicator_computation' || activeRun.kind === 'report_generation');
+			workflowActivity.phaseKey === 'indicator_computation' ||
+			workflowActivity.phaseKey === 'report_generation';
 		return {
 			queryKey: queryKeys.projectIndicators(projectId()),
 			enabled: browser && !!projectId(),

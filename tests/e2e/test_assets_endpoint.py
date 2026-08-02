@@ -19,12 +19,13 @@ from ghsci.api import create_app
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import attach_workflow_plane
 
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+        yield TestClient(attach_workflow_plane(create_app(backend), tmp_path))
 
 
 def _seed_project(backend: GlobalBackend, pid: str) -> None:
@@ -176,24 +177,13 @@ def test_assets_listing_readable_unless_subprocess_holds_db(client: TestClient) 
     backend = client.app.state.backend
     _seed_project(backend, pid)
     cfg_pid = ProjectId(UUID(pid))
-    from ghsci.testing import make_project_config
+    from tests._support.workflow_plane import open_running_data_preparation
 
-    snap = backend.project_config.create_snapshot(
-        cfg_pid, make_project_config(), source="api", code_version="t"
-    )
-    run = backend.run.open_run(
-        project_id=cfg_pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    # No subprocess holds the DB → readable (200), even with a run in flight.
+    phase = open_running_data_preparation(client.app.state.control_plane, cfg_pid)
+    # No subprocess holds the DB → readable (200), even with a phase in flight.
     assert client.get(f"/api/v1/projects/{pid}/assets").status_code == 200
     # A subprocess ingest holds the file cross-process → 409 until it exits.
-    client.app.state.worker_supervisor._workers[run.id] = object()  # noqa: SLF001
+    client.app.state.worker_supervisor._workers[UUID(phase.id)] = object()  # noqa: SLF001
     blocked = client.get(f"/api/v1/projects/{pid}/assets")
     assert blocked.status_code == 409
     assert blocked.json()["code"] == "pipeline_running"

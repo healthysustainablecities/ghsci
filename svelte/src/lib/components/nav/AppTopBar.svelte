@@ -14,11 +14,13 @@
 	import { projectsQuery } from '$lib/api/queries';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { analysisStateQuery, resultsExist } from '$lib/api/analysis';
-	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
+	import { isWorkflowTerminal, projectWorkflowStateQuery } from '$lib/api/workflow';
+	import { queryKeys } from '$lib/api/queryKeys';
+	import { useQueryClient } from '@tanstack/svelte-query';
+	import { workflowActivity } from '$lib/workflow/activity.svelte';
 	import { navSections, isActive, type NavSection } from '$lib/nav/sections';
 	import { projectPath } from '$lib/nav/paths';
 	import { topbar } from '$lib/stores/topbar.svelte';
-	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import HelpMenu from '$lib/components/nav/HelpMenu.svelte';
 
@@ -46,34 +48,51 @@
 		await projectStore.open(p.project_id, { name: p.name, codename: p.codename });
 	}
 
-	// The page that OWNS the running run shows its own inline progress (the update /
-	// refresh button, or Explore's building view), so the global badge would be a
-	// duplicate there — show it only on OTHER routes (cross-route tracking).
-	// /indicators owns data-preparation runs too: Compute chains preparation→indicators, so
-	// the page shows the ingest phase inline (it FOLLOWs {apply, indicator_computation}). Must
-	// stay in sync with the indicators page's FOLLOWED set or the badge double-renders.
-	// With ONE workspace this collapses: /analysis owns every run kind (it shows the
-	// per-step checklist and the failure detail inline), and /data owns the applies
-	// its own refresh action starts.
-	const RUN_OWNER_ROUTES: Record<string, string[]> = {
-		indicator_computation: ['analysis'],
-		analysis: ['analysis'],
-		report_generation: ['analysis'],
-		data_preparation: ['analysis', 'data'],
-		partial_data_preparation: ['analysis', 'data']
-	};
-	const showRunBadge = $derived(
-		activeRun.running &&
-			!(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? [])
-				.map((r) => projectPath(projectStore.id, r))
-				.includes(page.url.pathname)
-	);
+	// The ONE workflow poll that survives navigation (same cache key as the
+	// dashboard/analysis pages' — TanStack dedups, so the bar is another reader,
+	// not a second fetch). It feeds the app-wide activity store the query
+	// refetch gates read, and fires the scoped invalidation when a run this
+	// shell watched reaches terminal — so a run started from the dashboard
+	// refreshes every read model even if no page-level effect is mounted.
+	const projectWorkflow = projectWorkflowStateQuery(() => projectStore.id || null);
+	const qc = useQueryClient();
+	$effect(() => {
+		// undefined = not yet resolved (initial load / key change): keep what we
+		// have rather than blanking the app-wide signal. null = the server said
+		// "no workflow", which IS a real answer.
+		if (projectWorkflow.data !== undefined) workflowActivity.state = projectWorkflow.data;
+	});
+	let watchedRunId: string | null = null;
+	$effect(() => {
+		const wf = projectWorkflow.data;
+		const pid = projectStore.id;
+		if (!wf || !pid) return;
+		if (!isWorkflowTerminal(wf.status)) {
+			watchedRunId = wf.workflow_run_id;
+			return;
+		}
+		if (watchedRunId !== wf.workflow_run_id) return;
+		watchedRunId = null;
+		for (const key of [
+			queryKeys.analysisState(pid),
+			queryKeys.layers(pid),
+			queryKeys.layerGeojsonForProject(pid),
+			queryKeys.projectIndicators(pid),
+			queryKeys.resultValuesForProject(pid),
+			queryKeys.projectAssets(pid)
+		]) {
+			void qc.invalidateQueries({ queryKey: key });
+		}
+	});
 
-	// Badge progress via the SAME shared binding the dashboard cards use — the
-	// authoritative read-model (`indicators`, polled live during a compute) for
-	// indicator runs, task steps for applies. So the badge can never disagree with
-	// the page's bar or the dashboard card.
-	const runProg = activeRunProgress(() => indicators.data?.items ?? []);
+	// The pages that own inline progress (/analysis shows the checklist, /data
+	// its refresh pill) don't need the global badge duplicating it; every other
+	// route gets the cross-route indicator.
+	const OWNER_ROUTES = ['analysis', 'data'];
+	const showRunBadge = $derived(
+		workflowActivity.running &&
+			!OWNER_ROUTES.map((r) => projectPath(projectStore.id, r)).includes(page.url.pathname)
+	);
 </script>
 
 <header class="bg-background flex h-12 shrink-0 items-center gap-4 border-b px-4">
@@ -178,9 +197,9 @@
 					 mid-run never changes the indicator's appearance. Shown on routes that
 					 DON'T own the run so the background job is followable from anywhere. -->
 				<RunIndicator
-					label={activeRun.label}
-					done={runProg.count}
-					total={runProg.total}
+					label="Running analysis"
+					done={workflowActivity.phase?.tasks_succeeded ?? 0}
+					total={workflowActivity.phase?.tasks_total ?? 0}
 					data-testid="run-badge"
 					title="The analysis is running in the background — click to view progress"
 					onclick={() => goto(projectPath(projectStore.id, 'analysis'))}
