@@ -6,6 +6,8 @@
 // user wants and the workflow decides which phases that implies.
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
+import { queryKeys } from '$lib/api/queryKeys';
+import type { components } from '$lib/api/schema';
 
 export type WorkflowScope = 'required' | 'phase_only' | 'through_descendants';
 
@@ -17,36 +19,12 @@ export type WorkflowStartRequest = {
 	stop_after_phase?: boolean;
 };
 
-export type WorkflowPhase = {
-	id: string;
-	phase_key: string;
-	position: number;
-	status: string;
-	tasks_total: number;
-	tasks_succeeded: number;
-	warning_count: number;
-	error: string | null;
-	freshness: string;
-	tasks: WorkflowTask[];
-};
-
-export type WorkflowTask = {
-	id: string;
-	task_key: string;
-	task_kind: string;
-	node_ref: string;
-	required: boolean;
-	status: string;
-	current_attempt_number: number;
-	error: string | null;
-};
-
-export type WorkflowState = {
-	workflow_run_id: string;
-	status: string;
-	phases: WorkflowPhase[];
-	error?: string | null;
-};
+// Generated types are the contract: hand-mirrored copies had already drifted
+// (they lacked scope/target_phase), and every future route change now fails
+// svelte-check instead of silently disagreeing.
+export type WorkflowState = components['schemas']['WorkflowStateResponse'];
+export type WorkflowPhase = components['schemas']['PhaseSummary'];
+export type WorkflowTask = components['schemas']['TaskSummary'];
 
 /** Statuses after which nothing more will happen without another request. */
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
@@ -76,46 +54,64 @@ export async function cancelWorkflow(workflowRunId: string) {
 	});
 }
 
-/** Poll one workflow until it stops.
+/** Active workflow, or the latest completed workflow, for a project.
  *
- *  Reads durable state rather than accumulating deltas: a client that
- *  reconnects, or was never connected, gets the same answer as one that watched
- *  throughout — which is the property that makes closing the tab harmless. */
-export function workflowStateQuery(workflowRunId: () => string | null) {
-	return createQuery<WorkflowState | null>(() => ({
-		queryKey: ['workflow-run', workflowRunId()],
-		enabled: workflowRunId() !== null,
-		refetchInterval: (query: { state: { data?: WorkflowState | null } }) =>
-			isWorkflowTerminal(query.state.data?.status) ? false : 1500,
-		queryFn: async (): Promise<WorkflowState | null> => {
-			const id = workflowRunId();
-			if (!id) return null;
-			const { data, error } = await api.GET('/api/v1/workflow-runs/{workflow_run_id}', {
-				params: { path: { workflow_run_id: id } }
-			});
-			if (error || !data) return null;
-			return data as WorkflowState;
-		}
-	}));
+ * The single always-on source of truth: reattachment after reload, the live
+ * status bar, and the durable timeline when nothing runs. Summary only — task
+ * counts, no task rows; the inspector's detail query carries those.
+ *
+ * Polling stops at terminal (the row is immutable; a start/cancel invalidates
+ * the key), and errors surface as `isError` instead of collapsing into the
+ * same null as "no workflow" — a 503 must not render as a confident
+ * "Not started" with an enabled run button. */
+export function projectWorkflowStateQuery(projectId: () => string | null) {
+	return createQuery<WorkflowState | null>(() => {
+		const id = projectId();
+		return {
+			queryKey: queryKeys.projectWorkflowState(id ?? ''),
+			enabled: !!id,
+			refetchInterval: (query: { state: { data?: WorkflowState | null } }) => {
+				const current = query.state.data;
+				if (!current || isWorkflowTerminal(current.status)) return false;
+				return 1500;
+			},
+			queryFn: async (): Promise<WorkflowState | null> => {
+				if (!id) return null;
+				const { data, error } = await api.GET(
+					'/api/v1/projects/{project_id}/workflow-state',
+					{ params: { path: { project_id: id } } }
+				);
+				if (error) throw error;
+				return data ?? null;
+			}
+		};
+	});
 }
 
-/** Active workflow, or the latest completed workflow, for a project.
- * This is both the reattachment source after reload and the durable timeline
- * shown when no work is running. */
-export function projectWorkflowStateQuery(projectId: () => string | null) {
-	return createQuery<WorkflowState | null>(() => ({
-		queryKey: ['project-workflow-state', projectId()],
-		enabled: projectId() !== null,
-		refetchInterval: (query: { state: { data?: WorkflowState | null } }) =>
-			query.state.data && !isWorkflowTerminal(query.state.data.status) ? 1500 : 5000,
-		queryFn: async (): Promise<WorkflowState | null> => {
-			const id = projectId();
-			if (!id) return null;
-			const { data, error } = await api.GET('/api/v1/projects/{project_id}/workflow-state', {
-				params: { path: { project_id: id } }
-			});
-			if (error) return null;
-			return (data as WorkflowState | null | undefined) ?? null;
-		}
-	}));
+/** Full per-task detail for one workflow — the opened inspector's query.
+ *
+ * `enabled` gates on the inspector actually being open, so the task rows are
+ * fetched and polled only while someone is looking at them. */
+export function workflowRunDetailQuery(
+	workflowRunId: () => string | null,
+	open: () => boolean
+) {
+	return createQuery<WorkflowState | null>(() => {
+		const id = workflowRunId();
+		return {
+			queryKey: queryKeys.workflowRun(id ?? ''),
+			enabled: !!id && open(),
+			refetchInterval: (query: { state: { data?: WorkflowState | null } }) =>
+				isWorkflowTerminal(query.state.data?.status ?? undefined) ? false : 1500,
+			queryFn: async (): Promise<WorkflowState | null> => {
+				if (!id) return null;
+				const { data, error } = await api.GET(
+					'/api/v1/workflow-runs/{workflow_run_id}',
+					{ params: { path: { workflow_run_id: id } } }
+				);
+				if (error) throw error;
+				return data ?? null;
+			}
+		};
+	});
 }

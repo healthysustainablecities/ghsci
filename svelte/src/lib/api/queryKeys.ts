@@ -37,5 +37,8 @@ export const queryKeys = {
 	projectIndicatorsAll: () => ['project-indicators'] as const,
 
 	projectAssets: (projectId: string) => ['project-assets', projectId] as const,
-	analysisState: (projectId: string) => ['analysis-state', projectId] as const
+	analysisState: (projectId: string) => ['analysis-state', projectId] as const,
+
+	projectWorkflowState: (projectId: string) => ['project-workflow-state', projectId] as const,
+	workflowRun: (workflowRunId: string) => ['workflow-run', workflowRunId] as const
 };

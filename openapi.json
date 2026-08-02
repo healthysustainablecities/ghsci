@@ -11,7 +11,7 @@
           "workflow"
         ],
         "summary": "Get Project Workflow State",
-        "description": "The project's active workflow, or its latest terminal workflow.\n\nReturning terminal state keeps the phase timeline useful after completion;\na reload must not erase the user's execution history from the Analysis UI.",
+        "description": "The project's active workflow, or its latest terminal workflow.\n\nReturning terminal state keeps the phase timeline useful after completion;\na reload must not erase the user's execution history from the Analysis UI.\n\nThis is the always-on summary poll: task *counts* per phase, no task rows\n\u2014 the per-run detail endpoint carries those for the opened inspector.",
         "operationId": "get_project_workflow_state_api_v1_projects__project_id__workflow_state_get",
         "parameters": [
           {
@@ -131,7 +131,7 @@
           "workflow"
         ],
         "summary": "Get Workflow Run",
-        "description": "The durable state of one workflow.\n\nRead from the control plane, not from process memory, so a client that\nreconnects after a restart \u2014 or one that was never connected \u2014 sees the same\nanswer as one that watched the whole thing.",
+        "description": "The durable state of one workflow, with full per-task detail.\n\nRead from the control plane, not from process memory, so a client that\nreconnects after a restart \u2014 or one that was never connected \u2014 sees the same\nanswer as one that watched the whole thing. Polled only while the task\ninspector is open, which is why the task rows ride here and not on the\nproject summary.",
         "operationId": "get_workflow_run_api_v1_workflow_runs__workflow_run_id__get",
         "parameters": [
           {

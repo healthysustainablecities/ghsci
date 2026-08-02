@@ -15,7 +15,7 @@
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import {
 		startWorkflow,
-		workflowStateQuery,
+		workflowRunDetailQuery,
 		projectWorkflowStateQuery,
 		cancelWorkflow,
 		isWorkflowTerminal,
@@ -273,22 +273,23 @@
 	// nobody to resume it. That is now fixed rather than described — a workflow
 	// owns the sequence, survives this tab, and resumes after an API restart.
 	//
-	// So there is no `awaitingCompute`, no `chainRemaining`, and no effect that
-	// launches anything. This component starts a workflow and then only watches.
-	/** The workflow this page is following, if it started one. */
-	let workflowRunId = $state<string | null>(null);
-	$effect(() => {
-		const active = projectWorkflow.data;
-		if (!workflowRunId && active && !isWorkflowTerminal(active.status)) {
-			workflowRunId = active.workflow_run_id;
-			workflowSettled = false;
-		}
-	});
-	// Durable state, polled. Not a delta stream: a reload mid-workflow has to
-	// land on the same answer as a tab that watched throughout, which is the
-	// property that makes closing this one harmless.
-	const workflow = workflowStateQuery(() => workflowRunId);
-	let workflowSettled = $state(false);
+	// One poller, not two. The per-project summary query is the single source
+	// of truth (reattachment, live progress, durable timeline); a second
+	// per-run query returned byte-identical state and its latched id survived
+	// project switches — rendering, and cancelling, another project's run.
+	const observedWorkflow = $derived(projectWorkflow.data ?? null);
+	const activeObservedWorkflow = $derived(
+		observedWorkflow && !isWorkflowTerminal(observedWorkflow.status) ? observedWorkflow : null
+	);
+	// Per-task detail rides a separate query that only exists while the
+	// inspector is open — the always-on poll carries counts, not rows.
+	const workflowDetail = workflowRunDetailQuery(
+		() => observedWorkflow?.workflow_run_id ?? null,
+		() => workflowInspectorOpen
+	);
+	const detailTasksByPhase = $derived(
+		new Map((workflowDetail.data?.phases ?? []).map((phase) => [phase.phase_key, phase.tasks ?? []]))
+	);
 	let cancellingWorkflow = $state(false);
 	async function requestWorkflowCancellation() {
 		const id = activeObservedWorkflow?.workflow_run_id;
@@ -301,10 +302,6 @@
 			cancellingWorkflow = false;
 		}
 	}
-	const observedWorkflow = $derived(workflow.data ?? projectWorkflow.data ?? null);
-	const activeObservedWorkflow = $derived(
-		observedWorkflow && !isWorkflowTerminal(observedWorkflow.status) ? observedWorkflow : null
-	);
 	const workflowSteps = $derived(
 		(observedWorkflow?.phases ?? []).map((phase) => ({
 			key: phase.phase_key,
@@ -320,7 +317,9 @@
 			tasksSucceeded: phase.tasks_succeeded,
 			warningCount: phase.warning_count,
 			error: phase.error,
-			tasks: (phase.tasks ?? []).map((task) => ({
+			// Rows come from the inspector's detail query; the summary poll
+			// deliberately carries none.
+			tasks: (detailTasksByPhase.get(phase.phase_key) ?? []).map((task) => ({
 				key: task.task_key,
 				label: task.node_ref.replaceAll('_', ' ').replaceAll('-', ' '),
 				status: task.status,
@@ -390,15 +389,43 @@
 				: 'Not started'
 	);
 
+	// What the workflow produced, now visible to every read model — scoped to
+	// the keys this POST can actually affect. The unkeyed invalidateQueries()
+	// this replaces refetched the entire cache (layer GeoJSON included) and
+	// immediately re-fired the workflow pollers it was reacting to.
+	function invalidateWorkflowOutputs() {
+		const pid = projectStore.id;
+		if (!pid) return;
+		for (const key of [
+			queryKeys.analysisState(pid),
+			queryKeys.layers(pid),
+			queryKeys.layerGeojsonForProject(pid),
+			queryKeys.projectIndicators(pid),
+			queryKeys.resultValuesForProject(pid),
+			queryKeys.projectAssets(pid),
+			queryKeys.projectWorkflowState(pid)
+		]) {
+			void qc.invalidateQueries({ queryKey: key });
+		}
+	}
+
+	// Announce only transitions this tab actually watched: a run adopted while
+	// non-terminal, later observed terminal. Keyed by run id, so a mount onto
+	// last week's finished workflow stays silent and a second run re-arms.
+	let watchedRunId: string | null = null;
 	$effect(() => {
-		const status = workflow.data?.status;
-		if (!isWorkflowTerminal(status) || workflowSettled) return;
-		// Disarm before doing anything, so a re-render cannot re-announce it.
-		workflowSettled = true;
-		if (status === 'succeeded') toast.success('Analysis finished.');
-		else if (status === 'failed') toast.error(workflow.data?.error ?? 'The analysis failed.');
-		// Everything the workflow produced is now visible to the read models.
-		void qc.invalidateQueries();
+		const wf = projectWorkflow.data;
+		if (!wf) return;
+		if (!isWorkflowTerminal(wf.status)) {
+			watchedRunId = wf.workflow_run_id;
+			return;
+		}
+		if (watchedRunId !== wf.workflow_run_id) return;
+		watchedRunId = null;
+		if (wf.status === 'succeeded') toast.success('Analysis finished.');
+		else if (wf.status === 'failed') toast.error(wf.error ?? 'The analysis failed.');
+		else if (wf.status === 'cancelled') toast.info('Analysis cancelled.');
+		invalidateWorkflowOutputs();
 	});
 
 	async function launchWorkflow(body: WorkflowStartRequest = {}) {
@@ -415,8 +442,10 @@
 				toast.success('Everything is already up to date.');
 				return;
 			}
-			workflowSettled = false;
-			workflowRunId = started.workflow_run_id;
+			// Adopt the new run now rather than at the idle poll cadence.
+			void qc.invalidateQueries({
+				queryKey: queryKeys.projectWorkflowState(projectStore.id)
+			});
 		} finally {
 			updating = false;
 		}

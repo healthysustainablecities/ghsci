@@ -369,6 +369,15 @@ class WorkflowRepository(Protocol):
         """Phases whose publication a crash left mid-flight."""
         ...
 
+    def count_task_stats(self, workflow_run_id: str) -> dict[str, tuple[int, int]]:
+        """``{phase_run_id: (total, succeeded)}`` in one query.
+
+        The always-on status poll needs exactly two integers per phase;
+        serializing every task row for them was the polling loop's biggest
+        repeated cost.
+        """
+        ...
+
     def increment_publication_attempts(self, phase_run_id: str) -> int:
         """Bump and return the durable publication retry count.
 
