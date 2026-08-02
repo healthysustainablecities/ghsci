@@ -573,3 +573,106 @@ def test_a_failed_publication_fails_the_workflow_but_keeps_the_phase(
     assert stored is not None
     assert stored.status == "succeeded", "its tasks really did succeed"
     assert stored.publication_status == "failed"
+
+
+def test_a_marker_committed_failure_defers_to_the_reconciler(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """The project database holds the output; only the control-plane half is
+    missing. That gap is recoverable, so the workflow must stay open for the
+    reconciler instead of failing — and must not finish, because downstream
+    would be selected against the previous generation."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA,))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+
+    def marker_then_crash(wf: WorkflowRunRow, phase: PhaseRunRow) -> None:
+        plane.workflow.set_publication_status(phase.id, status="marker_committed")
+        raise RuntimeError("control plane write failed")
+
+    publishing_engine._publish = marker_then_crash  # noqa: SLF001
+
+    publishing_engine.advance(workflow.id)
+
+    assert _status(plane, workflow.id) == "running"
+    stored = plane.workflow.get_phase(phases[0].id)
+    assert stored is not None
+    assert stored.publication_status == "marker_committed"
+
+
+def test_a_pending_failure_fails_the_workflow_not_the_reconciler(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """pending means the marker itself never committed. Nothing was published
+    and nothing is recoverable; deferring would hand a deterministic failure
+    to the 2-second reconcile loop with no exit."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA,))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+
+    def pending_then_crash(wf: WorkflowRunRow, phase: PhaseRunRow) -> None:
+        plane.workflow.set_publication_status(phase.id, status="pending")
+        raise RuntimeError("marker write failed")
+
+    publishing_engine._publish = pending_then_crash  # noqa: SLF001
+
+    publishing_engine.advance(workflow.id)
+
+    assert _status(plane, workflow.id) == "failed"
+    stored = plane.workflow.get_phase(phases[0].id)
+    assert stored is not None
+    assert stored.publication_status == "failed"
+
+
+def test_an_abandoned_publication_fails_the_workflow_without_retrying(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """Once the reconciler has abandoned a publication as failed, advance must
+    close the workflow — republishing here would reopen the loop the durable
+    attempt bound exists to end."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA,))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    plane.workflow.set_publication_status(phases[0].id, status="failed")
+
+    publishing_engine.advance(workflow.id)
+
+    assert publisher.published == [], "a failed publication is never retried"
+    assert _status(plane, workflow.id) == "failed"
+
+
+def test_a_phase_succeeding_as_cancel_lands_still_publishes(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """Cancel racing a success must not drop the output.
+
+    The phase's work is complete and its output is real; finishing the
+    workflow cancelled *before* publishing would leave publication_status at
+    not_required — a state the reconciler never revisits — and descendants
+    would keep reading the previous generation as current forever.
+    """
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    plane.workflow.set_workflow_status(workflow.id, status="cancelling")
+
+    publishing_engine.advance(workflow.id)
+
+    assert publisher.published == [DATA], "the finished output is published"
+    assert _status(plane, workflow.id) == "cancelled"

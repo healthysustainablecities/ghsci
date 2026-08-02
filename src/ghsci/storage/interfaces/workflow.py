@@ -127,6 +127,8 @@ class PhaseRunRow(BaseModel):
     generation: int | None = None
     reused_output_id: str | None = None
     publication_status: PublicationStatus = "not_required"
+    publication_attempts: int = 0
+    relaunch_attempts: int = 0
     artifact_manifest_json: dict[str, Any] | None = None
     warning_count: int = 0
     warning_summary_json: dict[str, Any] | None = None
@@ -365,6 +367,18 @@ class WorkflowRepository(Protocol):
 
     def list_unresolved_publications(self) -> list[PhaseRunRow]:
         """Phases whose publication a crash left mid-flight."""
+        ...
+
+    def increment_publication_attempts(self, phase_run_id: str) -> int:
+        """Bump and return the durable publication retry count.
+
+        Durable because the retry loop is the 2s reconciler: an in-memory
+        count would reset on every restart and the bound would never bind.
+        """
+        ...
+
+    def increment_relaunch_attempts(self, phase_run_id: str) -> int:
+        """Bump and return the durable executor-relaunch count."""
         ...
 
     # --- Tasks ------------------------------------------------------
