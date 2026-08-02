@@ -155,6 +155,18 @@ class SqliteWorkflowRepository:
                 raise
             return row
 
+    def create_workflow_with_phases(
+        self, row: WorkflowRunRow, phases: list[PhaseRunRow]
+    ) -> tuple[WorkflowRunRow, list[PhaseRunRow]]:
+        """Create the durable request and its immutable plan in one commit."""
+
+        with atomic(self._con):
+            stored = self.create_workflow(row)
+            if stored.id != row.id:
+                return stored, self.list_phases(stored.id)
+            self.create_phases(phases)
+            return stored, phases
+
     def get_workflow(self, workflow_run_id: str) -> WorkflowRunRow | None:
         row = fetch_one(
             self._con,

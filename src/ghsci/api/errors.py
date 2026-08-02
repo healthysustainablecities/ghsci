@@ -157,6 +157,17 @@ class ActiveWorkflowConflictError(ProblemError):
         return {"project_id": self.project_id}
 
 
+class WorkflowRequestInvalidError(ProblemError):
+    """A workflow command names an unknown or inconsistent phase selection."""
+
+    http_status = 422
+    problem_code = "workflow_request_invalid"
+    problem_title = "The workflow request is not valid"
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+
+
 class IdempotencyKeyConflictError(ProblemError):
     """One key, two different requests.
 

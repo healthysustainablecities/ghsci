@@ -255,6 +255,18 @@ class WorkflowRepository(Protocol):
         """
         ...
 
+    def create_workflow_with_phases(
+        self, row: WorkflowRunRow, phases: list[PhaseRunRow]
+    ) -> tuple[WorkflowRunRow, list[PhaseRunRow]]:
+        """Persist a workflow and its complete phase plan atomically.
+
+        An idempotent replay returns the already-stored workflow and its stored
+        phases.  A workflow row without its plan is never observable: recovery
+        would otherwise mistake an empty, partially-created workflow for one
+        that had completed successfully.
+        """
+        ...
+
     def get_workflow(self, workflow_run_id: str) -> WorkflowRunRow | None: ...
 
     def find_active_workflow(

@@ -198,6 +198,60 @@ class SqliteProjectConfigRepository:
                 created_at=now,
             )
 
+    def mirror_snapshot(self, snapshot: ConfigSnapshot) -> ConfigSnapshot:
+        """Copy an immutable snapshot from the legacy global tier verbatim.
+
+        Workflow execution still resolves analytical configuration through the
+        DuckDB global backend, while SQLite owns the workflow foreign key. Both
+        stores must therefore name the same immutable snapshot with the same
+        id. The copy is harmless if workflow creation later rolls back and is
+        idempotent for retried requests.
+        """
+
+        with atomic(self._con):
+            if self._project_record(snapshot.project_id) is None:
+                raise UnknownProjectError(str(snapshot.project_id))
+            by_id = fetch_one(
+                self._con,
+                f"SELECT {_SNAPSHOT_COLUMNS} FROM project_config_snapshot WHERE id = ?",
+                (to_uuid_text(snapshot.id),),
+            )
+            if by_id is not None:
+                stored = _to_snapshot(by_id)
+                if stored.config_hash != snapshot.config_hash:
+                    raise ValueError(
+                        f"snapshot id {snapshot.id} has conflicting content"
+                    )
+                return stored
+            by_hash = fetch_one(
+                self._con,
+                "SELECT id FROM project_config_snapshot "
+                "WHERE project_id = ? AND config_hash = ?",
+                (to_uuid_text(snapshot.project_id), snapshot.config_hash),
+            )
+            if by_hash is not None:
+                raise ValueError(
+                    "the control plane already holds this configuration under "
+                    f"a different snapshot id ({by_hash['id']})"
+                )
+            self._con.execute(
+                f"INSERT INTO project_config_snapshot ({_SNAPSHOT_COLUMNS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    to_uuid_text(snapshot.id),
+                    to_uuid_text(snapshot.project_id),
+                    snapshot.config_version,
+                    snapshot.config_hash,
+                    snapshot.config_json,
+                    snapshot.resolved_sources_json,
+                    snapshot.source,
+                    snapshot.code_version,
+                    snapshot.created_by,
+                    to_timestamp_text(snapshot.created_at),
+                ),
+            )
+            return snapshot
+
     def get_project(self, project_id: ProjectId) -> ProjectRecord:
         record = self._project_record(project_id)
         if record is None:
