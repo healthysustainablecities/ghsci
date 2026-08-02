@@ -17,7 +17,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Header, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.api.dependencies import BackendDep
@@ -25,6 +25,7 @@ from ghsci.api.errors import (
     ActiveWorkflowConflictError,
     IdempotencyKeyConflictError,
     PhasePrerequisiteStaleError,
+    WorkflowRequestInvalidError,
 )
 from ghsci.code_version import code_version
 from ghsci.settings import ProjectConfig
@@ -73,6 +74,19 @@ class CreateWorkflowRequest(BaseModel):
     force: bool = False
     stop_after_phase: bool = False
     scenario_id: str | None = None
+
+    @model_validator(mode="after")
+    def validate_phase_selection(self) -> CreateWorkflowRequest:
+        if self.scenario_id is not None:
+            raise ValueError(
+                "scenario workflows are not available in this release; omit scenario_id"
+            )
+        if self.scope in ("phase_only", "through_descendants"):
+            if self.start_phase is None:
+                raise ValueError(f"{self.scope} requires start_phase")
+        if self.scope == "phase_only" and self.start_phase != self.target_phase:
+            raise ValueError("phase_only requires target_phase to equal start_phase")
+        return self
 
 
 class PhaseSummary(BaseModel):
@@ -149,6 +163,17 @@ def create_workflow_run(
     # against a real server.
     analysis_state = AnalysisStateService(backend)
 
+    # Registry membership is deployment state and cannot be expressed by the
+    # static Pydantic schema. Validate it before freezing a snapshot so a typo
+    # produces a structured client error and no harmless-but-noisy orphan.
+    try:
+        target = registry.get(body.target_phase)
+        start = registry.get(body.start_phase) if body.start_phase else None
+    except Exception as exc:
+        raise WorkflowRequestInvalidError(str(exc)) from exc
+    if start is not None and start.display_order > target.display_order:
+        raise WorkflowRequestInvalidError("start_phase cannot come after target_phase")
+
     # The DRAFT, not a snapshot. Freshness answers "is what was published
     # still what you want", and what the user wants is what they have most
     # recently edited — a snapshot would compare a past run against a past
@@ -178,6 +203,18 @@ def create_workflow_run(
         codename=identity.codename,
         config=draft,
     )
+    # Freeze once, before planning, and mirror the exact immutable identity into
+    # SQLite. Every phase now reads the same configuration even if the draft is
+    # edited while an earlier phase is running. The DuckDB copy remains the one
+    # analytical repositories reference; SQLite carries the workflow FK.
+    snapshot = backend.project_config.create_snapshot(
+        project_pid,
+        config,
+        source="api",
+        code_version=code_version(),
+        created_by="api",
+    )
+    plane.project_config.mirror_snapshot(snapshot)
 
     desired = analysis_state.compute_fingerprints(config)
     freshness_states = phase_states(
@@ -202,6 +239,7 @@ def create_workflow_run(
                 force=body.force,
                 stop_after_phase=body.stop_after_phase,
                 scenario_id=body.scenario_id,
+                config_snapshot_id=str(snapshot.id),
                 idempotency_key=idempotency_key,
                 request_fingerprint=_fingerprint(body),
                 created_by="api",

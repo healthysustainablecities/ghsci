@@ -132,12 +132,6 @@ def create_workflow(
         created_at=created_at,
     )
 
-    stored = workflows.create_workflow(workflow)
-    if stored.id != workflow.id:
-        # An identical retry: the stored workflow won. Return its phases rather
-        # than the plan just built — they are the ones execution refers to.
-        return stored, workflows.list_phases(stored.id)
-
     phases = [
         PhaseRunRow(
             id=str(uuid4()),
@@ -162,8 +156,10 @@ def create_workflow(
         )
         for index, key in enumerate(selected)
     ]
-    workflows.create_phases(phases)
-    return stored, phases
+    # One transaction. A crash can leave neither record or the complete plan,
+    # never an active workflow with no phases that recovery would incorrectly
+    # mark succeeded. An identical idempotent retry returns the stored plan.
+    return workflows.create_workflow_with_phases(workflow, phases)
 
 
 __all__ = ["NothingToDoError", "WorkflowRequest", "create_workflow"]

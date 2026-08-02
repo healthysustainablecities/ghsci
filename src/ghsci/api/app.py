@@ -430,8 +430,28 @@ def create_app_from_deployment(
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        stop_reconciliation = asyncio.Event()
+
+        async def _reconcile_workflows() -> None:
+            """Periodic safety sweep; callbacks remain the fast path."""
+
+            while not stop_reconciliation.is_set():
+                try:
+                    await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
+                except TimeoutError:
+                    reconciler = getattr(_app.state, "workflow_reconciler", None)
+                    if reconciler is not None:
+                        await asyncio.to_thread(reconciler.periodically)
+
         try:
-            yield
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(
+                    _reconcile_workflows(), name="workflow-reconciliation"
+                )
+                try:
+                    yield
+                finally:
+                    stop_reconciliation.set()
         finally:
             # Terminate — then kill — any live apply workers before releasing the
             # backend. A worker also self-exits when the API dies (it watches a
@@ -440,6 +460,9 @@ def create_app_from_deployment(
             # The worker treats SIGTERM as a cooperative-cancel request and may not
             # exit, so escalate to SIGKILL after a short grace.
             _app.state.worker_supervisor.shutdown()
+            control = getattr(_app.state, "control_plane", None)
+            if control is not None:
+                control.close()
             close = getattr(backend, "close", None)
             if callable(close):
                 close()
@@ -607,11 +630,17 @@ def create_app_from_deployment(
     app.state.workflow_reconciler = WorkflowReconciler(
         workflows=control_plane.workflow,
         engine=app.state.workflow_engine,
+        publisher=publisher,
         boot_id=app.state.process_boot_id,
     )
     # Recover work a previous process abandoned, before serving anything. An
     # interrupted phase whose attempts remain is requeued, not failed — the
     # blanket sweep this replaces destroyed in-flight work on every restart.
-    app.state.workflow_reconciler.on_startup()
+    unresolved_project_ids: dict[str, str] = {}
+    for unresolved in control_plane.workflow.list_unresolved_publications():
+        owner = control_plane.workflow.get_workflow(unresolved.workflow_run_id)
+        if owner is not None:
+            unresolved_project_ids[owner.id] = owner.project_id
+    app.state.workflow_reconciler.on_startup(project_ids=unresolved_project_ids)
 
     return app
