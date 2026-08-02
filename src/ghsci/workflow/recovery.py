@@ -122,6 +122,7 @@ class WorkflowReconciler:
             self._workflows.promote_due_retries(now=self._now())
         )
         self._resolve_publications(report)
+        self._relaunch_abandoned_ready(report)
         report.resumed_workflows = self._engine.resume_all()
         return report
 
@@ -177,6 +178,12 @@ class WorkflowReconciler:
         mid-ingest left a workflow running forever with five succeeded tasks, a
         sixth requeued, and no process anywhere.
 
+        A **cancelling** workflow's phases are settled to ``cancelled``
+        instead, never reset: the user asked for the work to stop, and a
+        restart between the cancel request and the executor's own settle must
+        not resurrect it. ``resume_all`` then finishes the workflow cancelled
+        (publishing any phase that had already fully succeeded first).
+
         Task ids are deterministic within a phase and DAG insertion is
         idempotent, so the relaunched executor adopts the existing task rows
         and opens new fenced attempts for interrupted tasks.
@@ -187,10 +194,45 @@ class WorkflowReconciler:
             for phase in self._workflows.list_phases(workflow.id):
                 if phase.status not in ("ready", "running", "cancelling"):
                     continue
+                if workflow.status == "cancelling" or phase.status == "cancelling":
+                    # Either the workflow is being cancelled or the executor
+                    # died mid-cancel of this phase; both mean the work must
+                    # not restart.
+                    if self._workflows.complete_phase(
+                        phase.id,
+                        status="cancelled",
+                        now=self._now(),
+                        error="cancelled before a restart; not resumed",
+                    ):
+                        report.abandoned_phases += 1
+                    continue
                 if self._workflows.reset_phase_for_resume(phase.id):
-                    workflows_to_relaunch.append(workflow.id)
+                    if workflow.id not in workflows_to_relaunch:
+                        workflows_to_relaunch.append(workflow.id)
                     report.abandoned_phases += 1
         return workflows_to_relaunch
+
+    def _relaunch_abandoned_ready(self, report: ReconciliationReport) -> None:
+        """Repair a durably-ready phase this boot never handed to a launcher.
+
+        Startup recovery misses one case: a relaunch that lost its claim (or
+        found two ready phases) returned ``False`` and was never retried,
+        stranding the workflow ``running`` with no executor and every new
+        workflow request rejected as a conflict. This runs every sweep, so the
+        repair is continuous — and it is safe against the steady-state window
+        between promotion and executor claim because the engine remembers which
+        phases this boot launched, and ``relaunch_ready_phase`` re-checks
+        everything under the advancement claim with a durable attempt bound.
+        """
+
+        for workflow in self._workflows.list_non_terminal_workflows():
+            if workflow.status == "cancelling":
+                continue
+            for phase in self._workflows.list_phases(workflow.id):
+                if phase.status != "ready" or self._engine.has_launched(phase.id):
+                    continue
+                if self._engine.relaunch_ready_phase(workflow.id):
+                    report.relaunched_phases += 1
 
     def _resolve_publications(self, report: ReconciliationReport) -> None:
         if self._publisher is None:

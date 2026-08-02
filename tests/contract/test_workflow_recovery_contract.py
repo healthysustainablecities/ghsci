@@ -22,6 +22,7 @@ import pytest
 
 from ghsci.storage.interfaces.workflow import PhaseRunRow, TaskRunRow, WorkflowRunRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.storage.sqlite.transaction import execute
 from ghsci.workflow.engine import WorkflowExecutionEngine
 from ghsci.workflow.recovery import WorkflowReconciler
 from ghsci.workflow.registry import build_default_registry
@@ -424,3 +425,115 @@ def test_a_phase_whose_process_died_does_not_run_forever(
     assert workflow_row.status == "running", (
         "the durable workflow continues automatically"
     )
+
+
+def test_a_restart_does_not_resurrect_a_cancelled_workflow(
+    plane: SqliteControlPlane,
+    reconciler: WorkflowReconciler,
+    project: str,
+    started: list[str],
+) -> None:
+    """Crash between POST /cancel and the executor's settle.
+
+    The workflow is durably `cancelling` with its phase still `running`.
+    Startup used to reset that phase to `ready` and relaunch it — the
+    cancelled ingest ran to completion and the workflow reported succeeded.
+    The user's cancellation is an instruction, not a suggestion.
+    """
+    workflow, phase, _task = _running_phase_with_task(plane, project)
+    plane.workflow.set_workflow_status(workflow.id, status="cancelling")
+
+    report = reconciler.on_startup()
+
+    assert started == [], "nothing is relaunched"
+    assert report.relaunched_phases == 0
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.status == "cancelled"
+    workflow_row = plane.workflow.get_workflow(workflow.id)
+    assert workflow_row is not None
+    assert workflow_row.status == "cancelled"
+
+
+def test_a_phase_dying_mid_cancel_settles_cancelled(
+    plane: SqliteControlPlane,
+    reconciler: WorkflowReconciler,
+    project: str,
+    started: list[str],
+) -> None:
+    """The executor acknowledged the cancel (phase `cancelling`) and then the
+    process died — with the workflow row still `running` (the crash landed
+    between the two writes). The work must stay stopped either way, and
+    ``reset_phase_for_resume`` must refuse to make it ready again."""
+    workflow, phase, _task = _running_phase_with_task(plane, project)
+    execute(
+        plane.workflow._con,  # noqa: SLF001
+        "UPDATE phase_runs SET status = 'cancelling' WHERE id = ?",
+        (phase.id,),
+    )
+
+    assert not plane.workflow.reset_phase_for_resume(phase.id)
+
+    report = reconciler.on_startup()
+
+    assert started == []
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.status == "cancelled"
+    assert report.relaunched_phases == 0
+    workflow_row = plane.workflow.get_workflow(workflow.id)
+    assert workflow_row is not None
+    assert workflow_row.status == "cancelled"
+
+
+def test_the_periodic_sweep_repairs_a_stranded_ready_phase(
+    plane: SqliteControlPlane,
+    reconciler: WorkflowReconciler,
+    project: str,
+    started: list[str],
+) -> None:
+    """Startup recovery can lose its relaunch (claim contention) and used to
+    never retry — the phase sat durably `ready` with no executor, the workflow
+    reported running forever, and every new workflow request 409ed. The sweep
+    now repairs it continuously; the engine's launched-set keeps it away from
+    phases this boot already handed to a launcher."""
+    workflow, phase, _task = _running_phase_with_task(plane, project)
+    # Simulate the stranded state startup leaves behind on a lost claim.
+    plane.workflow.reset_phase_for_resume(phase.id)
+
+    report = reconciler.periodically()
+
+    assert started == [DATA]
+    assert report.relaunched_phases == 1
+    workflow_row = plane.workflow.get_workflow(workflow.id)
+    assert workflow_row is not None
+    assert workflow_row.status == "running"
+
+
+def test_relaunches_are_bounded_and_end_in_a_visible_failure(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+    started: list[str],
+) -> None:
+    """A phase that cannot get an executor is failed after the durable bound,
+    not relaunched every 2 seconds forever. Durable: the counter survives the
+    crash-loop that would reset an in-memory one."""
+    from ghsci.workflow.engine import MAX_RELAUNCH_ATTEMPTS
+
+    workflow, phase, _task = _running_phase_with_task(plane, project)
+    plane.workflow.reset_phase_for_resume(phase.id)
+
+    for _ in range(MAX_RELAUNCH_ATTEMPTS):
+        assert engine.relaunch_ready_phase(workflow.id)
+        # The fake launcher leaves the phase ready — exactly the stranded shape.
+
+    assert not engine.relaunch_ready_phase(workflow.id)
+
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.status == "failed"
+    assert stored.error is not None and "no executor" in stored.error
+    workflow_row = plane.workflow.get_workflow(workflow.id)
+    assert workflow_row is not None
+    assert workflow_row.status == "failed"
