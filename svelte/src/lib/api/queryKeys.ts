@@ -25,8 +25,6 @@ export const queryKeys = {
 		['layer-geojson', projectId, typeSlug] as const,
 	layerGeojsonForProject: (projectId: string) => ['layer-geojson', projectId] as const,
 
-	run: (runId: string | null) => ['run', runId] as const,
-	runFailures: (runId: string | null) => ['run-failures', runId] as const,
 	runDiagnostics: (runId: string | null) => ['run-diagnostics', runId] as const,
 
 	resultValues: (projectId: string, resultSetId: string | null) =>

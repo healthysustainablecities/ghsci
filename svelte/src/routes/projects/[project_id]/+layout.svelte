@@ -40,7 +40,13 @@
 
 	// The store resolved to a DIFFERENT project (the top-bar switcher changes the
 	// store, not the URL) — follow it so the address never lies about what is open.
+	// Guarded on `opening` and the in-flight request: while a URL-driven open()
+	// is still awaiting its fetch the store legitimately holds the PREVIOUS id,
+	// and following it here bounced every deep link back to the old project
+	// before snapping forward — two spurious history entries and a wrong-project
+	// flash per switch.
 	$effect(() => {
+		if (opening || lastRequested === routeProjectId) return;
 		if (projectStore.id && routeProjectId && projectStore.id !== routeProjectId) {
 			const rest = page.url.pathname.split('/').slice(3).join('/');
 			lastRequested = projectStore.id;

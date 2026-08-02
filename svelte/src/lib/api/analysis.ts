@@ -4,7 +4,7 @@ import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
 import { hasViewableResults, type IndicatorListItem } from '$lib/api/indicators';
-import { activeRun } from '$lib/stores/activeRun.svelte';
+import { workflowActivity } from '$lib/workflow/activity.svelte';
 import type { components } from '$lib/api/schema';
 
 // Generated from the backend Pydantic models (openapi-typescript) instead of
@@ -18,7 +18,7 @@ export function analysisStateQuery(projectId: () => string) {
 		queryKey: queryKeys.analysisState(projectId()),
 		enabled: browser && !!projectId(),
 		staleTime: 15_000,
-		refetchInterval: activeRun.running ? 1500 : false,
+		refetchInterval: workflowActivity.running ? 1500 : false,
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/analysis/state', {
@@ -28,9 +28,6 @@ export function analysisStateQuery(projectId: () => string) {
 	}));
 }
 
-export function analysisNeedsUpdate(state: AnalysisState | null | undefined): boolean {
-	return !!state && state.overall_status !== 'current' && state.overall_status !== 'running';
-}
 
 /** Whether there is anything to show at all — INCLUDING results computed under
  *  settings that have since changed.

@@ -3,9 +3,9 @@
 	import { catalogEnumsQuery, regionPreviewQuery, type RegionInput } from '$lib/api/queries';
 	import { layersManifestQuery } from '$lib/api/layers';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
-	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
 	import { isWorkflowTerminal, projectWorkflowStateQuery, startWorkflow } from '$lib/api/workflow';
 	import { queryKeys } from '$lib/api/queryKeys';
+	import { activePhase, phaseLabel, progressPct } from '$lib/workflow/phase';
 	import { problemMessage } from '$lib/api/submit';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
@@ -24,9 +24,6 @@
 	import { goto } from '$app/navigation';
 	import { projectPath, settingsHref } from '$lib/nav/paths';
 	import { CalendarDays, Globe2, MapPin } from '@lucide/svelte';
-
-	// Surfaces a failed delete (e.g. 409 while a run is in flight).
-	let deleteError = $state<string | null>(null);
 
 	// Warm the catalog-enums cache so the config forms load instantly later (the
 	// section nav + API/preferences chrome now live in the app top bar).
@@ -65,47 +62,26 @@
 	const computed = $derived(indicatorItems.filter((i) => i.computed).length);
 	const total = $derived(indicatorItems.length);
 
-	// Live run progress — the SAME binding the top-bar badge uses, so the card count
-	// can never disagree with the badge. Only one run is ever in flight (sequential
-	// orchestrator), so `runProg` reflects whichever phase is under way.
-	const runProg = activeRunProgress(() => indicatorItems);
-	// Running if EITHER activeRun is tracking a run (which carries the live count) OR
-	// the polled analysis state says so. The analysis signal is authoritative on a
-	// fresh load: activeRun re-attaches async (/runs/in-flight), so without it the
-	// card would briefly flash a Run button mid-run. When only analysis knows,
-	// runProg has no counts yet → "In progress…" with no bar until they arrive.
 	const activeWorkflow = $derived(
 		projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status)
 			? projectWorkflow.data
 			: null
 	);
-	const activePhase = $derived(
-		(activeWorkflow?.phases ?? []).find((phase) =>
-			['ready', 'running', 'cancelling'].includes(phase.status)
-		) ?? null
-	);
+	const executingPhase = $derived(activePhase(activeWorkflow?.phases ?? []));
 	const running = $derived(
-		runProg.running || analysis?.overall_status === 'running' || activeWorkflow !== null
+		analysis?.overall_status === 'running' || activeWorkflow !== null
 	);
 	// Human-readable detail for the currently executing workflow phase.
-	const phaseLabel = $derived(
-		activePhase?.phase_key === 'indicator_computation' ||
-			activePhase?.phase_key === 'report_generation' ||
-			runProg.kind === 'indicator_computation' ||
-			runProg.kind === 'report_generation'
-			? 'Computing indicators'
-			: activePhase?.phase_key === 'data_preparation' ||
-				  analysis?.map_layers.status === 'running' ||
-				  runProg.kind
-				? 'Building input layers'
-				: ''
+	const runDetail = $derived(
+		phaseLabel(executingPhase?.phase_key) ||
+			(analysis?.map_layers.status === 'running' ? 'Building input layers' : '')
 	);
 	const workflowProgress = $derived(
-		activePhase && activePhase.tasks_total
+		executingPhase && executingPhase.tasks_total
 			? {
-					count: activePhase.tasks_succeeded,
-					total: activePhase.tasks_total,
-					pct: (activePhase.tasks_succeeded / activePhase.tasks_total) * 100
+					count: executingPhase.tasks_succeeded ?? 0,
+					total: executingPhase.tasks_total,
+					pct: progressPct(executingPhase.tasks_succeeded ?? 0, executingPhase.tasks_total)
 				}
 			: null
 	);
@@ -244,14 +220,12 @@
 				status: 'Running…',
 				statusDot: 'bg-amber-500',
 				detail: workflowProgress
-					? `${phaseLabel} · ${workflowProgress.count} of ${workflowProgress.total}`
-					: runProg.total
-						? `${phaseLabel} · ${runProg.count} of ${runProg.total}`
-						: (phaseLabel ?? 'In progress…'),
+					? `${runDetail} · ${workflowProgress.count} of ${workflowProgress.total}`
+					: runDetail || 'In progress…',
 				// No merged percentage: the two phases count different things (terminal
 				// tasks vs computed indicators), so a single bar spanning both would be
 				// a fiction. The bar describes the phase named beside it.
-				progress: workflowProgress?.pct ?? (runProg.total ? runProg.pct : null),
+				progress: workflowProgress?.pct ?? null,
 				action: {
 					mode: 'link',
 					label: 'View progress',
@@ -340,16 +314,3 @@
 
 	<GettingStartedChecklist signals={onboardingSignals} />
 </main>
-
-{#if deleteError}
-	<div
-		class="border-destructive/40 bg-destructive/10 text-destructive fixed bottom-6 left-1/2 z-50 flex max-w-md -translate-x-1/2 items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-lg"
-		role="alert"
-	>
-		<span class="flex-1">{deleteError}</span>
-		<button
-			class="text-destructive/70 hover:text-destructive font-medium"
-			onclick={() => (deleteError = null)}>Dismiss</button
-		>
-	</div>
-{/if}

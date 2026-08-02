@@ -77,7 +77,6 @@ from ghsci.api.routes.layers import router as layers_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
-from ghsci.api.routes.runs import project_runs_router, runs_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
@@ -320,8 +319,6 @@ def create_app(
     app.include_router(projects_router)
     app.include_router(regions_router)
     app.include_router(project_regions_router)
-    app.include_router(runs_router)
-    app.include_router(project_runs_router)
     app.include_router(run_incidents_router)
     app.include_router(project_incidents_router)
     app.include_router(incidents_router)

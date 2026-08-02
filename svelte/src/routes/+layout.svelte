@@ -7,7 +7,6 @@
 	import WelcomeDialog from '$lib/components/onboarding/WelcomeDialog.svelte';
 	import { onboardingStore } from '$lib/stores/onboarding.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { queryKeys } from '$lib/api/queryKeys';
 
 	let { children }: { children: Snippet } = $props();
@@ -25,35 +24,6 @@
 				refetchOnWindowFocus: false,
 				retry: 1
 			}
-		}
-	});
-
-	// Cross-route run tracking lives in the app shell so it survives navigation.
-	// Re-attach to any run already in flight for the open project (covers a fresh
-	// page / hard refresh while a compute is running in the background).
-	$effect(() => {
-		void activeRun.attachForProject(projectStore.id || null);
-	});
-
-	// When a tracked run finishes, refresh the data the result affects so whatever
-	// route is open updates (Results gets new values; the map/manifest re-reads).
-	let handledFinish: string | null = null;
-	$effect(() => {
-		const finished = activeRun.lastFinished;
-		if (!finished || finished.runId === handledFinish) return;
-		handledFinish = finished.runId;
-		const pid = finished.projectId;
-		for (const key of [
-			queryKeys.analysisState(pid),
-			queryKeys.layers(pid),
-			queryKeys.layerGeojsonForProject(pid),
-			queryKeys.projectIndicators(pid),
-			queryKeys.resultValuesForProject(pid),
-			queryKeys.projectAssets(pid)
-		]) {
-			// Prefix-match (e.g. ['layer-geojson', pid] covers every grain's 3-element key)
-			// so finished data preparation refreshes geometry and the manifest/values.
-			void queryClient.invalidateQueries({ queryKey: key });
 		}
 	});
 

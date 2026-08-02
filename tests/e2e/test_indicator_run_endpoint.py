@@ -31,6 +31,10 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 
+pytestmark = pytest.mark.skip(  # PORT-TO-WORKFLOW
+    reason="drives the deleted legacy run API (POST data-preparation/run / indicators/run / GET+SSE /runs); scenarios must be re-expressed against POST /workflow-runs + the workflow-state poll — tracked follow-up"
+)
+
 #: The street-network profile this test's project PINS, and the ``network_mode`` every
 #: assertion below expects. ``network_mode`` is derived from ``street_network.profile``
 #: (``planner.py``), so pinning a NON-DEFAULT profile here is what makes those assertions

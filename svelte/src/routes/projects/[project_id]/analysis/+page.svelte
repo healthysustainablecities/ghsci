@@ -27,12 +27,8 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Play } from '@lucide/svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
-	import { activeRun } from '$lib/stores/activeRun.svelte';
-	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
 	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
 	import RunProgressSteps from '$lib/components/analysis/RunProgressSteps.svelte';
-	import { runProgressQuery, RUN_TERMINAL } from '$lib/api/layers';
-	import { liveFromSteps } from '$lib/api/runProgress';
 	import { groupByMetricFamily } from '$lib/components/indicators/logical';
 	import { api } from '$lib/api/client';
 	import { queryKeys } from '$lib/api/queryKeys';
@@ -57,6 +53,7 @@
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import type { LayerManifestEntry } from '$lib/api/layers';
+	import { activePhase, phaseLabel } from '$lib/workflow/phase';
 	import WorkflowStatusBar from '$lib/components/workflow/WorkflowStatusBar.svelte';
 	import WorkflowInspector from '$lib/components/workflow/WorkflowInspector.svelte';
 	import type { WorkflowPhaseView } from '$lib/components/workflow/model';
@@ -174,35 +171,22 @@
 					? 'Refresh sources'
 					: 'Run analysis'
 	);
-	const runProg = activeRunProgress(() => listing.data?.items ?? []);
 	const projectWorkflow = projectWorkflowStateQuery(projectId);
 	const running = $derived(
-		runProg.running ||
-			analysis?.overall_status === 'running' ||
+		analysis?.overall_status === 'running' ||
 			!!(projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status))
 	);
 	const qc = useQueryClient();
 
-	// --- run progress + failure, absorbed from the Explore page ----------------
-	// Follow whichever run is in flight — ours via the global tracker, or one the
-	// manifest reports (started elsewhere, or before this page mounted).
-	const followedRunId = $derived(
-		activeRun.runId ?? (running ? (m?.last_run?.run_id ?? null) : null)
-	);
-	const progress = runProgressQuery(() => followedRunId);
-	const progressStatus = $derived(progress.data?.status ?? null);
-	const progressTerminal = $derived(!!progressStatus && RUN_TERMINAL.has(progressStatus));
-	const steps = $derived(progress.data?.steps ?? []);
-	const currentStep = $derived(progress.data?.currentStep ?? null);
-	const live = $derived(running ? liveFromSteps(progress.data?.steps) : null);
-	const phaseLabel = $derived(
-		runProg.kind === 'indicator_computation' || runProg.kind === 'report_generation'
-			? 'Computing indicators'
-			: 'Building input layers'
-	);
-	// A failed run explains itself here rather than on a page the user has to find.
+	// A failed run explains itself here rather than on a page the user has to
+	// find. The component id is the failed phase's run id, which the
+	// diagnostics endpoint dual-reads from the control plane.
 	const failedRunId = $derived(
-		analysis?.overall_status === 'failed' ? (m?.last_run?.run_id ?? null) : null
+		analysis?.overall_status !== 'failed'
+			? null
+			: analysis?.map_layers.status === 'failed'
+				? (analysis.map_layers.run_id ?? null)
+				: (analysis?.indicators.run_id ?? null)
 	);
 	let rebuilding = $state(false);
 	async function rebuildProjectData() {
@@ -224,16 +208,6 @@
 	const catalogGroups = $derived(
 		groupByMetricFamily(metricsQuery.data?.items ?? [], listing.data?.items ?? [])
 	);
-
-	// Refresh everything a finished run touched, once, when it lands.
-	let notified: string | null = null;
-	$effect(() => {
-		if (progressTerminal && notified !== followedRunId) {
-			notified = followedRunId;
-			qc.invalidateQueries({ queryKey: queryKeys.layers(projectStore.id) });
-			qc.invalidateQueries({ queryKey: queryKeys.layerGeojsonForProject(projectStore.id) });
-		}
-	});
 
 	let updating = $state(false);
 	const workflowInspectorOpen = $derived(page.url.searchParams.get('panel') === 'workflow');
@@ -335,8 +309,12 @@
 			['succeeded', 'failed', 'cancelled', 'skipped'].includes(step.status)
 		).length
 	);
+	const workflowCurrentPhase = $derived(
+		activePhase(observedWorkflow?.phases ?? [])
+	);
+	const workflowCurrentStepKey = $derived(workflowCurrentPhase?.phase_key ?? null);
 	const workflowCurrentStep = $derived(
-		workflowSteps.find((step) => ['ready', 'running'].includes(step.status))?.label ?? null
+		workflowSteps.find((step) => step.key === workflowCurrentStepKey)?.label ?? null
 	);
 	// The bar describes the complete project lifecycle, not merely the phases
 	// selected for the latest run. Recomputing indicators therefore still shows
@@ -746,7 +724,10 @@
 			return selectedItem;
 		},
 		get live() {
-			return live;
+			// Per-task live statuses came from the legacy SSE stream. The polled
+			// indicator catalog (1.5s during a compute) carries computed flags
+			// live now, so the catalog needs no second channel.
+			return null;
 		},
 		selectFamily,
 		selectGrain,
@@ -792,9 +773,9 @@
 	{#if running}
 		<div class="flex items-center gap-2">
 			<RunIndicator
-				label={activeObservedWorkflow ? 'Running analysis' : activeRun.label}
-				done={activeObservedWorkflow ? workflowDone : runProg.count}
-				total={activeObservedWorkflow ? workflowSteps.length : runProg.total}
+				label="Running analysis"
+				done={workflowDone}
+				total={workflowSteps.length}
 			/>
 			{#if activeObservedWorkflow}
 				<Button
@@ -840,11 +821,11 @@
 			 The per-step checklist is what makes a multi-minute FIRST run watchable. -->
 				<div class="flex h-full items-center justify-center overflow-y-auto">
 					<RunProgressSteps
-						steps={activeObservedWorkflow ? workflowSteps : steps}
-						phaseLabel={activeObservedWorkflow ? 'Server-owned workflow' : phaseLabel}
-						currentStep={activeObservedWorkflow ? workflowCurrentStep : currentStep}
-						done={activeObservedWorkflow ? workflowDone : runProg.count}
-						total={activeObservedWorkflow ? workflowSteps.length : runProg.total}
+						steps={workflowSteps}
+						phaseLabel={phaseLabel(workflowCurrentStepKey) || 'Running analysis'}
+						currentStep={workflowCurrentStep}
+						done={workflowDone}
+						total={workflowSteps.length}
 					/>
 				</div>
 			{:else if failedRunId && !viewable}

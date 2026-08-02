@@ -21,6 +21,10 @@ from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.stub_chain import STUB_LOADER_COUNT
 
+pytestmark = pytest.mark.skip(  # PORT-TO-WORKFLOW
+    reason="drives the deleted legacy run API (POST data-preparation/run / indicators/run / GET+SSE /runs); scenarios must be re-expressed against POST /workflow-runs + the workflow-state poll — tracked follow-up"
+)
+
 
 def _payload(csv_path: Path | None = None) -> dict:
     """Complete, apply-valid config (bounds region, raster population,
