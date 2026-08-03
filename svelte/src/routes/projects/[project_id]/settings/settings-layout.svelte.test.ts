@@ -47,7 +47,9 @@ beforeEach(() => {
 test('settings layout marks missing sections in nav and shows guidance above active content', async () => {
 	const screen = render(SettingsLayoutHarness);
 	await expect.element(screen.getByText('Project setup')).toBeInTheDocument();
-	await expect.element(screen.getByText('3 of 4 required complete')).toBeInTheDocument();
+	// The count is the numeral beside the heading; the sentence that repeated it
+	// a third time (numeral, sentence, bar) is gone.
+	await expect.element(screen.getByText('3/4')).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: /region, needs attention/i }))
 		.toHaveAttribute('href', '/projects/p1/settings/region');
@@ -66,7 +68,7 @@ test('settings layout hides markers and guidance when required setup is complete
 		osm_id: 44880
 	};
 	const screen = render(SettingsLayoutHarness);
-	await expect.element(screen.getByText('4 of 4 required complete')).toBeInTheDocument();
+	await expect.element(screen.getByText('4/4')).toBeInTheDocument();
 	await expect.element(screen.getByText('Study area required')).not.toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: /region, needs attention/i }))

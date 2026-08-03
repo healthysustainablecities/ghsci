@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IndicatorListItem } from '$lib/api/indicators';
 import type { MetricFamily } from '$lib/api/metrics';
-import { aggregateState, computedCount, groupByMetricFamily } from './logical';
+import { groupByMetricFamily, indicatorState } from './logical';
 
 function item(partial: Partial<IndicatorListItem> & { slug: string }): IndicatorListItem {
 	return {
@@ -122,25 +122,10 @@ describe('groupByMetricFamily', () => {
 	});
 });
 
-describe('aggregateState', () => {
-	const members = [item({ slug: 'a', computed: true }), item({ slug: 'b', computed: false })];
-
-	it('is computed only when every grain is computed', () => {
-		const all = [item({ slug: 'a', computed: true }), item({ slug: 'b', computed: true })];
-		expect(aggregateState(all, null, false)).toBe('computed');
-		expect(aggregateState(members, null, false)).toBe('idle'); // one not computed, no run
-	});
-
-	it('reflects the worst in-flight state (failed > running > pending)', () => {
-		expect(aggregateState(members, new Map([['b', 'failed']]), true)).toBe('failed');
-		expect(aggregateState(members, new Map([['b', 'running']]), true)).toBe('running');
-		expect(aggregateState(members, null, true)).toBe('pending'); // running, b not yet computed
-	});
-});
-
-describe('computedCount', () => {
-	it('counts grains that currently have a result', () => {
-		const members = [item({ slug: 'a', computed: true }), item({ slug: 'b', computed: false })];
-		expect(computedCount(members, null)).toBe(1);
+describe('indicatorState', () => {
+	it('reads the persisted computed flag, and pends an uncomputed row only mid-run', () => {
+		expect(indicatorState(item({ slug: 'a', computed: true }), false)).toBe('computed');
+		expect(indicatorState(item({ slug: 'b', computed: false }), false)).toBe('idle');
+		expect(indicatorState(item({ slug: 'b', computed: false }), true)).toBe('pending');
 	});
 });

@@ -6,7 +6,12 @@
 // MapLibre MapPreview build their region/buffer paint from here, so the two maps
 // stay pixel-consistent. Pure module (no Svelte runtime) — unit-testable.
 import type { ExpressionSpecification, LineLayerSpecification } from 'maplibre-gl';
-import { STROKE_SHAPE, linePaint, zoomWidth } from '$lib/components/explore/paint';
+import {
+	STROKE_SHAPE,
+	linePaint,
+	zoomWidth,
+	type ResolvedLayerStyle
+} from '$lib/components/explore/paint';
 import { featureCollectionBounds, type LngLatBBox } from './bounds';
 
 /** Canonical AOI hue (sky-500) — the region colour across the whole app. */
@@ -47,16 +52,40 @@ export function aoiBounds(
 
 type LinePaint = NonNullable<LineLayerSpecification['paint']>;
 
+/** The AOI defaults, as a style — identical to the `region` catalog entry, so a
+ *  caller that resolves the layer's preference override lands here when there is
+ *  none. */
+const AOI_REGION_STYLE: ResolvedLayerStyle = {
+	color: AOI_COLOR,
+	size: REGION_WIDTH,
+	opacity: 1
+};
+
 /** Solid boundary line paint. Reuses the shared `linePaint` so the boundary
- *  hover-highlights and zoom-scales exactly like every other Explore line. */
-export function aoiRegionLinePaint(zoomScaling = true): LinePaint {
-	return linePaint({ color: AOI_COLOR, size: REGION_WIDTH, opacity: 1 }, zoomScaling) as LinePaint;
+ *  hover-highlights and zoom-scales exactly like every other Explore line.
+ *
+ *  `style` is the region's RESOLVED style (override → catalog). It is a parameter
+ *  rather than a constant because the region is a layer like any other in the
+ *  Preferences route and the layer panel's styling menu: both offer it a colour,
+ *  width and opacity, and both wrote overrides that nothing read — the boundary
+ *  was pinned to the constants below no matter what the user set. */
+export function aoiRegionLinePaint(
+	zoomScaling = true,
+	style: ResolvedLayerStyle = AOI_REGION_STYLE
+): LinePaint {
+	return linePaint(style, zoomScaling) as LinePaint;
 }
 
-/** Dashed buffer line paint — same hue, lighter, non-interactive (no hover). */
-export function aoiBufferLinePaint(zoomScaling = true): LinePaint {
+/** Dashed buffer line paint — same hue, lighter, non-interactive (no hover).
+ *  Follows the region's COLOUR so the pair stays one depiction, but keeps its own
+ *  width and opacity: the halo is deliberately secondary to the boundary, and
+ *  making it track the boundary's width would erase that. */
+export function aoiBufferLinePaint(
+	zoomScaling = true,
+	style: ResolvedLayerStyle = AOI_REGION_STYLE
+): LinePaint {
 	return {
-		'line-color': AOI_COLOR,
+		'line-color': style.color,
 		'line-width': zoomWidth(STROKE_SHAPE, BUFFER_WIDTH, zoomScaling),
 		'line-opacity': BUFFER_OPACITY,
 		'line-dasharray': BUFFER_DASH

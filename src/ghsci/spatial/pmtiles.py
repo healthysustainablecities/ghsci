@@ -26,14 +26,25 @@ _log = logging.getLogger("ghsci.spatial.pmtiles")
 FeaturePolicy = Literal["complete", "drop_densest"]
 """What a layer is allowed to lose to fit a tile budget.
 
-``complete`` — every source feature appears at every zoom. For ANALYTICAL layers
-(population cells), where a dropped feature is deleted data: the map stops
-summing to the canonical total and nothing says so. Costs tile bytes at low
-zoom; density is a job for representation (raster overview / aggregation), not
-for discarding rows.
+``complete`` — no feature is DROPPED to fit a tile budget. For ANALYTICAL layers
+(population cells, sample points), where a dropped feature is deleted data: the
+map stops summing to the canonical total and nothing says so. Costs tile bytes at
+low zoom; density is a job for representation (raster overview / aggregation),
+not for discarding rows.
+
+Note what ``complete`` does NOT buy, measured on Las Palmas (33,072 cells): it
+lifts the feature/byte ceilings, but tippecanoe's tiny-polygon reduction and
+Douglas-Peucker still run, so POLYGON layers still lose features once a cell
+quantizes below a tile unit — complete from z8 up, then 18,182 at z7, 4,545 at
+z6, and a single merged polygon at z0. A layer whose completeness matters must
+therefore also declare a ``minzoom`` floor (see ``LayerStyle.minzoom``); below it
+the layer is absent rather than silently partial. Points have no such floor,
+having no area to reduce.
 
 ``drop_densest`` — tippecanoe may discard the densest features to fit. Only for
-layers whose low-zoom picture is impressionistic anyway.
+layers whose low-zoom picture is impressionistic anyway, and never for anything a
+choropleth is painted from: at the zoom a city actually fits (z11–z12) this was
+showing 6–16% of ``sample_point``, silently.
 """
 
 
@@ -55,7 +66,11 @@ DEFAULT_TILE_BUILDS = (
         feature_policy="complete",
     ),
     TileBuildSpec("network", minzoom=0, maxzoom=14, feature_policy="drop_densest"),
-    TileBuildSpec("sample_point", minzoom=0, maxzoom=14, feature_policy="drop_densest"),
+    # Analytical, like grid_cell: indicator results are painted per sample point, so
+    # a dropped point is a missing observation. Under drop_densest the archive held
+    # 863 of 33,598 points at z10 and 5,381 at z12 — the zooms a city is viewed at —
+    # and only became whole at z14.
+    TileBuildSpec("sample_point", minzoom=0, maxzoom=14, feature_policy="complete"),
 )
 
 
@@ -108,11 +123,21 @@ def _tippecanoe_command(
             ]
         )
     else:
-        # Dropping the flag is NOT enough on its own: tippecanoe enforces a
-        # 500 KB / 200k-feature per-tile ceiling and discards features to stay
-        # under it whether or not --drop-densest-as-needed is passed. Lifting
-        # both ceilings is what actually makes "complete" mean complete.
-        command.extend(["--no-feature-limit", "--no-tile-size-limit"])
+        # THREE separate mechanisms drop features, and "complete" has to disarm all
+        # of them — disarming only the obvious one is how `sample_point` shipped a
+        # map showing 863 of 33,598 points at z10 while flagged complete.
+        #
+        # 1+2. tippecanoe enforces a 500 KB / 200k-feature per-tile ceiling and
+        #      discards features to stay under it whether or not
+        #      --drop-densest-as-needed is passed.
+        # 3.   Independently of any ceiling, it thins POINTS by --drop-rate (default
+        #      2.5) at every zoom below basezoom, purely to keep dot density
+        #      readable. That is a cartographic default, not a budget, so no amount
+        #      of ceiling-lifting touches it. Measured on 33,598 points: 33,598 at
+        #      z14 then 13,450 / 5,381 / 2,154 / 863 at z13..z10 — each step the
+        #      previous divided by 2.5. --drop-rate=1 keeps every feature at every
+        #      zoom (verified: same input rebuilds to 33,598 at z10, z12 and z14).
+        command.extend(["--no-feature-limit", "--no-tile-size-limit", "--drop-rate=1"])
     command.append(str(source))
     return command
 

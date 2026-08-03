@@ -223,7 +223,8 @@
 						<span class="text-sm font-medium">Auto-refresh stale OSM data</span>
 						<p class="text-xs text-muted-foreground">
 							Re-query Overpass when the cached network is older than the window below. Off: the
-							first build is reused until you use "Refresh sources". Setting an explicit
+							first build is reused until you run data preparation again from Analysis. Setting an
+							explicit
 							<code>overpass_date</code> in YAML pins a historical snapshot and disables this.
 						</p>
 					</div>

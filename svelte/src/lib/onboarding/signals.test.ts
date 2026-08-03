@@ -78,14 +78,16 @@ describe('computeSignals — workflow milestones', () => {
 	});
 
 	it('run done is driven by the catalog, NOT the freshness status', () => {
-		// Any computed indicator → done, regardless of the (stale) analysis status.
+		// Historical completion remains done, while the link to invalidated results
+		// returns to todo because those outputs are no longer consumable.
 		const done = computeSignals({
 			config,
-			analysis: analysis({ map_layers: 'current', indicators: 'stale' }),
+			analysis: analysis({ map_layers: 'current', indicators: 'stale', results: 'stale' }),
 			indicators: catalog(1),
 			loading: false
 		});
 		expect(done.run).toBe('done');
+		expect(done.results).toBe('todo');
 	});
 
 	it('REGRESSION: building the map does NOT mark the run done', () => {

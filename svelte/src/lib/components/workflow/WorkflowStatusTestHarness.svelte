@@ -1,14 +1,18 @@
 <script lang="ts">
 	import WorkflowInspector from './WorkflowInspector.svelte';
 	import WorkflowStatusBar from './WorkflowStatusBar.svelte';
-	import type { WorkflowPhaseView } from './model';
+	import type { WorkflowBarAction, WorkflowPhaseView } from './model';
 
 	let {
 		phases,
-		onPhaseAction
+		onPhaseAction,
+		action = null,
+		onAction
 	}: {
 		phases: ReadonlyArray<WorkflowPhaseView>;
 		onPhaseAction?: (phaseKey: string) => void | Promise<void>;
+		action?: WorkflowBarAction | null;
+		onAction?: () => void | Promise<void>;
 	} = $props();
 	let open = $state(false);
 </script>
@@ -17,6 +21,9 @@
 	<WorkflowStatusBar
 		title="Project workflow"
 		{phases}
+		{action}
+		{onAction}
+		{onPhaseAction}
 		detailsOpen={open}
 		onDetailsToggle={() => (open = !open)}
 	/>

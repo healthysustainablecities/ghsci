@@ -37,22 +37,34 @@ beforeEach(() => {
 	localStorage.clear();
 });
 
+// The row is [visibility] [legend symbol] [name] [count] [⋯]. Styling controls are
+// NOT on the row — they live in the ⋯ popover, so a graduated layer and a flat one
+// have the same shape and the count column never moves.
 test('renders the grid_cell layer as Population without a row subtitle', async () => {
 	const screen = render(LayerPanel, { layers: [layer({ name: 'Grid cells' })] });
 
 	await expect
 		.element(screen.getByRole('checkbox', { name: 'Show Population' }))
 		.toBeInTheDocument();
-	await expect
-		.element(screen.getByRole('button', { name: 'Change Population palette' }))
-		.toBeInTheDocument();
 	expect(screen.getByText('Grid cells').query()).toBeNull();
 	expect(screen.getByText('Population per raster cell').query()).toBeNull();
 	await expect.element(screen.getByText('12,345')).toBeInTheDocument();
+	// No styling control sits inline beside the checkbox any more.
 	expect(screen.getByLabelText('Color for Population').query()).toBeNull();
 });
 
-test('keeps color override controls for flat layers', async () => {
+test('a graduated layer offers the palette, not a single colour', async () => {
+	const screen = render(LayerPanel, { layers: [layer({ name: 'Grid cells' })] });
+
+	await screen.getByRole('button', { name: 'Style Population' }).click();
+	await expect
+		.element(screen.getByRole('radiogroup', { name: 'Choropleth palette' }))
+		.toBeInTheDocument();
+	// A graduated layer has no single colour to edit.
+	expect(screen.getByLabelText('Color for Population').query()).toBeNull();
+});
+
+test('a flat layer exposes colour and size behind the styling menu', async () => {
 	const screen = render(LayerPanel, {
 		layers: [
 			layer({
@@ -67,5 +79,10 @@ test('keeps color override controls for flat layers', async () => {
 	});
 
 	await expect.element(screen.getByText('Open spaces')).toBeInTheDocument();
+	expect(screen.getByLabelText('Color for Open spaces').query()).toBeNull();
+
+	await screen.getByRole('button', { name: 'Style Open spaces' }).click();
 	await expect.element(screen.getByLabelText('Color for Open spaces')).toBeInTheDocument();
+	// open_space renders as a fill, so its size is the BORDER width.
+	await expect.element(screen.getByLabelText('Border width for Open spaces')).toBeInTheDocument();
 });

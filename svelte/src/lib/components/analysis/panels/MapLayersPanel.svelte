@@ -1,8 +1,8 @@
 <script lang="ts">
 	// Panel: choose which input layers are drawn under the indicator surface.
 	//
-	// Thin by design — LayerPanel already owns the role grouping, the per-layer
-	// colour override and the buffer-extent note. This exists so the rail's
+	// Thin by design — LayerPanel already owns the role grouping and per-layer
+	// colour override. This exists so the rail's
 	// registry has a uniform `{ workspace }` component to mount, not to add chrome.
 	import LayerPanel from '$lib/components/explore/LayerPanel.svelte';
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';

@@ -3,13 +3,13 @@
 // flat typed snapshot. It does NOT call the TanStack queries itself — those are
 // reactive, so reading them here (once) would capture a stale snapshot. The
 // component wires reactivity via `$derived.by(() => computeSignals(...))`,
-// exactly as AppTopBar already composes `resultsExist(...)` inside `$derived`.
+// exactly as the Analysis route composes `resultsAvailable(...)` inside `$derived`.
 //
 // A backend/state-shape change edits THIS file (+ the one `$derived` that feeds
 // it); the manifest and the renderer never change.
 
 import { getProjectReadiness, type ProjectReadiness } from '$lib/settings/readiness';
-import { resultsExist, type AnalysisState } from '$lib/api/analysis';
+import { resultsAvailable, type AnalysisState } from '$lib/api/analysis';
 import type { IndicatorListItem } from '$lib/api/indicators';
 import type { ProjectDraftConfig } from '$lib/stores/project/types';
 
@@ -57,9 +57,13 @@ export function computeSignals(input: ComputeInput): OnboardingSignals {
 	return {
 		readiness: getProjectReadiness(config),
 		run: computedAsDone(indicators, loading),
-		// "Have you looked at results?" — existence, not currency. A settings edit
-		// must not un-tick a step the user genuinely completed.
-		results: resultsDone ? 'unknown' : resultsExist(indicators ?? [], analysis) ? 'done' : 'todo'
+		// Invalidated outputs are deliberately unavailable everywhere, including the
+		// onboarding affordance that links to them.
+		results: resultsDone
+			? 'unknown'
+			: resultsAvailable(indicators ?? [], analysis)
+				? 'done'
+				: 'todo'
 	};
 }
 

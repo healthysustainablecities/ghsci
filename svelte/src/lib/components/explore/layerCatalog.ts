@@ -202,6 +202,39 @@ export function resolveLayerStyle(
 	};
 }
 
+/** What "size" means for a render kind, and the bounds an editor may offer.
+ *
+ *  One definition because there are two editors — the Preferences route's wide row
+ *  and the layer panel's popover — and a slider that clamps differently from the
+ *  one next to it is a bug the user only finds by comparing them. */
+export function layerSizeSpec(renderAs: RenderKind): {
+	min: number;
+	max: number;
+	step: number;
+	/** What the colour and size actually paint. */
+	target: string;
+	/** "width" for strokes, "size" for points. */
+	unit: string;
+} {
+	if (renderAs === 'circle') return { min: 1, max: 16, step: 1, target: 'Point', unit: 'size' };
+	return {
+		min: 0.25,
+		max: 8,
+		step: 0.25,
+		target: renderAs === 'line' ? 'Line' : 'Border',
+		unit: 'width'
+	};
+}
+
+/** Snap a typed size onto the spec's grid, or `null` when it isn't a number. */
+export function clampLayerSize(raw: string | number, renderAs: RenderKind): number | null {
+	const spec = layerSizeSpec(renderAs);
+	const parsed = Number(raw);
+	if (!Number.isFinite(parsed)) return null;
+	const clamped = Math.max(spec.min, Math.min(spec.max, parsed));
+	return Math.round(clamped / spec.step) * spec.step;
+}
+
 /** Resolve every MapLibre paint object a layer needs, in one place — the SINGLE
  *  paint-derivation shared by `GeoJsonLayer` and `MvtLayer` (both transports paint
  *  identically; only the source differs). Returns the flat `fill`/`line`/`circle`

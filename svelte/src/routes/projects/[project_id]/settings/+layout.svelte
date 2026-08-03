@@ -6,7 +6,6 @@
 	import { settingsSections } from '$lib/settings/sections';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
-	import { topbar } from '$lib/stores/topbar.svelte';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 	import type { Snippet } from 'svelte';
 
@@ -40,9 +39,6 @@
 	});
 
 	// Settings actions are inline in each section body — no top-bar action here.
-	$effect(() => {
-		topbar.clear();
-	});
 
 	const readiness = $derived(getProjectReadiness(projectStore.config));
 	const activeReadinessSection = $derived.by(() =>
@@ -67,14 +63,13 @@
 						{readiness.completedRequiredCount}/{readiness.requiredCount}
 					</span>
 				</div>
-				<p class="text-muted-foreground mt-1 text-xs">
-					{readiness.completedRequiredCount} of {readiness.requiredCount} required complete
-				</p>
+				<!-- The numeral above and the bar below already say this; a sentence
+					 spelling it out a third time is three tellings in one 200px column. -->
 				<div class="bg-muted mt-2 h-1.5 overflow-hidden rounded-full">
 					<div
 						class={cn(
 							'h-full rounded-full transition-all',
-							readiness.complete ? 'bg-emerald-500' : 'bg-amber-500'
+							readiness.complete ? 'bg-ok' : 'bg-attention'
 						)}
 						style={`width: ${(readiness.completedRequiredCount / readiness.requiredCount) * 100}%`}
 					></div>

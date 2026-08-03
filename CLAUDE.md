@@ -70,8 +70,10 @@ pytest tests/unit/test_canary.py::test_pydantic_strict_mode_available -v
 make lint             # ruff check + ruff format --check
 make type-check       # mypy --strict
 
-# Run the API locally (FastAPI is shipped):
-uvicorn ghsci.api:create_app --factory --reload
+# Run the dev stack locally (API with auto-reload + Vite on :5180):
+make dev              # = uvicorn ghsci.api:create_app_from_deployment --factory --reload
+                      # (create_app takes a backend; create_app_from_deployment is the
+                      #  zero-arg factory uvicorn --factory needs)
 ```
 
 ### Frontend (SvelteKit, in `svelte/`)

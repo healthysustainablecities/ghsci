@@ -42,6 +42,19 @@
 	--sidebar-accent-foreground: oklch(0.205 0 0);
 	--sidebar-border: oklch(0.922 0 0);
 	--sidebar-ring: oklch(0.708 0 0);
+
+	/* Status marks. One lightness, one chroma, three hues — so "up to date",
+	   "running" and "needs attention" carry equal visual weight. Hardcoded
+	   Tailwind steps did not: emerald-500 and amber-500 differ enough in
+	   perceived lightness that every consumer had hand-patched a second shade
+	   for dark mode. `error` deliberately reuses --destructive rather than
+	   adding a fourth mark. */
+	--ok: oklch(0.62 0.15 152);
+	--busy: oklch(0.62 0.15 245);
+	--attention: oklch(0.62 0.15 78);
+	--ok-foreground: oklch(0.52 0.13 152);
+	--busy-foreground: oklch(0.52 0.13 245);
+	--attention-foreground: oklch(0.52 0.13 78);
 }
 
 .dark {
@@ -71,6 +84,17 @@
 	--sidebar-accent-foreground: oklch(0.985 0 0);
 	--sidebar-border: oklch(1 0 0 / 10%);
 	--sidebar-ring: oklch(0.556 0 0);
+
+	/* The app ships dark (app.html sets class="dark" and there is no toggle), so
+	   these are the values that actually render. Marks lighten and desaturate for
+	   a dark ground exactly as --destructive already does; the -foreground pair
+	   goes one step lighter again for text, which needs more contrast than a dot. */
+	--ok: oklch(0.78 0.15 152);
+	--busy: oklch(0.78 0.15 245);
+	--attention: oklch(0.78 0.15 78);
+	--ok-foreground: oklch(0.86 0.1 152);
+	--busy-foreground: oklch(0.86 0.1 245);
+	--attention-foreground: oklch(0.86 0.1 78);
 }
 
 @theme inline {
@@ -104,6 +128,12 @@
 	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
 	--color-sidebar-border: var(--sidebar-border);
 	--color-sidebar-ring: var(--sidebar-ring);
+	--color-ok: var(--ok);
+	--color-busy: var(--busy);
+	--color-attention: var(--attention);
+	--color-ok-foreground: var(--ok-foreground);
+	--color-busy-foreground: var(--busy-foreground);
+	--color-attention-foreground: var(--attention-foreground);
 }
 
 @layer base {
@@ -133,4 +163,19 @@
 
 .animate-progress-indeterminate {
 	animation: progress-indeterminate 1.2s ease-in-out infinite;
+}
+
+/* 18_FRONTEND_ARCHITECTURE.md requires reduced motion to be honoured, and exactly
+   one module did it (the guided tour). Status dots pulsed and pinged, the
+   indeterminate progress chip slid, and the map curtain faded regardless. Doing it
+   once here covers everything, including the third-party CSS we do not author. */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
 }

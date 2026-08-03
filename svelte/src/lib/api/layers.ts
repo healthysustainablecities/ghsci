@@ -6,7 +6,7 @@ import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
-import { problemMessage, unwrap } from '$lib/api/submit';
+import { unwrap } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
 // These mirror the backend response models 1:1, so source them from the generated

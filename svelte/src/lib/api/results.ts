@@ -20,6 +20,11 @@ export function resultValuesQuery(projectId: () => string, resultSetId: () => st
 		queryKey: queryKeys.resultValues(projectId(), resultSetId()),
 		enabled: browser && !!projectId() && !!resultSetId(),
 		staleTime: Infinity,
+		// `staleTime: Infinity` with the default 5-minute `gcTime` contradicts itself:
+		// the bytes are declared eternally fresh and then evicted, so switching back to
+		// a metric after a short detour refetches it. Bounded rather than Infinity —
+		// a session accumulates one entry per metric viewed.
+		gcTime: 60 * 60_000,
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values', {

@@ -14,7 +14,7 @@
 	const tourRoute = $derived(page.route.id === '/projects/[project_id]/analysis');
 
 	function gettingStarted() {
-		onboardingStore.replay(); // clears welcomeSeen + checklistDismissed → both reappear
+		onboardingStore.replay(); // clears welcomeSeen → the welcome dialog reappears
 	}
 
 	function tourThisPage() {

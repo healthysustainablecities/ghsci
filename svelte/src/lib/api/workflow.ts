@@ -16,7 +16,7 @@ export type WorkflowStartRequest = {
 	start_phase?: string;
 	target_phase?: string;
 	force?: boolean;
-	/** Re-fetch declared sources (cache bust) — what "Refresh sources" sends. */
+	/** Re-fetch declared sources before data preparation. */
 	refresh?: boolean;
 	stop_after_phase?: boolean;
 };
@@ -42,7 +42,9 @@ export async function startWorkflow(projectId: string, body: WorkflowStartReques
 		// client types them required, so they are stated rather than omitted.
 		body: {
 			scope: 'required',
-			target_phase: 'indicator_computation',
+			// The complete lifecycle target. While report generation is unavailable,
+			// the server deliberately falls back to the furthest available phase.
+			target_phase: 'report_generation',
 			stop_after_phase: false,
 			force: false,
 			refresh: false,
@@ -80,10 +82,9 @@ export function projectWorkflowStateQuery(projectId: () => string | null) {
 			},
 			queryFn: async (): Promise<WorkflowState | null> => {
 				if (!id) return null;
-				const { data, error } = await api.GET(
-					'/api/v1/projects/{project_id}/workflow-state',
-					{ params: { path: { project_id: id } } }
-				);
+				const { data, error } = await api.GET('/api/v1/projects/{project_id}/workflow-state', {
+					params: { path: { project_id: id } }
+				});
 				if (error) throw error;
 				return data ?? null;
 			}
@@ -95,10 +96,7 @@ export function projectWorkflowStateQuery(projectId: () => string | null) {
  *
  * `enabled` gates on the inspector actually being open, so the task rows are
  * fetched and polled only while someone is looking at them. */
-export function workflowRunDetailQuery(
-	workflowRunId: () => string | null,
-	open: () => boolean
-) {
+export function workflowRunDetailQuery(workflowRunId: () => string | null, open: () => boolean) {
 	return createQuery<WorkflowState | null>(() => {
 		const id = workflowRunId();
 		return {
@@ -108,10 +106,9 @@ export function workflowRunDetailQuery(
 				isWorkflowTerminal(query.state.data?.status ?? undefined) ? false : 1500,
 			queryFn: async (): Promise<WorkflowState | null> => {
 				if (!id) return null;
-				const { data, error } = await api.GET(
-					'/api/v1/workflow-runs/{workflow_run_id}',
-					{ params: { path: { workflow_run_id: id } } }
-				);
+				const { data, error } = await api.GET('/api/v1/workflow-runs/{workflow_run_id}', {
+					params: { path: { workflow_run_id: id } }
+				});
 				if (error) throw error;
 				return data ?? null;
 			}

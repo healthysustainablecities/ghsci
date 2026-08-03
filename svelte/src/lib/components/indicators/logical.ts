@@ -38,37 +38,15 @@ export type MetricCardGroup = {
 
 export type IndicatorState = 'computed' | 'running' | 'pending' | 'failed' | 'idle';
 
-/** Resolve an indicator's display state. While a run is active (`live` maps slug
- *  → task status), the live task OWNS the status — so a previously-computed
- *  indicator being recomputed shows pending/running until *this* run finishes it,
- *  rather than staying green off the stale listing (which 409s mid-run and can't
- *  be refetched). `skipped`/`cancelled` (e.g. a reused-result task) and slugs not
- *  in the run fall back to the persisted `computed` flag. */
-export function indicatorState(
-	item: IndicatorListItem,
-	live: Map<string, string> | null,
-	running: boolean
-): IndicatorState {
-	switch (live?.get(item.slug)) {
-		case 'succeeded':
-			return 'computed';
-		case 'failed':
-			return 'failed';
-		case 'running':
-			return 'running';
-		case 'pending':
-		case 'ready':
-			return 'pending';
-	}
-	// No overriding live task (absent / skipped / cancelled): the persisted result.
+/** Resolve an indicator's display state from the persisted listing.
+ *
+ *  This used to take a `live` map (slug → task status) fed by an SSE stream, which
+ *  let a task status override the listing mid-run. That stream is gone: the
+ *  catalog is polled and a row's `computed` flag is read from one settled
+ *  generation, so there is no second source to reconcile against. */
+export function indicatorState(item: IndicatorListItem, running: boolean): IndicatorState {
 	if (item.computed) return 'computed';
 	return running ? 'pending' : 'idle';
-}
-
-/** Whether a result currently exists — drives counts/progress. Mirrors
- *  {@link indicatorState}'s `computed` verdict. */
-export function isComputed(item: IndicatorListItem, live: Map<string, string> | null): boolean {
-	return indicatorState(item, live, false) === 'computed';
 }
 
 /** Bucket catalog items into ordered family groups. */
@@ -88,31 +66,6 @@ export function groupByFamily(items: IndicatorListItem[]): FamilyGroup[] {
 			return { key, label: familyLabel(key), icon: familyIcon(key), rows };
 		})
 		.sort((a, b) => familyRank(a.key) - familyRank(b.key) || a.label.localeCompare(b.label));
-}
-
-/** Roll a metric's per-grain states up to one parent state. A metric reads as the
- *  "worst" of its grains so problems surface: failed if any grain failed, else
- *  running/pending if any is in flight, else computed only when ALL grains are,
- *  else idle. Mirrors the precedence the per-slug {@link indicatorState} uses. */
-export function aggregateState(
-	members: IndicatorListItem[],
-	live: Map<string, string> | null,
-	running: boolean
-): IndicatorState {
-	const states = members.map((m) => indicatorState(m, live, running));
-	if (states.includes('failed')) return 'failed';
-	if (states.includes('running')) return 'running';
-	if (states.includes('pending')) return 'pending';
-	if (states.length > 0 && states.every((s) => s === 'computed')) return 'computed';
-	return 'idle';
-}
-
-/** Count a metric's grains that currently have a result (drives the `n/total`). */
-export function computedCount(
-	members: IndicatorListItem[],
-	live: Map<string, string> | null
-): number {
-	return members.filter((m) => isComputed(m, live)).length;
 }
 
 /** Join the catalog metric families to this project's per-slug listing and bucket

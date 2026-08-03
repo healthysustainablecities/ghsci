@@ -6,7 +6,7 @@
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations
 .PHONY: lint type-check install-dev py shell reseed-examples reset-data
-.PHONY: dev run stop dump-openapi generate-api test-web-e2e
+.PHONY: build dev run stop dump-openapi generate-api test-web-e2e
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
@@ -41,6 +41,7 @@ help:
 	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
 	@echo "  shell            open a subshell with the venv activated"
 	@echo ""
+	@echo "  build            build the SPA into svelte/build (prerequisite for run)"
 	@echo "  dev              API (auto-reload) + Vite dev server (http://localhost:5180)"
 	@echo "  run              built API serving the SPA too (http://localhost:8000)"
 	@echo "  stop             kill the dev/run stack (uvicorn + vite) + orphaned workers"
@@ -154,6 +155,13 @@ reset-data:
 .env:
 	@cp .env.example .env && echo "Created .env from .env.example — edit as needed."
 
+# Build the SPA into svelte/build — what `run` serves. Kept separate from `run`
+# rather than made a prerequisite: a rebuild is seconds of Vite you don't want on
+# every restart, and `run` already fails loudly on a missing build
+# (GHSCI_SERVER__SERVE_FRONTEND=true), so a forgotten build cannot pass silently.
+build:
+	npm --prefix svelte run build
+
 # Fast dev inner loop: API (auto-reload) + Vite dev server (proxies /api). No
 # build needed — open the Vite URL it prints (http://localhost:5180; the port is
 # pinned with strictPort in svelte/vite.config.ts so a clash fails loudly rather
@@ -167,8 +175,8 @@ dev: .env
 	wait
 
 # Built run: ONE process. FastAPI serves the built SPA as well as the API, so
-# there is no Node server and no proxy hop. Run `cd svelte && npm run build`
-# first, then open http://localhost:8000.
+# there is no Node server and no proxy hop. Run `make build` first, then open
+# http://localhost:8000.
 #
 # SERVE_FRONTEND=true makes a missing or unbuilt frontend a startup failure
 # rather than a healthy API with no UI — which is what you want from a target

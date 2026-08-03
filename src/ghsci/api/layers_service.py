@@ -234,20 +234,19 @@ def manifest_schema_version() -> str:
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
 
-def _tile_maxzoom(
-    transport: TransportHint, archive: dict[str, Any] | None
-) -> int | None:
+def _tile_maxzoom(tiles_available: bool, archive: dict[str, Any] | None) -> int | None:
     """The deepest zoom this layer's tiles actually exist at.
 
     A PMTiles-served layer is bounded by what tippecanoe BUILT, read back from
     the archive's registered metadata — never assumed. A dynamically served
-    layer is bounded by the tile route itself. GeoJSON isn't tiled at all.
+    layer is bounded by the tile route itself. An untiled layer has no ceiling
+    to state.
 
     An archive registered without a usable ``maxzoom`` gets ``None`` rather than
     a guess: an invented ceiling either hides zooms the archive has or requests
     tiles it doesn't, and the second one makes the layer vanish.
     """
-    if transport != "mvt":
+    if not tiles_available:
         return None
     if archive is None:
         return MAX_TILE_ZOOM
@@ -317,7 +316,16 @@ def build_layers_manifest(
             if rows:
                 count = int(rows[0].attributes_json.get("n_edges") or count)
         transport = resolve_transport(style, count)
-        archive = pmtiles_layers.get(slug) if transport == "mvt" else None
+        # An archive is advertised whenever one was BUILT, independently of
+        # ``transport``. The two answer different questions: ``transport`` is how the
+        # input-layer UI should draw this layer, while the tile URLs are whether the
+        # server can serve tiles at all. Conflating them hid a materialized archive
+        # from every project under ``GEOJSON_MAX_FEATURES`` — and the indicator
+        # results surface reads geometry as tiles for ANY project size, so it needs
+        # the honest answer. Inert for input layers: ManifestLayers picks
+        # GeoJsonLayer/MvtLayer on ``transport``, and GeoJsonLayer ignores these.
+        archive = pmtiles_layers.get(slug)
+        tiles_available = transport == "mvt" or archive is not None
         base = f"/api/v1/projects/{project_id}/layers/{slug}"
         layers.append(
             LayerManifestEntry(
@@ -330,7 +338,7 @@ def build_layers_manifest(
                 color=style.color,
                 z_index=style.z_index,
                 minzoom=style.minzoom,
-                maxzoom=_tile_maxzoom(transport, archive),
+                maxzoom=_tile_maxzoom(tiles_available, archive),
                 cluster=style.cluster and transport == "geojson",
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
@@ -344,7 +352,7 @@ def build_layers_manifest(
                 geojson_url=(f"{base}/geojson" if transport == "geojson" else None),
                 tile_url_template=(
                     f"/api/v1/projects/{project_id}/tiles/{slug}/{{z}}/{{x}}/{{y}}.mvt"
-                    if transport == "mvt"
+                    if tiles_available
                     else None
                 ),
                 pmtiles_url=(

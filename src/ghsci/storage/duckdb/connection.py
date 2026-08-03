@@ -50,7 +50,8 @@ _INVALIDATED_MARKERS = (
 # for the incident record. Never a trigger for invalidation.
 _SUBTYPE_MARKERS = {
     "geometry_shredding_checkpoint": "unsupported geometry type in legacy geometry",
-    "checkpoint": "failure while checkpointing",
+    "free_block_checkpoint": "free block",
+    "checkpoint": "failed to create checkpoint",
 }
 
 

@@ -5,151 +5,187 @@ vi.mock('$lib/components/widgets/MapPreview.svelte', async () => ({
 	default: (await import('$lib/test/MapPreviewStub.svelte')).default
 }));
 
-import ProjectDetailsSummary from './ProjectDetailsSummary.svelte';
-import ProjectHomeHeader from './ProjectHomeHeader.svelte';
-import ProjectReadinessBanner from './ProjectReadinessBanner.svelte';
+import ProjectOverviewHero from './ProjectOverviewHero.svelte';
 import ProjectRegionPreview from './ProjectRegionPreview.svelte';
-import ProjectStatusCards from './ProjectStatusCards.svelte';
-import type { ProjectReadiness } from '$lib/settings/readiness';
+import ProjectStateBlock from './ProjectStateBlock.svelte';
 
-test('project home header renders compact identity, metadata and primary action', async () => {
-	const onswitch = vi.fn();
-	const screen = render(ProjectHomeHeader, {
-		name: 'Las Palmas',
-		description: 'Example project',
-		meta: [{ label: 'Bounding box' }, { label: 'ES', mono: true }, { label: '2026', mono: true }],
-		onswitch
-	});
-
-	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
-	await expect.element(screen.getByText(/^ES$/)).toBeInTheDocument();
-	await expect.element(screen.getByRole('link', { name: /view results/i })).not.toBeInTheDocument();
-	await expect
-		.element(screen.getByRole('link', { name: /settings/i }))
-		.toHaveAttribute('href', '/settings/general');
-	await screen.getByRole('button', { name: 'Switch project' }).click();
-	expect(onswitch).toHaveBeenCalledOnce();
-});
-
-test('readiness banner points to the first missing settings section', async () => {
-	const readiness = {
-		complete: false,
-		completedRequiredCount: 3,
-		requiredCount: 4,
-		firstMissingHref: '/settings/region'
-	} as ProjectReadiness;
-	const screen = render(ProjectReadinessBanner, { readiness });
-
-	await expect.element(screen.getByRole('alert')).toHaveTextContent('Setup incomplete');
-	await expect
-		.element(screen.getByRole('link', { name: 'Continue setup' }))
-		.toHaveAttribute('href', '/settings/region');
-});
-
-test('the status card renders a start action and fires onstart', async () => {
-	// ONE card. There used to be two — "Map layers" and "Indicators" — which put
-	// GHSCI's internal two-run pipeline in front of the user as two commands.
-	const onstart = vi.fn();
-	const screen = render(ProjectStatusCards, {
-		analysisStatus: {
-			status: 'Not run yet',
-			statusDot: 'bg-muted-foreground',
-			detail: 'Run the analysis to build layers and compute indicators',
-			progress: null,
-			action: { mode: 'start', label: 'Run analysis' }
-		},
-		onstart
-	});
-
-	await screen.getByRole('button', { name: 'Run analysis' }).click();
-	expect(onstart).toHaveBeenCalledOnce();
-	// No phase-named command survives on this surface.
-	expect(screen.getByRole('button', { name: /build map layers/i }).query()).toBeNull();
-	expect(screen.getByRole('button', { name: /compute indicators/i }).query()).toBeNull();
-});
-
-test('a link action is an anchor, not a button', async () => {
-	const screen = render(ProjectStatusCards, {
-		analysisStatus: {
-			status: 'Ready',
-			statusDot: 'bg-emerald-500',
-			detail: '14 of 14 indicators · 7 map layers',
-			progress: null,
-			action: { mode: 'link', label: 'View analysis', href: '/analysis' }
-		},
-		onstart: vi.fn()
-	});
-
-	await expect
-		.element(screen.getByRole('link', { name: /view analysis/i }))
-		.toHaveAttribute('href', '/analysis');
-});
-
-test('a running card names the phase as detail, not as a second status', async () => {
-	// The phase survives in exactly one place: what the run is doing right now.
-	const screen = render(ProjectStatusCards, {
-		analysisStatus: {
-			status: 'Running…',
-			statusDot: 'bg-amber-500',
-			detail: 'Building input layers · 3 of 8',
-			progress: 38,
-			action: { mode: 'link', label: 'View progress', href: '/analysis' }
-		},
-		onstart: vi.fn()
-	});
-
-	await expect.element(screen.getByText('Running…')).toBeInTheDocument();
-	await expect.element(screen.getByText(/building input layers · 3 of 8/i)).toBeInTheDocument();
-	// It is a detail line, never an action.
-	expect(screen.getByRole('button', { name: /building input layers/i }).query()).toBeNull();
-});
-
-test('a hint action renders static text, not an interactive control', async () => {
-	const screen = render(ProjectStatusCards, {
-		analysisStatus: {
-			status: 'Checking…',
-			statusDot: 'bg-muted-foreground',
-			detail: 'Checking project status…',
-			progress: null,
-			action: { mode: 'hint', label: 'Checking…' }
-		},
-		onstart: vi.fn()
-	});
-
-	await expect.element(screen.getByText('Checking project status…')).toBeInTheDocument();
-	expect(screen.getByRole('button').query()).toBeNull();
-});
-
-test('project details stay secondary and do not expose codenames', async () => {
-	const screen = render(ProjectDetailsSummary, {
-		items: [
-			{ label: 'Region', value: 'Bounding box' },
-			{ label: 'Country', value: 'ES', mono: true },
-			{ label: 'Target year', value: '2026' }
-		]
-	});
-
-	await expect
-		.element(screen.getByRole('heading', { name: 'Project details' }))
-		.toBeInTheDocument();
-	expect(screen.getByText('Region').element().closest('.rounded-lg')).toBeNull();
-	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
-});
+const action = { label: 'Explore results', href: '/projects/p1/analysis' };
 
 test('region preview reuses the shared map preview in compact sizing', async () => {
 	const screen = render(ProjectRegionPreview, {
 		regionGeometry: { type: 'Point', coordinates: [0, 0] },
 		bufferGeometry: null,
 		bbox: [0, 0, 1, 1],
-		loading: false
+		loading: false,
+		editHref: '/projects/p1/settings/region'
 	});
 
 	await expect.element(screen.getByTestId('map-stub')).toHaveClass(/h-52/);
+	// OpenFreeMap ships OSM attribution inside the style; 'hidden' removed it.
 	await expect
 		.element(screen.getByTestId('map-stub'))
-		.toHaveAttribute('data-attribution', 'hidden');
+		.toHaveAttribute('data-attribution', 'compact');
 	await expect.element(screen.getByTestId('map-stub')).toHaveAttribute('data-interactive', 'false');
+	// Project-scoped, and required: the old default was the bare '/settings/region',
+	// a top-level route this app has never had.
 	await expect
 		.element(screen.getByRole('link', { name: /edit region/i }))
-		.toHaveAttribute('href', '/settings/region');
+		.toHaveAttribute('href', '/projects/p1/settings/region');
+});
+
+test('the hero states identity, condition and exactly one next action', async () => {
+	const screen = render(ProjectOverviewHero, {
+		name: 'Las Palmas',
+		meta: ['Las Palmas de Gran Canaria', 'ES', '2026', '102 km²'],
+		condition: 'ok',
+		conditionLabel: 'Up to date',
+		action,
+		editHref: '/projects/p1/settings/region',
+		hasRegion: true,
+		regionGeometry: { type: 'Point', coordinates: [0, 0] },
+		bbox: [0, 0, 1, 1]
+	});
+
+	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
+	await expect.element(screen.getByText('102 km²')).toBeInTheDocument();
+	await expect.element(screen.getByText('Up to date')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /explore results/i }))
+		.toHaveAttribute('href', '/projects/p1/analysis');
+	// The governing rule, as a count: one way forward per screen.
+	expect(document.querySelectorAll('[data-role="next-action"]')).toHaveLength(1);
+	// The map fills the hero rather than the 208px strip it used to be.
+	await expect.element(screen.getByTestId('map-stub')).toHaveClass(/h-full/);
+});
+
+test('with no study area the hero holds its height instead of showing a world view', async () => {
+	const screen = render(ProjectOverviewHero, {
+		name: 'Untitled',
+		meta: [],
+		condition: 'none',
+		conditionLabel: 'Not set up',
+		action: { label: 'Define the study area', href: '/projects/p1/settings/region' },
+		editHref: '/projects/p1/settings/region',
+		hasRegion: false
+	});
+
+	await expect.element(screen.getByText('No study area yet')).toBeInTheDocument();
+	expect(screen.getByTestId('map-stub').query()).toBeNull();
+	// Same box either way — choosing a region must not shift the page.
+	const panel = document.querySelector('section[aria-label="Study area"] > div');
+	expect(panel?.className).toMatch(/min-h-\[320px\]/);
+});
+
+// An empty condition means the state query has not answered. Rendering a dot and
+// a confident word there is a claim, not a report — and it is exactly what the
+// page did while the API was unreachable, cheerfully saying "Not run" about a
+// project with 55 computed indicators.
+test('the hero shows no condition until it has one', async () => {
+	const screen = render(ProjectOverviewHero, {
+		name: 'Las Palmas',
+		meta: ['ES', '2026'],
+		condition: 'none',
+		conditionLabel: '',
+		action: { label: 'Open analysis', href: '/projects/p1/analysis' },
+		editHref: '/projects/p1/settings/region',
+		hasRegion: false
+	});
+
+	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
+	expect(screen.getByText('Not run').query()).toBeNull();
+	expect(screen.getByText('Up to date').query()).toBeNull();
+});
+
+test('the state block summarises both outputs at a glance', async () => {
+	const screen = render(ProjectStateBlock, {
+		title: 'Results are up to date',
+		stages: [
+			{
+				label: 'Prepared data',
+				status: 'Up to date',
+				detail: '7 map layers',
+				href: '/projects/p1/data',
+				condition: 'ok'
+			},
+			{
+				label: 'Indicators',
+				status: 'Out of date',
+				detail: '12 of 55',
+				href: '/projects/p1/analysis',
+				condition: 'attention'
+			}
+		]
+	});
+
+	await expect.element(screen.getByText('7 map layers')).toBeInTheDocument();
+	await expect.element(screen.getByText('12 of 55')).toBeInTheDocument();
+	// Both stages read from the ONE shared vocabulary, so a status word here can
+	// never disagree with the same fact on the workflow bar.
+	await expect.element(screen.getByText('Out of date')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /prepared data/i }))
+		.toHaveAttribute('href', '/projects/p1/data');
+});
+
+test('the state block explains why results went out of date', async () => {
+	const screen = render(ProjectStateBlock, {
+		title: 'Results are out of date',
+		detail: 'Analysis shows which phases need to run again.',
+		reasons: ['The study area changed', 'The population source changed']
+	});
+
+	await expect
+		.element(screen.getByRole('heading', { name: 'Results are out of date' }))
+		.toBeInTheDocument();
+	await expect.element(screen.getByText('The study area changed')).toBeInTheDocument();
+	await expect.element(screen.getByText('The population source changed')).toBeInTheDocument();
+});
+
+test('the state block lists setup steps and marks the next one', async () => {
+	const screen = render(ProjectStateBlock, {
+		title: 'Set up the project',
+		note: '1 of 4 required sections complete',
+		steps: [
+			{
+				id: 'general',
+				label: 'Project basics',
+				desc: 'Name, country, and target year.',
+				href: '/projects/p1/settings/general',
+				done: true,
+				next: false
+			},
+			{
+				id: 'region',
+				label: 'Study region',
+				desc: 'Define the urban area to analyse.',
+				href: '/projects/p1/settings/region',
+				done: false,
+				next: true
+			}
+		]
+	});
+
+	await expect.element(screen.getByText('1 of 4 required sections complete')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /study region/i }))
+		.toHaveAttribute('aria-current', 'step');
+	// Every href is absolute and project-scoped — the relative-href bug rendered
+	// happily at this tier and only 404'd once a router resolved it.
+	for (const link of document.querySelectorAll('[data-testid="project-state"] a')) {
+		expect(link.getAttribute('href')).toMatch(/^\/projects\/p1\//);
+	}
+});
+
+// The Overview states; Analysis acts. No run control, and no progress bar with a
+// second denominator to disagree with the workflow bar's.
+test('the state block neither runs work nor re-reports progress', async () => {
+	const screen = render(ProjectStateBlock, {
+		title: 'Computing indicators',
+		detail: 'The workflow continues in the background.',
+		note: '12 of 34 tasks · 35%'
+	});
+
+	await expect.element(screen.getByText('12 of 34 tasks · 35%')).toBeInTheDocument();
+	expect(document.querySelectorAll('[role="progressbar"]')).toHaveLength(0);
+	expect(screen.getByRole('button').query()).toBeNull();
 });

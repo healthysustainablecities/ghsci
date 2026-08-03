@@ -23,6 +23,12 @@ pytestmark = [pytest.mark.unit]
 
 _DROP_FLAGS = ("--drop-densest-as-needed", "--extend-zooms-if-still-dropping")
 
+# What a "complete" build must pass. The first two lift tippecanoe's per-tile
+# ceilings; the third disarms its point-thinning default, which is independent of
+# any ceiling and which the first two do not touch. Asserting only the ceilings is
+# how a layer shipped as "complete" while showing 863 of 33,598 points at z10.
+_COMPLETE_FLAGS = ("--no-feature-limit", "--no-tile-size-limit", "--drop-rate=1")
+
 
 def _command(spec: TileBuildSpec) -> list[str]:
     return _tippecanoe_command(
@@ -51,16 +57,43 @@ def test_population_cells_are_never_dropped() -> None:
     assert spec.feature_policy == "complete"
     command = _command(spec)
     assert not [flag for flag in _DROP_FLAGS if flag in command]
-    assert "--no-feature-limit" in command
-    assert "--no-tile-size-limit" in command
+    assert [flag for flag in _COMPLETE_FLAGS if flag not in command] == []
+
+
+def test_sample_points_are_never_dropped() -> None:
+    """Indicator results are painted per sample point, so a point dropped to fit a
+    tile budget is a missing observation — the same argument as grid cells, and it
+    applies harder to points: a polygon shrinks toward sub-pixel with zoom, but a
+    point renders at a fixed ``circle-radius``, so a missing one is visibly missing
+    at EVERY zoom.
+
+    Measured on Las Palmas (33,598 points): 863 points at z10, 2,154 at z11, 5,381
+    at z12 — the zooms a city is actually viewed at — reaching all 33,598 only at
+    z14.
+
+    ``--drop-rate=1`` is the flag that actually fixes this, and it is why
+    ``_COMPLETE_FLAGS`` exists: switching the policy from ``drop_densest`` to
+    ``complete`` changed NOTHING on its own, because point thinning is a separate
+    mechanism from the per-tile ceilings. A rebuild produced a byte-identical-sized
+    archive and the exact same 863/2,154/5,381.
+    """
+    spec = _spec("sample_point")
+    assert spec.feature_policy == "complete"
+    command = _command(spec)
+    assert not [flag for flag in _DROP_FLAGS if flag in command]
+    assert [flag for flag in _COMPLETE_FLAGS if flag not in command] == []
 
 
 def test_the_drop_policy_is_per_layer_and_reaches_the_command() -> None:
-    """Guards the assertion above against passing vacuously: the flags DO appear
-    when a spec asks for them, so their absence for grid_cell is a policy
-    decision this test can see, not a command builder that never emits them."""
+    """Guards the assertions above against passing vacuously: the flags DO appear
+    when a spec asks for them, so their absence for grid_cell and sample_point is a
+    policy decision this test can see, not a command builder that never emits them.
+
+    Uses a stand-in slug rather than a real layer, so that flipping any real layer's
+    policy can never make this guard describe a layer that is no longer droppable.
+    """
     droppable = TileBuildSpec(
-        "sample_point", minzoom=0, maxzoom=14, feature_policy="drop_densest"
+        "droppable_stand_in", minzoom=0, maxzoom=14, feature_policy="drop_densest"
     )
     command = _command(droppable)
     assert all(flag in command for flag in _DROP_FLAGS)

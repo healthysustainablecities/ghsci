@@ -66,7 +66,8 @@ For heavier geocoding set your own Nominatim `User-Agent` with a real contact â€
 ```bash
 make help             # list test & quality targets
 make dev              # API + Vite dev server (fast inner loop)
-make run              # built run, one process (cd svelte && npm run build first)
+make build            # build the SPA into svelte/build (prerequisite for run)
+make run              # built run, one process (make build first)
 make stop             # stop the dev/run stack + orphaned apply workers
 ```
 

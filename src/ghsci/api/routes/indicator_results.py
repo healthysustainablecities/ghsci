@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
+from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
@@ -34,6 +35,15 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 
 _CACHE_CONTROL = "private, max-age=0, must-revalidate"
+_IMMUTABLE_CACHE_CONTROL = "private, max-age=31536000, immutable"
+"""A ``succeeded`` result_set never changes, so its values are cached outright
+rather than revalidated.
+
+``curated.indicator_result`` is append-only (no ``UPDATE`` exists anywhere) and
+each compute mints a fresh ``uuid4`` result_set id, so a cached body can never go
+stale — at worst its id stops being offered by the catalog. Revalidation would be
+no cheaper than a fetch anyway: ``etagged_json`` serializes and hashes the whole
+body before it can compare ``If-None-Match``."""
 
 
 @router.delete(
@@ -97,13 +107,61 @@ def _reporting_scope_feature_ids(
     return {r.child_feature_id for r in descendants if r.child_feature_id in grain_ids}
 
 
+def _reporting_scope_memoized(
+    request: Request,
+    project_id: UUID,
+    project_backend: ProjectBackend,
+    grain: str,
+) -> set[FeatureId] | None:
+    """``_reporting_scope_feature_ids``, memoized per built map generation.
+
+    The scope is a pure function of (project, grain, published features) and does
+    NOT depend on the indicator — yet it was recomputed on every read, where it
+    dominated the response: it lists every ``region`` feature, every feature of the
+    grain (tens of thousands at city scale), and recomputes the region's ENTIRE
+    transitive ``spatial_containment`` closure (``list_descendants_of`` discards
+    ``descendant_type_slug``, so the grain filter only happens afterwards in
+    Python) — all of it under the global DuckDB lock, once per metric the user
+    clicks.
+
+    Keyed by the map generation: exactly the identity that changes when published
+    features change, and already what keys the tile cache. One entry per
+    (project, grain), so a new generation replaces its predecessor instead of
+    accumulating — the cache is bounded by the project count, not by uptime.
+
+    Nothing is memoized before a first build (``generation is None``): with no
+    published generation there is no identity to invalidate against, and features
+    may still be arriving.
+    """
+    generation = resolve_current_map_generation(
+        request.app.state.backend,
+        getattr(request.app.state, "control_plane", None),
+        ProjectId(project_id),
+    )
+    if generation is None:
+        return _reporting_scope_feature_ids(project_backend, grain)
+
+    cache: dict[tuple[str, str], tuple[str, set[FeatureId] | None]] = (
+        request.app.state.reporting_scope_cache
+    )
+    key = (str(project_id), grain)
+    cached = cache.get(key)
+    if cached is not None and cached[0] == generation.version:
+        return cached[1]
+    scope = _reporting_scope_feature_ids(project_backend, grain)
+    cache[key] = (generation.version, scope)
+    return scope
+
+
 def _filter_values_to_reporting_scope(
     values: dict[FeatureId, float | None],
     *,
+    request: Request,
+    project_id: UUID,
     project_backend: ProjectBackend,
     grain: str,
 ) -> dict[FeatureId, float | None]:
-    allowed = _reporting_scope_feature_ids(project_backend, grain)
+    allowed = _reporting_scope_memoized(request, project_id, project_backend, grain)
     if allowed is None:
         return values
     return {fid: value for fid, value in values.items() if fid in allowed}
@@ -147,7 +205,7 @@ async def get_indicator_result_values(
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
 
-    def _read() -> IndicatorValuesResponse:
+    def _read() -> tuple[IndicatorValuesResponse, str]:
         project_backend = open_project_backend_or_404(request, project_id)
         rsid = IndicatorResultSetId(result_set_id)
         rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
@@ -156,18 +214,31 @@ async def get_indicator_result_values(
         )
         grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
         values = _filter_values_to_reporting_scope(
-            values, project_backend=project_backend, grain=grain
+            values,
+            request=request,
+            project_id=project_id,
+            project_backend=project_backend,
+            grain=grain,
         )
-        return IndicatorValuesResponse(
-            result_set_id=result_set_id,
-            indicator_slug=rs.indicator_slug,
-            count=len(values),
-            values={str(fid): v for fid, v in values.items()},
+        return (
+            IndicatorValuesResponse(
+                result_set_id=result_set_id,
+                indicator_slug=rs.indicator_slug,
+                count=len(values),
+                values={str(fid): v for fid, v in values.items()},
+            ),
+            str(rs.status),
         )
 
-    payload = await get_db_gate(request).run(_read, label="indicator-results:values")
+    payload, rs_status = await get_db_gate(request).run(
+        _read, label="indicator-results:values"
+    )
     return etagged_json(
-        payload.model_dump(mode="json"), request, cache_control=_CACHE_CONTROL
+        payload.model_dump(mode="json"),
+        request,
+        cache_control=(
+            _IMMUTABLE_CACHE_CONTROL if rs_status == "succeeded" else _CACHE_CONTROL
+        ),
     )
 
 
@@ -205,7 +276,11 @@ async def export_indicator_result(
         )
         grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
         values = _filter_values_to_reporting_scope(
-            values, project_backend=project_backend, grain=grain
+            values,
+            request=request,
+            project_id=project_id,
+            project_backend=project_backend,
+            grain=grain,
         )
         values_by_str = {str(fid): v for fid, v in values.items()}
         stem = f"{rs.indicator_slug}_{result_set_id}"

@@ -138,11 +138,12 @@
 					{/each}
 				</ol>
 
-				<footer class="mt-2 flex items-center justify-between gap-3">
-					<span class="text-muted-foreground/70 hidden text-xs sm:inline">
-						{m.welcome_footer_hint()}
-					</span>
-					<div class="flex items-center gap-2.5">
+				<footer class="mt-2 flex justify-end">
+					<!-- Buttons only, right-aligned. A "reopen from the help menu" hint used to
+						 sit opposite them; as a shrinkable flex item next to three buttons it
+						 collapsed into a 7-line column at this dialog width, and the Help menu
+						 already carries the same "Getting started" label. -->
+					<div class="flex flex-wrap items-center justify-end gap-2.5">
 						<button
 							type="button"
 							onclick={() => onOpenChange(false)}

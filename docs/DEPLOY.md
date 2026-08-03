@@ -49,7 +49,8 @@ dev server). Ctrl-C stops both.
 ## Built run (local)
 
 ```bash
-cd svelte && npm ci && npm run build && cd ..
+npm --prefix svelte ci
+make build        # SPA -> svelte/build
 make run          # ONE process: uvicorn serving the API and the SPA (reads .env)
 ```
 

@@ -1,7 +1,23 @@
+// Words and semantics live in $lib/workflow/vocabulary, paint in
+// $lib/components/ui/status-pill; this module owns only the view types and the
+// one rule for WHICH axis a phase row is showing.
+import {
+	type Condition,
+	freshnessLabel,
+	runLabel,
+	statusCondition
+} from '$lib/workflow/vocabulary';
+
 export type WorkflowPhaseAction = {
 	label: string;
 	disabled?: boolean;
 	title?: string;
+};
+
+export type WorkflowBarAction = {
+	label: string;
+	kind: 'run' | 'cancel';
+	disabled?: boolean;
 };
 
 export type WorkflowPhaseView = {
@@ -27,37 +43,32 @@ export type WorkflowTaskView = {
 	error?: string | null;
 };
 
-export function workflowStatusLabel(status: string): string {
-	return (
-		{
-			not_started: 'Not started',
-			current: 'Current',
-			pending: 'Planned',
-			blocked: 'Waiting',
-			ready: 'Starting',
-			running: 'Running',
-			cancelling: 'Cancelling',
-			succeeded: 'Complete',
-			failed: 'Failed',
-			cancelled: 'Cancelled',
-			skipped: 'Skipped',
-			unavailable: 'Not available'
-		}[status] ?? status
-	);
+/** A phase row carries two independent facts — what its last execution did, and
+ *  whether its output is usable. Which one the user needs depends on the row:
+ *  while it is executing, the run; once it has settled, the output — EXCEPT when
+ *  the run ended badly, where "Stopped" outranks any verdict about the artefact.
+ *
+ *  This is a selection, not a translation. The predecessor (`settledPhaseStatus`
+ *  on the analysis page) rewrote freshness INTO run-status words so a single
+ *  label table could serve both, which is how `current` came to mean "Complete"
+ *  here and "Ready" on the dashboard. */
+export function phaseState(phase: { status: string; freshness?: string }): {
+	label: string;
+	condition: Condition;
+} {
+	// ONE decision: which axis this row is showing. The label table must follow it.
+	// It used to pick `status` when there was no freshness but still label from the
+	// FRESHNESS table, so a run-status word with no freshness beside it fell through
+	// to the raw enum — "Prepare data not_started" on a project whose analysis state
+	// had not loaded yet.
+	const useRunStatus =
+		EXECUTING.has(phase.status) || ABANDONED.has(phase.status) || !phase.freshness;
+	const source = useRunStatus ? phase.status : phase.freshness;
+	return {
+		label: useRunStatus ? runLabel(source) : freshnessLabel(source),
+		condition: statusCondition(source)
+	};
 }
 
-export function workflowStatusDotClass(status: string): string {
-	if (status === 'succeeded' || status === 'current') return 'bg-emerald-500';
-	if (status === 'running' || status === 'ready') return 'bg-blue-500';
-	if (status === 'failed') return 'bg-destructive';
-	if (status === 'cancelled' || status === 'cancelling') return 'bg-amber-500';
-	return 'bg-muted-foreground/35';
-}
-
-export function workflowStatusTextClass(status: string): string {
-	if (status === 'failed') return 'text-destructive';
-	if (status === 'running' || status === 'ready') return 'text-blue-600 dark:text-blue-400';
-	if (status === 'succeeded' || status === 'current')
-		return 'text-emerald-600 dark:text-emerald-400';
-	return 'text-muted-foreground';
-}
+const EXECUTING = new Set(['ready', 'running', 'cancelling']);
+const ABANDONED = new Set(['failed', 'cancelled']);

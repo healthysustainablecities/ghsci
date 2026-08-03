@@ -20,7 +20,6 @@
 		projectStore,
 		type ProjectCreateInput
 	} from '$lib/stores/project.svelte';
-	import { topbar } from '$lib/stores/topbar.svelte';
 
 	let selectorError = $state<string | null>(null);
 	let deleteError = $state<string | null>(null);
@@ -28,10 +27,6 @@
 
 	// Warm the catalog-enums cache so the config forms load instantly later.
 	catalogEnumsQuery();
-
-	$effect(() => {
-		topbar.clear();
-	});
 
 	const queryClient = useQueryClient();
 
