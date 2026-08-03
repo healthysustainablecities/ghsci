@@ -265,13 +265,11 @@ beforeEach(() => {
 	analysisPanels.setActivePanel('distribution');
 });
 
-test('no project open → redirects to the selector', async () => {
-	projectStore.id = '';
-	wireGet(manifest({}));
-	render(Harness, { client: new QueryClient() });
-	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
-	expect(goto.mock.calls[0][0]).toBe('/');
-});
+// The "no project open → bounce to the selector" case is NOT tested here any more:
+// the guard moved to routes/projects/[project_id]/+layout.svelte, which owns opening
+// the project and renders its own dead-end state. A copy on this page could only
+// re-assert the layout's behaviour, and the leftover copy it replaced was dead code —
+// the layout never renders this page without a project.
 
 test('manifest error → shows a load-failure message', async () => {
 	wireGet(manifest({}), { layersError: true });
