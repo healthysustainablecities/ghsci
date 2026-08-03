@@ -236,6 +236,8 @@ for _ in $(seq 1 60); do
   kill -0 "$SMOKE_PID" 2>/dev/null || { cat "$SMOKE_DIR/uvicorn.log"; die "candidate died on startup"; }
   sleep 1
 done
+# Chrome's document-navigation Accept, mirroring tests/_support/spa.py.
+NAV_ACCEPT='Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
 smoke() {  # smoke <label> <expected-status> <path> [curl args...]
   local label=$1 want=$2 path=$3; shift 3
   local got; got="$(curl -s -o "$SMOKE_DIR/body" -w '%{http_code}' "$@" "$B$path")"
@@ -244,15 +246,19 @@ smoke() {  # smoke <label> <expected-status> <path> [curl args...]
 smoke "shell"        200 /
 [ "$(shasum -a 256 < "$SMOKE_DIR/body" | cut -d' ' -f1)" = "$INDEX_SHA" ] \
   || die "smoke: / did not serve the index.html this release built"
-smoke "deep link"    200 /settings/population
+# A NAVIGATION. From FastAPI 0.141 the SPA fallback serves the shell only for a
+# request whose Accept admits HTML (`_is_frontend_navigation_request`), which is
+# what stops an API client's `*/*` collecting an HTML 200 — see the `unknown api`
+# smoke below and tests/_support/spa.py. curl's default would 404 here.
+smoke "deep link"    200 /settings/population -H "$NAV_ACCEPT"
 smoke "health"       200 /api/v1/health
 "$V/python" -c "
 import json,sys; d=json.load(open('$SMOKE_DIR/body'))
 sys.exit(0 if d.get('code_version')=='$CODE_VERSION' else 1)" \
   || die "smoke: /api/v1/health does not report code_version $CODE_VERSION"
-# */* is what curl and requests send, and it is what makes FastAPI's frontend
-# fallback treat an unmatched path as a navigation. Without the /api guard this
-# is where HTML-200 would appear on the API surface.
+# */* is what curl and requests send. FastAPI 0.141+ no longer treats it as a
+# navigation, so the frontend fallback declines it — and the /api guard still
+# owes the RFC 9457 body rather than a bare 404.
 smoke "unknown api"  404 /api/v1/nonexistent -H 'Accept: */*'
 grep -q 'application/problem+json' "$SMOKE_DIR/body" 2>/dev/null \
   || "$V/python" -c "
@@ -262,7 +268,7 @@ sys.exit(0 if d.get('code')=='not_found' else 1)" \
 # NOT a 404: the SPA is mounted at "/", so a disabled /docs falls through to the
 # shell and correctly answers 200 (tests/e2e/test_docs_gate.py pins this). What
 # must be true is that Swagger itself is not served.
-smoke "docs gated"   200 /docs
+smoke "docs gated"   200 /docs -H "$NAV_ACCEPT"
 grep -qi 'swagger\|redoc' "$SMOKE_DIR/body" \
   && die "smoke: /docs served Swagger UI despite enable_docs=false"
 # An asset the shell actually names, not one we hope exists.
