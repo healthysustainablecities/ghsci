@@ -35,12 +35,8 @@ dependencies = [
     "pycountry>=23.12.11",             # ISO alpha-2 -> alpha-3 for WorldPop population fetch
 
     # --- API + server (M1+) ---------------------------------------------------
-    # 0.141 is a FLOOR, not a preference: `app.frontend(fallback="index.html")`
-    # serves the shell only for a request whose `Accept` admits HTML from that
-    # version on (`_is_frontend_navigation_request`). Below it, a bare `*/*` —
-    # curl, requests — also got the shell, which is the HTML-200-instead-of-a-
-    # problem-document hazard the `/api` catch-all in `create_app` exists to
-    # close. tests/e2e/test_api_fallback.py pins both halves and fails on 0.140-.
+    # FLOOR, not a preference: 0.141 gates the SPA fallback on an HTML `Accept`
+    # (see tests/_support/spa.py). test_api_fallback.py pins it and fails below.
     "fastapi>=0.141.1",
     "sse-starlette>=2.1",              # SSE per-run stream (EventSourceResponse)
     "uvicorn[standard]>=0.46.0",
