@@ -95,16 +95,17 @@ def _reporting_scope_feature_ids(
     if grain == "region":
         return {analysis_region.id}
 
-    grain_ids = {
-        f.id
-        for f in project_backend.feature.list_current_features(feature_type_slug=grain)
-    }
-    descendants = project_backend.feature_relationship.list_descendants_of(
+    # Ids only, filtered by grain in SQL. The equivalent through
+    # ``list_descendants_of`` costs a fabricated RelationshipRow per node plus a
+    # second full read of every feature of the grain (which carries geometry and
+    # attributes) purely to intersect ids — ~605 MB and ~7 s on a real city
+    # project, against ~17 MB and ~375 ms here, and it runs under the DuckDB
+    # gate where that cost is multiplied by every concurrent reader.
+    return project_backend.feature_relationship.list_descendant_ids_of(
         analysis_region.id,
         relationship_kind="spatial_containment",
         descendant_type_slug=grain,
     )
-    return {r.child_feature_id for r in descendants if r.child_feature_id in grain_ids}
 
 
 def _reporting_scope_memoized(
@@ -116,13 +117,21 @@ def _reporting_scope_memoized(
     """``_reporting_scope_feature_ids``, memoized per built map generation.
 
     The scope is a pure function of (project, grain, published features) and does
-    NOT depend on the indicator — yet it was recomputed on every read, where it
-    dominated the response: it lists every ``region`` feature, every feature of the
-    grain (tens of thousands at city scale), and recomputes the region's ENTIRE
-    transitive ``spatial_containment`` closure (``list_descendants_of`` discards
-    ``descendant_type_slug``, so the grain filter only happens afterwards in
-    Python) — all of it under the global DuckDB lock, once per metric the user
-    clicks.
+    NOT depend on the indicator — yet it was recomputed on every read, once per
+    metric the user clicks, under the global DuckDB lock.
+
+    Two layers fix that, and both are needed. The scope read itself is now a
+    single id-only, type-filtered closure query (see
+    ``_reporting_scope_feature_ids``); before that it materialized every feature
+    of the grain plus a row per closure node, which at eight concurrent readers
+    (``db_max_concurrent_execution``) meant gigabytes of churn and turned a
+    seven-second read into a multi-minute one. Memoizing on top keeps even that
+    cheap read off the repeat path.
+
+    Note the cache is populated AFTER the computation, so concurrent cold
+    readers all miss and all compute. That stampede is tolerable only because
+    the computation is now small; if this read ever grows again, it needs a
+    lock, not just a cache.
 
     Keyed by the map generation: exactly the identity that changes when published
     features change, and already what keys the tile cache. One entry per
