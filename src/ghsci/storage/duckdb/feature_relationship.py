@@ -719,6 +719,59 @@ class DuckdbFeatureRelationshipRepository:
             )
         return out
 
+    def list_descendant_ids_of(
+        self,
+        ancestor_feature_id: FeatureId,
+        *,
+        relationship_kind: RelationshipKind,
+        descendant_type_slug: str | None = None,
+        max_depth: int | None = None,
+    ) -> set[FeatureId]:
+        """Transitive descendant IDS, with the type filter pushed into SQL.
+
+        The same recursion as ``_recompute_transitive``, but it stops at the
+        ids. That matters at city scale: the reporting-scope read wants a set
+        of ids, and going through ``list_descendants_of`` to get one costs a
+        fabricated ``RelationshipRow`` per node (~125k of them on a real
+        project, ~200 MB) plus a second full-table read of the grain's
+        features to intersect against — all of it under the DuckDB gate, and
+        all of it discarded except the ids. Joining ``curated.feature`` here
+        does the same filtering in the engine.
+        """
+        if not _is_transitive(relationship_kind):
+            return set()
+
+        cap = max_depth if max_depth is not None else 10_000
+        params: list[Any] = [
+            relationship_kind,
+            str(ancestor_feature_id),
+            relationship_kind,
+            cap,
+        ]
+        type_join = ""
+        if descendant_type_slug is not None:
+            type_join = (
+                "JOIN curated.feature f ON f.id = w.node "
+                "  AND f.is_current = TRUE AND f.type_slug = ? "
+            )
+            params.append(descendant_type_slug)
+
+        rows = self._con.execute(
+            "WITH RECURSIVE w(node, depth) AS ("
+            "  SELECT child_feature_id, 1 FROM curated.feature_relationship "
+            "  WHERE is_current = TRUE AND scenario_id IS NULL "
+            "    AND relationship_kind = ? AND parent_feature_id = ? "
+            "  UNION ALL "
+            "  SELECT r.child_feature_id, w.depth + 1 FROM w "
+            "  JOIN curated.feature_relationship r ON r.parent_feature_id = w.node "
+            "    AND r.is_current = TRUE AND r.scenario_id IS NULL "
+            "    AND r.relationship_kind = ? "
+            "  WHERE w.depth < ? "
+            f") SELECT DISTINCT w.node FROM w {type_join}",
+            params,
+        ).fetchall()
+        return {FeatureId(r[0]) for r in rows}
+
     # ---- Proximity reads -------------------------------------------
 
     def list_proximate(
