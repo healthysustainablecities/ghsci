@@ -782,7 +782,22 @@
 	const EMPTY_DENSITY = 1;
 	const metricLoading = $derived(view.isLoading);
 	const switching = $derived(view.isStale);
-	const values = $derived(frame ? Object.values(frame.valueById) : []);
+	// The floor the painted frame treats as empty, in the metric's own units. ONE
+	// derivation feeds both the paint and the classification below — if they drifted,
+	// the legend would describe cells the map does not draw.
+	const emptyBelow = $derived(frame?.item.slug === 'population_per_sqkm' ? EMPTY_DENSITY : null);
+	// Classify what is PAINTED, not what was returned. Hidden cells used to shape the
+	// breaks they were then excluded from: Turin's 13% empty grid cells dragged the
+	// first quantile-7 break down to 0.18 people/km², so the bottom colour class
+	// described ground the map never draws and the populated range had six classes to
+	// share, not seven. Breaks over the painted values instead —
+	// [38.6, 301, 1269, 4441, 10799, 20551] rather than
+	// [0.18, 43, 442, 2164, 7901, 18504]. Same class count; one more usable class,
+	// and the low end separates. It also un-spikes the distribution chart and starts
+	// the legend at the first value the map actually shows.
+	const values = $derived(
+		frame ? Object.values(frame.valueById).filter((v) => emptyBelow == null || v >= emptyBelow) : []
+	);
 	const paintedGrain = $derived<'grid_cell' | 'sample_point'>(frame?.grain ?? grain);
 	const paintedLabel = $derived(
 		(frame
@@ -960,7 +975,7 @@
 					valueById={frame?.valueById ?? {}}
 					{scale}
 					grain={paintedGrain}
-					hideBelowValue={frame?.item.slug === 'population_per_sqkm' ? EMPTY_DENSITY : null}
+					hideBelowValue={emptyBelow}
 					metricLabel={paintedLabel}
 					metricUnit={paintedUnit}
 					pending={switching}

@@ -9,6 +9,7 @@ guards are exercised over HTTP.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, date, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -16,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.storage.ids import IngestionRunId, ProjectId
+from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId, ProjectId, RunId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import attach_workflow_plane
@@ -150,6 +151,157 @@ def test_assets_listing_dedupes_to_latest_run_per_source(client: TestClient) -> 
         "items"
     ]
     assert [i["id"] for i in items] == [str(new.id)]
+
+
+@pytest.mark.e2e
+def test_assets_listing_exposes_source_spatial_and_ingest_blocks(
+    client: TestClient,
+) -> None:
+    """The nested blocks are the difference between a file list and a data
+    catalog: where it covers, in what CRS, over which years, how to cite it,
+    whether the copy is still good, and whether the ingest actually worked."""
+    pid = str(uuid4())
+    backend = client.app.state.backend
+    _seed_project(backend, pid)
+    pb = backend.open_project_backend(ProjectId(UUID(pid)))
+    src = pb.source_catalog.register_or_get_source(
+        slot_name="osm",
+        provider="OpenStreetMap",
+        storage_type="vector",
+        integration_role="osm",
+        loader="osm_loader",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "OpenStreetMap planet extract (Geofabrik)",
+            "attribution": "© OpenStreetMap contributors",
+            "license": "ODbL-1.0",
+            "citations": ["© OpenStreetMap contributors"],
+            "short_name": "OSM Planet",
+        },
+        coverage={"spatial": "Global", "temporal_from": date(2024, 1, 1)},
+        provenance={
+            "expected_update_frequency": "weekly",
+            "source_url": "https://download.geofabrik.de/",
+        },
+    )
+    run = pb.ingestion_run.start_ingestion_run(
+        source_id=src.id,
+        orchestrator="test",
+        phase_run_id=RunId(uuid4()),
+        transformation_step="fetch",
+        code_version="abc1234/2.0.0",
+        idempotency_key="e2e-blocks",
+        source_content_sha256="cd" * 32,
+        parameters_json={},
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    pb.ingestion_run.complete_ingestion_run(
+        run.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    pb.file_asset.register_file_asset(
+        source_id=src.id,
+        ingestion_run_id=run.id,
+        zone="raw",
+        storage_uri="/cache/osm/canarias-latest.osm.pbf",
+        format="pbf",
+        metadata_json={
+            "original_name": "canarias-latest.osm.pbf",
+            # The OSM auto-fetch loader's own spelling for the AOI footprint.
+            "aoi_bbox": [-15.9, 27.9, -15.3, 28.2],
+        },
+    )
+
+    (item,) = client.get(
+        f"/api/v1/projects/{pid}/assets", params={"zone": "raw"}
+    ).json()["items"]
+
+    source = item["source"]
+    assert source["slot"] == "osm"
+    assert source["integration_role"] == "osm"
+    assert source["storage_type"] == "vector"
+    assert source["loader"] == "osm_loader"
+    assert source["short_name"] == "OSM Planet"
+    assert source["citations"] == ["© OpenStreetMap contributors"]
+    assert source["coverage_spatial"] == "Global"
+    assert source["coverage_temporal_from"] == "2024-01-01"
+    assert source["expected_update_frequency"] == "weekly"
+    assert source["source_url"] == "https://download.geofabrik.de/"
+    # Weekly cadence, just fetched, no upstream change recorded.
+    assert source["freshness"] == "current"
+
+    assert item["spatial"]["bbox"] == [-15.9, 27.9, -15.3, 28.2]
+
+    ingest = item["ingest"]
+    assert ingest["run_id"] == str(run.id)
+    assert ingest["status"] == "succeeded"
+    assert ingest["completed_at"]
+    assert ingest["code_version"] == "abc1234/2.0.0"
+    assert ingest["source_content_sha256"] == "cd" * 32
+    assert ingest["error"] is None
+
+
+@pytest.mark.e2e
+def test_assets_listing_omits_blocks_it_has_no_data_for(client: TestClient) -> None:
+    """An all-null block is worse than an absent one — it reads as "we looked
+    and there is nothing" rather than "nothing was recorded"."""
+    pid = str(uuid4())
+    backend = client.app.state.backend
+    _seed_project(backend, pid)
+    _seed_assets(backend, pid)
+
+    (item,) = client.get(
+        f"/api/v1/projects/{pid}/assets", params={"zone": "raw"}
+    ).json()["items"]
+    assert item["spatial"] is None
+    # The seeded run id has no ingestion_run row behind it.
+    assert item["ingest"] is None
+    assert item["source"] is not None
+
+
+@pytest.mark.e2e
+def test_assets_listing_is_etagged_and_304s(client: TestClient) -> None:
+    pid = str(uuid4())
+    backend = client.app.state.backend
+    _seed_project(backend, pid)
+    _seed_assets(backend, pid)
+
+    first = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "raw"})
+    assert first.status_code == 200
+    etag = first.headers["etag"]
+    assert first.headers["cache-control"] == "private, max-age=0, must-revalidate"
+
+    second = client.get(
+        f"/api/v1/projects/{pid}/assets",
+        params={"zone": "raw"},
+        headers={"If-None-Match": etag},
+    )
+    assert second.status_code == 304
+    assert second.content == b""
+
+
+@pytest.mark.e2e
+def test_assets_listing_does_not_fetch_per_row(client: TestClient) -> None:
+    """Regression guard for the N+1: the route must resolve sources and runs in
+    two batch reads. Breaking the per-row getters proves it — a query count
+    would not, since a batched call is still one call."""
+    pid = str(uuid4())
+    backend = client.app.state.backend
+    _seed_project(backend, pid)
+    _seed_assets(backend, pid)
+    pb = backend.open_project_backend(ProjectId(UUID(pid)))
+
+    def _explode(*args: object, **kwargs: object) -> None:
+        raise AssertionError("per-row getter called; the N+1 is back")
+
+    pb.source_catalog.get = _explode  # type: ignore[method-assign]
+    pb.ingestion_run.get = _explode  # type: ignore[method-assign]
+
+    response = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "raw"})
+    assert response.status_code == 200
+    (item,) = response.json()["items"]
+    assert item["title"] == "WorldPop 100m"
+    assert item["source"]["slot"] == "population"
 
 
 @pytest.mark.e2e

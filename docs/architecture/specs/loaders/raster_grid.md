@@ -203,6 +203,15 @@ the downloaded local clip with the fetch intent (provider/year) preserved
 in `metadata_json.fetch`. The runner hashes + stats the file and registers
 the row at ingest time (see `05_DATA_PIPELINE.md` "Raw-zone inventory").
 
+The hook also opens the raster and records the STAC-aligned footprint keys
+`crs`, `bbox`, `gsd`, and `resolution` on `metadata_json` (see
+`05_DATA_PIPELINE.md` "Per-asset metadata (STAC alignment)"), so the Data
+page can show where the source covers and in what CRS without re-opening
+the file. `bbox` is emitted in EPSG:4326 regardless of the raster's own CRS;
+`gsd` is nominal (metres), derived from the centre latitude for a geographic
+CRS. The read is best-effort — an unreadable raster still gets its inventory
+row, with the footprint keys simply absent.
+
 ## 5. Validation & expectations
 
 Canonical mode additionally validates one `grid_id`, unique cell keys,
