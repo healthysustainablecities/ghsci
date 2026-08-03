@@ -22,6 +22,15 @@ export function projectPath(projectId: string, section?: string): string {
 	return section ? `${base}/${section}` : base;
 }
 
+/** The inverse of `projectPath`: the project id and section an address names, or
+ *  empty strings when it is not a project route. The decoder lives beside the
+ *  encoder so the `/projects/{id}/...` shape stays stated once. */
+export function projectRouteOf(pathname: string): { projectId: string; section: string } {
+	const parts = pathname.split('/');
+	if (parts[1] !== 'projects' || !parts[2]) return { projectId: '', section: '' };
+	return { projectId: parts[2], section: parts.slice(3).filter(Boolean).join('/') };
+}
+
 /** The route for a settings section within a project. */
 export function settingsHref(projectId: string, slug: string): string {
 	return projectPath(projectId, `settings/${slug}`);
