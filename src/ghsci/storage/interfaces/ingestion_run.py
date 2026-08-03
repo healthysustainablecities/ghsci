@@ -8,6 +8,7 @@ parameter here.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -106,6 +107,15 @@ class IngestionRunRepository(Protocol):
         status: IngestionStatus | None = None,
     ) -> list[IngestionRunRow]:
         """History for a single source, newest-first."""
+
+    def list_by_ids(self, run_ids: Sequence[IngestionRunId]) -> list[IngestionRunRow]:
+        """Batch fetch by id, so callers holding a set of run ids issue one
+        query instead of one ``get`` per id.
+
+        Unknown ids are omitted rather than raising (the caller already
+        tolerates dangling references); an empty input returns ``[]``. Bounded
+        by the caller's id set, unlike a list-all over run history.
+        """
 
 
 __all__ = [

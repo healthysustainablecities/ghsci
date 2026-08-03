@@ -154,6 +154,14 @@ test.describe('Analysis workspace', () => {
 		await expect(page.getByRole('button', { name: 'Select indicator' })).not.toHaveText(
 			/No indicators/
 		);
+		// Wait on the panel's OWN busy flag, not on a fixed timeout. The chart renders
+		// from the values response, and a sample_point metric can carry a quarter of a
+		// million of them — whether that lands inside an arbitrary wait depends on the
+		// fixture project, so this raced and failed on whichever project happened to be
+		// first in the list.
+		await expect(page.getByTestId('distribution-panel')).toHaveAttribute('aria-busy', 'false', {
+			timeout: 60000
+		});
 		await expect(page.getByRole('img', { name: 'Value distribution' })).toBeVisible();
 	});
 

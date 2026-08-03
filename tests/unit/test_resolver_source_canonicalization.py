@@ -98,6 +98,46 @@ def test_osm_params_and_citation_use_resolved_preset(
 
 
 @pytest.mark.unit
+def test_osm_coverage_and_cadence_are_recorded_from_the_preset(
+    project_backend: Any,
+) -> None:
+    """``05_DATA_PIPELINE.md`` "Source registration checklist": cadence and
+    coverage are part of the source record, and ``expected_update_frequency``
+    is what drives the Data page's freshness indicator. Before this was wired
+    the columns were NULL and the indicator had no inputs at all."""
+    cfg = make_project_config(
+        osm=SourceSelection(loader="osm_loader", preset="osm_geofabrik_planet_latest"),
+        population=_uploaded_pop(),
+    )
+    resolve_apply_args(cfg, project_backend)
+    row = _source_row(project_backend, "osm")
+    assert row.expected_update_frequency == "weekly"
+    assert row.coverage_spatial == "Global"
+    assert row.short_name == "OSM Planet"
+
+
+@pytest.mark.unit
+def test_population_slot_records_cadence_despite_its_placeholder_citation(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """The population slot's citation is deliberately generic (product
+    provenance is versioned per ingestion run), but coverage and cadence ARE
+    slot-level facts and must still be recorded."""
+    cfg = make_project_config(
+        population=make_population_source(
+            preset="worldpop_r2025a",
+            params={"source_path": "pop.tif", "validate_as_cog": False},
+        ),
+    )
+    resolve_apply_args(cfg, project_backend, population_cache_dir=tmp_path / "cache")
+    row = _source_row(project_backend, "population")
+    assert row.title == "Project population raster slot"  # unchanged
+    assert row.coverage_spatial == "Global (per-country)"
+    assert row.coverage_temporal_from is not None
+    assert row.expected_update_frequency == "irregular"
+
+
+@pytest.mark.unit
 def test_gtfs_params_canonicalized_and_wired(
     project_backend: Any, tmp_path: Path
 ) -> None:

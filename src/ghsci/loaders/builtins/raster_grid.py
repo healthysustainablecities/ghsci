@@ -17,6 +17,7 @@ coverage-fraction allocator.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 from uuid import UUID
 
@@ -43,6 +44,8 @@ from ghsci.loaders.types import (
 from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
+
+_LOG = logging.getLogger("ghsci.loaders.raster_grid")
 
 
 class RasterGridLoaderParams(BaseModel):
@@ -417,6 +420,55 @@ class RasterGridLoaderParams(BaseModel):
         return self
 
 
+def _raster_spatial_metadata(source_path: str) -> dict[str, Any]:
+    """STAC-shaped footprint keys for the raw-zone inventory row.
+
+    Per ``05_DATA_PIPELINE.md`` "Per-asset metadata (STAC alignment)", the
+    ``crs`` / ``bbox`` / ``gsd`` / ``resolution`` template lives on
+    ``file_asset.metadata_json`` — so recording it here is a data change, not
+    a schema change, and the Data page can show the raster's footprint
+    without re-opening the file.
+
+    ``bbox`` is emitted in EPSG:4326 because that is both the STAC contract
+    and what MapLibre can draw; a footprint in native metres would be
+    unusable. Best-effort throughout: an unreadable or headerless raster must
+    still get an inventory row, so every failure yields ``{}``.
+    """
+    import math
+
+    try:
+        import rasterio
+        from rasterio.warp import transform_bounds
+
+        with rasterio.open(source_path) as ds:
+            res_x, res_y = (abs(float(v)) for v in ds.res)
+            meta: dict[str, Any] = {}
+            if ds.crs is None:
+                meta["resolution"] = f"{res_x:g} × {res_y:g}"
+                return meta
+            west, south, east, north = ds.bounds
+            meta["crs"] = str(ds.crs)
+            meta["bbox"] = [
+                round(float(v), 6)
+                for v in transform_bounds(ds.crs, "EPSG:4326", west, south, east, north)
+            ]
+            if ds.crs.is_geographic:
+                # ponytail: nominal GSD from 1° ≈ 111320 m at the equator, scaled
+                # by the footprint's centre latitude. STAC defines gsd as
+                # *nominal*, so the approximation is in spec; swap in a geodesic
+                # computation if a caller ever needs metre-accurate values.
+                centre_lat = math.radians((float(south) + float(north)) / 2)
+                meta["gsd"] = round(res_x * 111_320 * math.cos(centre_lat), 2)
+                meta["resolution"] = f"{res_x:g}° × {res_y:g}°"
+            else:
+                meta["gsd"] = round(res_x, 4)
+                meta["resolution"] = f"{res_x:g} × {res_y:g} {ds.crs.linear_units}"
+            return meta
+    except Exception:  # noqa: BLE001 — provenance is best-effort, never a gate
+        _LOG.warning("could not read spatial metadata from %s", source_path)
+        return {}
+
+
 class RasterGridExpectations(ExpectationSet):
     """At least one cell + one observation, else the run is empty
     (region doesn't intersect raster, or filter is too strict).
@@ -610,7 +662,9 @@ class RasterGridLoader:
         source_path = params.get("source_path")
         if not source_path:
             return []
-        metadata: dict[str, Any] = {}
+        # Footprint/CRS/GSD read from the raster itself, so the inventory can
+        # answer "where does this cover, in what CRS" without a second open.
+        metadata: dict[str, Any] = _raster_spatial_metadata(str(source_path))
         fetch = params.get("fetch")
         if fetch is not None:
             spec = PopulationFetchSpec.model_validate(fetch)

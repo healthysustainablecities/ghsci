@@ -2312,6 +2312,78 @@
         ],
         "title": "AnalysisState"
       },
+      "AssetIngest": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "code_version": {
+            "type": "string",
+            "title": "Code Version"
+          },
+          "source_content_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Content Sha256"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "status",
+          "started_at",
+          "code_version"
+        ],
+        "title": "AssetIngest",
+        "description": "The ``catalog.ingestion_run`` that produced this file.\n\nSeven small facts only \u2014 ``parameters_json`` / ``details_json`` carry the\nfull allocation manifest (candidate rows, audit trail) and would inflate\nevery row of a list response."
+      },
       "AssetItem": {
         "properties": {
           "id": {
@@ -2441,6 +2513,36 @@
             "type": "object",
             "title": "Metadata",
             "default": {}
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spatial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSpatial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ingest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetIngest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -2472,6 +2574,259 @@
           "items"
         ],
         "title": "AssetListResponse"
+      },
+      "AssetSource": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "title": "Slot"
+          },
+          "integration_role": {
+            "type": "string",
+            "enum": [
+              "population",
+              "osm",
+              "gtfs",
+              "region",
+              "reference_benchmark",
+              "custom"
+            ],
+            "title": "Integration Role"
+          },
+          "storage_type": {
+            "type": "string",
+            "enum": [
+              "raster",
+              "vector",
+              "tabular",
+              "network",
+              "gtfs"
+            ],
+            "title": "Storage Type"
+          },
+          "loader": {
+            "type": "string",
+            "title": "Loader"
+          },
+          "preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Id"
+          },
+          "short_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Name"
+          },
+          "citations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Citations",
+            "default": []
+          },
+          "methodology_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Methodology Url"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "coverage_spatial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Spatial"
+          },
+          "coverage_temporal_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Temporal From"
+          },
+          "coverage_temporal_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Temporal To"
+          },
+          "upstream_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Version"
+          },
+          "last_known_upstream_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Known Upstream Version"
+          },
+          "expected_update_frequency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "continuous",
+                  "daily",
+                  "weekly",
+                  "monthly",
+                  "annual",
+                  "irregular",
+                  "static"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Update Frequency"
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "current",
+              "due",
+              "upstream_changed",
+              "unknown"
+            ],
+            "title": "Freshness"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slot",
+          "integration_role",
+          "storage_type",
+          "loader",
+          "freshness"
+        ],
+        "title": "AssetSource",
+        "description": "The ``catalog.data_source`` row behind this asset, plus freshness.\n\nColumn names are kept verbatim (``coverage_temporal_from`` rather than\nSTAC's ``start_datetime``): this block IS the catalog row, and STAC names\non a column mirror would invent a third vocabulary. The STAC template is\nscoped to ``metadata_json`` \u2014 see ``AssetSpatial``."
+      },
+      "AssetSpatial": {
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 4,
+                "minItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "crs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crs"
+          },
+          "gsd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gsd"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AssetSpatial",
+        "description": "Footprint of the file, STAC-shaped per ``05_DATA_PIPELINE.md``.\n\n``bbox`` is EPSG:4326 (the STAC contract, and the only thing a web map can\ndraw). ``crs`` is the file's own CRS \u2014 STAC's ``proj:epsg`` analogue, kept\nas a string because not every CRS has an EPSG code."
       },
       "Body_upload_api_v1_uploads_post": {
         "properties": {
