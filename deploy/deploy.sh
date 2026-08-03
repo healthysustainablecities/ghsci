@@ -80,24 +80,14 @@ fi
 ID="$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:8}"
 
 # Build with the CANDIDATE's builder, not this box's copy — the same rule the
-# switch below already follows, and for the same reason.
-#
-# $HERE is $APP_DIR/deploy, which switch.sh refreshes only AFTER a successful
-# activation. So a fix to release.sh could never take effect on the deploy that
-# ships it: the build that needs the fix is the one still running the old copy.
-# That is not hypothetical — adopting FastAPI 0.141's navigation-gated SPA
-# fallback made the old smoke test's `*/*` deep link a 404, and the deploy
-# carrying the corrected smoke test failed on the corrected assertion it was not
-# yet running. It took a hand-run `cp` on the box to break the loop.
-#
-# `git archive` and not a worktree: release.sh makes its own worktree for the
-# full source, and this only needs deploy/ to exist for the length of the build.
+# switch below follows. $HERE is $APP_DIR/deploy, which switch.sh refreshes only
+# AFTER a successful activation, so a fix to release.sh could otherwise never
+# take effect on the deploy that ships it. `git archive` rather than a worktree:
+# release.sh makes its own for the full source; this needs deploy/ only.
 echo "==> Extracting the candidate's deploy scripts"
 BUILDER="$(mktemp -d)"
 trap 'rm -rf "$BUILDER"' EXIT
 git -C "$SRC_REPO" archive "$COMMIT" deploy | tar -x -C "$BUILDER"
-[ -x "$BUILDER/deploy/release.sh" ] \
-  || { echo "the candidate ships no executable deploy/release.sh" >&2; exit 1; }
 
 echo "==> Building release $ID from $COMMIT"
 "$BUILDER/deploy/release.sh" "$COMMIT" "$ID"

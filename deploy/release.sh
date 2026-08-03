@@ -236,8 +236,7 @@ for _ in $(seq 1 60); do
   kill -0 "$SMOKE_PID" 2>/dev/null || { cat "$SMOKE_DIR/uvicorn.log"; die "candidate died on startup"; }
   sleep 1
 done
-# Chrome's document-navigation Accept, mirroring tests/_support/spa.py.
-NAV_ACCEPT='Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+NAV_ACCEPT='Accept: text/html,*/*;q=0.8'
 smoke() {  # smoke <label> <expected-status> <path> [curl args...]
   local label=$1 want=$2 path=$3; shift 3
   local got; got="$(curl -s -o "$SMOKE_DIR/body" -w '%{http_code}' "$@" "$B$path")"
@@ -246,10 +245,7 @@ smoke() {  # smoke <label> <expected-status> <path> [curl args...]
 smoke "shell"        200 /
 [ "$(shasum -a 256 < "$SMOKE_DIR/body" | cut -d' ' -f1)" = "$INDEX_SHA" ] \
   || die "smoke: / did not serve the index.html this release built"
-# A NAVIGATION. From FastAPI 0.141 the SPA fallback serves the shell only for a
-# request whose Accept admits HTML (`_is_frontend_navigation_request`), which is
-# what stops an API client's `*/*` collecting an HTML 200 — see the `unknown api`
-# smoke below and tests/_support/spa.py. curl's default would 404 here.
+# A NAVIGATION — curl's default `*/*` 404s here by design (tests/_support/spa.py).
 smoke "deep link"    200 /settings/population -H "$NAV_ACCEPT"
 smoke "health"       200 /api/v1/health
 "$V/python" -c "
