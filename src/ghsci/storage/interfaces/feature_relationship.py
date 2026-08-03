@@ -120,6 +120,23 @@ class FeatureRelationshipRepository(Protocol):
     ) -> list[RelationshipRow]:
         """Transitive descendants (recomputed on read); ``max_depth=None`` = unbounded."""
 
+    def list_descendant_ids_of(
+        self,
+        ancestor_feature_id: FeatureId,
+        *,
+        relationship_kind: RelationshipKind,
+        descendant_type_slug: str | None = None,
+        max_depth: int | None = None,
+    ) -> set[FeatureId]:
+        """The same closure as ``list_descendants_of``, as bare ids.
+
+        For callers that want membership, not edges. ``descendant_type_slug``
+        filters in the engine (unlike ``list_descendants_of``, which ignores
+        it and leaves the filter to the caller), so the reporting-scope read
+        does not have to materialize a row per node and then re-read every
+        feature of the grain just to intersect ids.
+        """
+
     def list_ancestors_of(
         self,
         descendant_feature_id: FeatureId,
