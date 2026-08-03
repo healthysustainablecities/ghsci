@@ -1180,6 +1180,39 @@ export interface components {
             active_run_id?: string | null;
         };
         /**
+         * AssetIngest
+         * @description The ``catalog.ingestion_run`` that produced this file.
+         *
+         *     Seven small facts only — ``parameters_json`` / ``details_json`` carry the
+         *     full allocation manifest (candidate rows, audit trail) and would inflate
+         *     every row of a list response.
+         */
+        AssetIngest: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "cancelled";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Code Version */
+            code_version: string;
+            /** Source Content Sha256 */
+            source_content_sha256?: string | null;
+        };
+        /**
          * AssetItem
          * @description One file asset + its source's citation block.
          */
@@ -1228,11 +1261,92 @@ export interface components {
             metadata: {
                 [key: string]: unknown;
             };
+            source?: components["schemas"]["AssetSource"] | null;
+            spatial?: components["schemas"]["AssetSpatial"] | null;
+            ingest?: components["schemas"]["AssetIngest"] | null;
         };
         /** AssetListResponse */
         AssetListResponse: {
             /** Items */
             items: components["schemas"]["AssetItem"][];
+        };
+        /**
+         * AssetSource
+         * @description The ``catalog.data_source`` row behind this asset, plus freshness.
+         *
+         *     Column names are kept verbatim (``coverage_temporal_from`` rather than
+         *     STAC's ``start_datetime``): this block IS the catalog row, and STAC names
+         *     on a column mirror would invent a third vocabulary. The STAC template is
+         *     scoped to ``metadata_json`` — see ``AssetSpatial``.
+         */
+        AssetSource: {
+            /** Slot */
+            slot: string;
+            /**
+             * Integration Role
+             * @enum {string}
+             */
+            integration_role: "population" | "osm" | "gtfs" | "region" | "reference_benchmark" | "custom";
+            /**
+             * Storage Type
+             * @enum {string}
+             */
+            storage_type: "raster" | "vector" | "tabular" | "network" | "gtfs";
+            /** Loader */
+            loader: string;
+            /** Preset Id */
+            preset_id?: string | null;
+            /** Short Name */
+            short_name?: string | null;
+            /**
+             * Citations
+             * @default []
+             */
+            citations: string[];
+            /** Methodology Url */
+            methodology_url?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Coverage Spatial */
+            coverage_spatial?: string | null;
+            /** Coverage Temporal From */
+            coverage_temporal_from?: string | null;
+            /** Coverage Temporal To */
+            coverage_temporal_to?: string | null;
+            /** Upstream Version */
+            upstream_version?: string | null;
+            /** Last Known Upstream Version */
+            last_known_upstream_version?: string | null;
+            /** Expected Update Frequency */
+            expected_update_frequency?: ("continuous" | "daily" | "weekly" | "monthly" | "annual" | "irregular" | "static") | null;
+            /**
+             * Freshness
+             * @enum {string}
+             */
+            freshness: "current" | "due" | "upstream_changed" | "unknown";
+        };
+        /**
+         * AssetSpatial
+         * @description Footprint of the file, STAC-shaped per ``05_DATA_PIPELINE.md``.
+         *
+         *     ``bbox`` is EPSG:4326 (the STAC contract, and the only thing a web map can
+         *     draw). ``crs`` is the file's own CRS — STAC's ``proj:epsg`` analogue, kept
+         *     as a string because not every CRS has an EPSG code.
+         */
+        AssetSpatial: {
+            /** Bbox */
+            bbox?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /** Crs */
+            crs?: string | null;
+            /** Gsd */
+            gsd?: number | null;
+            /** Resolution */
+            resolution?: string | null;
         };
         /** Body_upload_api_v1_uploads_post */
         Body_upload_api_v1_uploads_post: {

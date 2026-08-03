@@ -84,12 +84,17 @@
 
 	<!-- The scrim resolves to --background in whatever theme is active, so the
 		 overlay text is plain text-foreground rather than white-on-arbitrary-pixels.
-		 It reaches FULL background before the type starts (the `from-40%` stop) —
-		 at a plain three-stop gradient the coastline was still legible through the
-		 project name, which is the difference between a hero and a mess. -->
+		 Two numbers tune it, and they are independent:
+		   `h-1/2`     how far up the hero the fade reaches at all
+		   `from-25%`  where within the scrim the fade starts (below it: solid)
+		 Both were pulled down from 2/3 / 40%: the fade was climbing far enough up
+		 to wash out the middle of the study area, which is the one thing the hero
+		 exists to show. The solid band still sits under the type — that is the
+		 floor, since at a plain three-stop gradient the coastline was legible
+		 through the project name. Lower `from-25%` further and it will be again. -->
 	<div
 		aria-hidden="true"
-		class="from-background via-background/75 pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-40% to-transparent"
+		class="from-background via-background/75 pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-25% to-transparent"
 	></div>
 
 	<div class="pointer-events-none absolute inset-x-0 bottom-0">

@@ -158,6 +158,15 @@ accepted — the name/sha256/size/license record is the deliverable, not the
 bytes. Standardized/serving/report-zone registration remains a target-design
 follow-up.
 
+Raw-zone rows also carry the STAC-aligned footprint keys (`crs`, `bbox`,
+`gsd`, `resolution`) on `metadata_json` where the loader can read them —
+RasterGridLoader opens the raster in `external_file_reports`, OsmLoader's
+auto-fetch path records `aoi_bbox`. The typed `file_asset.crs` /
+`resolution` / `bounds_json` **columns** stay empty for raw-zone rows: the
+footprint lives in `metadata_json` per "Per-asset metadata (STAC alignment)"
+below, and writing both would be duplication. The columns are used by the
+serving-zone PMTiles builder; the assets API reads either.
+
 ## Reprojection policy
 
 Spatial sources arrive in many CRSs (GHS-POP in Mollweide, custom uploads in arbitrary local projections, OSM in EPSG:4326). Canonical state is always EPSG:4326 (see `06_CANONICAL_DATA_MODEL.md`, "Spatial reference system (CRS) invariant"). Reprojection therefore happens at **exactly one place** per data path:
