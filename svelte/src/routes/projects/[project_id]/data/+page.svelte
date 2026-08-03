@@ -10,7 +10,6 @@
 	// are an implementation detail of one answer. One card open at a time: that
 	// invariant is also what keeps a single MapPreview mounted (it owns fixed
 	// map source ids, so two at once collide).
-	import { goto } from '$app/navigation';
 	import { Check, Copy, ExternalLink } from '@lucide/svelte';
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -26,13 +25,6 @@
 	import FamilyCard from '$lib/components/indicators/FamilyCard.svelte';
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
 	import type * as GeoJSON from 'geojson';
-
-	// Project-scoped: with no project open, bounce to the selector. Wait for the
-	// reload-resume to settle first (`resuming`) — otherwise a hard reload bounces
-	// home while the store is still restoring the project's id from localStorage.
-	$effect(() => {
-		if (!projectStore.resuming && !projectStore.id) goto('/');
-	});
 
 	const assets = projectAssetsQuery(() => projectStore.id);
 	const items = $derived(assets.data?.items ?? []);

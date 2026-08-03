@@ -61,10 +61,6 @@
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
 
-	$effect(() => {
-		if (!projectStore.resuming && !projectStore.id) goto('/');
-	});
-
 	const projectId = () => projectStore.id;
 	const manifest = layersManifestQuery(projectId);
 	const listing = projectIndicatorsQuery(projectId);
