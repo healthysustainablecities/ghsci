@@ -28,7 +28,11 @@
 	import type { MapBbox } from '$lib/components/map/mapCamera';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
 	import { choroplethFillPaint, choroplethCirclePaint } from '$lib/components/explore/paint';
-	import { tileSourceUrls, sourceZoomRange } from '$lib/components/explore/layerCatalog';
+	import {
+		tileSourceUrls,
+		sourceZoomRange,
+		resolveLayerStyle
+	} from '$lib/components/explore/layerCatalog';
 	import { ensurePmtilesProtocol } from '$lib/components/explore/pmtilesProtocol';
 	import { syncFeatureValues } from './featureValues';
 	import { choroplethOpacityExpr, type ValueRange } from './choroplethOpacity';
@@ -179,6 +183,18 @@
 
 	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
 
+	// The indicator surface sits ON TOP of the input layer of the same grain, so
+	// styling that layer and seeing nothing change is indistinguishable from a
+	// broken control — the edit did apply, to a layer this one covers. Both read
+	// the same per-layer entry, so the panel's one control governs both surfaces.
+	//
+	// SIZE and OPACITY only. Colour stays graduated: this layer's whole job is to
+	// encode the metric, and a flat colour would erase the thing being shown (the
+	// palette is its colour control). The catalog defaults for `grid_cell` and
+	// `sample_point` are exactly the values that used to be hardcoded here, so
+	// with no override this is a no-op.
+	const grainStyle = $derived(resolveLayerStyle(grain, undefined, prefsStore.prefs));
+
 	// PERF + UX: the active range changes on every pointer move, and a data-driven
 	// opacity repaints the whole layer on each change. The map keeps a latest-only
 	// copy of the range (`mapRange`) that is flushed once per animation frame; the
@@ -233,7 +249,7 @@
 			attr: ATTR,
 			range: mapRange,
 			dim,
-			base: 0.85,
+			base: grainStyle.opacity,
 			hideBelow: hideBelowValue
 		})
 	);
@@ -241,7 +257,7 @@
 		choroplethOpacityExpr({ attr: ATTR, range: mapRange, dim, base: 1, hideBelow: hideBelowValue })
 	);
 
-	const fillBase = $derived(choroplethFillPaint(VALUE_REF, scale, 0.85, zoomScaling));
+	const fillBase = $derived(choroplethFillPaint(VALUE_REF, scale, grainStyle.opacity, zoomScaling));
 	const fillPaint = $derived<FillLayerSpecification['paint']>({
 		...fillBase.fill,
 		'fill-opacity': fillOpacity,
@@ -253,7 +269,7 @@
 		'line-opacity-transition': NO_PAINT_TRANSITION
 	});
 	const circlePaint = $derived<CircleLayerSpecification['paint']>({
-		...choroplethCirclePaint(VALUE_REF, scale, 0.85, 4, zoomScaling),
+		...choroplethCirclePaint(VALUE_REF, scale, grainStyle.opacity, grainStyle.size, zoomScaling),
 		'circle-opacity': fillOpacity,
 		'circle-opacity-transition': NO_PAINT_TRANSITION
 	});

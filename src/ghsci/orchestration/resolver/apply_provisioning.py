@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, HttpUrl
 
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.settings.metadata import DatasetMetadata
@@ -80,6 +80,48 @@ def _citation(
         "attribution": meta.attribution,
         "license": meta.license,
         "citations": list(meta.citations),
+        "short_name": meta.short_name,
+        "methodology_url": _url(meta.methodology_url),
+    }
+
+
+def _url(value: HttpUrl | None) -> str | None:
+    """``HttpUrl`` -> ``str`` for the DuckDB parameter binding."""
+    return None if value is None else str(value)
+
+
+def _coverage(meta: DatasetMetadata | None) -> dict[str, Any]:
+    """Source-catalog ``coverage`` dict from dataset metadata.
+
+    Keys match what ``register_or_get_source`` reads (``temporal_from``,
+    ``temporal_to``, ``spatial``); ``DatasetMetadata`` groups the two dates
+    into one ``DateRange``, so this is where that shape is flattened.
+    """
+    if meta is None:
+        return {}
+    span = meta.coverage_temporal
+    return {
+        "temporal_from": span.from_ if span is not None else None,
+        "temporal_to": span.to if span is not None else None,
+        "spatial": meta.coverage_spatial,
+    }
+
+
+def _provenance(meta: DatasetMetadata | None) -> dict[str, Any]:
+    """Source-catalog ``provenance`` dict from dataset metadata.
+
+    ``expected_update_frequency`` is renamed from ``update_frequency`` across
+    this boundary (the DCAT ``accrualPeriodicity`` value the Data page's
+    freshness indicator reads, per ``05_DATA_PIPELINE.md`` "Source
+    registration checklist"). ``last_known_upstream_version`` stays unset —
+    nothing performs the conditional upstream re-check that would fill it yet.
+    """
+    if meta is None:
+        return {}
+    return {
+        "source_url": _url(meta.source_url),
+        "expected_update_frequency": meta.update_frequency,
+        "retrieved_at": meta.retrieved_at,
     }
 
 
@@ -157,6 +199,10 @@ def provision_apply(
     # provider/citation/vintage live immutably on each ingestion-run allocation
     # manifest; otherwise switching GHS-POP ↔ WorldPop freezes the first product's
     # citation onto later observations.
+    # Coverage + cadence ARE slot-level (which years, which extent, how often the
+    # product republishes), so they come from the resolved metadata even though
+    # the citation above deliberately does not.
+    resolved_population = resolve_source_selection(project_config.sources.population)
     src["raster_grid"] = backend.source_catalog.register_or_get_source(
         slot_name="population",
         provider="population-slot",
@@ -171,6 +217,8 @@ def provision_apply(
             "license": "See ingestion-run allocation manifest",
             "citations": ["Product provenance is versioned per ingestion run"],
         },
+        coverage=_coverage(resolved_population.metadata),
+        provenance=_provenance(resolved_population.metadata),
     ).id
 
     # ---- OSM-chain feature types ----------------------------------
@@ -224,6 +272,8 @@ def provision_apply(
         upstream_version="v1",
         preset_id=None,
         citation=_citation(resolved_osm.metadata),
+        coverage=_coverage(resolved_osm.metadata),
+        provenance=_provenance(resolved_osm.metadata),
     ).id
     # NetworkLoader is fully derived; register the slot so its upstream_loaders
     # declaration resolves and lineage records the source. Role "custom" because
@@ -273,6 +323,8 @@ def provision_apply(
             upstream_version="v1",
             preset_id=None,
             citation=_citation(gtfs_meta),
+            coverage=_coverage(gtfs_meta),
+            provenance=_provenance(gtfs_meta),
         ).id
 
     return Provisioned(feature_type_ids=ft, sources=src)
