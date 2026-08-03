@@ -226,7 +226,13 @@ say "frontend checks"
 # /api/v1/health passes with GHSCI_SERVER__FRONTEND_DIR unset, pointing at an
 # empty directory, or pointing at a half-copied build. None of those is a healthy
 # deployment, and none is visible from the API's own health endpoint.
-code() { curl -s -o /tmp/ghsci-switch-body -w '%{http_code}' "$API$1"; }
+# `code <path> [curl args...]`, so a caller that needs a document can ask for one.
+code() { local p=$1; shift; curl -s -o /tmp/ghsci-switch-body -w '%{http_code}' "$@" "$API$p"; }
+# Chrome's document-navigation Accept, mirroring deploy/release.sh and
+# tests/_support/spa.py. From FastAPI 0.141 the SPA fallback serves the shell only
+# for a request whose Accept admits HTML, which is what keeps an API client's
+# `*/*` from collecting an HTML 200 it cannot parse.
+NAV_ACCEPT='Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
 [ "$(code /)" = "200" ] || die "the SPA shell is not being served at /"
 INDEX_SHA="$("$TARGET/venv/bin/python" -c \
   'import json,sys; print(json.load(open(sys.argv[1]))["frontend"]["index_html"])' \
@@ -234,7 +240,9 @@ INDEX_SHA="$("$TARGET/venv/bin/python" -c \
 [ "$(shasum -a 256 < /tmp/ghsci-switch-body | cut -d' ' -f1)" = "$INDEX_SHA" ] \
   || die "/ served a shell that is not the one this release built"
 # A deep link exercises the client-routing fallback, which a bare / does not.
-[ "$(code /settings/population)" = "200" ] || die "deep links do not resolve"
+# As a NAVIGATION: curl's default `*/*` is a 404 here by design, not a fault.
+[ "$(code /settings/population -H "$NAV_ACCEPT")" = "200" ] \
+  || die "deep links do not resolve"
 # An asset the shell actually names — not one we hope exists.
 ASSET="$(grep -oE '/_app/immutable/[A-Za-z0-9./_-]+\.js' \
   "$TARGET/web/build/index.html" | head -1)"
