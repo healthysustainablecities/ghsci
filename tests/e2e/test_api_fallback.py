@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.spa import NAVIGATION_HEADERS
 
 _SHELL = "<!doctype html><title>ghsci</title><p>shell</p>"
 
@@ -57,10 +58,29 @@ def test_root_serves_the_shell(client: TestClient) -> None:
 @pytest.mark.e2e
 @pytest.mark.parametrize("path", ["/explore", "/settings/population", "/a/b/c"])
 def test_deep_links_return_the_same_shell(client: TestClient, path: str) -> None:
-    """Client-side routing: any non-file path is the SPA's to resolve."""
-    response = client.get(path)
+    """Client-side routing: any non-file path is the SPA's to resolve.
+
+    A NAVIGATION, because that is the only thing the shell is for. See
+    `tests/_support/spa.py`."""
+    response = client.get(path, headers=NAVIGATION_HEADERS)
     assert response.status_code == 200
     assert response.text == _SHELL
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("path", ["/explore", "/a/b/c"])
+@pytest.mark.parametrize("accept", ["*/*", "application/json"])
+def test_deep_links_are_404_for_a_non_navigating_client(
+    client: TestClient, path: str, accept: str
+) -> None:
+    """The other half of the contract, and the reason the gate exists.
+
+    An unknown path is not a document unless someone asked for a document. A
+    client that did not — `curl`, `requests`, a fetch for JSON — gets an honest
+    404 instead of an HTML 200 it cannot parse."""
+    response = client.get(path, headers={"Accept": accept})
+    assert response.status_code == 404
+    assert _SHELL not in response.text
 
 
 @pytest.mark.e2e

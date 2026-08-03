@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.spa import NAVIGATION_HEADERS
 
 _DOCS_PATHS = ("/docs", "/redoc", "/docs/oauth2-redirect")
 _STRICT_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
@@ -98,7 +99,7 @@ def test_disabled_docs_paths_get_the_spa_policy_not_the_docs_policy(
     shell's own inline bootstrap script would be blocked. The path stops being
     a docs path when the route stops existing.
     """
-    response = no_docs_client.get(path)
+    response = no_docs_client.get(path, headers=NAVIGATION_HEADERS)
     assert response.status_code == 200
     assert response.text == "<!doctype html><title>ghsci</title>shell"
     assert response.headers["content-security-policy"] == "frame-ancestors 'none'"

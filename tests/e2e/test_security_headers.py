@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.spa import NAVIGATION_HEADERS
 
 
 @pytest.fixture
@@ -94,7 +95,7 @@ def test_spa_documents_carry_only_frame_ancestors(
     hashes. Browsers enforce the intersection of header and meta, so a header
     fetch directive here would block the shell's own inline bootstrap script.
     ``frame-ancestors`` is ignored in meta, so the header owes exactly that."""
-    response = spa_client.get(path)
+    response = spa_client.get(path, headers=NAVIGATION_HEADERS)
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     csp = response.headers["content-security-policy"]
@@ -109,7 +110,7 @@ def test_spa_documents_carry_only_frame_ancestors(
 @pytest.mark.parametrize("path", ["/", "/settings/population"])
 def test_spa_documents_must_revalidate(spa_client: TestClient, path: str) -> None:
     """A cached shell names hashed chunks that a later build no longer has."""
-    response = spa_client.get(path)
+    response = spa_client.get(path, headers=NAVIGATION_HEADERS)
     assert response.headers["cache-control"] == "no-cache"
 
 
