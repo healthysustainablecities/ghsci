@@ -24,22 +24,45 @@ from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import DataSourceId, FeatureTypeId
 from ghsci.storage.interfaces.backend import ProjectBackend
 
-# Citation fallback for derived chain links that have no external upstream
-# attribution (region, network, sample_points, poi, open_space — all produced
-# from the project's own inputs). Distinct from OSM/GTFS citations, which carry
-# the upstream dataset's real attribution.
-_CITATION_FALLBACK = {
-    "title": "auto-registered",
-    "attribution": "auto-registered",
-    "license": "CC0-1.0",
-    "citations": ["auto-registered"],
+# Fallback for a source whose resolved metadata is missing entirely (an OSM or
+# GTFS entry with no preset provenance). Says so rather than inventing one.
+_UNKNOWN_CITATION = {
+    "title": "Unspecified source",
+    "attribution": "No attribution recorded",
+    "license": "Unknown",
+    "citations": [],
 }
+
+
+def _derived_citation(
+    title: str,
+    attribution: str = "Derived from the project's own inputs",
+) -> dict[str, Any]:
+    """Citation for a chain link with no external upstream attribution.
+
+    ``region``, ``network``, ``sample_points``, ``poi`` and ``open_space`` are
+    all produced from the project's own inputs, so there is nothing upstream to
+    attribute — but each still needs a truthful ``title``, because the Data
+    page uses it as the source card's heading. ``citations`` is empty (there is
+    nothing to cite), which keeps the "Cite this source" block off those cards.
+
+    ``license`` is "Unknown", not a concrete SPDX id: an uploaded AOI carries
+    whatever terms the user's own file carries, and the OSM-derived links
+    inherit OSM's. Neither is knowable here, so claiming one would be a
+    fabrication on a page whose whole job is provenance.
+    """
+    return {
+        "title": title,
+        "attribution": attribution,
+        "license": "Unknown",
+        "citations": [],
+    }
 
 
 def _citation(
     meta: DatasetMetadata | None,
     *,
-    fallback: dict[str, Any] = _CITATION_FALLBACK,
+    fallback: dict[str, Any] = _UNKNOWN_CITATION,
 ) -> dict[str, Any]:
     """Source-catalog ``citation`` dict from dataset metadata.
 
@@ -117,7 +140,13 @@ def provision_apply(
         loader="region",
         upstream_version="v1",
         preset_id=None,
-        citation=_CITATION_FALLBACK,
+        # The AOI is the project's own input (uploaded file, place query, WKT,
+        # GeoJSON or bbox — every RegionDefinition kind), not something derived
+        # downstream, hence its own attribution.
+        citation=_derived_citation(
+            "Study region boundary",
+            "Defined in the project configuration",
+        ),
     ).id
 
     # Single raster source — RasterGridLoader emits both grid_cell features
@@ -207,11 +236,15 @@ def provision_apply(
         loader="network",
         upstream_version="v1",
         preset_id=None,
-        citation=_CITATION_FALLBACK,
+        citation=_derived_citation("Pedestrian network"),
     ).id
 
     # ---- Accessibility chain sources (sample_points/poi/open_space) ----
-    for slot in ("sample_points", "poi", "open_space"):
+    for slot, title in (
+        ("sample_points", "Sample points"),
+        ("poi", "Points of interest"),
+        ("open_space", "Public open space"),
+    ):
         src[slot] = backend.source_catalog.register_or_get_source(
             slot_name=slot,
             provider="derived",
@@ -223,7 +256,7 @@ def provision_apply(
             loader=slot,
             upstream_version="v1",
             preset_id=None,
-            citation=_CITATION_FALLBACK,
+            citation=_derived_citation(title),
         ).id
 
     # ---- GTFS source (only when configured) -----------------------
