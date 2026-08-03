@@ -695,7 +695,7 @@ The orchestration contract is validated when:
 3. **Partial success.** Forcing one non-critical indicator to fail results in `partial_success` with other indicators' results present and queryable.
 4. **Cancellation.** `POST /runs/{id}/cancel` during a long-running task transitions in-flight tasks to `cancelled` within one cooperative-checkpoint window (≤ several seconds for typical work).
 5. **Idempotent re-apply.** Re-issuing an `data_preparation` for an unchanged snapshot creates a new run whose loader tasks reuse the same logical `ingestion_run` identities while re-executing the loader bodies in current v1; indicator tasks can skip execution when their result-set fingerprint already exists.
-6. **No standalone process.** `pip install -e .` and `uvicorn ghsci.api:create_app --factory` is sufficient to run the entire orchestrator. No Redis, no broker, no scheduler daemon.
+6. **No standalone process.** `pip install -e .` and `uvicorn ghsci.api:create_app_from_deployment --factory` is sufficient to run the entire orchestrator. No Redis, no broker, no scheduler daemon.
 
 ## Cross-references
 

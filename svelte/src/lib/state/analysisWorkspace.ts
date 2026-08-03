@@ -24,8 +24,6 @@ import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 
 export type VisibleLayer = LayerManifestEntry & { visible: boolean };
 
-export type GrainOption = { grain: string; item: IndicatorListItem };
-
 export type AnalysisWorkspace = {
 	/** The open project — panels that deep-link or export need it. */
 	readonly projectId: string;
@@ -35,23 +33,18 @@ export type AnalysisWorkspace = {
 	readonly catalogGroups: MetricCardGroup[];
 	/** Metric-family key currently painted, or null before the first resolve. */
 	readonly selectedFamilyKey: string | null;
-	/** Grains available for the selected family (empty when only one). */
-	readonly grainOptions: GrainOption[];
 	/** The catalog item actually painted — carries grain, unit, result_set_id. */
 	readonly selectedItem: IndicatorListItem | null;
-	/** Per-slug task status while a run is in flight; null when idle. */
-	readonly live: Map<string, string> | null;
+	/** Indicators are being replaced right now. Panels keep their shape and mark
+	 *  what is being computed rather than emptying — the object the user selects
+	 *  with must not disappear just because its output is momentarily withheld. */
+	readonly recomputing: boolean;
 	selectFamily(key: string | null): void;
-	selectGrain(grain: string): void;
 
 	// --- the readout ---------------------------------------------------------
 	readonly metricLabel: string;
 	readonly metricUnit: string;
 	readonly metricCaption: string;
-	/** Region grain is a single city value — a KPI, not a choropleth. */
-	readonly isRegion: boolean;
-	readonly regionValue: number | null;
-	readonly regionLoading: boolean;
 	/** A newer metric's values are still loading; the previous frame stays painted. */
 	readonly metricLoading: boolean;
 	/** Per-feature values behind the painted frame, for the chart and stats. */
@@ -68,11 +61,11 @@ export type AnalysisWorkspace = {
 
 /** One entry in the Analysis rail.
  *
- *  Mirrors `lib/nav/sections.ts`: a flat literal array of plain objects, one
+ *  Mirrors `lib/settings/sections.ts`: a flat literal array of plain objects, one
  *  helper beside it, consumers `{#each}` it with a stable key. Adding a panel is
  *  one entry here plus one component — nothing else in the app changes. */
 export type AnalysisPanel = {
-	/** Stable key for persisted open/closed state. Never reuse or rename: the id
+	/** Stable key for persisted active-tool state. Never reuse or rename: the id
 	 *  outlives labels and ordering, and a rename silently resets a user's state. */
 	id: string;
 	/** Shown as the panel header, and as its tooltip in the collapsed rail. */
@@ -81,6 +74,4 @@ export type AnalysisPanel = {
 	icon: Component;
 	/** The body. Receives the workspace and nothing else. */
 	component: Component<{ workspace: AnalysisWorkspace }>;
-	/** Open on first visit, before the user has expressed a preference. */
-	defaultOpen: boolean;
 };

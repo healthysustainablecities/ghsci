@@ -96,7 +96,7 @@
 		"openapi-fetch": "^0.17.0",
 		"pmtiles": "^4.4.1",
 		"simple-statistics": "^7.9.1",
-		"svelte-maplibre-gl": "^1.0.3",
+		"svelte-maplibre-gl": "^2.2.0",
 		"svelte-sonner": "^1.1.1",
 		"tailwind-merge": "^3.6.0",
 		"tailwind-variants": "^3.3.0",

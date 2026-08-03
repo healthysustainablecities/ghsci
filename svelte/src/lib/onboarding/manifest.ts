@@ -6,9 +6,8 @@
 // route-decoupled — moving a section's URL doesn't break the linkage.
 
 import type { Component } from 'svelte';
-// Stage icons mirror the real top-bar nav (nav/sections.ts): Configure→Settings,
-// Results→BarChart3. The middle stage is an action, not a destination, so it
-// carries Play rather than a section icon.
+// Stage icons: Configure→Settings, Results→BarChart3. The middle stage is an
+// action, not a destination, so it carries Play rather than a section icon.
 import { BarChart3, Play, Settings } from '@lucide/svelte';
 import * as m from '$lib/paraglide/messages';
 import { setupState, setupHref, type OnboardingSignals, type StepState } from './signals';

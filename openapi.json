@@ -2228,6 +2228,7 @@
                 "region_changed",
                 "population_source_changed",
                 "indicator_settings_changed",
+                "upstream_output_changed",
                 "previous_run_failed"
               ]
             },
@@ -2280,6 +2281,7 @@
                 "region_changed",
                 "population_source_changed",
                 "indicator_settings_changed",
+                "upstream_output_changed",
                 "previous_run_failed"
               ]
             },

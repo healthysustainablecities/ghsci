@@ -77,6 +77,22 @@ describe('AOI line paint', () => {
 		expect(aoiBufferLinePaint(false)['line-width']).toBe(1.5);
 		expect(Array.isArray(aoiBufferLinePaint(true)['line-width'])).toBe(true);
 	});
+
+	// Regression: the region is offered a colour, width and opacity by both the
+	// Preferences route and the layer panel's styling menu, and the paint used to
+	// ignore all three — the boundary stayed 2px sky-blue whatever was set.
+	it('honours the resolved region style, so an override reaches the map', () => {
+		const paint = aoiRegionLinePaint(false, { color: '#ff0000', size: 6, opacity: 0.4 });
+		expect(paint['line-width']).toBe(6);
+		expect(JSON.stringify(paint['line-color'])).toContain('#ff0000');
+		expect(JSON.stringify(paint['line-opacity'])).toContain('0.4');
+	});
+
+	it('buffer follows the region colour but keeps its own secondary width', () => {
+		const paint = aoiBufferLinePaint(false, { color: '#ff0000', size: 6, opacity: 0.4 });
+		expect(paint['line-color']).toBe('#ff0000');
+		expect(paint['line-width']).toBe(1.5);
+	});
 });
 
 describe('aoiBounds frames what the AOI depicts', () => {

@@ -131,6 +131,39 @@ async def get_layers_manifest(
         # rebuild the map — it's handled below as compute_running, NOT building.
         if executing is not None and executing.phase_key == "data_preparation":
             built = resolve_current_map_generation(backend, plane, pid)
+            last_run_payload = _last_run_payload(executing)
+            # The PREVIOUS generation is still whole on disk — its tiles and files are
+            # untouched until this phase publishes a new version — so serve it rather
+            # than emptying the map for the length of a rebuild. This is the
+            # materialized manifest from the GLOBAL db, the same lock-free read the
+            # fast path below uses, so it never opens the locked project DB.
+            #
+            # Safe to show mid-replacement precisely because it is keyed by BUILD
+            # VERSION: one coherent snapshot of one generation, replaced atomically.
+            # (Contrast the indicator catalog, a per-slug frontier that would mix two
+            # generations — that one is withheld while it is being replaced.)
+            if scenario_id is None and built is not None:
+                cached = backend.project_layers_manifest.get(pid)
+                if (
+                    cached is not None
+                    and cached.get("version") == built.version
+                    and _cache_shape_ok(cached)
+                ):
+                    return etagged_json(
+                        {
+                            **cached,
+                            "has_data": True,
+                            "pipeline_running": True,
+                            "compute_running": False,
+                            "data_state": "running",
+                            # A raw dict goes straight to JSON here — unlike the model
+                            # construction below, it gets no pydantic serialization.
+                            "last_run": last_run_payload.model_dump(mode="json"),
+                        },
+                        request,
+                        cache_control=_LAYERS_CACHE_CONTROL,
+                    )
+            # No prior build (or no cached manifest for it): nothing to show yet.
             manifest = LayersManifestResponse(
                 project_id=str(project_id),
                 scenario_id=str(scenario_id) if scenario_id is not None else None,
@@ -139,7 +172,7 @@ async def get_layers_manifest(
                 layers=[],
                 pipeline_running=True,
                 data_state="running",
-                last_run=_last_run_payload(executing),
+                last_run=last_run_payload,
             )
             return etagged_json(
                 manifest.model_dump(mode="json"),

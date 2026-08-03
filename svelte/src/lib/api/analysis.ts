@@ -28,30 +28,48 @@ export function analysisStateQuery(projectId: () => string) {
 	}));
 }
 
+/** Whether a published phase output EXISTS and may be reasoned about.
+ *
+ * `running` counts as available so an unrelated phase (report generation, say)
+ * can keep reading the last published generation while it works. `stale`,
+ * `incomplete` and `failed` never leak stored artifacts into consumers.
+ *
+ * ⚠ This is NOT the test for "safe to paint". It used to be, on the argument
+ * that phase publication is atomic — but the indicator catalog does not read the
+ * published phase output, it reads committed result sets PER SLUG. Mid-run that
+ * listing is a mixture of the last generation and the one replacing it, so a
+ * selected metric's numbers can change under the user. Anything that renders an
+ * output must use {@link outputIsSettled} instead. */
+function outputIsAvailable(component: AnalysisComponentState | null | undefined): boolean {
+	return component?.status === 'current' || component?.status === 'running';
+}
 
-/** Whether there is anything to show at all — INCLUDING results computed under
- *  settings that have since changed.
- *
- *  This used to be one predicate, `resultsViewable`, that required the results to
- *  be *current*. Everything downstream then treated "out of date" as "absent":
- *  the nav entry locked, the route bounced to /indicators, and the catalog
- *  re-rendered every row as uncomputed. A settings edit therefore read as "my
- *  previous work disappeared", which for a scientific tool — where the whole
- *  point is comparing a before and an after — is the wrong default.
- *
- *  The `!== 'missing'` term is not redundant with `hasViewableResults`: the
- *  Maintenance "Delete indicator results" action wipes the stored sets while
- *  leaving the succeeded run rows behind, and only the server-side verdict can
- *  see that. Single definition shared by the nav, the Dashboard and the route. */
-export function resultsExist(
+/** Whether a published output is settled: present AND not being replaced right
+ *  now. The rendering boundary — see the warning on {@link outputIsAvailable}. */
+export function outputIsSettled(component: AnalysisComponentState | null | undefined): boolean {
+	return component?.status === 'current';
+}
+
+/** Whether indicator results exist for the current project (they may be mid-replacement). */
+export function resultsAvailable(
 	items: readonly IndicatorListItem[],
 	state: AnalysisState | null | undefined
 ): boolean {
-	return state?.results.status !== 'missing' && hasViewableResults(items);
+	return (
+		outputIsAvailable(state?.indicators) &&
+		outputIsAvailable(state?.results) &&
+		hasViewableResults(items)
+	);
 }
 
-/** Whether what is on screen matches the current project settings. Drives the
- *  "out of date" marking — never whether anything renders at all. */
-export function resultsCurrent(state: AnalysisState | null | undefined): boolean {
-	return state?.results.status === 'current';
+/** Whether indicator results are safe to PAINT: one settled generation, whole. */
+export function resultsSettled(
+	items: readonly IndicatorListItem[],
+	state: AnalysisState | null | undefined
+): boolean {
+	return (
+		outputIsSettled(state?.indicators) &&
+		outputIsSettled(state?.results) &&
+		hasViewableResults(items)
+	);
 }

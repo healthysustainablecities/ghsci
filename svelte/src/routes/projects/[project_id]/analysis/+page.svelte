@@ -11,62 +11,58 @@
 	//
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { analysisStateQuery, resultsCurrent, resultsExist } from '$lib/api/analysis';
-	import { useQueryClient } from '@tanstack/svelte-query';
 	import {
-		startWorkflow,
-		workflowRunDetailQuery,
-		projectWorkflowStateQuery,
+		analysisStateQuery,
+		outputIsSettled,
+		resultsAvailable,
+		resultsSettled
+	} from '$lib/api/analysis';
+	import { api } from '$lib/api/client';
+	import type { IndicatorListItem } from '$lib/api/indicators';
+	import { isViewableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
+	import type { LayerManifestEntry } from '$lib/api/layers';
+	import { layerGeojsonQuery, layersManifestQuery } from '$lib/api/layers';
+	import type { MetricFamily } from '$lib/api/metrics';
+	import { catalogMetricsQuery } from '$lib/api/metrics';
+	import { regionPreviewQuery } from '$lib/api/queries';
+	import { queryKeys } from '$lib/api/queryKeys';
+	import { resultValuesQuery } from '$lib/api/results';
+	import { problemMessage } from '$lib/api/submit';
+	import {
 		cancelWorkflow,
 		isWorkflowTerminal,
+		projectWorkflowStateQuery,
+		startWorkflow,
+		workflowRunDetailQuery,
 		type WorkflowStartRequest
 	} from '$lib/api/workflow';
-	import { problemMessage } from '$lib/api/submit';
-	import { toast } from 'svelte-sonner';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { Button } from '$lib/components/ui/button';
-	import { Play } from '@lucide/svelte';
-	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
-	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
-	import RunProgressSteps from '$lib/components/analysis/RunProgressSteps.svelte';
-	import { groupByMetricFamily } from '$lib/components/indicators/logical';
-	import { api } from '$lib/api/client';
-	import { queryKeys } from '$lib/api/queryKeys';
-	import { isViewableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
-	import type { IndicatorListItem } from '$lib/api/indicators';
-	import { catalogMetricsQuery } from '$lib/api/metrics';
-	import type { MetricFamily } from '$lib/api/metrics';
-	import { layerGeojsonQuery, layersManifestQuery } from '$lib/api/layers';
-	import { resultValuesQuery } from '$lib/api/results';
 	import { HeldFrame } from '$lib/async/heldFrame.svelte';
-	import { aoiBounds } from '$lib/components/map/aoi';
 	import { choroplethScale } from '$lib/choropleth';
+	import AnalysisRail from '$lib/components/analysis/AnalysisRail.svelte';
+	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import { paletteRamp } from '$lib/components/explore/palettes';
+	import { groupByMetricFamily } from '$lib/components/indicators/logical';
+	import { aoiBounds } from '$lib/components/map/aoi';
 	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
+	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { LoadingState } from '$lib/components/ui/loading-state';
+	import WorkflowInspector from '$lib/components/workflow/WorkflowInspector.svelte';
+	import WorkflowStatusBar from '$lib/components/workflow/WorkflowStatusBar.svelte';
+	import type { WorkflowBarAction, WorkflowPhaseView } from '$lib/components/workflow/model';
+	import { regionPreviewable } from '$lib/region/previewable';
+	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
+	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
-	import { topbar } from '$lib/stores/topbar.svelte';
-	import AnalysisRail from '$lib/components/analysis/AnalysisRail.svelte';
-	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
-	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
-	import type { LayerManifestEntry } from '$lib/api/layers';
-	import { activePhase, phaseLabel } from '$lib/workflow/phase';
-	import WorkflowStatusBar from '$lib/components/workflow/WorkflowStatusBar.svelte';
-	import WorkflowInspector from '$lib/components/workflow/WorkflowInspector.svelte';
-	import type { WorkflowPhaseView } from '$lib/components/workflow/model';
+	import { activePhase } from '$lib/workflow/phase';
+	import { phaseName } from '$lib/workflow/vocabulary';
+	import { useQueryClient } from '@tanstack/svelte-query';
+	import { toast } from 'svelte-sonner';
 
 	$effect(() => {
 		if (!projectStore.resuming && !projectStore.id) goto('/');
-	});
-
-	// The workspace owns the run: one primary action, named for the analysis and
-	// labelled from the single verdict, wherever you are inside it.
-	$effect(() => {
-		topbar.set(pageActions);
-		return () => topbar.clear();
 	});
 
 	const projectId = () => projectStore.id;
@@ -79,48 +75,25 @@
 	const gridLayer = $derived(
 		m?.layers.find((l) => l.type_slug === 'grid_cell' && l.choropleth_attribute) ?? null
 	);
-	const ready = $derived(!!m?.has_data && !!gridLayer);
+	// `pipeline_running` is part of readiness, not just `has_data`: during a rebuild
+	// the manifest still serves the PREVIOUS generation's layers (they are file- and
+	// tile-backed), but every per-layer GeoJSON read 409s because a subprocess holds
+	// the project DB. Without this the map would trade an empty surface for a wall of
+	// failed requests.
+	const ready = $derived(!!m?.has_data && !!gridLayer && !m?.pipeline_running);
 	const analysis = $derived(analysisState.data);
 
-	// Anything to paint — INCLUDING a previous run's output under changed settings.
-	// This route used to redirect to /indicators the moment the verdict went
-	// non-current, so editing one parameter looked like the results had been
-	// deleted. They had not: they are still stored, still valid for the settings
-	// that produced them, and are exactly what the user wants to compare against.
-	// So they stay on screen, marked, and the empty state is reserved for a
-	// project that genuinely never produced any.
-	const viewable = $derived(resultsExist(listing.data?.items ?? [], analysis));
-	const outOfDate = $derived(viewable && !resultsCurrent(analysis));
-	const computedAt = $derived(analysis?.results.completed_at ?? null);
-
-	// Name what changed rather than saying "settings changed", which tells the user
-	// nothing they can act on. The specific codes win; the generic one is the
-	// fallback when the backend could not diff the previous snapshot.
-	const REASON_WORDS: Record<string, string> = {
-		region_changed: 'region',
-		population_source_changed: 'population source',
-		indicator_settings_changed: 'indicator settings'
-	};
-	const changedWhat = $derived(
-		(analysis?.results.reason_codes ?? [])
-			.map((c) => REASON_WORDS[c])
-			.filter((w): w is string => !!w)
+	// Only a SETTLED generation is painted or offered for selection. Availability
+	// (which also admits `running`) is the wrong test here: the catalog listing is a
+	// per-slug frontier of committed result sets, not the published phase output, so
+	// mid-replacement it mixes the old generation with the new one.
+	const indicatorResultsSettled = $derived(resultsSettled(listing.data?.items ?? [], analysis));
+	const settledIndicatorItems = $derived(
+		indicatorResultsSettled ? (listing.data?.items ?? []) : []
 	);
-	const staleDetail = $derived(
-		[
-			computedAt
-				? `Computed ${new Date(computedAt).toLocaleDateString(undefined, {
-						day: 'numeric',
-						month: 'long'
-					})}.`
-				: null,
-			changedWhat.length
-				? `Project ${changedWhat.join(' and ')} changed since.`
-				: 'Project settings changed since.'
-		]
-			.filter(Boolean)
-			.join(' ')
-	);
+	// The weaker question — does a generation exist at all, even one being replaced.
+	// Used ONLY to decide whether the user's selection still means anything.
+	const indicatorResultsAvailable = $derived(resultsAvailable(listing.data?.items ?? [], analysis));
 
 	// --- input layers -------------------------------------------------------
 	// The workspace draws the pipeline's produced layers UNDER the indicator
@@ -152,15 +125,19 @@
 		}
 	});
 	const activeLayers = $derived(layers.filter((l) => l.visible));
+	// With a `region` entry in the manifest, the Input layers checkbox is the ONE
+	// control over the boundary — on by default (seeded above), and off means off.
+	// The map's stand-in boundary is for a project that has no entry to toggle yet.
+	const regionInManifest = $derived((m?.layers ?? []).some((l) => l.type_slug === 'region'));
 
 	// One label table, shared with every other run affordance in the app.
 	// `current` used to read "Re-run analysis", which the reconciler REFUSES to
 	// honour — `_NO_LAUNCH_STATUS = {current, incomplete}` (routes/analysis.py:40)
 	// returns `run_id: null`. The button was a guaranteed no-op.
 	//
-	// `current` means the configuration has not changed; it does not mean the upstream
-	// data hasn't. OSM, GTFS and population sources drift, so the honest action in
-	// that state is a forced refresh of data preparation and its descendants.
+	// `current` means the configuration has not changed; it does not mean upstream
+	// data has not changed. A full re-run refreshes data preparation and continues
+	// through every implemented descendant.
 	const isCurrent = $derived(analysis?.overall_status === 'current');
 	const runLabel = $derived(
 		analysis?.overall_status === 'failed'
@@ -168,7 +145,7 @@
 			: analysis?.overall_status === 'stale'
 				? 'Update analysis'
 				: isCurrent
-					? 'Refresh sources'
+					? 'Re-run workflow'
 					: 'Run analysis'
 	);
 	const projectWorkflow = projectWorkflowStateQuery(projectId);
@@ -176,26 +153,69 @@
 		analysis?.overall_status === 'running' ||
 			!!(projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status))
 	);
+	// The catalog keeps its rows while indicators are being replaced — they read
+	// "computing" instead of vanishing, so the user keeps the list and their place in
+	// it. Only the OUTPUT is withheld, never the object that selects it.
+	//
+	// Gated on the INDICATORS component, not on `running`: a report_generation phase
+	// is also "running" and has nothing to do with the catalog — blanking it then
+	// would hide a perfectly settled results view.
+	const recomputing = $derived(running && !outputIsSettled(analysis?.indicators));
 	const qc = useQueryClient();
 
-	// A failed run explains itself here rather than on a page the user has to
-	// find. The component id is the failed phase's run id, which the
-	// diagnostics endpoint dual-reads from the control plane.
+	// A failed run explains itself here rather than on a page the user has to find.
+	//
+	// The BANNER is driven by the verdict, not by the run id: a failure with no id
+	// to inspect is still a failure the user has to be told about, and hiding it
+	// would leave an empty map with no explanation at all. The id only gates the
+	// deep diagnostics below.
+	const analysisFailed = $derived(analysis?.overall_status === 'failed');
+	// The component id is the failed phase's run id, which the diagnostics endpoint
+	// dual-reads from the control plane.
 	const failedRunId = $derived(
-		analysis?.overall_status !== 'failed'
+		!analysisFailed
 			? null
 			: analysis?.map_layers.status === 'failed'
 				? (analysis.map_layers.run_id ?? null)
 				: (analysis?.indicators.run_id ?? null)
 	);
+	// Where "Run again" restarts from after a failure.
+	//
+	// It cannot be `required`: that scope picks phases by FRESHNESS, which the
+	// server derives from PUBLISHED outputs — and a failed attempt publishes
+	// nothing, so the previous generation stays `current`, the plan comes back
+	// empty, and the button no-ops over a visibly broken workflow. So a failure
+	// forces, and names where to start.
+	//
+	// Start at the failed phase, EXCEPT when data preparation is itself not
+	// current — the server rejects a start_phase whose prerequisites are stale
+	// (`assert_prerequisites_current`), so that case has to begin one phase back.
+	const rerunStartPhase = $derived(
+		!analysisFailed
+			? null
+			: analysis?.map_layers.status !== 'current'
+				? 'data_preparation'
+				: 'indicator_computation'
+	);
+	// Dismissing the failure banner hides THAT failure, not failures in general:
+	// the key is the failed run, so the next failed run shows the banner again.
+	// A failure with no run id collapses onto one sentinel key — dismissing it
+	// hides the banner until some other run fails.
+	let dismissedFailure = $state<string | null>(null);
+	const failureKey = $derived(failedRunId ?? 'no-run-id');
+	const showFailureBanner = $derived(analysisFailed && dismissedFailure !== failureKey);
 	let rebuilding = $state(false);
 	async function rebuildProjectData() {
 		if (!projectStore.id) return;
 		rebuilding = true;
 		try {
-			await api.POST('/api/v1/projects/{project_id}/reset', {
+			const { error } = await api.POST('/api/v1/projects/{project_id}/reset', {
 				params: { path: { project_id: projectStore.id } }
 			});
+			if (error) {
+				toast.error(problemMessage(error, 'Could not reset the project data.'));
+				return;
+			}
 			await qc.invalidateQueries({ queryKey: queryKeys.layersAll() });
 			await updateAnalysis();
 		} finally {
@@ -203,11 +223,20 @@
 		}
 	}
 
-	// The catalog, absorbed from the Indicators page: one row per metric with its
-	// real computed status (never blanked when stale — see resultsExist).
-	const catalogGroups = $derived(
-		groupByMetricFamily(metricsQuery.data?.items ?? [], listing.data?.items ?? [])
+	// Rows come from the FULL listing so the catalog keeps its shape — and the user
+	// keeps their place in it — in every state. `groupByMetricFamily` DROPS a family
+	// whose grains aren't in the items it is given, so feeding it the settled subset
+	// would empty the whole panel the moment a generation started being replaced.
+	//
+	// Selectability is a separate question, and it is decided here rather than in the
+	// panel: when nothing is settled, every row is marked uncomputed, so a row can
+	// never offer a selection that would paint a half-replaced generation.
+	const catalogItems = $derived(
+		indicatorResultsSettled
+			? (listing.data?.items ?? [])
+			: (listing.data?.items ?? []).map((it) => ({ ...it, computed: false }))
 	);
+	const catalogGroups = $derived(groupByMetricFamily(metricsQuery.data?.items ?? [], catalogItems));
 
 	let updating = $state(false);
 	const workflowInspectorOpen = $derived(page.url.searchParams.get('panel') === 'workflow');
@@ -262,7 +291,9 @@
 		() => workflowInspectorOpen
 	);
 	const detailTasksByPhase = $derived(
-		new Map((workflowDetail.data?.phases ?? []).map((phase) => [phase.phase_key, phase.tasks ?? []]))
+		new Map(
+			(workflowDetail.data?.phases ?? []).map((phase) => [phase.phase_key, phase.tasks ?? []])
+		)
 	);
 	let cancellingWorkflow = $state(false);
 	async function requestWorkflowCancellation() {
@@ -276,15 +307,22 @@
 			cancellingWorkflow = false;
 		}
 	}
+	// A phase with no row in the observed workflow still has to say something. Only
+	// its EXECUTION status is synthesised here — its freshness is passed through
+	// untouched, and `phaseState` in the workflow model picks which of the two the
+	// row shows. The predecessor of this pair also rewrote freshness into
+	// run-status words so one label table could serve both axes; that translation
+	// is gone.
+	function componentPhaseStatus(status: string | undefined, blocked = false): string {
+		if (status === 'running') return 'running';
+		if (status === 'failed') return 'failed';
+		return blocked ? 'blocked' : 'not_started';
+	}
+
 	const workflowSteps = $derived(
 		(observedWorkflow?.phases ?? []).map((phase) => ({
 			key: phase.phase_key,
-			label:
-				phase.phase_key === 'data_preparation'
-					? 'Prepare project data'
-					: phase.phase_key === 'indicator_computation'
-						? 'Compute indicators'
-						: 'Generate report',
+			label: phaseName(phase.phase_key),
 			status: phase.status,
 			freshness: phase.freshness,
 			tasksTotal: phase.tasks_total,
@@ -304,14 +342,7 @@
 			}))
 		}))
 	);
-	const workflowDone = $derived(
-		workflowSteps.filter((step) =>
-			['succeeded', 'failed', 'cancelled', 'skipped'].includes(step.status)
-		).length
-	);
-	const workflowCurrentPhase = $derived(
-		activePhase(observedWorkflow?.phases ?? [])
-	);
+	const workflowCurrentPhase = $derived(activePhase(observedWorkflow?.phases ?? []));
 	const workflowCurrentStepKey = $derived(workflowCurrentPhase?.phase_key ?? null);
 	const workflowCurrentStep = $derived(
 		workflowSteps.find((step) => step.key === workflowCurrentStepKey)?.label ?? null
@@ -323,40 +354,66 @@
 		const planned = new Map(workflowSteps.map((step) => [step.key, step]));
 		const dataPreparation = planned.get('data_preparation') ?? {
 			key: 'data_preparation',
-			label: 'Prepare project data',
-			status: analysis?.map_layers.status === 'current' ? 'current' : 'not_started',
+			label: phaseName('data_preparation'),
+			status: componentPhaseStatus(analysis?.map_layers.status),
 			freshness: analysis?.map_layers.status
 		};
 		const indicatorComputation = planned.get('indicator_computation') ?? {
 			key: 'indicator_computation',
-			label: 'Compute indicators',
-			status: analysis?.indicators.status === 'current' ? 'current' : 'blocked',
+			label: phaseName('indicator_computation'),
+			status: componentPhaseStatus(
+				analysis?.indicators.status,
+				analysis?.map_layers.status !== 'current'
+			),
 			freshness: analysis?.indicators.status
+		};
+		const reportGeneration = planned.get('report_generation') ?? {
+			key: 'report_generation',
+			label: phaseName('report_generation'),
+			// `unavailable` is a FRESHNESS verdict — the phase is not implemented, so
+			// there is no output to have. It sat in `status` (a run-status slot) and
+			// only read correctly because `phaseState` mislabelled the fallback from
+			// the freshness table; fixing that there would have turned this into a raw
+			// enum. It belongs on the axis that owns the word.
+			status: 'not_started',
+			freshness: 'unavailable'
 		};
 		return [
 			{
 				...dataPreparation,
-				action:
-					observedWorkflow && !running ? { label: 'Refresh sources', disabled: updating } : null
+				action: {
+					label: 'Run data preparation',
+					disabled: updating || running,
+					title: 'Run only data preparation; downstream outputs will be invalidated'
+				}
 			},
 			{
 				...indicatorComputation,
-				action:
-					observedWorkflow && !running
-						? {
-								label: 'Recompute indicators',
-								disabled: updating || analysis?.map_layers.status !== 'current',
-								title:
-									analysis?.map_layers.status === 'current'
-										? 'Recompute indicators using the current prepared data'
-										: 'Prepare project data before computing indicators'
-							}
-						: null
+				action: {
+					label: 'Run indicator computation',
+					disabled: updating || running || analysis?.map_layers.status !== 'current',
+					title:
+						analysis?.map_layers.status === 'current'
+							? 'Run only indicator computation; the report will be invalidated'
+							: 'Complete data preparation before computing indicators'
+				}
 			},
-			planned.get('report_generation') ?? {
-				key: 'report_generation',
-				label: 'Generate report',
-				status: 'unavailable'
+			{
+				...reportGeneration,
+				action: {
+					label: 'Run report generation',
+					disabled:
+						updating ||
+						running ||
+						reportGeneration.status === 'unavailable' ||
+						analysis?.indicators.status !== 'current',
+					title:
+						reportGeneration.status === 'unavailable'
+							? 'Report generation is not implemented in this version'
+							: analysis?.indicators.status === 'current'
+								? 'Run only report generation'
+								: 'Compute indicators before generating a report'
+				}
 			}
 		];
 	});
@@ -367,20 +424,43 @@
 				? `Run ${observedWorkflow.status}`
 				: 'Not started'
 	);
+	const workflowBarAction = $derived<WorkflowBarAction | null>(
+		running
+			? activeObservedWorkflow
+				? {
+						label: cancellingWorkflow ? 'Cancelling…' : 'Cancel',
+						kind: 'cancel',
+						disabled: cancellingWorkflow
+					}
+				: null
+			: { label: runLabel, kind: 'run', disabled: updating }
+	);
+
+	async function handleWorkflowBarAction() {
+		if (workflowBarAction?.kind === 'cancel') await requestWorkflowCancellation();
+		else await updateAnalysis();
+	}
 
 	// What the workflow produced, now visible to every read model — scoped to
 	// the keys this POST can actually affect. The unkeyed invalidateQueries()
 	// this replaces refetched the entire cache (layer GeoJSON included) and
 	// immediately re-fired the workflow pollers it was reacting to.
+	//
+	// Two keys are deliberately ABSENT, because content-addressed data needs no
+	// invalidation — asking for it again is the only thing invalidation could buy,
+	// and both already answer that by changing identity:
+	//   - result values are keyed by `result_set_id`, and a recompute mints a NEW
+	//     id, so invalidating could only refetch immutable superseded bodies;
+	//   - layer geometry is served from a tile URL carrying `?v=<build version>`,
+	//     so a new generation IS a new URL. Invalidating the prefix instead
+	//     refetched every cached layer of the project on any terminal transition.
 	function invalidateWorkflowOutputs() {
 		const pid = projectStore.id;
 		if (!pid) return;
 		for (const key of [
 			queryKeys.analysisState(pid),
 			queryKeys.layers(pid),
-			queryKeys.layerGeojsonForProject(pid),
 			queryKeys.projectIndicators(pid),
-			queryKeys.resultValuesForProject(pid),
 			queryKeys.projectAssets(pid),
 			queryKeys.projectWorkflowState(pid)
 		]) {
@@ -402,7 +482,8 @@
 		if (watchedRunId !== wf.workflow_run_id) return;
 		watchedRunId = null;
 		if (wf.status === 'succeeded') toast.success('Analysis finished.');
-		else if (wf.status === 'failed') toast.error(wf.error ?? 'The analysis failed.');
+		else if (wf.status === 'failed')
+			toast.error('Analysis stopped. Review diagnostics for the safe next step.');
 		else if (wf.status === 'cancelled') toast.info('Analysis cancelled.');
 		invalidateWorkflowOutputs();
 	});
@@ -418,7 +499,11 @@
 			}
 			const started = data as { workflow_run_id: string; status: string };
 			if (!started.workflow_run_id) {
-				toast.success('Everything is already up to date.');
+				// Report what the server actually decided. This used to claim
+				// "Everything is already up to date", which is a project-wide verdict
+				// inferred from one empty plan — and it read as a success toast over a
+				// failed workflow, because freshness and run history can disagree.
+				toast.info('Nothing to run — every selected phase is already current.');
 				return;
 			}
 			// Adopt the new run now rather than at the idle poll cadence.
@@ -434,12 +519,24 @@
 		// One request. The server decides which phases follow and keeps going even
 		// if this tab closes. Refreshing deliberately starts with data preparation
 		// and includes every implemented descendant.
+		if (rerunStartPhase) {
+			// No `refresh`: a retry after a crash wants the same inputs again, not a
+			// re-download of every upstream source. "Re-run workflow" is the button
+			// that promises fresh sources.
+			await launchWorkflow({
+				scope: 'through_descendants',
+				start_phase: rerunStartPhase,
+				target_phase: 'report_generation',
+				force: true
+			});
+			return;
+		}
 		await launchWorkflow(
 			isCurrent
 				? {
 						scope: 'through_descendants',
 						start_phase: 'data_preparation',
-						target_phase: 'indicator_computation',
+						target_phase: 'report_generation',
 						force: true,
 						// The cache bust the button's name promises: pull the
 						// latest upstream OSM/GTFS/population snapshots.
@@ -449,23 +546,15 @@
 		);
 	}
 
-	async function rerunPhase(phaseKey: 'data_preparation' | 'indicator_computation') {
-		if (phaseKey === 'data_preparation') {
-			// Identical to "Refresh sources" above — one name, one request.
-			await launchWorkflow({
-				scope: 'through_descendants',
-				start_phase: phaseKey,
-				target_phase: 'indicator_computation',
-				force: true,
-				refresh: true
-			});
-			return;
-		}
+	async function rerunPhase(phaseKey: string) {
 		await launchWorkflow({
 			scope: 'phase_only',
 			start_phase: phaseKey,
 			target_phase: phaseKey,
-			force: true
+			force: true,
+			// A data-preparation restart must re-fetch declared sources. Publication
+			// invalidates every descendant, but phase_only does not run them.
+			refresh: phaseKey === 'data_preparation'
 		});
 	}
 
@@ -473,10 +562,12 @@
 	const selection = new ResultsSelection();
 	// The on-screen frame: the last fully-loaded (metric + geometry + values) snapshot,
 	// swapped atomically — one mechanism for every transition (see the sync effect below).
+	// No geometry: the map reads it from the grain's immutable tile archive, which is
+	// the same bytes for every metric of that grain. Only the values are per-metric,
+	// so only the values need to swap atomically with the label and the scale.
 	type ResultFrame = {
 		item: IndicatorListItem;
 		grain: 'grid_cell' | 'sample_point';
-		geojson: GeoJSON.FeatureCollection;
 		valueById: Record<string, number>;
 	};
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
@@ -490,18 +581,40 @@
 			view.reset(); // a new project has different geometry + values — drop the old frame
 		}
 	});
+	// Two different questions, deliberately two different tests.
+	//
+	// Does a generation still EXIST? If not, the selected slug points at nothing and
+	// has to go. Being momentarily REPLACED is not that case: the slug stays
+	// meaningful, and the auto-select effect below re-points it at the new result set
+	// once the phase publishes — so the user gets their own metric back on fresh
+	// values instead of being dumped on the default one.
+	$effect(() => {
+		if (!indicatorResultsAvailable) selection.clear();
+	});
+	// Is it safe to PAINT? A frame from a generation being replaced stops being shown
+	// at once. HeldFrame exists to survive a metric switch, not a recompute.
+	$effect(() => {
+		if (!indicatorResultsSettled) view.reset();
+	});
 
-	// Viewable: computed numeric indicators at any grain the explorer can show —
-	// grid_cell / sample_point (map choropleth/points) or region (a city KPI).
-	const viewableItems = $derived((listing.data?.items ?? []).filter(isViewableResultItem));
+	// The map workspace selects only spatial surfaces. Region-grain results belong
+	// in a catalog/report context; the city summary below is derived consistently
+	// from the selected grid or point surface.
+	const viewableItems = $derived(
+		settledIndicatorItems.filter(
+			(item) =>
+				isViewableResultItem(item) &&
+				(item.result_grain === 'grid_cell' || item.result_grain === 'sample_point')
+		)
+	);
 	const itemBySlug = $derived(new Map(viewableItems.map((it) => [it.slug, it])));
 
 	// Collapse the catalog's per-grain slugs into ONE entry per metric — "access to
-	// open space" is one indicator viewed at sample_point / grid_cell / region —
+	// open space" is one indicator viewed at sample_point / grid_cell —
 	// keeping only the grains that have a computed result. The family structure comes
 	// from the backend /catalog/metrics projection. A family is offered only if it
-	// has a MAP grain (grid_cell/sample_point); region then rides along as a KPI grain
-	// in the selector. (Region-ONLY metrics, e.g. covariates, stay out for now.)
+	// has a MAP grain (grid_cell/sample_point). Region-only metrics stay in the rich
+	// catalog/report surfaces rather than becoming a non-map option here.
 	type GrainOption = { grain: string; item: IndicatorListItem };
 	type RenderableFamily = {
 		key: string;
@@ -518,6 +631,7 @@
 				category: f.category,
 				default_grain: f.default_grain,
 				options: f.grains
+					.filter((g) => g.grain === 'grid_cell' || g.grain === 'sample_point')
 					.map((g) => ({ grain: g.grain, item: itemBySlug.get(g.slug) }))
 					.filter((o): o is GrainOption => o.item !== undefined)
 			}))
@@ -557,10 +671,6 @@
 			selection.selectMetric(opt.item.slug, opt.item.result_set_id ?? null);
 		}
 	}
-	function selectGrain(grain: string): void {
-		const opt = currentFamily?.options.find((o) => o.grain === grain);
-		if (opt) selection.selectMetric(opt.item.slug, opt.item.result_set_id ?? null);
-	}
 	// No raw-count default: auto-select the first computed indicator when nothing
 	// valid is selected (also re-selects if the chosen slug vanishes from the list).
 	// AND: when a recompute mints a new result_set id for the SAME selected slug,
@@ -585,9 +695,6 @@
 	const grain = $derived<'grid_cell' | 'sample_point'>(
 		selectedItem?.result_grain === 'sample_point' ? 'sample_point' : 'grid_cell'
 	);
-	// Region grain is a whole-city KPI, not a map layer — branch the render + panel.
-	const isRegion = $derived(selectedItem?.result_grain === 'region');
-
 	// Default the distribution chart per grain (violin reads dense per-point
 	// metrics better than bars); re-defaults on a grain change, the toggle overrides.
 	let lastGrain: string | null = null;
@@ -599,13 +706,11 @@
 		}
 	});
 
-	// Geometry for the active grain (refetched when the grain changes); the chosen
-	// indicator's values (only when one is selected — the factory gates on the id).
-	const geomGeojson = layerGeojsonQuery(
-		projectId,
-		() => grain,
-		() => ready && !isRegion
-	);
+	// The manifest entry for the painted grain — where the map gets its tile URLs and
+	// zoom range. Geometry is no longer fetched here at all: it is the same immutable
+	// archive the input layers read, so switching metric costs one values request and
+	// switching grain costs whatever tiles the viewport needs.
+	const grainLayer = $derived(m?.layers.find((l) => l.type_slug === paintedGrain) ?? null);
 
 	// The map frames the UNBUFFERED analysis region. Derive its bounds from the
 	// same `region` GeoJSON the AOI layer draws (shared TanStack key → one fetch),
@@ -615,7 +720,30 @@
 		() => 'region',
 		() => ready
 	);
-	const regionBounds = $derived(aoiBounds(regionLayer.data, false));
+	// Before the first run — and during any rebuild — there is no `region` layer to
+	// frame or draw. The project's DRAFT region has a preview that needs no project
+	// DB, and it is the same query (and cache entry) the Region editor and the
+	// project home already use, so this is usually a hit.
+	const draftRegion = $derived(projectStore.config?.region ?? null);
+	const regionPreviewEnabled = $derived(regionPreviewable(draftRegion));
+	const regionPreview = regionPreviewQuery(() => (regionPreviewEnabled ? draftRegion : null));
+	const regionPreviewGeometry = $derived(
+		(regionPreview.data?.geometry_geojson as GeoJSON.Geometry | null | undefined) ?? null
+	);
+	// The generated bbox type is `number[]`; the API always returns four ordinates.
+	const regionBounds = $derived(
+		aoiBounds(regionLayer.data, false) ??
+			(regionPreview.data?.bbox as [number, number, number, number] | undefined) ??
+			null
+	);
+	// ⚠ `loading` means "a framing target is still in flight", NOT "a query is
+	// pending". A DISABLED TanStack query reports `isPending` forever, and MapCamera
+	// never reveals with no bounds and loading true — which would leave the curtain
+	// over the map for an entire data-preparation run. Not `isFetching` either: it
+	// reads false for a tick before the observer starts, revealing the world view.
+	const regionBoundsLoading = $derived(
+		(ready && regionLayer.isPending) || (regionPreviewEnabled && regionPreview.isPending)
+	);
 	const valuesQuery = resultValuesQuery(projectId, () => selection.selectedResultSetId);
 	// Commit a new painted frame ONLY when the selected metric is fully ready: its values
 	// (for this result_set) AND its grain's geometry, both settled. Until then `view`
@@ -631,38 +759,12 @@
 		return out;
 	}
 
-	// Region (city KPI) path: the SAME values endpoint (keyed by result_set), shown
-	// as a single number instead of a map frame. One region feature → one value;
-	// multiple → their mean (a reasonable city summary). Its own loading flag, since
-	// the frame pipeline (and its `metricLoading`) doesn't run for region.
-	const regionReady = $derived(
-		isRegion &&
-			!!selectedItem &&
-			valuesQuery.data?.result_set_id === selection.selectedResultSetId &&
-			!valuesQuery.isFetching
-	);
-	const regionValueList = $derived(
-		regionReady ? Object.values(finiteValues(valuesQuery.data!.values)) : []
-	);
-	const regionValue = $derived(
-		regionValueList.length
-			? regionValueList.reduce((a, b) => a + b, 0) / regionValueList.length
-			: null
-	);
-	const regionLoadingState = $derived(isRegion && !regionReady);
-
 	$effect(() => {
 		const rsid = selection.selectedResultSetId;
-		const ready =
-			!isRegion &&
-			!!selectedItem &&
-			valuesQuery.data?.result_set_id === rsid &&
-			!!geomGeojson.data &&
-			!geomGeojson.isFetching;
+		const ready = !!selectedItem && valuesQuery.data?.result_set_id === rsid;
 		view.sync(rsid, ready, () => ({
 			item: selectedItem!,
 			grain,
-			geojson: geomGeojson.data!,
 			valueById: finiteValues(valuesQuery.data!.values)
 		}));
 	});
@@ -670,6 +772,14 @@
 	// Map + legend + scale read the COMMITTED frame, so they're always a coherent unit
 	// and swap together; the panel title + picker show the pending selection.
 	const frame = $derived(view.current);
+
+	// Below one person per km² a population cell is empty by any reading. The grid is
+	// modelled, so unpopulated ground comes back either as an exact 0 (13% of Turin's
+	// cells) or as interpolation dust — 0.0008 people/km² over a ~78 m cell is eight
+	// millionths of a person — and painting either makes the whole region read as
+	// inhabited. Deliberately NOT "one whole person per cell" (~166 people/km² at this
+	// grid): that hides a third of the map, including places people actually live.
+	const EMPTY_DENSITY = 1;
 	const metricLoading = $derived(view.isLoading);
 	const switching = $derived(view.isStale);
 	const values = $derived(frame ? Object.values(frame.valueById) : []);
@@ -698,9 +808,7 @@
 	const metricCaption = $derived(
 		!selectedItem
 			? ''
-			: isRegion
-				? `whole city${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
-				: `per ${grain.replace('_', ' ')}${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
+			: `per ${grain.replace('_', ' ')}${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
 	);
 
 	// The single prop every panel receives. GETTERS, not a snapshot: each access
@@ -717,20 +825,13 @@
 		get selectedFamilyKey() {
 			return currentFamily?.key ?? null;
 		},
-		get grainOptions() {
-			return currentFamily?.options ?? [];
-		},
 		get selectedItem() {
 			return selectedItem;
 		},
-		get live() {
-			// Per-task live statuses came from the legacy SSE stream. The polled
-			// indicator catalog (1.5s during a compute) carries computed flags
-			// live now, so the catalog needs no second channel.
-			return null;
+		get recomputing() {
+			return recomputing;
 		},
 		selectFamily,
-		selectGrain,
 		get metricLabel() {
 			return metricLabel;
 		},
@@ -739,15 +840,6 @@
 		},
 		get metricCaption() {
 			return metricCaption;
-		},
-		get isRegion() {
-			return isRegion;
-		},
-		get regionValue() {
-			return regionValue;
-		},
-		get regionLoading() {
-			return regionLoadingState;
 		},
 		get metricLoading() {
 			return metricLoading;
@@ -769,39 +861,15 @@
 
 <svelte:head><title>GHSCI — Analysis</title></svelte:head>
 
-{#snippet pageActions()}
-	{#if running}
-		<div class="flex items-center gap-2">
-			<RunIndicator
-				label="Running analysis"
-				done={workflowDone}
-				total={workflowSteps.length}
-			/>
-			{#if activeObservedWorkflow}
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={cancellingWorkflow}
-					onclick={requestWorkflowCancellation}>Cancel</Button
-				>
-			{/if}
-		</div>
-	{:else}
-		<span data-tour="analysis-run" class="contents">
-			<Button class="gap-2" onclick={updateAnalysis} disabled={updating}>
-				<Play class="size-4" />
-				{runLabel}
-			</Button>
-		</span>
-	{/if}
-{/snippet}
-
 <div class="flex h-full min-h-0 flex-col">
 	<WorkflowStatusBar
 		title="Project workflow"
 		phases={workflowTimelineSteps}
+		action={workflowBarAction}
 		detailsOpen={workflowInspectorOpen}
 		onDetailsToggle={toggleWorkflowInspector}
+		onAction={handleWorkflowBarAction}
+		onPhaseAction={rerunPhase}
 	/>
 
 	<div class="relative flex min-h-0 flex-1 overflow-hidden">
@@ -814,45 +882,14 @@
 				<div class="text-destructive flex h-full items-center justify-center text-sm">
 					Could not load results. Is the backend running?
 				</div>
-			{:else if running && !viewable}
-				<!-- A run owns the surface ONLY when there is nothing else to show. With prior
-			 results on disk they stay painted (the whole point of Phase 2 — a run does
-			 not delete what came before it), and progress rides in the top-bar badge.
-			 The per-step checklist is what makes a multi-minute FIRST run watchable. -->
-				<div class="flex h-full items-center justify-center overflow-y-auto">
-					<RunProgressSteps
-						steps={workflowSteps}
-						phaseLabel={phaseLabel(workflowCurrentStepKey) || 'Running analysis'}
-						currentStep={workflowCurrentStep}
-						done={workflowDone}
-						total={workflowSteps.length}
-					/>
-				</div>
-			{:else if failedRunId && !viewable}
-				<!-- Likewise the failure explanation: one title, one action, details on
-			 disclosure. Absorbed from Explore rather than lost with it. -->
-				<div class="flex h-full items-center justify-center overflow-y-auto">
-					<RunFailure
-						projectId={projectStore.id}
-						runId={failedRunId}
-						fallbackError={m?.last_run?.error ?? null}
-						onRetry={updateAnalysis}
-						onRebuild={rebuildProjectData}
-						{rebuilding}
-					/>
-				</div>
-			{:else if viewable}
-				{@render resultsView()}
 			{:else}
-				<!-- Reserved for a project that has genuinely never produced results. Out of
-			 date is NOT this state — those results render above, marked. -->
-				<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-					<p class="text-foreground text-sm font-medium">No results yet</p>
-					<p class="text-muted-foreground max-w-md text-xs">
-						Run the analysis to compute indicators for this project.
-					</p>
-					<Button onclick={updateAnalysis} disabled={updating}>Run analysis</Button>
-				</div>
+				<!-- The map is the SHELL, not a branch. Nothing — not a run, not a failure,
+				 not an empty project — replaces it, because unmounting MapLibre resets the
+				 camera, re-raises the reveal curtain and re-fits: the flash and layout jump
+				 this workspace used to show every time a run crossed `viewable`.
+				 Progress reports once, in the workflow bar, with per-task detail behind its
+				 Details inspector. A failure reports as a banner over a live map. -->
+				{@render resultsView()}
 			{/if}
 		</div>
 		<WorkflowInspector
@@ -862,33 +899,28 @@
 			phases={workflowTimelineSteps}
 			busy={updating}
 			onClose={closeWorkflowInspector}
-			onPhaseAction={(phaseKey) => {
-				if (phaseKey === 'data_preparation' || phaseKey === 'indicator_computation') {
-					return rerunPhase(phaseKey);
-				}
-			}}
-		/>
+			onPhaseAction={rerunPhase}
+		>
+			<!-- Diagnostics dock into the SAME inspector rather than opening a second
+				 destination. The inspector stays presentational — it never learns about
+				 projects, run ids or retry handlers; the page owns all of that. -->
+			{#if failedRunId}
+				<RunFailure
+					projectId={projectStore.id}
+					runId={failedRunId}
+					fallbackError={m?.last_run?.error ?? null}
+					onRetry={updateAnalysis}
+					onRebuild={rebuildProjectData}
+					{rebuilding}
+				/>
+			{/if}
+		</WorkflowInspector>
 	</div>
 </div>
 
 {#snippet resultsView()}
 	<!-- Hybrid layout: linked map on the left, results panel on the right. -->
 	<div class="flex h-full flex-col">
-		{#if outOfDate}
-			<!-- Persistent, not a toast: a toast disappears, and this is a standing
-				 property of what is on screen for as long as it is on screen. -->
-			<div class="px-4 pt-3">
-				<InlineMessage
-					variant="warning"
-					title="These results are out of date"
-					description={staleDetail}
-					actionLabel="Update analysis"
-					onAction={updateAnalysis}
-					actionDisabled={updating}
-					data-testid="results-stale-banner"
-				/>
-			</div>
-		{/if}
 		<!-- `flex-col-reverse` on a phone, `flex-row` from sm up. The rail is FIRST in
 			 the DOM (it is the navigation, so it should come first for a screen reader
 			 and for tab order), and column-reverse is what puts it visually at the
@@ -902,28 +934,66 @@
 			<AnalysisRail {workspace} />
 
 			<div class="relative min-h-0 w-full min-w-0 flex-1">
+				<!-- A failure explains itself WITHOUT taking the surface: the map keeps
+					 working while the banner names what broke and routes to the full
+					 diagnostics in the inspector. InlineMessage sets role/aria-live itself,
+					 which is what replaces the `role="alert"` that RunFailure used to carry
+					 when it owned the page. -->
+				{#if showFailureBanner}
+					<!-- bg-card under the message is load-bearing: InlineMessage's own fill is
+						 a 10% tint, which is legible on a card and unreadable over a basemap.
+						 The opaque layer gives the tint something to composite against. -->
+					<div class="bg-card absolute inset-x-3 top-3 z-10 rounded-lg shadow-lg">
+						<InlineMessage
+							variant="error"
+							title="Analysis stopped"
+							description="The latest run did not finish. Open diagnostics to see the cause and the safe recovery action."
+							actionLabel="View diagnostics"
+							onAction={openWorkflowInspector}
+							onDismiss={() => (dismissedFailure = failureKey)}
+						/>
+					</div>
+				{/if}
 				<ResultsMap
 					projectId={projectStore.id}
-					geojson={isRegion ? undefined : frame?.geojson}
-					valueById={isRegion ? {} : (frame?.valueById ?? {})}
+					{grainLayer}
+					valueById={frame?.valueById ?? {}}
 					{scale}
 					grain={paintedGrain}
-					filterToValues={!isRegion && !!frame}
-					hideZeroValue={frame?.item.slug === 'population_per_sqkm'}
-					metricLabel={isRegion ? metricLabel : paintedLabel}
+					hideBelowValue={frame?.item.slug === 'population_per_sqkm' ? EMPTY_DENSITY : null}
+					metricLabel={paintedLabel}
 					metricUnit={paintedUnit}
-					pending={isRegion ? false : switching}
+					pending={switching}
 					{regionBounds}
-					regionLoading={regionLayer.isPending}
+					regionLoading={regionBoundsLoading}
+					regionFetchable={ready}
+					regionFallback={!regionInManifest}
+					regionFallbackGeometry={regionPreviewGeometry}
 					{selection}
 					manifestLayers={activeLayers}
 					manifestVersion={m?.version ?? null}
 				/>
+
+				<!-- No empty-state text over the basemap. It sat across the middle of the
+					 region, and it duplicated what the workflow bar already states directly
+					 above: which phases have run, which are invalidated, and the button to
+					 run them. The map shows the study area; the bar explains its state. -->
+				<!-- Switching metric. The dimmed choropleth says SOMETHING is happening; this
+					 says what. Plain <LoadingState>, no size override and no styling of our
+					 own, so it is pixel-identical to "Loading map…" / "Loading results…" /
+					 "Opening project…" — one waiting idiom everywhere. Its page variant
+					 centres itself in a full-height box, which is what `inset-0` gives it.
+					 Non-interactive: the previous frame stays painted underneath. -->
+				{#if switching}
+					<div class="pointer-events-none absolute inset-0 z-10">
+						<LoadingState message="Loading…" />
+					</div>
+				{/if}
 				<!-- Floating legend over the map (Felt/Kepler style); non-interactive so it
 						 never steals map drags. Shown only when a frame is painted; describes that
 						 committed frame (paintedLabel) and dims in sync with the map while a newer
 						 metric is loading. -->
-				{#if frame && !isRegion}
+				{#if frame}
 					<div
 						class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
 						class:opacity-50={switching}

@@ -283,7 +283,7 @@
 	});
 </script>
 
-<div class="w-full" bind:clientWidth={width}>
+<div class="w-full" bind:clientWidth={width} data-testid="distribution-chart" data-kind={kind}>
 	{#if bars.length === 0}
 		<p class="text-muted-foreground py-6 text-center text-xs">No distribution to show.</p>
 	{:else}

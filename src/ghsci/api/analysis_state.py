@@ -41,6 +41,7 @@ AnalysisReasonCode = Literal[
     "region_changed",
     "population_source_changed",
     "indicator_settings_changed",
+    "upstream_output_changed",
     "previous_run_failed",
 ]
 
@@ -78,10 +79,8 @@ class AnalysisState(BaseModel):
     project_id: str
     map_layers: AnalysisComponentState
     indicators: AnalysisComponentState
-    #: What is VIEWABLE right now, which is not the same question as
-    #: ``indicators`` ("is a compute needed?"). A settings edit makes indicators
-    #: non-current immediately, while the previous run's results are still
-    #: stored and still worth showing — marked out of date, not hidden.
+    #: Whether a consumable indicator-result generation exists. Historical result
+    #: sets may remain stored after invalidation, but consumers must not use them.
     results: AnalysisComponentState
     overall_status: AnalysisStatus
     reasons: list[AnalysisReasonCode] = []
@@ -248,13 +247,15 @@ class AnalysisStateService:
                 return _component("current", run_id=run_id, completed_at=completed_at)
             if verdict in ("missing", "unavailable") or state is None:
                 return _component("missing", reason_codes=[missing_reason])
-            # stale: this phase's own inputs changed. blocked: a prerequisite
-            # is not current — the output exists but must not be trusted, and
-            # the actionable reason is the upstream gap, not "settings".
+            # stale: this phase's own inputs changed or its current output was
+            # explicitly invalidated by an upstream publication. blocked: a
+            # prerequisite is not current. Keep these reasons distinct so every
+            # consumer can explain the same validity decision without heuristics.
             reasons: list[AnalysisReasonCode] = (
-                ["settings_changed"]
-                if verdict == "stale"
-                else [_MISSING_REASON.get(_MAP_PHASE, "settings_changed")]
+                ["upstream_output_changed"]
+                if verdict == "blocked"
+                or state.invalidation_reason == "upstream_generation_changed"
+                else ["settings_changed"]
             )
             return _component(
                 "stale",
@@ -365,8 +366,8 @@ class AnalysisStateService:
             return _component("missing", reason_codes=["missing_indicator_results"])
         if indicator_state.status == "current":
             return indicator_state
-        # Stored but not current (settings changed, failed rerun, …): out of
-        # date, not gone.
+        # Stored but invalid for the current dependency/configuration generation.
+        # Storage retention is not permission to expose it to consumers.
         return _component(
             "stale",
             run_id=indicator_state.run_id,

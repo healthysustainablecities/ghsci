@@ -30,6 +30,8 @@
 		layers,
 		version = null,
 		showAoiBuffer = true,
+		regionFetchable = true,
+		regionFallbackGeometry = null,
 		suppressTooltip = false
 	}: {
 		projectId: string;
@@ -40,6 +42,15 @@
 		/** Explore draws the buffer halo; the Analysis workspace frames and draws the
 		 *  unbuffered analysis region. */
 		showAoiBuffer?: boolean;
+		/** Forwarded to the region's AoiLayer. False while a subprocess holds the
+		 *  project DB: the geojson endpoint 409s then, and this is the path that
+		 *  actually asks for it during a rebuild — the manifest still serves the
+		 *  PREVIOUS generation's entries, so the region layer is mounted and fetching
+		 *  while the answer cannot be anything but a 409. */
+		regionFetchable?: boolean;
+		/** Forwarded to the region's AoiLayer — the boundary to draw when the fetch
+		 *  above is off, so a rebuild does not blank the study area. */
+		regionFallbackGeometry?: GeoJSON.Geometry | null;
 		/** ponytail: the Analysis workspace runs a second, result-layer hover that owns
 		 *  the map↔chart link, so it sets this while a result feature is hovered to keep
 		 *  two popups off the screen at once. The two controllers hit-test disjoint
@@ -74,7 +85,12 @@
 		{#if layer.type_slug === 'region'}
 			<!-- The region IS the AOI: render the canonical depiction (solid boundary +
 				 dashed buffer) instead of a generic single line. -->
-			<AoiLayer {projectId} showBuffer={showAoiBuffer} />
+			<AoiLayer
+				{projectId}
+				showBuffer={showAoiBuffer}
+				enabled={regionFetchable}
+				fallbackGeometry={regionFallbackGeometry}
+			/>
 		{:else if layer.transport === 'geojson'}
 			<GeoJsonLayer {projectId} {layer} />
 		{:else if layer.transport === 'mvt'}

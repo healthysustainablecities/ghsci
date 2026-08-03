@@ -46,10 +46,14 @@ test('renders the inventory with provenance columns', async () => {
 	expect(get.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/assets');
 });
 
-test('empty inventory shows the build-from-Explore prompt', async () => {
+test('empty inventory points to the Analysis workflow', async () => {
 	get.mockResolvedValue({ data: { items: [] }, error: undefined });
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText(/nothing ingested yet/i)).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: 'Analysis' }))
+		.toHaveAttribute('href', '/projects/p1/analysis');
+	expect(screen.getByRole('button', { name: /refresh sources/i }).query()).toBeNull();
 });
 
 test('formatBytes humanizes sizes', () => {

@@ -1157,7 +1157,7 @@ export interface components {
              * Reason Codes
              * @default []
              */
-            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "previous_run_failed")[];
+            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
         };
         /** AnalysisState */
         AnalysisState: {
@@ -1175,7 +1175,7 @@ export interface components {
              * Reasons
              * @default []
              */
-            reasons: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "previous_run_failed")[];
+            reasons: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
             /** Active Run Id */
             active_run_id?: string | null;
         };

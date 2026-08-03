@@ -120,3 +120,6 @@ reports/benchmarks/summary.md
 # Per-indicator cProfile output
 reports/profiles/*.prof
 reports/profiles/*.md
+
+# Playwright run artifacts (screenshots, traces, videos)
+test-results/

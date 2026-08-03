@@ -1,31 +1,52 @@
 <script lang="ts">
 	// The Analysis rail: renders the panel registry, and nothing about any panel.
 	//
+	// Persistent icon strip + docked panel — the arrangement desktop GIS (ArcGIS
+	// Pro, QGIS) and web map tools (Felt, Kepler, Mapbox Studio) all settled on.
+	// Three properties follow from it, and each one deletes chrome this rail used
+	// to carry:
+	//
+	//   · the highlighted icon IS the panel title, so there is no title row;
+	//   · clicking the ACTIVE icon collapses, so there is no collapse button;
+	//   · the strip never moves, so open and closed are ONE layout, not two.
+	//
 	// ONE component, TWO layouts, switched by CSS alone at `sm:` — the house
 	// breakpoint, the one AppTopBar already switches on. No `matchMedia`, no second
 	// component tree: bits-ui ships no drawer primitive and a JS breakpoint would
 	// buy duplicated markup and a hydration seam for nothing.
 	//
-	//   ≥ sm   left column (320px) │ collapsed → 48px icon strip
-	//   < sm   bottom sheet        │ collapsed → bottom bar of icons
+	//   ≥ sm   icon column (48px) │ + panel column (320px) when open
+	//   < sm   icon row           │ + sheet below it when open
 	//
 	// Bottom rather than top on phones: this is a map-first view, and a bottom
 	// sheet is what map apps converge on because it stays in thumb reach and
 	// covers the map's edge instead of its centre.
-	import { PanelLeftClose, PanelLeftOpen } from '@lucide/svelte';
-	import {
-		Collapsible,
-		CollapsibleContent,
-		CollapsibleTrigger
-	} from '$lib/components/ui/collapsible';
-	import { Tooltip } from '$lib/components/ui/tooltip';
+	import { cn } from '$lib/utils';
 	import { analysisPanelRegistry } from '$lib/analysis/panels';
 	import { analysisPanels } from '$lib/stores/analysisPanels.svelte';
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
+	import IndicatorsSelector from '$lib/components/analysis/IndicatorsSelector.svelte';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 
 	const open = $derived(analysisPanels.railOpen);
+	const activePanel = $derived(
+		analysisPanelRegistry.find((panel) => panel.id === analysisPanels.activePanelId) ??
+			analysisPanelRegistry[0]
+	);
+	$effect(() => {
+		if (!analysisPanelRegistry.some((panel) => panel.id === analysisPanels.activePanelId)) {
+			analysisPanels.setActivePanel(analysisPanelRegistry[0].id);
+		}
+	});
+
+	// The tab IS the toggle: re-clicking the open tool closes the panel, any other
+	// tool switches to it and opens. `reveal` writes both fields at once so the
+	// two can never half-apply.
+	function selectTool(id: string): void {
+		if (open && id === analysisPanels.activePanelId) analysisPanels.setRailOpen(false);
+		else analysisPanels.reveal(id);
+	}
 
 	// ⌘B / Ctrl+B, matching the app's one existing global shortcut
 	// (MetricCombobox's ⌘K). Ignored while typing so it can't fight a search field.
@@ -46,78 +67,76 @@
 	aria-label="Analysis panel"
 	data-tour="analysis-rail"
 	data-open={open}
-	class="bg-background flex shrink-0 flex-col overflow-hidden {open
-		? 'h-[55vh] w-full border-t sm:h-auto sm:w-80 sm:border-t-0 sm:border-r'
-		: 'w-full border-t sm:h-auto sm:w-12 sm:border-t-0 sm:border-r'}"
+	class={cn(
+		'bg-background flex w-full shrink-0 flex-col overflow-hidden border-t',
+		'sm:h-auto sm:w-auto sm:flex-row sm:border-t-0 sm:border-r',
+		open && 'h-[55vh] sm:h-auto'
+	)}
 >
-	<!-- Header: the collapse toggle. On a phone the rail sits BELOW the map, so the
-		 icon points the way it actually moves things on that axis only at sm+. -->
+	<!-- The permanent tool strip. Present in every state, which is what makes the
+		 collapsed and expanded rails the same layout rather than two. -->
 	<div
-		class="flex shrink-0 items-center justify-between gap-1 px-2 py-1.5 {open
-			? ''
-			: 'sm:justify-center'}"
+		role="tablist"
+		aria-label="Analysis tools"
+		class="flex shrink-0 flex-row justify-center gap-1 border-b p-1.5 sm:w-12 sm:flex-col sm:justify-start sm:border-b-0 sm:border-r"
 	>
-		{#if open}
-			<span
-				class="text-muted-foreground truncate px-2 text-[11px] font-semibold tracking-wide uppercase"
-			>
-				Analysis
-			</span>
-		{/if}
-		<Tooltip label={open ? 'Hide panel (⌘B)' : 'Show panel (⌘B)'} side="right">
-			<button
-				type="button"
-				onclick={() => analysisPanels.toggleRail()}
-				aria-expanded={open}
-				aria-label={open ? 'Hide analysis panel' : 'Show analysis panel'}
-				data-testid="rail-toggle"
-				class="text-muted-foreground hover:text-foreground hover:bg-muted/60 focus-visible:ring-ring/50 rounded-md p-1.5 focus-visible:ring-2 focus-visible:outline-none"
-			>
-				{#if open}
-					<PanelLeftClose class="size-4" />
-				{:else}
-					<PanelLeftOpen class="size-4" />
+		{#each analysisPanelRegistry as panel (panel.id)}
+			{@const Icon = panel.icon}
+			{@const selected = open && panel.id === activePanel.id}
+			<!-- A CSS hover/focus label rather than <Tooltip>: bits-ui's Trigger renders
+				 its OWN button, so wrapping these would nest interactive elements and give
+				 every tab a second, unlabelled control in the accessibility tree.
+				 It appears ONLY while collapsed. Anchored beside a 48px strip it lands on
+				 whatever is next to it — with the panel open that is the panel, so hovering
+				 the rail hid the content the user was reading. Collapsed, the icons are the
+				 only affordance and the label floats harmlessly over the map. Open, the
+				 panel beside them is the label, and `title` covers the other two icons
+				 without a box of our own. -->
+			<div class="group relative">
+				<button
+					type="button"
+					role="tab"
+					aria-selected={selected}
+					aria-label={panel.label}
+					aria-describedby={open ? undefined : `analysis-tool-${panel.id}`}
+					title={open ? panel.label : undefined}
+					onclick={() => selectTool(panel.id)}
+					data-testid={`rail-icon-${panel.id}`}
+					class={cn(
+						'focus-visible:ring-ring/50 flex items-center justify-center rounded-md p-2 focus-visible:ring-2 focus-visible:outline-none',
+						selected
+							? 'bg-muted text-foreground'
+							: 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+					)}
+				>
+					<Icon class="size-4" />
+				</button>
+				{#if !open}
+					<span
+						id={`analysis-tool-${panel.id}`}
+						role="tooltip"
+						class="bg-popover text-popover-foreground pointer-events-none absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-md border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 sm:top-1/2 sm:left-full sm:mt-0 sm:ml-1.5 sm:-translate-x-0 sm:-translate-y-1/2"
+					>
+						{panel.label}
+					</span>
 				{/if}
-			</button>
-		</Tooltip>
+			</div>
+		{/each}
 	</div>
 
 	{#if open}
-		<div class="min-w-0 flex-1 overflow-y-auto">
-			{#each analysisPanelRegistry as panel (panel.id)}
-				{@const Panel = panel.component}
-				{@const panelOpen = analysisPanels.isOpen(panel.id, panel.defaultOpen)}
-				<Collapsible
-					open={panelOpen}
-					onOpenChange={(v) => analysisPanels.setOpen(panel.id, v)}
-					class="border-b"
-				>
-					<CollapsibleTrigger open={panelOpen}>{panel.label}</CollapsibleTrigger>
-					<CollapsibleContent class="max-h-[34vh] overflow-y-auto px-3 pb-3">
-						<Panel {workspace} />
-					</CollapsibleContent>
-				</Collapsible>
-			{/each}
-		</div>
-	{:else}
-		<!-- Collapsed: the registry's own icons. Tapping one expands the rail AND
-			 opens that panel, so nothing is unreachable and a new entry gets its
-			 affordance here for free. Row on a phone, column on a desktop. -->
-		<div class="flex shrink-0 flex-row justify-center gap-1 px-2 pb-2 sm:flex-col sm:justify-start">
-			{#each analysisPanelRegistry as panel (panel.id)}
-				{@const Icon = panel.icon}
-				<Tooltip label={panel.label} side="right">
-					<button
-						type="button"
-						onclick={() => analysisPanels.reveal(panel.id)}
-						aria-label={panel.label}
-						data-testid={`rail-icon-${panel.id}`}
-						class="text-muted-foreground hover:text-foreground hover:bg-muted/60 focus-visible:ring-ring/50 rounded-md p-2 focus-visible:ring-2 focus-visible:outline-none"
-					>
-						<Icon class="size-4" />
-					</button>
-				</Tooltip>
-			{/each}
+		{@const ActivePanel = activePanel.component}
+		<div class="flex min-h-0 w-full flex-1 flex-col sm:w-80 sm:flex-none">
+			<div class="min-w-0 shrink-0 border-b p-3">
+				<IndicatorsSelector {workspace} />
+			</div>
+			<div
+				class="min-w-0 flex-1 overflow-y-auto p-3"
+				role="tabpanel"
+				aria-label={activePanel.label}
+			>
+				<ActivePanel {workspace} />
+			</div>
 		</div>
 	{/if}
 </aside>

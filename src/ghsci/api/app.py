@@ -218,6 +218,12 @@ def create_app(
     # unbounded per-key lock registry.
     app.state.map_tile_cache = get_cache("map_tiles")
     app.state.map_tile_locks = tuple(asyncio.Lock() for _ in range(64))
+    # (project_id, grain) -> (map generation version, publishable feature ids).
+    # The reporting scope costs a full transitive containment closure to derive but
+    # changes only when a build publishes, so it is memoized against the same
+    # generation identity the tile cache uses. One entry per (project, grain): a new
+    # generation replaces its predecessor, so this is bounded by project count.
+    app.state.reporting_scope_cache = {}
     # Reconciliation pass per 12_ORCHESTRATION.md "Failure
     # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
     # and transaction policy". Marks runs/tasks left in non-terminal

@@ -181,3 +181,20 @@ def test_fatal_subtype_identifies_the_geometry_signature() -> None:
     )
     assert connection.fatal_subtype(exc) == "geometry_shredding_checkpoint"
     assert connection.fatal_subtype(_FatalException("FATAL Error: other")) is None
+
+
+@pytest.mark.unit
+def test_fatal_subtype_identifies_free_block_checkpoint_corruption() -> None:
+    exc = _FatalException(
+        "FATAL Error: Failed to create checkpoint because of error: "
+        "Free block 105 is already registered"
+    )
+    assert connection.fatal_subtype(exc) == "free_block_checkpoint"
+
+
+@pytest.mark.unit
+def test_fatal_subtype_identifies_other_checkpoint_failures() -> None:
+    exc = _FatalException(
+        "FATAL Error: Failed to create checkpoint because of error: other"
+    )
+    assert connection.fatal_subtype(exc) == "checkpoint"

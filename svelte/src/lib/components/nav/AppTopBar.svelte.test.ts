@@ -16,7 +16,6 @@ vi.mock('$app/state', () => ({ page: pageState }));
 
 import AppTopBarHarness from './AppTopBarHarness.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
-import { topbar } from '$lib/stores/topbar.svelte';
 import { workflowActivity } from '$lib/workflow/activity.svelte';
 
 let workflowResponse: unknown = null;
@@ -46,105 +45,43 @@ const PROJECTS = [
 	{ project_id: 'p1', codename: 'alpha', name: 'Alpha City', created_at: '2026-01-01T00:00:00Z' },
 	{ project_id: 'p2', codename: 'beta', name: 'Beta City', created_at: '2026-01-02T00:00:00Z' }
 ];
-// A computed, map-renderable indicator → the project has viewable Results.
-const RENDERABLE_ITEM = {
-	slug: 'pop_density',
-	name: 'Population density',
-	computed: true,
-	value_type: 'numeric',
-	result_grain: 'grid_cell'
-};
-// Mutable per-test seed for the indicators listing, which drives the Results gate.
-let indicatorItems: Array<Record<string, unknown>> = [];
-// The shared staleness verdict — Results is gated on current AND renderable.
-let resultsStatus = 'current';
-
 beforeEach(() => {
 	get.mockReset();
 	put.mockReset();
 	goto.mockReset();
 	put.mockResolvedValue({ error: undefined, response: { status: 200 } });
-	indicatorItems = [{ ...RENDERABLE_ITEM }];
-	resultsStatus = 'current';
-	// URL-aware: projectsQuery hits /projects; the Results gate reads BOTH the
-	// indicators listing (renderable?) and analysis-state (current?). All return the
-	// openapi-fetch `{ data, error }` shape.
 	workflowResponse = null;
 	get.mockImplementation((url: string) => {
 		if (url === '/api/v1/projects/{project_id}/workflow-state')
 			return Promise.resolve({ data: workflowResponse, error: undefined });
 		if (url === '/api/v1/projects') return Promise.resolve({ data: PROJECTS, error: undefined });
-		if (url === '/api/v1/projects/{project_id}/indicators')
-			return Promise.resolve({
-				data: { items: indicatorItems, ingested: true },
-				error: undefined
-			});
-		if (url === '/api/v1/projects/{project_id}/analysis/state')
-			return Promise.resolve({
-				data: {
-					project_id: 'p1',
-					map_layers: { status: 'current', run_id: null, reason_codes: [] },
-					indicators: { status: resultsStatus, run_id: null, reason_codes: [] },
-					results: { status: resultsStatus, run_id: null, reason_codes: [] },
-					overall_status: resultsStatus,
-					reasons: [],
-					active_run_id: null
-				},
-				error: undefined
-			});
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 	projectStore.id = 'p1';
 	projectStore.config = { ...projectStore.config, name: 'Alpha City', codename: 'alpha' };
-	topbar.clear();
 	workflowActivity.state = null;
 	pageState.url.pathname = '/projects/p1/analysis';
 });
 
-test('renders the brand + every section link', async () => {
+test('keeps contextual routes out of the top bar and puts project settings on the right', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();
-	// Four destinations, not five: Explore + Indicators + Results collapsed into one.
-	for (const label of ['Analysis', 'Data', 'Settings']) {
-		await expect.element(screen.getByRole('link', { name: label })).toBeInTheDocument();
-	}
-});
-
-test('Analysis is a link when the project has a renderable computed indicator', async () => {
-	// Default seed includes one renderable item → Analysis is available.
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('link', { name: 'Analysis' })).toBeInTheDocument();
-});
-
-test('Analysis is disabled (not a link) until there is something to show', async () => {
-	indicatorItems = []; // nothing computed → the Analysis section is gated
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	// The other sections stay normal links…
-	await expect.element(screen.getByRole('link', { name: 'Data' })).toBeInTheDocument();
-	// …but Analysis renders as a disabled item with an explanatory tooltip, not a link.
-	await expect.element(screen.getByTitle('Run the analysis to see results')).toBeInTheDocument();
+	const utilities = screen.getByTestId('utility-actions');
+	await expect.element(utilities.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
 	expect(screen.getByRole('link', { name: 'Analysis' }).query()).toBeNull();
+	expect(screen.getByRole('link', { name: 'Data' }).query()).toBeNull();
+	expect(screen.getByRole('link', { name: 'Parity check' }).query()).toBeNull();
 });
 
-test('Analysis stays navigable when results are merely out of date', async () => {
-	// The tab gates on whether results EXIST, not on whether they are current.
-	// Locking it on a settings edit told the user their previous work was gone while
-	// it was sitting on disk; the page marks it out of date instead.
-	resultsStatus = 'stale';
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('link', { name: 'Analysis' })).toBeInTheDocument();
-	expect(screen.getByTitle('Run the analysis to see results').query()).toBeNull();
-});
-
-test('highlights the active section via aria-current', async () => {
-	pageState.url.pathname = '/projects/p1/analysis';
+test('project settings links to the settings workspace and highlights every settings route', async () => {
+	pageState.url.pathname = '/projects/p1/settings/network';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect
-		.element(screen.getByRole('link', { name: 'Analysis' }))
+		.element(screen.getByTestId('utility-actions').getByRole('link', { name: 'Settings' }))
+		.toHaveAttribute('href', '/projects/p1/settings/general');
+	await expect
+		.element(screen.getByRole('link', { name: 'Settings' }))
 		.toHaveAttribute('aria-current', 'page');
-	await expect
-		.element(screen.getByRole('link', { name: 'Data' }))
-		.not.toHaveAttribute('aria-current');
 });
 
 test('the project switcher opens and lists the other projects', async () => {
@@ -185,11 +122,6 @@ test('"Close project" clears the open project and returns to the selector', asyn
 	expect(goto).toHaveBeenCalledWith('/');
 });
 
-test('a registered page-action snippet renders in the bar', async () => {
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('button', { name: /compute/i })).toBeInTheDocument();
-});
-
 test('no project open → only the brand (no section nav, no switcher)', async () => {
 	projectStore.id = '';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
@@ -217,10 +149,6 @@ test('no run badge when idle', async () => {
 });
 
 test('clicking the run badge always routes to the analysis workspace', async () => {
-	// It used to branch on run kind — apply → /explore, else → /indicators — which
-	// meant one Run analysis click could land the user on either of two pages
-	// depending on which internal phase happened to be in flight when they clicked.
-	// A route that does not own an apply run, so the global badge renders.
 	pageState.url.pathname = '/projects/p1/settings/general';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
@@ -228,9 +156,7 @@ test('clicking the run badge always routes to the analysis workspace', async () 
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
 });
 
-test('an apply run on /analysis is owned there (no duplicate badge)', async () => {
-	// Regression: /indicators chains apply→indicators and shows the apply phase
-	// inline, so the global badge must stay hidden (else two run pills).
+test('a workflow run on /analysis is owned there (no duplicate badge)', async () => {
 	pageState.url.pathname = '/projects/p1/analysis';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });

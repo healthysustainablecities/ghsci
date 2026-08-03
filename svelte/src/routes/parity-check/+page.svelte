@@ -1,8 +1,8 @@
 <script lang="ts">
 	// TEMPORARY validation view — every region-grain (city-level) indicator value
 	// side-by-side with the legacy Las Palmas gpkg reference + a Δ% column, to check the
-	// v2 rebuild. Remove before release: delete this route folder + the one `navSections`
-	// entry in $lib/nav/sections.ts.
+	// v2 rebuild. It is intentionally reachable only by direct URL and is not
+	// exposed in the application navigation. Remove this route folder before release.
 	import { goto } from '$app/navigation';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { projectStore } from '$lib/stores/project.svelte';

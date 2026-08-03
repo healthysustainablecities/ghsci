@@ -6,11 +6,9 @@ one authority — the workflow control plane's publications — so the fixtures
 here are a real (tmp) ``SqliteControlPlane`` with published outputs, plus a
 thin global-backend fake for the draft and the per-project result presence.
 
-The distinction this file exists to hold: ``indicators`` answers "is a compute
-needed?" while ``results`` answers "is there anything to look at right now?".
-They are NOT the same question, and collapsing them is what made a settings
-edit read as "my previous work disappeared" — the previous run's results are
-still stored and still worth showing, out of date rather than gone.
+The distinction this file exists to hold: stored history and consumable output
+are not the same thing. Invalidated result sets remain recoverable in storage,
+while ``results.status`` prevents clients from treating them as current output.
 """
 
 from __future__ import annotations
@@ -228,8 +226,8 @@ def test_everything_current_when_publications_match_and_results_exist(
 def test_results_are_stale_not_missing_when_a_previous_run_produced_them(
     plane: Any,
 ) -> None:
-    """The signature distinction: a settings edit makes a compute necessary,
-    while what is on screen stays viewable — out of date, not gone."""
+    """A stored generation remains distinguishable from a never-run phase, but
+    its stale verdict makes it unavailable to consumers."""
     service = _service(plane, stored_results={"walkability"})
     desired = _desired(service)
     workflow = _workflow(plane)
@@ -239,7 +237,7 @@ def test_results_are_stale_not_missing_when_a_previous_run_produced_them(
     state = service.get_state(PROJECT_ID)
 
     assert state.indicators.status == "stale"
-    assert state.results.status == "stale", "stored results stay viewable"
+    assert state.results.status == "stale"
     assert state.overall_status == "stale"
 
 
@@ -271,9 +269,8 @@ def test_results_are_missing_when_nothing_was_ever_computed(plane: Any) -> None:
     assert "missing_map_layers" in state.reasons
 
 
-def test_a_rebuild_keeps_the_previous_results_visible(plane: Any) -> None:
-    """An active data-preparation phase reports running without hiding what the
-    previous generation produced."""
+def test_a_rebuild_invalidates_previous_results_for_consumers(plane: Any) -> None:
+    """Starting data preparation immediately makes downstream results stale."""
     service = _service(plane, stored_results={"walkability"})
     desired = _desired(service)
     done = _workflow(plane)
@@ -287,7 +284,7 @@ def test_a_rebuild_keeps_the_previous_results_visible(plane: Any) -> None:
     assert state.map_layers.status == "running"
     assert state.overall_status == "running"
     assert state.active_run_id == active.id
-    assert state.results.status in ("stale", "current"), "previous results visible"
+    assert state.results.status == "stale"
 
 
 def test_a_blocked_phase_surfaces_the_upstream_gap(plane: Any) -> None:
@@ -303,7 +300,7 @@ def test_a_blocked_phase_surfaces_the_upstream_gap(plane: Any) -> None:
 
     assert state.map_layers.status == "stale"
     assert state.indicators.status == "stale"
-    assert "missing_map_layers" in state.indicators.reason_codes
+    assert "upstream_output_changed" in state.indicators.reason_codes
 
 
 def test_a_failed_publication_is_visible_without_a_failed_phase(plane: Any) -> None:

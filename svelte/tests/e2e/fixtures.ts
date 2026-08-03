@@ -25,10 +25,9 @@ async function findAnalysedProject(): Promise<AnalysedProject | null> {
 			const res = await fetch(`${API}/api/v1/projects/${p.project_id}/analysis/state`);
 			if (!res.ok) continue;
 			const state = await res.json();
-			// `results.status` is the verdict for "is there anything to look at" — the
-			// component this work split out of `indicators`. Anything but `missing`
-			// means a run produced results, current or not.
-			if (state?.results?.status && state.results.status !== 'missing') {
+			// The real-data tier requires a currently consumable published generation;
+			// stale outputs are intentionally unavailable in the application.
+			if (state?.results?.status === 'current') {
 				return { id: p.project_id, name: p.name };
 			}
 		} catch {
