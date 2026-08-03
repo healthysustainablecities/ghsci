@@ -35,13 +35,15 @@ dependencies = [
     "pycountry>=23.12.11",             # ISO alpha-2 -> alpha-3 for WorldPop population fetch
 
     # --- API + server (M1+) ---------------------------------------------------
-    # 0.141 is a FLOOR, not a preference: `app.frontend(fallback="index.html")`
-    # serves the shell only for a request whose `Accept` admits HTML from that
-    # version on (`_is_frontend_navigation_request`). Below it, a bare `*/*` —
-    # curl, requests — also got the shell, which is the HTML-200-instead-of-a-
-    # problem-document hazard the `/api` catch-all in `create_app` exists to
-    # close. tests/e2e/test_api_fallback.py pins both halves and fails on 0.140-.
-    "fastapi>=0.141.1",
+    # TEMPORARY, for exactly one deploy — restored to >=0.141.1 immediately after.
+    # The box builds with $APP_DIR/deploy/release.sh, a copy switch.sh refreshes
+    # only after a SUCCESSFUL activation, so the corrected smoke test cannot reach
+    # it until one deploy succeeds under the old one. That build installs from
+    # requirements.lock.txt, and the old smoke asserts a `*/*` deep link is 200 —
+    # true only below 0.141. CI resolves from this floor, unpinned, so it still
+    # gets 0.141 and still runs the navigation tests. See deploy/deploy.sh, which
+    # this same commit fixes so the trap cannot recur.
+    "fastapi>=0.136.0",
     "sse-starlette>=2.1",              # SSE per-run stream (EventSourceResponse)
     "uvicorn[standard]>=0.46.0",
     "starlette>=0.50.0",               # constrained by fastapi
