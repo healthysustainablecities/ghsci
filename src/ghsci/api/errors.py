@@ -174,6 +174,23 @@ class WorkflowUnavailableError(ProblemError):
     )
 
 
+class InvalidIdempotencyKeyError(ProblemError):
+    """The key is not a UUID, so it cannot be relied on to be unique.
+
+    Rejected rather than accepted verbatim, because the failures a weak key
+    produces are silent ones. An empty header — what a client sends when it
+    templates the value and the variable is blank — is a *key*, not the absence
+    of one, so the client's next request replays the first workflow instead of
+    starting the run it asked for. Two callers on one project both using
+    ``retry`` collide the same way, one of them receiving a workflow it did not
+    create.
+    """
+
+    http_status = 400
+    problem_code = "invalid_idempotency_key"
+    problem_title = "Idempotency key is not a valid UUID"
+
+
 class IdempotencyKeyConflictError(ProblemError):
     """One key, two different requests.
 
