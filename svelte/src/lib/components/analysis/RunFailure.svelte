@@ -20,6 +20,7 @@
 	} from '$lib/api/diagnostics';
 	import { roleFromNodeRef, stepLabel } from '$lib/components/explore/pipelineSteps';
 	import { settingsHref } from '$lib/nav/paths';
+	import { betaReportUrl } from '$lib/beta/report';
 
 	let {
 		projectId,
@@ -178,6 +179,21 @@
 						navigator.clipboard?.writeText(technicalDetails(primary, rootIncident).join('\n'))}
 				>
 					Copy details
+				</Button>
+				<!-- Same lines, same redaction contract — one is copied, the other is
+					 carried into a prefilled issue so a tester reports in two clicks. -->
+				<Button
+					size="sm"
+					variant="ghost"
+					class="mt-1 h-7 px-2"
+					onclick={() =>
+						window.open(
+							betaReportUrl(technicalDetails(primary, rootIncident)),
+							'_blank',
+							'noopener'
+						)}
+				>
+					Report this failure
 				</Button>
 			</div>
 		</details>

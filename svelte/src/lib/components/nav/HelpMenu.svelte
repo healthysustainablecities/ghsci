@@ -3,11 +3,13 @@
 	// DropdownMenu as the project switcher.
 	import { DropdownMenu } from 'bits-ui';
 	import { page } from '$app/state';
-	import { CircleHelp, Compass, Sparkles } from '@lucide/svelte';
+	import { Bug, CircleHelp, Compass, Sparkles } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import * as m from '$lib/paraglide/messages';
 	import { onboardingStore } from '$lib/stores/onboarding.svelte';
 	import { startExploreTour } from '$lib/onboarding/exploreTour';
+	import { betaReportUrl, contextDetails } from '$lib/beta/report';
+	import { projectStore } from '$lib/stores/project.svelte';
 
 	// One tour today (Explore). Gating on the route id needs no registry (R5);
 	// add a 2nd entry here when a 2nd page tour exists.
@@ -21,6 +23,14 @@
 		if (!startExploreTour()) {
 			toast.info('Open the Explore map first, then start the tour.');
 		}
+	}
+
+	// Awaits the health call before opening, so the issue carries the deployed
+	// revision rather than "unknown" — a report that cannot name its build is the
+	// one thing an incident record exists to prevent.
+	async function reportProblem() {
+		const details = await contextDetails(page.route.id, projectStore.id || null);
+		window.open(betaReportUrl(details), '_blank', 'noopener');
 	}
 </script>
 
@@ -54,6 +64,13 @@
 					<span>{m.help_tour_page()}</span>
 				</DropdownMenu.Item>
 			{/if}
+			<DropdownMenu.Item
+				onSelect={reportProblem}
+				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+			>
+				<Bug class="size-3.5" />
+				<span>{m.help_report_problem()}</span>
+			</DropdownMenu.Item>
 		</DropdownMenu.Content>
 	</DropdownMenu.Portal>
 </DropdownMenu.Root>
