@@ -21,10 +21,6 @@ from ghsci.orchestration import FileLineageEmitter, InMemoryLineageEmitter
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 
-pytestmark = pytest.mark.skip(  # PORT-TO-WORKFLOW
-    reason="drives the deleted legacy run API (POST data-preparation/run / indicators/run / GET+SSE /runs); scenarios must be re-expressed against POST /workflow-runs + the workflow-state poll — tracked follow-up"
-)
-
 # A W3C-valid traceparent (32-hex trace-id + 16-hex span-id). The request
 # middleware validates + normalizes the inbound traceparent, regenerating any
 # malformed value — so trace_context propagates verbatim only when well-formed.
@@ -45,6 +41,13 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
 
 
 @pytest.mark.e2e
+@pytest.mark.skip(  # LINEAGE-GAP
+    reason="in-process workflow phases pass no lineage_emitter (phase_thunks builds "
+    "the Orchestrator without one), so only the subprocess data_preparation path "
+    "emits. indicator_computation and report_generation always run in-process and "
+    "therefore emit nothing. Restoring run-level lineage there is a behaviour "
+    "change and needs a decision; this test is the thing that would verify it."
+)
 def test_apply_emits_start_then_complete_lineage_events(
     client: TestClient, stub_apply_chain
 ) -> None:
@@ -145,6 +148,13 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
 
 
 @pytest.mark.e2e
+@pytest.mark.skip(  # LINEAGE-GAP
+    reason="in-process workflow phases pass no lineage_emitter (phase_thunks builds "
+    "the Orchestrator without one), so only the subprocess data_preparation path "
+    "emits. indicator_computation and report_generation always run in-process and "
+    "therefore emit nothing. Restoring run-level lineage there is a behaviour "
+    "change and needs a decision; this test is the thing that would verify it."
+)
 def test_lineage_emit_failure_does_not_crash_orchestrator(
     client: TestClient, stub_apply_chain
 ) -> None:
