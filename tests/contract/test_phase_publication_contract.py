@@ -453,6 +453,45 @@ def test_one_unreconcilable_project_does_not_abort_the_sweep(
     assert stored.publication_status == "not_required"
 
 
+def test_a_publication_that_lands_mid_sweep_is_not_reset(
+    plane: SqliteControlPlane, markers: Any, project: str
+) -> None:
+    """The sweep reads a snapshot, then opens a project database to look for
+    the marker — seconds, when that database is busy behind an apply. A
+    publication that completes inside that window must not be undone by the
+    stale read: the reset would leave a published output recorded as
+    ``not_required``, and the next ``advance`` would republish it.
+
+    ``get_marker`` here stands in for the concurrent publisher: it moves the
+    phase to ``published`` and then answers the sweep's now-stale question.
+    """
+    workflow = _workflow(plane, project)
+    phase = _phase(plane, workflow.id, DATA)
+    plane.workflow.set_publication_status(phase.id, status="pending")
+
+    class _RacingMarkers:
+        def get_marker(self, phase_run_id: str) -> Any:
+            plane.workflow.set_publication_status(phase_run_id, status="published")
+            return None
+
+    publisher = PhasePublisher(
+        workflows=plane.workflow,
+        outputs=plane.phase_output,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        markers_for=lambda _project_id: _RacingMarkers(),
+        now=lambda: NOW,
+    )
+
+    publisher.reconcile()
+
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.publication_status == "published"
+
+
 def test_a_repeatedly_failing_publication_is_abandoned_as_failed(
     plane: SqliteControlPlane, project: str
 ) -> None:
