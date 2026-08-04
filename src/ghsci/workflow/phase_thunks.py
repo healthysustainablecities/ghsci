@@ -22,7 +22,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.settings import ProjectConfig
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRepository
 from ghsci.workflow.progress import WorkflowProgressBackend
 
@@ -139,7 +139,7 @@ def indicator_thunks(
             )
             # The phase run IS the execution record, so prepare() is given the
             # row the adapter projects rather than one opened here.
-            return orch, orch.prepare(run_row=progress.run.get(phase.id))
+            return orch, orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
 
         return build_job, build_orch
 
@@ -333,7 +333,7 @@ def data_preparation_thunks(
                 completed_task_keys=_completed_keys(workflows, phase),
                 force_refresh=workflow.force_refresh,
             )
-            return orch, orch.prepare(run_row=progress.run.get(phase.id))
+            return orch, orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
 
         return build_job, build_orch
 

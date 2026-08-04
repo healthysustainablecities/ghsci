@@ -150,6 +150,19 @@ class _TaskNamespace:
     def get(self, task_id: TaskId) -> TaskRow:
         return self._p._tasks[task_id]
 
+    def list_for_run(self, run_id: RunId) -> list[TaskRow]:
+        """The tasks this process planned, from its own mirror.
+
+        The worker has no database — it emits IPC events and keeps the rows it
+        planned so it can project them back. Ordered by ``created_at`` to match
+        the repository, though a single ``bulk_insert_tasks`` stamps them all
+        alike.
+        """
+        return sorted(
+            (row for row in self._p._tasks.values() if row.run_id == run_id),
+            key=lambda row: row.created_at,
+        )
+
     def transition_ready(
         self, task_ids: list[TaskId], *, status: TaskStatus = "ready"
     ) -> None:
