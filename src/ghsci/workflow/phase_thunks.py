@@ -19,6 +19,7 @@ from typing import Any
 from ghsci.api.run_launcher import LaunchContext
 from ghsci.code_version import code_version
 from ghsci.indicators import indicator_registry
+from ghsci.orchestration.lineage import LineageEmitter
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.settings import ProjectConfig
@@ -177,7 +178,7 @@ def _uuid(value: Any) -> Any:
     return value if isinstance(value, UUID) else UUID(str(value))
 
 
-def _lineage_emitter(context: LaunchContext) -> Any:
+def _lineage_emitter(context: LaunchContext) -> LineageEmitter | None:
     """The process's run-lineage emitter, or ``None`` on an app without one.
 
     Without this a phase emitted nothing. Only the subprocess worker built an
