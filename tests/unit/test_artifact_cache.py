@@ -111,6 +111,51 @@ def test_get_or_build_failed_build_promotes_nothing(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_two_builders_of_one_tier1_key_do_not_destroy_each_other(
+    tmp_path: Path,
+) -> None:
+    """Tier 1 is CROSS-project: ``cache_dir/population/<country+year>`` is the
+    same landing for every project in that region, and two projects can apply
+    at once (``find_active_workflow`` is scoped per project). Two builders of
+    one key must not share a staging directory — the second one's ``rmtree``
+    would delete the first's half-built artifact out from under it, failing an
+    apply with a spurious ``FileNotFoundError`` about a file it just wrote.
+    """
+    import threading
+
+    landing = tmp_path / "population" / "esp-2020"
+    entered = threading.Event()
+    release = threading.Event()
+    failures: list[BaseException] = []
+
+    def _slow(staging: Path) -> None:
+        entered.set()
+        release.wait(10)
+        (staging / "raster.tif").write_bytes(b"first")
+
+    def _fast(staging: Path) -> None:
+        (staging / "raster.tif").write_bytes(b"second")
+
+    def _run_slow() -> None:
+        try:
+            ac.get_or_build(landing, ["raster.tif"], _slow)
+        except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
+            failures.append(exc)
+
+    first = threading.Thread(target=_run_slow)
+    first.start()
+    assert entered.wait(10), "the slow builder never started"
+    # The second builder — a different project's apply — runs to completion
+    # while the first is still inside its build.
+    ac.get_or_build(landing, ["raster.tif"], _fast)
+    release.set()
+    first.join(10)
+
+    assert not failures, f"the concurrent builder was destroyed: {failures}"
+    assert (landing / "raster.tif").exists()
+
+
+@pytest.mark.unit
 def test_get_or_build_missing_member_after_build_raises(tmp_path: Path) -> None:
     landing = tmp_path / "ns" / "key"
 
