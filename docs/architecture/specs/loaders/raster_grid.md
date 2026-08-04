@@ -14,7 +14,7 @@ parameters_fields:
   [active_grid_name, analysis_region_record_ref, attribute_key, band, dataset_id, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, region_record_ref, round_value, source_path, stac_metadata, threshold, unit, validate_as_cog, value_semantics]
 expectation_set: RasterGridExpectations
 expectation_fields:
-  [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
+  [expected_min_features, expected_min_observations, expected_min_relationships]
 ---
 
 # RasterGridLoader specification
@@ -228,8 +228,7 @@ does not intersect the raster, or a filter is too strict).
 Containment edges are **not** one-per-cell: a buffered apply emits cells across the
 whole acquisition polygon, and only those with positive analysis-region overlap get an
 edge. The relationship floor is therefore an independent check — it catches a grid that
-was built but landed entirely outside the analysis region. `suite_failure_threshold`
-keeps its `ExpectationSet` default (`0.2`).
+was built but landed entirely outside the analysis region.
 
 ## 6. Error conditions
 

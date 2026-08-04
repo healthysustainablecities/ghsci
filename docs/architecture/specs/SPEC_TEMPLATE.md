@@ -22,9 +22,9 @@ Front-matter rules (see specs/README.md for the rationale):
     every member exactly once.
   - `parameters_fields` = the field names of the `*LoaderParams` model.
   - `expectation_fields` = the field names of the `*Expectations` class,
-    including the four inherited from `ExpectationSet`
-    (`suite_failure_threshold`, `expected_min_features`,
-    `expected_min_observations`, `expected_min_relationships`).
+    including the three inherited from `ExpectationSet`
+    (`expected_min_features`, `expected_min_observations`,
+    `expected_min_relationships`).
 
 Spec-first / status convention:
   A spec MAY describe behavior that is not yet implemented (spec-first
@@ -60,7 +60,6 @@ parameters_fields: [feature_type_id, region_record_ref]
 expectation_set: ExampleExpectations
 expectation_fields:
   [
-    suite_failure_threshold,
     expected_min_features,
     expected_min_observations,
     expected_min_relationships,
@@ -110,7 +109,6 @@ Numbered steps describing what `derive()` (or the `raw_fetch` /
 The `*Expectations` gates and why each exists.
 
 - `expected_min_features` — …
-- `suite_failure_threshold` — …
 
 ## 6. Error conditions
 

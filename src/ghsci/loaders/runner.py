@@ -467,6 +467,31 @@ class LoaderRunner:
         """
         from ghsci.storage.errors import ExpectationSuiteFailed
 
+        # Empty output is reported for EVERY loader, before and independent of
+        # the declared minimums. Several loaders declare
+        # ``expected_min_features=0`` for good reasons — a ``route_types``
+        # filter with no matching service, an AOI with genuinely no open space
+        # — which means the gate is *skipped*, and a city that silently yields
+        # zero POIs looks identical to one that yields thousands. Downstream
+        # accessibility indicators then compute against nothing and report it
+        # as a result. A floor would turn those legitimate zeros into failed
+        # runs; a warning leaves the judgement to whoever reads the log, and
+        # gives the release sweep something to key a per-region assertion on.
+        if not batch.features and not batch.observations and not batch.relationships:
+            _log.warning(
+                "loader %s produced an empty batch: no features, observations "
+                "or relationships",
+                spec.integration_role,
+                extra={
+                    "event": "loader_empty_batch",
+                    "component": "loaders",
+                    "loader_role": spec.integration_role,
+                    "feature_count": 0,
+                    "observation_count": 0,
+                    "relationship_count": 0,
+                },
+            )
+
         if spec.expectation_set is None:
             return
         try:
