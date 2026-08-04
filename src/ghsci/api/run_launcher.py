@@ -287,9 +287,6 @@ def launch_run(
     (in-process path). The worker handle-release, supervisor spawn, and
     best-effort failure marking are identical and owned here."""
     if use_worker:
-        # Release any cached project-DB handle so the worker can open the project
-        # DB read-write exclusively (DuckDB is single-writer/file).
-        backend.close_project_backend(project_id)
         # Same defensive read the rest of this module uses: a test app wired
         # with create_app(backend) has no deployment bound, and no ceiling is
         # the right default there rather than an arbitrary one.
@@ -300,27 +297,40 @@ def launch_run(
             else None
         )
         try:
-            handle = context.worker_supervisor.spawn(
-                build_job(),
-                # Where the worker's replayed events LAND. Distinct from
-                # ``backend``, which is used above for project-handle
-                # lifecycle: a workflow-driven phase reports progress to its
-                # phase run, and passing the global tier here would file the
-                # worker's whole DAG under the retired model instead.
-                backend=progress_backend or backend,
-                bus=context.event_bus,
-                timeout_s=_timeout_s,
-                # After the process is REAPED, not when it reports terminal.
-                # Between those two moments it still holds the project
-                # database's exclusive writer lock, and everything advancement
-                # does next needs that database — publication writes the marker
-                # into it, and the next phase opens it.
-                on_exit=(
-                    (lambda _handle: progress_backend.advance_now())
-                    if progress_backend is not None
-                    else None
-                ),
-            )
+            # Built BEFORE the handle is released: it needs no project database,
+            # and a job that fails to build should not have cost us the handle.
+            job = build_job()
+            # Reserved for the whole release-then-spawn window. Releasing the
+            # cached handle hands the project database to nobody until the
+            # worker opens it, and a read landing in that gap re-opens it
+            # read-write in the API and caches it — which is what then makes the
+            # worker's exclusive open fail and kills the ingest. Reserving makes
+            # that read wait, exactly as it does once the worker is registered.
+            with context.worker_supervisor.reserve(job.run_id):
+                # Release any cached project-DB handle so the worker can open the
+                # project DB read-write exclusively (DuckDB is single-writer/file).
+                backend.close_project_backend(project_id)
+                handle = context.worker_supervisor.spawn(
+                    job,
+                    # Where the worker's replayed events LAND. Distinct from
+                    # ``backend``, which is used above for project-handle
+                    # lifecycle: a workflow-driven phase reports progress to its
+                    # phase run, and passing the global tier here would file the
+                    # worker's whole DAG under the retired model instead.
+                    backend=progress_backend or backend,
+                    bus=context.event_bus,
+                    timeout_s=_timeout_s,
+                    # After the process is REAPED, not when it reports terminal.
+                    # Between those two moments it still holds the project
+                    # database's exclusive writer lock, and everything advancement
+                    # does next needs that database — publication writes the marker
+                    # into it, and the next phase opens it.
+                    on_exit=(
+                        (lambda _handle: progress_backend.advance_now())
+                        if progress_backend is not None
+                        else None
+                    ),
+                )
         except Exception as exc:
             fail_owned_run(backend, run_row, "worker_spawn", exc, cleanup=cleanup)
             raise
