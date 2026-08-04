@@ -147,6 +147,12 @@ shell:
 reseed-examples:
 	@$(PY) scripts/reseed_examples.py
 
+# Weekly closed-beta report over the SQLite control plane (see FEEDBACK.md).
+# Read-only and WAL-safe, so it runs against a live instance:
+#   make beta-report BETA_ARGS="--data-dir /opt/ghsci/data"
+beta-report:
+	@$(PY) scripts/beta_report.py $(BETA_ARGS)
+
 # Offline PHYSICAL reset — delete ALL persisted storage (global DB file, project
 # DBs, artifacts, downloads, scratch, staging, uploads, lineage) while the API +
 # workers are STOPPED. Irreversible. Dry-runs without args; pass --yes to proceed:

@@ -15,7 +15,7 @@ The full target architecture is in [`docs/architecture/`](docs/architecture/) �
 ## Prerequisites
 
 - **Python 3.12+**
-- **DuckDB ≥ 1.5.0** (≠ 1.5.3) with the spatial extension (auto-installed at runtime)
+- **DuckDB**, pinned exactly (`duckdb==1.5.5` in `pyproject.toml`), with the spatial extension (auto-installed at runtime)
 - **Node.js 22** (build-time only — Vite, svelte-check, vitest; pinned by `svelte/.node-version`. Nothing at runtime executes JavaScript.)
 
 ## Quick start
