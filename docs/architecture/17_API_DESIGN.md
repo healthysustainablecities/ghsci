@@ -203,7 +203,7 @@ Quarantine rows surfaced via `GET /api/v1/runs/{run_id}/quarantine` (and the per
 | `parse_error` | 422 | Input bytes could not be parsed. |
 | `loader_specific` | 422 | Catch-all; details in `details_json.message`. |
 
-Per-record quarantine rows do not produce HTTP responses by themselves; they're queryable. The HTTP-status mapping above applies when a *suite-level* failure (above the loader's `suite_failure_threshold_pct`) surfaces an `ExpectationSuiteFailed` problem with `error_code` populated as the dominant failure reason.
+Per-record quarantine rows do not produce HTTP responses by themselves; they're queryable. The HTTP-status mapping above applies when a *suite-level* failure surfaces an `ExpectationSuiteFailed` problem with `error_code` populated as the dominant failure reason. As shipped, that means one of the loader's `expected_min_*` count floors was violated — the percentage-of-records threshold sketched in `05_DATA_PIPELINE.md` is not implemented, and per-record quarantine has no producers yet.
 
 The `code` vocabulary is closed; new codes are documented additions.
 

@@ -770,6 +770,23 @@ ValueRange
   max                               float | None      = None
 ```
 
+**Implementation status.** The sketch above is the target shape; the shipped
+`ExpectationSet` (`src/ghsci/loaders/types.py`) carries only the three
+`expected_min_*` count floors, which is all `LoaderRunner._evaluate_expectations`
+checks. `suite_failure_threshold_pct` is **not implemented** and has no shipped
+counterpart: it presupposes per-record quarantine routing, and nothing writes
+`ingestion_quarantine` rows yet. A `suite_failure_threshold` field did once exist
+on the base class with no reader; it was removed rather than left standing, since
+an unread threshold on a validation gate reads as a safety net that is not there.
+Reintroduce it alongside the code that honours it.
+
+What the runner *does* report beyond the floors: a loader whose batch is
+completely empty emits a WARNING (`event="loader_empty_batch"`) regardless of its
+declared minimums — several loaders legitimately declare `expected_min_features=0`
+(a GTFS `route_types` filter with no matching service, an AOI with no open space),
+which skips the check entirely and would otherwise make "produced nothing"
+indistinguishable from "produced thousands".
+
 GTFS loader's `ExpectationSet` is `GtfsExpectations` (per the GTFS section above): calendar coverage, headway plausibility, mode-filter coverage, stops within region. The base type is the same; the fields differ per loader.
 
 #### `CuratedWriteBatch` — what loaders return from each step

@@ -14,7 +14,7 @@ parameters_fields:
   [agency_ids, date_range, feature_type_id, feed_paths, fetch_cache_dir, fetch_feeds, interpolate_stop_times, legacy_no_direction_split, region_record_ref, representative_date, route_types, service_days, source_record_ref_prefix, time_window, transitland_api_key]
 expectation_set: GtfsExpectations
 expectation_fields:
-  [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
+  [expected_min_features, expected_min_observations, expected_min_relationships]
 ---
 
 # GtfsLoader specification
@@ -151,7 +151,6 @@ inventory").
 - `expected_min_observations`, `expected_min_relationships` — inherited;
   keep the `ExpectationSet` default of `0` (the loader produces
   neither).
-- `suite_failure_threshold` — inherited; default `0.2`.
 
 ## 6. Error conditions
 
