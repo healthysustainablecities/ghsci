@@ -16,11 +16,6 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from ghsci.api.body import JsonParseError
-from ghsci.api.idempotency import (
-    IN_FLIGHT_RETRY_AFTER_S,
-    IdempotencyError,
-    IdempotencyKeyInFlight,
-)
 from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
@@ -679,21 +674,6 @@ async def json_parse_error_handler(request: Request, exc: Exception) -> JSONResp
         title="Request body is not valid JSON",
         detail=str(exc),
     )
-
-
-async def idempotency_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, IdempotencyError)
-    response = _problem(
-        request,
-        status=exc.status,
-        code=exc.code,
-        title=exc.code.replace("_", " ").title(),
-        detail=str(exc),
-        context=exc.context or None,
-    )
-    if isinstance(exc, IdempotencyKeyInFlight):
-        response.headers["Retry-After"] = str(IN_FLIGHT_RETRY_AFTER_S)
-    return response
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:

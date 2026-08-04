@@ -33,7 +33,6 @@ from ghsci.api.dependencies import require_shared_maintenance_lease
 from ghsci.api.errors import (
     ApiRouteNotFoundError,
     ProblemError,
-    idempotency_error_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
     not_found_handler,
@@ -49,7 +48,6 @@ from ghsci.api.errors import (
     validation_handler,
     yaml_parse_error_handler,
 )
-from ghsci.api.idempotency import IdempotencyError, IdempotencyStore
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.middleware import (
     BodySizeLimitMiddleware,
@@ -199,11 +197,6 @@ def create_app(
     # I/O). create_app_from_deployment overwrites with a
     # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
     app.state.lineage_emitter = InMemoryLineageEmitter()
-    # Eagerly construct the idempotency store so concurrent first-use
-    # requests can't each lazily create a separate instance (the later
-    # write would clobber the first's in-flight reservation, defeating the
-    # duplicate-request guard). get_store() then only reads it.
-    app.state.idempotency_store = IdempotencyStore()
     # Process-serialized DuckDB execution gate: bounds admitted+queued DB requests and
     # keeps synchronous DB work off the event loop (ghsci.api.db_gate).
     app.state.db_gate = DbExecutionGate(
@@ -309,7 +302,6 @@ def create_app(
     app.add_exception_handler(
         UnsupportedCursorVersionError, unsupported_cursor_version_handler
     )
-    app.add_exception_handler(IdempotencyError, idempotency_error_handler)
     app.add_exception_handler(YamlParseError, yaml_parse_error_handler)
     app.add_exception_handler(JsonParseError, json_parse_error_handler)
     # Safety net: any typed StorageError subclass without a specific handler
