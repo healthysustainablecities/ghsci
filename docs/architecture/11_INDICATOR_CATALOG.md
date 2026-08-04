@@ -8,7 +8,7 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 
 ## Catalog at a glance
 
-**52 indicators across nine rosters**, one unified set — there are **no `__legacy` twins**. The legacy↔modern method choice (binary vs soft-threshold access, sum vs weighted-mean daily-living, within-city vs benchmark walkability, ×100 percent vs fraction, two-node vs nearest-node snap, 12 m intersection consolidation vs degree-≥3) is a **parameter** on each slug. **Defaults reproduce the published GHSCI 1000-city reporting methodology**, so out-of-the-box numbers match the reference table; the modern alternatives are opt-in parameter values (see the per-slug `parameters=` models). Each headline metric is exposed at all three grains (sample-point / grid / region):
+**55 indicators across nine rosters**, one unified set — there are **no `__legacy` twins**. The legacy↔modern method choice (binary vs soft-threshold access, sum vs weighted-mean daily-living, within-city vs benchmark walkability, ×100 percent vs fraction, two-node vs nearest-node snap, 12 m intersection consolidation vs degree-≥3) is a **parameter** on each slug. **Defaults reproduce the published GHSCI 1000-city reporting methodology**, so out-of-the-box numbers match the reference table; the modern alternatives are opt-in parameter values (see the per-slug `parameters=` models). Each headline metric is exposed at all three grains (sample-point / grid / region):
 
 > **Accessibility metrics are indicators, not a loader.** The per-sample-point
 > network distances and neighbourhood densities (the multi-source Dijkstra) are a

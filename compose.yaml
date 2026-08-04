@@ -1,0 +1,32 @@
+# Optional convenience wrapper around the Dockerfile — the supported install is
+# the source one (INSTALL.md). Everything here is equally doable with a single
+# `docker run`; this just saves typing the flags.
+#
+#   docker compose up --build      ->  http://localhost:8000
+#   docker compose down            (the named volume survives; `-v` destroys it)
+
+services:
+  ghsci:
+    build:
+      context: .
+      args:
+        # Lets a run identify the code it came from. Without it the image
+        # reports "docker" and run/incident rows lose the revision.
+        GHSCI_CODE_VERSION: ${GHSCI_CODE_VERSION:-docker}
+    ports:
+      - "${GHSCI_PORT:-8000}:8000"
+    volumes:
+      # Named, not a bind mount: Docker seeds a fresh named volume with the
+      # image's ownership, so the non-root container user can write to it.
+      - ghsci-data:/data
+    environment:
+      # Swagger's "Try it out" issues real mutating requests and v1 ships no
+      # authentication, so the docs UI is off unless you are on a workstation.
+      GHSCI_SERVER__ENABLE_DOCS: "false"
+      # Nominatim blocks placeholder contacts. Set a real one for anything
+      # beyond occasional local searching.
+      # GHSCI_GEOCODING__USER_AGENT: "ghsci/0.1 (you@your-real-domain.org)"
+    restart: unless-stopped
+
+volumes:
+  ghsci-data:
