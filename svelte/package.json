@@ -55,7 +55,8 @@
 	},
 	"overrides": {
 		"@vitest/browser": "$vitest",
-		"@vitest/mocker": "$vitest"
+		"@vitest/mocker": "$vitest",
+		"cookie": "^0.7.2"
 	},
 	"pnpm": {
 		"onlyBuiltDependencies": [
