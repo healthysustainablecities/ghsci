@@ -1012,7 +1012,7 @@ Indicator `materializations` (declared on `@indicator`, lazy on first request �
 | `mvt` (vector tile pyramid) | **PMTiles v3** (Protomaps; single-file tile archive) | DuckDB streams EPSG:4326 FlatGeobuf; **tippecanoe** builds and atomically publishes PMTiles | One PMTiles file per `(project, successful apply generation, layer)` under the durable artifact root and registered as a `serving` file asset. The API exposes immutable HTTP byte ranges and MapLibre reads the archive through the Protomaps protocol; no DuckDB query runs per viewport tile. Dynamic DuckDB MVT remains a fail-open fallback when materialization or tippecanoe is unavailable. |
 | `geojson` (small vector indicator results, debug / preview) | GeoJSON (RFC 7946) | direct write | For datasets ≤ 10 MB; larger results must use GeoParquet. |
 | `csv` (tabular export) | UTF-8 CSV with quoted strings | `pandas.to_csv` | One row per feature; geometry encoded as WKT in a `geometry_wkt` column. |
-| `pdf` / `html` / `png` / `svg` (reports) | per [`13_REPORTS.md`](13_REPORTS.md) | report kernel + renderer (weasyprint for pdf, matplotlib for png/svg, etc.) | |
+| `pdf` / `html` / `png` / `svg` (reports) | per [`13_REPORTS.md`](13_REPORTS.md) | report kernel + renderer | **Not built, and no renderer is installed** — the library choice belongs to the PR that implements reports. See [`13_REPORTS.md`](13_REPORTS.md). |
 
 Materialization paths follow the same content-addressed pattern as Standardized:
 

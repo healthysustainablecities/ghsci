@@ -10,6 +10,51 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Documentation pass: `INSTALL.md` covering both install routes, a rewritten
+  `README.md`, and a `Dockerfile` / `compose.yaml` optional container build
+  (source install remains the supported path). `CONFIGURATION_REFERENCE.md`
+  corrected against the code — it documented a `["*"]` CORS default that is now
+  empty, omitted five settings sections, and listed env vars that either crash
+  startup (`GHSCI_CACHE__IDEMPOTENCY_TTL_S`) or are silently ignored
+  (`GHSCI_LOG__LEVEL`; the section is `logging`). Catalog size corrected to 55
+  slugs across the living docs, and §6 rewritten — it claimed no indicator used
+  `parameters_model` when 31 do.
+- `12_ORCHESTRATION.md` reconciled with ADR 0003: it now says which of its
+  sections still stand, documents the workflow layer above it, and drops the
+  removed `/api/v1/runs/*` surface and the SSE stream that was never shipped.
+  `17_API_DESIGN.md` likewise — its endpoint catalog now marks each row live or
+  planned, and its Health section said `/health` and `/ready` were unrouted when
+  both are live and load-bearing for the deploy watchdog.
+- `tests/unit/test_docs_parity.py` fails the build on all three classes of
+  drift: indicator counts, env-var names, and documented endpoints missing from
+  `openapi.json`.
+- Dropped two declared-but-unimported dependencies the documentation pass
+  surfaced: **`sse-starlette`** (the SSE endpoint it was for no longer exists)
+  and **`matplotlib`** (declared for M12 report figures; there is no reports
+  package). Both lockfiles re-exported; the second also removes contourpy,
+  cycler, fontTools, kiwisolver and pillow.
+- Container image 1.7 GB → **1.4 GB** on disk (371 → 311 MB pulled): venv
+  1032 → 832 MB by dropping matplotlib, the libraries' vendored test suites
+  (pandas 31 MB, scipy 29 MB), and pip/setuptools. `.pyc` bytecode is kept
+  deliberately — each analysis runs in a fresh subprocess, so stripping it would
+  recompile the geospatial stack per run rather than once.
+- Container verified by a **full Las Palmas analysis end to end** — 8/8 data
+  preparation tasks, 55/55 indicators, 33,598 sample points and 4,080 grid cells,
+  entirely offline (all example inputs ship inside the wheel). Region population
+  351,814 over 62.99 km² = 5,585 people/km², matching the computed
+  `pop_per_sqkm`; map tiles serve through the dynamic-MVT fallback as documented
+  for a tippecanoe-less install.
+- The parity test now checks the HTTP **method**, not just the path. That caught
+  `GET …/indicator-results` (the path is `DELETE`-only), a `POST /projects/{id}`
+  that does not exist (a project is created by `PUT …/draft`), and five stale
+  endpoints in `17_API_DESIGN.md` — including the SSE conventions section, whose
+  two worked examples were never routed.
+- **Fixed: the image was missing `libexpat1`**, so `import rasterio` failed and
+  any analysis in a container would have died — while `/health`, `/ready` and the
+  UI all came up green, because nothing at startup imports rasterio. The image
+  build is now verified by importing the whole geospatial stack and running real
+  GDAL, exactextract, DuckDB-spatial, pyproj and rustworkx operations, not by
+  probing HTTP endpoints alone.
 - Closed-beta groundwork: `TESTING.md` test plan, `FEEDBACK.md` measurement plan,
   in-app **Help → Report a problem** and **Report this failure** opening a prefilled
   GitHub issue, and `make beta-report` for weekly Layer 0 metrics.

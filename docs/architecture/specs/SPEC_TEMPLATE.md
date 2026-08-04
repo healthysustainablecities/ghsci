@@ -117,8 +117,8 @@ mis-configuration that triggers each.
 
 ## 7. References
 
-- [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
-- [`LOADER_CONFIGURATION.md`](../../LOADER_CONFIGURATION.md) — configuration recipes
+- [`05_DATA_PIPELINE.md`](../05_DATA_PIPELINE.md) — the loader contract
+- [`LOADER_CONFIGURATION.md`](../LOADER_CONFIGURATION.md) — configuration recipes
 - Other numbered architecture docs as relevant.
 
 ## 9. Design rationale & modularity
