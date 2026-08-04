@@ -717,6 +717,23 @@ class SqliteWorkflowRepository:
             )
             return True
 
+    def settle_unstarted_task(
+        self, task_run_id: str, *, status: TaskStatus, now: datetime, error: str | None
+    ) -> bool:
+        # `current_attempt_number = 0` is the whole safety property: a task that
+        # has ever been claimed is untouchable here and still settles only
+        # through its attempt token.
+        return (
+            execute(
+                self._con,
+                "UPDATE task_runs SET status = ?, error = ?, completed_at = ? "
+                "WHERE id = ? AND current_attempt_number = 0 "
+                "AND status IN ('pending', 'blocked', 'ready')",
+                (status, error, to_timestamp_text(now), to_uuid_text(task_run_id)),
+            )
+            == 1
+        )
+
     def get_current_attempt(self, task_run_id: str) -> TaskAttemptRow | None:
         row = fetch_one(
             self._con,
