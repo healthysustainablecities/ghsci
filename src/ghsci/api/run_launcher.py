@@ -242,6 +242,13 @@ class LaunchContext:
     worker_supervisor: Any
     event_bus: Any = None
     deployment: Any = None
+    lineage_emitter: Any = None
+    """The process's run-lineage emitter, shared by in-process phases.
+
+    Shared rather than rebuilt for the same reason ``event_bus`` is: there is
+    one per process, the composition root already built it, and a second one
+    would be a second open file appender writing the same stream. The
+    subprocess worker builds its own only because it cannot reach this one."""
 
     @classmethod
     def from_app_state(cls, state: Any) -> LaunchContext:
@@ -256,6 +263,7 @@ class LaunchContext:
             worker_supervisor=getattr(state, "worker_supervisor", None),
             event_bus=getattr(state, "event_bus", None),
             deployment=getattr(state, "deployment", None),
+            lineage_emitter=getattr(state, "lineage_emitter", None),
         )
 
 

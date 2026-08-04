@@ -109,6 +109,10 @@ def workflow_client(tmp_path: Path) -> Iterator[TestClient]:
                 "uploads_dir": str(tmp_path / "uploads"),
             },
             "cache": {"dir": str(tmp_path / "cache")},
+            # Into the test's own tmp dir. The default is a path relative to the
+            # working directory, so leaving it would have every deployment-backed
+            # e2e test append run lineage into the repo's ./logs.
+            "lineage": {"transport": "file", "file_path": str(tmp_path / "lineage")},
         }
     )
     with TestClient(create_app_from_deployment(deployment)) as client:
