@@ -469,6 +469,21 @@ class WorkflowRepository(Protocol):
         """
         ...
 
+    def settle_unstarted_task(
+        self, task_run_id: str, *, status: TaskStatus, now: datetime, error: str | None
+    ) -> bool:
+        """Drive a task that was NEVER claimed to a terminal status.
+
+        The cascade path needs this. When a loader fails, every dependent is
+        marked ``skipped`` — and none of them were ever claimed, so none has an
+        attempt for :meth:`complete_task` to fence on.
+
+        Bounded to ``current_attempt_number = 0`` so it cannot become a way
+        around that fence: anything that has ever run still settles only
+        through its own attempt. Returns whether a row moved.
+        """
+        ...
+
     def get_current_attempt(self, task_run_id: str) -> TaskAttemptRow | None: ...
 
     def interrupt_attempts_from_earlier_boots(
