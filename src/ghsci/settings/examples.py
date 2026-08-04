@@ -92,10 +92,9 @@ def las_palmas_example_config(
       v2 reads the raster natively (no warp) and carries each count intact, so it
       keeps that population. **v2 is the more accurate side.**
 
-      Measured, not asserted: replaying legacy's chain on its own lattice
-      reproduces **98 %** of its published population grid cell-for-cell (same
-      cell, same integer count) — see
-      ``data_parity/legacy_population_replication.py``. The CRS change itself
+      Measured, not asserted: replaying legacy's own warp chain on the lattice
+      GDAL picks for it reproduces **98 %** of its published population grid
+      cell-for-cell (same cell, same integer count). The CRS change itself
       cannot lose mass (Mollweide and EPSG:5635 are both equal-area; the warp
       costs ~0.4 %).
 
@@ -104,7 +103,7 @@ def las_palmas_example_config(
       **fixed**: boundary cells are now weighted by a geodesic
       ``analysis_region_overlap_fraction`` rather than admitted or rejected whole.
       Regional population is a coverage-weighted estimate under a uniform-within-cell
-      allocation assumption — see ``docs/parity/LAS_PALMAS_PARITY_2026-07-07.md``.
+      allocation assumption.
 
     - **Sample points** carry the published methodology's full filter set
       (grid clip + coincident dedup + open-space exclusion; the population
