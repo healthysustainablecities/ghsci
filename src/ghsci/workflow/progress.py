@@ -42,8 +42,13 @@ from ghsci.storage.ids import (
     TaskId,
 )
 from ghsci.storage.interfaces.incident import FailureEnvelope
-from ghsci.storage.interfaces.run import RunRow, RunStatus
-from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
+from ghsci.storage.interfaces.run import RunProgressWriter, RunRow, RunStatus
+from ghsci.storage.interfaces.task import (
+    TaskProgressWriter,
+    TaskRow,
+    TaskStatus,
+    TaskWrite,
+)
 from ghsci.storage.interfaces.workflow import (
     PhaseRunRow,
     TaskRunRow,
@@ -129,12 +134,17 @@ class WorkflowProgressBackend:
             # best-effort by design.
             _log.exception("advancing after phase %s failed", self._phase.id)
 
+    # Typed against the ports rather than ``Any``. These namespaces are the
+    # whole reason the executor could be repointed at the workflow model, and
+    # while they were ``Any`` nothing checked they still answered it — a method
+    # the crash path needed was simply absent, and the AttributeError landed in
+    # a best-effort ``except`` where it read as a logging problem.
     @property
-    def run(self) -> Any:
+    def run(self) -> RunProgressWriter:
         return self._run
 
     @property
-    def task(self) -> Any:
+    def task(self) -> TaskProgressWriter:
         return self._task
 
     @property
@@ -329,7 +339,7 @@ class _TaskNamespace:
     def __init__(self, parent: WorkflowProgressBackend) -> None:
         self._p = parent
 
-    def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> None:
+    def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> list[TaskRow]:
         """Persist the planned DAG, edges included.
 
         The edges are the point (ADR D5): they are what recovery reads instead
@@ -347,7 +357,7 @@ class _TaskNamespace:
                     "bump the phase implementation version before changing "
                     "its plan"
                 )
-            return
+            return []
         now = datetime.now(UTC)
         rows = [
             TaskRunRow(
@@ -370,6 +380,11 @@ class _TaskNamespace:
             for dep in task.depends_on_task_ids
         ]
         self._p._workflows.create_tasks(rows, edges)
+        # The rows as persisted, per the port. Nothing reads them today — the
+        # orchestrator discards the result — but returning None while the
+        # contract promised rows is the kind of quiet divergence that only
+        # surfaces when someone finally does.
+        return [self._p._as_task_row(row) for row in rows]
 
     def get(self, task_id: TaskId) -> TaskRow:
         return self._p._as_task_row(self._find(str(task_id)))

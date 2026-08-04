@@ -15,11 +15,14 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.backend import (
+    GlobalBackend,
+    OrchestrationProgressBackend,
+)
 
 _log = logging.getLogger("ghsci.api.run_launcher")
 
@@ -224,6 +227,21 @@ def fail_owned_run(
         cleanup()
 
 
+class PhaseProgressBackend(OrchestrationProgressBackend, Protocol):
+    """Where a workflow-driven phase reports progress.
+
+    Declared here rather than beside the storage ports because ``advance_now``
+    is not a storage concern — it is how the thing that owns the phase learns
+    the phase finished. Stated at all because this parameter was ``Any``, and
+    that is what let a progress backend missing a method the crash path needed
+    reach the supervisor unchecked.
+    """
+
+    def advance_now(self) -> None:
+        """Fire the owner's advancement hook, after a terminal write."""
+        ...
+
+
 @dataclass(frozen=True)
 class LaunchContext:
     """Everything launching a run needs from the application.
@@ -277,7 +295,7 @@ def launch_run(
     build_job: Callable[[], Any],
     build_orch: Callable[[], tuple[Any, Any]],
     cleanup: Callable[[], None] | None = None,
-    progress_backend: Any | None = None,
+    progress_backend: PhaseProgressBackend | None = None,
 ) -> tuple[Any, Any, Any]:
     """Shared launch tail for the apply + indicator-run routes, so the two paths
     can never drift.
