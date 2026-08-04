@@ -418,10 +418,13 @@ class _TaskNamespace:
         return self._p._as_task_row(self._find(str(task_id)))
 
     def _find(self, task_run_id: str) -> TaskRunRow:
-        for task in self._p._workflows.list_tasks(self._p._phase.id):
-            if task.id == task_run_id:
-                return task
-        raise LookupError(f"unknown task run {task_run_id}")
+        # One row, not the phase's whole task list. Every transition lands here
+        # and the orchestrator makes three per task, so scanning the list made a
+        # phase cost O(tasks²) rows to read back what it had just written.
+        task = self._p._workflows.get_task(task_run_id)
+        if task is None:
+            raise LookupError(f"unknown task run {task_run_id}")
+        return task
 
 
 def _uuid(value: str) -> Any:

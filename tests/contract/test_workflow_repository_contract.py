@@ -373,6 +373,55 @@ def test_only_tasks_whose_dependencies_succeeded_become_ready(
     assert plane.workflow.promote_ready_tasks(phase.id) == [tasks[1].id]
 
 
+def test_a_single_task_is_readable_by_id(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """The progress adapter reads one task after every transition.
+
+    Doing that through ``list_tasks`` made a phase cost O(tasks²) rows to read
+    back what it had just written.
+    """
+    phase = _phase(plane, _workflow(plane, project).id)
+    tasks = _tasks(plane, phase.id, ["region", "grid"])
+
+    stored = plane.workflow.get_task(tasks[1].id)
+
+    assert stored is not None
+    assert stored.id == tasks[1].id
+    assert stored.task_key == "grid"
+    assert stored.status == "pending"
+
+
+def test_an_unknown_task_id_reads_as_absent(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """``None``, not a raise: the caller decides what a missing task means."""
+    _phase(plane, _workflow(plane, project).id)
+
+    assert plane.workflow.get_task(str(uuid4())) is None
+
+
+def test_a_task_read_by_id_reflects_its_latest_transition(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """The point of the read — a stale row would report the state the caller
+    just moved away from."""
+    phase = _phase(plane, _workflow(plane, project).id)
+    tasks = _tasks(plane, phase.id, ["region"])
+    plane.workflow.promote_ready_tasks(phase.id)
+    plane.workflow.claim_task(
+        tasks[0].id, attempt_id=str(uuid4()), token="tok", boot_id="b", now=NOW
+    )
+
+    running = plane.workflow.get_task(tasks[0].id)
+    assert running is not None and running.status == "running"
+
+    plane.workflow.complete_task(tasks[0].id, status="succeeded", token="tok", now=NOW)
+
+    done = plane.workflow.get_task(tasks[0].id)
+    assert done is not None and done.status == "succeeded"
+
+
 def test_a_dependent_stays_blocked_while_its_dependency_failed(
     plane: SqliteControlPlane, project: str
 ) -> None:

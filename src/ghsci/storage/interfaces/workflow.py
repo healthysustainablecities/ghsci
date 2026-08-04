@@ -409,6 +409,15 @@ class WorkflowRepository(Protocol):
 
     def list_tasks(self, phase_run_id: str) -> list[TaskRunRow]: ...
 
+    def get_task(self, task_run_id: str) -> TaskRunRow | None:
+        """One task row by id, or ``None``.
+
+        The progress adapter reads a single task after every transition, three
+        times per task. Doing that through :meth:`list_tasks` made a phase cost
+        O(tasks²) rows for no reason other than the absence of this method.
+        """
+        ...
+
     def list_dependencies(self, phase_run_id: str) -> list[tuple[str, str]]: ...
 
     def promote_ready_tasks(self, phase_run_id: str) -> list[str]:
