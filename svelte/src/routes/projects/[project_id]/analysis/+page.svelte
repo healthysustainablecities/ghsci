@@ -50,6 +50,7 @@
 	import WorkflowInspector from '$lib/components/workflow/WorkflowInspector.svelte';
 	import WorkflowStatusBar from '$lib/components/workflow/WorkflowStatusBar.svelte';
 	import type { WorkflowBarAction, WorkflowPhaseView } from '$lib/components/workflow/model';
+	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '$lib/onboarding/tourAnchors';
 	import { regionPreviewable } from '$lib/region/previewable';
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
@@ -884,7 +885,7 @@
 	/>
 
 	<div class="relative flex min-h-0 flex-1 overflow-hidden">
-		<div class="relative min-h-0 min-w-0 flex-1" data-tour="analysis-map">
+		<div class="relative min-h-0 min-w-0 flex-1">
 			{#if !projectStore.id}
 				<!-- redirecting to the selector -->
 			{:else if manifest.isPending || listing.isPending || analysisState.isPending}
@@ -944,7 +945,11 @@
 				 left column at sm+, bottom sheet on a phone, by CSS alone. -->
 			<AnalysisRail {workspace} />
 
-			<div class="relative min-h-0 w-full min-w-0 flex-1">
+			<div
+				class="relative min-h-0 w-full min-w-0 flex-1"
+				data-tour={TOUR_ANCHORS.map}
+				{...{ [TOUR_RESULTS_ATTR]: viewableItems.length > 0 }}
+			>
 				<!-- A failure explains itself WITHOUT taking the surface: the map keeps
 					 working while the banner names what broke and routes to the full
 					 diagnostics in the inspector. InlineMessage sets role/aria-live itself,

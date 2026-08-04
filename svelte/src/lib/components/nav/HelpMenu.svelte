@@ -7,22 +7,36 @@
 	import { toast } from 'svelte-sonner';
 	import * as m from '$lib/paraglide/messages';
 	import { onboardingStore } from '$lib/stores/onboarding.svelte';
-	import { startExploreTour } from '$lib/onboarding/exploreTour';
-	import { betaReportUrl, contextDetails, noAccountReportUrl } from '$lib/beta/report';
+	import { startAnalysisTour } from '$lib/onboarding/analysisTour';
+	import { betaReportUrl, contextDetails, emailReportUrl } from '$lib/beta/report';
 	import { projectStore } from '$lib/stores/project.svelte';
 
-	// One tour today (Explore). Gating on the route id needs no registry (R5);
+	// One tour today (Analysis). Gating on the route id needs no registry (R5);
 	// add a 2nd entry here when a 2nd page tour exists.
 	const tourRoute = $derived(page.route.id === '/projects/[project_id]/analysis');
+
+	// The running tour's teardown. Held as a value rather than imported, so this
+	// menu — which sits in the top bar of every page — never statically imports
+	// driver.js and undoes the tour module's lazy load.
+	let stopTour: (() => void) | null = $state(null);
+
+	// driver.js paints into document.body and binds its own window listeners, so
+	// nothing about a client-side navigation removes it. Keyed on the PATHNAME,
+	// not `page.route.id`: switching projects keeps the same route id while the
+	// page remounts underneath, and an overlay pinned to the old project's
+	// elements is exactly as wrong there as on a different route.
+	$effect(() => {
+		void page.url.pathname;
+		return () => stopTour?.();
+	});
 
 	function gettingStarted() {
 		onboardingStore.replay(); // clears welcomeSeen → the welcome dialog reappears
 	}
 
-	function tourThisPage() {
-		if (!startExploreTour()) {
-			toast.info('Open the Explore map first, then start the tour.');
-		}
+	async function tourThisPage() {
+		stopTour = await startAnalysisTour();
+		if (!stopTour) toast.info(m.tour_unavailable());
 	}
 
 	// Awaits the health call before opening, so the report carries the deployed
@@ -66,11 +80,12 @@
 					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 				>
 					<Compass class="size-3.5" />
-					<span>{m.help_tour_page()}</span>
+					<span>{onboardingStore.analysisTourSeen ? m.help_tour_replay() : m.help_tour_page()}</span
+					>
 				</DropdownMenu.Item>
 			{/if}
 			<DropdownMenu.Item
-				onSelect={() => report(noAccountReportUrl)}
+				onSelect={() => report(emailReportUrl)}
 				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 			>
 				<Bug class="size-3.5" />

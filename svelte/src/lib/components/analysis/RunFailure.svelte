@@ -20,7 +20,7 @@
 	} from '$lib/api/diagnostics';
 	import { roleFromNodeRef, stepLabel } from '$lib/components/explore/pipelineSteps';
 	import { settingsHref } from '$lib/nav/paths';
-	import { noAccountReportUrl } from '$lib/beta/report';
+	import { emailReportUrl } from '$lib/beta/report';
 
 	let {
 		projectId,
@@ -191,7 +191,7 @@
 					class="mt-1 h-7 px-2"
 					onclick={() =>
 						window.open(
-							noAccountReportUrl(technicalDetails(primary, rootIncident)),
+							emailReportUrl(technicalDetails(primary, rootIncident)),
 							'_blank',
 							'noopener'
 						)}
