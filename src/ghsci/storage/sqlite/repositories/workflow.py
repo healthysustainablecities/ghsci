@@ -535,6 +535,14 @@ class SqliteWorkflowRepository:
         )
         return [_to_task(r) for r in rows]
 
+    def get_task(self, task_run_id: str) -> TaskRunRow | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_TASK_COLUMNS} FROM task_runs WHERE id = ?",
+            (to_uuid_text(task_run_id),),
+        )
+        return None if row is None else _to_task(row)
+
     def list_dependencies(self, phase_run_id: str) -> list[tuple[str, str]]:
         rows = fetch_all(
             self._con,
