@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ghsci.orchestration.run_finalize import finalize_run
+from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import (
     GlobalBackend,
@@ -257,7 +258,13 @@ class LaunchContext:
     the one thing this architecture exists to prevent.
     """
 
-    worker_supervisor: Any
+    worker_supervisor: WorkerSupervisor | None
+    """``None`` on an app assembled without one (a bare ``create_app``).
+
+    Optional rather than required because ``from_app_state`` tolerates a partial
+    test app, and typed rather than ``Any`` because the worker path is the one
+    place a missing method goes unnoticed — it runs on a reader thread, inside a
+    best-effort ``except``."""
     event_bus: Any = None
     deployment: Any = None
     lineage_emitter: Any = None
@@ -323,6 +330,16 @@ def launch_run(
             else None
         )
         try:
+            supervisor = context.worker_supervisor
+            if supervisor is None:
+                # Previously an AttributeError on ``None``, which reached the
+                # failure handler as the run's recorded reason. Naming it says
+                # what is actually wrong: this app was assembled without the
+                # thing that owns worker processes, so nothing could have run.
+                raise RuntimeError(
+                    "the subprocess path needs a worker supervisor; this app was "
+                    "assembled without one"
+                )
             # Built BEFORE the handle is released: it needs no project database,
             # and a job that fails to build should not have cost us the handle.
             job = build_job()
@@ -332,11 +349,11 @@ def launch_run(
             # read-write in the API and caches it — which is what then makes the
             # worker's exclusive open fail and kills the ingest. Reserving makes
             # that read wait, exactly as it does once the worker is registered.
-            with context.worker_supervisor.reserve(job.run_id):
+            with supervisor.reserve(job.run_id):
                 # Release any cached project-DB handle so the worker can open the
                 # project DB read-write exclusively (DuckDB is single-writer/file).
                 backend.close_project_backend(project_id)
-                handle = context.worker_supervisor.spawn(
+                handle = supervisor.spawn(
                     job,
                     # Where the worker's replayed events LAND. Distinct from
                     # ``backend``, which is used above for project-handle
