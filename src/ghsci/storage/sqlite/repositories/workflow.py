@@ -277,13 +277,21 @@ class SqliteWorkflowRepository:
         )
 
     def clear_stale_advance_claims(self, *, current_boot_id: str) -> int:
-        """A claim held by a dead process would block its workflow forever."""
+        """A claim held by a dead process would block its workflow forever.
+
+        The NULL arm is not redundant: ``advance_boot_id`` is nullable, and in
+        SQL ``NULL <> 'boot'`` is NULL, not true — so a claim with no boot id
+        would match nothing here and wedge its workflow permanently. Today only
+        ``claim_advance`` writes ``advance_token`` and it always writes both, so
+        this covers a state the schema allows rather than one that occurs.
+        """
 
         return execute(
             self._con,
             "UPDATE workflow_runs SET advance_token = NULL, advance_boot_id = NULL, "
             "advance_claimed_at = NULL "
-            "WHERE advance_token IS NOT NULL AND advance_boot_id <> ?",
+            "WHERE advance_token IS NOT NULL "
+            "AND (advance_boot_id IS NULL OR advance_boot_id <> ?)",
             (current_boot_id,),
         )
 

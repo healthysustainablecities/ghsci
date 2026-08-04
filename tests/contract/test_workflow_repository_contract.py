@@ -319,6 +319,25 @@ def test_clearing_stale_claims_spares_this_process(
     assert plane.workflow.clear_stale_advance_claims(current_boot_id="live") == 0
 
 
+def test_a_claim_with_no_boot_id_is_still_cleared(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """``advance_boot_id`` is nullable, and ``NULL <> 'boot'`` is NULL in SQL —
+    not true. A claim with no boot id therefore matched no cleanup predicate and
+    would have wedged its workflow permanently. Written directly because
+    ``claim_advance`` always sets both columns; the schema is what allows this,
+    not any code path."""
+    workflow = _workflow(plane, project)
+    plane.workflow.claim_advance(workflow.id, token="t1", boot_id="old", now=NOW)
+    plane._con.execute(  # noqa: SLF001 — reproducing a state no writer produces
+        "UPDATE workflow_runs SET advance_boot_id = NULL WHERE id = ?",
+        (workflow.id,),
+    )
+
+    assert plane.workflow.clear_stale_advance_claims(current_boot_id="new") == 1
+    assert plane.workflow.claim_advance(workflow.id, token="t2", boot_id="new", now=NOW)
+
+
 # --- The persisted frontier (ADR D5) ----------------------------------
 
 
