@@ -7,9 +7,9 @@ was unwired and has been deleted. Idempotency now lives in the control plane —
 returns the *same workflow*, and the answer survives a restart in a way the
 in-memory store never could.
 
-One thing is no longer checked anywhere: the deleted store rejected a key that
-was not a UUIDv4/v7 with a 400. The workflow route does no format validation on
-the header, so that case was dropped rather than ported.
+The format check the deleted store performed lives on the route now: a key that
+is not a UUIDv4 or v7 is refused with a 400, before anything is read, mirrored
+or frozen.
 """
 
 from __future__ import annotations
@@ -41,10 +41,12 @@ _DATA_PREP = {
 def _post(
     client: TestClient, project_id: str, *, key: str | None = None, **body: Any
 ) -> Response:
+    # `is not None`, not truthiness: an empty key must actually reach the route,
+    # since "sent but blank" is precisely the case the format check exists for.
     return client.post(
         f"/api/v1/projects/{project_id}/workflow-runs",
         json={**_DATA_PREP, **body},
-        headers={"Idempotency-Key": key} if key else {},
+        headers={} if key is None else {"Idempotency-Key": key},
     )
 
 
@@ -121,3 +123,77 @@ def test_distinct_keys_create_distinct_workflows(
     assert second.status_code == 202, second.text
     assert second.json()["workflow_run_id"] != first.json()["workflow_run_id"]
     wait_for_workflow(workflow_client, second.json()["workflow_run_id"])
+
+
+@pytest.mark.parametrize(
+    ("key", "why"),
+    [
+        (
+            "",
+            "an empty header is a KEY, not the absence of one — a client whose "
+            "templated value came out blank would have its next run silently "
+            "answered with the first workflow",
+        ),
+        ("   ", "whitespace is no more unique than empty"),
+        ("1", "a short key collides trivially between callers on one project"),
+        ("retry", "the shape a human types, and the shape two of them share"),
+        (
+            "018f0c1f7b2c7c5e8aaa1d2c3a4b5c6d",
+            "a UUID without hyphens is not the canonical form the header specifies",
+        ),
+        (
+            "018f0c1f-7b2c-1c5e-8aaa-1d2c3a4b5c6d",
+            "v1 is derived from time and MAC, so a caller can repeat it",
+        ),
+        ("zzzzzzzz-7b2c-7c5e-8aaa-1d2c3a4b5c6d", "right shape, not hex"),
+    ],
+)
+def test_a_key_that_is_not_a_uuid_is_refused(
+    workflow_client: TestClient, tmp_path: Path, key: str, why: str
+) -> None:
+    """The header only means anything if the value cannot be collided on by
+    accident, and every way a weak key fails is silent."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    response = _post(workflow_client, pid, key=key)
+
+    assert response.status_code == 400, f"{why}: {response.text}"
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.json()["code"] == "invalid_idempotency_key"
+
+
+def test_a_rejected_key_starts_nothing_and_freezes_nothing(
+    workflow_client: TestClient, tmp_path: Path
+) -> None:
+    """The refusal comes before the draft is read, mirrored or snapshotted, so a
+    client mistake costs a round trip and leaves no trace."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    assert _post(workflow_client, pid, key="nope").status_code == 400
+
+    assert workflow_client.get(f"/api/v1/projects/{pid}/workflow-state").json() is None
+    snapshots = workflow_client.get(f"/api/v1/projects/{pid}/snapshots").json()
+    assert snapshots["total_estimate"] == 0, snapshots
+
+
+# Literals, not `uuid4()`: a parametrize list is evaluated at COLLECTION time,
+# so a generated value gives each xdist worker a different test id and the run
+# aborts with "Different tests were collected between gw1 and gw12".
+_KEY_V4 = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+
+
+@pytest.mark.parametrize("key", [_KEY_A, _KEY_B, _KEY_V4])
+def test_a_uuid_key_is_accepted(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any, key: str
+) -> None:
+    """The check must not have narrowed what legitimately works — `_KEY_A` and
+    `_KEY_B` are v7, `_KEY_V4` is v4."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    response = _post(workflow_client, pid, key=key)
+
+    assert response.status_code == 202, response.text
+    wait_for_workflow(workflow_client, response.json()["workflow_run_id"])
