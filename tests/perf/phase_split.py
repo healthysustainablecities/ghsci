@@ -123,6 +123,16 @@ _DEFAULT_PROBES: tuple[tuple[str, str], ...] = (
     ),
     # Both bindings: accessibility did `from ._accessibility_core import
     # _reachable_nodes`, so patching only the defining module misses every call.
+    # The batch entry is the one that fires on the density path; the single-source
+    # pair stays because the interpolation fallback still uses it.
+    (
+        "  dijkstra (batched)",
+        "ghsci.indicators.builtins.accessibility:_reachable_nodes_batch",
+    ),
+    (
+        "  dijkstra (batched)",
+        "ghsci.indicators.builtins._accessibility_core:_reachable_nodes_batch",
+    ),
     ("  dijkstra", "ghsci.indicators.builtins.accessibility:_reachable_nodes"),
     ("  dijkstra", "ghsci.indicators.builtins._accessibility_core:_reachable_nodes"),
 )
