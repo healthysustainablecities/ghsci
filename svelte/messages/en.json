@@ -37,6 +37,7 @@
 	"help_getting_started": "Getting started",
 	"help_tour_page": "Tour this page",
 	"help_report_problem": "Report a problem",
+	"help_report_github": "Report on GitHub",
 	"hint_region": "The study region is the urban area every indicator is measured over. Set it from a bounding box or an uploaded boundary file.",
 	"hint_population": "Population density feeds accessibility and density indicators. Upload a raster or let GHSCI fetch WorldPop / GHS-POP for the region.",
 	"hint_osm": "OpenStreetMap provides the street network, destinations, and open space. It is required — most indicators depend on it.",

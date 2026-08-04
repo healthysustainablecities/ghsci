@@ -3,12 +3,12 @@
 	// DropdownMenu as the project switcher.
 	import { DropdownMenu } from 'bits-ui';
 	import { page } from '$app/state';
-	import { Bug, CircleHelp, Compass, Sparkles } from '@lucide/svelte';
+	import { Bug, CircleHelp, Compass, ExternalLink, Sparkles } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import * as m from '$lib/paraglide/messages';
 	import { onboardingStore } from '$lib/stores/onboarding.svelte';
 	import { startExploreTour } from '$lib/onboarding/exploreTour';
-	import { betaReportUrl, contextDetails } from '$lib/beta/report';
+	import { betaReportUrl, contextDetails, noAccountReportUrl } from '$lib/beta/report';
 	import { projectStore } from '$lib/stores/project.svelte';
 
 	// One tour today (Explore). Gating on the route id needs no registry (R5);
@@ -25,12 +25,17 @@
 		}
 	}
 
-	// Awaits the health call before opening, so the issue carries the deployed
+	// Awaits the health call before opening, so the report carries the deployed
 	// revision rather than "unknown" — a report that cannot name its build is the
 	// one thing an incident record exists to prevent.
-	async function reportProblem() {
+	//
+	// Two destinations, not one primary and one buried: the repository is private,
+	// so the GitHub route is a 404 for any tester who is not a collaborator, and a
+	// dead end at the moment someone finally decided to report is how you lose the
+	// report and the tester.
+	async function report(destination: (details: string[]) => string) {
 		const details = await contextDetails(page.route.id, projectStore.id || null);
-		window.open(betaReportUrl(details), '_blank', 'noopener');
+		window.open(destination(details), '_blank', 'noopener');
 	}
 </script>
 
@@ -65,11 +70,18 @@
 				</DropdownMenu.Item>
 			{/if}
 			<DropdownMenu.Item
-				onSelect={reportProblem}
+				onSelect={() => report(noAccountReportUrl)}
 				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 			>
 				<Bug class="size-3.5" />
 				<span>{m.help_report_problem()}</span>
+			</DropdownMenu.Item>
+			<DropdownMenu.Item
+				onSelect={() => report(betaReportUrl)}
+				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+			>
+				<ExternalLink class="size-3.5" />
+				<span>{m.help_report_github()}</span>
 			</DropdownMenu.Item>
 		</DropdownMenu.Content>
 	</DropdownMenu.Portal>

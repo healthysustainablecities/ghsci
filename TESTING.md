@@ -79,14 +79,15 @@ These are already on our list. Reporting them buries the findings we do not know
 ## How to report anything
 
 In the app: **Help (?) → Report a problem**. On a failed analysis, use **Report this
-failure** in the "Technical details" panel. Either one opens a pre-filled GitHub issue
-carrying the app version and the ids we need — you only write the sentence you were
-already thinking.
+failure** in the "Technical details" panel. Both open a report already carrying the app
+version and the ids we need — you only write the sentence you were already thinking. **No
+account required.**
 
-It sends version numbers and ids only. No logs, no data, nothing you typed.
+If you do have access to our GitHub repository, **Help → Report on GitHub** files the
+same thing as an issue, which is easier for us to track. Use it if you can; it makes no
+difference to the report itself if you cannot.
 
-If you do not have a GitHub account, email the same thing to
-<rossano.schifanella@isi.it> and we will file it.
+Either way it sends version numbers and ids only. No logs, no data, nothing you typed.
 
 ## What happens next
 
