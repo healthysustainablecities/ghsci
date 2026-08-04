@@ -17,8 +17,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from ghsci.orchestration.events import OrchestrationEventBus
+from ghsci.orchestration.lineage import LineageEmitter
 from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.orchestration.worker_runner import WorkerSupervisor
+from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import (
     GlobalBackend,
@@ -101,7 +104,9 @@ def resolve_paths(source: Any, project_id: ProjectId) -> ApplyPaths:
     )
 
 
-def should_use_worker(deployment: Any, *, run_kind: str = "data_preparation") -> bool:
+def should_use_worker(
+    deployment: DeploymentConfig | None, *, run_kind: str = "data_preparation"
+) -> bool:
     """Whether the run dispatches in a separate worker process.
 
     Kind-aware by design:
@@ -265,9 +270,9 @@ class LaunchContext:
     test app, and typed rather than ``Any`` because the worker path is the one
     place a missing method goes unnoticed — it runs on a reader thread, inside a
     best-effort ``except``."""
-    event_bus: Any = None
-    deployment: Any = None
-    lineage_emitter: Any = None
+    event_bus: OrchestrationEventBus | None = None
+    deployment: DeploymentConfig | None = None
+    lineage_emitter: LineageEmitter | None = None
     """The process's run-lineage emitter, shared by in-process phases.
 
     Shared rather than rebuilt for the same reason ``event_bus`` is: there is
