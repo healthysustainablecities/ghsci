@@ -72,7 +72,10 @@ export default defineConfig({
 						provider: playwright(),
 						instances: [{ browser: 'chromium', headless: true }]
 					},
-					include: ['src/**/*.svelte.{test,spec}.{js,ts}']
+					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
+					// Runs before each test file is imported — which is when the
+					// project store's singleton is constructed. See the file.
+					setupFiles: ['./vitest-setup-client.ts']
 				}
 			},
 			{
