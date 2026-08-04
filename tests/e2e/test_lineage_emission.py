@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -20,6 +21,21 @@ from ghsci.api import create_app
 from ghsci.orchestration import FileLineageEmitter, InMemoryLineageEmitter
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests.e2e.conftest import run_workflow, seed_draft, workflow_config
+
+
+def _emitted(tmp_path: Path) -> list[dict]:
+    """Every OpenLineage event the run wrote, as parsed JSONL."""
+    paths = sorted(tmp_path.rglob("lineage*")) + sorted(tmp_path.rglob("*.jsonl"))
+    files = [p for p in dict.fromkeys(paths) if p.is_file()]
+    assert files, f"no lineage file under {tmp_path}"
+    return [
+        json.loads(line)
+        for path in files
+        for line in path.read_text().splitlines()
+        if line.strip()
+    ]
+
 
 # A W3C-valid traceparent (32-hex trace-id + 16-hex span-id). The request
 # middleware validates + normalizes the inbound traceparent, regenerating any
@@ -41,56 +57,74 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
 
 
 @pytest.mark.e2e
-@pytest.mark.skip(  # LINEAGE-GAP
-    reason="in-process workflow phases pass no lineage_emitter (phase_thunks builds "
-    "the Orchestrator without one), so only the subprocess data_preparation path "
-    "emits. indicator_computation and report_generation always run in-process and "
-    "therefore emit nothing. Restoring run-level lineage there is a behaviour "
-    "change and needs a decision; this test is the thing that would verify it."
-)
-def test_apply_emits_start_then_complete_lineage_events(
-    client: TestClient, stub_apply_chain
+def test_a_workflow_phase_emits_start_then_complete_lineage(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
-    """Drive an apply through the API; verify two run-level
-    OpenLineage events landed in the in-memory emitter (START
-    on prepare, COMPLETE on succeeded dispatch)."""
+    """Run-level lineage for an IN-PROCESS phase.
+
+    This is the case that silently produced nothing: only the subprocess worker
+    built an emitter, so a phase's lineage depended on which executor it landed
+    on — and indicator computation, which always runs in process, emitted none
+    at all.
+    """
     pid = str(uuid4())
-    response = client.post(
-        f"/api/v1/projects/{pid}/data-preparation/run",
-        json=_payload(),
-        headers={"Prefer": "wait=10", "traceparent": _VALID_TRACEPARENT},
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    state = run_workflow(
+        workflow_client,
+        pid,
+        scope="phase_only",
+        start_phase="data_preparation",
+        target_phase="data_preparation",
     )
-    assert response.status_code == 202
-    run_id = response.json()["run_id"]
+    assert state["status"] == "succeeded"
 
-    emitter: InMemoryLineageEmitter = client.app.state.lineage_emitter
-    events = emitter.events
-    assert len(events) >= 2
+    # Read what the deployment's real FileLineageEmitter wrote, rather than
+    # swapping in a buffer: the emitter is captured by the launch context at
+    # startup, so a post-hoc reassignment of app.state would not be seen.
+    events = _emitted(tmp_path)
+    types = [event["eventType"] for event in events]
+    assert "START" in types, f"no START among {types}"
+    assert "COMPLETE" in types, f"no COMPLETE among {types}"
 
-    types = [e.eventType.name for e in events]
-    assert "START" in types
-    assert "COMPLETE" in types
+    start = next(e for e in events if e["eventType"] == "START")
+    complete = next(e for e in events if e["eventType"] == "COMPLETE")
+    # Both name the same execution — the phase run IS the run id here.
+    assert start["run"]["runId"] == complete["run"]["runId"]
+    assert start["run"]["facets"]["ghsci_apply"]["project_id"] == pid
+    assert start["job"]["namespace"] == "ghsci"
+    assert start["job"]["name"] == f"data_preparation.{pid}"
 
-    start = next(e for e in events if e.eventType.name == "START")
-    complete = next(e for e in events if e.eventType.name == "COMPLETE")
 
-    # Both events refer to the same run.
-    assert start.run.runId == run_id
-    assert complete.run.runId == run_id
+@pytest.mark.e2e
+def test_a_broken_lineage_emitter_does_not_fail_the_phase(
+    workflow_client: TestClient,
+    tmp_path: Path,
+    stub_apply_chain: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lineage is observability. An emit failure — a slow disk, a future HTTP
+    transport timing out — must not take the phase down with it."""
 
-    # Architecture-mandated facets: parent (W3C trace) +
-    # ghsci_apply (project + snapshot context).
-    apply_facet = start.run.facets["ghsci_apply"]
-    assert apply_facet["project_id"] == pid
-    assert apply_facet["scenario_id"] is None
-    assert apply_facet["config_snapshot_id"]
+    def _outage(event: Any) -> None:
+        raise RuntimeError("simulated emitter outage")
 
-    parent_facet = start.run.facets["parent"]
-    assert parent_facet["trace_context"] == _VALID_TRACEPARENT
+    # Patch the METHOD on the live emitter. The launch context holds this exact
+    # object from startup, so rebinding app.state.lineage_emitter would leave
+    # the phase using the original.
+    monkeypatch.setattr(workflow_client.app.state.lineage_emitter, "emit", _outage)
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
 
-    # Job naming convention.
-    assert start.job.namespace == "ghsci"
-    assert start.job.name == f"data_preparation.{pid}"
+    state = run_workflow(
+        workflow_client,
+        pid,
+        scope="phase_only",
+        start_phase="data_preparation",
+        target_phase="data_preparation",
+    )
+
+    assert state["status"] == "succeeded", "a failed emit took the phase down"
 
 
 @pytest.mark.e2e
@@ -145,39 +179,6 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
 
     types = [e.eventType.name for e in emitter.events if e.run.runId == str(run_row.id)]
     assert types == ["START", "ABORT"]
-
-
-@pytest.mark.e2e
-@pytest.mark.skip(  # LINEAGE-GAP
-    reason="in-process workflow phases pass no lineage_emitter (phase_thunks builds "
-    "the Orchestrator without one), so only the subprocess data_preparation path "
-    "emits. indicator_computation and report_generation always run in-process and "
-    "therefore emit nothing. Restoring run-level lineage there is a behaviour "
-    "change and needs a decision; this test is the thing that would verify it."
-)
-def test_lineage_emit_failure_does_not_crash_orchestrator(
-    client: TestClient, stub_apply_chain
-) -> None:
-    """Regression: lineage is observability — emit failures (slow
-    disk, future HTTP transport timeout) must not propagate up
-    and crash the orchestrator. The run row is durable; the
-    failure is logged."""
-    pid = str(uuid4())
-
-    class BrokenEmitter:
-        def emit(self, event):  # type: ignore[no-untyped-def]
-            raise RuntimeError("simulated emitter outage")
-
-    client.app.state.lineage_emitter = BrokenEmitter()
-
-    response = client.post(
-        f"/api/v1/projects/{pid}/data-preparation/run",
-        json=_payload(),
-        headers={"Prefer": "wait=10"},
-    )
-    # Apply still succeeds even though every emit raised.
-    assert response.status_code == 202, response.text
-    assert response.json()["status"] == "succeeded"
 
 
 @pytest.mark.e2e

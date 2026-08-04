@@ -134,6 +134,7 @@ def indicator_thunks(
                 created_by="workflow",
                 trace_context=workflow.trace_context,
                 event_bus=context.event_bus,
+                lineage_emitter=_lineage_emitter(context),
                 completed_task_keys=_completed_keys(workflows, phase),
             )
             # The phase run IS the execution record, so prepare() is given the
@@ -174,6 +175,22 @@ def _uuid(value: Any) -> Any:
     from uuid import UUID
 
     return value if isinstance(value, UUID) else UUID(str(value))
+
+
+def _lineage_emitter(context: LaunchContext) -> Any:
+    """The process's run-lineage emitter, or ``None`` on an app without one.
+
+    Without this a phase emitted nothing. Only the subprocess worker built an
+    emitter, so a phase's lineage depended on which executor it happened to run
+    on — and indicator computation, which always runs in process by design so
+    the project database stays readable, produced none at all. That is not
+    something a consumer of the events can be expected to reason about.
+
+    The one the composition root already built, not a new one: a second
+    ``FileLineageEmitter`` would be a second appender on the same stream. The
+    worker builds its own only because it cannot reach this object.
+    """
+    return context.lineage_emitter
 
 
 def data_preparation_thunks(
@@ -309,6 +326,7 @@ def data_preparation_thunks(
                 created_by="workflow",
                 trace_context=workflow.trace_context,
                 event_bus=context.event_bus,
+                lineage_emitter=_lineage_emitter(context),
                 # The orchestrator owns the staged file from here and unlinks it
                 # on terminal status.
                 cleanup_paths_on_terminal=[Path(p) for p in prepared.staged_paths],
