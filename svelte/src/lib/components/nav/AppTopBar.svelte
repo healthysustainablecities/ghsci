@@ -185,8 +185,6 @@
 			>
 				<Settings class="size-4" />
 			</a>
-			<!-- TEMP legacy parity route (/parity-check) intentionally remains available
-				 by direct URL, but is not exposed in application navigation. -->
 			<a
 				href="/preferences"
 				aria-label="Preferences"
