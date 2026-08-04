@@ -26,6 +26,7 @@
 	import { analysisPanels } from '$lib/stores/analysisPanels.svelte';
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
 	import IndicatorsSelector from '$lib/components/analysis/IndicatorsSelector.svelte';
+	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 
@@ -65,7 +66,7 @@
 
 <aside
 	aria-label="Analysis panel"
-	data-tour="analysis-rail"
+	data-tour={TOUR_ANCHORS.rail}
 	data-open={open}
 	class={cn(
 		'bg-background flex w-full shrink-0 flex-col overflow-hidden border-t',
@@ -134,6 +135,7 @@
 				class="min-w-0 flex-1 overflow-y-auto p-3"
 				role="tabpanel"
 				aria-label={activePanel.label}
+				data-tour={TOUR_ANCHORS.panel}
 			>
 				<ActivePanel {workspace} />
 			</div>

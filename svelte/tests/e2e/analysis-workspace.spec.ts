@@ -1,4 +1,10 @@
-import { test, expect, collectConsoleErrors, waitForMapReady } from './fixtures';
+import {
+	test,
+	expect,
+	collectConsoleErrors,
+	suppressOnboarding,
+	waitForMapReady
+} from './fixtures';
 
 // Every assertion here corresponds to a defect that shipped past svelte-check,
 // eslint, `npm run build` and 383 component tests, and was found only by opening
@@ -13,6 +19,15 @@ import { test, expect, collectConsoleErrors, waitForMapReady } from './fixtures'
 // but the assertions then read stale state. The fix is a test seam that exposes
 // selection without depending on a quiet DOM — not more waiting. Left out rather
 // than committed red.
+
+// `driver-active-element` is NOT a reliable "the current step is here" marker:
+// the steps that wait for the rail to re-render take a code path that never
+// clears it from the previous target, so two elements can carry it indefinitely.
+// The step's own progress counter is the honest signal, and it is also the one
+// that catches a step being SKIPPED — which is the defect class this guards.
+const ACTIVE_ELEMENT = '.driver-active-element';
+// driver falls back to this when a step names no element it can resolve.
+const DUMMY_ELEMENT = '#driver-dummy-element';
 
 test.describe('Analysis workspace', () => {
 	test('the map is the dominant surface, and it paints', async ({ page, project }) => {
@@ -256,5 +271,133 @@ test.describe('Analysis workspace', () => {
 		const action = page.getByRole('button', { name: label });
 		await expect(action).toBeVisible();
 		await expect(action).toBeEnabled();
+	});
+
+	test('the page tour highlights a real element at every step', async ({ page, project }) => {
+		// THE regression this tier exists for here. The tour's third step targeted
+		// `[data-tour="analysis-run"]`, and the run control moved into the workflow
+		// bar and took that anchor with it. The tour's own "skip what is missing"
+		// filter then turned a broken step into an invisible one: it advertised
+		// three steps and silently walked two, for a day, past svelte-check, eslint,
+		// the build and the whole component suite. Nothing that stubs the DOM can
+		// see it, because the defect IS the DOM.
+		await suppressOnboarding(page);
+		await page.goto(`/projects/${project.id}/analysis`);
+		await waitForMapReady(page);
+
+		await page.getByRole('button', { name: 'Help' }).click();
+		await page.getByRole('menuitem', { name: /tour/i }).click();
+
+		const popover = page.locator('.driver-popover');
+		await expect(popover).toBeVisible();
+		// driver renders the count itself, so this reads the tour's own claim about
+		// its length rather than a number this test hardcodes.
+		const progress = await page.locator('.driver-popover-progress-text').textContent();
+		const total = Number(progress?.match(/of (\d+)/)?.[1]);
+		// A project with results gets the full reading tour. Bounded rather than
+		// pinned to an exact number so adding a step is not a test failure, but a
+		// tour that has quietly collapsed to one or two steps is.
+		expect(total, 'the reading tour should have several steps').toBeGreaterThanOrEqual(4);
+
+		const titles: string[] = [];
+
+		for (let step = 1; step <= total; step++) {
+			// Wait on the tour's OWN idea of where it is, rather than counting clicks.
+			// Steps transition through a requestAnimationFrame and two of them wait on
+			// the rail re-rendering, so a blind click loop outruns the popover and
+			// lands on a button that has already been re-rendered underneath it.
+			await expect(page.locator('.driver-popover-progress-text')).toHaveText(`${step} of ${total}`);
+
+			// A step whose anchor no longer resolves gets a dummy element and a
+			// popover floating in the middle of the screen, attached to nothing.
+			await expect(page.locator(DUMMY_ELEMENT), `step ${step} resolves a real anchor`).toHaveCount(
+				0
+			);
+
+			// The whole point: what is lit up is actually on screen and laid out.
+			const highlighted = page.locator(ACTIVE_ELEMENT).first();
+			await expect(highlighted, `step ${step} highlights an element`).toBeVisible();
+			const box = await highlighted.boundingBox();
+			expect(box, `step ${step} highlights a laid-out element`).not.toBeNull();
+			expect(box!.width * box!.height, `step ${step} highlights a visible box`).toBeGreaterThan(0);
+
+			// `disableActiveInteraction` is what stops a click reaching the control
+			// under the spotlight — which on the run step would be the Run button, in
+			// a tour whose copy promises nothing runs until you ask.
+			await expect(highlighted, `step ${step} is not interactive`).toHaveClass(
+				/driver-no-interaction/
+			);
+
+			// The Input layers step drives the rail through `analysisPanels.reveal`.
+			// If that id ever stops matching the registry the rail silently stays on
+			// whichever panel was already open, and the copy describes the wrong one.
+			const title = await popover.locator('.driver-popover-title').textContent();
+			titles.push(title ?? '');
+			if (title?.match(/input layers/i)) {
+				await expect(page.getByRole('tabpanel')).toHaveAttribute('aria-label', 'Input layers');
+			}
+
+			await page.locator('.driver-popover-next-btn').click();
+		}
+
+		// Every step was actually visited and said something of its own — the loop
+		// ran `total` times rather than falling through, and no two steps repeat.
+		expect(titles).toHaveLength(total);
+		expect(titles.filter((t) => t.trim() !== '')).toHaveLength(total);
+		expect(new Set(titles).size, 'each step has its own heading').toBe(total);
+
+		// Done on the last step tears the whole thing down — no orphaned overlay
+		// left painting over the workspace.
+		await expect(popover).toHaveCount(0);
+		await expect(page.locator('.driver-overlay')).toHaveCount(0);
+	});
+
+	test('the tour starts no work and hands the rail back as it found it', async ({
+		page,
+		project
+	}) => {
+		// The tour drives the rail — it opens panels to explain them, via the same
+		// `analysisPanels.reveal` a click on a tool icon uses, which PERSISTS. So an
+		// explanation of the Input layers panel would quietly become the user's new
+		// default panel, on a workspace they had left showing something else.
+		//
+		// Escape rather than walking to Done: abandoning a tour halfway is the case
+		// where forgetting to restore is easiest, and Done is already covered above.
+		const mutations: string[] = [];
+		await page.route('**/api/v1/**', async (route, request) => {
+			if (request.method() !== 'GET') mutations.push(`${request.method()} ${request.url()}`);
+			await route.continue();
+		});
+
+		await suppressOnboarding(page);
+		await page.goto(`/projects/${project.id}/analysis`);
+		await waitForMapReady(page);
+
+		// Put the rail somewhere non-default first, so "restored" means something
+		// more than "happens to match the defaults".
+		await page.getByRole('tab', { name: 'City summary' }).click();
+		await expect(page.getByRole('tabpanel')).toHaveAttribute('aria-label', 'City summary');
+		const railBefore = await page.evaluate(() => localStorage.getItem('ghsci_analysis_panels'));
+
+		await page.getByRole('button', { name: 'Help' }).click();
+		await page.getByRole('menuitem', { name: /tour/i }).click();
+		await expect(page.locator('.driver-popover')).toBeVisible();
+
+		// Far enough in to have driven the rail onto a different panel.
+		await page.locator('.driver-popover-next-btn').click();
+		await page.locator('.driver-popover-next-btn').click();
+		await expect(page.locator('.driver-popover-progress-text')).toHaveText(/^3 of /);
+
+		await page.keyboard.press('Escape');
+		await expect(page.locator('.driver-popover')).toHaveCount(0);
+		await expect(page.locator('.driver-overlay')).toHaveCount(0);
+
+		await expect
+			.poll(() => page.evaluate(() => localStorage.getItem('ghsci_analysis_panels')))
+			.toBe(railBefore);
+		await expect(page.getByRole('tabpanel')).toHaveAttribute('aria-label', 'City summary');
+
+		const runs = mutations.filter((m) => /\/(apply|analysis\/run|indicators\/run)/.test(m));
+		expect(runs, 'a tour must never launch a run').toEqual([]);
 	});
 });

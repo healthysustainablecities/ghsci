@@ -13,18 +13,36 @@ const REPO = 'https://github.com/healthysustainablecities/ghsci';
  *
  *  `ghsci` is a PRIVATE repository, so the GitHub path below 404s for anyone who
  *  is not an org member or outside collaborator — which is most of the beta
- *  cohort. A prefilled web form needs no account, works on a machine with no
- *  mail client configured, and lands responses somewhere countable.
- *
- *  Set this to a prefill URL ending in the field parameter, so the diagnostics
- *  can be appended, e.g.
- *  `https://docs.google.com/forms/d/e/<id>/viewform?usp=pp_url&entry.123456789=`
- *
- *  Left empty it falls back to `mailto:`, which works everywhere and is worse in
- *  every other respect: unstructured, no dedupe, and re-filed by hand.
+ *  cohort. Email needs no account, survives the app being down, and takes a
+ *  screenshot as an attachment. It costs a manual re-file per report, which at
+ *  this cohort size is cheaper than any form to stand up and keep.
  */
-const FEEDBACK_FORM_PREFILL = '';
-const FEEDBACK_EMAIL = 'rossano.schifanella@isi.it';
+const FEEDBACK_EMAIL = 'rossano.schifanella@unito.it';
+
+/** The email body asks for the same things as `beta-report.yml`, in the same
+ *  order, so reports arriving by either channel are comparable and triageable
+ *  without a follow-up round trip. Expected-vs-actual and reproducibility are
+ *  what separate a report that can be fixed from one that can only be filed. */
+const MAIL_TEMPLATE = [
+	'Please keep the headings below, and send one problem per message.',
+	'',
+	'Type of report — bug / confusion / missing / methodology / idea:',
+	'',
+	'Task from TESTING.md (a number, or "none"):',
+	'',
+	'What you were trying to do — the goal, not the clicks:',
+	'',
+	'What you expected to happen:',
+	'',
+	'What happened instead — quote any error message exactly:',
+	'',
+	'Does it happen again when you retry — yes / no / did not try:',
+	'',
+	'Impact — blocked me / slowed me down / annoyed me / not a problem:',
+	'',
+	'Attach a screenshot if the problem is something you could see.',
+	''
+].join('\n');
 
 /** Issue-form field ids in `.github/ISSUE_TEMPLATE/beta-report.yml`. GitHub maps
  *  query parameters onto them by id, which is what prefills the form. */
@@ -37,20 +55,16 @@ export function betaReportUrl(diagnostics: string[]): string {
 	return `${REPO}/issues/new?${params}`;
 }
 
-/** The no-account path: the same payload, to the form if one is configured and
- *  to email otherwise. Same diagnostics either way — a tester should never be
- *  asked to re-describe what the app already knows. */
-export function noAccountReportUrl(diagnostics: string[]): string {
-	const body = diagnostics.join('\n');
-	if (FEEDBACK_FORM_PREFILL) {
-		return FEEDBACK_FORM_PREFILL + encodeURIComponent(body);
-	}
+/** The no-account path: the same payload as the GitHub route, by email. A tester
+ *  should never be asked to re-describe what the app already knows. */
+export function emailReportUrl(diagnostics: string[]): string {
 	// encodeURIComponent, NOT URLSearchParams: the latter encodes a space as `+`,
 	// and mail clients render that literally in a mailto body.
-	const prompt = 'What were you doing, what did you expect, what happened instead?';
-	const subject = encodeURIComponent('GHSCI beta report');
-	const mailBody = encodeURIComponent(`\n\n---\n${prompt}\n\n${body}`);
-	return `mailto:${FEEDBACK_EMAIL}?subject=${subject}&body=${mailBody}`;
+	const subject = encodeURIComponent('[beta] replace this with a one-line summary');
+	const body = encodeURIComponent(
+		`${MAIL_TEMPLATE}\n--- Diagnostics: filled in by the app, please leave as they are ---\n${diagnostics.join('\n')}\n`
+	);
+	return `mailto:${FEEDBACK_EMAIL}?subject=${subject}&body=${body}`;
 }
 
 /** The deployed revision, from the one endpoint that is the authority for it.
