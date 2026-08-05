@@ -29,6 +29,7 @@ from ghsci.settings import DeploymentConfig
 from ghsci.storage.interfaces.incident import IncidentRecord
 from ghsci.storage.interfaces.workflow import PhaseRunRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
+from scripts._markdown_table import Column, markdown_table
 
 # The baseline (non-scenario) workflow line, as written by the analysis route.
 BASELINE_SCENARIO_KEY = ""
@@ -37,16 +38,15 @@ BASELINE_SCENARIO_KEY = ""
 _INCIDENT_PAGE = 200
 
 
-def _table(header: list[str], rows: list[list[str]], align_right: int = 0) -> str:
-    """Markdown table. Hand-built on purpose — ``tabulate`` is not a dependency
-    and this is not worth becoming one."""
+def _section(rows: list[dict[str, Any]], columns: list[Column]) -> str:
+    """A table, or ``_none_`` when there is nothing in it.
 
-    if not rows:
-        return "_none_\n"
-    sep = ["---"] * (len(header) - align_right) + ["---:"] * align_right
-    lines = [f"| {' | '.join(header)} |", f"| {' | '.join(sep)} |"]
-    lines += [f"| {' | '.join(r)} |" for r in rows]
-    return "\n".join(lines) + "\n"
+    The distinction is the whole point: a bare header reads as "we measured and
+    found nothing", which in a beta report is a finding. ``_none_`` reads as
+    "there was nothing to measure", which is not.
+    """
+
+    return markdown_table(rows, columns) if rows else "_none_\n"
 
 
 def _duration_s(started: datetime | None, completed: datetime | None) -> float | None:
@@ -88,7 +88,7 @@ def _all_incidents(plane: SqliteControlPlane, project_id: str) -> list[IncidentR
 def _render(plane: SqliteControlPlane) -> str:
     projects = plane.project_config.list_projects()
 
-    project_rows: list[list[str]] = []
+    project_rows: list[dict[str, Any]] = []
     phase_durations: dict[str, list[float]] = defaultdict(list)
     phase_status: Counter[tuple[str, str]] = Counter()
     task_totals = [0, 0]  # [tasks, succeeded]
@@ -116,13 +116,13 @@ def _render(plane: SqliteControlPlane) -> str:
         project_incidents = _all_incidents(plane, str(project.id))
         incidents += project_incidents
         project_rows.append(
-            [
-                project.codename,
-                project.created_at.date().isoformat(),
-                workflow.status if workflow else "no workflow",
-                str(len(phases)),
-                str(len(project_incidents)),
-            ]
+            {
+                "codename": project.codename,
+                "created": project.created_at.date().isoformat(),
+                "status": workflow.status if workflow else "no workflow",
+                "phases": len(phases),
+                "incidents": len(project_incidents),
+            }
         )
 
     out = ["# GHSCI beta report", ""]
@@ -133,33 +133,53 @@ def _render(plane: SqliteControlPlane) -> str:
     out.append("## Projects")
     out.append("")
     out.append(
-        _table(
-            ["Project", "Created", "Latest workflow", "Phases", "Incidents"],
-            sorted(project_rows),
-            align_right=2,
+        _section(
+            sorted(project_rows, key=lambda r: str(r["codename"])),
+            [
+                Column("Project", "codename"),
+                Column("Created", "created"),
+                Column("Latest workflow", "status"),
+                Column("Phases", "phases", numeric=True),
+                Column("Incidents", "incidents", numeric=True),
+            ],
         )
     )
 
     out.append("## Phase outcomes (latest workflow per project)")
     out.append("")
     out.append(
-        _table(
-            ["Phase", "Status", "Count"],
+        _section(
             [
-                [phase, status, str(count)]
+                {"phase": phase, "status": status, "count": count}
                 for (phase, status), count in sorted(phase_status.items())
             ],
-            align_right=1,
+            [
+                Column("Phase", "phase"),
+                Column("Status", "status"),
+                Column("Count", "count", numeric=True),
+            ],
         )
     )
 
     out.append("## Phase wall time (seconds)")
     out.append("")
-    duration_rows = []
+    duration_rows: list[dict[str, Any]] = []
     for phase, values in sorted(phase_durations.items()):
         median, p90 = _quantiles(values)
-        duration_rows.append([phase, str(len(values)), median, p90])
-    out.append(_table(["Phase", "n", "median", "p90"], duration_rows, align_right=3))
+        duration_rows.append(
+            {"phase": phase, "n": len(values), "median": median, "p90": p90}
+        )
+    out.append(
+        _section(
+            duration_rows,
+            [
+                Column("Phase", "phase"),
+                Column("n", "n", numeric=True),
+                Column("median", "median", numeric=True),
+                Column("p90", "p90", numeric=True),
+            ],
+        )
+    )
 
     tasks, succeeded = task_totals
     rate = f"{100 * succeeded / tasks:.0f}%" if tasks else "—"
@@ -172,13 +192,16 @@ def _render(plane: SqliteControlPlane) -> str:
         (incident.error_code, incident.component) for incident in incidents
     )
     out.append(
-        _table(
-            ["Error code", "Component", "Count"],
+        _section(
             [
-                [code, component, str(count)]
+                {"code": code, "component": component, "count": count}
                 for (code, component), count in by_code.most_common()
             ],
-            align_right=1,
+            [
+                Column("Error code", "code"),
+                Column("Component", "component"),
+                Column("Count", "count", numeric=True),
+            ],
         )
     )
 
@@ -186,13 +209,20 @@ def _render(plane: SqliteControlPlane) -> str:
     out.append("")
     by_build: Counter[str] = Counter(incident.code_version for incident in incidents)
     out.append(
-        _table(
-            ["code_version", "Incidents", "Projects on this build"],
+        _section(
             [
-                [version, str(count), str(builds.get(version, 0))]
+                {
+                    "version": version,
+                    "incidents": count,
+                    "projects": builds.get(version, 0),
+                }
                 for version, count in by_build.most_common()
             ],
-            align_right=2,
+            [
+                Column("code_version", "version"),
+                Column("Incidents", "incidents", numeric=True),
+                Column("Projects on this build", "projects", numeric=True),
+            ],
         )
     )
 

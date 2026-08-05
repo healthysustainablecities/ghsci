@@ -8,18 +8,15 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from scripts.beta_report import _duration_s, _quantiles, _table
+from scripts._markdown_table import Column
+from scripts.beta_report import _duration_s, _quantiles, _section
 
 
-def test_empty_table_says_none_rather_than_rendering_a_header() -> None:
+def test_empty_section_says_none_rather_than_rendering_a_header() -> None:
     # A header with no rows reads as "measured, found nothing"; `_none_` reads as
-    # "nothing to measure". They are different findings in a beta report.
-    assert _table(["Phase", "n"], []) == "_none_\n"
-
-
-def test_table_right_aligns_the_trailing_numeric_columns() -> None:
-    rendered = _table(["Phase", "n"], [["data_preparation", "4"]], align_right=1)
-    assert rendered.splitlines()[1] == "| --- | ---: |"
+    # "nothing to measure". They are different findings in a beta report, which
+    # is why this wraps `markdown_table` instead of calling it directly.
+    assert _section([], [Column("Phase", "phase")]) == "_none_\n"
 
 
 def test_quantiles_are_empty_dashes_not_zero_when_nothing_completed() -> None:

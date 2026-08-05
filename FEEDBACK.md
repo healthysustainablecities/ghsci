@@ -152,11 +152,16 @@ Labels, from `.github/ISSUE_TEMPLATE/beta-report.yml`:
 
 All five exist on the repository. Note that `ghsci` is **private**, so the GitHub path
 404s for anyone who is not an org member or outside collaborator — which is most of the
-cohort. The in-app **Report a problem** therefore routes to the no-account path by
-default (a prefilled form once `FEEDBACK_FORM_PREFILL` is set in
-`svelte/src/lib/beta/report.ts`, `mailto:` until then), and **Report on GitHub** is the
-secondary item for people who do have access. A dead end at the moment someone finally
-decided to report loses both the report and the reporter.
+cohort. The in-app **Report a problem** therefore routes to `mailto:`
+(`svelte/src/lib/beta/report.ts`), and **Report on GitHub** is the secondary item for
+people who do have access. A dead end at the moment someone finally decided to report
+loses both the report and the reporter.
+
+The mail body carries the issue-form headings, so a reply is as triageable as an issue and
+the two channels can be counted together. A hosted form was considered and dropped: it
+buys dedupe and a response sheet at the cost of a survey tool to stand up, a domain-login
+default that silently locks out non-unito testers, and no attachment path without a Google
+sign-in. At this cohort size, re-filing by hand is cheaper than either.
 
 `bug` and `confusion` must never share a bucket: "the button didn't work" and "I didn't
 know there was a button" have completely different fixes.
