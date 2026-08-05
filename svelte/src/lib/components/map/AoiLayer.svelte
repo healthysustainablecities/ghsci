@@ -78,7 +78,9 @@
 			filter={AOI_REGION_FILTER}
 			paint={aoiRegionLinePaint(zoomScaling, regionStyle)}
 		/>
-		<!-- Buffer halo: dashed, lighter, non-interactive. -->
+		<!-- Buffer halo: the boundary's OWN paint, dashed. One row in the input-layer
+			 box toggles and styles the pair, so they must read as one thing — colour,
+			 width and opacity all come from the same resolved region style. -->
 		{#if showBuffer}
 			<LineLayer
 				id="region:buffer"

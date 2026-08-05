@@ -29,7 +29,6 @@
 		map,
 		layers,
 		version = null,
-		showAoiBuffer = true,
 		regionFetchable = true,
 		regionFallbackGeometry = null,
 		suppressTooltip = false
@@ -39,9 +38,6 @@
 		map: MlMap | undefined;
 		layers: VisibleLayer[];
 		version?: string | null;
-		/** Explore draws the buffer halo; the Analysis workspace frames and draws the
-		 *  unbuffered analysis region. */
-		showAoiBuffer?: boolean;
 		/** Forwarded to the region's AoiLayer. False while a subprocess holds the
 		 *  project DB: the geojson endpoint 409s then, and this is the path that
 		 *  actually asks for it during a rebuild — the manifest still serves the
@@ -83,11 +79,12 @@
 {#each ordered as layer (layer.type_slug)}
 	{#if layer.visible}
 		{#if layer.type_slug === 'region'}
-			<!-- The region IS the AOI: render the canonical depiction (solid boundary +
-				 dashed buffer) instead of a generic single line. -->
+			<!-- The region IS the AOI: render the canonical depiction — solid analysis
+				 boundary + dashed acquisition halo — the SAME pair the Region settings
+				 preview draws, instead of a generic single line. Turning Region on in the
+				 input layers shows the whole depiction; there is no half a region. -->
 			<AoiLayer
 				{projectId}
-				showBuffer={showAoiBuffer}
 				enabled={regionFetchable}
 				fallbackGeometry={regionFallbackGeometry}
 			/>

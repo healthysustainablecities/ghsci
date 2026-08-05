@@ -728,8 +728,11 @@
 		(regionPreview.data?.geometry_geojson as GeoJSON.Geometry | null | undefined) ?? null
 	);
 	// The generated bbox type is `number[]`; the API always returns four ordinates.
+	// Buffered footprint: the map DRAWS the acquisition halo (AoiLayer's default), and
+	// framing follows depiction — at city scale 1600 m overruns the 40 px fit padding,
+	// so framing the bare boundary would clip the very ring we just turned on.
 	const regionBounds = $derived(
-		aoiBounds(regionLayer.data, false) ??
+		aoiBounds(regionLayer.data, true) ??
 			(regionPreview.data?.bbox as [number, number, number, number] | undefined) ??
 			null
 	);
