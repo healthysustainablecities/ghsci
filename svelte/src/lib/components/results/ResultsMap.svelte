@@ -353,7 +353,6 @@
 			{map}
 			layers={manifestLayers}
 			version={manifestVersion}
-			showAoiBuffer={false}
 			{regionFetchable}
 			{regionFallbackGeometry}
 			suppressTooltip={hoveredId != null}
