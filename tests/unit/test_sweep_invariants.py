@@ -409,3 +409,22 @@ def test_the_idempotency_probe_is_not_asserted_on_a_failed_case() -> None:
     invariants and buried the cause under the cascade."""
     record = _record(status="failed", rerun_status=None)
     assert idempotent_rerun_is_nothing_to_do(record).ok
+
+
+def test_values_that_could_not_be_read_are_not_treated_as_passing() -> None:
+    """A `/values` endpoint that 409s past its retry budget leaves non_null at
+    zero. Without this the bounds loop skips the slug entirely and the case goes
+    green having checked nothing — the quietest way for the oracle to lie."""
+    record = _record(
+        indicators=[
+            IndicatorSummary(
+                slug=BOUNDED_SLUG,
+                result_grain="grid_cell",
+                computed=True,
+                error="values unavailable",
+            )
+        ]
+    )
+    result = values_within_declared_bounds(record)
+    assert not result.ok
+    assert "values unavailable" in result.detail

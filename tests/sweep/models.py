@@ -157,7 +157,6 @@ class LayerSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type_slug: str
-    transport: str | None = None
     count: int = 0
     """Feature count as reported by the layers manifest."""
 
@@ -178,10 +177,6 @@ class CaseRecord(BaseModel):
     region_key: str
     variant: str
     project_id: str
-    codename: str = ""
-    """Read back from the API: a colliding codename is silently uniquified, so
-    what we sent is not necessarily what the project has."""
-
     started_at: str
     duration_s: float = 0.0
     workflow_run_id: str | None = None
@@ -202,9 +197,6 @@ class CaseRecord(BaseModel):
     """``RunDiagnosticsResponse`` per failed phase, collected only when the case
     did not succeed. The audience for this beta is non-developers, so "did the
     failure come with something a human could act on" is itself under test."""
-
-    storage_bytes: int | None = None
-    storage_warnings: list[str] = []
 
     server_code_version: str | None = None
     """``code_version`` of the API that ran this case, from ``GET /health``."""
