@@ -15,6 +15,19 @@ Therefore project-DB **readers guard on** :func:`project_db_locked` (a *subproce
 holds the file), NOT on :func:`executing_phase` (any-kind) — an in-process compute
 must not block reads. Centralised here so no reader forgets the rule.
 
+**This module is no longer the enforcement.** Readers did forget the rule — three
+paths opened the database with no guard at all, and one of them was the analysis
+poll the SPA runs continuously during exactly the phase that uses a subprocess.
+The hard boundary now lives underneath every caller, in
+``storage.duckdb.connection.open_project_connection``, which takes a cross-process
+lease before it will hand out a connection at all (see the "Per-project ownership"
+section of ``docs/architecture/02_DATABASE_ARCHITECTURE.md``).
+
+What remains here is the *polite* layer, and still worth using: it lets a route
+answer ``pipeline_running`` — a specific, honest 409 the UI already understands —
+instead of letting the storage layer refuse with a generic one. Skipping it is now
+a worse error message rather than a corrupted ingest.
+
 Activity is read from the workflow control plane: the active workflow's
 currently executing phase. Workflow phases never create legacy run rows, so the
 old ``backend.run.find_in_flight`` probe was blind to exactly the work this

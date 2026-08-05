@@ -151,7 +151,7 @@ reseed-examples:
 # Read-only and WAL-safe, so it runs against a live instance:
 #   make beta-report BETA_ARGS="--data-dir /opt/ghsci/data"
 beta-report:
-	@$(PY) scripts/beta_report.py $(BETA_ARGS)
+	@$(PY) -m scripts.beta_report $(BETA_ARGS)
 
 # Offline PHYSICAL reset — delete ALL persisted storage (global DB file, project
 # DBs, artifacts, downloads, scratch, staging, uploads, lineage) while the API +

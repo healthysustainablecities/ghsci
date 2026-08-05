@@ -45,7 +45,7 @@ import duckdb
 
 from ghsci.storage.duckdb.connection import classify_duckdb_error, fatal_subtype
 from ghsci.storage.duckdb.transactions import serialization_lock
-from ghsci.storage.errors import DatabaseInvalidatedError
+from ghsci.storage.errors import DatabaseInvalidatedError, DbConnectionClosedError
 
 _T = TypeVar("_T")
 
@@ -257,11 +257,23 @@ class ThreadSafeConnection:
                 # is whatever the caller happened to be handling — frequently an
                 # unrelated connection's fatal — and attributing that to THIS
                 # connection would poison a healthy database.
-                if classify_duckdb_error(exc, follow_chain=False) == "invalidated":
+                verdict = classify_duckdb_error(exc, follow_chain=False)
+                if verdict == "invalidated":
                     self.poison(str(exc))
                     raise DatabaseInvalidatedError(
                         f"DuckDB database invalidated by a fatal error: {exc}",
                         context={"subtype": fatal_subtype(exc)},
+                    ) from exc
+                if verdict == "closed":
+                    # Someone closed this instance while our statement was running
+                    # — in practice a phase launch handing the project database to
+                    # an apply worker. Deliberate, so pointedly NOT poisoned: the
+                    # instance is not damaged, it is gone, and the next request
+                    # gets a fresh one. Typed here rather than left raw so it lands
+                    # as a retryable 409 instead of an unexplained 500 in whichever
+                    # request happened to be in flight at the handover.
+                    raise DbConnectionClosedError(
+                        f"the database was closed while this statement ran: {exc}"
                     ) from exc
                 raise
 

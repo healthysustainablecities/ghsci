@@ -57,6 +57,12 @@ dependencies = [
     "rio-cogeo>=7.0.0",                # M5 COG production + validation
     "exactextract>=0.3.0,<0.4",             # M7 zonal statistics (pixel-area-weighted)
     "quackosm>=0.17.0",                # M8 PBF -> GeoParquet via DuckDB-spatial
+    # RUNTIME, not just test fixtures: OsmLoader clips large PBFs to the AOI
+    # before QuackOSM parses them. QuackOSM reads the whole file via ST_READOSM
+    # and filters in SQL, so a city inside a big national extract pays for the
+    # whole country — measured 5,724 s for Ljubljana inside slovenia-latest.
+    # Clipping first is 75x faster and row-identical. See _osm_clip.py.
+    "osmium>=4.3",
     "pyrosm>=0.6.2",                   # M8 NetworkLoader: PBF -> nodes/edges GDFs (offline, no Overpass)
     "gtfs-kit>=12.0.0",                # M9 GtfsLoader: per-stop headway over GTFS .zip
     "osmnx>=2.1.0",                    # M7 OSM pedestrian-network
@@ -94,7 +100,6 @@ test = [
     "types-shapely>=2.1.0",            # shapely ships no py.typed marker
     "types-networkx>=3.6.1",           # networkx ships no py.typed marker
     "pandas-stubs>=3.0.3",             # pandas ships no py.typed marker
-    "osmium>=4.3",                     # M8 OsmLoader test fixtures (synth PBF)
 ]
 
 [tool.setuptools.packages.find]
@@ -177,6 +182,13 @@ ignore = [
 "tests/contract/test_workflow_schema_invariants.py" = ["TID251"]
 "tests/unit/storage/test_threadsafe_connection.py" = ["TID251"]
 "tests/contract/duckdb/**" = ["TID251"]
+# The per-project ownership design rests on DuckDB's cross-process locking
+# behaviour, which is version-dependent and only partly documented. These pin it
+# by exercising the driver directly — asking a repository port instead would
+# prove something about our code rather than about the engine the design assumes.
+"tests/e2e/test_duckdb_lock_semantics.py" = ["TID251"]
+"tests/integration/test_project_lease_gate.py" = ["TID251"]
+"tests/integration/test_handoff_does_not_500_inflight_reads.py" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 # Architectural rule per docs/architecture/03_STORAGE_ABSTRACTION.md:

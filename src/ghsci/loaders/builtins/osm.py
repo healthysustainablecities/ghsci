@@ -43,6 +43,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
 from ghsci.loaders._fingerprint import stream_file_into
+from ghsci.loaders.builtins._osm_clip import clip_pbf_to_bbox
 from ghsci.loaders.builtins._upstreams import region_aoi_bbox
 from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
@@ -622,11 +623,28 @@ class OsmLoader:
             params.tags_filter,
             params.keep_all_tags,
             list(params.aoi_bbox) if params.aoi_bbox else None,
+            # Algorithm version. None of the inputs above change when the way the
+            # parquet is PRODUCED changes, so without this a warm cache would
+            # serve pre-clip output forever and a later clip fix could not
+            # invalidate it. Bump on any change to _osm_clip.
+            "clip_v1",
         )
 
         def _parse(staging: Path) -> None:
+            # Clip to the AOI first when the extract is big enough to be worth
+            # it. QuackOSM decodes every element in whatever file it is given, so
+            # a city inside a national extract otherwise pays for the country.
+            # The clip is a superset of the geometry filter, which is still
+            # passed below — that keeps "the clip is safe" a property rather than
+            # something the output depends on.
+            source = raw.path
+            if params.aoi_bbox is not None:
+                clipped = ctx.work_dir / "osm_clip" / "clipped.osm.pbf"
+                if clip_pbf_to_bbox(raw.path, params.aoi_bbox, clipped):
+                    source = clipped
+
             convert_pbf_to_parquet(
-                pbf_path=raw.path,
+                pbf_path=source,
                 tags_filter=params.tags_filter,
                 geometry_filter=aoi_geom,
                 result_file_path=staging / "osm.parquet",

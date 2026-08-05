@@ -83,6 +83,9 @@ def test_open_project_backend_exposes_per_project_ports(tmp_path: Path) -> None:
                 # meaning "the repository surface" rather than "every public
                 # attribute".
                 "is_database_invalidated",
+                # Lifecycle, not a port: releases the connection and the
+                # ownership lease together, in that order.
+                "close",
             }
         }
         assert actual == expected

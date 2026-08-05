@@ -17,7 +17,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from contextlib import AbstractContextManager
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -26,7 +27,11 @@ from typing import TYPE_CHECKING, Any, cast
 import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.duckdb.connection import open_connection
+from ghsci.storage.duckdb.connection import (
+    open_connection,
+    open_project_connection,
+    preinstall_spatial,
+)
 from ghsci.storage.duckdb.incident import DuckdbIncidentRepository
 from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
@@ -51,6 +56,7 @@ from ghsci.storage.interfaces.incident import (
 )
 from ghsci.storage.interfaces.project_config import ProjectInUseError
 from ghsci.storage.lifecycle_lock import LifecycleLock
+from ghsci.storage.project_lease import ProjectDbBusy, ProjectDbLease
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 
 if TYPE_CHECKING:
@@ -153,9 +159,14 @@ class DuckdbProjectBackend:
         self,
         project_id: ProjectId,
         connection: duckdb.DuckDBPyConnection,
+        lease: ProjectDbLease | None = None,
     ) -> None:
         self.project_id: ProjectId = project_id
         self._con: duckdb.DuckDBPyConnection = connection
+        # The ownership claim this connection was opened under, travelling with it
+        # so the two can only be given up together (see ``close``). ``None`` for
+        # handles built directly in tests, which own no file to hand over.
+        self._lease: ProjectDbLease | None = lease
         from ghsci.storage.catalog_registry import RegistryDatasetPresetRepository
         from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
         from ghsci.storage.duckdb.feature_relationship import (
@@ -278,6 +289,22 @@ class DuckdbProjectBackend:
 
         return atomic(self._con)
 
+    def close(self) -> None:
+        """Close the connection, **then** release the ownership lease.
+
+        The order is the contract. Releasing first would advertise the file as
+        available while DuckDB still held it, so the next process — typically the
+        apply worker we are handing over to — would take the lease and then fail
+        its own open. Idempotent; a close failure still releases the lease, since
+        leaving it held would wedge the project until this process exits.
+        """
+        try:
+            self._con.close()
+        finally:
+            lease, self._lease = self._lease, None
+            if lease is not None:
+                lease.release()
+
 
 class DuckdbBackend:
     """Global-tier DuckDB handle.
@@ -331,6 +358,10 @@ class DuckdbBackend:
         # migrations on the same file, leaking the loser's connection.
         self._project_backends_lock = threading.Lock()
         try:
+            # Warm the extension cache before anything holds a database. The
+            # per-connection INSTALL is a no-op once cached; uncached it is an HTTP
+            # download that would otherwise run while a project lease is held.
+            preinstall_spatial()
             # Migrations run single-threaded on the raw connection at startup;
             # everything afterward goes through the per-thread-cursor wrapper so
             # the orchestrator dispatch thread and API threadpool reads never
@@ -385,7 +416,9 @@ class DuckdbBackend:
             backend = self._project_backends.pop(project_id, None)
         if backend is None:
             return False
-        backend._con.close()  # noqa: SLF001 — internal cleanup
+        # close() releases the ownership lease too, and only after DuckDB has let
+        # go — which is precisely what makes the handover to an apply worker safe.
+        backend.close()
         return True
 
     def complete_task_with_incident(
@@ -496,11 +529,20 @@ class DuckdbBackend:
         # backend is shared by API threadpool reads (Explore layers/tiles)
         # and the orchestrator's writes, so each thread must use its own
         # cursor (see ``threadsafe.py``).
-        raw = open_connection(path, deployment=self._deployment)
+        #
+        # `open_project_connection` — not `open_connection` — is what makes the
+        # ownership guard structural rather than remembered. Every project read in
+        # this process funnels through here, so a route cannot forget to check
+        # whether an apply worker holds the file: the check is underneath it, and
+        # a new route inherits it by existing. This is the single chokepoint that
+        # `project_db_locked` asks politely about and callers used to skip.
+        raw, lease = open_project_connection(
+            path, deployment=self._deployment, role="api"
+        )
         # open_connection already loaded the spatial extension; don't repeat it.
         MigrationRunner(raw, load_spatial=False).apply_directory(_PROJECT_MIGRATIONS)
         con = cast("duckdb.DuckDBPyConnection", ThreadSafeConnection(raw))
-        backend = DuckdbProjectBackend(project_id, con)
+        backend = DuckdbProjectBackend(project_id, con, lease=lease)
         # Per-project ingestion_run / indicator_result_set reconciliation pairs with the
         # global-tier pass in ``api.app.create_app``. Gated on the
         # SAME deployment setting (Codex M6 review #10): in a
@@ -594,6 +636,34 @@ class DuckdbBackend:
             run_row = self.run.get(RunId(run_id))
         return run_row, snapshot, True
 
+    @contextmanager
+    def _exclusive_project_files(self, project_id: ProjectId) -> Iterator[None]:
+        """Own a project's files outright for the duration of a wipe.
+
+        The ownership lease is *advisory*: it stops code that asks for it, and an
+        ``rmtree`` does not ask. So deleting a project's directory has to take the
+        lease itself, and hold it across the removal — otherwise a worker could
+        acquire the file a microsecond after we checked and find it being deleted
+        underneath, which is the one failure mode in this system with no recovery.
+
+        The in-flight-run check above (``find_in_flight``) is a *different*
+        question and no longer sufficient on its own: workflow phases write no
+        legacy run rows, so that ledger is blind to exactly the work this guards.
+
+        ``ProjectDbBusy`` becomes ``ProjectInUseError`` so the route answers 409
+        with the vocabulary it already uses for "something is running".
+        """
+        path = _resolve_project_path(self._deployment, project_id)
+        lease = ProjectDbLease(path, role="maintenance")
+        try:
+            lease.acquire()
+        except ProjectDbBusy as exc:
+            raise ProjectInUseError(str(project_id)) from exc
+        try:
+            yield
+        finally:
+            lease.release()
+
     def delete_project(self, project_id: ProjectId) -> None:
         """Delete a project across BOTH tiers and the filesystem:
         global rows (tasks → runs → snapshots → project, in FK order), the
@@ -626,7 +696,8 @@ class DuckdbBackend:
         # Full wipe, diagnostics included: the project itself is being deleted,
         # so nothing is left for its incident records to explain. Contrast
         # ``reset_project``, which keeps runs/ because the project survives.
-        self.project_lifecycle.remove_all(project_id)
+        with self._exclusive_project_files(project_id):
+            self.project_lifecycle.remove_all(project_id)
 
     def reset_project(self, project_id: ProjectId) -> None:
         """Wipe a project's DATA but KEEP its identity. Deletes the project's
@@ -658,7 +729,8 @@ class DuckdbBackend:
         # Artifacts are wiped EXCEPT ``runs/``: reset is the recovery action for
         # exactly the failures those logs explain, and the incident rows that
         # survive a reset point at these files by URI.
-        self.project_lifecycle.remove_data_keeping_diagnostics(project_id)
+        with self._exclusive_project_files(project_id):
+            self.project_lifecycle.remove_data_keeping_diagnostics(project_id)
 
     def delete_all_projects(self) -> None:
         """Delete every project across both tiers + the filesystem (loops
@@ -718,7 +790,7 @@ class DuckdbBackend:
             self._project_backends.clear()
         for backend in detached:
             try:
-                backend._con.close()  # noqa: SLF001 — internal cleanup
+                backend.close()
             except Exception:  # noqa: BLE001 - best-effort close
                 _log.warning("closing a cached project backend failed", exc_info=True)
 

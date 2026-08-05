@@ -14,7 +14,6 @@ Tier-4 auto-fetch / real-chain tests.
 
 from __future__ import annotations
 
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -24,12 +23,30 @@ from fastapi.testclient import TestClient
 
 from ghsci.orchestration.resolver import ResolvedApplyArgs
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.interfaces.workflow import TERMINAL_WORKFLOW_STATUSES
 from tests._support.stub_chain import (
     isolate_loaders,
     seed_backend_for_stub_chain,
     stub_apply_args,
 )
+
+# Re-exported, not redefined: these moved to tests/_support/ when the release
+# sweep needed the same sequence against a real uvicorn. Every e2e module still
+# imports them from here.
+from tests._support.workflow_http import (
+    phase_of,
+    seed_draft,
+    start_workflow,
+    wait_for_workflow,
+)
+
+__all__ = [
+    "phase_of",
+    "run_workflow",
+    "seed_draft",
+    "start_workflow",
+    "wait_for_workflow",
+    "workflow_config",
+]
 
 
 def _install_stub_resolver(
@@ -153,26 +170,6 @@ def workflow_config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
     )
 
 
-def seed_draft(client: TestClient, project_id: str, config: dict[str, Any]) -> None:
-    """Persist ``config`` as the project's draft.
-
-    Workflow creation reads the DRAFT rather than taking a config in the request
-    body the way the retired apply endpoint did, and 404s when there is none —
-    so this is the first half of every workflow-driving test.
-    """
-    response = client.put(f"/api/v1/projects/{project_id}/draft", json=config)
-    assert response.status_code == 200, response.text
-
-
-def start_workflow(
-    client: TestClient, project_id: str, **body: Any
-) -> tuple[int, dict[str, Any]]:
-    """``POST /workflow-runs``. Returns ``(status_code, body)`` unasserted, for
-    tests about rejection: a conflict, a stale prerequisite, nothing to do."""
-    response = client.post(f"/api/v1/projects/{project_id}/workflow-runs", json=body)
-    return response.status_code, response.json()
-
-
 def run_workflow(
     client: TestClient,
     project_id: str,
@@ -190,34 +187,3 @@ def run_workflow(
     status, created = start_workflow(client, project_id, **body)
     assert status == 202, f"workflow was not accepted ({status}): {created}"
     return wait_for_workflow(client, created["workflow_run_id"], timeout_s=timeout_s)
-
-
-def wait_for_workflow(
-    client: TestClient, workflow_run_id: str, *, timeout_s: float = 15.0
-) -> dict[str, Any]:
-    """Poll one workflow to a terminal status. Fails naming the last state seen,
-    because "timed out" alone cannot distinguish a slow phase from a wedged one."""
-    deadline = time.monotonic() + timeout_s
-    state: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        response = client.get(f"/api/v1/workflow-runs/{workflow_run_id}")
-        assert response.status_code == 200, response.text
-        state = response.json()
-        if state["status"] in TERMINAL_WORKFLOW_STATUSES:
-            return state
-        time.sleep(0.02)
-    raise AssertionError(
-        f"workflow {workflow_run_id} did not finish within {timeout_s}s; "
-        f"last status {state.get('status')!r}, phases "
-        f"{[(p['phase_key'], p['status']) for p in state.get('phases', [])]}"
-    )
-
-
-def phase_of(state: dict[str, Any], phase_key: str) -> dict[str, Any]:
-    """One phase out of a workflow-state body, by key."""
-    for phase in state["phases"]:
-        if phase["phase_key"] == phase_key:
-            return phase
-    raise AssertionError(
-        f"no {phase_key!r} phase in {[p['phase_key'] for p in state['phases']]}"
-    )

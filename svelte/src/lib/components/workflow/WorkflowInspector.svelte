@@ -5,7 +5,7 @@
 	import { Progress } from '$lib/components/ui/progress';
 	import { cn } from '$lib/utils';
 	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
-	import { phaseState, type WorkflowPhaseView } from './model';
+	import { phaseState, runDuration, runTimes, type WorkflowPhaseView } from './model';
 	import { runLabel, statusCondition } from '$lib/workflow/vocabulary';
 
 	let {
@@ -34,6 +34,23 @@
 	function phaseProgress(phase: WorkflowPhaseView): number | null {
 		return phase.tasksTotal ? ((phase.tasksSucceeded ?? 0) / phase.tasksTotal) * 100 : null;
 	}
+
+	// Only the running rows need a ticking clock; a settled duration is fixed, and
+	// the panel is closed most of the time. Same 1s tick as the status bar, kept
+	// local rather than shared so it exists only while it is watched. A phase can
+	// be running before its task rows arrive, so its own status counts too.
+	const anyRunning = $derived(
+		phases.some(
+			(phase) =>
+				phase.status === 'running' || phase.tasks?.some((task) => task.status === 'running')
+		)
+	);
+	let now = $state(Date.now());
+	$effect(() => {
+		if (!open || !anyRunning) return;
+		const tick = setInterval(() => (now = Date.now()), 1000);
+		return () => clearInterval(tick);
+	});
 
 	function runPhaseAction(phase: WorkflowPhaseView) {
 		if (!phase.action || phase.action.disabled || busy || !onPhaseAction) return;
@@ -80,6 +97,7 @@
 			<ol class="space-y-2">
 				{#each phases as phase, index (phase.key)}
 					{@const state = phaseState(phase)}
+					{@const elapsed = runDuration(phase, now)}
 					<li class="relative rounded-lg border px-3 py-2.5">
 						<div class="flex items-start justify-between gap-3">
 							<div class="flex min-w-0 items-start gap-2.5">
@@ -116,34 +134,63 @@
 						{#if phase.status === 'running' || phase.status === 'ready'}
 							<div class="mt-2 pl-5">
 								<div class="mb-1 flex justify-between text-xs">
-									<span class="text-muted-foreground">Phase progress</span>
+									<span class="text-muted-foreground tabular-nums" title={runTimes(phase)}>
+										{elapsed ? `Phase progress · ${elapsed}` : 'Phase progress'}
+									</span>
 									<span class="text-muted-foreground tabular-nums">
 										{phase.tasksSucceeded ?? 0} of {phase.tasksTotal ?? 0} tasks
 									</span>
 								</div>
 								<Progress value={phaseProgress(phase)} />
 							</div>
-						{:else if phase.tasksTotal}
-							<p class="text-muted-foreground mt-1 pl-5 text-xs tabular-nums">
-								{phase.tasksSucceeded ?? 0} of {phase.tasksTotal} tasks completed
+						{:else if phase.tasksTotal || elapsed}
+							<!-- The phase's own total, which only its rows carried before: a user
+								 asking "how long did preparing the data take?" had to add up eight
+								 task durations, and any gap between them went missing. Joined in
+								 one text run rather than assembled from spans — a separator that
+								 is markup cannot be read, searched, or copied as one line. -->
+							<p
+								class="text-muted-foreground mt-1 pl-5 text-xs tabular-nums"
+								title={runTimes(phase)}
+							>
+								{[
+									phase.tasksTotal
+										? `${phase.tasksSucceeded ?? 0} of ${phase.tasksTotal} tasks completed`
+										: null,
+									elapsed
+								]
+									.filter(Boolean)
+									.join(' · ')}
 							</p>
 						{/if}
 
 						{#if phase.tasks?.length}
 							<ul class="mt-2 space-y-1 border-t pt-2 pl-5" aria-label={`${phase.label} tasks`}>
 								{#each phase.tasks as task (task.key)}
+									{@const duration = runDuration(task, now)}
 									<li class="flex items-start gap-2 text-xs">
 										<span
 											class={`mt-1.5 size-2 shrink-0 rounded-full ${conditionDotClass(statusCondition(task.status))}`}
 										></span>
 										<span class="min-w-0 flex-1">
-											<span class="text-foreground block truncate capitalize">{task.label}</span>
-											<span class="text-muted-foreground">
+											<!-- No `capitalize`: these labels are written, not derived from a
+												 node_ref, and that class title-cased every word of them. -->
+											<span class="text-foreground block truncate">{task.label}</span>
+											<span class="text-muted-foreground" title={runTimes(task)}>
 												{runLabel(task.status)}
-												{#if task.attempt}
+												{#if duration}
+													· <span class="tabular-nums">{duration}</span>{/if}
+												<!-- A retry is worth saying; "Attempt 1" is every row saying
+													 nothing at all. -->
+												{#if (task.attempt ?? 0) > 1}
 													· Attempt {task.attempt}{/if}
-												{#if task.required === false}
-													· Optional{/if}
+												<!-- No `required` badge. It says what a failure would do to the
+													 PHASE, and the phase row above already shows what it did:
+													 "Optional" on a succeeded row restated the task's kind (every
+													 indicator task is non-required), and on a failed row it
+													 narrated an outcome the reader can see. Nothing to add until
+													 `is_critical` makes some indicators required — then the fact
+													 worth printing is on the REQUIRED one, before it fails. -->
 											</span>
 											{#if task.error}
 												<span class="text-destructive mt-0.5 block">{task.error}</span>
