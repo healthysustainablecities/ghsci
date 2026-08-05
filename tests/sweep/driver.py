@@ -196,11 +196,6 @@ def run_case(
 
     config = build_config(region, variant)
     seed_draft(client, pid, config)
-    summary = client.get(f"/api/v1/projects/{pid}/draft")
-    if summary.status_code == 200:
-        # A colliding codename is silently uniquified, so what the project has
-        # is not necessarily what we sent.
-        record.codename = str(summary.json().get("codename") or "")
 
     # `force` replans every phase regardless of freshness; it does NOT re-fetch
     # sources. That distinction is the whole reason `refresh` is never sent:
@@ -270,11 +265,6 @@ def collect_outputs(client: httpx.Client, pid: str, record: CaseRecord) -> None:
     record.layers = _collect_layers(client, pid)
     if record.status != "succeeded":
         record.diagnostics = _collect_diagnostics(client, record)
-    usage = _get_json(client, "/api/v1/system/storage")
-    if usage is not None:
-        record.storage_bytes = usage.get("total_bytes")
-        record.storage_warnings = [str(w) for w in usage.get("warnings", [])]
-
     health = _get_json(client, "/api/v1/health")
     if health is not None:
         record.server_code_version = health.get("code_version")
@@ -372,7 +362,6 @@ def _collect_layers(client: httpx.Client, pid: str) -> list[LayerSummary]:
     for entry in manifest.get("layers", []):
         summary = LayerSummary(
             type_slug=entry.get("type_slug", "?"),
-            transport=entry.get("transport"),
             count=int(entry.get("count") or 0),
         )
         _fill_geojson_bbox(client, pid, summary)
