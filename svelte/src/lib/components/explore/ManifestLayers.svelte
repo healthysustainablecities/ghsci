@@ -83,11 +83,7 @@
 				 boundary + dashed acquisition halo — the SAME pair the Region settings
 				 preview draws, instead of a generic single line. Turning Region on in the
 				 input layers shows the whole depiction; there is no half a region. -->
-			<AoiLayer
-				{projectId}
-				enabled={regionFetchable}
-				fallbackGeometry={regionFallbackGeometry}
-			/>
+			<AoiLayer {projectId} enabled={regionFetchable} fallbackGeometry={regionFallbackGeometry} />
 		{:else if layer.transport === 'geojson'}
 			<GeoJsonLayer {projectId} {layer} />
 		{:else if layer.transport === 'mvt'}
