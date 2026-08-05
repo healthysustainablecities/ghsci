@@ -41,8 +41,8 @@ from ghsci.api import maintenance_service as svc
 from ghsci.api.errors import MaintenanceSafetyError
 from ghsci.api.maintenance_service import ResetTarget
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.duckdb.connection import database_has_lock_conflict
 from ghsci.storage.lifecycle_lock import LifecycleLock, LifecycleLockError
+from ghsci.storage.project_lease import probe
 
 
 def _human(n: int) -> str:
@@ -55,22 +55,33 @@ def _human(n: int) -> str:
 
 
 def _probe_db_locks(storage: object) -> list[str]:
-    """Probe the global DB + project DBs through the storage-layer lock helper.
+    """Report which project databases are currently owned, and by whom.
 
     Project files are enumerated from the known
     ``<project_db_dir>/<uuid>/project.duckdb`` layout, never a recursive glob.
+
+    This reads the advisory lease rather than trying to open the database. The
+    previous probe called ``duckdb.connect`` — a read-*write* open — so the tool
+    whose entire job was to check whether anyone was using a project took the file
+    from them to find out, and could itself lose an in-flight apply. A lease probe
+    creates nothing, opens nothing, and names the holding PID.
+
+    The global database is covered by the exclusive lifecycle lock the caller
+    already takes, which is what proves no API process is running; workers hold no
+    lifecycle lock (they never construct ``DuckdbBackend``), so their per-project
+    leases are what makes them visible here.
     """
-    candidates: list[Path] = [Path(storage.global_db_path)]  # type: ignore[attr-defined]
     project_root = Path(storage.project_db_dir)  # type: ignore[attr-defined]
-    if project_root.is_dir():
-        for child in sorted(project_root.iterdir()):
-            db = child / "project.duckdb"
-            if db.is_file():
-                candidates.append(db)
+    if not project_root.is_dir():
+        return []
     locked: list[str] = []
-    for db in candidates:
-        if database_has_lock_conflict(db):
-            locked.append(str(db))
+    for child in sorted(project_root.iterdir()):
+        db = child / "project.duckdb"
+        if not db.is_file():
+            continue
+        holder = probe(db)
+        if holder is not None:
+            locked.append(f"{db} ({holder.describe()})")
     return locked
 
 

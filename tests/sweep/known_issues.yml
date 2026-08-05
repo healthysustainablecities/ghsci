@@ -1,0 +1,34 @@
+# Accepted sweep failures, with an owner and an expiry date.
+#
+# Nine unfamiliar cities against live upstreams will sometimes fail for reasons
+# that are real but not ours: a Geofabrik extract republished mid-run, a GHSL
+# tile moved, a boundary retagged in OSM, a POI layer that genuinely thinned out
+# because mappers removed things. Without a place to record "known, here is why,
+# here is who owns it", every weekly run turns into an archaeology session and
+# within a month nobody reads the result. That is how sweeps die.
+#
+# Matching: `region_key`, `variant` and `invariant` all default to `*`, which
+# matches anything. A whole region can be waived during an upstream outage
+# without enumerating every check that breaks.
+#
+# THE EXPIRY IS THE POINT. An open-ended waiver is just permanent silence with
+# extra steps, so an EXPIRED entry FAILS the sweep and forces a decision: fix
+# it, or consciously extend it with a fresh reason. Never write a date years
+# out — if it is not worth revisiting within a release cycle or two, it is not
+# a known issue, it is a decision that belongs in the corpus or the code.
+#
+# `owner` is a person, not a team. Unowned waivers are never revisited.
+#
+# Example (delete when a real entry lands):
+#
+# - region_key: podgorica
+#   variant: baseline
+#   invariant: loader_outputs_meet_corpus_expectations
+#   reason: >-
+#     Upstream OSM open_space coverage for Podgorica dropped below the committed
+#     floor after a mapper removed several unverified leisure=park polygons.
+#     Re-baseline the floor once the data settles.
+#   owner: rossano
+#   expires_on: 2026-10-01
+
+[]

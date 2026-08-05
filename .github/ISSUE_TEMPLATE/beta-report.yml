@@ -57,6 +57,18 @@ body:
       required: true
 
   - type: dropdown
+    id: reproducible
+    attributes:
+      label: Does it happen again when you retry?
+      description: '"Once, and never since" is still worth reporting, as long as you say so.'
+      options:
+        - Yes, every time
+        - No, it happened once
+        - I did not try
+    validations:
+      required: true
+
+  - type: dropdown
     id: severity
     attributes:
       label: How bad was it, for you, this time?
