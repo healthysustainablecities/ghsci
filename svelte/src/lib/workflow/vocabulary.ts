@@ -39,6 +39,43 @@ export function phaseActivity(phaseKey: string | null | undefined): string {
 	return PHASES[phaseKey as keyof typeof PHASES]?.active ?? '';
 }
 
+/** What a data-preparation task builds, keyed by the loader's integration role —
+ *  the middle segment of a `provider.role.step|step` node_ref.
+ *
+ *  The inspector used to print the whole node_ref with its underscores swapped
+ *  for spaces, so the panel read "OpenStreetMap.Osm.Raw Fetch|Standardize To Ge…"
+ *  — the pipeline's addressing scheme, truncated. Provider and transformation
+ *  steps are how the orchestrator finds the loader; the role is the only part
+ *  that names the dataset the user is waiting for. */
+const DATASETS: Record<string, string> = {
+	gtfs: 'Transit schedules',
+	network: 'Street network',
+	open_space: 'Open space',
+	osm: 'OpenStreetMap extract',
+	poi: 'Points of interest',
+	population: 'Population',
+	raster_grid: 'Population grid',
+	region: 'Study region',
+	sample_points: 'Sample points'
+};
+
+/** The dataset a `loader_step` task produces. Unknown roles — a loader added
+ *  after this table, or the `custom` role provisioning uses — fall back to the
+ *  role itself, unpicked from snake_case: worse than a curated name, still a
+ *  readable one, and it never leaks the provider or the step chain. */
+export function datasetName(nodeRef: string): string {
+	const role = nodeRef.split('.')[1] ?? nodeRef;
+	return DATASETS[role] ?? sentenceCase(role);
+}
+
+/** `raster_grid` → `Raster grid`. Sentence case, not the CSS `capitalize` the
+ *  inspector used: that title-cases every word AND cannot restore a lost
+ *  capital, which is how "OpenStreetMap" would come back as "Openstreetmap". */
+export function sentenceCase(value: string): string {
+	const words = value.replaceAll('_', ' ').replaceAll('-', ' ').trim();
+	return words ? words[0].toUpperCase() + words.slice(1) : value;
+}
+
 const RUN_LABELS: Record<string, string> = {
 	not_started: 'Not started',
 	pending: 'Planned',

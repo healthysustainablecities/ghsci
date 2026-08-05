@@ -1,12 +1,19 @@
 <script lang="ts">
 	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import { Progress } from '$lib/components/ui/progress';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { cn } from '$lib/utils';
 	import { ChevronDown, ChevronRight, Play, Square } from '@lucide/svelte';
 	import { DropdownMenu } from 'bits-ui';
 	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
 	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
-	import { phaseState, type WorkflowBarAction, type WorkflowPhaseView } from './model';
+	import {
+		phaseState,
+		runDuration,
+		runTimes,
+		type WorkflowBarAction,
+		type WorkflowPhaseView
+	} from './model';
 
 	let {
 		title = 'Workflow',
@@ -36,6 +43,16 @@
 	);
 	const phaseActions = $derived(phases.filter((phase) => phase.action));
 
+	// The clock ticks locally rather than arriving with the 1.5s poll: the phase's
+	// start instant is fixed, so elapsed time is derivable, and a duration that
+	// advanced in 1.5s jumps would read as a stuttering timer.
+	let now = $state(Date.now());
+	$effect(() => {
+		if (!activePhase?.startedAt) return;
+		const tick = setInterval(() => (now = Date.now()), 1000);
+		return () => clearInterval(tick);
+	});
+
 	function runPhase(phase: WorkflowPhaseView) {
 		if (phase.action?.disabled || !onPhaseAction) return;
 		void onPhaseAction(phase.key);
@@ -52,13 +69,29 @@
 		<ol class="flex min-w-max items-center gap-1.5" aria-label="Workflow phases">
 			{#each phases as phase, index (phase.key)}
 				{@const state = phaseState(phase)}
+				{@const duration = runDuration(phase, now)}
 				<li class="flex items-center gap-1.5">
 					{#if index > 0}
-						<ChevronRight class="text-muted-foreground/40 size-3.5" aria-hidden="true" />
+						<!-- A stepper rail, not a breadcrumb chevron: `>` says "then", a
+							 connector that fills once the phase behind it has finished says
+							 how far the run has actually got. Neutral on purpose — the dots
+							 carry condition, and a coloured rail would read as a verdict on
+							 the phase behind it, which "finished" is not: a failed phase has
+							 a `completedAt` too. -->
+						{@const traversed = Boolean(phases[index - 1].completedAt)}
+						<span
+							class={`h-px w-8 shrink-0 ${traversed ? 'bg-muted-foreground/50' : 'bg-border'}`}
+							aria-hidden="true"
+						></span>
 					{/if}
-					<span
-						class={`size-2 shrink-0 rounded-full ${conditionDotClass(state.condition)} ${phase === activePhase ? 'animate-pulse ring-2 ring-blue-500/20' : ''}`}
-					></span>
+					{#if phase === activePhase}
+						<!-- The app's one running indicator, same as the top bar's run pill —
+							 a pulsing dot reads as a status colour, not as work in flight. -->
+						<Spinner class={`size-3.5 ${conditionTextClass(state.condition)}`} aria-hidden="true" />
+					{:else}
+						<span class={`size-2 shrink-0 rounded-full ${conditionDotClass(state.condition)}`}
+						></span>
+					{/if}
 					<span class="text-foreground text-sm font-medium whitespace-nowrap">{phase.label}</span>
 					{#if phase === activePhase}
 						<!-- The one live region for run progress. It announces the PHASE and its
@@ -79,10 +112,29 @@
 								{/if}
 							</span>
 						</div>
+						{#if duration}
+							<!-- Outside the live region on purpose: a value that changes every
+								 second inside `aria-live` is announced every second. The region
+								 above already carries the phase and its tally. -->
+							<span class="text-muted-foreground text-xs tabular-nums" aria-hidden="true">
+								{duration}
+							</span>
+						{/if}
 					{:else}
 						<span class={`hidden text-xs sm:inline ${conditionTextClass(state.condition)}`}>
 							{state.label}
 						</span>
+						{#if duration}
+							<!-- Total run time of a finished phase. Same `runDuration` the
+								 inspector rows use, so the two never disagree. Muted and
+								 responsive-hidden alongside the status word it trails. -->
+							<span
+								class="text-muted-foreground/70 hidden text-xs tabular-nums sm:inline"
+								title={runTimes(phase)}
+							>
+								{duration}
+							</span>
+						{/if}
 					{/if}
 				</li>
 			{/each}

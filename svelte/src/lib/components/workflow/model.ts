@@ -29,6 +29,10 @@ export type WorkflowPhaseView = {
 	tasksSucceeded?: number;
 	warningCount?: number;
 	error?: string | null;
+	/** ISO instants the phase began and stopped executing; each absent until it
+	 *  happens. Same pair as a task carries — {@link runDuration} reads either. */
+	startedAt?: string | null;
+	completedAt?: string | null;
 	tasks?: ReadonlyArray<WorkflowTaskView>;
 	action?: WorkflowPhaseAction | null;
 };
@@ -39,7 +43,8 @@ export type WorkflowTaskView = {
 	status: string;
 	kind?: string;
 	attempt?: number;
-	required?: boolean;
+	startedAt?: string | null;
+	completedAt?: string | null;
 	error?: string | null;
 };
 
@@ -72,3 +77,50 @@ export function phaseState(phase: { status: string; freshness?: string }): {
 
 const EXECUTING = new Set(['ready', 'running', 'cancelling']);
 const ABANDONED = new Set(['failed', 'cancelled']);
+
+/** Elapsed run time as `m:ss`, or `h:mm:ss` once it has been going an hour.
+ *
+ * These phases routinely run for tens of minutes, so the hour field is not
+ * hypothetical. Sub-second precision is: the value re-renders once a second.
+ * Returns null for a phase that has not started, or a clock/timezone skew that
+ * puts its start in the future — showing a negative or wildly large duration
+ * would be worse than showing none. */
+export function formatElapsed(startedAt: string | null | undefined, now: number): string | null {
+	if (!startedAt) return null;
+	const start = Date.parse(startedAt);
+	if (Number.isNaN(start) || Number.isNaN(now)) return null;
+	const total = Math.floor((now - start) / 1000);
+	if (total < 0) return null;
+	const seconds = String(total % 60).padStart(2, '0');
+	const minutes = Math.floor(total / 60) % 60;
+	const hours = Math.floor(total / 3600);
+	return hours
+		? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
+		: `${minutes}:${seconds}`;
+}
+
+/** Anything the inspector times: a task, or the phase containing it. */
+type Timed = { startedAt?: string | null; completedAt?: string | null };
+
+/** How long it has been running, or how long it took — the same reading either
+ *  way, so a row does not change shape the moment it finishes. Null until it
+ *  starts: a planned task, or a phase still waiting its turn, has no clock. */
+export function runDuration(run: Timed, now: number): string | null {
+	if (!run.startedAt) return null;
+	return formatElapsed(run.startedAt, run.completedAt ? Date.parse(run.completedAt) : now);
+}
+
+/** The wall-clock times behind the duration, for the row's tooltip. The panel is
+ *  384px wide — the duration answers "is this stuck?" inline, and the timestamps
+ *  that answer "when exactly?" stay out of the way until asked for. */
+export function runTimes(run: Timed): string | undefined {
+	const clock = (value: string | null | undefined): string | null => {
+		if (!value) return null;
+		const parsed = new Date(value);
+		return Number.isNaN(parsed.getTime()) ? null : parsed.toLocaleTimeString();
+	};
+	const started = clock(run.startedAt);
+	if (!started) return undefined;
+	const finished = clock(run.completedAt);
+	return finished ? `Started ${started} · Finished ${finished}` : `Started ${started}`;
+}

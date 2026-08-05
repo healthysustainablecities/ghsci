@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
 	PHASES,
 	REASONS,
+	datasetName,
 	freshnessLabel,
 	phaseActivity,
 	phaseName,
 	runLabel,
+	sentenceCase,
 	statusCondition,
 	type ReasonCode
 } from './vocabulary';
@@ -120,5 +122,33 @@ describe('reasons', () => {
 			expect(REASONS[code], code).toBeTruthy();
 		}
 		expect(Object.keys(REASONS).sort()).toEqual([...ALL_REASONS].sort());
+	});
+});
+
+// The inspector printed the node_ref itself — `OpenStreetMap.osm.raw_fetch|
+// standardize_to_geoparquet` with its underscores swapped for spaces, truncated
+// at the panel edge. Provider and step chain are addressing; the role is the name.
+describe('datasetName reads the dataset out of a loader node_ref', () => {
+	it('names the dataset, dropping the provider and the step chain', () => {
+		expect(datasetName('OpenStreetMap.osm.raw_fetch|standardize_to_geoparquet')).toBe(
+			'OpenStreetMap extract'
+		);
+		expect(datasetName('derived.sample_points.derive')).toBe('Sample points');
+		expect(datasetName('derived.gtfs.derive')).toBe('Transit schedules');
+	});
+
+	// A loader added after this table must still produce a readable row, and must
+	// not fall back to printing the provider or the steps.
+	it('falls back to the role in sentence case, never the whole ref', () => {
+		expect(datasetName('derived.air_quality.derive')).toBe('Air quality');
+		expect(datasetName('malformed')).toBe('Malformed');
+	});
+});
+
+describe('sentenceCase', () => {
+	it('capitalises once and unpicks separators', () => {
+		expect(sentenceCase('raster_grid')).toBe('Raster grid');
+		expect(sentenceCase('open-space')).toBe('Open space');
+		expect(sentenceCase('')).toBe('');
 	});
 });
