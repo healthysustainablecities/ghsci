@@ -69,6 +69,8 @@ STRUCTURED_LOG_FIELDS: tuple[str, ...] = (
     "retryable",
     "indicator_slug",
     "out_of_bounds_count",
+    "input_bytes",
+    "output_bytes",
 )
 
 # ``default=None`` not ``{}``: a mutable ContextVar default is shared across all

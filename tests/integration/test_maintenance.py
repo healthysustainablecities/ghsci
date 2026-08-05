@@ -112,7 +112,17 @@ def test_reset_project_wipes_data_but_keeps_config(
     # Data GONE: runs/tasks cleared, per-project DB + artifacts removed, cache evicted.
     assert backend.run.list_for_project(pid) == []
     assert pid not in backend._project_backends  # noqa: SLF001
-    assert not project_dir.exists()
+    assert not (project_dir / "project.duckdb").exists()
+    # The directory itself survives, holding only the ownership lock sidecars.
+    # Deliberate: an `flock` lives on an inode, so unlinking a lock file leaves
+    # its holder locking an unnamed inode while the next acquirer creates a fresh
+    # one and excludes nobody — two owners, no error. The project keeps its
+    # identity across a reset, so its locks must keep theirs. (And we are holding
+    # the maintenance lease on one of these files as this runs.)
+    assert {p.name for p in project_dir.iterdir()} <= {
+        "project.duckdb.ghsci-owner.lock",
+        "project.duckdb.ghsci-handoff.lock",
+    }
     assert not artifact_dir.exists()
     # Materialized Explore manifest cleared from the global DB (no orphan).
     assert backend.project_layers_manifest.get(pid) is None

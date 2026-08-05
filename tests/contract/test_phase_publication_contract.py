@@ -19,10 +19,11 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci.storage.errors import DbLockedError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
-from ghsci.workflow.publication import PhasePublisher
+from ghsci.workflow.publication import MAX_PUBLICATION_ATTEMPTS, PhasePublisher
 from ghsci.workflow.registry import build_default_registry
 from tests._support.duckdb_backend import duckdb_backend
 
@@ -565,3 +566,83 @@ def test_an_event_append_failure_does_not_lose_the_publication(
     stored = plane.workflow.get_phase(phase.id)
     assert stored is not None
     assert stored.publication_status == "published"
+
+
+# --- A busy database is not a failed publication ----------------------
+
+
+def test_a_locked_project_database_does_not_burn_the_durable_attempt_budget(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """The regression that quietly destroyed finished work.
+
+    ``increment_publication_attempts`` is DURABLE, and the sweep runs every two
+    seconds — so treating a lock as a failure spent a phase's whole allowance of
+    8 in about 16 seconds and marked a perfectly good output permanently
+    ``failed``. Nothing was wrong except the timing: an apply worker held the
+    file, and the very next sweep would have found it free.
+
+    A lock must therefore leave the row untouched, and keep leaving it untouched
+    however long the worker takes.
+    """
+    workflow = _workflow(plane, project)
+    phase = _phase(plane, workflow.id, DATA)
+    plane.workflow.set_publication_status(phase.id, status="pending")
+
+    def locked(_project_id: str) -> Any:
+        raise DbLockedError("project database is locked by another process")
+
+    publisher = PhasePublisher(
+        workflows=plane.workflow,
+        outputs=plane.phase_output,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        markers_for=locked,
+        now=lambda: NOW,
+    )
+
+    for _ in range(MAX_PUBLICATION_ATTEMPTS + 4):
+        assert publisher.reconcile() == 0
+
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.publication_attempts == 0, "a lock is not an attempt"
+    assert stored.publication_status == "pending", (
+        "a busy database must never abandon a succeeded phase's publication"
+    )
+
+
+def test_a_deterministic_failure_still_counts_against_the_budget(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """The other half: the durable bound must still work.
+
+    Exempting locks is only safe because everything else still counts — a
+    genuinely broken commit has to become a visible failure rather than looping
+    on the sweep forever.
+    """
+    workflow = _workflow(plane, project)
+    phase = _phase(plane, workflow.id, DATA)
+    plane.workflow.set_publication_status(phase.id, status="pending")
+
+    publisher = PhasePublisher(
+        workflows=plane.workflow,
+        outputs=plane.phase_output,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        markers_for=lambda _project_id: (_ for _ in ()).throw(
+            RuntimeError("commit is broken")
+        ),
+        now=lambda: NOW,
+    )
+
+    for _ in range(MAX_PUBLICATION_ATTEMPTS):
+        publisher.reconcile()
+
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.publication_status == "failed"

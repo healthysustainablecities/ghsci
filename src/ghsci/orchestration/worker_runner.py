@@ -484,6 +484,7 @@ def spawn_worker(
     bus: Any | None,
     on_done: Callable[[WorkerHandle], None] | None = None,
     timeout_s: float | None = None,
+    inherit_fds: tuple[int, ...] = (),
     _argv: list[str] | None = None,
 ) -> WorkerHandle:
     """Launch ``python -m ghsci.orchestration.worker`` for ``job`` and start its
@@ -496,6 +497,13 @@ def spawn_worker(
     whose write end the API keeps open: if the API dies for any reason the kernel
     closes that end, the worker reads EOF and exits, so it can never orphan while
     holding the project-DB lock. ``WorkerHandle`` owns the write end.
+
+    ``inherit_fds`` are extra descriptors handed to the child and then forgotten by
+    this process. Today that is the launcher's project-database claim: an ``flock``
+    lives on the open file description, so passing the descriptor transfers the
+    claim without a moment's gap and lets the kernel drop it when the worker exits.
+    Deliberately not announced through the environment — the worker never needs to
+    name it, and Python will not close a descriptor it has no object for.
 
     ``_argv`` overrides the worker command (tests use a fake worker process).
     """
@@ -540,7 +548,7 @@ def spawn_worker(
             stderr=subprocess.STDOUT,
             # Inherit the IPC write end + the liveness READ end. NOT life_w: if the
             # child held a write end, EOF would never fire when the API alone dies.
-            pass_fds=(write_fd, life_r),
+            pass_fds=(write_fd, life_r, *inherit_fds),
             # Own session/process group: insulates the worker from terminal/`make`
             # signals and lets WorkerHandle reap it (and native children) via killpg.
             start_new_session=True,
@@ -645,6 +653,7 @@ class WorkerSupervisor:
         backend: OrchestrationProgressBackend,
         bus: Any | None,
         timeout_s: float | None = None,
+        inherit_fds: tuple[int, ...] = (),
         on_exit: Callable[[WorkerHandle], None] | None = None,
     ) -> WorkerHandle:
         """Spawn + track an apply worker. The handle removes itself from the map
@@ -664,7 +673,12 @@ class WorkerSupervisor:
                 on_exit(handle)
 
         handle = self._spawn(
-            job, backend=backend, bus=bus, on_done=_done, timeout_s=timeout_s
+            job,
+            backend=backend,
+            bus=bus,
+            on_done=_done,
+            timeout_s=timeout_s,
+            inherit_fds=inherit_fds,
         )
         with self._lock:
             # Completion-before-registration guard: ``spawn_worker`` starts the

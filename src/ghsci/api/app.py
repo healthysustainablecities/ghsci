@@ -15,6 +15,7 @@ Two entry points:
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -80,6 +81,7 @@ from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
 from ghsci.caching import get_cache
+from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.observability import configure_logging
 from ghsci.orchestration import (
     InMemoryLineageEmitter,
@@ -88,16 +90,81 @@ from ghsci.orchestration import (
     build_lineage_emitter,
 )
 from ghsci.orchestration.worker_runner import WorkerSupervisor
+from ghsci.redaction import Redactor
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
+from ghsci.storage import project_lease
+from ghsci.storage.duckdb.backend import _resolve_project_path
 from ghsci.storage.errors import NotFoundError, StorageError
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.incident import IncidentWrite
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
     UnknownSnapshotError,
 )
 from ghsci.storage.manager import StorageManager
+
+_log = logging.getLogger("ghsci.api.app")
+
+
+def _warn_about_foreign_project_leases(
+    app: FastAPI, deployment: DeploymentConfig, control_plane: Any
+) -> None:
+    """Report, at boot, any project database owned by a process that is not us.
+
+    Normally there is none: a worker watches a liveness pipe and exits the moment
+    its parent dies, so a `uvicorn --reload` restart leaves nothing behind. But
+    "normally" is not "always" — a worker mid-syscall can outlive the restart by a
+    moment — and this is the one condition that makes a project inexplicably
+    refuse to open. Saying so at startup, with the PID, turns a mystery into a
+    one-line diagnosis.
+
+    Deliberately does NOT kill the holder. PIDs are recycled, so signalling one we
+    only inferred from a lock file risks killing something unrelated; and the
+    process either finishes its run (fine) or exits on its liveness pipe (fine).
+    Recorded on ``app.state`` so a health probe can surface it.
+    """
+    # Locks are the whole safety story here, so a filesystem that cannot hold one
+    # has to be said out loud. Loud rather than fatal: refusing to boot would strand
+    # an operator whose deployment has worked so far, and the risk only bites when
+    # two processes contend.
+    unsafe = project_lease.network_filesystem_warning(deployment.storage.data_dir)
+    if unsafe is not None:
+        _log.error(
+            "data_dir is on a %s filesystem; DuckDB and flock locking are "
+            "unreliable there, so two processes may write one project database. "
+            "Move storage to a local disk.",
+            unsafe,
+            extra={"event": "unsafe_storage_filesystem", "component": "api"},
+        )
+
+    foreign: dict[str, str] = {}
+    try:
+        projects = control_plane.project_config.list_projects()
+    except Exception:  # noqa: BLE001 - never block startup on a diagnostic
+        return
+    for record in projects:
+        try:
+            holder = project_lease.probe(_resolve_project_path(deployment, record.id))
+        except Exception:  # noqa: BLE001
+            continue
+        if holder is None:
+            continue
+        foreign[str(record.id)] = holder.describe()
+        _log.warning(
+            "project %s database is held by another process at startup: %s",
+            record.id,
+            holder.describe(),
+            extra={
+                "event": "foreign_project_lease_at_startup",
+                "component": "api",
+                "retryable": True,
+            },
+        )
+    app.state.foreign_project_leases = foreign
+
 
 _DEFAULT_CORS = CorsSettings()
 _ALLOW_HEADERS = [
@@ -523,7 +590,6 @@ def create_app_from_deployment(
     # fail clearly, which beats a router that silently is not there.
     from ghsci.api.run_launcher import LaunchContext
     from ghsci.code_version import code_version
-    from ghsci.storage.ids import ProjectId
     from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.workflow.engine import WorkflowExecutionEngine
     from ghsci.workflow.launchers import make_launcher
@@ -593,6 +659,21 @@ def create_app_from_deployment(
         ),
     )
 
+    publication_failures = FailureEnvelopeFactory(
+        redactor=Redactor(deployment.storage.data_dir),
+        runtime_manifest=dict,
+    )
+    """Publication failures need an incident like any other failure.
+
+    Task failures record one through ``WorkflowProgressBackend``; publication
+    ran outside that path and recorded nothing, so a workflow could fail with
+    ``incident_count: 0`` and the failure UI — ``GET /runs/{id}/diagnostics``,
+    the one surface built to explain a failure to a non-developer — had nothing
+    at all to show. Observed for real: a 36-minute run whose data preparation
+    succeeded reported only "failed", with the cause visible solely in the
+    server log.
+    """
+
     def _publish_phase(workflow: Any, phase: Any) -> None:
         """Publish one succeeded phase.
 
@@ -606,19 +687,55 @@ def create_app_from_deployment(
         implementation = registry.get(phase.phase_key, version=phase.phase_version)
         assert implementation.output_validator is not None
         validation = implementation.output_validator(workflow=workflow, phase=phase)
-        publisher.publish(
-            phase,
-            project_id=workflow.project_id,
-            scenario_id=workflow.scenario_id,
-            scenario_key=workflow.scenario_key,
-            input_fingerprint=phase.desired_input_fingerprint or "",
-            validation_result=validation,
-            invalidates=list(
-                registry.pinned_descendants(
-                    workflow.workflow_definition_json, phase.phase_key
+        try:
+            publisher.publish(
+                phase,
+                project_id=workflow.project_id,
+                scenario_id=workflow.scenario_id,
+                scenario_key=workflow.scenario_key,
+                input_fingerprint=phase.desired_input_fingerprint or "",
+                validation_result=validation,
+                invalidates=list(
+                    registry.pinned_descendants(
+                        workflow.workflow_definition_json, phase.phase_key
+                    )
+                ),
+            )
+        except Exception as exc:
+            # Recorded here rather than in the engine: this is where the project
+            # id lives, and the engine deliberately knows nothing about opening
+            # project databases. Re-raised unchanged — the engine still decides
+            # whether the failure is deferrable, retryable or terminal.
+            _record_publication_incident(workflow, phase, exc)
+            raise
+
+    def _record_publication_incident(workflow: Any, phase: Any, exc: Exception) -> None:
+        """Persist one incident for a failed publication. Never raises.
+
+        A failure while recording a failure must not replace the original, so
+        this swallows its own errors and leaves the real exception to propagate.
+        """
+        try:
+            envelope = publication_failures.from_exception(
+                exc,
+                component="workflow",
+                operation=f"publish:{phase.phase_key}",
+                diagnostic_context={
+                    "workflow_run_id": workflow.id,
+                    "phase_run_id": phase.id,
+                    "phase_key": phase.phase_key,
+                },
+            )
+            control_plane.incident.record(
+                IncidentWrite.from_envelope(
+                    envelope,
+                    project_id=workflow.project_id,
+                    code_version=code_version(),
+                    run_id=phase.id,
                 )
-            ),
-        )
+            )
+        except Exception:
+            _log.exception("failed to record a publication incident")
 
     app.state.workflow_engine = WorkflowExecutionEngine(
         workflows=control_plane.workflow,
@@ -655,12 +772,33 @@ def create_app_from_deployment(
         boot_id=app.state.process_boot_id,
         publish=_publish_phase,
     )
+
+    def _project_db_owned_elsewhere(project_id: str) -> bool:
+        """Whether some other process owns this project's database right now.
+
+        Read from the advisory lease, so it sees an apply worker that outlived a
+        previous API process — which the in-memory supervisor cannot, and which is
+        exactly the case that used to burn relaunch attempts against a project
+        that was busy rather than abandoned.
+        """
+        try:
+            return (
+                project_lease.probe(
+                    _resolve_project_path(deployment, ProjectId(UUID(project_id)))
+                )
+                is not None
+            )
+        except Exception:  # noqa: BLE001 - a probe must never break the sweep
+            return False
+
     app.state.workflow_reconciler = WorkflowReconciler(
         workflows=control_plane.workflow,
         engine=app.state.workflow_engine,
         publisher=publisher,
         boot_id=app.state.process_boot_id,
+        is_project_busy=_project_db_owned_elsewhere,
     )
+    _warn_about_foreign_project_leases(app, deployment, control_plane)
     # Deployment preflight: never resume a pinned workflow with a different
     # implementation. Keeping the service unready is safer than silently
     # changing semantics halfway through a durable request.

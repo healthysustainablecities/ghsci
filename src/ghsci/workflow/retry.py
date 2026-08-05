@@ -1,4 +1,4 @@
-"""Retry policy: whether to try again, and when.
+"""Retry policy for durable workflow *tasks*: whether to try again, and when.
 
 Pure decisions over a policy and an attempt number (ADR 0003 §18). No clock, no
 randomness of its own, no database — both are injected, because a backoff
@@ -8,36 +8,20 @@ Retryability is read from the incident the failure already produced
 (``incidents.retryable``, set by the diagnostics layer at the ``except`` site
 that knows what went wrong), not re-derived here. A second taxonomy would drift
 from the first, and the one nearer the failure is the one with the context.
+
+The *schedule* — ``RetryPolicy`` and the capped, full-jitter backoff curve — lives
+in ``ghsci.retrying`` and is shared with the in-process waiters (a worker taking a
+database lease, publication reclaiming one). What stays here is the part that is
+specific to a durable task: consulting the incident, and turning a delay into a
+``next_attempt_at`` timestamp the control plane can store.
 """
 
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-
-@dataclass(frozen=True)
-class RetryPolicy:
-    """How many times, how long between, and how long any one attempt may take."""
-
-    max_attempts: int = 3
-    initial_delay_seconds: float = 2.0
-    backoff_multiplier: float = 2.0
-    maximum_delay_seconds: float = 60.0
-    jitter: bool = True
-    timeout_seconds: float = 1800.0
-
-    def __post_init__(self) -> None:
-        if self.max_attempts < 1:
-            raise ValueError("max_attempts must be at least 1")
-        if self.initial_delay_seconds < 0:
-            raise ValueError("initial_delay_seconds must not be negative")
-        if self.backoff_multiplier < 1:
-            # Below 1 the delay shrinks with each failure, which turns a
-            # struggling dependency into a tighter and tighter loop.
-            raise ValueError("backoff_multiplier must be at least 1")
-
+from ghsci.retrying import RetryPolicy, backoff_delay_seconds
 
 # The default for anything that touches the network or a subprocess. A phase
 # takes ~15 minutes, so the timeout is generous by design: cutting a loader off
@@ -73,19 +57,12 @@ def next_attempt_at(
 ) -> datetime:
     """When the retry after ``attempt_number`` becomes due.
 
-    Exponential backoff, capped, with optional full jitter. Full jitter — a
-    uniform draw from ``[0, delay]`` rather than a wobble around it — because
-    the point is to break up simultaneous retries, and several workers that all
-    back off by *almost* the same amount still arrive together.
+    The delay itself is :func:`ghsci.retrying.backoff_delay_seconds` — the same
+    capped, full-jitter curve the in-process waiters use. This function only
+    anchors it to a timestamp the control plane can persist and sort on.
     """
 
-    delay = min(
-        policy.initial_delay_seconds
-        * (policy.backoff_multiplier ** max(0, attempt_number - 1)),
-        policy.maximum_delay_seconds,
-    )
-    if policy.jitter and delay > 0:
-        delay = (rand or random).uniform(0.0, delay)
+    delay = backoff_delay_seconds(policy, attempt_number=attempt_number, rand=rand)
     return now + timedelta(seconds=delay)
 
 
@@ -112,6 +89,9 @@ def has_timed_out(
 
 __all__ = [
     "DEFAULT_POLICY",
+    # Re-exported, not owned: it is defined in ``ghsci.retrying`` and appears in
+    # every signature below, so importing it from here stays correct. New code
+    # that only wants the policy should take it from ``ghsci.retrying`` directly.
     "RetryPolicy",
     "deadline_for",
     "has_timed_out",

@@ -22,12 +22,14 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci.settings import ProjectConfig
+from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.workflow import (
     PhaseOutputRepository,
     WorkflowRepository,
 )
+from ghsci.storage.project_lease import ProjectDbBusy
 from ghsci.workflow.registry import PhaseRegistry
 
 AnalysisStatus = Literal[
@@ -362,7 +364,14 @@ class AnalysisStateService:
         if indicator_state.status == "running":
             return indicator_state
         built = self._built_config(project_key) or draft_config
-        if not self._has_results(project_id, built):
+        stored = self._has_results(project_id, built)
+        if stored is None:
+            # Unreadable, not empty: the project database is owned by an apply
+            # worker. Report what the indicator component knows rather than
+            # asserting an absence we could not verify — the next poll, once the
+            # worker lets go, answers properly.
+            return indicator_state
+        if not stored:
             return _component("missing", reason_codes=["missing_indicator_results"])
         if indicator_state.status == "current":
             return indicator_state
@@ -407,8 +416,13 @@ class AnalysisStateService:
                 continue
         return None
 
-    def _has_results(self, project_id: ProjectId, config: ProjectConfig) -> bool:
+    def _has_results(self, project_id: ProjectId, config: ProjectConfig) -> bool | None:
         """Whether any indicator result set is actually stored for ``config``.
+
+        Three answers, not two: ``None`` means the question could not be asked
+        because another process owns the database. That is a different fact from
+        "no results", and conflating them is what made the analysis panel flicker
+        through `missing` for the length of every data preparation.
 
         Storage presence, not run history: Maintenance "Delete indicator
         results" leaves history behind after wiping the sets, and promising a
@@ -423,9 +437,18 @@ class AnalysisStateService:
                     scenario_id=None,
                 )
             )
+        except (DbLockedError, DbConnectionClosedError, ProjectDbBusy):
+            # Somebody else owns the project database — an apply worker, almost
+            # always. We did not learn that there are no results; we learned we
+            # cannot look. Saying "missing" here would blank the results panel for
+            # the length of a data preparation and then repopulate it, which reads
+            # as data loss. `None` means unknown, and the caller keeps whatever it
+            # last knew.
+            return None
         except Exception:
-            # A read model must never raise — it powers a GET. Absent/locked
-            # project DB → assume nothing is paintable rather than flapping.
+            # A read model must never raise — it powers a GET. Any other failure
+            # (an absent database, a corrupt row) genuinely means nothing is
+            # paintable.
             return False
 
     @staticmethod
