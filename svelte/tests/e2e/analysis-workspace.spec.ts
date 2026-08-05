@@ -400,4 +400,29 @@ test.describe('Analysis workspace', () => {
 		const runs = mutations.filter((m) => /\/(apply|analysis\/run|indicators\/run)/.test(m));
 		expect(runs, 'a tour must never launch a run').toEqual([]);
 	});
+
+	test('the workflow inspector closes from both of its buttons', async ({ page, project }) => {
+		// Regression, and it survived one wrong fix: closing wrote the panel-less URL
+		// with shallow routing's `replaceState`, which updates the address bar and
+		// `page.state` but NOT `page.url` — the value the open/closed derivation reads.
+		// The bar said the panel was gone and the panel stayed put, so Hide details,
+		// the ✕ and Escape (one handler between them) all read as dead. Only a real
+		// browser shows it: the component tier stubs `$app/navigation` and its
+		// `page.url` is a stand-in that no navigation drives.
+		const inspector = page.getByTestId('workflow-inspector');
+
+		// A DEEP-LINKED panel — what the project overview's "Inspect the failure"
+		// link opens. No history entry of our own, so closing cannot lean on Back.
+		await page.goto(`/projects/${project.id}/analysis?panel=workflow`);
+		await expect(inspector).toBeVisible();
+		await page.getByRole('button', { name: 'Close workflow details' }).click();
+		await expect(inspector).toBeHidden();
+		await expect(page).toHaveURL(/analysis(?!.*panel=workflow)/);
+
+		// And a LOCALLY opened one, closed from the bar that opened it.
+		await page.getByRole('button', { name: 'Details' }).click();
+		await expect(inspector).toBeVisible();
+		await page.getByRole('button', { name: 'Hide details' }).click();
+		await expect(inspector).toBeHidden();
+	});
 });
