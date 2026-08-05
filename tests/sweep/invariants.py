@@ -95,6 +95,13 @@ def values_within_declared_bounds(record: CaseRecord) -> InvariantResult:
     specs = {spec.slug: spec for spec in indicator_registry.all_specs()}
     problems: list[str] = []
     for summary in record.indicators:
+        if summary.error:
+            # Values that could not be read are not values that passed. Without
+            # this, a `/values` endpoint 409-ing past its retry budget leaves
+            # `non_null == 0`, the bounds loop skips the slug, and the case goes
+            # green having checked nothing.
+            problems.append(f"{summary.slug}: {summary.error}")
+            continue
         if summary.result_grain not in BOUNDS_CHECKED_GRAINS:
             continue
         spec = specs.get(summary.slug)
