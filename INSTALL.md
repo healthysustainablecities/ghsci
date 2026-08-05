@@ -1,0 +1,314 @@
+# Installing GHSCI
+
+Two ways in. They are not equivalent, so pick deliberately:
+
+| | **From source** (recommended) | **Docker** |
+|---|---|---|
+| Who it is for | Anyone running, deploying or developing GHSCI | Someone who wants a look without installing Python and Node |
+| You need | Python 3.12+, Node 22, git | Docker only |
+| Get | The whole toolchain — tests, linting, `make dev` hot reload | A running app |
+| Analysis speed | Native | Native on Linux; slower on macOS/Windows, where Docker runs a Linux VM |
+| Supported for deployment | Yes — [`docs/DEPLOY.md`](docs/DEPLOY.md) is written against it | Not the deployed shape; no TLS, no nginx, no release/rollback |
+
+**If you are unsure, use the source install.** It is the one the project tests,
+deploys and documents. Docker exists as a convenience and is a second-class path.
+
+---
+
+## Option A — from source
+
+### Prerequisites
+
+- **Python 3.12 or newer.** `python3 --version`. Older versions are rejected by
+  `pyproject.toml`, not merely untested.
+- **Node 22** (`svelte/.node-version`), for the frontend build only. Nothing at
+  runtime executes JavaScript.
+- **git**.
+- **Outbound internet.** DuckDB downloads its spatial extension on first run, and
+  geocoding, population and OpenStreetMap fetches all reach public services. On a
+  restricted network the API will not start — see [Troubleshooting](#troubleshooting).
+- **Optional: [tippecanoe](https://github.com/felt/tippecanoe) 2.x** on `PATH`.
+  Without it analysis is still correct; maps fall back to a slower dynamic-tile
+  path instead of build-once PMTiles.
+
+Roughly 2 GB of dependencies and 1–2 GB per analysed city.
+
+### Install
+
+```bash
+git clone https://github.com/healthysustainablecities/ghsci.git
+cd ghsci
+
+python3 -m venv .venv          # the Makefile expects it at .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+make install-dev               # = pip install -e .[test]
+
+npm --prefix svelte install
+```
+
+### Run it
+
+```bash
+make dev
+```
+
+This starts two processes — the API with auto-reload, and the Vite dev server that
+proxies `/api` to it. Open the URL it prints, **http://localhost:5180**. `Ctrl-C`
+stops both.
+
+The two-process split is a development convenience: Vite is what gives you hot
+reload. A *deployment* is one process (below).
+
+### Or run the built app
+
+One process, no Node, closest to how it is deployed:
+
+```bash
+make build     # compiles the SPA into svelte/build
+make run       # uvicorn serves the API and the SPA together
+```
+
+Open **http://localhost:8000**.
+
+`make build` is deliberately not a prerequisite of `make run` — a rebuild is
+seconds of Vite you do not want on every restart. A forgotten build cannot pass
+silently: `make run` sets `GHSCI_SERVER__SERVE_FRONTEND=true`, which turns a
+missing build into a startup failure.
+
+### Confirm it worked
+
+See [Verifying the install](#verifying-the-install).
+
+---
+
+## Option B — Docker
+
+A single image: uvicorn serving the API and the built SPA. There is no separate
+web container, no database container and no reverse proxy — the deployed shape is
+one process, and the image matches it.
+
+```bash
+git clone https://github.com/healthysustainablecities/ghsci.git
+cd ghsci
+
+docker compose up --build
+```
+
+Open **http://localhost:8000**. `docker compose down` stops it; the named volume
+survives, so your projects are still there next time.
+
+Without compose:
+
+```bash
+docker build -t ghsci .
+docker run --rm -p 8000:8000 -v ghsci-data:/data ghsci
+```
+
+The first build takes several minutes, most of it downloading the geospatial
+wheel stack. Rebuilds after a code change reuse that layer.
+
+The result is **1.4 GB on disk**, about **310 MB to pull** (layers ship
+compressed). Nearly all of it is the geospatial stack — pyarrow, scipy, DuckDB,
+and the GDAL/GEOS/PROJ that `rasterio` and `pyogrio` bundle. The image already
+drops the libraries' own test suites, `pip` and `setuptools`, so
+`docker exec … pip install` does not work inside it; build a derived image
+instead, as with tippecanoe below.
+
+### What is deliberately not in the image
+
+Both are fetched later, only if needed, rather than inflating every build:
+
+- **The DuckDB spatial extension** (~70 MB on disk). DuckDB fetches it on first
+  use and caches it under `/data`, so it is fetched once per volume — not once per
+  container, and not again when you rebuild the image. The **first container start
+  therefore needs internet**, and takes an extra few seconds.
+- **tippecanoe.** Optional; maps use the slower dynamic-tile path without it. To
+  add it, build a derived image:
+
+  ```dockerfile
+  FROM ghsci
+  USER root
+  RUN apt-get update && apt-get install -y --no-install-recommends \
+          build-essential git libsqlite3-dev zlib1g-dev \
+      && git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe /t \
+      && make -C /t -j"$(nproc)" && make -C /t install PREFIX=/usr/local \
+      && rm -rf /t /var/lib/apt/lists/*
+  USER ghsci
+  ```
+
+### Where your data lives
+
+Everything persistent — databases, uploads, caches, lineage — is under `/data`.
+`GHSCI_STORAGE__DATA_DIR` is the single knob: the database paths and cache
+directory all derive from it.
+
+Back up by copying the volume while no analysis is running.
+
+**Use a named volume, not a bind mount.** Docker seeds a fresh named volume with
+the image's ownership, so the non-root container user can write to it. A bind
+mount keeps the *host* directory's ownership, and the container cannot write.
+If you need a host path anyway, match the uid:
+
+```bash
+docker run --rm -p 8000:8000 -v "$PWD/ghsci-data:/data" --user "$(id -u):$(id -g)" ghsci
+```
+
+### Configuring the container
+
+Any `GHSCI_*` variable works as `-e` or in the compose `environment:` block —
+the [configuration reference](docs/architecture/CONFIGURATION_REFERENCE.md) lists
+them all. Two worth setting:
+
+```bash
+-e GHSCI_SERVER__ENABLE_DOCS=false      # if the host is reachable by anyone else
+-e GHSCI_GEOCODING__USER_AGENT="ghsci/0.1 (you@your-real-domain.org)"
+```
+
+Mind the spelling: a bad *field* in a real section stops the container at
+startup, but a bad *section* name is accepted and does nothing at all.
+
+### What Docker does not give you
+
+No TLS, no nginx, no immutable releases, no rollback, no watchdog. For a real
+deployment use the source install plus [`docs/DEPLOY.md`](docs/DEPLOY.md), which
+covers systemd, nginx, HTTPS and atomic release switching.
+
+---
+
+## Configuration
+
+Every setting has a working local default — configuring anything is optional for
+a local run.
+
+`make dev` and `make run` create `.env` from `.env.example` on first use. To do it
+by hand:
+
+```bash
+cp .env.example .env
+```
+
+One namespace: `GHSCI_<section>__<field>` (note the **double** underscore between
+section and field), read into `DeploymentConfig`.
+
+| Variable | Does |
+|---|---|
+| `GHSCI_STORAGE__DATA_DIR` | The single storage location (default `./data`). Database paths and the cache directory derive from it. |
+| `GHSCI_STORAGE__UPLOADS_DIR` | Sandbox root for user-supplied file paths. Required in production unless `GHSCI_STORAGE__ALLOW_UNRESTRICTED_UPLOADS=true`. |
+| `GHSCI_GEOCODING__USER_AGENT` | Sent to Nominatim. Set a real contact for anything beyond occasional searching — placeholder addresses are blocked. |
+| `GHSCI_SERVER__ENABLE_DOCS` | `/docs` and `/redoc`. Turn **off** on any reachable host: Swagger's "Try it out" issues real mutating requests and v1 ships no authentication. |
+| `GHSCI_SERVER__FRONTEND_DIR` | Where the built SPA is. `make run` sets it. |
+
+Two ways to misspell one of these, and they fail differently:
+
+- **Unknown field in a real section** — `GHSCI_STORAGE__DATA_DIRR` — fails at
+  startup with a validation error. Loud, which is what you want: a typo cannot
+  quietly un-set a security knob.
+- **Unknown section** — `GHSCI_LOG__LEVEL`, where the section is `logging` — is
+  **silently ignored**. Nothing fails, and nothing is configured.
+
+Full field-by-field reference:
+[`docs/architecture/CONFIGURATION_REFERENCE.md`](docs/architecture/CONFIGURATION_REFERENCE.md).
+
+---
+
+## Verifying the install
+
+1. **The API is alive.**
+
+   ```bash
+   curl http://localhost:8000/api/v1/health
+   ```
+
+   Expect `{"status":"ok","code_version":"..."}`. Use port 5180 under `make dev`.
+
+2. **The database works.** `curl http://localhost:8000/api/v1/ready` — this one
+   actually touches DuckDB. A `503` here with a healthy `/health` means storage is
+   busy or unavailable, not that the process is dead.
+
+3. **The UI renders.** Open the app. You should get a welcome screen offering to
+   explore the built-in Las Palmas example. If that renders, the whole thread —
+   browser, SPA, API, DuckDB — works.
+
+4. **The example opens.** Click into Las Palmas and read an indicator value. This
+   is seeded automatically and needs no analysis run.
+
+To go further, create a project for a city you know and run the analysis. Expect
+**about 15 minutes** for a city-sized region; that is normal, not a hang.
+
+---
+
+## Troubleshooting
+
+**`make dev` fails on port 5180.** The port is pinned deliberately so a clash
+fails loudly instead of silently drifting onto another project's dev server. Stop
+whatever holds it, or run `make stop` first.
+
+**The API will not start, complaining about the DuckDB spatial extension.**
+DuckDB downloads it on first run. On a restricted network, allow egress to
+`extensions.duckdb.org`, or pre-seed it:
+
+```bash
+.venv/bin/python -c "import duckdb; duckdb.connect(':memory:').execute('INSTALL spatial')"
+```
+
+**The API will not start: `PermissionError: ... 'logs'`.** `GHSCI_LINEAGE__FILE_PATH`
+defaults to the *relative* `logs/openlineage`. If the working directory is not
+writable, set it to an absolute path.
+
+**Startup fails with a validation error naming a `GHSCI_` variable.** Unknown
+variables are rejected, so this is usually a typo or a removed setting. Note the
+delimiter is a **double** underscore, and the logging section is `GHSCI_LOGGING__*`
+— `GHSCI_LOG__*` is not a valid prefix and is silently ignored.
+
+**Analysis fails to start, or the database seems locked.** DuckDB allows one
+writer per file, and an analysis worker holds that lock for its whole run. An
+orphaned worker from a previous session keeps it:
+
+```bash
+make stop      # stops the dev/run stack and any orphaned workers
+```
+
+**Place search returns nothing, or 403.** Nominatim blocks placeholder contact
+addresses. Set your own `GHSCI_GEOCODING__USER_AGENT` with a real address. The
+public endpoint is also capped at one request per second.
+
+**"Service unavailable" / 503 while someone else is working.** The API admits a
+bounded number of concurrent database requests and rejects the rest immediately
+rather than queueing them. Retry — nothing is lost.
+
+**Maps are slow.** tippecanoe is probably not installed, so tiles are generated
+dynamically instead of built once. See the prerequisites.
+
+**Docker: the container exits immediately.** Check `docker compose logs`. The
+usual cause is a `/data` permission problem from a bind mount — see
+[Where your data lives](#where-your-data-lives).
+
+---
+
+## Uninstalling and resetting
+
+**Delete all analysis data** (irreversible — every project, run and upload). Stop
+the API first; it dry-runs without `--yes`:
+
+```bash
+make reset-data                       # shows what it would delete
+make reset-data RESET_ARGS="--yes"    # actually deletes
+```
+
+**Remove a source install:** delete the clone. Nothing is installed outside it.
+
+**Remove the Docker install:**
+
+```bash
+docker compose down -v    # -v also destroys the data volume
+docker image rm ghsci
+```
+
+---
+
+## Next
+
+- [`README.md`](README.md) — what GHSCI is and how it is put together
+- [`docs/DEPLOY.md`](docs/DEPLOY.md) — running it on a server, with HTTPS
+- [`docs/architecture/README.md`](docs/architecture/README.md) — how it works inside
+- [`TESTING.md`](TESTING.md) — the closed-beta task script for evaluators

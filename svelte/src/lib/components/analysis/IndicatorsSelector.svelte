@@ -4,6 +4,7 @@
 	// on demand, following the combobox pattern used by map viewers.
 	import { Check, ChevronsUpDown, Search } from '@lucide/svelte';
 	import { Command, Popover } from 'bits-ui';
+	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
@@ -40,7 +41,7 @@
 	}
 </script>
 
-<div class="space-y-1.5" data-testid="indicator-selector">
+<div class="space-y-1.5" data-testid="indicator-selector" data-tour={TOUR_ANCHORS.indicator}>
 	<span class="text-muted-foreground block text-[11px] font-semibold tracking-wide uppercase">
 		Select an indicator
 	</span>

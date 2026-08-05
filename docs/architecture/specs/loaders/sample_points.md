@@ -14,7 +14,7 @@ parameters_fields:
   [analysis_region_record_ref, clip_to_grid_cells, dedup_coincident, exclude_open_space, feature_type_id, grid_crs, interval_m, origin_model, origin_pop_threshold, region_record_ref, source_record_ref_prefix]
 expectation_set: SamplePointExpectations
 expectation_fields:
-  [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
+  [expected_min_features, expected_min_observations, expected_min_relationships]
 ---
 
 # SamplePointLoader specification
@@ -135,8 +135,7 @@ The single `derive` step:
 `expected_min_relationships = 1` — a real-city apply produces tens of
 thousands of each, while synthetic micro-graph tests may produce only
 one or two; the gate is a backstop against an empty derivation.
-`expected_min_observations` and `suite_failure_threshold` keep their
-`ExpectationSet` defaults (`0`, `0.2`).
+`expected_min_observations` keeps its `ExpectationSet` default (`0`).
 
 ## 6. Error conditions
 

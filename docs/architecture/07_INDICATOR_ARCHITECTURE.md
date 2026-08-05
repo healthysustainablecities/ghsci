@@ -5,7 +5,7 @@ This document is the **hub** for the indicator subsystem. It states the system-l
 - [`08_INDICATOR_AUTHORING.md`](08_INDICATOR_AUTHORING.md) — how to add or change an indicator (the contributor surface).
 - [`09_INDICATOR_LIFECYCLE.md`](09_INDICATOR_LIFECYCLE.md) — catalog sync, deprecation, validation surfaces.
 - [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md) — planner, worker, kernel, materialization, failure semantics.
-- [`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md) — canonical roster of v1 indicators (**52 slugs, one unified set, no `__legacy` twins**: 10 accessibility producers — 8 `sp_distance_*_m` + 2 `sp_local_nh_avg_*` density — plus Family 1×8, Family 2-gc×2, Family 2-gc-d×1, Family 3×3, Family 4×11, Family 5×13, Family 6 covariates×4; the legacy↔modern method choice is a per-slug parameter defaulted to the published methodology); per-indicator inputs and producers.
+- [`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md) — canonical roster of v1 indicators (**55 slugs, one unified set, no `__legacy` twins**; the legacy↔modern method choice is a per-slug parameter defaulted to the published methodology); the per-family breakdown, per-indicator inputs and producers live there rather than being restated here.
 - [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md) — cross-cutting scenario story; v1 implements core behavior (data model, repository overlay, worker propagation, comparison endpoints).
 
 For canonical tables see [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md). For repository ports see [`03_STORAGE_ABSTRACTION.md`](03_STORAGE_ABSTRACTION.md). For vocabulary see [`01_TERMINOLOGY.md`](01_TERMINOLOGY.md). Do not redefine those terms here.
@@ -90,11 +90,15 @@ Full signature, examples, anti-patterns, and the contributor checklist are in [`
 
 The catalog is the **stable public contract** of the indicator subsystem. Everything that is not the kernel itself — frontend forms, notebook integrations, BI dashboards, third-party clients — consumes the catalog through one stable read API rather than reaching into repository methods or database tables directly.
 
-V1 endpoints (under `/api/v1/indicators`):
+Catalog-browse endpoints — **planned, not yet routed.** The registry is fully
+built and the project-scoped listing
+(`GET /api/v1/projects/{id}/indicators`, which reports per-project
+schedulability) is live, but no global browse route is wired; none of the three
+below appears in `openapi.json`. They are the target surface:
 
-- `GET /api/v1/indicators` — list active indicator definitions, with optional filters by `category`, `result_grain`, `computation_kind`.
-- `GET /api/v1/indicators/{slug}` — full definition for one indicator, including its typed inputs, parameter JSON Schema, materializations, and declared dependencies.
-- `GET /api/v1/indicators/{slug}/dependencies` — resolved upstream graph.
+- `GET /api/v1/indicators` *(planned)* — list active indicator definitions, with optional filters by `category`, `result_grain`, `computation_kind`.
+- `GET /api/v1/indicators/{slug}` *(planned)* — full definition for one indicator, including its typed inputs, parameter JSON Schema, materializations, and declared dependencies.
+- `GET /api/v1/indicators/{slug}/dependencies` *(planned)* — resolved upstream graph.
 
 The response shape is **generated from the same Pydantic v2 models** that the decorator consumes (see [`08_INDICATOR_AUTHORING.md`](08_INDICATOR_AUTHORING.md), "Indicator IDL"). The OpenAPI schema is generated; client SDKs (TypeScript for the SvelteKit frontend; Python for notebooks) are generated. Hand-coded catalog responses are forbidden because they always drift.
 

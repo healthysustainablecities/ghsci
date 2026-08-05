@@ -5,6 +5,7 @@
 	import { ChevronDown, ChevronRight, Play, Square } from '@lucide/svelte';
 	import { DropdownMenu } from 'bits-ui';
 	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
+	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
 	import { phaseState, type WorkflowBarAction, type WorkflowPhaseView } from './model';
 
 	let {
@@ -45,6 +46,7 @@
 	class="border-border bg-card/95 relative flex min-h-11 shrink-0 items-center gap-2 border-b px-3 py-1.5"
 	aria-label={title}
 	data-testid="workflow-status-bar"
+	data-tour={TOUR_ANCHORS.workflow}
 >
 	<div class="flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto">
 		<ol class="flex min-w-max items-center gap-1.5" aria-label="Workflow phases">
@@ -88,7 +90,7 @@
 	</div>
 
 	{#if action?.kind === 'run' && phaseActions.length}
-		<div class="flex shrink-0" data-slot="workflow-run-control">
+		<div class="flex shrink-0" data-slot="workflow-run-control" data-tour={TOUR_ANCHORS.run}>
 			<Button
 				size="xs"
 				class="rounded-r-none border-r-white/20"

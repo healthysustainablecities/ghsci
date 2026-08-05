@@ -204,8 +204,17 @@ class PhasePublisher:
                     # published. Back to not_required: the task frontier
                     # resumes and the phase publishes normally when it
                     # finishes.
+                    #
+                    # Compare-and-set on the status this sweep READ. Opening the
+                    # project database to look for the marker takes as long as
+                    # that database is busy, and a live publication can complete
+                    # inside that window — resetting on the stale snapshot would
+                    # record a published output as not_required and make the next
+                    # advance republish it.
                     self._workflows.set_publication_status(
-                        phase.id, status="not_required"
+                        phase.id,
+                        status="not_required",
+                        expected=phase.publication_status,
                     )
                     resolved += 1
                     continue

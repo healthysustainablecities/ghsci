@@ -822,9 +822,16 @@ class Orchestrator:
                         )
                     ] = slug
                 if not in_flight:
-                    if not ready:
-                        # Defensive: acyclic + prepared graphs always yield
-                        # ready or in-flight work while active.
+                    # Nothing running and nothing queued. That is the end of the
+                    # graph only if the sorter agrees: a whole generation can
+                    # resolve WITHOUT dispatching — every slug in it already
+                    # completed on a previous attempt (``completed_task_keys``)
+                    # or was skipped by a failed upstream — and ``sorter.done``
+                    # has just released that generation's dependents. Reading
+                    # the empty deque as "finished" left those dependents
+                    # unscheduled and their task rows non-terminal while the run
+                    # still aggregated to succeeded.
+                    if not ready and not sorter.is_active():
                         break
                     continue
                 done, _ = _cf.wait(set(in_flight), return_when=_cf.FIRST_COMPLETED)

@@ -35,6 +35,7 @@ from ghsci.storage.ids import (
     ScenarioId,
 )
 from ghsci.storage.interfaces.observation import (
+    ObservationLineage,
     ObservationRow,
     ObservationWrite,
 )
@@ -204,6 +205,38 @@ class DuckdbObservationRepository:
             [attribute_key, feature_type_slug],
         ).fetchone()
         return bool(row and row[0])
+
+    def list_current_observation_lineage(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+    ) -> list[ObservationLineage]:
+        """``list_current_observations`` narrowed to the fingerprint's
+        ``(id, ingestion_run_id)``.
+
+        The weighted-mean pushdown reads the weight observations purely so their
+        lineage lands in the fingerprint (a population re-ingest must invalidate
+        the cached result); the kernel gets the aggregated dict and never sees
+        them. Building full ``ObservationRow``s for that means a Pydantic
+        validation and a ``json.loads`` per row — ~4.9k rows per regional rollup.
+
+        Same currency predicate as the full read, so the hashed set is identical.
+        Baseline only, matching the pushdown's own ``scenario_id is None`` gate.
+        """
+        sql = (
+            "SELECT o.id, o.ingestion_run_id FROM curated.observation o "
+            "JOIN curated.feature f ON f.id = o.feature_id "
+            "WHERE o.is_current = TRUE AND f.is_current = TRUE "
+            "AND o.attribute_key = ? AND f.type_slug = ? "
+            "ORDER BY o.created_at, o.id"
+        )
+        return [
+            ObservationLineage(id=r[0], ingestion_run_id=r[1])
+            for r in self._con.execute(
+                sql, [attribute_key, feature_type_slug]
+            ).fetchall()
+        ]
 
     def list_current_observations(
         self,

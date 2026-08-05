@@ -8,6 +8,7 @@ value-column-union (numeric / text / json) per ``06_CANONICAL_DATA_MODEL.md``
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -22,6 +23,24 @@ from ghsci.storage.interfaces.indicator_result import (
 )
 from ghsci.storage.interfaces.observation import ValueType
 
+_log = logging.getLogger(__name__)
+
+
+def _is_out_of_bounds(value: float | None, spec: IndicatorSpec) -> bool:
+    """Whether a numeric value falls outside the indicator's declared range.
+
+    ``valid_min`` / ``valid_max`` are declared on every ``@indicator`` and
+    persisted to ``curated.indicator_definition``, but nothing compared them
+    against a computed value — a percentage indicator could emit 4,000 and the
+    row was stored as ``ok``. Each bound is independently optional; an
+    indicator declaring neither is never flagged.
+    """
+    if value is None:
+        return False
+    if spec.valid_min is not None and value < spec.valid_min:
+        return True
+    return spec.valid_max is not None and value > spec.valid_max
+
 
 def to_persisted_rows(
     spec: IndicatorSpec,
@@ -29,11 +48,26 @@ def to_persisted_rows(
     kernel_rows: list[IndicatorResultRow],
 ) -> list[PersistedIndicatorResultRow]:
     """Translate kernel-shape rows (single ``value`` field) into storage-shape
-    rows (value-column-union: numeric / text / json)."""
+    rows (value-column-union: numeric / text / json).
+
+    Also the declared-range gate: a numeric value outside the spec's
+    ``valid_min`` / ``valid_max`` is persisted with ``quality_flag='suspect'``
+    rather than the kernel's flag. Flag, don't fail — a 45-indicator city run
+    must not die because one grid cell lands just outside a bound, and
+    ``suspect`` is exactly what the closed ``QualityFlag`` vocabulary carries
+    the value for. The violation stays durable, queryable and countable.
+    """
     now = datetime.now(UTC)
     out: list[PersistedIndicatorResultRow] = []
+    out_of_bounds = 0
     for row in kernel_rows:
         mapped = map_value_to_columns(row.value, spec.value_type)
+        # Only the numeric branch has bounds to check: text/categorical/json
+        # values have no ordering, and a NULL row is already flagged 'null' by
+        # the kernel-row validator.
+        flagged = _is_out_of_bounds(mapped["value_numeric"], spec)
+        if flagged:
+            out_of_bounds += 1
         out.append(
             PersistedIndicatorResultRow(
                 result_set_id=result_set_id,
@@ -43,12 +77,29 @@ def to_persisted_rows(
                 value_text=mapped["value_text"],
                 value_json=mapped["value_json"],
                 unit=spec.unit,
-                quality_flag=row.quality_flag,
+                quality_flag="suspect" if flagged else row.quality_flag,
                 confidence=row.confidence,
                 status="ok",
                 lineage_json=dict(row.lineage_json or {}),
                 computed_at=now,
             )
+        )
+    if out_of_bounds:
+        # One record per indicator run, not per row: a systematically broken
+        # kernel would otherwise emit one line per grid cell.
+        _log.warning(
+            "indicator %s produced %d value(s) outside its declared range "
+            "[%s, %s]; persisted with quality_flag='suspect'",
+            spec.slug,
+            out_of_bounds,
+            spec.valid_min,
+            spec.valid_max,
+            extra={
+                "event": "indicator_values_out_of_bounds",
+                "component": "indicators",
+                "indicator_slug": spec.slug,
+                "out_of_bounds_count": out_of_bounds,
+            },
         )
     return out
 

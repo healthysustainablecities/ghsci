@@ -2,7 +2,13 @@
 
 GHSCI runs as **one web-serving process**: the **API** (FastAPI/uvicorn), which
 serves the built SPA as well. Client code calls relative `/api/...`, so the
-browser is same-origin and there is no CORS and no proxy hop. No Docker.
+browser is same-origin and there is no CORS and no proxy hop.
+
+**This page is the deployment path** — a venv on the host, systemd, nginx, TLS,
+immutable releases. The repository also ships a `Dockerfile` (see
+[`INSTALL.md`](../INSTALL.md)), but that is a convenience for trying the
+application locally: it carries no TLS, no reverse proxy, no release/rollback
+machinery and no watchdog. Nothing below is written against it.
 
 ```
 browser ─▶ nginx (TLS)

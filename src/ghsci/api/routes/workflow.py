@@ -13,6 +13,7 @@ changes, which is exactly the coupling being removed.
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from ghsci.api.dependencies import (
 from ghsci.api.errors import (
     ActiveWorkflowConflictError,
     IdempotencyKeyConflictError,
+    InvalidIdempotencyKeyError,
     PhasePrerequisiteStaleError,
     WorkflowRequestInvalidError,
     WorkflowUnavailableError,
@@ -167,6 +169,34 @@ class CancelWorkflowResponse(BaseModel):
 
     workflow_run_id: str
     status: Literal["cancellation_requested", "already_terminal"]
+
+
+# UUIDv4 or v7, per the recommendation in
+# draft-ietf-httpapi-idempotency-key-header. Deliberately narrower than "any
+# UUID": the point of the header is a value a client cannot accidentally
+# collide on, and v1/v3/v5 are derived from inputs a caller may well repeat.
+_IDEMPOTENCY_KEY_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+
+
+def _validate_idempotency_key(value: str | None) -> None:
+    """Refuse a key that cannot carry the guarantee the header promises.
+
+    An absent header is fine — idempotency is opt-in. What is refused is a
+    present but unusable one, because every way that goes wrong is quiet: an
+    empty header is a *key* rather than the absence of one, so a client whose
+    templated value came out blank gets its second run silently answered with
+    the first workflow.
+    """
+    if value is None:
+        return
+    if not _IDEMPOTENCY_KEY_RE.fullmatch(value):
+        raise InvalidIdempotencyKeyError(
+            "Idempotency-Key must be a UUIDv4 or v7 (per RFC 9562); "
+            f"received {value[:64]!r}"
+        )
 
 
 def _control_plane(request: Request) -> Any:
@@ -310,6 +340,10 @@ def create_workflow_run(
     work it describes has barely begun. A 201 would imply the thing the client
     asked for exists, and what exists is the intention to produce it.
     """
+
+    # Before anything is read, mirrored or frozen: a malformed key is the
+    # client's mistake, and it should cost nothing to tell them so.
+    _validate_idempotency_key(idempotency_key)
 
     plane = _control_plane(request)
     registry = request.app.state.phase_registry

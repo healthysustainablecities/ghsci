@@ -42,8 +42,13 @@ from ghsci.storage.ids import (
     TaskId,
 )
 from ghsci.storage.interfaces.incident import FailureEnvelope
-from ghsci.storage.interfaces.run import RunRow, RunStatus
-from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
+from ghsci.storage.interfaces.run import RunProgressWriter, RunRow, RunStatus
+from ghsci.storage.interfaces.task import (
+    TaskProgressWriter,
+    TaskRow,
+    TaskStatus,
+    TaskWrite,
+)
 from ghsci.storage.interfaces.workflow import (
     PhaseRunRow,
     TaskRunRow,
@@ -129,12 +134,17 @@ class WorkflowProgressBackend:
             # best-effort by design.
             _log.exception("advancing after phase %s failed", self._phase.id)
 
+    # Typed against the ports rather than ``Any``. These namespaces are the
+    # whole reason the executor could be repointed at the workflow model, and
+    # while they were ``Any`` nothing checked they still answered it — a method
+    # the crash path needed was simply absent, and the AttributeError landed in
+    # a best-effort ``except`` where it read as a logging problem.
     @property
-    def run(self) -> Any:
+    def run(self) -> RunProgressWriter:
         return self._run
 
     @property
-    def task(self) -> Any:
+    def task(self) -> TaskProgressWriter:
         return self._task
 
     @property
@@ -329,7 +339,7 @@ class _TaskNamespace:
     def __init__(self, parent: WorkflowProgressBackend) -> None:
         self._p = parent
 
-    def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> None:
+    def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> list[TaskRow]:
         """Persist the planned DAG, edges included.
 
         The edges are the point (ADR D5): they are what recovery reads instead
@@ -347,7 +357,7 @@ class _TaskNamespace:
                     "bump the phase implementation version before changing "
                     "its plan"
                 )
-            return
+            return []
         now = datetime.now(UTC)
         rows = [
             TaskRunRow(
@@ -370,6 +380,11 @@ class _TaskNamespace:
             for dep in task.depends_on_task_ids
         ]
         self._p._workflows.create_tasks(rows, edges)
+        # The rows as persisted, per the port. Nothing reads them today — the
+        # orchestrator discards the result — but returning None while the
+        # contract promised rows is the kind of quiet divergence that only
+        # surfaces when someone finally does.
+        return [self._p._as_task_row(row) for row in rows]
 
     def get(self, task_id: TaskId) -> TaskRow:
         return self._p._as_task_row(self._find(str(task_id)))
@@ -404,24 +419,56 @@ class _TaskNamespace:
     ) -> TaskRow:
         current = self._p._workflows.get_current_attempt(str(task_id))
         reference = ingestion_run_id or indicator_result_set_id or report_run_id
-        self._p._workflows.complete_task(
-            str(task_id),
-            status=status,
-            # The token of whatever attempt currently owns the task. In-process
-            # execution has no delayed-delivery problem, but going through the
-            # same fenced path keeps one completion route rather than two.
-            token=current.execution_token if current else "",
-            now=completed_at,
-            canonical_output_reference=str(reference) if reference else None,
-            error=error,
-        )
+        if current is None:
+            # The task never ran, so there is no attempt to fence on. This is
+            # the cascade: a failed loader marks every dependent `skipped`, and
+            # none of them was ever claimed. Sending those through the fenced
+            # path matched no attempt, dropped the write, and still returned a
+            # projected row — so the orchestrator believed it had settled them
+            # while the rows stayed `pending` for good.
+            self._p._workflows.settle_unstarted_task(
+                str(task_id), status=status, now=completed_at, error=error
+            )
+        else:
+            self._p._workflows.complete_task(
+                str(task_id),
+                status=status,
+                # The token of the attempt that currently owns the task. A
+                # delayed reply from a superseded attempt must not overwrite the
+                # one that replaced it.
+                token=current.execution_token,
+                now=completed_at,
+                canonical_output_reference=str(reference) if reference else None,
+                error=error,
+            )
         return self._p._as_task_row(self._find(str(task_id)))
 
+    def list_for_run(self, run_id: RunId) -> list[TaskRow]:
+        """Every task of this phase.
+
+        The supervisor calls this when a worker dies without reporting, to fail
+        whatever was still in flight. Without it the call raised
+        ``AttributeError`` into a best-effort ``except`` that swallowed it, so a
+        crashed phase — the case subprocess isolation exists for — left all its
+        tasks non-terminal.
+
+        ``run_id`` is the phase run, which is the only run this adapter has;
+        it is accepted for the port's shape and not used, exactly as
+        ``_RunNamespace.get`` does.
+        """
+        return [
+            self._p._as_task_row(task)
+            for task in self._p._workflows.list_tasks(self._p._phase.id)
+        ]
+
     def _find(self, task_run_id: str) -> TaskRunRow:
-        for task in self._p._workflows.list_tasks(self._p._phase.id):
-            if task.id == task_run_id:
-                return task
-        raise LookupError(f"unknown task run {task_run_id}")
+        # One row, not the phase's whole task list. Every transition lands here
+        # and the orchestrator makes three per task, so scanning the list made a
+        # phase cost O(tasks²) rows to read back what it had just written.
+        task = self._p._workflows.get_task(task_run_id)
+        if task is None:
+            raise LookupError(f"unknown task run {task_run_id}")
+        return task
 
 
 def _uuid(value: str) -> Any:

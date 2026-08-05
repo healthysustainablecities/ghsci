@@ -9,7 +9,7 @@
 	// sample_point dots), with the scale computed client-side from those values.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
-	import { goto, replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
 		analysisStateQuery,
@@ -50,6 +50,7 @@
 	import WorkflowInspector from '$lib/components/workflow/WorkflowInspector.svelte';
 	import WorkflowStatusBar from '$lib/components/workflow/WorkflowStatusBar.svelte';
 	import type { WorkflowBarAction, WorkflowPhaseView } from '$lib/components/workflow/model';
+	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '$lib/onboarding/tourAnchors';
 	import { regionPreviewable } from '$lib/region/previewable';
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
@@ -237,27 +238,30 @@
 	let updating = $state(false);
 	const workflowInspectorOpen = $derived(page.url.searchParams.get('panel') === 'workflow');
 
+	// Opening is a real history entry, so Back closes the inspector. Guarded on the
+	// current state: "View diagnostics" on the failure banner sits over the map and
+	// stays clickable while the panel is open, and re-opening an open panel used to
+	// push a SECOND `panel=workflow` entry.
 	function openWorkflowInspector() {
+		if (workflowInspectorOpen) return;
 		const url = new URL(page.url);
 		url.searchParams.set('panel', 'workflow');
-		void goto(url, {
-			keepFocus: true,
-			noScroll: true,
-			state: { ...page.state, workflowInspector: true }
-		});
+		void goto(url, { keepFocus: true, noScroll: true });
 	}
 
 	function closeWorkflowInspector() {
-		// A locally opened inspector is a real history entry, so Back closes it.
-		// A directly shared `?panel=workflow` URL has no such entry and is cleaned
-		// in place instead of unexpectedly navigating away from the project.
-		if (page.state.workflowInspector) {
-			window.history.back();
-			return;
-		}
+		// `goto`, NOT `replaceState`. Shallow routing's replaceState writes the address
+		// bar and `page.state` and leaves `page.url` on the router's last navigation
+		// (SvelteKit client.js) — and `page.url` is what `workflowInspectorOpen` reads,
+		// so closing updated the URL in the bar while the panel stayed open. That is
+		// what made Hide details, the ✕ and Escape (one handler, one bug) look dead.
+		// Nor does it press Back: Back was a bet that the previous entry carries no
+		// `panel=workflow`, and it lost whenever a second push slipped in.
+		// `replaceState: true` keeps the closed panel off the history stack, so Back
+		// still leaves the page rather than replaying the open one.
 		const url = new URL(page.url);
 		url.searchParams.delete('panel');
-		replaceState(url, { ...page.state, workflowInspector: false });
+		void goto(url, { keepFocus: true, noScroll: true, replaceState: true });
 	}
 
 	function toggleWorkflowInspector() {
@@ -727,8 +731,11 @@
 		(regionPreview.data?.geometry_geojson as GeoJSON.Geometry | null | undefined) ?? null
 	);
 	// The generated bbox type is `number[]`; the API always returns four ordinates.
+	// Buffered footprint: the map DRAWS the acquisition halo (AoiLayer's default), and
+	// framing follows depiction — at city scale 1600 m overruns the 40 px fit padding,
+	// so framing the bare boundary would clip the very ring we just turned on.
 	const regionBounds = $derived(
-		aoiBounds(regionLayer.data, false) ??
+		aoiBounds(regionLayer.data, true) ??
 			(regionPreview.data?.bbox as [number, number, number, number] | undefined) ??
 			null
 	);
@@ -884,7 +891,7 @@
 	/>
 
 	<div class="relative flex min-h-0 flex-1 overflow-hidden">
-		<div class="relative min-h-0 min-w-0 flex-1" data-tour="analysis-map">
+		<div class="relative min-h-0 min-w-0 flex-1">
 			{#if !projectStore.id}
 				<!-- redirecting to the selector -->
 			{:else if manifest.isPending || listing.isPending || analysisState.isPending}
@@ -944,7 +951,11 @@
 				 left column at sm+, bottom sheet on a phone, by CSS alone. -->
 			<AnalysisRail {workspace} />
 
-			<div class="relative min-h-0 w-full min-w-0 flex-1">
+			<div
+				class="relative min-h-0 w-full min-w-0 flex-1"
+				data-tour={TOUR_ANCHORS.map}
+				{...{ [TOUR_RESULTS_ATTR]: viewableItems.length > 0 }}
+			>
 				<!-- A failure explains itself WITHOUT taking the surface: the map keeps
 					 working while the banner names what broke and routes to the full
 					 diagnostics in the inspector. InlineMessage sets role/aria-live itself,

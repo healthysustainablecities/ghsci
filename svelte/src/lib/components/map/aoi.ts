@@ -6,20 +6,13 @@
 // MapLibre MapPreview build their region/buffer paint from here, so the two maps
 // stay pixel-consistent. Pure module (no Svelte runtime) — unit-testable.
 import type { ExpressionSpecification, LineLayerSpecification } from 'maplibre-gl';
-import {
-	STROKE_SHAPE,
-	linePaint,
-	zoomWidth,
-	type ResolvedLayerStyle
-} from '$lib/components/explore/paint';
+import { linePaint, type ResolvedLayerStyle } from '$lib/components/explore/paint';
 import { featureCollectionBounds, type LngLatBBox } from './bounds';
 
 /** Canonical AOI hue (sky-500) — the region colour across the whole app. */
 export const AOI_COLOR = '#0ea5e9';
 
 const REGION_WIDTH = 2; // px at the reference zoom (the prominent boundary)
-const BUFFER_WIDTH = 1.5; // px — the halo reads as secondary
-const BUFFER_OPACITY = 0.55;
 const BUFFER_DASH: [number, number] = [2, 2];
 
 /** Property the buffered region feature carries (RegionLoader stamps
@@ -36,9 +29,9 @@ export const AOI_BUFFER_FILTER = ['has', BUFFER_PROP] as ExpressionSpecification
 /** The AOI's framing bounds, derived from the SAME `region` GeoJSON that draws it
  *  and filtered by the SAME buffered/unbuffered rule (`BUFFER_PROP`) — so a map
  *  always frames exactly what it depicts. `includeBuffer` mirrors
- *  `<AoiLayer showBuffer>`: Explore frames the buffered footprint (it draws the
- *  halo); Results frames the real boundary only. Returns null when the region
- *  geometry isn't loaded yet. */
+ *  `<AoiLayer showBuffer>`: pass true wherever the halo is drawn — which is every
+ *  map that renders the region, bar an explicit `showBuffer={false}`. Returns null
+ *  when the region geometry isn't loaded yet. */
 export function aoiBounds(
 	fc: GeoJSON.FeatureCollection | null | undefined,
 	includeBuffer: boolean
@@ -76,20 +69,15 @@ export function aoiRegionLinePaint(
 	return linePaint(style, zoomScaling) as LinePaint;
 }
 
-/** Dashed buffer line paint — same hue, lighter, non-interactive (no hover).
- *  Follows the region's COLOUR so the pair stays one depiction, but keeps its own
- *  width and opacity: the halo is deliberately secondary to the boundary, and
- *  making it track the boundary's width would erase that. */
+/** Dashed buffer line paint — the boundary's paint EXACTLY, plus a dash. Colour,
+ *  width and opacity all come from the region's resolved style (so a styling
+ *  override moves both lines together and the pair always reads as one depiction);
+ *  the dash alone says "acquisition halo, not the analysis boundary". */
 export function aoiBufferLinePaint(
 	zoomScaling = true,
 	style: ResolvedLayerStyle = AOI_REGION_STYLE
 ): LinePaint {
-	return {
-		'line-color': style.color,
-		'line-width': zoomWidth(STROKE_SHAPE, BUFFER_WIDTH, zoomScaling),
-		'line-opacity': BUFFER_OPACITY,
-		'line-dasharray': BUFFER_DASH
-	};
+	return { ...aoiRegionLinePaint(zoomScaling, style), 'line-dasharray': BUFFER_DASH };
 }
 
 /** Faint boundary fill — for the region-editor preview's filled look. The Explore

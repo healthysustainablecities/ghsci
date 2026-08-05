@@ -28,7 +28,6 @@ expectation_fields:
     expected_min_features,
     expected_min_observations,
     expected_min_relationships,
-    suite_failure_threshold,
   ]
 ---
 
@@ -170,9 +169,8 @@ project has at least one region feature (the analysis region), plus a
 second buffered region when `buffer_m > 0`. The floor of `1` is a
 backstop: `derive` either returns that feature (or two) or raises before
 this check.
-`expected_min_observations`, `expected_min_relationships`, and
-`suite_failure_threshold` keep their `ExpectationSet` defaults (`0`, `0`,
-`0.2`).
+`expected_min_observations` and `expected_min_relationships` keep their
+`ExpectationSet` defaults (`0`, `0`).
 
 ## 6. Error conditions
 

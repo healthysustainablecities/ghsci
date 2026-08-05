@@ -13,6 +13,7 @@ Covers two runner contracts that the Tier-3 contract suite
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -650,3 +651,106 @@ def test_input_fingerprint_changes_with_params_and_is_stable_otherwise(
     fp2 = _fp_for(2)
     assert fp1 == fp1_again  # stable for identical inputs
     assert fp1 != fp2  # a param change invalidates
+
+
+# ---------------------------------------------------------------------
+# Empty-batch reporting.
+#
+# Several loaders declare ``expected_min_features=0`` for good reasons —
+# a GTFS ``route_types`` filter with no matching service, an AOI with
+# genuinely no open space — which means the declared-minimum check is
+# SKIPPED and a run that produced nothing looks exactly like one that
+# produced thousands of rows. A floor would turn those legitimate zeros
+# into failed runs, so the runner warns instead.
+# ---------------------------------------------------------------------
+
+
+def _empty_batch_loader(role: str) -> type:
+    @source_loader(
+        provider="derived",
+        integration_role=role,
+        upstream_loaders=[],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+        produces_feature_types=["thing"],
+    )
+    class _Loader:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            return CuratedWriteBatch()
+
+    return _Loader
+
+
+def test_runner_warns_when_a_loader_produces_an_empty_batch(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    backend, project_id = project_backend
+    _ftype, src = _seed_feature_type_and_source(
+        backend, type_slug="thing", slot_name="empty_batch"
+    )
+    loader = _empty_batch_loader("empty_batch")
+
+    with caplog.at_level(logging.WARNING, logger="ghsci.loaders.runner"):
+        _make_runner(backend, project_id, tmp_path).run(
+            [loader], sources={"empty_batch": src.id}
+        )
+
+    empties = [
+        r for r in caplog.records if getattr(r, "event", None) == "loader_empty_batch"
+    ]
+    assert len(empties) == 1, "an empty batch must be reported exactly once"
+    assert empties[0].levelno == logging.WARNING
+    assert empties[0].loader_role == "empty_batch"
+    assert empties[0].feature_count == 0
+
+
+def test_runner_does_not_warn_when_a_loader_produces_rows(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The negative half. Without it the warning could fire unconditionally and
+    the test above would still pass."""
+    backend, project_id = project_backend
+    ftype, src = _seed_feature_type_and_source(
+        backend, type_slug="thing", slot_name="non_empty_batch"
+    )
+
+    @source_loader(
+        provider="derived",
+        integration_role="non_empty_batch",
+        upstream_loaders=[],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+        produces_feature_types=["thing"],
+    )
+    class _Loader:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            return CuratedWriteBatch(
+                features=[
+                    FeatureWrite(
+                        feature_type_id=ftype.id,
+                        type_slug="thing",
+                        source_id=src.id,
+                        ingestion_run_id=ctx.ingestion_run_id,
+                        geometry_wkb_hex=_POLY_WKB_HEX,
+                        source_record_ref="t0",
+                        valid_from=datetime.now(UTC),
+                    )
+                ]
+            )
+
+    with caplog.at_level(logging.WARNING, logger="ghsci.loaders.runner"):
+        _make_runner(backend, project_id, tmp_path).run(
+            [_Loader], sources={"non_empty_batch": src.id}
+        )
+
+    assert [
+        r for r in caplog.records if getattr(r, "event", None) == "loader_empty_batch"
+    ] == []
