@@ -805,3 +805,52 @@ def test_resolve_auto_extract_memoises_one_resolution_per_run(
         assert len(calls) == 3
     finally:
         osm_module._RESOLVE_MEMO.clear()
+
+
+# ---------------------------------------------------------------------
+# AOI pre-clip: same parquet, produced from a smaller PBF.
+#
+# The clip exists because QuackOSM decodes every element in whatever file it is
+# handed, so a city inside a national extract pays for the country — measured
+# 5,724 s for Ljubljana inside slovenia-latest. The clip must be invisible in the
+# output: same rows, or it is silently losing features.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_the_aoi_preclip_does_not_change_the_standardized_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clip on vs clip off, through the real loader, same feature ids.
+
+    Uses the relation-hazard fixture rather than the tiny one: a multipolygon
+    whose ring leaves the bbox is the shape a naive clip drops, and the tiny
+    fixture has no relations at all, so it cannot tell the two apart.
+    """
+    from ghsci.loaders.builtins import _osm_clip
+    from tests.fixtures.osm_fixtures import HAZARD_BBOX, write_relation_hazard_pbf
+
+    def _rows(root: Path, *, clip: bool) -> set[str]:
+        pbf = root / "src" / "hazard.osm.pbf"
+        pbf.parent.mkdir(parents=True)
+        write_relation_hazard_pbf(pbf)
+        ctx = _make_ctx(root)
+        ctx.params["source_path"] = str(pbf)
+        ctx.params["aoi_bbox"] = list(HAZARD_BBOX)
+        ctx.raw_dir.mkdir(exist_ok=True)
+        # 0 clips everything; the real 32 MB threshold is about memory, not
+        # correctness, and no fixture could reach it.
+        monkeypatch.setattr(_osm_clip, "MIN_CLIP_BYTES", 0 if clip else 1 << 40)
+        loader = OsmLoader()
+        std = loader.standardize(ctx, loader.fetch_raw(ctx))
+        table = pq.read_table(std.path, columns=["feature_id"])
+        return set(table.column("feature_id").to_pylist())
+
+    clipped = _rows(tmp_path / "with_clip", clip=True)
+    whole = _rows(tmp_path / "without_clip", clip=False)
+
+    assert clipped == whole, (
+        f"pre-clip changed the output: only-whole={whole - clipped}, "
+        f"only-clipped={clipped - whole}"
+    )
+    assert whole, "fixture produced no rows — the comparison would be vacuous"

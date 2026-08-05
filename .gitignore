@@ -123,3 +123,9 @@ reports/profiles/*.md
 
 # Playwright run artifacts (screenshots, traces, videos)
 test-results/
+
+# Release-qualification sweep: persistent data dir (project DuckDBs, shared
+# source cache, lineage) and its JSONL run artifacts. The cache is deliberately
+# long-lived and can reach several GB — see tests/sweep/deployment.py.
+.sweep/
+reports/sweep/

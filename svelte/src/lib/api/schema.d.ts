@@ -1929,6 +1929,10 @@ export interface components {
             warning_count: number;
             /** Error */
             error?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
             /** Freshness */
             freshness: string;
             /** Tasks */
@@ -2156,6 +2160,10 @@ export interface components {
              * @default 0
              */
             current_attempt_number: number;
+            /** Started At */
+            started_at?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
             /** Error */
             error?: string | null;
         };

@@ -108,3 +108,38 @@ def test_a_second_workflow_while_one_is_active_is_a_conflict(
         assert conflict in (200, 202), problem
 
     wait_for_workflow(workflow_client, created["workflow_run_id"])
+
+
+def test_wait_for_workflow_reports_every_state_it_polled(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain
+) -> None:
+    """``on_state`` is how the release sweep derives per-phase timings: there is
+    no SSE route on the workflow API, so the only place a transition can be
+    observed is the poll itself. Pinned here with the rest of the harness
+    contract because a callback that silently never fires would leave the sweep
+    recording nothing and reporting success.
+    """
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+    accepted, created = start_workflow(
+        workflow_client,
+        pid,
+        scope="phase_only",
+        start_phase="data_preparation",
+        target_phase="data_preparation",
+    )
+    assert accepted == 202
+
+    seen: list[str] = []
+    final = wait_for_workflow(
+        workflow_client,
+        created["workflow_run_id"],
+        poll_interval_s=0.0,
+        on_state=lambda state: seen.append(state["status"]),
+    )
+
+    assert seen, "on_state never fired"
+    # The terminal state is reported too — a callback that stopped one poll
+    # short would lose the transition the caller most wants to time.
+    assert seen[-1] == final["status"]
+    assert final["status"] == "succeeded"

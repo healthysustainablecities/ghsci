@@ -80,8 +80,22 @@ These are already on our list. Reporting them buries the findings we do not know
 
 In the app: **Help (?) → Report a problem**. On a failed analysis, use **Report this
 failure** in the "Technical details" panel. Both open a report already carrying the app
-version and the ids we need — you only write the sentence you were already thinking. **No
-account required.**
+version and the ids we need, under a short set of headings. It opens in your mail client,
+so you can attach a screenshot. **No account required.**
+
+Please keep the headings and send one problem per report — separate reports are what let
+us route, count and close things. Filling in each heading takes about a minute:
+
+- **What you were trying to do** — the goal, not the clicks.
+- **What you expected to happen**, and **what happened instead**. This pair is the whole
+  report; without it we are guessing at which of the two is wrong.
+- **Any error message, quoted exactly** — paraphrased errors are not searchable.
+- **Whether it happens again** when you retry. "Once, and never since" is still worth
+  sending, as long as you say so.
+- **The impact on you** — blocked, slowed down, or merely annoying.
+
+A screenshot is worth adding for anything visual. Give the report a one-line subject that
+would tell you which problem it was six weeks from now.
 
 If you do have access to our GitHub repository, **Help → Report on GitHub** files the
 same thing as an issue, which is easier for us to track. Use it if you can; it makes no

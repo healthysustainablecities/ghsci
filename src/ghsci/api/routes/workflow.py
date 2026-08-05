@@ -14,6 +14,7 @@ changes, which is exactly the coupling being removed.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -115,6 +116,11 @@ class TaskSummary(BaseModel):
     required: bool
     status: str
     current_attempt_number: int = 0
+    # What the inspector reports per row. The attempt number is a retry detail
+    # that reads as noise at "Attempt 1" — how long the step took is the thing
+    # a user watching a half-hour data preparation actually wants.
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
     error: str | None = None
 
 
@@ -129,6 +135,12 @@ class PhaseSummary(BaseModel):
     tasks_succeeded: int = 0
     warning_count: int = 0
     error: str | None = None
+    # The wall clock the bar counts from, and the instant it stops. Sent by the
+    # server rather than stamped when the client first sees `running`, so a
+    # reload mid-run reports how long the phase has actually been going instead
+    # of restarting at zero — and a settled phase can still report its total.
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
     # Execution and freshness are separate answers and the UI shows them
     # separately: a phase can be succeeded and stale at the same time.
     freshness: str
@@ -257,6 +269,8 @@ def _workflow_state_response(
                 tasks_succeeded=succeeded,
                 warning_count=phase.warning_count,
                 error=phase.error,
+                started_at=phase.started_at,
+                completed_at=phase.completed_at,
                 freshness=freshness.get(phase.phase_key, "unavailable"),
                 tasks=[
                     TaskSummary(
@@ -267,6 +281,8 @@ def _workflow_state_response(
                         required=task.required,
                         status=task.status,
                         current_attempt_number=task.current_attempt_number,
+                        started_at=task.started_at,
+                        completed_at=task.completed_at,
                         error=task.error,
                     )
                     for task in tasks

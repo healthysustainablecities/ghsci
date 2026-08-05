@@ -21,6 +21,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from _markdown_table import Column, markdown_table
+
 
 def _row(b: dict[str, Any]) -> dict[str, Any]:
     stats = b.get("stats", {})
@@ -39,19 +41,22 @@ def _row(b: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_COLUMNS = (
+    Column("Slug", "slug"),
+    Column("Category", "category"),
+    Column("Kind", "kind"),
+    Column("Grain", "grain"),
+    Column("mean (ms)", "mean_ms", numeric=True),
+    Column("median (ms)", "median_ms", numeric=True),
+    Column("min (ms)", "min_ms", numeric=True),
+    Column("rows", "rows", numeric=True),
+    Column("peak (kB)", "peak_kb", numeric=True),
+)
+
+
 def _format(rows: list[dict[str, Any]], meta: dict[str, Any]) -> str:
     rows_sorted = sorted(rows, key=lambda r: r["mean_ms"], reverse=True)
-    header = (
-        "| Slug | Category | Kind | Grain | mean (ms) | median (ms) | "
-        "min (ms) | rows | peak (kB) |\n"
-        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |\n"
-    )
-    body = "\n".join(
-        f"| {r['slug']} | {r['category']} | {r['kind']} | {r['grain']} "
-        f"| {r['mean_ms']} | {r['median_ms']} | {r['min_ms']} "
-        f"| {r['rows']} | {r['peak_kb']} |"
-        for r in rows_sorted
-    )
+    table = markdown_table(rows_sorted, _COLUMNS)
     scale_hint = ""
     for b in rows_sorted:
         # extra_info on any one row carries dataset dimensions.
@@ -67,7 +72,7 @@ def _format(rows: list[dict[str, Any]], meta: dict[str, Any]) -> str:
         f"({meta.get('commit_info', {}).get('id', 'no-commit')[:10]})\n\n"
         f"Total indicators: **{len(rows_sorted)}**. Sorted by mean time descending.\n\n"
     )
-    return header_line + header + body + "\n"
+    return header_line + table
 
 
 def main(argv: list[str]) -> int:
