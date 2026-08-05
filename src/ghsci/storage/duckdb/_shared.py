@@ -130,6 +130,11 @@ def bulk_insert_arrow(
         con.unregister(relation)
 
 
+# Below this many ids the parameterized IN(...) form wins: registering an Arrow
+# relation costs a fixed ~0.1ms that a handful of binds beat outright.
+_ANTIJOIN_MIN_IDS = 512
+
+
 def validate_feature_ids_exist(
     con: duckdb.DuckDBPyConnection,
     ids: set[str],
@@ -140,21 +145,45 @@ def validate_feature_ids_exist(
     ``curated.feature``.
 
     ``ids`` is the set of distinct feature_id strings to check; an empty set
-    is a no-op. Runs a single ``SELECT ... WHERE id IN (...)`` so the cost is
-    O(unique features) regardless of batch size. Call inside the same
-    ``atomic()`` block as the write it guards.
+    is a no-op. Call inside the same ``atomic()`` block as the write it guards.
+
+    Asks for the MISSING ids via an anti-join against a registered relation
+    rather than selecting every matching row and differencing in Python. The
+    old ``IN (?, ?, ...)`` form bound one parameter per id and returned one row
+    per id — on a Las-Palmas-scale sample-point write that is 29 400 bind
+    parameters and 29 400 UUID->str conversions to answer a yes/no question.
+    The happy path here returns zero rows.
+
+    Small batches keep the parameterized form: registering an Arrow relation
+    has fixed setup cost that dominates when there are only a handful of ids.
     """
     if not ids:
         return
-    ph = placeholders(len(ids))
-    found_rows = con.execute(
-        f"SELECT id FROM curated.feature WHERE id IN ({ph})",
-        list(ids),
-    ).fetchall()
-    found = {str(r[0]) for r in found_rows}
-    missing = ids - found
-    if missing:
-        raise unknown_feature_ids_error(entity, missing)
+    if len(ids) < _ANTIJOIN_MIN_IDS:
+        ph = placeholders(len(ids))
+        found_rows = con.execute(
+            f"SELECT id FROM curated.feature WHERE id IN ({ph})",
+            list(ids),
+        ).fetchall()
+        missing = ids - {str(r[0]) for r in found_rows}
+        if missing:
+            raise unknown_feature_ids_error(entity, missing)
+        return
+
+    import pyarrow as pa
+
+    relation = "_feature_id_check"
+    con.register(relation, pa.table({"id": list(ids)}))
+    try:
+        missing_rows = con.execute(
+            f"SELECT c.id FROM {relation} c "
+            "LEFT JOIN curated.feature f ON f.id = CAST(c.id AS UUID) "
+            "WHERE f.id IS NULL"
+        ).fetchall()
+    finally:
+        con.unregister(relation)
+    if missing_rows:
+        raise unknown_feature_ids_error(entity, {str(r[0]) for r in missing_rows})
 
 
 def validate_feature_ids_current(

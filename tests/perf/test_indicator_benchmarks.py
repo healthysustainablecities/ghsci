@@ -6,6 +6,11 @@ per registered ``@indicator``. Adding a new indicator to the catalog
 automatically adds a benchmark; there is nothing per-indicator to
 write here.
 
+Timings exclude ``tracemalloc`` — it inflated the whole suite 3.96x and
+distorted the per-indicator ranking. Set ``GHSCI_BENCH_MEMORY=1`` for a
+separate run that reports ``peak_kb`` and whose timings are meaningless.
+See the comment in ``test_indicator_end_to_end`` for the measurements.
+
 Each measurement runs the production path
 (``IndicatorWorker.run_indicator``) against a session-scoped seeded
 DuckDB project. The worker:
@@ -38,6 +43,7 @@ produce a misleading number.
 
 from __future__ import annotations
 
+import os
 import tracemalloc
 from collections import defaultdict
 from pathlib import Path
@@ -164,13 +170,26 @@ def test_indicator_end_to_end(
         scratch_dir=scratch_dir,
     )
 
-    # tracemalloc captures peak memory during the timed call. We
-    # start it INSIDE the benchmark callable so the per-call peak is
-    # accurate, but stop+report outside the timed block so the
-    # measurement doesn't include teardown.
+    # Peak memory needs tracemalloc active *during* the call, but tracemalloc
+    # hooks every allocation and this path allocates heavily: measured on the
+    # full catalog at medium scale, wrapping the call costs 3.96x wall-clock
+    # (24.8s -> 98.1s). Worse, the overhead tracks allocation count rather than
+    # real work (1.01x-5.21x across indicators), so it silently reorders the
+    # ranking by up to 16 positions — the suite would point at the wrong
+    # bottleneck.
+    #
+    # The worker's duplicate-run guard returns the existing result_set on a
+    # second call (verified: 735ms -> 74ms, same result_set_id), so memory
+    # cannot be captured in a separate untimed pass. It is one or the other per
+    # invocation, hence the opt-in: timings are honest by default, and
+    # GHSCI_BENCH_MEMORY=1 gives a memory-profiling run whose *timings* should
+    # be ignored.
+    want_memory = os.environ.get("GHSCI_BENCH_MEMORY") == "1"
     peak_kb_holder: dict[str, int] = {}
 
     def _call() -> Any:
+        if not want_memory:
+            return worker.run_indicator(slug=spec.slug, task_id=TaskId(uuid4()))
         tracemalloc.start()
         try:
             result = worker.run_indicator(slug=spec.slug, task_id=TaskId(uuid4()))
@@ -193,7 +212,10 @@ def test_indicator_end_to_end(
     benchmark.extra_info["result_grain"] = spec.result_grain
     benchmark.extra_info["value_type"] = spec.value_type
     benchmark.extra_info["result_rows"] = len(rows)
+    # Distinguishable from a real zero, so a trend renderer reading older JSON
+    # does not plot "memory dropped to 0" when it merely was not measured.
     benchmark.extra_info["peak_kb"] = peak_kb_holder.get("kb", 0)
+    benchmark.extra_info["peak_kb_measured"] = want_memory
     benchmark.extra_info["dataset_scale"] = counts["scale"]
     benchmark.extra_info["dataset_grid_cells"] = counts["grid_cells"]
     benchmark.extra_info["dataset_sample_points"] = counts["sample_points"]

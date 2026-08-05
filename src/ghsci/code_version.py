@@ -40,12 +40,19 @@ def _git_short_sha() -> str:
         return UNKNOWN
     if not sha:
         return UNKNOWN
-    dirty = subprocess.run(
-        ["git", "status", "--porcelain"],
-        capture_output=True,
-        text=True,
-        timeout=2,
-    ).stdout.strip()
+    try:
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        ).stdout.strip()
+    except (subprocess.SubprocessError, FileNotFoundError):
+        # The sha is the identity; the dirty marker is a convenience. A
+        # ``git status`` that times out on a large working tree must not raise
+        # out of ``code_version()`` — it is read at startup, by /health, and by
+        # every run and incident write.
+        return sha
     return f"{sha}-dirty" if dirty else sha
 
 

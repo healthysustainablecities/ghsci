@@ -19,6 +19,7 @@ from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
+from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectConfigRepository
 
@@ -98,12 +99,13 @@ def get_deployment(request: Request) -> Any:
 DeploymentDep = Annotated[Any, Depends(get_deployment)]
 
 
-def get_worker_supervisor(request: Request) -> Any:
+def get_worker_supervisor(request: Request) -> WorkerSupervisor:
     """The ``WorkerSupervisor`` (apply-worker lifecycle owner) off ``app.state``."""
-    return request.app.state.worker_supervisor
+    supervisor: WorkerSupervisor = request.app.state.worker_supervisor
+    return supervisor
 
 
-WorkerSupervisorDep = Annotated[Any, Depends(get_worker_supervisor)]
+WorkerSupervisorDep = Annotated[WorkerSupervisor, Depends(get_worker_supervisor)]
 
 
 def get_lineage_emitter(request: Request) -> Any:

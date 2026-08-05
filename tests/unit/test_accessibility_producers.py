@@ -1032,23 +1032,39 @@ def test_density_producers_share_one_single_pass(
         intersection_count_tolerance_m=None,
     )
 
-    # Fresh memo + a spy on the bounded Dijkstra.
+    # Fresh memo + spies on both bounded-Dijkstra entry points. The distinct
+    # snapped nodes are collected up front and searched in ONE batched native
+    # call, so the invariant is now "one batch covering exactly the distinct
+    # nodes" rather than "one single-source call per distinct node". The
+    # single-source spy stays: it is the interpolation fallback, and it firing
+    # here would mean the prefetch missed a node it should have enumerated.
     acc._DENSITY_PER_SAMPLE_CACHE.clear()
-    calls = {"n": 0}
-    orig = acc._reachable_nodes
+    batch_calls: list[list[int]] = []
+    single_calls = {"n": 0}
+    orig_batch = acc._reachable_nodes_batch
+    orig_single = acc._reachable_nodes
 
-    def _counting(*a: Any, **k: Any) -> Any:
-        calls["n"] += 1
-        return orig(*a, **k)
+    def _counting_batch(rx_graph: Any, sources: Any, *a: Any, **k: Any) -> Any:
+        batch_calls.append(list(sources))
+        return orig_batch(rx_graph, sources, *a, **k)
 
-    monkeypatch.setattr(acc, "_reachable_nodes", _counting)
+    def _counting_single(*a: Any, **k: Any) -> Any:
+        single_calls["n"] += 1
+        return orig_single(*a, **k)
+
+    monkeypatch.setattr(acc, "_reachable_nodes_batch", _counting_batch)
+    monkeypatch.setattr(acc, "_reachable_nodes", _counting_single)
 
     pop_rows = list(_density_kernel(inputs, params, "population"))
     int_rows = list(_density_kernel(inputs, params, "intersection"))
 
-    # One pass total: the buffer Dijkstra ran once per distinct snapped node (2),
-    # NOT once per sample point (3) per producer (would be 6).
-    assert calls["n"] == 2
+    # One pass total, shared by both producers: a single batched search over the
+    # 2 distinct snapped nodes — NOT once per sample point (3) per producer
+    # (which would be 6 searches).
+    assert len(batch_calls) == 1
+    assert len(batch_calls[0]) == 2
+    assert len(set(batch_calls[0])) == 2, "batch was handed a duplicate node"
+    assert single_calls["n"] == 0, "prefetch missed a node the kernel needed"
     assert len(pop_rows) == len(int_rows) == 3
     # Sample points snapping to the same node get identical density values.
     pop_by_fid = {r.feature_id: r.value for r in pop_rows}

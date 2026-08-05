@@ -4,19 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from uuid import uuid4
+from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 import yaml
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.settings import ProjectConfig
+from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
-
-pytestmark = pytest.mark.skip(  # PORT-TO-WORKFLOW
-    reason="drives the deleted legacy run API (POST data-preparation/run / indicators/run / GET+SSE /runs); scenarios must be re-expressed against POST /workflow-runs + the workflow-state poll — tracked follow-up"
-)
 
 
 def _payload(year: int = 2024) -> dict:
@@ -26,22 +25,29 @@ def _payload(year: int = 2024) -> dict:
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
-    with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+def backend(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as instance:
+        yield instance
 
 
-@pytest.mark.e2e
-def test_apply_accepts_yaml_body(client: TestClient, stub_apply_chain) -> None:
-    pid = str(uuid4())
-    yaml_body = yaml.safe_dump(_payload(), sort_keys=False)
-    response = client.post(
-        f"/api/v1/projects/{pid}/data-preparation/run",
-        content=yaml_body,
-        headers={"Content-Type": "application/yaml"},
+@pytest.fixture
+def client(backend: Any) -> Iterator[TestClient]:
+    yield TestClient(create_app(backend))
+
+
+def _seed_snapshot(backend: Any, project_id: str) -> str:
+    """A snapshot to export. Written straight at the repository: what is under
+    test is the export's content negotiation, and running an ingest to obtain a
+    row would test the ingest."""
+    pid = ProjectId(UUID(project_id))
+    backend.project_config.save_draft(pid, name="test", codename="test", config={})
+    snapshot = backend.project_config.create_snapshot(
+        pid,
+        ProjectConfig.model_validate(_payload()),
+        source="api",
+        code_version="test",
     )
-    assert response.status_code == 202, response.text
-    assert response.json()["project_id"] == pid
+    return str(snapshot.id)
 
 
 @pytest.mark.e2e
@@ -96,12 +102,9 @@ def test_validate_rejects_unknown_field_with_problem_json(
 
 
 @pytest.mark.e2e
-def test_get_snapshot_yaml_export(client: TestClient, stub_apply_chain) -> None:
+def test_get_snapshot_yaml_export(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    apply_resp = client.post(
-        f"/api/v1/projects/{pid}/data-preparation/run", json=_payload()
-    )
-    snapshot_id = apply_resp.json()["snapshot_id"]
+    snapshot_id = _seed_snapshot(backend, pid)
     response = client.get(
         f"/api/v1/projects/{pid}/snapshots/{snapshot_id}",
         headers={"Accept": "application/yaml"},
@@ -115,13 +118,10 @@ def test_get_snapshot_yaml_export(client: TestClient, stub_apply_chain) -> None:
 
 @pytest.mark.e2e
 def test_get_snapshot_json_default_when_accept_omitted(
-    client: TestClient, stub_apply_chain
+    client: TestClient, backend: Any
 ) -> None:
     pid = str(uuid4())
-    apply_resp = client.post(
-        f"/api/v1/projects/{pid}/data-preparation/run", json=_payload()
-    )
-    snapshot_id = apply_resp.json()["snapshot_id"]
+    snapshot_id = _seed_snapshot(backend, pid)
     response = client.get(f"/api/v1/projects/{pid}/snapshots/{snapshot_id}")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/json")

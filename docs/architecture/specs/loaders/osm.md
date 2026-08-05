@@ -14,7 +14,7 @@ parameters_fields:
   [aoi_bbox, fetch_timeout_seconds, keep_all_tags, osm_extract_source, sidecar_timeout_seconds, source_path, tags_filter]
 expectation_set: OsmExpectations
 expectation_fields:
-  [expected_min_features, expected_min_observations, expected_min_records, expected_min_relationships, expected_source_crs, suite_failure_threshold]
+  [expected_min_features, expected_min_observations, expected_min_records, expected_min_relationships, expected_source_crs]
 ---
 
 # OsmLoader specification
@@ -135,7 +135,6 @@ on top of the four inherited gates.
 - `expected_min_features`, `expected_min_observations`,
   `expected_min_relationships` — inherited; keep their `ExpectationSet`
   default of `0` (the loader produces none of these).
-- `suite_failure_threshold` — inherited; default `0.2`.
 
 ## 6. Error conditions
 

@@ -130,6 +130,46 @@ def test_spawn_does_not_track_a_worker_that_already_completed() -> None:
 
 
 @pytest.mark.unit
+def test_a_reserved_run_is_tracked_before_its_worker_exists() -> None:
+    """The launcher releases the API's cached project handle before spawning.
+
+    In that gap the project database belongs to nobody, and a read landing
+    there re-opens it read-write in the API and caches it — which then makes
+    the worker's own exclusive open fail and takes the ingest down. The
+    reservation is what makes ``project_db_locked`` answer truthfully for the
+    whole window rather than only once the handle is registered.
+    """
+    sup, _ = _make()
+    rid = RunId(uuid4())
+
+    assert sup.is_tracked(rid) is False
+    with sup.reserve(rid):
+        assert sup.is_tracked(rid) is True, "the launch window must read as locked"
+        handle = sup.spawn(_FakeJob(rid), backend=None, bus=None)
+    # Coverage is continuous: the registered handle takes over from the
+    # reservation, so there is no instant where the run reads as unlocked.
+    assert sup.is_tracked(rid) is True
+    assert sup.get(rid) is handle
+
+
+@pytest.mark.unit
+def test_a_reservation_is_released_when_the_spawn_raises() -> None:
+    """A failed launch must not leave the project permanently unreadable."""
+
+    def broken_spawn(job: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("no worker for you")
+
+    sup = WorkerSupervisor(spawn=broken_spawn)
+    rid = RunId(uuid4())
+
+    with pytest.raises(RuntimeError, match="no worker"):  # noqa: SIM117
+        with sup.reserve(rid):
+            sup.spawn(_FakeJob(rid), backend=None, bus=None)
+
+    assert sup.is_tracked(rid) is False
+
+
+@pytest.mark.unit
 def test_cancel_terminates_tracked_and_reports_unknown() -> None:
     sup, _ = _make()
     rid = RunId(uuid4())

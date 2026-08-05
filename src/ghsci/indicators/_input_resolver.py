@@ -332,10 +332,15 @@ class InputResolver:
                 # re-ingest (new ingestion_run_id) invalidates this
                 # cache even when the upstream result_set + containment
                 # are unchanged. Kernel never sees these rows.
-                weight_obs_rows = self._backend.observation.list_current_observations(
-                    attribute_key=weight_key,
-                    feature_type_slug=weight_type,
-                    scenario_id=scenario_id,
+                # Lineage-only projection: these rows exist purely to be hashed
+                # (id, ingestion_run_id) into the fingerprint — the kernel gets
+                # the pushdown's aggregated dict. Building full ObservationRows
+                # cost a Pydantic validation + json.loads per row for two fields.
+                weight_obs_rows = (
+                    self._backend.observation.list_current_observation_lineage(
+                        attribute_key=weight_key,
+                        feature_type_slug=weight_type,
+                    )
                 )
                 # Same story for the multiplier, and it is easy to forget because the
                 # multiplier lives in SQL as a JSON extract rather than as a row: the
@@ -764,11 +769,26 @@ class InputResolver:
         parent_type_slug: str,
         scenario_id: ScenarioId | None,
     ) -> list[Any]:
-        relationships = self._backend.feature_relationship.list_relationships_by_kind(
-            relationship_kind="spatial_containment",
-            child_type_slug=child_type_slug,
-            scenario_id=scenario_id,
-        )
+        if scenario_id is None:
+            # Baseline: nothing downstream reads more than the fingerprint pair
+            # and parent_feature_id, so skip building full RelationshipRows.
+            # Same predicate, same rows — projection only.
+            relationships: list[Any] = (
+                self._backend.feature_relationship.list_relationship_lineage_by_kind(
+                    relationship_kind="spatial_containment",
+                    child_type_slug=child_type_slug,
+                )
+            )
+        else:
+            # Under a scenario the overlay rewrites relationship rows, which
+            # needs the full row shape.
+            relationships = (
+                self._backend.feature_relationship.list_relationships_by_kind(
+                    relationship_kind="spatial_containment",
+                    child_type_slug=child_type_slug,
+                    scenario_id=scenario_id,
+                )
+            )
 
         # Defense: drop relationships whose parent is NOT a current feature of the
         # requested type. v1 schema invariants make this case impossible in

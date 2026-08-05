@@ -770,6 +770,23 @@ ValueRange
   max                               float | None      = None
 ```
 
+**Implementation status.** The sketch above is the target shape; the shipped
+`ExpectationSet` (`src/ghsci/loaders/types.py`) carries only the three
+`expected_min_*` count floors, which is all `LoaderRunner._evaluate_expectations`
+checks. `suite_failure_threshold_pct` is **not implemented** and has no shipped
+counterpart: it presupposes per-record quarantine routing, and nothing writes
+`ingestion_quarantine` rows yet. A `suite_failure_threshold` field did once exist
+on the base class with no reader; it was removed rather than left standing, since
+an unread threshold on a validation gate reads as a safety net that is not there.
+Reintroduce it alongside the code that honours it.
+
+What the runner *does* report beyond the floors: a loader whose batch is
+completely empty emits a WARNING (`event="loader_empty_batch"`) regardless of its
+declared minimums — several loaders legitimately declare `expected_min_features=0`
+(a GTFS `route_types` filter with no matching service, an AOI with no open space),
+which skips the check entirely and would otherwise make "produced nothing"
+indistinguishable from "produced thousands".
+
 GTFS loader's `ExpectationSet` is `GtfsExpectations` (per the GTFS section above): calendar coverage, headway plausibility, mode-filter coverage, stops within region. The base type is the same; the fields differ per loader.
 
 #### `CuratedWriteBatch` — what loaders return from each step
@@ -995,7 +1012,7 @@ Indicator `materializations` (declared on `@indicator`, lazy on first request �
 | `mvt` (vector tile pyramid) | **PMTiles v3** (Protomaps; single-file tile archive) | DuckDB streams EPSG:4326 FlatGeobuf; **tippecanoe** builds and atomically publishes PMTiles | One PMTiles file per `(project, successful apply generation, layer)` under the durable artifact root and registered as a `serving` file asset. The API exposes immutable HTTP byte ranges and MapLibre reads the archive through the Protomaps protocol; no DuckDB query runs per viewport tile. Dynamic DuckDB MVT remains a fail-open fallback when materialization or tippecanoe is unavailable. |
 | `geojson` (small vector indicator results, debug / preview) | GeoJSON (RFC 7946) | direct write | For datasets ≤ 10 MB; larger results must use GeoParquet. |
 | `csv` (tabular export) | UTF-8 CSV with quoted strings | `pandas.to_csv` | One row per feature; geometry encoded as WKT in a `geometry_wkt` column. |
-| `pdf` / `html` / `png` / `svg` (reports) | per [`13_REPORTS.md`](13_REPORTS.md) | report kernel + renderer (weasyprint for pdf, matplotlib for png/svg, etc.) | |
+| `pdf` / `html` / `png` / `svg` (reports) | per [`13_REPORTS.md`](13_REPORTS.md) | report kernel + renderer | **Not built, and no renderer is installed** — the library choice belongs to the PR that implements reports. See [`13_REPORTS.md`](13_REPORTS.md). |
 
 Materialization paths follow the same content-addressed pattern as Standardized:
 

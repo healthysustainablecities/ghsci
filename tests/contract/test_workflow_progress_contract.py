@@ -427,3 +427,71 @@ def test_an_empty_plan_on_a_fresh_phase_is_a_no_op(
     backend.task.bulk_insert_tasks([])
 
     assert plane.workflow.list_tasks(phase.id) == []
+
+
+def test_a_task_that_never_ran_can_still_be_settled(
+    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
+) -> None:
+    """The cascade path. When a loader fails, the orchestrator marks every
+    dependent ``skipped`` — and those dependents were never claimed, so they
+    have no attempt.
+
+    Completion is fenced on the current attempt, which is right for a task that
+    ran: a delayed reply from a superseded attempt must not overwrite the one
+    that replaced it. A task with no attempt at all has nothing to fence
+    against, and fencing it anyway dropped the write silently while still
+    handing the caller back a row, so the orchestrator believed it had settled.
+    """
+    never_ran = _task(phase.id, "downstream_of_a_failure")
+    backend.task.bulk_insert_tasks([never_ran])
+
+    backend.task.complete_task(
+        never_ran.id,
+        status="skipped",
+        completed_at=NOW,
+        error="upstream task failed",
+    )
+
+    stored = plane.workflow.get_task(str(never_ran.id))
+    assert stored is not None
+    assert stored.status == "skipped", "the cascade write was dropped"
+    assert stored.error == "upstream task failed"
+
+
+def test_settling_an_unstarted_task_cannot_touch_one_that_ran(
+    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
+) -> None:
+    """The unfenced path must not become a way around the fence. It is bounded
+    to tasks that have never been claimed, so a running task still settles only
+    through its own attempt."""
+    ran = _task(phase.id, "claimed")
+    backend.task.bulk_insert_tasks([ran])
+    backend.task.transition_ready([ran.id])
+    backend.task.mark_task_running(ran.id, started_at=NOW)
+
+    assert (
+        plane.workflow.settle_unstarted_task(
+            str(ran.id), status="skipped", now=NOW, error="should not apply"
+        )
+        is False
+    )
+
+    stored = plane.workflow.get_task(str(ran.id))
+    assert stored is not None
+    assert stored.status == "running", "a claimed task was settled behind its attempt"
+
+
+def test_the_tasks_of_a_run_are_listable_for_the_crash_path(
+    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
+) -> None:
+    """When a worker dies without reporting, the supervisor enumerates the
+    run's tasks to fail whatever was still in flight. Without this method that
+    enumeration raised ``AttributeError``, was swallowed, and every task of a
+    crashed phase stayed non-terminal."""
+    tasks = [_task(phase.id, "one"), _task(phase.id, "two")]
+    backend.task.bulk_insert_tasks(tasks)
+
+    listed = backend.task.list_for_run(phase.id)
+
+    assert {row.node_ref for row in listed} == {"one", "two"}
+    assert all(row.status == "pending" for row in listed)

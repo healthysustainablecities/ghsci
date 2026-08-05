@@ -43,6 +43,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature_relationship import (
     RelationshipKind,
+    RelationshipLineage,
     RelationshipMetric,
     RelationshipRow,
     RelationshipWrite,
@@ -817,6 +818,54 @@ class DuckdbFeatureRelationshipRepository:
             and r.relationship_metric == relationship_metric
             and r.distance_m is not None
             and r.distance_m <= max_distance_m
+        ]
+
+    def list_relationship_lineage_by_kind(
+        self,
+        *,
+        relationship_kind: RelationshipKind,
+        child_type_slug: str,
+    ) -> list[RelationshipLineage]:
+        """The lineage pair the fingerprint needs, without building
+        ``RelationshipRow``s it will throw away.
+
+        ``_input_resolver``'s SQL-pushdown path fetches these rows *only* so
+        ``_relationship_lineage_tuple`` can hash ``(id,
+        derived_from_ingestion_run_id)`` — the kernel receives the pre-aggregated
+        ``dict[parent, float]`` and never sees them. Materialising the full row
+        parses ``relationship_metric``/JSON columns through Pydantic per row; on a
+        Las-Palmas-scale region that is ~29k rows per rollup indicator for two
+        fields.
+
+        Same predicate as ``list_relationships_by_kind`` — including the
+        is_current endpoint joins — so the fingerprint hashes exactly the same
+        set. Baseline only: the pushdown that calls this is already gated on
+        ``scenario_id is None``, and an overlay cannot be applied to a projection
+        that omits the overlaid columns.
+        """
+        sql = (
+            "SELECT r.id, r.derived_from_ingestion_run_id, "
+            "r.parent_feature_id, r.child_feature_id "
+            "FROM curated.feature_relationship r "
+            "JOIN curated.feature pf "
+            "  ON pf.id = r.parent_feature_id AND pf.is_current = TRUE "
+            "JOIN curated.feature cf "
+            "  ON cf.id = r.child_feature_id AND cf.is_current = TRUE "
+            "WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
+            "AND r.relationship_kind = ?"
+        )
+        params: list[Any] = [relationship_kind]
+        if child_type_slug:
+            sql += " AND cf.type_slug = ?"
+            params.append(child_type_slug)
+        return [
+            RelationshipLineage(
+                id=r[0],
+                derived_from_ingestion_run_id=r[1],
+                parent_feature_id=r[2],
+                child_feature_id=r[3],
+            )
+            for r in self._con.execute(sql, params).fetchall()
         ]
 
     def list_relationships_by_kind(

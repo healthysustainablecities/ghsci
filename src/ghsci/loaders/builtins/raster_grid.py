@@ -205,8 +205,7 @@ class RasterGridLoaderParams(BaseModel):
     (**104.63 m**, not 100 m — ``calculate_default_transform`` is called with no
     ``resolution=``), so each cell inherits one source pixel's raw person-count and
     ~8.7 % of the population is lost. Mass-conserving assignment is precisely how we
-    *differ* from legacy — see ``settings/examples.py`` and
-    ``data_parity/legacy_population_replication.py``.
+    *differ* from legacy — see ``settings/examples.py``.
 
     ``"canonical"``: allocate onto the registered, content-addressed lattice named by
     ``active_grid_name`` (ADR 0002 — World Mollweide, 100 m for ``g1``). Unlike the other
