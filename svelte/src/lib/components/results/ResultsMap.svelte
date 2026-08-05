@@ -144,6 +144,10 @@
 		if (!m) return;
 
 		let frame = 0;
+		const stop = () => {
+			if (frame) cancelAnimationFrame(frame);
+			frame = 0;
+		};
 		const apply = () => {
 			// The source is added in a microtask by svelte-maplibre-gl, and a style
 			// swap re-adds it; wait rather than dropping the values on the floor.
@@ -165,9 +169,18 @@
 			apply();
 		};
 		m.on('style.load', onStyleLoad);
+		// The retry loop is the one thing in here that can outlive its map, and a
+		// removed map is not inert: `getSource` reads through `map.style`, which
+		// `remove()` clears, so a frame landing after teardown throws
+		// "Cannot read properties of undefined (reading 'getSource')" rather than
+		// returning undefined and waiting politely. Teardown normally cancels it, so
+		// this covers the case teardown does not reach — the map going away while
+		// this effect is still alive.
+		m.on('remove', stop);
 		return () => {
-			if (frame) cancelAnimationFrame(frame);
+			stop();
 			m.off('style.load', onStyleLoad);
+			m.off('remove', stop);
 		};
 	});
 
