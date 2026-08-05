@@ -40,6 +40,24 @@ def iter_osm_rows(
                 {extra_where}
                 AND ST_Intersects(geometry, ST_GeomFromHEXWKB(?))
         ) sub
+        ORDER BY feature_id
+
+    **The ``ORDER BY`` is load-bearing, not cosmetic.** Nothing guarantees the
+    parquet's physical row order: QuackOSM's ``sort_result`` does not sort by
+    ``feature_id`` (verified — neither a whole-country nor an AOI-pre-clipped
+    parse comes out in that order), so the same rows can arrive in a different
+    sequence after a clip, a QuackOSM upgrade, or a row-group change.
+
+    Both consumers are sensitive to that. ``OpenSpaceLoader`` accumulates
+    ``unary_union`` over clustered polygons, and floating-point addition is not
+    associative — a different order moves an area in the last bit, which is
+    enough to flip a polygon across the ``min_public_ha`` or 1.5 ha gates. Seen
+    for real: Ljubljana produced 1,346 open-space features from one parse and
+    1,345 from another, over an identical row *set*. ``PoiLoader``'s conflation
+    walks candidates in read order too.
+
+    Ordering here rather than in each caller keeps the guarantee in one place,
+    and the sort is over AOI-filtered rows, not the whole extract.
 
     - ``select_sql``: the caller's projection over ``sub`` (everything
       after the always-selected ``feature_id``).
@@ -72,6 +90,7 @@ def iter_osm_rows(
                 {extra_where}
                 AND ST_Intersects(geometry, ST_GeomFromHEXWKB(?))
         ) sub
+        ORDER BY feature_id
     """
     # Bind order follows ``?`` appearance in the SQL text: derived
     # columns (inner SELECT list) precede the parquet path (FROM),
