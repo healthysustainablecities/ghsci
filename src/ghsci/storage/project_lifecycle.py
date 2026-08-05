@@ -68,15 +68,40 @@ class ProjectLifecycle:
         shutil.rmtree(self.project_dir(project_id), ignore_errors=True)
         shutil.rmtree(self.artifacts_dir(project_id), ignore_errors=True)
 
+    @staticmethod
+    def _remove_dir_contents_keeping_locks(directory: Path) -> None:
+        """Empty ``directory`` but leave this project's ``flock`` sidecars in place.
+
+        See :meth:`remove_data_keeping_diagnostics` for why deleting a locked file
+        is worse than leaving it: the lock survives on an unnamed inode and stops
+        excluding anyone. The files are a few bytes of coordination metadata.
+        """
+        from ghsci.storage.project_lease import is_lease_sidecar
+
+        if not directory.exists():
+            return
+        for child in directory.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            elif not is_lease_sidecar(child):
+                child.unlink(missing_ok=True)
+
     def remove_data_keeping_diagnostics(self, project_id: ProjectId) -> None:
         """Remove the project's data but keep per-run diagnostics.
 
         The project survives this, so its failure evidence has to as well. Loader
         artifacts live in sibling per-integration-role directories, so nothing
         besides ``runs/`` is preserved.
+
+        The ownership lock files survive too, and that is load-bearing rather than
+        tidy: an ``flock`` is held on an *inode*, so unlinking a locked file leaves
+        the holder locking an unnamed inode while the next acquirer creates a fresh
+        one and takes a lock that excludes nobody. Two owners, no error, and the
+        first symptom is corruption. The project keeps its identity across a reset,
+        so its locks must keep theirs.
         """
 
-        shutil.rmtree(self.project_dir(project_id), ignore_errors=True)
+        self._remove_dir_contents_keeping_locks(self.project_dir(project_id))
 
         artifacts = self.artifacts_dir(project_id)
         if not artifacts.exists():

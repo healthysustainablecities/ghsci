@@ -48,6 +48,7 @@ def _make() -> tuple[WorkerSupervisor, dict[str, Any]]:
         bus: Any,
         on_done: Any,
         timeout_s: float | None = None,
+        inherit_fds: tuple[int, ...] = (),
     ) -> _FakeHandle:
         handle = _FakeHandle(job.run_id)
         cap["on_done"] = on_done
@@ -115,6 +116,7 @@ def test_spawn_does_not_track_a_worker_that_already_completed() -> None:
         bus: Any,
         on_done: Any,
         timeout_s: float | None = None,
+        inherit_fds: tuple[int, ...] = (),
     ) -> _FakeHandle:
         handle = _FakeHandle(job.run_id)
         handle.terminal_status = "completed"  # the reader sets it before on_done

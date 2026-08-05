@@ -30,6 +30,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from ghsci.retrying import RetryPolicy, retry_transient
+from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.interfaces.workflow import (
     TERMINAL_PHASE_STATUSES,
     TERMINAL_WORKFLOW_STATUSES,
@@ -39,6 +41,7 @@ from ghsci.storage.interfaces.workflow import (
     WorkflowRunRow,
     WorkflowStatus,
 )
+from ghsci.storage.project_lease import ProjectDbBusy
 from ghsci.workflow.registry import PhaseRegistry
 
 _log = logging.getLogger("ghsci.workflow.engine")
@@ -53,6 +56,31 @@ _PASSED_OVER = frozenset({"skipped", "unavailable"})
 # Durable (phase_runs.relaunch_attempts): a crash-looping deployment must not
 # re-earn a fresh allowance every boot.
 MAX_RELAUNCH_ATTEMPTS = 3
+
+# How long publication waits out the project database's single-writer lock.
+#
+# The apply subprocess holds that lock, and `advance_on_terminal=not use_worker`
+# already defers publication until the supervisor sees it exit. But `advance` has
+# five callers — the periodic reconcile sweep and any client poll among them — so
+# one can still arrive in the gap between the worker reporting terminal and the
+# OS releasing its file lock. The window is sub-second; these attempts span ~8s.
+#
+# Full jitter rather than the linear ramp this used to use: several waiters can be
+# in this loop for the same phase at once (the sweep and a poll), and backing off
+# by identical amounts just makes them collide again on every attempt.
+#
+# ⚠️ Do not widen this ceiling without first moving the retry off the DB-gate
+# thread. `advance` is reachable from a route running inside `gate.run`
+# (`api/db_gate.py`), where sleeping holds one of the gate's execution slots
+# against a 2s admission deadline — so a longer wait here starts rejecting
+# unrelated requests.
+PUBLISH_LOCK_POLICY = RetryPolicy(
+    max_attempts=6,
+    initial_delay_seconds=0.5,
+    backoff_multiplier=1.6,
+    maximum_delay_seconds=4.0,
+    jitter=True,
+)
 
 
 class _PublicationDeferred:
@@ -340,7 +368,7 @@ class WorkflowExecutionEngine:
                 # loop the durable bound exists to close.
                 return f"publishing {phase.phase_key} failed after repeated attempts"
             try:
-                self._publish(workflow, phase)
+                self._publish_waiting_for_lock(workflow, phase)
             except Exception as exc:
                 _log.exception(
                     "publishing phase %s of workflow %s failed",
@@ -362,6 +390,64 @@ class WorkflowExecutionEngine:
                     f"publishing {phase.phase_key} failed: {type(exc).__name__}: {exc}"
                 )
         return None
+
+    def _publish_waiting_for_lock(
+        self, workflow: WorkflowRunRow, phase: PhaseRunRow
+    ) -> None:
+        """Publish one phase, waiting out the project database's writer lock.
+
+        Two failures here are documented transient, and they are the same
+        condition caught at two different depths: ``ProjectDbBusy`` is the lease
+        gate refusing *before* DuckDB is touched, ``DbLockedError`` is DuckDB's
+        own file lock refusing after. Both mean "the apply worker still owns this
+        project, try shortly".
+
+        The caller's fail-fast branch assumes the opposite — that a pre-marker
+        failure is deterministic and worth reporting rather than retrying. For
+        every other exception that holds. For these two it does not, and the cost
+        of being wrong is the whole phase: a real Reykjavik run lost 36 minutes of
+        *successful* data preparation because publication arrived a moment before
+        the worker let go, and a Ljubljana run did the same via the lease gate.
+
+        Bounded and narrow on purpose. A lock that outlives these attempts is no
+        longer the exit race — it is an orphaned worker, which is a real failure
+        and should be reported as one.
+
+        A ``DbConnectionClosedError`` is retried on the same terms: it means the
+        instance was closed mid-statement because ownership moved, which is the
+        same race one step later.
+        """
+        assert self._publish is not None
+        publish = self._publish
+
+        def attempt_publish() -> None:
+            publish(workflow, phase)
+
+        retry_transient(
+            attempt_publish,
+            policy=PUBLISH_LOCK_POLICY,
+            # The same "apply worker still owns this project" condition surfaces
+            # at three depths: ProjectDbBusy from the lease gate before DuckDB is
+            # opened, DbLockedError from DuckDB's own file lock after, and
+            # DbConnectionClosedError when the handle dies mid-swap. Ljubljana
+            # failed after a successful 119 s data preparation because only the
+            # last two were listed here.
+            retry_on=(ProjectDbBusy, DbLockedError, DbConnectionClosedError),
+            on_retry=lambda attempt, _exc, delay: _log.warning(
+                "publishing phase %s: project database still locked, "
+                "attempt %d of %d; retrying in %.2fs",
+                phase.phase_key,
+                attempt,
+                PUBLISH_LOCK_POLICY.max_attempts,
+                delay,
+                extra={
+                    "event": "publish_waiting_for_project_lock",
+                    "component": "workflow",
+                    "operation": phase.phase_key,
+                    "retryable": True,
+                },
+            ),
+        )
 
     def _last_terminal_phase(self, phases: list[PhaseRunRow]) -> PhaseRunRow | None:
         """The furthest phase that has finished, by plan position."""
