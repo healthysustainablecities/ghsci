@@ -58,7 +58,7 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import { activePhase } from '$lib/workflow/phase';
-	import { phaseName } from '$lib/workflow/vocabulary';
+	import { datasetName, phaseName, sentenceCase } from '$lib/workflow/vocabulary';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
 
@@ -122,6 +122,11 @@
 		}
 	});
 	const activeLayers = $derived(layers.filter((l) => l.visible));
+	// The indicator surface's own visibility — session-only, deliberately unlike the
+	// input layers above. Hiding it is a "look underneath for a moment" gesture, and
+	// a project that reopened days later with a blank map and a selected indicator
+	// would read as a broken run, not as a remembered preference.
+	let indicatorVisible = $state(true);
 	// With a `region` entry in the manifest, the Input layers checkbox is the ONE
 	// control over the boundary — on by default (seeded above), and off means off.
 	// The map's stand-in boundary is for a project that has no entry to toggle yet.
@@ -319,6 +324,18 @@
 		return blocked ? 'blocked' : 'not_started';
 	}
 
+	// An indicator task addresses itself by slug, and the catalog this page already
+	// holds is the only place the human name lives — `sp_distance_fresh_food_market_m`
+	// is not something sentence case can rescue. Loaders have no such registry, so
+	// their integration role carries the name instead.
+	const indicatorNames = $derived(
+		new Map((listing.data?.items ?? []).map((item) => [item.slug, item.name]))
+	);
+	function taskName(kind: string, nodeRef: string): string {
+		if (kind === 'indicator_compute') return indicatorNames.get(nodeRef) ?? sentenceCase(nodeRef);
+		return datasetName(nodeRef);
+	}
+
 	const workflowSteps = $derived(
 		(observedWorkflow?.phases ?? []).map((phase) => ({
 			key: phase.phase_key,
@@ -329,15 +346,18 @@
 			tasksSucceeded: phase.tasks_succeeded,
 			warningCount: phase.warning_count,
 			error: phase.error,
+			startedAt: phase.started_at,
+			completedAt: phase.completed_at,
 			// Rows come from the inspector's detail query; the summary poll
 			// deliberately carries none.
 			tasks: (detailTasksByPhase.get(phase.phase_key) ?? []).map((task) => ({
 				key: task.task_key,
-				label: task.node_ref.replaceAll('_', ' ').replaceAll('-', ' '),
+				label: taskName(task.task_kind, task.node_ref),
 				status: task.status,
 				kind: task.task_kind,
 				attempt: task.current_attempt_number,
-				required: task.required,
+				startedAt: task.started_at,
+				completedAt: task.completed_at,
 				error: task.error
 			}))
 		}))
@@ -850,6 +870,10 @@
 			return recomputing;
 		},
 		selectFamily,
+		get indicatorVisible() {
+			return indicatorVisible;
+		},
+		setIndicatorVisible: (value: boolean) => (indicatorVisible = value),
 		get metricLabel() {
 			return metricLabel;
 		},
@@ -992,6 +1016,7 @@
 					regionFallback={!regionInManifest}
 					regionFallbackGeometry={regionPreviewGeometry}
 					{selection}
+					visible={indicatorVisible}
 					manifestLayers={activeLayers}
 					manifestVersion={m?.version ?? null}
 				/>
@@ -1014,8 +1039,9 @@
 				<!-- Floating legend over the map (Felt/Kepler style); non-interactive so it
 						 never steals map drags. Shown only when a frame is painted; describes that
 						 committed frame (paintedLabel) and dims in sync with the map while a newer
-						 metric is loading. -->
-				{#if frame}
+						 metric is loading. Goes with the surface when it is hidden — a colour
+						 ramp keyed to nothing on screen is worse than no legend. -->
+				{#if frame && indicatorVisible}
 					<div
 						class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
 						class:opacity-50={switching}

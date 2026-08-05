@@ -701,6 +701,29 @@ test('the rail uses a compact selector rather than an always-on catalog', async 
 	await expect.element(screen.getByText(/distance to fresh food/i)).toBeInTheDocument();
 });
 
+// Reading the inputs an indicator was computed from means getting the indicator
+// off the top of them — without losing the selection, which is what re-picking it
+// afterwards would cost.
+test('the indicator surface can be hidden without clearing the selection', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
+
+	await screen.getByRole('button', { name: 'Hide indicator layer' }).click();
+	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	await expect
+		.element(screen.getByRole('button', { name: 'Select indicator' }))
+		.toHaveTextContent('Population density');
+
+	await screen.getByRole('button', { name: 'Show indicator layer' }).click();
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
+});
+
 test('default metric follows the first visible picker option, not raw API order', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [samplePointItem, densityItem],
