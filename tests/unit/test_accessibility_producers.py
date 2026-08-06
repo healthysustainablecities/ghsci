@@ -28,6 +28,7 @@ from ghsci.indicators.builtins.accessibility import (
     DistanceProducerParams,
     _batch_nearest_distance,
     _build_density_node_attrs,
+    _build_edge_index,
     _build_rx_network,
     _density_kernel,
     _DestSpec,
@@ -77,8 +78,6 @@ def test_density_params_reject_zero_or_negative_buffer() -> None:
 def test_density_params_defaults() -> None:
     p = DensityProducerParams()
     assert p.density_buffer_m == 1000.0
-    # Published GHSCI v0 defaults (flipped in the indicator-unification work).
-    assert p.density_formula == "unique_cell_mean"
     assert p.intersection_count_tolerance_m == 12.0
     assert p.sample_point_snap == "two_node_interpolation"
 
@@ -236,7 +235,11 @@ def test_reproject_4326_to_3857_changes_coords() -> None:
 
 def _line_graph(coords_lengths: list[tuple[int, float]]) -> Any:
     """Build a line MultiDiGraph: nodes at (x,0), consecutive edges of the given
-    lengths. ``coords_lengths`` is ``[(x, edge_len_to_next), ...]``."""
+    lengths. ``coords_lengths`` is ``[(x, edge_len_to_next), ...]``.
+
+    Edges carry NO ``geometry``, so ``_build_edge_index`` synthesizes a straight u→v line
+    for each — always forward. Anything testing the geometry-orientation branch must build
+    its own edges (see ``_ring_graph`` and the reversed-geometry test)."""
     import networkx as nx
 
     graph = nx.MultiDiGraph()
@@ -248,13 +251,38 @@ def _line_graph(coords_lengths: list[tuple[int, float]]) -> Any:
     return graph
 
 
+def _ring_graph(poly: Any) -> Any:
+    """A MultiDiGraph whose edges ARE the polygon's exterior sides, each with a real
+    ``geometry``. Every entry point ``_polygon_entry_points`` generates then lies ON the
+    network, so the 30 m gate in ``_filter_destinations`` keeps all of them — letting the
+    entry-point-expansion tests assert spacing without the gate confounding the count."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    corners = list(poly.exterior.coords)[:-1]  # drop the closing repeat
+    for nid, (x, y) in enumerate(corners, start=1):
+        graph.add_node(nid, x=x, y=y)
+    for i in range(1, len(corners) + 1):
+        j = i % len(corners) + 1
+        u, v = corners[i - 1], corners[j - 1]
+        graph.add_edge(i, j, length=math.dist(u, v), geometry=sg.LineString([u, v]))
+    return graph
+
+
+def _edge_index_for(graph: Any) -> Any:
+    _rx, _kdtree, nid_to_idx = _build_rx_network(graph)
+    return _build_edge_index(graph, nid_to_idx)
+
+
 @pytest.mark.unit
 def test_batch_nearest_distance_uses_multi_source_dijkstra() -> None:
     graph = _line_graph([(0, 100.0), (100, 100.0), (200, 100.0), (300, 0.0)])
-    rx_graph, _, kdtree, _ = _build_rx_network(graph)
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
-        kdtree=kdtree,
+        edge_index=edge_index,
         destinations=[sg.Point(200, 0)],
         max_distance_m=1500,
     )
@@ -268,10 +296,11 @@ def test_batch_nearest_distance_uses_multi_source_dijkstra() -> None:
 @pytest.mark.unit
 def test_batch_nearest_distance_returns_min_across_sources() -> None:
     graph = _line_graph([(0, 50.0), (50, 50.0), (100, 50.0), (150, 50.0), (200, 0.0)])
-    rx_graph, _, kdtree, _ = _build_rx_network(graph)
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
-        kdtree=kdtree,
+        edge_index=edge_index,
         destinations=[sg.Point(0, 0), sg.Point(200, 0)],
         max_distance_m=500,
     )
@@ -287,10 +316,11 @@ def test_batch_nearest_distance_respects_cutoff() -> None:
     graph = _line_graph(
         [(0, 200.0), (200, 200.0), (400, 200.0), (600, 200.0), (800, 0.0)]
     )
-    rx_graph, _, kdtree, _ = _build_rx_network(graph)
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
-        kdtree=kdtree,
+        edge_index=edge_index,
         destinations=[sg.Point(0, 0)],
         max_distance_m=500,
     )
@@ -306,12 +336,13 @@ def test_batch_nearest_distance_restores_graph_between_calls() -> None:
     """The mutate-restore super-source pattern leaves the shared graph clean so
     the sibling producers reusing one rx_graph see no pollution."""
     graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
-    rx_graph, _, kdtree, _ = _build_rx_network(graph)
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
     n_nodes, n_edges = rx_graph.num_nodes(), rx_graph.num_edges()
     for _ in range(3):
         _batch_nearest_distance(
             rx_graph=rx_graph,
-            kdtree=kdtree,
+            edge_index=edge_index,
             destinations=[sg.Point(0, 0)],
             max_distance_m=500,
         )
@@ -331,7 +362,8 @@ def test_batch_nearest_distance_dijkstra_is_bounded() -> None:
         graph.add_node(i, x=i * 100, y=0)
     for i in range(49):
         graph.add_edge(i, i + 1, length=100.0)
-    rx_graph, _, kdtree, _ = _build_rx_network(graph)
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
 
     import rustworkx as rx_mod
 
@@ -349,7 +381,7 @@ def test_batch_nearest_distance_dijkstra_is_bounded() -> None:
     try:
         distances = _batch_nearest_distance(
             rx_graph=rx_graph,
-            kdtree=kdtree,
+            edge_index=edge_index,
             destinations=[sg.Point(0, 0)],
             max_distance_m=200,
         )
@@ -371,7 +403,7 @@ def test_intersection_flag_uses_degree_ge_3() -> None:
         graph.add_node(nid, x=x, y=y)
     for u, v in [(0, 1), (0, 2), (0, 3)]:
         graph.add_edge(u, v, length=100.0)
-    rx_graph, _, _, _ = _build_rx_network(graph)
+    rx_graph, _, _ = _build_rx_network(graph)
     flags = {
         int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
         for idx in rx_graph.node_indices()
@@ -389,9 +421,9 @@ def test_intersection_flag_uses_degree_ge_3() -> None:
 
 
 @pytest.mark.unit
-def test_build_density_node_attrs_splits_pop_and_flags_intersections() -> None:
-    """Population is split equally across a cell's in-cell network nodes
-    (population-preserving); degree-≥3 nodes carry intersection flag 1."""
+def test_build_density_node_attrs_maps_nodes_and_cell_density() -> None:
+    """Each in-cell network node maps to its (single) cell, and the cell carries
+    its population density (pop / area) for the ``unique_cell_mean`` path."""
     import networkx as nx
 
     graph = nx.MultiDiGraph()
@@ -400,29 +432,86 @@ def test_build_density_node_attrs_splits_pop_and_flags_intersections() -> None:
         graph.add_node(nid, x=x, y=y)
     for u, v in [(0, 1), (0, 2), (0, 3), (0, 4)]:
         graph.add_edge(u, v, length=100.0)
-    rx_graph, _, kdtree, _ = _build_rx_network(graph)
+    rx_graph, kdtree, _nid_to_idx = _build_rx_network(graph)
 
     cell_id = uuid4()
     cell = _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
 
-    pop_per_node, int_flag_per_node, _node_to_cells, cell_pop_per_sqkm, _cell_int = (
-        _build_density_node_attrs(
-            rx_graph=rx_graph,
-            kdtree=kdtree,
-            grid_cells=[cell],
-            cell_pop={cell_id: 1000.0},
-            grid_cells_crs="EPSG:3857",
-            network_crs="EPSG:3857",
-            intersection_count_tolerance_m=None,
-            graph=graph,
-        )
+    node_to_cells, cell_pop_per_sqkm, _cell_int = _build_density_node_attrs(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        grid_cells=[cell],
+        cell_pop={cell_id: 1000.0},
+        grid_cells_crs="EPSG:3857",
+        network_crs="EPSG:3857",
+        intersection_count_tolerance_m=None,
+        graph=graph,
     )
-    # 1000 people split across 5 in-cell nodes = 200 each; total preserved.
-    assert sum(pop_per_node.values()) == pytest.approx(1000.0)
-    assert all(v == pytest.approx(200.0) for v in pop_per_node.values())
-    # Only the degree-4 centre node is an intersection.
-    assert sum(int_flag_per_node.values()) == 1
+    # All 5 nodes fall in the one cell, each mapped single-valued to it.
+    assert len(node_to_cells) == 5
+    assert all(cells == [cell_id] for cells in node_to_cells.values())
     assert cell_pop_per_sqkm[cell_id] == pytest.approx(1000.0 / 0.16)
+
+
+@pytest.mark.unit
+def test_intersection_points_consolidates_clusters_to_centroids() -> None:
+    """Published default: nearby intersection nodes merge into one cluster
+    CENTROID point (legacy consolidation), not two; ``None`` falls back to the
+    degree-≥3 node coordinates."""
+    from ghsci.indicators.builtins.accessibility import _intersection_points
+    from tests._support.network_graphs import two_centre_cluster_graph
+
+    graph = two_centre_cluster_graph()
+    rx_graph, kdtree, _nid_to_idx = _build_rx_network(graph)
+
+    consolidated = _intersection_points(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        intersection_count_tolerance_m=12.0,
+        graph=graph,
+    )
+    assert len(consolidated) == 1  # two centres < tolerance apart → one point
+    assert consolidated[0][0] == pytest.approx(4.0, abs=1.0)  # cluster midpoint
+    assert consolidated[0][1] == pytest.approx(0.0, abs=1.0)
+
+    degree_based = _intersection_points(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        intersection_count_tolerance_m=None,
+        graph=graph,
+    )
+    assert len(degree_based) == 2  # both centres are degree ≥ 3
+
+
+@pytest.mark.unit
+def test_cell_intersection_density_counts_centroid_points_per_cell() -> None:
+    """Legacy ``ST_Contains`` semantics: the consolidated cluster CENTROID is
+    counted in the cell that contains it — even when the cluster's member
+    nodes straddle a cell boundary. (The former snap-to-node counting could
+    misattribute the cluster to a neighbouring cell.)"""
+    from tests._support.network_graphs import two_centre_cluster_graph
+
+    graph = two_centre_cluster_graph()
+    rx_graph, kdtree, _nid_to_idx = _build_rx_network(graph)
+
+    # Boundary at x = 3: centre A (x=0) sits in cell_a, centre B (x=8) in
+    # cell_b, the cluster centroid (x≈4) in cell_b only.
+    cell_a_id, cell_b_id = uuid4(), uuid4()
+    cell_a = _grid_cell_feat(cell_a_id, sg.box(-200, -200, 3, 200), area_km2=0.08)
+    cell_b = _grid_cell_feat(cell_b_id, sg.box(3, -200, 200, 200), area_km2=0.08)
+
+    _n2c, _cell_pop, cell_int = _build_density_node_attrs(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        grid_cells=[cell_a, cell_b],
+        cell_pop={cell_a_id: 100.0, cell_b_id: 100.0},
+        grid_cells_crs="EPSG:3857",
+        network_crs="EPSG:3857",
+        intersection_count_tolerance_m=12.0,
+        graph=graph,
+    )
+    assert cell_int[cell_a_id] == pytest.approx(0.0)  # centroid not in A
+    assert cell_int[cell_b_id] == pytest.approx(1.0 / 0.08)  # one point in B
 
 
 # ---------------------------------------------------------------------
@@ -434,7 +523,8 @@ def test_build_density_node_attrs_splits_pop_and_flags_intersections() -> None:
 def test_indicator_params_by_slug_overlays_overrides() -> None:
     """The generic per-indicator channel: each ``indicators.overrides[slug]`` is
     validated against the indicator's parameter model and merged over its
-    (modern) defaults; a slug without an override gets no entry."""
+    (modern) defaults; a slug without an override or thematic seed gets no
+    entry."""
     from ghsci.indicators.config import indicator_params_by_slug
     from ghsci.settings import IndicatorSettings
     from ghsci.testing import make_project_config
@@ -447,7 +537,6 @@ def test_indicator_params_by_slug_overlays_overrides() -> None:
                     "sample_point_snap": "two_node_interpolation",
                 },
                 "sp_local_nh_avg_intersection_density": {
-                    "density_formula": "unique_cell_mean",
                     "intersection_count_tolerance_m": 12.0,
                 },
             }
@@ -466,13 +555,67 @@ def test_indicator_params_by_slug_overlays_overrides() -> None:
     assert dist["accessibility_distance_m"] == 500.0
     assert dist["sample_point_snap"] == "two_node_interpolation"
     dens = by_slug["sp_local_nh_avg_intersection_density"]
-    assert dens["density_formula"] == "unique_cell_mean"
     assert dens["intersection_count_tolerance_m"] == 12.0
     assert dens["density_buffer_m"] == 1000.0  # model default filled in
     # not overridden → published default (flipped in indicator-unification)
     assert dens["sample_point_snap"] == "two_node_interpolation"
     # Slug with no override → no entry (runs on spec defaults in the worker).
     assert "population_per_sqkm" not in by_slug
+
+
+@pytest.mark.unit
+def test_indicator_params_by_slug_seeds_intersection_tolerance() -> None:
+    """``street_network.intersection_count_tolerance_m`` seeds every schedulable
+    slug whose parameters model declares the field (density producers +
+    intersection covariates) — no per-slug override required."""
+    from ghsci.indicators.config import indicator_params_by_slug
+    from ghsci.settings import StreetNetworkConfig
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(
+        street_network=StreetNetworkConfig(intersection_count_tolerance_m=None)
+    )
+    slugs = [
+        "sp_local_nh_avg_pop_density",
+        "sp_local_nh_avg_intersection_density",
+        "intersection_count",
+        "intersections_per_sqkm",
+        "sp_distance_convenience_m",  # no such field → not seeded
+        "population_per_sqkm",  # no parameters model → not seeded
+    ]
+    by_slug = indicator_params_by_slug(cfg, slugs)
+    assert set(by_slug) == {
+        "sp_local_nh_avg_pop_density",
+        "sp_local_nh_avg_intersection_density",
+        "intersection_count",
+        "intersections_per_sqkm",
+    }
+    for slug, params in by_slug.items():
+        assert params["intersection_count_tolerance_m"] is None, slug
+
+
+@pytest.mark.unit
+def test_indicator_override_wins_over_street_network_seed() -> None:
+    """An explicit per-slug ``indicators.overrides`` entry beats the
+    ``street_network`` seed for the same key."""
+    from ghsci.indicators.config import indicator_params_by_slug
+    from ghsci.settings import IndicatorSettings, StreetNetworkConfig
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(
+        street_network=StreetNetworkConfig(intersection_count_tolerance_m=30.0),
+        indicators=IndicatorSettings(
+            overrides={
+                "intersection_count": {"intersection_count_tolerance_m": 5.0},
+            }
+        ),
+    )
+    by_slug = indicator_params_by_slug(
+        cfg, ["intersection_count", "intersections_per_sqkm"]
+    )
+    assert by_slug["intersection_count"]["intersection_count_tolerance_m"] == 5.0
+    # Sibling without an override keeps the seed.
+    assert by_slug["intersections_per_sqkm"]["intersection_count_tolerance_m"] == 30.0
 
 
 @pytest.mark.unit
@@ -552,7 +695,7 @@ def _grid_cell_feat(
 
 
 def _network_sentinel(graph: Any, tmp_path: Path) -> FeatureRow:
-    from ghsci.loaders.builtins._network_io import write_network_parquet
+    from ghsci.spatial.network_io import write_network_parquet
 
     nodes_path = tmp_path / "nodes.parquet"
     edges_path = tmp_path / "edges.parquet"
@@ -775,8 +918,9 @@ def test_distance_kernel_emits_null_rows_when_no_destinations(tmp_path: Path) ->
 
 @pytest.mark.unit
 def test_density_kernel_computes_population_density(tmp_path: Path) -> None:
-    """Population density producer: population split across the cell's network
-    nodes, summed over the buffer-reachable set, normalised by the disc area."""
+    """Population density producer (``unique_cell_mean``): the mean of the
+    densities of the cells reachable within the buffer. One cell of density
+    1000/0.16."""
     import networkx as nx
 
     graph = nx.MultiDiGraph()
@@ -801,15 +945,14 @@ def test_density_kernel_computes_population_density(tmp_path: Path) -> None:
             },
             DensityProducerParams(
                 density_buffer_m=200.0,
-                density_formula="network_buffer_sum",
                 intersection_count_tolerance_m=None,
             ),
             "population",
         )
     )
     assert len(rows) == 1
-    # All 5 nodes reachable within 200m → pop_sum=1000; /(π·0.2²).
-    assert rows[0].value == pytest.approx(1000 / (math.pi * 0.04), rel=0.01)
+    # The one reachable cell has density 1000/0.16 → the mean is that value.
+    assert rows[0].value == pytest.approx(1000 / 0.16, rel=0.01)
 
 
 @pytest.mark.unit
@@ -838,14 +981,14 @@ def test_density_kernel_computes_intersection_density(tmp_path: Path) -> None:
             },
             DensityProducerParams(
                 density_buffer_m=200.0,
-                density_formula="network_buffer_sum",
                 intersection_count_tolerance_m=None,
             ),
             "intersection",
         )
     )
-    # Only the degree-4 centre node is an intersection → count 1; /(π·0.2²).
-    assert rows[0].value == pytest.approx(1 / (math.pi * 0.04), rel=0.01)
+    # One reachable cell containing 1 intersection over 0.16 km² → density 1/0.16;
+    # the mean over the single reachable cell is that value.
+    assert rows[0].value == pytest.approx(1 / 0.16, rel=0.01)
 
 
 @pytest.mark.unit
@@ -883,32 +1026,45 @@ def test_density_producers_share_one_single_pass(
         "grid_cells": [cell],
         "pop": {cell_id: 1000.0},
     }
-    # Formula-agnostic test (it counts the shared buffer-Dijkstra passes), so
-    # pin to the simplest path to keep the synthetic graph out of the legacy
-    # consolidate branch.
+    # Counts the shared buffer-Dijkstra passes (independent of the density value).
     params = DensityProducerParams(
         density_buffer_m=200.0,
-        density_formula="network_buffer_sum",
         intersection_count_tolerance_m=None,
     )
 
-    # Fresh memo + a spy on the bounded Dijkstra.
+    # Fresh memo + spies on both bounded-Dijkstra entry points. The distinct
+    # snapped nodes are collected up front and searched in ONE batched native
+    # call, so the invariant is now "one batch covering exactly the distinct
+    # nodes" rather than "one single-source call per distinct node". The
+    # single-source spy stays: it is the interpolation fallback, and it firing
+    # here would mean the prefetch missed a node it should have enumerated.
     acc._DENSITY_PER_SAMPLE_CACHE.clear()
-    calls = {"n": 0}
-    orig = acc._reachable_nodes
+    batch_calls: list[list[int]] = []
+    single_calls = {"n": 0}
+    orig_batch = acc._reachable_nodes_batch
+    orig_single = acc._reachable_nodes
 
-    def _counting(*a: Any, **k: Any) -> Any:
-        calls["n"] += 1
-        return orig(*a, **k)
+    def _counting_batch(rx_graph: Any, sources: Any, *a: Any, **k: Any) -> Any:
+        batch_calls.append(list(sources))
+        return orig_batch(rx_graph, sources, *a, **k)
 
-    monkeypatch.setattr(acc, "_reachable_nodes", _counting)
+    def _counting_single(*a: Any, **k: Any) -> Any:
+        single_calls["n"] += 1
+        return orig_single(*a, **k)
+
+    monkeypatch.setattr(acc, "_reachable_nodes_batch", _counting_batch)
+    monkeypatch.setattr(acc, "_reachable_nodes", _counting_single)
 
     pop_rows = list(_density_kernel(inputs, params, "population"))
     int_rows = list(_density_kernel(inputs, params, "intersection"))
 
-    # One pass total: the buffer Dijkstra ran once per distinct snapped node (2),
-    # NOT once per sample point (3) per producer (would be 6).
-    assert calls["n"] == 2
+    # One pass total, shared by both producers: a single batched search over the
+    # 2 distinct snapped nodes — NOT once per sample point (3) per producer
+    # (which would be 6 searches).
+    assert len(batch_calls) == 1
+    assert len(batch_calls[0]) == 2
+    assert len(set(batch_calls[0])) == 2, "batch was handed a duplicate node"
+    assert single_calls["n"] == 0, "prefetch missed a node the kernel needed"
     assert len(pop_rows) == len(int_rows) == 3
     # Sample points snapping to the same node get identical density values.
     pop_by_fid = {r.feature_id: r.value for r in pop_rows}
@@ -936,3 +1092,302 @@ def test_accessibility_core_has_no_io_or_config_imports() -> None:
     forbidden = ("_network_io", "ghsci.settings", "ghsci.indicators.idl")
     offenders = [m for m in imported if any(f in m for f in forbidden)]
     assert not offenders, f"_accessibility_core must not import: {offenders}"
+
+
+# ---------------------------------------------------------------------
+# Polygon destinations expand to boundary entry points (legacy aos_nodes).
+# ---------------------------------------------------------------------
+
+
+def _polygon_feat(polygon: Any, *, type_slug: str = "open_space") -> Any:
+    class _F:
+        pass
+
+    f = _F()
+    f.type_slug = type_slug
+    f.attributes_json = {}
+    f.geometry_wkb_hex = shapely.wkb.dumps(polygon).hex().upper()
+    f.id = uuid4()
+    return f
+
+
+@pytest.mark.unit
+def test_polygon_destination_expands_to_boundary_entry_points() -> None:
+    """Published GHSCI methodology (legacy _06 aos_nodes): a park's access
+    points are pseudo entry points every 20 m along its exterior ring — NOT
+    its centroid. A centroid collapse overstates network distance in
+    proportion to park size (Las Palmas: large-park access 0.38x legacy).
+
+    400x400 m square ring in a metric CRS = 1600 m perimeter -> 80 entry
+    points at 20 m spacing (+ the fraction-1.0 endpoint duplicating the
+    start), all ON the ring, none at the centroid.
+
+    The network here traces the ring itself, so the 30 m gate keeps every point and the
+    count measures spacing alone."""
+    from ghsci.indicators.builtins.accessibility import _filter_destinations
+
+    square = sg.box(0.0, 0.0, 400.0, 400.0)
+    spec = _spec(type_slug="open_space", predicate_kind="all", criterion="")
+
+    pts = list(
+        _filter_destinations(
+            [_polygon_feat(square)],
+            spec,
+            "EPSG:3857",
+            "EPSG:3857",
+            edge_index=_edge_index_for(_ring_graph(square)),
+        )
+    )
+
+    assert len(pts) == 81  # fractions 0, 20/1600, ..., 1.0 inclusive
+    ring = square.exterior
+    assert all(ring.distance(p) < 1e-6 for p in pts)
+    centroid = square.centroid
+    assert all(p.distance(centroid) > 100 for p in pts)
+
+
+@pytest.mark.unit
+def test_polygon_entry_points_are_gated_by_the_30m_network_proximity_rule() -> None:
+    """The same square, but the only street is one 400 m edge along its southern side. Legacy
+    (`_06`: `ST_DWithin(n.geom, l.geom, 30)`) keeps only the entry points near that street.
+
+    Guarded at THIS level, not just at ``_points_near_network``: ``edge_index`` used to be an
+    optional argument here, so a caller that forgot it silently got the ungated path — and
+    every ungated park boundary point still snaps to *some* edge, which is how a park
+    stranded across a ravine gets "reached"."""
+    from ghsci.indicators.builtins.accessibility import _filter_destinations
+
+    square = sg.box(0.0, 0.0, 400.0, 400.0)
+    spec = _spec(type_slug="open_space", predicate_kind="all", criterion="")
+    street = _line_graph([(0, 400.0), (400, 0.0)])  # y=0, spanning the south side
+
+    pts = list(
+        _filter_destinations(
+            [_polygon_feat(square)],
+            spec,
+            "EPSG:3857",
+            "EPSG:3857",
+            edge_index=_edge_index_for(street),
+        )
+    )
+
+    assert 0 < len(pts) < 81, (
+        "the gate must drop the far side, not everything or nothing"
+    )
+    assert all(p.y <= 30.0 for p in pts), (
+        "only points within 30 m of the street survive"
+    )
+
+
+@pytest.mark.unit
+def test_small_polygon_destination_yields_single_entry_point() -> None:
+    """Perimeter < spacing (legacy generate_series(0,1,step>1) = {0}) -> one
+    entry point at the ring start."""
+    from ghsci.indicators.builtins.accessibility import _filter_destinations
+
+    tiny = sg.box(0.0, 0.0, 3.0, 3.0)  # 12 m perimeter
+    spec = _spec(type_slug="open_space", predicate_kind="all", criterion="")
+
+    pts = list(
+        _filter_destinations(
+            [_polygon_feat(tiny)],
+            spec,
+            "EPSG:3857",
+            "EPSG:3857",
+            edge_index=_edge_index_for(_ring_graph(tiny)),
+        )
+    )
+    assert len(pts) == 1
+    assert tiny.exterior.distance(pts[0]) < 1e-9
+
+
+@pytest.mark.unit
+def test_point_destinations_pass_through_unexpanded() -> None:
+    """POIs/pt_stops are NOT gated — legacy snaps them unconditionally, no ``ST_DWithin``.
+    ``_fake_feat`` is POINT(0 0) and the network here starts 1 km away, so a POI wrongly put
+    behind the 30 m open-space gate would vanish."""
+    from ghsci.indicators.builtins.accessibility import _filter_destinations
+
+    spec = _spec(type_slug="poi", predicate_kind="all", criterion="")
+    far_network = _line_graph([(1000, 100.0), (1100, 0.0)])
+
+    pts = list(
+        _filter_destinations(
+            [_fake_feat(type_slug="poi", attrs={})],
+            spec,
+            "EPSG:3857",
+            "EPSG:3857",
+            edge_index=_edge_index_for(far_network),
+        )
+    )
+    assert len(pts) == 1
+
+
+# ---------------------------------------------------------------------
+# The destination snap CHARGES the last leg (legacy / pgRouting model).
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_a_destination_off_the_network_charges_the_walk_along_the_street() -> None:
+    """The whole point of the edge snap. A destination does not sit on a node — it sits
+    beside a street, and you must WALK ALONG that street to its door.
+
+    The old model snapped it to the nearest NODE for FREE (pandana's
+    ``network.set_pois``), so once you stood at that node the destination cost nothing.
+    That understated every distance by the last leg: a median of 23 m for a PT stop and
+    52 m for a large park, which is the whole of the +1 % on the GTFS access scores and
+    the +16.5 % on ``open_space_large``.
+
+    Nodes at x = 0, 100, 200 on the x-axis. A destination at (150, 10) projects onto the
+    100→200 edge at x=150 — 50 m from each endpoint. That 50 m is now charged."""
+    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
+
+    distances = _batch_nearest_distance(
+        rx_graph=rx_graph,
+        edge_index=edge_index,
+        destinations=[sg.Point(150, 10)],
+        max_distance_m=500,
+    )
+    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
+
+    # Both endpoints of the snapped edge pay the 50 m along-street walk...
+    assert distances[osmnx_to_rx[2]] == pytest.approx(50.0)  # node at x=100
+    assert distances[osmnx_to_rx[3]] == pytest.approx(50.0)  # node at x=200
+    # ...and it propagates. Under the old zero-cost node snap this was 100.0, not 150.0.
+    assert distances[osmnx_to_rx[1]] == pytest.approx(150.0)  # node at x=0
+
+    # The perpendicular 10 m hop off the street is NOT charged (legacy records it as
+    # `match_point_distance` and does not add it) — only the walk ALONG the street.
+    assert distances[osmnx_to_rx[2]] == pytest.approx(50.0)
+
+
+@pytest.mark.unit
+def test_a_destination_on_a_node_still_costs_nothing() -> None:
+    """The charge must be the along-edge walk, not a constant. A destination sitting
+    exactly on a node projects to offset 0 there."""
+    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
+
+    distances = _batch_nearest_distance(
+        rx_graph=rx_graph,
+        edge_index=edge_index,
+        destinations=[sg.Point(100, 0)],
+        max_distance_m=500,
+    )
+    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
+    assert distances[osmnx_to_rx[2]] == pytest.approx(0.0)
+    assert distances[osmnx_to_rx[1]] == pytest.approx(100.0)
+
+
+@pytest.mark.unit
+def test_polygon_entry_points_further_than_30m_from_a_street_are_dropped() -> None:
+    """Legacy's open-space gate (`_06`: `ST_DWithin(n.geom, l.geom, 30)`, whence the
+    `aos_public_*_nodes_30m_line` table names). A park boundary point stranded in a ravine
+    is not an entrance — but ungated it still snaps to *some* edge and lets the park be
+    "reached" from there."""
+    from ghsci.indicators.builtins._accessibility_core import _points_near_network
+
+    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
+    _rx, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
+
+    kept = _points_near_network(
+        edge_index,
+        [sg.Point(100, 5), sg.Point(100, 29), sg.Point(100, 31), sg.Point(100, 500)],
+        30.0,
+    )
+    assert [p.y for p in kept] == [5, 29]
+
+
+@pytest.mark.unit
+def test_a_reversed_edge_geometry_does_not_swap_the_two_offsets() -> None:
+    """``_build_edge_index`` orients each edge's geometry to its u→v endpoints, because a
+    v→u LineString would swap n1/n2 and charge a destination the walk from the FAR endpoint.
+    OSMnx normally emits u→v but does not guarantee it.
+
+    Guarded because the branch is otherwise unreachable in this file: ``_line_graph`` adds no
+    ``geometry`` at all, so ``_build_edge_index`` synthesizes a forward u→v line every time
+    and the swap never fires — a regression there would be invisible.
+
+    Node 1 at x=0, node 2 at x=100, geometry written BACKWARDS as (100,0)→(0,0). A
+    destination at (10, 5) projects 10 m from node 1 and 90 m from node 2."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    graph.add_node(1, x=0, y=0)
+    graph.add_node(2, x=100, y=0)
+    graph.add_edge(1, 2, length=100.0, geometry=sg.LineString([(100, 0), (0, 0)]))
+
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
+
+    distances = _batch_nearest_distance(
+        rx_graph=rx_graph,
+        edge_index=edge_index,
+        destinations=[sg.Point(10, 5)],
+        max_distance_m=500,
+    )
+    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
+
+    # Un-oriented, these two come out swapped: 90 at node 1 and 10 at node 2.
+    assert distances[osmnx_to_rx[1]] == pytest.approx(10.0)
+    assert distances[osmnx_to_rx[2]] == pytest.approx(90.0)
+
+
+@pytest.mark.unit
+def test_a_multilinestring_edge_geometry_falls_back_to_the_straight_line() -> None:
+    """``geom.coords`` raises ``NotImplementedError`` on a multi-part geometry, so the
+    orientation step would crash the whole indicator run. ``_network_io`` already documents
+    that osmnx's ``consolidate_intersections`` can emit MultiLineString and guards its WRITE
+    path; the read path must not die on the shape its own writer tolerates.
+
+    Unreachable today (NetworkLoader never runs ``rebuild_graph=True``, and the real Las
+    Palmas artifact is 62,554/62,554 LineString) — which is exactly why it needs a test."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    graph.add_node(1, x=0, y=0)
+    graph.add_node(2, x=100, y=0)
+    graph.add_edge(
+        1,
+        2,
+        length=100.0,
+        geometry=sg.MultiLineString([[(0, 0), (50, 0)], [(50, 0), (100, 0)]]),
+    )
+
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)  # must not raise
+
+    distances = _batch_nearest_distance(
+        rx_graph=rx_graph,
+        edge_index=edge_index,
+        destinations=[sg.Point(25, 5)],
+        max_distance_m=500,
+    )
+    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
+    assert distances[osmnx_to_rx[1]] == pytest.approx(25.0)
+    assert distances[osmnx_to_rx[2]] == pytest.approx(75.0)
+
+
+@pytest.mark.unit
+def test_the_edge_index_is_memoized_on_the_graph() -> None:
+    """~10 accessibility producers share one compute run and each calls
+    ``_routing_structures``. An STRtree over a city's ~62k edges costs ~0.35s to build, so
+    rebuilding it per producer added 3.5s of pure waste to a 56s indicator run. The graph
+    is already memoized upstream; the index derives purely from it, so it caches there.
+
+    Guarded because the cache is invisible: losing it re-introduces a silent 6% regression
+    that no correctness test would catch."""
+    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
+    _rx, _kdtree, nid_to_idx = _build_rx_network(graph)
+
+    first = _build_edge_index(graph, nid_to_idx)
+    second = _build_edge_index(graph, nid_to_idx)
+
+    assert second is first, "the edge index must be reused, not rebuilt per producer"

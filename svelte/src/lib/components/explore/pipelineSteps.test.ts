@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { PIPELINE_STEP_INFO, roleFromNodeRef, stepDescription, stepLabel } from './pipelineSteps';
+import {
+	PIPELINE_STEP_INFO,
+	STEP_ORDER,
+	roleFromNodeRef,
+	stepDescription,
+	stepLabel,
+	stepRank
+} from './pipelineSteps';
 
 describe('roleFromNodeRef', () => {
 	it('extracts the integration_role from a loader node_ref', () => {
@@ -28,5 +35,24 @@ describe('stepLabel / stepDescription', () => {
 			expect(info.label, key).toBeTruthy();
 			expect(info.description, key).toBeTruthy();
 		}
+	});
+});
+
+describe('stepRank', () => {
+	it('sorts loader steps into the declared pipeline order, whatever the input order', () => {
+		// Shuffled + gtfs-last (how batched tasks with tied created_at can arrive).
+		const shuffled = ['osm', 'gtfs', 'region', 'network', 'raster_grid'];
+		const sorted = [...shuffled].sort((a, b) => stepRank(a) - stepRank(b));
+		expect(sorted).toEqual(['region', 'raster_grid', 'osm', 'network', 'gtfs']);
+	});
+
+	it('sends unknown keys (e.g. indicator slugs) last, preserving their order', () => {
+		const input = ['population_per_sqkm', 'network', 'sp_walkability_index', 'region'];
+		const sorted = [...input].sort((a, b) => stepRank(a) - stepRank(b));
+		expect(sorted).toEqual(['region', 'network', 'population_per_sqkm', 'sp_walkability_index']);
+	});
+
+	it('every declared STEP_ORDER key is a real curated step', () => {
+		for (const key of STEP_ORDER) expect(PIPELINE_STEP_INFO[key], key).toBeTruthy();
 	});
 });

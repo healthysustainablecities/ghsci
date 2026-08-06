@@ -19,9 +19,17 @@ per-port contracts (Interface Segregation).
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
+from datetime import datetime
 from typing import Any, Protocol
 
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import (
+    IndicatorResultSetId,
+    IngestionRunId,
+    ProjectId,
+    ReportRunId,
+    RunId,
+    TaskId,
+)
 from ghsci.storage.interfaces.dataset_preset import DatasetPresetRepository
 from ghsci.storage.interfaces.feature import FeatureRepository
 from ghsci.storage.interfaces.feature_relationship import (
@@ -29,6 +37,11 @@ from ghsci.storage.interfaces.feature_relationship import (
 )
 from ghsci.storage.interfaces.feature_type import FeatureTypeRepository
 from ghsci.storage.interfaces.file_asset import FileAssetRepository
+from ghsci.storage.interfaces.incident import (
+    FailureEnvelope,
+    IncidentRecord,
+    IncidentRepository,
+)
 from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
 from ghsci.storage.interfaces.ingestion_quarantine import (
@@ -36,8 +49,10 @@ from ghsci.storage.interfaces.ingestion_quarantine import (
 )
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
 from ghsci.storage.interfaces.observation import ObservationRepository
+from ghsci.storage.interfaces.phase_output_marker import (
+    PhaseOutputMarkerRepository,
+)
 from ghsci.storage.interfaces.project_config import (
-    ConfigSnapshot,
     ProjectConfigRepository,
 )
 from ghsci.storage.interfaces.project_layers_manifest import (
@@ -47,11 +62,21 @@ from ghsci.storage.interfaces.report import (
     ReportCatalogRepository,
     ReportRunRepository,
 )
-from ghsci.storage.interfaces.run import RunProgressWriter, RunRepository, RunRow
+from ghsci.storage.interfaces.run import (
+    RunProgressWriter,
+    RunRepository,
+    RunRow,
+    RunStatus,
+)
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.interfaces.serving import ServingRepository
 from ghsci.storage.interfaces.source_catalog import SourceCatalogRepository
-from ghsci.storage.interfaces.task import TaskProgressWriter, TaskRepository
+from ghsci.storage.interfaces.task import (
+    TaskProgressWriter,
+    TaskRepository,
+    TaskRow,
+    TaskStatus,
+)
 
 
 class ProjectBackend(Protocol):
@@ -65,6 +90,15 @@ class ProjectBackend(Protocol):
     """
 
     project_id: ProjectId
+
+    @property
+    def is_database_invalidated(self) -> bool:
+        """Whether a DuckDB fatal invalidated this project's database.
+
+        A port rather than a raw-connection reach-through, because the caller is
+        domain code (loader failure bookkeeping) asking *while handling* the
+        original failure — so it must never touch the database or raise."""
+        ...
 
     dataset_preset: DatasetPresetRepository
     source_catalog: SourceCatalogRepository
@@ -81,6 +115,11 @@ class ProjectBackend(Protocol):
     report_run: ReportRunRepository
     serving: ServingRepository
     scenario: ScenarioRepository
+    # The project-side half of cross-database publication (ADR 0003 D12). It
+    # belongs to this tier rather than the control plane because the marker
+    # attests to analytical state, and the whole point of writing it first is
+    # that it commits with the database that state lives in.
+    phase_output_marker: PhaseOutputMarkerRepository
 
     def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
         """Atomically apply a ``CuratedWriteBatch`` (features + observations +
@@ -117,20 +156,96 @@ class RunTaskBackend(Protocol):
     def task(self) -> TaskProgressWriter: ...
 
 
-class GlobalBackend(Protocol):
-    """Global orchestration handle: the 4 global ports plus project lifecycle
+class OrchestrationProgressBackend(Protocol):
+    """What the Orchestrator needs: run/task progress, plus the two ports that
+    persist a failure and its terminal state TOGETHER.
+
+    Narrower than ``GlobalBackend`` on purpose (Interface Segregation — the
+    orchestrator never touches project lifecycle), and deliberately WITHOUT
+    ``incident`` or ``unit_of_work``: the ports below own the transaction, so
+    exposing either would let a caller compose the two writes non-atomically,
+    and would force the worker's event-emitting stand-in to implement a
+    meaningless no-op repository and no-op transaction.
+
+    ``run`` / ``task`` are read-only properties so the member stays covariant —
+    the worker's ``_RunNamespace`` / ``_TaskNamespace`` subtypes satisfy it.
+    """
+
+    @property
+    def run(self) -> RunProgressWriter: ...
+    @property
+    def task(self) -> TaskProgressWriter: ...
+
+    def complete_task_with_incident(
+        self,
+        task_id: TaskId,
+        *,
+        failure: FailureEnvelope,
+        status: TaskStatus,
+        completed_at: datetime,
+        ingestion_run_id: IngestionRunId | None = None,
+        indicator_result_set_id: IndicatorResultSetId | None = None,
+        report_run_id: ReportRunId | None = None,
+        error: str | None = None,
+    ) -> TaskRow:
+        """Persist the incident and the task's terminal state atomically.
+
+        Either both land or neither does. A task that reached ``failed`` with no
+        incident is unexplainable after the fact; an incident with no terminal
+        task looks like a run still in flight.
+        """
+        ...
+
+    def complete_run_with_incident(
+        self,
+        run_id: RunId,
+        *,
+        failure: FailureEnvelope,
+        status: RunStatus,
+        completed_at: datetime,
+        error: str,
+    ) -> RunRow:
+        """Run-scoped equivalent, for failures with no task to attach to:
+        preparation, project-open, spawn, and abnormal worker exit (which fails
+        several tasks at once, so no single one owns the crash)."""
+        ...
+
+
+class ProjectIncidentRecorder(Protocol):
+    """Records a failure that never got as far as creating a run.
+
+    Separate from ``OrchestrationProgressBackend`` because the worker's global
+    stand-in **cannot** implement it — it has no global database to write to —
+    and a single combined protocol would therefore fail strict typing for it.
+    """
+
+    def record_project_incident(
+        self, project_id: ProjectId, *, failure: FailureEnvelope, code_version: str
+    ) -> IncidentRecord:
+        """``code_version`` is explicit here: with no run row there is nothing to
+        read it from."""
+        ...
+
+
+class GlobalBackend(OrchestrationProgressBackend, ProjectIncidentRecorder, Protocol):
+    """Global orchestration handle: the 5 global ports plus project lifecycle
     and the atomic apply-open boundary.
 
-    ``open_apply_atomic`` is the ownership gate (find-in-flight else
-    create-snapshot-and-run) folded into one transaction; ``close_project_backend``
-    releases a cached per-project handle so the apply subprocess can open the
-    project DB exclusively (DuckDB is single-writer-per-file).
+    Composes the two narrower failure-persistence protocols rather than
+    redeclaring their methods: the full backend genuinely has both capabilities,
+    while the orchestrator and the worker's stand-in each depend on only the
+    slice they can actually satisfy.
+
+    ``close_project_backend`` releases a cached per-project handle so the apply
+    subprocess can open the project DB exclusively (DuckDB is
+    single-writer-per-file).
     """
 
     project_config: ProjectConfigRepository
     run: RunRepository
     task: TaskRepository
     project_layers_manifest: ProjectLayersManifestRepository
+    incident: IncidentRepository
 
     def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return the per-project handle (cached per project_id)."""
@@ -141,27 +256,21 @@ class GlobalBackend(Protocol):
         ``True`` if one was closed; idempotent no-op otherwise."""
         ...
 
-    def open_apply_atomic(
-        self,
-        project_id: ProjectId,
-        config: Any,
-        *,
-        kind: Any = "apply",
-        intent_json: dict[str, Any],
-        scenario_id: Any,
-        created_by: str,
-        code_version: str,
-        trace_context: str | None,
-    ) -> tuple[RunRow, ConfigSnapshot, bool]:
-        """Atomic find-or-(create-snapshot-and-open-run). Returns
-        ``(run_row, snapshot, was_opened)``; a 409 in-flight path writes nothing."""
-        ...
-
     def delete_project(self, project_id: ProjectId) -> None: ...
     def reset_project(self, project_id: ProjectId) -> None: ...
-    def delete_all_projects(self) -> None: ...
     def delete_indicator_results(self, project_id: ProjectId) -> int: ...
     def delete_all_indicator_results(self) -> int: ...
+
+    def purge_global_state(self) -> None:
+        """Delete every global application row (preserving schema + migrations) — the
+        online factory reset's logical wipe. Closes cached project backends first.
+        Retryable on partial failure. See ``DuckdbBackend.purge_global_state``."""
+        ...
+
+    def close_all_project_backends(self) -> None:
+        """Close + evict every cached per-project handle (release all project-DB file
+        locks). Idempotent."""
+        ...
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """Open an application-level **Unit of Work** over the global DB: writes

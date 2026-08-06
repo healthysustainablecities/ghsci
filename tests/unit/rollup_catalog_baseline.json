@@ -1,5 +1,25 @@
 {
   "defs": {
+    "grid_sample_point_count": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Number of sample-point origins contained in each grid cell \u2014 the grid-grain twin of ``urban_sample_point_count``. Cells with no sample point emit ``0`` (they are not omitted).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample point count per grid cell",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "intersection_count": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -13,7 +33,7 @@
       "name": "Regional intersection count",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` clusters), so the covariate count matches the published\nreference. ``None`` (opt-in) counts every degree\u22653 node.",
+        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` cluster centroids counted directly, never snapped to\nnodes), so the covariate count matches the published reference. ``None``\n(opt-in) counts every degree\u22653 node. Seeded from\n``street_network.intersection_count_tolerance_m``; a per-slug\n``indicators.overrides`` entry wins.",
         "properties": {
           "intersection_count_tolerance_m": {
             "anyOf": [
@@ -53,7 +73,7 @@
       "name": "Regional intersection density",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` clusters), so the covariate count matches the published\nreference. ``None`` (opt-in) counts every degree\u22653 node.",
+        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` cluster centroids counted directly, never snapped to\nnodes), so the covariate count matches the published reference. ``None``\n(opt-in) counts every degree\u22653 node. Seeded from\n``street_network.intersection_count_tolerance_m``; a per-slug\n``indicators.overrides`` entry wins.",
         "properties": {
           "intersection_count_tolerance_m": {
             "anyOf": [
@@ -489,7 +509,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'local_daily_living', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'local_daily_living', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -509,7 +529,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'local_nh_intersection_density', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'local_nh_intersection_density', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -529,7 +549,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'local_nh_population_density', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'local_nh_population_density', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -549,7 +569,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_convenience_score', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_convenience_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -569,7 +589,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_fresh_food_market_score', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_fresh_food_market_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -589,7 +609,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_any_score', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_any_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -609,7 +629,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_any_score', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_any_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -629,7 +649,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_20_score', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_20_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -649,7 +669,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_30_score', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_30_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -669,7 +689,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_osm_any_score', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_osm_any_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -689,7 +709,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_public_open_space_any_score', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_public_open_space_any_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -709,7 +729,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_public_open_space_large_score', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_public_open_space_large_score', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -729,7 +749,7 @@
       "applies_to": [],
       "category": "population",
       "computation_kind": "direct",
-      "description": "Analysis-region population density in people/km\u00b2: the sum of grid-cell population_total observations (grouped to the region via the unbuffered grid_cell\u2192region containment edge) divided by the region's geodesic area.",
+      "description": "Analysis-region population density in people/km\u00b2: the coverage-weighted sum of grid-cell population \u2014 each cell's population_total times its analysis_region_overlap_fraction \u2014 divided by the region's geodesic area. A cell straddling the boundary contributes its estimated population share under the documented uniform-within-cell allocation assumption; the fraction apportions the cell's modelled population, it does not locate residents.",
       "materializations_json": {
         "kinds": []
       },
@@ -749,7 +769,7 @@
       "applies_to": [],
       "category": "aggregation",
       "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'local_walkability', weighted by grid-cell 'population_total' observations.",
+      "description": "Per-region population-weighted mean of upstream 'local_walkability', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
         "kinds": []
       },
@@ -779,6 +799,46 @@
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "region_area_sqkm": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Geodesic area of the unbuffered analysis region in km\u00b2 (``pyproj.Geod`` over the WGS84 polygon; legacy ``Area (sqkm)``).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional area",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "region_population": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "population",
+      "computation_kind": "direct",
+      "description": "Modelled population inside the unbuffered analysis region: the coverage-weighted sum of grid-cell ``population_total`` \u2014 each cell's population times its ``analysis_region_overlap_fraction`` \u2014 so a boundary cell contributes only the people who live inside the region (legacy ``Population estimate``). Equals ``pop_per_sqkm \u00d7 region_area_sqkm``.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional population estimate",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "people",
       "valid_max": null,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -1556,7 +1616,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "direct",
-      "description": "Per-sample-point neighbourhood intersection density within the configured network buffer, computed by bounded Dijkstra over the pedestrian network. Consumed by the Family-2-gc grid roll-up and Family-3 walkability composite.",
+      "description": "Local neighbourhood intersection density at each sample point: the mean intersection density of the grid cells reachable within the network buffer (default 1 km, Higgs et al. 2019) by bounded Dijkstra over the pedestrian network. Rolled up to grid_cell + region; consumed by the walkability composite.",
       "materializations_json": {
         "kinds": []
       },
@@ -1571,15 +1631,6 @@
             "exclusiveMinimum": 0,
             "title": "Density Buffer M",
             "type": "number"
-          },
-          "density_formula": {
-            "default": "unique_cell_mean",
-            "enum": [
-              "network_buffer_sum",
-              "unique_cell_mean"
-            ],
-            "title": "Density Formula",
-            "type": "string"
           },
           "intersection_count_tolerance_m": {
             "anyOf": [
@@ -1620,7 +1671,7 @@
       "applies_to": [],
       "category": "density",
       "computation_kind": "direct",
-      "description": "Per-sample-point neighbourhood population density within the configured network buffer, computed by bounded Dijkstra over the pedestrian network. Consumed by the Family-2-gc grid roll-up and Family-3 walkability composite.",
+      "description": "Local neighbourhood population density at each sample point: the mean population density of the grid cells reachable within the network buffer (default 1 km, Higgs et al. 2019) by bounded Dijkstra over the pedestrian network. Rolled up to grid_cell + region; consumed by the walkability composite.",
       "materializations_json": {
         "kinds": []
       },
@@ -1635,15 +1686,6 @@
             "exclusiveMinimum": 0,
             "title": "Density Buffer M",
             "type": "number"
-          },
-          "density_formula": {
-            "default": "unique_cell_mean",
-            "enum": [
-              "network_buffer_sum",
-              "unique_cell_mean"
-            ],
-            "title": "Density Formula",
-            "type": "string"
           },
           "intersection_count_tolerance_m": {
             "anyOf": [
@@ -2078,6 +2120,34 @@
     ]
   },
   "inputs": {
+    "grid_sample_point_count": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "pts",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "intersection_count": [
       {
         "asset_role": null,
@@ -2345,6 +2415,18 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "grid_cell",
         "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
         "input_alias": "cell_population",
         "input_kind": "observation",
         "metadata_json": {
@@ -2362,13 +2444,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_nh_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2392,13 +2487,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_nh_pop_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2422,13 +2530,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_pct_access_500m_convenience_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2452,13 +2573,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_pct_access_500m_fresh_food_market_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2482,13 +2616,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_pct_access_500m_pt_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2512,13 +2659,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_pct_access_500m_pt_gtfs_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2542,13 +2702,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_pct_access_500m_pt_gtfs_freq_20_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2572,13 +2745,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_pct_access_500m_pt_gtfs_freq_30_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2602,13 +2788,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_pct_access_500m_pt_osm_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2632,13 +2831,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_pct_access_500m_public_open_space_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2662,13 +2874,26 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_pct_access_500m_public_open_space_large_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2692,13 +2917,28 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
       }
     ],
     "pop_per_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",
@@ -2733,6 +2973,18 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "grid_cell",
         "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
         "input_alias": "cell_population",
         "input_kind": "observation",
         "metadata_json": {
@@ -2750,7 +3002,8 @@
         "input_alias": "cell_value",
         "input_kind": "indicator_result",
         "metadata_json": {
-          "grouped_by": "region"
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
         },
         "observation_attribute_key": null,
         "required": true
@@ -2779,6 +3032,62 @@
         "input_kind": "observation",
         "metadata_json": {},
         "observation_attribute_key": "population_total",
+        "required": true
+      }
+    ],
+    "region_area_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "region_population": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "pop",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
         "required": true
       }
     ],

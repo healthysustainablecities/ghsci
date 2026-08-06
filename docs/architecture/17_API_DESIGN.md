@@ -29,9 +29,9 @@ GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboard
 | Compression | `gzip` minimum; `br` (Brotli) supported. Negotiated via `Accept-Encoding`. |
 | Rate-limit headers | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` per IETF `draft-ietf-httpapi-ratelimit-headers`, **emitted in v1 with non-binding values** so clients learn the format; enforcement ships in v2. |
 | Tracing | **W3C Trace Context** (`traceparent`, `tracestate` request headers; emitted on every response). `X-Request-ID` for human-friendly correlation. |
-| Async long-running operations | **202 Accepted + `Location` header** pointing to a status resource; RFC 7240 `Prefer: respond-async` honored where ambiguous. Used for `POST /apply` and `POST /reports/{slug}` (rendering). |
+| Async long-running operations | **202 Accepted + `Location` header** pointing to a status resource; RFC 7240 `Prefer: respond-async` honored where ambiguous. Used by `POST /projects/{id}/workflow-runs`, and planned for report rendering. |
 | Real-time | **Server-Sent Events (SSE)** for run progress. WebSockets and WebTransport considered and rejected for v1 — SSE is HTTP/2-multiplexable, simpler, fits our one-way push pattern. |
-| CORS | Permissive in v1 (single-origin deployment); `Access-Control-Allow-Origin: *` is acceptable. v2 multi-tenant deployments restrict origins per project. |
+| CORS | **No origins by default.** The frontend is co-served by this process, so the browser is same-origin and needs no grant. Set explicitly for a split-origin deployment; v2 multi-tenant restricts per project. Not a CSRF control — see "CORS policy". |
 | Auth | None in v1 (single-tenant deployment per `16_SECURITY_AND_DEPLOYMENT.md`); OAuth2/OIDC reservation for v2. |
 | Content negotiation | `application/json` default; `application/problem+json` (errors), `text/event-stream` (SSE), `application/octet-stream` (artifact downloads), `application/pdf` / `text/html` / `image/png` / `image/svg+xml` (rendered reports). Clients negotiate via `Accept`. |
 | Charset | **UTF-8 always.** All `Content-Type` responses include `; charset=utf-8` (e.g. `application/json; charset=utf-8`). |
@@ -75,14 +75,14 @@ GET    /api/v1/projects/{project_id}/region
 GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
 GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
-POST   /api/v1/projects/{project_id}/apply            # ingest-only → {run_id}
+POST   /api/v1/projects/{project_id}/data-preparation/run            # ingest-only → {run_id}
 GET    /api/v1/config/schema                          # ProjectConfig JSON Schema (drives SJSF forms)
 GET    /api/v1/config/example                         # bundled Las Palmas example config
 POST   /api/v1/config/validate
 POST   /api/v1/config/annotate
 # Indicators (ingest/indicator split) + results
 GET    /api/v1/projects/{project_id}/indicators       # per-project indicator listing
-POST   /api/v1/projects/{project_id}/indicators/run   # indicator_only run → 202
+POST   /api/v1/projects/{project_id}/indicators/run   # indicator_computation run → 202
 GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/values
 GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/export
 # Map layers + tiles (project-scoped)
@@ -117,7 +117,7 @@ GET    /api/v1/catalog/metrics                        # indicator catalog as met
 Verbs as actions on resources (not RPC), `POST` always:
 
 ```text
-POST /api/v1/projects/{project_id}/apply
+POST /api/v1/projects/{project_id}/data-preparation/run
 POST /api/v1/runs/{run_id}/cancel
 ```
 
@@ -187,7 +187,7 @@ Mapping from typed Python errors to HTTP problem responses:
 
 #### `ingestion_quarantine` `error_code` vocabulary
 
-Quarantine rows surfaced via `GET /api/v1/runs/{run_id}/quarantine` (and the per-indicator data-quality summary) carry an `error_code` field. The closed v1 vocabulary (per [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), "Validation gate"):
+Quarantine rows carry an `error_code` field. (The `GET /api/v1/runs/{run_id}/quarantine` endpoint that would surface them is **planned, not yet routed**; today the codes reach clients through run diagnostics.) The closed v1 vocabulary (per [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), "Validation gate"):
 
 | `error_code` | HTTP status when surfaced as an apply-failure problem | Notes |
 |---|---|---|
@@ -203,7 +203,7 @@ Quarantine rows surfaced via `GET /api/v1/runs/{run_id}/quarantine` (and the per
 | `parse_error` | 422 | Input bytes could not be parsed. |
 | `loader_specific` | 422 | Catch-all; details in `details_json.message`. |
 
-Per-record quarantine rows do not produce HTTP responses by themselves; they're queryable. The HTTP-status mapping above applies when a *suite-level* failure (above the loader's `suite_failure_threshold_pct`) surfaces an `ExpectationSuiteFailed` problem with `error_code` populated as the dominant failure reason.
+Per-record quarantine rows do not produce HTTP responses by themselves; they're queryable. The HTTP-status mapping above applies when a *suite-level* failure surfaces an `ExpectationSuiteFailed` problem with `error_code` populated as the dominant failure reason. As shipped, that means one of the loader's `expected_min_*` count floors was violated — the percentage-of-records threshold sketched in `05_DATA_PIPELINE.md` is not implemented, and per-record quarantine has no producers yet.
 
 The `code` vocabulary is closed; new codes are documented additions.
 
@@ -286,7 +286,7 @@ Repository-port reads should expose an `etag` / `last_modified` property so the 
 
 Per IETF `draft-ietf-httpapi-idempotency-key-header` (the Stripe pattern, now in IETF standards-track):
 
-Clients retrying a non-idempotent write (`POST /apply`, `POST /cancel`, `POST /scenarios`) **must** include an `Idempotency-Key` header (UUIDv4 or v7). The server stores the header value keyed to the resulting resource for **24 hours** and returns the same response on retry, even if the original request is still in flight.
+Clients retrying a non-idempotent write (`POST /data-preparation/run`, `POST /cancel`, `POST /scenarios`) **must** include an `Idempotency-Key` header (UUIDv4 or v7). The server stores the header value keyed to the resulting resource for **24 hours** and returns the same response on retry, even if the original request is still in flight.
 
 **Conflict semantics:**
 
@@ -297,7 +297,7 @@ Clients retrying a non-idempotent write (`POST /apply`, `POST /cancel`, `POST /s
 **Generation rules:**
 
 - Clients SHOULD use UUIDv7 (sortable; encodes generation timestamp).
-- Server-side cache key is the SHA-256 of `(method + path + idempotency_key)` so the same key for `POST /apply` and `POST /cancel` doesn't collide.
+- Server-side cache key is the SHA-256 of `(method + path + idempotency_key)` so the same key for `POST /data-preparation/run` and `POST /cancel` doesn't collide.
 
 **Cache expiry semantics:**
 
@@ -341,9 +341,9 @@ Operations that may exceed ~1 second of server work return **`202 Accepted` + `L
 
 | Operation | Status resource |
 |---|---|
-| `POST /api/v1/projects/{id}/apply` | `Location: /api/v1/runs/{run_id}` ; SSE stream at `/runs/{run_id}/events` |
-| `POST /api/v1/projects/{id}/reports/{slug}` | `Location: /api/v1/reports/runs/{report_run_id}` ; check `status` field |
-| `POST /api/v1/runs/{run_id}/cancel` | `Location: /api/v1/runs/{run_id}` ; client polls `status` |
+| `POST /api/v1/projects/{id}/workflow-runs` | the workflow run; client polls `/api/v1/projects/{id}/workflow-state` |
+| `POST /api/v1/projects/{id}/reports/{slug}` *(planned — M12, not routed)* | `Location: /api/v1/reports/runs/{report_run_id}` ; check `status` field |
+| `POST /api/v1/workflow-runs/{id}/cancel` | client polls `status` |
 
 Clients may opt into synchronous behavior (when realistic) via **RFC 7240 `Prefer: respond-async`** semantics:
 
@@ -384,15 +384,41 @@ A consistent mapping per outcome class:
 
 ## CORS policy
 
-In v1 (single-tenant single-machine deployment), the API is co-served with the SvelteKit static frontend; CORS is permissive:
+In v1 the API is co-served with the static SvelteKit frontend by the same
+process, so the browser is **same-origin** and needs no CORS grant at all.
+`CorsSettings.allow_origins` therefore defaults to **empty**, and a request from
+a foreign origin gets no `Access-Control-Allow-Origin` back:
 
 ```text
-Access-Control-Allow-Origin: *
+(no CORS headers — the browser never needed them)
+```
+
+Set it explicitly for a genuinely split-origin deployment, and the configured
+surface is:
+
+```text
+Access-Control-Allow-Origin: <the configured origin>
 Access-Control-Allow-Methods: GET, HEAD, POST, PUT, DELETE, OPTIONS
 Access-Control-Allow-Headers: Content-Type, Idempotency-Key, traceparent, tracestate, X-Request-ID, If-None-Match, If-Modified-Since, Prefer
 Access-Control-Expose-Headers: ETag, Last-Modified, Location, Link, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Deprecation, Sunset, Retry-After, Preference-Applied, X-Request-ID
 Access-Control-Max-Age: 86400
 ```
+
+The default was `*` until the frontend moved into this process. That shipped in
+every deployment which never set the variable, and let any web origin's
+JavaScript read responses from the mutating API. **Changing it is a compatibility
+break for any browser-based external API client** — a non-browser client (curl,
+a script, a server) is unaffected, since CORS is enforced by browsers and not by
+the server.
+
+> **CORS is not CSRF protection.** It governs what *another* origin's JavaScript
+> may read from a response, not whether the request was made or acted upon. A
+> same-origin-only CORS policy says nothing about whether a cross-site form post
+> would be accepted. Before claiming a CSRF posture, confirm separately that
+> mutating endpoints reject browser "simple" content types or carry an explicit
+> origin check. v1 ships no authentication at all, so there is no session for
+> CSRF to ride on today — but that is a property of the auth model, not of this
+> setting, and it changes the moment v2 adds one.
 
 `OPTIONS` preflight is handled by FastAPI's `CORSMiddleware`. v2 multi-tenant deployments restrict `Allow-Origin` per project; the header set above is the configured surface.
 
@@ -433,7 +459,7 @@ The lint rule that enforces this: any `raise HTTPException(detail=…)` call mus
 
 ### Path traversal protection on file-asset endpoints
 
-`GET /api/v1/file-assets/{asset_id}` resolves `asset_id` to a row in `catalog.file_asset`, then **streams the file by its registered path**. The path is **never constructed from client input**; the client supplies an opaque UUID, the server looks up the row, and the stored path (which is itself constructed by the loader under `projects/<project>/data/...` per `05_DATA_PIPELINE.md`) is the only path the streaming code touches.
+`GET /api/v1/file-assets/{asset_id}` — **planned, not yet routed** — resolves `asset_id` to a row in `catalog.file_asset`, then **streams the file by its registered path**. The path is **never constructed from client input**; the client supplies an opaque UUID, the server looks up the row, and the stored path (which is itself constructed by the loader under `projects/<project>/data/...` per `05_DATA_PIPELINE.md`) is the only path the streaming code touches.
 
 Defense in depth:
 
@@ -471,7 +497,7 @@ Server-side request handling timeouts (uvicorn / proxy):
 | Catalog reads (`/indicators`, `/loaders`, etc.) | 5 s |
 | Run / task state reads | 10 s |
 | File-asset downloads (streamed) | 5 minutes |
-| `POST /apply`, `POST /reports/{slug}` (returns 202 quickly; long work runs async) | 30 s for the synchronous handler |
+| `POST /data-preparation/run`, `POST /reports/{slug}` (returns 202 quickly; long work runs async) | 30 s for the synchronous handler |
 | `POST /scenarios` (validation can be heavy) | 30 s |
 | SSE streams | Unlimited (heartbeat keeps connection alive) |
 
@@ -487,7 +513,7 @@ Every state-changing request (`POST`, `PUT`, `DELETE`, plus `GET` on `/file-asse
   "request_id": "01HXY3M0K7E9V0F2CDS8N0XK3R",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "method": "POST",
-  "path": "/api/v1/projects/<id>/apply",
+  "path": "/api/v1/projects/<id>/data-preparation/run",
   "status": 202,
   "actor": "<created_by attribution>",
   "remote_addr": "...",
@@ -510,7 +536,7 @@ The audit log is the human-readable counterpart to OpenLineage events; OpenLinea
 
 ### Trace propagation through to OpenLineage
 
-When a request triggers downstream work (a `POST /apply` that spawns a run that spawns tasks), the W3C `traceparent` from the original HTTP request **propagates as the parent trace ID** for every OpenLineage event the run emits. The orchestrator stores `traceparent` on the `runs.trace_context` column (added in `migrations/v1/0001`) and emits OpenLineage events with the same trace ID; observability tools see one trace from API request → run → tasks → per-step records.
+When a request triggers downstream work (a `POST /data-preparation/run` that spawns a run that spawns tasks), the W3C `traceparent` from the original HTTP request **propagates as the parent trace ID** for every OpenLineage event the run emits. The orchestrator stores `traceparent` on the `runs.trace_context` column (added in `migrations/v1/0001`) and emits OpenLineage events with the same trace ID; observability tools see one trace from API request → run → tasks → per-step records.
 
 For requests that do not arrive with a `traceparent`, the API generates one and stamps it on every emitted event.
 
@@ -567,6 +593,15 @@ Maximum 5 retries by default; configurable in the SDK. Total budget ~45 s. After
 
 ## Server-Sent Events (SSE) conventions
 
+> **Superseded — no SSE endpoint exists.** Nothing in the API serves
+> `text/event-stream`; `openapi.json` publishes no stream, and the
+> `sse-starlette` dependency has been removed. Progress is polled from
+> `GET /api/v1/projects/{project_id}/workflow-state` (see
+> `12_ORCHESTRATION.md`, "Progress reporting", for why polling won). The
+> conventions below are retained as the contract any future stream should
+> follow, not as a description of the current API — including the two worked
+> example endpoints, neither of which is routed.
+
 - **Content type:** `text/event-stream`.
 - **Heartbeat:** comment line `: heartbeat\n\n` every 15 seconds when no other event has been emitted, to keep proxies and load balancers from closing idle connections.
 - **Late-subscriber snapshot:** when a client connects mid-run, the first event is a `*_status` snapshot of the current state; live events follow.
@@ -575,9 +610,9 @@ Maximum 5 retries by default; configurable in the SDK. Total budget ~45 s. After
 - **Event names** are snake_case (`run_status`, `task_status`, `task_completed`, `task_failed`, `expectation_summary`).
 - **JSON payloads** in the `data:` field; one logical event per SSE message.
 
-Worked example endpoints:
-- `GET /api/v1/runs/{run_id}/events` — see `12_ORCHESTRATION.md` for payload shapes per event.
-- `GET /api/v1/projects/{project_id}/events` — project-level fanout (covers any apply against the project; v1 nice-to-have).
+Worked example endpoints — **neither is routed; both are planned shapes only:**
+- `GET /api/v1/runs/{run_id}/events` *(planned)* — see `12_ORCHESTRATION.md` for payload shapes per event.
+- `GET /api/v1/projects/{project_id}/events` *(planned)* — project-level fanout (covers any apply against the project).
 
 ## OpenAPI generation pipeline
 
@@ -613,7 +648,7 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | Method | Path | Owner doc |
 |---|---|---|
 | `GET` | `/api/v1/projects` | `04_CONFIGURATION_MANAGEMENT.md` (project list — id/codename/name/created_at; powers the web selector) |
-| `POST` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` (create / save intent) |
+| `PUT` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (**create / save intent** — a project comes into existence by saving a draft; there is no `POST /projects/{id}`) |
 | `DELETE` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` (delete project; `204 No Content`) |
 | `PUT` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (**save draft** — permissive; a partial config object stored verbatim; only `name`/`codename` required) |
 | `GET` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (current draft, or 404 when none) |
@@ -623,9 +658,12 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |
 | `GET` | `/api/v1/config/schema` | `04_CONFIGURATION_MANAGEMENT.md` (live `ProjectConfig` JSON Schema; drives the SJSF forms) |
 | `GET` | `/api/v1/config/example` | `04_CONFIGURATION_MANAGEMENT.md` (bundled Las Palmas example config; seeds the web "Open example" draft) |
-| `POST` | `/api/v1/projects/{id}/apply` | `12_ORCHESTRATION.md` (ingest-only) |
-| `GET` | `/api/v1/projects/{id}/runs` | `12_ORCHESTRATION.md` |
+| `POST` | `/api/v1/projects/{id}/workflow-runs` | `adr/0003-server-owned-project-workflow.md` (the one analysis command; the server derives which phases the request implies). **Replaced** the removed `POST …/data-preparation/run` and `POST …/indicators/run`. |
+| `GET` | `/api/v1/projects/{id}/workflow-state` | `adr/0003-…` (per-phase status + task counts; the always-on progress poll) |
 | `GET` | `/api/v1/projects/{id}/snapshots` | `04_CONFIGURATION_MANAGEMENT.md` |
+| `POST` | `/api/v1/projects/{id}/reset` | `12_ORCHESTRATION.md` (drop the project's derived state so it can be rebuilt) |
+| `GET` | `/api/v1/projects/{id}/incidents` | `12_ORCHESTRATION.md` (incidents recorded against this project) |
+| `GET` | `/api/v1/projects/{id}/curated-integrity` | `06_CANONICAL_DATA_MODEL.md` (curated-tier integrity check) |
 | `GET` | `/api/v1/projects/{id}/snapshots/{snapshot_id}` | `04_CONFIGURATION_MANAGEMENT.md` (full snapshot; honors `Accept: application/yaml` for download) |
 | `POST` | `/api/v1/projects/{id}/scenarios` *(planned; parked — slice 2c)* | `14_SCENARIO_ARCHITECTURE.md` |
 | `POST` | `/api/v1/projects/{id}/reports/{slug}` *(planned — M12)* | `13_REPORTS.md` |
@@ -648,13 +686,18 @@ unset.
 
 ### Runs
 
+ADR 0003 replaced the per-run surface with a workflow one. The previously
+specified `GET /runs/{run_id}`, `/runs/{run_id}/tasks`,
+`/runs/{run_id}/tasks/{task_id}`, `/runs/{run_id}/events` (SSE) and
+`POST /runs/{run_id}/cancel` have all been **removed**. There is no SSE endpoint
+anywhere in the API; progress is polled from `…/workflow-state`.
+
 | Method | Path | Owner doc |
 |---|---|---|
-| `GET` | `/api/v1/runs/{run_id}` | `12_ORCHESTRATION.md` |
-| `GET` | `/api/v1/runs/{run_id}/tasks` | `12_ORCHESTRATION.md` |
-| `GET` | `/api/v1/runs/{run_id}/tasks/{task_id}` | `12_ORCHESTRATION.md` |
-| `GET` | `/api/v1/runs/{run_id}/events` (SSE) | `12_ORCHESTRATION.md` |
-| `POST` | `/api/v1/runs/{run_id}/cancel` | `12_ORCHESTRATION.md` |
+| `GET` | `/api/v1/workflow-runs/{workflow_run_id}` | `adr/0003-…` (one workflow run + its phase rows) |
+| `POST` | `/api/v1/workflow-runs/{workflow_run_id}/cancel` | `adr/0003-…` (cooperative cancellation) |
+| `GET` | `/api/v1/runs/{run_id}/diagnostics` | `12_ORCHESTRATION.md` (failure detail for a terminal phase run) |
+| `GET` | `/api/v1/runs/{run_id}/incidents` | `12_ORCHESTRATION.md` (incidents recorded against a phase run) |
 
 ### Indicators — run + results (**live**)
 
@@ -664,7 +707,7 @@ The ingest/indicator-split trigger and the per-feature result surface are routed
 | Method | Path | Owner doc |
 |---|---|---|
 | `GET` | `/api/v1/projects/{id}/indicators` | `10_INDICATOR_EXECUTION.md` (per-project indicator listing + schedulability) |
-| `POST` | `/api/v1/projects/{id}/indicators/run` | `12_ORCHESTRATION.md` (launch an `indicator_only` run against the last successful ingest; `202 Accepted`) |
+| `DELETE` | `/api/v1/projects/{id}/indicator-results` | `10_INDICATOR_EXECUTION.md` (drop every result set for the project). **`DELETE` only — there is no `GET` on this path.** To enumerate result sets, read `GET /api/v1/projects/{id}/indicators`: each entry carries the slug's `result_set_id`. |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values; powers the choropleth + distribution) |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`) |
 
@@ -680,14 +723,14 @@ Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
 
 ### Indicator catalog browse — **planned (not yet routed)**
 
-The indicator registry is fully built (45 slugs), but no indicator-catalog *browse*
+The indicator registry is fully built (55 slugs), but no indicator-catalog *browse*
 HTTP route is wired yet; these are the target surface (see the Catalog status note below).
 
-| Method | Path | Owner doc |
-|---|---|---|
-| `GET` | `/api/v1/indicators` | `07_INDICATOR_ARCHITECTURE.md` |
-| `GET` | `/api/v1/indicators/{slug}` | `07_INDICATOR_ARCHITECTURE.md` |
-| `GET` | `/api/v1/indicators/{slug}/dependencies` | `07_INDICATOR_ARCHITECTURE.md` |
+| Method | Path | Owner doc | Status |
+|---|---|---|---|
+| `GET` | `/api/v1/indicators` | `07_INDICATOR_ARCHITECTURE.md` | **planned** |
+| `GET` | `/api/v1/indicators/{slug}` | `07_INDICATOR_ARCHITECTURE.md` | **planned** |
+| `GET` | `/api/v1/indicators/{slug}/dependencies` | `07_INDICATOR_ARCHITECTURE.md` | **planned** |
 
 ### Scenarios — **parked (slice 2c)**
 
@@ -708,18 +751,18 @@ All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (cat
 
 > **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, `/api/v1/catalog/enums`, `/api/v1/catalog/gtfs-feeds`, and `/api/v1/catalog/metrics`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
 
-| Method | Path | Returns | Notes |
-|---|---|---|---|
-| `GET` | `/api/v1/catalog/indicators` | List of `IndicatorDefinition` (filterable by `category`, `result_grain`, `computation_kind`) | Aliases `/api/v1/indicators` for backwards compatibility within v1; the `/catalog/` namespace is the canonical form. |
-| `GET` | `/api/v1/catalog/indicators/{slug}` | Full `IndicatorDefinition` incl. typed inputs, parameter JSON Schema, materializations, dependencies | Aliases `/api/v1/indicators/{slug}`. |
-| `GET` | `/api/v1/catalog/loaders` | List of `LoaderSpec` (filterable by `family`, `provider`) | |
-| `GET` | `/api/v1/catalog/metrics` | List of `MetricFamily` — one conceptual metric across its spatial grains (sample_point / grid_cell / region), each with a preferred display grain | **Implemented.** Consumption view of the `_rollups` model; backs the results explorer's family-picker + grain selector. |
-| `GET` | `/api/v1/catalog/reports` | List of `ReportSpec` | Aliases `/api/v1/reports`. |
-| `GET` | `/api/v1/catalog/feature-types` | List of registered `feature_type` slugs with `parent_type_slug` | Aliases `/api/v1/feature-types`. |
-| `GET` | `/api/v1/catalog/data-sources` | List of registered `data_source` providers (incl. bundled reference benchmarks) | Aliases `/api/v1/data-sources`. |
-| `GET` | `/api/v1/catalog/presets` | Catalog-shipped dataset presets (full schema in [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)). | |
-| `GET` | `/api/v1/catalog/enums` | Single endpoint returning all static-lookup vocabularies: `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs`. Replaces the per-vocabulary endpoints to keep the frontend's catalog-bootstrap to one round-trip. |
-| `GET` | `/api/v1/catalog/gtfs-feeds` | GTFS feeds whose coverage intersects the AOI (`?bbox=west,south,east,north&provider=…`), from an aggregator (`mobilitydatabase` keyless; `transitland` needs an API key). Read-only discovery for the settings feed selector. |
+| Method | Path | Returns | Status | Notes |
+|---|---|---|---|---|
+| `GET` | `/api/v1/catalog/indicators` | List of `IndicatorDefinition` (filterable by `category`, `result_grain`, `computation_kind`) | **planned** | Would alias `/api/v1/indicators` for backwards compatibility within v1; the `/catalog/` namespace is the canonical form. |
+| `GET` | `/api/v1/catalog/indicators/{slug}` | Full `IndicatorDefinition` incl. typed inputs, parameter JSON Schema, materializations, dependencies | **planned** | Would alias `/api/v1/indicators/{slug}`. |
+| `GET` | `/api/v1/catalog/loaders` | List of `LoaderSpec` (filterable by `family`, `provider`) | **live** | |
+| `GET` | `/api/v1/catalog/metrics` | List of `MetricFamily` — one conceptual metric across its spatial grains (sample_point / grid_cell / region), each with a preferred display grain | **live** | Consumption view of the `_rollups` model; backs the results explorer's family-picker + grain selector. |
+| `GET` | `/api/v1/catalog/reports` | List of `ReportSpec` | **planned** | Would alias `/api/v1/reports`. |
+| `GET` | `/api/v1/catalog/feature-types` | List of registered `feature_type` slugs with `parent_type_slug` | **planned** | Would alias `/api/v1/feature-types`. |
+| `GET` | `/api/v1/catalog/data-sources` | List of registered `data_source` providers (incl. bundled reference benchmarks) | **planned** | Would alias `/api/v1/data-sources`. |
+| `GET` | `/api/v1/catalog/presets` | Catalog-shipped dataset presets (full schema in [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)). | **live** | |
+| `GET` | `/api/v1/catalog/enums` | **live** | Single endpoint returning all static-lookup vocabularies: `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs`. Replaces the per-vocabulary endpoints to keep the frontend's catalog-bootstrap to one round-trip. |
+| `GET` | `/api/v1/catalog/gtfs-feeds` | **live** | GTFS feeds whose coverage intersects the AOI (`?bbox=west,south,east,north&provider=…`), from an aggregator (`mobilitydatabase` keyless; `transitland` needs an API key). Read-only discovery for the settings feed selector. |
 
 ### Artifacts and downloads
 
@@ -732,11 +775,19 @@ file-asset download is **planned (not yet routed)** — there is no top-level
 |---|---|---|---|
 | `GET` | `/api/v1/file-assets/{asset_id}` | `06_CANONICAL_DATA_MODEL.md` | planned (not yet routed) |
 
-### Health — **planned (not yet routed)**
+### Health — **live**
 
-Not wired in v1 (no `/health` or `/ready` route is registered by `create_app`,
-and neither appears in `openapi.json`). Retained as the target probe surface for
-when a reverse-proxy / systemd deployment needs liveness + readiness checks.
+Registered by `create_app` (`routes/health.py`) and published in `openapi.json`.
+Both are load-bearing in production: `docs/DEPLOY.md`'s watchdog timer probes
+them every 30 s, and `deploy/switch.sh` verifies `/health` reports the release
+manifest's `code_version` before a deploy is allowed to finish.
+
+The split matters. **Liveness never touches the database** — no DB, no shared
+threadpool — so it answers whenever the event loop can schedule it, and a
+repeated timeout means the loop is wedged and the process should be restarted.
+**Readiness does** one bounded probe through the DB gate, and is deliberately
+*log-only*: the gate returns `503` under legitimate contention, so restarting on
+a readiness failure would kill a healthy API in the middle of an analysis.
 
 | Method | Path | Notes |
 |---|---|---|

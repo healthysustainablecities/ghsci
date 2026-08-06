@@ -43,7 +43,7 @@ sequenceDiagram
 
 ## How indicator execution is triggered
 
-An indicator computation is triggered as part of a project apply: the orchestrator (see `12_ORCHESTRATION.md`) creates one `indicator_compute` task per indicator request, and at task dispatch time invokes the planner described below. Direct API calls to compute a single indicator outside an apply are also supported but go through the same planner → worker → kernel path; the orchestrator just creates a single-task `indicator_only` run for those cases.
+An indicator computation is triggered as part of a project apply: the orchestrator (see `12_ORCHESTRATION.md`) creates one `indicator_compute` task per indicator request, and at task dispatch time invokes the planner described below. Direct API calls to compute a single indicator outside an apply are also supported but go through the same planner → worker → kernel path; the orchestrator just creates a single-task `indicator_computation` run for those cases.
 
 The planner therefore does not own scheduling or concurrency — those belong to the orchestrator. The planner owns only the metadata work: DAG-of-canonical-inputs resolution and fingerprint computation for one indicator request.
 
@@ -69,6 +69,7 @@ The planner must:
 - **Be deterministic.** Same registry state + same project state + same request → same DAG and same fingerprints.
 - **Refuse cycles.** Cycles are rejected at sync-time, but the planner defends in depth and rejects them with a planner-error response.
 - **Not invoke kernels.** Even for "trivial" derived metrics; the worker is the only invocation path.
+- **Honor `indicators.disabled` inside feasibility.** A disabled slug never schedules, and it is not a satisfaction path for dependents: an indicator that *requires* it cascades out of the run; one whose input on it is *optional* stays schedulable and resolves that input to the absent-fallback at compute time (never the disabled slug's frozen prior result_set).
 
 ## Worker contract (imperative shell)
 
@@ -211,6 +212,9 @@ The transport (HTTP collector, file emitter, no-op) is a configuration concern o
 | Kernel exception | `failed` | none persisted (bulk write never ran or was rolled back) | retry or fix kernel |
 | Repository write error during bulk insert | `failed`, with error recorded | none (atomic rollback) | retry; investigate backend |
 | Cancellation | `cancelled` | none | re-request when ready |
+| Upstream indicator failed/skipped in the same run | task `skipped`, no result_set opened | none | next successful run heals |
+
+**In-run dependency skip cascade (run-scoped consistency).** A failed indicator blocks every indicator that reads it via `IndicatorResultInput` — required *and* optional — transitively within the run: the consumer's task is marked `skipped` instead of resolving `find_current_succeeded_result_set` to the *previous* run's result_set and landing a "succeeded" composite that mixes data epochs. (A *not-scheduled* optional dependency — e.g. the GTFS score in a no-GTFS project — still resolves to the absent-fallback container; only scheduled-and-failed blocks.) The same invariant is enforced at the resolver itself: `InputResolver.resolve` receives `unavailable_upstreams` (project-disabled slugs ∪ slugs failed so far in the run) and refuses to serve their result_sets — empty fallback for optional inputs, hard error for required ones — so the guarantee holds for any dispatcher, including direct worker invocations.
 
 Retries are idempotent at the level of `(slug, params, input_fingerprint)`: the planner reuses an existing `succeeded` result_set if the fingerprint matches, and a new attempt creates a new `result_set` row (a `failed`/`cancelled` set is never reopened in place).
 
@@ -228,7 +232,7 @@ The scenario data model + worker plumbing are implemented in v1 (the authoring/c
 
 How `scenario_id` flows through a run:
 
-1. **Request.** The API surface accepts an optional `scenario_id` on `POST /api/v1/projects/{id}/apply` and on indicator-only requests. The orchestrator stamps it on the `runs.scenario_id` field at run creation time.
+1. **Request.** The API surface accepts an optional `scenario_id` on `POST /api/v1/projects/{id}/data-preparation/run` and on indicator-only requests. The orchestrator stamps it on the `runs.scenario_id` field at run creation time.
 2. **Planner.** Reads `scenario_id` from the run. Resolves any scenario-level parameter overrides (from `catalog.scenario` plus the project config snapshot). Includes `scenario_id` in `input_fingerprint` composition (see `06_CANONICAL_DATA_MODEL.md`), so two runs against different scenarios never collide on cache reuse.
 3. **Worker.** Passes `scenario_id` to every repository read. The repositories apply the scenario overlay automatically — resolving the ancestor chain via `ScenarioRepository.resolve_ancestor_chain`, unioning baseline with scenario adds, filtering removes, applying overrides — and return the unified view. Application code never composes overlays manually.
 4. **Result set.** The worker stamps `scenario_id` on the `indicator_result_set` row it opens. The duplicate-run guard composite key includes `scenario_id`.

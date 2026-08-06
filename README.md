@@ -1,116 +1,182 @@
-# Global Healthy and Sustainable City Indicators (GHSCI)
+# GHSCI — Global Healthy and Sustainable City Indicators
 
-An open-source tool for measuring, monitoring, and reporting on policy and spatial urban indicators for healthy, sustainable cities worldwide using open or custom data. Designed to support participation in the [Global Observatory of Healthy and Sustainable Cities](https://healthysustainablecities.org)' [1000 city challenge](https://www.healthysustainablecities.org/1000cities).
+Open-source software for measuring and comparing spatial urban indicators of
+healthy, sustainable cities, from open or custom data. It supports participation
+in the [Global Observatory of Healthy and Sustainable Cities](https://healthysustainablecities.org)'
+[1000 city challenge](https://www.healthysustainablecities.org/1000cities).
 
-The software supports comparisons within- and between-cities and across time, benchmarking, analysis and monitoring of local policies, tracking progress, and informing interventions toward healthy, equitable and sustainable cities. It generates resources including maps, figures, and reports in multiple languages so they can be made accessible to local communities and stakeholders as evidence to advocate for change.
+Point it at a city, give it a population raster and an OpenStreetMap extract, and
+it builds a routable pedestrian network, samples origins across it, and computes
+indicators — walkability, access to fresh food, public-transport service,
+open space, population and intersection density — at sample-point, grid-cell and
+whole-city scale, with the lineage to say where every number came from.
 
-## Status: v2 rebuild
+```
+place name ──▶ region ──▶ population grid ──▶ OSM extract ──▶ street network
+                                                    │              │
+                                              destinations    sample points
+                                                    └──────┬───────┘
+                                                    55 indicators ──▶ maps + values
+```
 
-The v2 implementation is a **working full-stack application**: a FastAPI service with a durable orchestrator (SSE progress streams, lineage emission, cancellation/resume), a complete indicator catalog, and a SvelteKit frontend. The population, OpenStreetMap network, grid, GTFS transit, and accessibility pipelines run end-to-end — from a place-name search to ingested map layers and computed indicators.
+---
 
-## Architecture (read first)
+## Status
 
-The full target architecture is in [`docs/architecture/`](docs/architecture/) — 20 numbered documents read in order. Start with [`docs/architecture/README.md`](docs/architecture/README.md). [`CLAUDE.md`](CLAUDE.md) is a quick orientation to the codebase.
+**Working full-stack application, in closed beta.** A FastAPI service with a
+durable server-owned workflow (survives a closed tab, resumes after a restart), a
+55-slug indicator catalog, and a SvelteKit frontend. The population,
+OpenStreetMap, network, transit and accessibility pipelines run end to end — from
+a place-name search to ingested map layers and computed indicators.
 
-## Prerequisites
+**Not built yet**, so you will not find them: scenario modelling, city-to-city
+comparison, report export, and authentication. There is no login and no
+multi-tenancy; anyone who can reach the server has full access to every project
+on it.
 
-- **Python 3.12+**
-- **DuckDB ≥ 1.5.0** (≠ 1.5.3) with the spatial extension (auto-installed at runtime)
-- **Node.js 20+** (for the SvelteKit frontend)
+---
 
-## Quick start
+## Install
 
-GHSCI runs as **two processes**: the FastAPI **API** (uvicorn) and the SvelteKit **web** UI. The web server is the single public origin and proxies `/api` to the API, so there is no CORS to configure and no Docker.
+Full instructions, both routes, in **[INSTALL.md](INSTALL.md)**.
+
+**From source** — the supported path, and what deployment and development assume.
+Needs Python 3.12+ and Node 22:
 
 ```bash
-# Clone
 git clone https://github.com/healthysustainablecities/ghsci.git
 cd ghsci
-
-# Python venv (the Makefile expects it at .venv)
-python -m venv .venv
-source .venv/bin/activate
-make install-dev          # = pip install -e .[test]
-
-# Frontend deps
+python3 -m venv .venv && source .venv/bin/activate
+make install-dev
 npm --prefix svelte install
-
-# Run the dev stack: API (auto-reload) + Vite dev server (proxies /api).
-# First run creates .env from .env.example; edit it if you need to.
-make dev
+make dev                       # http://localhost:5180
 ```
 
-Open the Vite URL it prints. If the landing page renders, search for a city and you have a working install. `Ctrl-C` stops both processes; `make stop` clears any orphaned apply workers.
-
-For a built single-origin run and remote/HTTPS deployment (systemd, TLS), see **[`docs/DEPLOY.md`](docs/DEPLOY.md)**.
-
-## Configuration
-
-Copy and edit the environment template (`make dev`/`make run` create it for you on first run):
+**With Docker** — a convenience for trying it without a Python and Node
+toolchain. Not the deployed shape, and no TLS:
 
 ```bash
-cp .env.example .env
+docker compose up --build      # http://localhost:8000
 ```
 
-Everything has a working local default — `.env` is optional for a local run. The two namespaces:
+Either way, the landing page offers a built-in Las Palmas example that is seeded
+for you — open it and you have a working install with real data in it. Preparing
+a *new* city takes around 15 minutes.
 
-- `GHSCI_*` → the backend/API (`DeploymentConfig`; `GHSCI_<section>__<field>`). `GHSCI_STORAGE__DATA_DIR` (default `./data`) is the single storage location — DuckDB paths and the upload sandbox derive from it.
-- bare vars (`PORT`, `ORIGIN`, …) → the web server.
+For a server with HTTPS, systemd and atomic releases, see
+**[docs/DEPLOY.md](docs/DEPLOY.md)**.
 
-For heavier geocoding set your own Nominatim `User-Agent` with a real contact — see the comments in `.env.example`.
+---
 
-## Common commands
+## How it is put together
+
+One web-serving process. FastAPI serves both the API and the built SPA, so the
+browser is same-origin: no CORS to configure, no proxy hop, no Node at runtime.
+
+```
+browser ──▶ uvicorn ──┬── /api/*  FastAPI
+                      └── /*      the SvelteKit SPA (static files)
+                            │
+                            ├── global.duckdb      projects, runs, tasks, config snapshots
+                            └── projects/*.duckdb  one spatial database per project
+```
+
+Four ideas explain most of the code:
+
+- **DuckDB-first, storage-abstracted.** Application code depends on repository
+  interfaces, never on DuckDB SQL directly, which keeps PostgreSQL/PostGIS a
+  live option. Only the adapter under `src/ghsci/storage/duckdb/` may import
+  `duckdb`, and a lint rule enforces it.
+- **Two configuration layers.** `DeploymentConfig` is the machine — env vars,
+  storage paths, concurrency. `ProjectConfig` is the analysis — region, sources,
+  indicators — and is snapshotted immutably at apply time so a result stays
+  reproducible after someone edits the project.
+- **Loaders in, indicators out.** Loaders bring external data to a canonical
+  feature/observation model. Indicators are pure kernels over that model,
+  registered by decorator, so adding one does not touch the pipeline.
+- **Applies run in a subprocess.** The geospatial native stack is heavy and
+  fragile; isolating it means a crash fails one run instead of the server.
+
+The full architecture is 20 numbered documents in
+[`docs/architecture/`](docs/architecture/), read in order. `CLAUDE.md` is a
+faster orientation to the codebase.
+
+---
+
+## Documentation
+
+| | |
+|---|---|
+| [INSTALL.md](INSTALL.md) | Both install routes, configuration, verification, troubleshooting |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | Server deployment: systemd, nginx, TLS, immutable releases, rollback, watchdog |
+| [docs/architecture/](docs/architecture/) | How it works — 20 numbered documents, in order |
+| [docs/architecture/CONFIGURATION_REFERENCE.md](docs/architecture/CONFIGURATION_REFERENCE.md) | Every configuration field, with type and default |
+| [docs/architecture/LOADER_CONFIGURATION.md](docs/architecture/LOADER_CONFIGURATION.md) | Recipe-oriented cookbook for configuring data sources |
+| [docs/architecture/08_INDICATOR_AUTHORING.md](docs/architecture/08_INDICATOR_AUTHORING.md) | Adding or changing an indicator |
+| [docs/architecture/15_TESTING.md](docs/architecture/15_TESTING.md) | Test tiers and what belongs in each |
+| [docs/adr/](docs/adr/) | Architecture decision records |
+| [TESTING.md](TESTING.md) | What we ask of closed-beta evaluators (not the developer test guide) |
+| [CHANGELOG.md](CHANGELOG.md) | One line per deployed build, keyed by `code_version` |
+
+---
+
+## Development
 
 ```bash
-make help             # list test & quality targets
+make help             # every target, with what it is for
 make dev              # API + Vite dev server (fast inner loop)
-make run              # built single-origin run (cd svelte && npm run build first)
-make stop             # stop the dev/run stack + orphaned apply workers
+make build            # build the SPA into svelte/build
+make run              # built run, one process, http://localhost:8000
+make stop             # stop the stack and any orphaned analysis workers
 ```
 
-### Tests (see [`docs/architecture/15_TESTING.md`](docs/architecture/15_TESTING.md))
+**Tests** — five tiers, run by cadence (see
+[15_TESTING.md](docs/architecture/15_TESTING.md)):
 
 ```bash
-make test-fast        # Tier 1+2+3 (~60 s)   — every-commit cadence
-make test-pre-merge   # + Tier 4             — pre-merge cadence
-make test-all         # + Tier 5             — nightly / release cadence
-make test-parity      # Las Palmas legacy-v0 parity (needs the global-indicators checkout)
-
-# Per-tier: make test-decorator | test-unit | test-contract | test-integration | test-e2e
+make test-fast        # tiers 1-3 (~60s)  — every commit
+make test-pre-merge   # + tier 4          — before merging
+make test-all         # + tier 5          — nightly / release
 ```
 
-### Quality gates
+**Quality gates** — both are mandatory in CI:
 
 ```bash
-make lint             # ruff check + ruff format --check
+make lint             # ruff check + format check
 make type-check       # mypy --strict
-make generate-api     # regenerate openapi.json + the typed frontend client after API changes
+make generate-api     # regenerate openapi.json + the typed frontend client
 ```
 
-### Frontend (SvelteKit, in `svelte/`)
+Run `make generate-api` whenever the API surface changes: `openapi.json` is
+committed, and the frontend's typed client is generated from it.
 
-```bash
-cd svelte
-npm install
-npm run dev           # vite dev server
-npm run check         # svelte-check (typecheck)
-npm run lint          # prettier --check + eslint
-npm run build
-```
+**Frontend** (SvelteKit, in `svelte/`): `npm run dev`, `npm run check`,
+`npm run lint`, `npm run build`. The build is static files with no runtime
+dependencies.
 
-## Implementation posture
+### Working practices
 
-1. **Greenfield structure, ported algorithms.** Modules and contracts are written fresh; algorithm content (OSM tag rules, accessibility math, indicator formulas) is ported from the legacy reference and validated against it (see `tests/parity/`).
-2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted; there is no fallback path. The indicator catalog is one unified set — where a metric can be computed the legacy or the modern way, that choice is a per-slug parameter (defaulted to the published methodology), not a separate slug.
-3. **Tests with the code, not after.** Tier 1+2+3 are mandatory in the same PR as features; Tier 4+5 gate releases.
-4. **DuckDB-first, storage-abstracted.** Application code depends on repository interfaces, never on DuckDB SQL directly, keeping PostgreSQL/PostGIS as a forward constraint.
+- **Tests ship with the code.** Tiers 1–3 are mandatory in the same PR as the
+  feature; tiers 4–5 gate releases.
+- **No backward-compatibility layer.** Legacy v0 code is deleted, not kept
+  alongside. Where a metric can be computed the legacy or the modern way, that is
+  a per-indicator parameter defaulted to the published methodology — not a
+  separate indicator.
+- **Ported algorithms, fresh structure.** Modules and contracts are written new;
+  the algorithm content (OSM tag rules, accessibility maths, indicator formulas)
+  comes from the predecessor project's published methodology.
 
-## Reference
+---
 
-- Legacy v0 reference: <https://github.com/healthysustainablecities/global-indicators>
-- Architecture: [`docs/architecture/`](docs/architecture/)
-- Deployment: [`docs/DEPLOY.md`](docs/DEPLOY.md)
+## Reporting problems
+
+Beta testers: **Help (?) → Report a problem** in the app, or **Report this
+failure** on a failed analysis. Both open a report prefilled with the app version
+and the ids needed to trace it. See [TESTING.md](TESTING.md) for what we are
+asking of evaluators and [FEEDBACK.md](FEEDBACK.md) for how the feedback is used.
+
+---
 
 ## License
 
-See [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

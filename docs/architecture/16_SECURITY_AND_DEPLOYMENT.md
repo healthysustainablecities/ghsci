@@ -6,7 +6,9 @@ GHSCI's mission (per `README.md`) is to support "the Global Observatory of Healt
 
 ## v1 deployment model: single-tenant, single-user
 
-V1 is shipped as software users **install and run themselves**: on a laptop or a small server. **No Docker** — the deployment is the simplest professional setup (a reverse proxy in front of plain processes). The model is identical to dbt-core, OSMnx, or pandas — a Python package with a FastAPI process, a SvelteKit frontend, and a DuckDB file under the project directory.
+V1 is shipped as software users **install and run themselves**: on a laptop or a small server. The model is identical to dbt-core, OSMnx, or pandas — a Python package with a FastAPI process, a SvelteKit frontend, and a DuckDB file under the project directory.
+
+**Containers are not the deployment unit.** The deployed setup is the simplest professional one — a reverse proxy in front of plain processes, per `docs/DEPLOY.md`. The repository does ship a `Dockerfile` (`INSTALL.md`), but as a convenience for evaluating the application locally: it packages the same single process, and adds no isolation boundary that this section's posture depends on. Everything below applies to a container the same way it applies to a venv on a host, because a container running one uvicorn with no authentication in front of it is exactly as open as a venv running one uvicorn with no authentication in front of it.
 
 | Concern | v1 posture |
 |---|---|
@@ -58,14 +60,15 @@ A future hosted deployment serving 1000 cities — the long-term mission — is 
 
 What a v1 GHSCI deployment looks like:
 
-- **Two processes** (per `docs/DEPLOY.md`; no Docker):
-  - the **API** — `uvicorn ghsci.api:create_app_from_deployment --factory` (bound to localhost);
-  - the **web UI** — a Node SvelteKit server (`@sveltejs/adapter-node`) that is the **single public origin** and **proxies `/api` to the API** (`svelte/src/hooks.server.ts`), so there is no CORS and no separate reverse proxy needed locally.
-  Both typically run under systemd (or PM2 for the node process).
+- **One web-serving process** (per `docs/DEPLOY.md`):
+  - the **API** — `uvicorn ghsci.api:create_app_from_deployment --factory` (bound to localhost), which **also serves the built SPA** via `app.frontend()` when `server.frontend_dir` is set. The browser is same-origin, so there is no CORS.
+  Runs under systemd. Apply workers are subprocesses of it, so this is not a single-*process* claim — it is a single web-serving service.
+  A Node SvelteKit server (`@sveltejs/adapter-node`) used to sit in front, but the app is client-only (`ssr = false`) and its only server-side job was forwarding `/api` to this same uvicorn. Node is now build-time only.
 - One DuckDB file for the global orchestration DB.
 - One DuckDB file per project for the project spatial DB.
 - A directory tree per project for Raw, Standardized, materializations, and reports.
-- Optional: a TLS proxy (nginx / platform LB) in front of the node server if exposed beyond localhost. The frontend is **not** served as StaticFiles by FastAPI.
+- Optional beyond localhost: nginx (or a platform LB) terminating TLS in front of uvicorn. It also serves `/_app/immutable/*` from a shared asset store on disk — only nginx can use the precompressed `.gz` the build produces, since Starlette's `StaticFiles` does no content negotiation. The store is append-only and outlives the release that introduced it, so a browser tab holding the previous shell can still resolve its chunks after a deploy.
+- Interactive API docs (`/docs`, `/redoc`) are **off** in any reachable deployment (`server.enable_docs=false`). Swagger UI's "Try it out" issues real mutating requests, and v1 has no authentication — see "v1 deployment model" above.
 - Optional: an OpenLineage HTTP collector if lineage events are shipped externally; v1 default is the file emitter.
 
 No Redis. No RabbitMQ. No Postgres. No scheduler daemon. No external identity provider. No Kubernetes. No object storage.

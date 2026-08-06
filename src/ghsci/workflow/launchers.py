@@ -1,0 +1,163 @@
+"""Phase launchers.
+
+The join between the workflow model and the execution runtimes it drives
+(ADR 0003 §16). A launcher's whole job is to start one phase and return —
+every decision about *whether* it should start was made before it was called.
+
+Deliberately built on the same ``launch_run`` the HTTP routes use, not beside
+it. Two launch paths would drift, and the drift would be invisible until one of
+them mishandled a spawn failure: the route path marks the owned run failed and
+cleans up staged files, and a parallel implementation that forgot either would
+leave a wedged run and a directory of orphaned uploads.
+
+What a launcher does **not** do is decide the run's identity. The workflow
+already pinned a configuration snapshot at creation, so the launcher resolves
+against that rather than freezing a new one — otherwise a phase started an hour
+after its workflow would run against whatever the draft had become in the
+meantime, and the workflow's own record of what it ran would be wrong.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+from ghsci.api.run_launcher import LaunchContext, resolve_paths, should_use_worker
+from ghsci.storage.ids import ProjectId
+from ghsci.workflow.engine import LaunchRequest
+
+_log = logging.getLogger("ghsci.workflow.launchers")
+
+# Builds the pair of thunks launch_run needs for one phase. Kept as a callable
+# rather than a class per phase: the difference between the two phases is which
+# thunks they build, and nothing else.
+ThunkFactory = Callable[..., tuple[Callable[[], Any], Callable[[], tuple[Any, Any]]]]
+
+
+class PhaseLaunchError(RuntimeError):
+    """A phase could not be started.
+
+    Raised rather than swallowed so the engine records it: it fails the phase
+    and the workflow reports why, instead of leaving a phase durably ready with
+    nothing running it and a workflow that looks merely slow.
+    """
+
+
+def make_launcher(
+    *,
+    context: LaunchContext,
+    backend: Any,
+    thunks_for: dict[str, ThunkFactory],
+    progress_for: Callable[[Any, Any, bool], Any] | None = None,
+) -> Callable[[LaunchRequest], None]:
+    """Build the ``PhaseLauncherFn`` the engine calls.
+
+    ``thunks_for`` maps a phase key to the factory that builds its
+    ``build_job`` / ``build_orch`` pair. A phase with no factory raises rather
+    than silently doing nothing — a launcher that quietly declines is a
+    workflow that hangs.
+    """
+
+    def launch(request: LaunchRequest) -> None:
+        factory = thunks_for.get(request.phase.phase_key)
+        if factory is None:
+            raise PhaseLaunchError(
+                f"no launcher registered for phase {request.phase.phase_key!r}"
+            )
+
+        # The control plane stores ids as canonical text; the project tier's
+        # NewType is over UUID. Converting here rather than widening the
+        # NewType keeps the checker able to catch a genuinely wrong id.
+        project_id = ProjectId(UUID(request.workflow.project_id))
+        paths = resolve_paths(context, project_id)
+        use_worker = should_use_worker(
+            context.deployment, run_kind=request.phase.phase_key
+        )
+        # The worker replays its events through this, so a subprocess phase
+        # records against its phase run rather than the retired run model.
+        #
+        # A subprocess phase does NOT advance the workflow when it reports
+        # terminal; ``launch_run`` defers that to the supervisor's on_exit,
+        # once the process has released the project database.
+        progress = (
+            progress_for(request.workflow, request.phase, use_worker)
+            if progress_for
+            else None
+        )
+        build_job, build_orch = factory(
+            context=context,
+            backend=backend,
+            paths=paths,
+            workflow=request.workflow,
+            phase=request.phase,
+        )
+
+        from ghsci.api.run_launcher import launch_run
+
+        orch, handle, _ = launch_run(
+            context=context,
+            backend=backend,
+            run_row=None,
+            use_worker=use_worker,
+            project_id=project_id,
+            build_job=build_job,
+            build_orch=build_orch,
+            progress_backend=progress,
+        )
+        if orch is not None:
+            _dispatch_in_background(orch, request)
+        _log.info(
+            "launched phase %s for workflow %s (worker=%s)",
+            request.phase.phase_key,
+            request.workflow.id,
+            handle is not None,
+        )
+
+    return launch
+
+
+def _dispatch_in_background(orch: Any, request: LaunchRequest) -> None:
+    """Actually run an in-process phase.
+
+    ``launch_run`` only *prepares* the orchestrator on this path — it builds the
+    DAG, persists the tasks and marks the phase running, then returns. Something
+    has to call ``dispatch()``, and the routes do it through
+    ``dispatch_and_wait`` on the event loop. This launcher has no event loop to
+    borrow: ``advance`` is called from workflow creation, from a worker's reaper
+    thread and from startup reconciliation, and only one of those is anywhere
+    near a request.
+
+    Missing this produced a phase that looked perfect and did nothing: 55 task
+    rows, status running, zero attempts, forever. Nothing failed, because
+    nothing ran.
+
+    A thread rather than the event loop's executor, for the same reason — and
+    daemon, because a phase that outlives the process is the worker path's job,
+    not this one's.
+    """
+
+    def run() -> None:
+        try:
+            orch.dispatch()
+        except Exception:
+            # The orchestrator finalizes its own run on the way out, so the
+            # phase is already terminal and the workflow already advanced.
+            # Anything reaching here escaped that, and losing it silently would
+            # leave a phase running with no explanation anywhere.
+            _log.exception(
+                "dispatching phase %s of workflow %s failed",
+                request.phase.phase_key,
+                request.workflow.id,
+            )
+
+    threading.Thread(
+        target=run,
+        name=f"phase-{request.phase.phase_key}-{request.phase.id}",
+        daemon=True,
+    ).start()
+
+
+__all__ = ["PhaseLaunchError", "ThunkFactory", "make_launcher"]

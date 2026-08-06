@@ -1,0 +1,410 @@
+"""Per-phase thunk factories.
+
+What ``launch_run`` needs to actually start a phase: a ``build_job`` for the
+subprocess path and a ``build_orch`` for the in-process one. The routes build
+these inline over request-local state; these build the same things from a
+workflow and a phase instead.
+
+The one substantive difference from the routes is what supplies the execution
+record. A route opens a run and hands it to ``Orchestrator.prepare``; a phase
+run already exists, created by the workflow that planned it, so the orchestrator
+is handed :class:`~ghsci.workflow.progress.WorkflowProgressBackend` and its
+progress writes land on that phase. Nothing opens a second record.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ghsci.api.run_launcher import LaunchContext
+from ghsci.code_version import code_version
+from ghsci.indicators import indicator_registry
+from ghsci.orchestration.lineage import LineageEmitter
+from ghsci.orchestration.orchestrator import Orchestrator
+from ghsci.orchestration.resolver import resolve_indicator_run_args
+from ghsci.settings import ProjectConfig
+from ghsci.storage.ids import ProjectId, RunId
+from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRepository
+from ghsci.workflow.progress import WorkflowProgressBackend
+
+
+class NoSchedulableWorkError(RuntimeError):
+    """The phase has nothing it can run.
+
+    Raised rather than starting an empty phase: a phase that succeeds having
+    computed nothing would publish an output, and its descendants would then
+    look current against data that was never produced.
+    """
+
+
+class PhaseAlreadyFailedError(RuntimeError):
+    """A required task of this phase is durably, terminally failed.
+
+    Relaunching would re-execute exhausted work on every boot — the retry
+    policy already spent its attempts. The launch fails fast instead; a new
+    workflow re-runs the phase with fresh task rows.
+    """
+
+
+class StoredPlanDriftError(RuntimeError):
+    """The durable task rows name work this build no longer knows.
+
+    A deployment changed the catalog underneath a pinned, partially-executed
+    phase. Refusing is correct: executing a different plan against rows from
+    another one merges two planner generations (ADR D5)."""
+
+
+def indicator_thunks(
+    *,
+    workflows: WorkflowRepository,
+    plane_incidents: Any,
+    on_phase_terminal: Any,
+) -> Any:
+    """Build the indicator phase's ``(build_job, build_orch)`` factory.
+
+    In-process, deliberately: the API has to stay able to read the project
+    database while indicators compute, which a subprocess holding the exclusive
+    writer lock would prevent. ``build_job`` is therefore never called, and
+    raising from it is better than returning a job nothing would run.
+    """
+
+    def factory(
+        *,
+        context: LaunchContext,
+        backend: Any,
+        paths: Any,
+        workflow: Any,
+        phase: PhaseRunRow,
+    ) -> tuple[Any, Any]:
+        project_id = ProjectId(_uuid(workflow.project_id))
+
+        def build_job() -> Any:
+            raise NoSchedulableWorkError(
+                "indicator computation runs in-process; it has no worker job"
+            )
+
+        def build_orch() -> tuple[Any, Any]:
+            config = _config_for(backend, workflow, project_id)
+            project_backend = backend.open_project_backend(project_id)
+            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+            stored = workflows.list_tasks(phase.id)
+            if stored:
+                # Relaunch: re-derive the plan from the durable rows, never
+                # from a fresh schedulability probe. The probe reads *prior
+                # project state*, which the interrupted attempt itself already
+                # changed — replanning against it yields a different DAG and
+                # the plan-immutability guard would (correctly) reject it.
+                _assert_resumable(stored)
+                args = _stored_indicator_args(config, stored)
+            else:
+                args = resolve_indicator_run_args(config, project_backend)
+            if not args.indicator_slugs:
+                raise NoSchedulableWorkError(
+                    f"no indicators are schedulable for project {project_id}"
+                )
+
+            progress = WorkflowProgressBackend(
+                workflows=workflows,
+                phase=phase,
+                project_id=workflow.project_id,
+                config_snapshot_id=workflow.config_snapshot_id,
+                code_version=code_version(),
+                incidents=plane_incidents,
+                on_phase_terminal=on_phase_terminal,
+            )
+            orch = Orchestrator(
+                global_backend=progress,
+                project_backend=project_backend,
+                project_id=project_id,
+                config_snapshot_id=_snapshot_id(workflow),
+                scratch_dir=paths.scratch_root,
+                artifact_dir=paths.artifact_root,
+                code_version=code_version(),
+                loader_classes=[],
+                indicator_slugs=args.indicator_slugs,
+                sources={},
+                params_by_role={},
+                params_by_slug=args.params_by_slug,
+                disabled_slugs=set(args.disabled_slugs),
+                indicator_max_workers=(
+                    context.deployment.executor.indicator_workers
+                    if context.deployment
+                    else 1
+                ),
+                network_mode=args.network_mode,
+                created_by="workflow",
+                trace_context=workflow.trace_context,
+                event_bus=context.event_bus,
+                lineage_emitter=_lineage_emitter(context),
+                completed_task_keys=_completed_keys(workflows, phase),
+            )
+            # The phase run IS the execution record, so prepare() is given the
+            # row the adapter projects rather than one opened here.
+            return orch, orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
+
+        return build_job, build_orch
+
+    return factory
+
+
+def _config_for(backend: Any, workflow: Any, project_id: ProjectId) -> ProjectConfig:
+    """The configuration this phase runs against.
+
+    The workflow's pinned snapshot when it has one, the draft otherwise. Pinned
+    wins because a phase starting an hour after its workflow must run what the
+    workflow recorded, not what the draft has since become — otherwise the
+    workflow's own account of what it ran is wrong.
+    """
+
+    snapshot_id = workflow.config_snapshot_id
+    if snapshot_id is not None:
+        snapshot = backend.project_config.get_snapshot(_uuid(snapshot_id))
+        return ProjectConfig.model_validate_json(snapshot.config_json)
+    draft = backend.project_config.get_draft(project_id)
+    return ProjectConfig.model_validate(draft)
+
+
+def _snapshot_id(workflow: Any) -> Any:
+    from uuid import uuid4
+
+    return (
+        _uuid(workflow.config_snapshot_id) if workflow.config_snapshot_id else uuid4()
+    )
+
+
+def _uuid(value: Any) -> Any:
+    from uuid import UUID
+
+    return value if isinstance(value, UUID) else UUID(str(value))
+
+
+def _lineage_emitter(context: LaunchContext) -> LineageEmitter | None:
+    """The process's run-lineage emitter, or ``None`` on an app without one.
+
+    Without this a phase emitted nothing. Only the subprocess worker built an
+    emitter, so a phase's lineage depended on which executor it happened to run
+    on — and indicator computation, which always runs in process by design so
+    the project database stays readable, produced none at all. That is not
+    something a consumer of the events can be expected to reason about.
+
+    The one the composition root already built, not a new one: a second
+    ``FileLineageEmitter`` would be a second appender on the same stream. The
+    worker builds its own only because it cannot reach this object.
+    """
+    return context.lineage_emitter
+
+
+def data_preparation_thunks(
+    *,
+    workflows: WorkflowRepository,
+    plane_incidents: Any,
+    on_phase_terminal: Any,
+) -> Any:
+    """Build the data-preparation phase's ``(build_job, build_orch)`` factory.
+
+    Subprocess by default: the apply's native stack (DuckDB-spatial, GDAL, GEOS,
+    PROJ, pyrosm, rasterio, Arrow) is crash-prone, and isolation means a crash
+    fails this phase rather than the API.
+
+    Validation, staging and identity come from
+    ``prepare_data_preparation_inputs`` — the same code the legacy route uses.
+    What is *not* reused is the run-opening half: the phase run already exists,
+    created by the workflow that planned it, and opening a second execution
+    record is exactly what the split exists to prevent.
+    """
+
+    def factory(
+        *,
+        context: LaunchContext,
+        backend: Any,
+        paths: Any,
+        workflow: Any,
+        phase: PhaseRunRow,
+    ) -> tuple[Any, Any]:
+        from pathlib import Path
+
+        from ghsci.api.data_preparation_service import (
+            prepare_data_preparation_inputs,
+        )
+        from ghsci.orchestration.resolver import resolve_apply_args
+        from ghsci.orchestration.worker_ipc import WorkerJob
+
+        project_id = ProjectId(_uuid(workflow.project_id))
+        # The loader plan is a pure function of the pinned snapshot, so a
+        # relaunch replans identically and needs no stored-row reconstruction —
+        # but required work that already failed terminally must not re-run.
+        _assert_resumable(workflows.list_tasks(phase.id))
+        config = _config_for(backend, workflow, project_id)
+        prepared = prepare_data_preparation_inputs(
+            config=config,
+            paths=paths,
+            repo=backend.project_config,
+            project_pid=project_id,
+        )
+        static = prepared.static_apply
+        # Idempotent on the config hash, so re-planning the same configuration
+        # reuses the snapshot rather than consuming a version each time.
+        snapshot = backend.project_config.create_snapshot(
+            project_id, config, source="api", code_version=code_version()
+        )
+
+        def build_job() -> Any:
+            if context.deployment is None:
+                raise NoSchedulableWorkError(
+                    "the subprocess path needs a bound deployment to serialize"
+                )
+            return WorkerJob(
+                # The phase run IS the execution record the worker reports
+                # against; its events replay onto that phase.
+                run_id=_uuid(phase.id),
+                workflow_run_id=workflow.id,
+                phase_run_id=phase.id,
+                project_id=project_id,
+                config_snapshot_id=snapshot.id,
+                config_json=config.model_dump_json(),
+                deployment_json=context.deployment.model_dump_json(),
+                canonical_pop_params=static.canonical_pop_params,
+                canonical_osm_params=static.canonical_osm_params,
+                canonical_region_params=static.canonical_region_params,
+                canonical_gtfs_params=static.canonical_gtfs_params,
+                uploads_dir=(
+                    str(paths.uploads_dir) if paths.uploads_dir is not None else None
+                ),
+                uploads_max_size_bytes=paths.uploads_max_size_bytes,
+                staging_dir=(
+                    str(paths.staging_dir) if paths.staging_dir is not None else None
+                ),
+                scratch_dir=str(paths.scratch_root),
+                data_dir=str(paths.data_root) if paths.data_root else None,
+                artifact_dir=str(paths.artifact_root),
+                cache_dir=str(paths.cache_root),
+                staged_paths=list(prepared.staged_paths),
+                completed_task_keys=sorted(_completed_keys(workflows, phase)),
+                # The workflow carries the user's "Refresh sources" intent to
+                # the loader cache layer; identity/fingerprints never see it.
+                force_refresh=workflow.force_refresh,
+                code_version=code_version(),
+                created_by="workflow",
+                trace_context=workflow.trace_context,
+            )
+
+        def build_orch() -> tuple[Any, Any]:
+            project_backend = backend.open_project_backend(project_id)
+            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+            args = resolve_apply_args(
+                config,
+                project_backend,
+                static_config=static,
+                population_cache_dir=paths.population_cache_dir,
+                gtfs_cache_dir=paths.gtfs_cache_dir,
+                transitland_api_key=paths.transitland_api_key,
+            )
+            progress = WorkflowProgressBackend(
+                workflows=workflows,
+                phase=phase,
+                project_id=workflow.project_id,
+                config_snapshot_id=str(snapshot.id),
+                code_version=code_version(),
+                incidents=plane_incidents,
+                on_phase_terminal=on_phase_terminal,
+            )
+            orch = Orchestrator(
+                global_backend=progress,
+                project_backend=project_backend,
+                project_id=project_id,
+                config_snapshot_id=snapshot.id,
+                scratch_dir=paths.scratch_root,
+                artifact_dir=paths.artifact_root,
+                cache_dir=paths.cache_root,
+                code_version=code_version(),
+                loader_classes=args.loader_classes,
+                # Ingest only. Indicators are their own phase, which is the
+                # whole point of the workflow owning the sequence.
+                indicator_slugs=[],
+                sources=args.sources,
+                params_by_role=args.params_by_role,
+                network_mode=args.network_mode,
+                created_by="workflow",
+                trace_context=workflow.trace_context,
+                event_bus=context.event_bus,
+                lineage_emitter=_lineage_emitter(context),
+                # The orchestrator owns the staged file from here and unlinks it
+                # on terminal status.
+                cleanup_paths_on_terminal=[Path(p) for p in prepared.staged_paths],
+                completed_task_keys=_completed_keys(workflows, phase),
+                force_refresh=workflow.force_refresh,
+            )
+            return orch, orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
+
+        return build_job, build_orch
+
+    return factory
+
+
+def _completed_keys(workflows: WorkflowRepository, phase: PhaseRunRow) -> set[str]:
+    return {
+        task.task_key
+        for task in workflows.list_tasks(phase.id)
+        if task.status == "succeeded"
+    }
+
+
+def _assert_resumable(stored: list[Any]) -> None:
+    """Fail a relaunch fast when required work is already terminally failed.
+
+    Without this, every boot re-executes the exhausted task (its retry policy
+    already spent its attempts) and the phase loops instead of settling.
+    """
+
+    failed = sorted(
+        task.task_key
+        for task in stored
+        if task.required and task.status in ("failed", "cancelled")
+    )
+    if failed:
+        raise PhaseAlreadyFailedError(
+            "required tasks permanently failed: "
+            + ", ".join(failed)
+            + "; start a new workflow to re-run this phase"
+        )
+
+
+def _stored_indicator_args(config: ProjectConfig, stored: list[Any]) -> Any:
+    """Rebuild ``IndicatorRunArgs`` from the phase's durable task rows.
+
+    Only the *slug set* comes from the rows — parameters, disabled set and
+    network mode are pure functions of the pinned config. Ordering follows the
+    catalog's topological order, and the deterministic uuid5 task identity
+    then reproduces the exact stored DAG, so ``create_tasks`` sees a byte-equal
+    replay.
+    """
+
+    from ghsci.indicators.config import disabled_slugs, indicator_params_by_slug
+    from ghsci.indicators.planner import IndicatorRunArgs, catalog_execution_order
+
+    stored_slugs = {
+        task.node_ref for task in stored if task.task_kind == "indicator_compute"
+    }
+    ordered = [slug for slug in catalog_execution_order() if slug in stored_slugs]
+    unknown = stored_slugs.difference(ordered)
+    if unknown:
+        raise StoredPlanDriftError(
+            "durable task rows reference indicators this build does not have: "
+            + ", ".join(sorted(unknown))
+            + "; bump the phase implementation version"
+        )
+    return IndicatorRunArgs(
+        indicator_slugs=ordered,
+        network_mode=config.street_network.profile,
+        params_by_slug=indicator_params_by_slug(config, ordered),
+        disabled_slugs=sorted(disabled_slugs(config)),
+    )
+
+
+__all__ = [
+    "NoSchedulableWorkError",
+    "PhaseAlreadyFailedError",
+    "StoredPlanDriftError",
+    "data_preparation_thunks",
+    "indicator_thunks",
+]

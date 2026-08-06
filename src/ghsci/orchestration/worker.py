@@ -34,6 +34,11 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 # died). Distinct from 0 (clean run) and 1 (crash) so the worker log is unambiguous.
 _EXIT_ORPHANED = 3
 
+# Well under any reconciliation window, so a missed tick is not a dead worker.
+# The cost is one tiny JSON line per interval on a pipe the parent is already
+# draining continuously.
+_HEARTBEAT_INTERVAL_S = 10.0
+
 # The spawner (worker_runner.spawn_worker) passes the READ end of a liveness pipe
 # whose WRITE end the API holds open for this worker's lifetime; its fd number
 # arrives via this env var.
@@ -132,12 +137,12 @@ def _resolve_run_phases(
     """Orchestrator phase arguments for this job's ``run_kind``.
 
     ``apply`` = the ingest loader chain, no indicators (resolved via
-    ``resolve_apply_args``); ``indicator_only`` = the schedulable indicator
+    ``resolve_apply_args``); ``indicator_computation`` = the schedulable indicator
     set against prior ingested state, no loaders (resolved via
     ``resolve_indicator_run_args``). Extracted so the branch is
     unit-testable without the stdin/subprocess harness (cf.
     ``_resolve_worker_apply_args``)."""
-    if job.run_kind == "indicator_only":
+    if job.run_kind == "indicator_computation":
         from ghsci.orchestration.resolver import resolve_indicator_run_args
 
         ind_args = resolve_indicator_run_args(config, project_backend)
@@ -147,6 +152,7 @@ def _resolve_run_phases(
             "sources": {},
             "params_by_role": {},
             "params_by_slug": ind_args.params_by_slug,
+            "disabled_slugs": set(ind_args.disabled_slugs),
             "network_mode": ind_args.network_mode,
         }
     args = _resolve_worker_apply_args(deployment, config, project_backend, job)
@@ -156,6 +162,7 @@ def _resolve_run_phases(
         "sources": args.sources,
         "params_by_role": args.params_by_role,
         "params_by_slug": {},
+        "disabled_slugs": set(),
         "network_mode": args.network_mode,
     }
 
@@ -171,6 +178,7 @@ def main() -> int:
     import traceback
 
     from ghsci.orchestration.worker_ipc import (
+        Heartbeat,
         LogEvent,
         RunComplete,
         WorkerJob,
@@ -194,6 +202,29 @@ def main() -> int:
             pid=os.getpid(),
         )
     )
+
+    # Liveness ticks. The Heartbeat event has existed in the protocol since the
+    # worker was written and never had an emitter, which left the parent unable
+    # to tell a slow phase from a dead one: a loader can legitimately run for
+    # fifteen minutes without producing a single task transition. Without this,
+    # periodic reconciliation cannot touch a running attempt at all, because a
+    # live one and an abandoned one look identical.
+    #
+    # A daemon thread, so it can never hold the process open, and it writes to
+    # the same line-buffered fd the real events use — the emit path is already
+    # the only writer contract that matters here.
+    stop_heartbeat = threading.Event()
+
+    def _heartbeat() -> None:
+        while not stop_heartbeat.wait(_HEARTBEAT_INTERVAL_S):
+            try:
+                _emit(Heartbeat(ts=datetime.now(UTC)))
+            except Exception:  # noqa: BLE001 - liveness must never kill the run
+                return
+
+    threading.Thread(
+        target=_heartbeat, name=f"worker-heartbeat-{job.run_id}", daemon=True
+    ).start()
 
     from ghsci.orchestration.worker_adapters import (
         WorkerEventBus,
@@ -249,7 +280,7 @@ def main() -> int:
 
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
 
-        # Apply jobs run the ingest loader chain (no indicators); indicator_only
+        # Apply jobs run the ingest loader chain (no indicators); indicator_computation
         # jobs run the schedulable-indicator set against prior ingested state
         # (no loaders). Same Orchestrator either way — one phase is just empty.
         phases = _resolve_run_phases(deployment, config, project_backend, job)
@@ -281,14 +312,22 @@ def main() -> int:
             scratch_dir=Path(job.scratch_dir),
             artifact_dir=Path(job.artifact_dir) if job.artifact_dir else None,
             cache_dir=Path(job.cache_dir) if job.cache_dir else None,
+            # Honour the global caching kill switch for the osmnx HTTP cache (the
+            # production apply path builds the network here).
+            cache_enabled=deployment.cache.enabled,
             code_version=job.code_version,
             loader_classes=phases["loader_classes"],
             indicator_slugs=phases["indicator_slugs"],
             sources=phases["sources"],
             params_by_role=phases["params_by_role"],
             params_by_slug=phases["params_by_slug"],
+            disabled_slugs=phases["disabled_slugs"],
+            indicator_max_workers=deployment.executor.indicator_workers,
             network_mode=phases["network_mode"],
-            force_refresh=job.run_kind == "apply" and job.force_refresh,
+            force_refresh=job.run_kind == "data_preparation" and job.force_refresh,
+            pmtiles_enabled=deployment.spatial_serving.pmtiles_enabled,
+            tippecanoe_path=deployment.spatial_serving.tippecanoe_path,
+            pmtiles_timeout_s=(deployment.spatial_serving.materialization_timeout_s),
             created_by=job.created_by,
             trace_context=job.trace_context,
             # WorkerEventBus is a duck-typed stand-in (publish no-op; is_cancelled
@@ -296,6 +335,7 @@ def main() -> int:
             event_bus=bus,  # type: ignore[arg-type]
             lineage_emitter=build_lineage_emitter(deployment, strict=False),
             cleanup_paths_on_terminal=[Path(p) for p in job.staged_paths],
+            completed_task_keys=set(job.completed_task_keys),
         )
         # prepare() emits tasks_planned + run_running; dispatch() emits per-task +
         # run_complete. The orchestrator never raises out of dispatch() (it marks

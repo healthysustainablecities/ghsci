@@ -1,0 +1,33 @@
+name: deploy
+
+# Auto-deploy main to the hpc4ai server via a self-hosted runner ON that box.
+# Runs ONLY AFTER the CI workflow succeeds on main — so a red build never ships.
+# The frontend is covered too: deploy.sh runs `npm run build`, so a broken
+# frontend fails the deploy before the restart. No actions/checkout — deploy.sh
+# self-updates /opt/ghsci. See docs/DEPLOY.md and deploy/deploy.sh.
+#
+# NOTE: workflow_run uses the deploy.yml from the DEFAULT branch (main), so this
+# gating only takes effect once merged to main.
+
+on:
+  workflow_run:
+    workflows: ["CI"] # the `name:` of .github/workflows/ci.yml (runs on every push to main)
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: {} # manual redeploy from the Actions tab (bypasses the gate)
+
+# Never run two deploys at once; let an in-flight one finish (don't cancel a
+# half-applied deploy), queue the next.
+concurrency:
+  group: deploy-hpc4ai
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Deploy only when CI concluded successfully (or on a manual dispatch).
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Matches the labels set at `./config.sh --labels ghsci,hpc4ai`.
+    runs-on: [self-hosted, ghsci]
+    steps:
+      - name: Deploy latest main
+        run: /opt/ghsci/deploy/deploy.sh

@@ -8,12 +8,16 @@ pyproj.
 from __future__ import annotations
 
 import ast
+import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+import shapely
 import shapely.geometry
 import shapely.ops
+import shapely.prepared
 from shapely.geometry.base import BaseMultipartGeometry
 
 # Default acquisition buffer (metres): the legacy GHSCI v0 ``study_buffer``.
@@ -33,12 +37,292 @@ def _geod() -> Any:
 
 
 def geodesic_area_km2(geom: Any) -> float:
-    """Geodesic area of an EPSG:4326 shapely geometry, in km².
+    """Geodesic area of an EPSG:4326 shapely geometry, in km², measured AS GIVEN.
 
     Single source of truth for the ``abs(Geod.geometry_area_perimeter(g)[0]) /
     1e6`` computation reused by ``population_per_sqkm``, the region covariates,
-    and ``RasterGridLoader``."""
+    and ``RasterGridLoader``.
+
+    Measures the polygon whose vertices it is handed — it does not know, and cannot
+    recover, whether those vertices are a faithful sample of a curved edge. Callers
+    projecting a cell out of a projected CRS must pass it through
+    ``to_4326_densified`` first (see ``densify_segment_length_m``)."""
     return abs(float(_geod().geometry_area_perimeter(geom)[0])) / 1_000_000.0
+
+
+def _polygon_parts(geom: Any) -> list[Any]:
+    """The ``Polygon`` members of ``geom``, recursing into multipart geometries.
+
+    Lines and points yield nothing: they are not area."""
+    if isinstance(geom, shapely.geometry.Polygon):
+        return [] if geom.is_empty else [geom]
+    if isinstance(geom, BaseMultipartGeometry):
+        parts: list[Any] = []
+        for part in geom.geoms:
+            parts.extend(_polygon_parts(part))
+        return parts
+    return []
+
+
+def geodesic_polygonal_area_km2(geom: Any) -> float:
+    """Geodesic area (km²) of the *polygonal* parts of an EPSG:4326 geometry.
+
+    Lines and points contribute nothing: a cell grazing the analysis-region boundary
+    intersects it in a line, which is zero overlap, not a sliver of it. An
+    ``intersection`` can also return a ``GeometryCollection`` mixing polygons with
+    dangling edges, so the polygonal parts are extracted rather than assumed.
+
+    Summed with ``abs()`` **per part**: pyproj already subtracts a polygon's own
+    interior rings, but a signed sum across parts of mixed ring orientation would
+    cancel them against each other instead of adding."""
+    return sum(geodesic_area_km2(part) for part in _polygon_parts(geom))
+
+
+# ---- Projected-CRS cells: curved edges in EPSG:4326 -------------------
+
+DENSIFY_AREA_RTOL: float = 1e-7
+"""Relative geodesic-area convergence target for ``densify_segment_length_m``.
+
+On a 100 m cell (10⁴ m²) this pins the area to roughly **1e-3 m²** — far below any
+population-relevant effect, while still converging in one or two refinements."""
+
+_DENSIFY_MAX_PASSES = 8
+
+
+@lru_cache(maxsize=32)
+def _is_epsg_4326(crs_id: str) -> bool:
+    import pyproj
+
+    return pyproj.CRS.from_user_input(crs_id).to_epsg() == 4326
+
+
+@lru_cache(maxsize=32)
+def _to_4326_transform(crs_id: str) -> Any:
+    """Cached pyproj transform callable from ``crs_id`` to EPSG:4326.
+
+    Cached because the per-cell paths call it hundreds of thousands of times for the
+    same handful of CRS, and ``Transformer.from_crs`` builds a PROJ pipeline."""
+    import pyproj
+
+    return pyproj.Transformer.from_crs(crs_id, "EPSG:4326", always_xy=True).transform
+
+
+def _ring_edges(geom: Any) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    """Every consecutive vertex pair of every ring of ``geom``'s polygonal parts."""
+    edges: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    for poly in _polygon_parts(geom):
+        for ring in (poly.exterior, *poly.interiors):
+            coords = list(ring.coords)
+            edges.extend(zip(coords[:-1], coords[1:], strict=True))
+    return edges
+
+
+def _longest_edge(geom: Any) -> float:
+    return max(
+        (math.hypot(x1 - x0, y1 - y0) for (x0, y0), (x1, y1) in _ring_edges(geom)),
+        default=0.0,
+    )
+
+
+def densify_segment_length_m(
+    sample_geoms: Iterable[Any],
+    *,
+    source_crs: str,
+    area_rtol: float = DENSIFY_AREA_RTOL,
+) -> float | None:
+    """The edge-segment length (in ``source_crs`` units) a grid's cells must be
+    subdivided to before transforming, or ``None`` when their corners already suffice.
+
+    A rectangle in a **projected** CRS (Mollweide for GHS-POP, UTM for the metric
+    fishnet) does not have straight edges in EPSG:4326 — it has curved ones.
+    Transforming only its four corners therefore measures a slightly *different*
+    polygon than the cell actually is, so a geodesic area taken from those corners is
+    an approximation, not an exact area. Subdividing the edges in the source CRS,
+    where they genuinely are straight, bounds that error.
+
+    Rather than assert a segment length, this *measures* one: for each sample it halves
+    the subdivision until the transformed cell's geodesic area stops moving by more than
+    ``area_rtol``, and takes the **finest** requirement across the samples.
+
+    **Several samples, because one proves nothing.** Inverse-projection curvature varies
+    with position, so a cell at the centre of a UTM zone and a cell at its edge do not
+    need the same subdivision. Callers pass representative geometry — the extremes of
+    the grid and its middle — and the strictest answer wins.
+
+    This is an **empirical convergence check over the sampled geometry**, not a proof of
+    a global bound: it establishes what the sampled positions require, and nothing
+    stronger. In the common case — a 100 m cell under any sane projection, and every
+    geographic source, where the corners are already converged — every sample returns
+    "no subdivision needed" and the per-cell path costs nothing."""
+    if _is_epsg_4326(source_crs):
+        return None  # already lon/lat: its edges ARE the authored ones.
+    transform = _to_4326_transform(source_crs)
+    required = [
+        _densify_segment_length_for(geom, transform, source_crs, area_rtol)
+        for geom in sample_geoms
+    ]
+    finest = [length for length in required if length is not None]
+    return min(finest) if finest else None
+
+
+def _densify_segment_length_for(
+    sample_geom: Any, transform: Any, source_crs: str, area_rtol: float
+) -> float | None:
+    """The subdivision one sample cell needs, by halving until its geodesic area
+    converges. ``None`` when its corners already converge."""
+
+    def geodesic_area(segment_m: float | None) -> float:
+        source = (
+            sample_geom
+            if segment_m is None
+            else shapely.segmentize(sample_geom, max_segment_length=segment_m)
+        )
+        return geodesic_polygonal_area_km2(shapely.ops.transform(transform, source))
+
+    coarser_length: float | None = None
+    coarser_area = geodesic_area(None)
+    segment_m = _longest_edge(sample_geom)
+    for _ in range(_DENSIFY_MAX_PASSES):
+        segment_m /= 2.0
+        finer_area = geodesic_area(segment_m)
+        if (
+            coarser_area > 0.0
+            and abs(finer_area - coarser_area) <= area_rtol * coarser_area
+        ):
+            return coarser_length
+        coarser_length, coarser_area = segment_m, finer_area
+    raise ValueError(
+        f"densify_segment_length_m: the geodesic area of a {source_crs} cell did not "
+        f"converge to a relative tolerance of {area_rtol} within "
+        f"{_DENSIFY_MAX_PASSES} refinements. The cell is too large, or the CRS is "
+        "too distorted here, for a polygonal approximation of its EPSG:4326 footprint."
+    )
+
+
+def to_4326_densified(
+    geom: Any, *, source_crs: str, max_segment_m: float | None
+) -> Any:
+    """Transform ``geom`` into EPSG:4326, subdividing its edges first when
+    ``max_segment_m`` is set (see ``densify_segment_length_m``).
+
+    The result is the cell's **footprint of record**: it is what gets stored as
+    ``geometry_wkb_hex``, what ``area_km2`` measures, and what the analysis-region
+    overlap fraction intersects. Stored polygon, stored area and stored fraction
+    therefore all describe the same shape — a cell is never a four-corner box
+    carrying an area that belongs to some other polygon."""
+    if _is_epsg_4326(source_crs):
+        return geom
+    source = (
+        geom
+        if max_segment_m is None
+        else shapely.segmentize(geom, max_segment_length=max_segment_m)
+    )
+    return shapely.ops.transform(_to_4326_transform(source_crs), source)
+
+
+# ---- Analysis-region overlap -----------------------------------------
+
+_UNIT_EPS = 1e-9
+
+
+class AnalysisRegionOverlap:
+    """The geodesic fraction of a grid cell that lies inside the analysis region.
+
+        analysis_region_overlap_fraction
+            = geodesic_area(cell ∩ project_region) / geodesic_area(cell)
+
+    This is *the* analytical boundary quantity: population is extensive, so a cell
+    straddling the boundary contributes its population in proportion to this fraction
+    rather than all-or-nothing.
+
+    The region is normalized and prepared **once**, at construction — ``make_valid``,
+    polygonal extraction and the prepared spatial index are per-region work, not
+    per-cell work. Constructing one of these per cell (the shape a bare
+    ``f(cell, region)`` helper would force) would re-prepare a city polygon hundreds
+    of thousands of times.
+
+    The cell handed to ``fraction`` must be the same densified EPSG:4326 footprint
+    that gets stored (see ``to_4326_densified``), so the persisted fraction and the
+    persisted geometry describe one shape."""
+
+    def __init__(self, region_4326: Any) -> None:
+        region = region_4326
+        if not region.is_valid:
+            region = shapely.make_valid(region)
+        self._region = coerce_to_polygonal(region, context="analysis region")
+        self._prepared = shapely.prepared.prep(self._region)
+
+    def fraction(self, cell_4326: Any) -> float:
+        cell, cell_area = self._validate_and_area(cell_4326)
+        return self._fraction_given_area(cell, cell_area)
+
+    def evaluate(self, cells_4326: Iterable[Any]) -> tuple[list[float], list[float]]:
+        """Batched ``(fractions, areas_km2)`` for many cells in **one** geodesic pass.
+
+        Returns two lists aligned with ``cells_4326``: each cell's overlap fraction
+        (identical, cell-for-cell, to ``fraction``) and the geodesic ``area_km2`` of
+        the stored footprint. The point is to compute each cell's geodesic area
+        **once** and hand it back for the ``area_km2`` stamp, instead of the scalar
+        loader computing it twice (here as the fraction denominator, and again in
+        ``emit_cell``). For a valid single-polygon cell — every cell the pixel path
+        produces — the returned area equals ``geodesic_area_km2(cell)`` exactly.
+
+        There is no batched geodesic-area API (pyproj ``Geod`` is one geometry per
+        call), so this still loops in Python; the win is halving the per-cell geodesic
+        work and giving the vectorised loader a single call site."""
+        fractions: list[float] = []
+        areas: list[float] = []
+        for cell_4326 in cells_4326:
+            cell, cell_area = self._validate_and_area(cell_4326)
+            fractions.append(self._fraction_given_area(cell, cell_area))
+            areas.append(cell_area)
+        return fractions, areas
+
+    @staticmethod
+    def _validate_and_area(cell_4326: Any) -> tuple[Any, float]:
+        cell = cell_4326
+        if not cell.is_valid:
+            cell = shapely.make_valid(cell)
+        cell_area = geodesic_polygonal_area_km2(cell)
+        if cell_area <= 0.0:
+            raise ValueError(
+                "AnalysisRegionOverlap: grid cell has zero geodesic area, so its "
+                "overlap fraction is undefined. A degenerate cell is a bug in grid "
+                "construction, not something to score as 0."
+            )
+        return cell, cell_area
+
+    def _fraction_given_area(self, cell: Any, cell_area: float) -> float:
+        # Topology first: `covers` (not `contains` — a cell sharing an edge with the
+        # region is fully covered but not "contained") and `intersects` settle the
+        # overwhelming majority of cells without any geodesic work at all. Only true
+        # boundary cells pay for an intersection.
+        if self._prepared.covers(cell):
+            return 1.0
+        if not self._prepared.intersects(cell):
+            return 0.0
+        overlap = geodesic_polygonal_area_km2(cell.intersection(self._region))
+        return _as_unit_fraction(overlap / cell_area)
+
+
+def _as_unit_fraction(value: float) -> float:
+    """Clamp float noise around [0, 1]; raise on anything materially outside it.
+
+    A fraction of 1.0 + 4e-16 is the geodesic integrator's last bit; a fraction of
+    1.4 is a bug (a mis-CRS'd cell, a region that isn't the region), and silently
+    clamping it would bury exactly the kind of error this whole change exists to stop
+    hiding."""
+    if -_UNIT_EPS <= value < 0.0:
+        return 0.0
+    if 1.0 < value <= 1.0 + _UNIT_EPS:
+        return 1.0
+    if 0.0 <= value <= 1.0:
+        return value
+    raise ValueError(
+        f"AnalysisRegionOverlap: computed an overlap fraction of {value!r}, which is "
+        "materially outside [0, 1]. The cell and the analysis region are probably not "
+        "in the same CRS."
+    )
 
 
 # Safe grammar for the ``where`` row filter (passed to ``DataFrame.query``,
@@ -156,13 +440,14 @@ def coerce_to_polygonal(geom: Any, *, context: str) -> Any:
 
 
 def reproject_to_4326(geom: Any, src_crs: str) -> Any:
-    """Reproject ``geom`` from ``src_crs`` to EPSG:4326 (no-op if already 4326)."""
-    import pyproj
+    """Reproject ``geom`` from ``src_crs`` to EPSG:4326 (no-op if already 4326).
 
-    if pyproj.CRS.from_user_input(src_crs).to_epsg() == 4326:
+    Corner-only: fine for a region polygon or a buffer, whose edges carry no implied
+    curvature. A *grid cell* out of a projected CRS must go through
+    ``to_4326_densified`` instead — see the note on ``geodesic_area_km2``."""
+    if _is_epsg_4326(src_crs):
         return geom
-    transformer = pyproj.Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
-    return shapely.ops.transform(transformer.transform, geom)
+    return shapely.ops.transform(_to_4326_transform(src_crs), geom)
 
 
 def validate_lonlat_bounds(geom: Any, *, context: str) -> None:
@@ -223,6 +508,44 @@ def assert_crs_covers(crs_id: str, geom: Any) -> None:
     )
 
 
+def validate_metric_crs(crs_id: str) -> str:
+    """Return ``crs_id`` after proving its horizontal coordinates are metres.
+
+    A projected CRS is not necessarily metric: many national systems use feet, and a
+    geographic CRS uses degrees. Callers pass distances named ``*_m`` and perform
+    ordinary Cartesian arithmetic with them, so accepting either would silently change
+    the requested scale rather than merely reduce precision.
+    """
+    import pyproj
+
+    try:
+        crs = pyproj.CRS.from_user_input(crs_id)
+    except pyproj.exceptions.CRSError as exc:
+        raise ValueError(f"metric_crs {crs_id!r} is not a valid CRS.") from exc
+    if not crs.is_projected:
+        raise ValueError(
+            f"metric_crs {crs_id!r} must be a projected CRS with metre units; "
+            "geographic longitude/latitude coordinates are angular."
+        )
+    horizontal_axes = crs.axis_info[:2]
+    if len(horizontal_axes) != 2 or any(
+        axis.unit_conversion_factor is None
+        or not math.isclose(
+            float(axis.unit_conversion_factor),
+            1.0,
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        )
+        for axis in horizontal_axes
+    ):
+        units = [axis.unit_name for axis in horizontal_axes]
+        raise ValueError(
+            f"metric_crs {crs_id!r} must use metres on both horizontal axes; "
+            f"got units {units!r}."
+        )
+    return crs_id
+
+
 def resolve_metric_crs(geom: Any, configured: str | None) -> str:
     """The metric CRS to project ``geom`` into: ``configured`` when set, else an
     auto-picked UTM zone from the geometry's centroid.
@@ -237,6 +560,7 @@ def resolve_metric_crs(geom: Any, configured: str | None) -> str:
     """
     if configured is None:
         return _auto_utm_crs(geom)
+    validate_metric_crs(configured)
     assert_crs_covers(configured, geom)
     return configured
 
@@ -382,13 +706,20 @@ def geometry_from_geojson(obj: dict[str, Any]) -> Any:
 
 
 __all__ = [
+    "AnalysisRegionOverlap",
     "buffer_polygon",
     "coerce_to_polygonal",
+    "densify_segment_length_m",
+    "DENSIFY_AREA_RTOL",
     "FilePolygonResult",
+    "geodesic_area_km2",
+    "geodesic_polygonal_area_km2",
     "geometry_from_geojson",
     "geometry_from_wkt",
     "read_polygon_from_file_with_provenance",
     "reproject_to_4326",
+    "to_4326_densified",
+    "validate_metric_crs",
     "validate_lonlat_bounds",
     "validate_where_expression",
 ]

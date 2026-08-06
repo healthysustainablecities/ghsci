@@ -235,7 +235,7 @@
       "description": "Per-indicator method/parameter configuration.",
       "properties": {
         "disabled": {
-          "description": "Indicator slugs to NOT compute. A disabled slug (and anything that depends\nonly on it) is dropped from the schedulable set. (Not a variant selector \u2014\nthe catalog is one unified set with no ``__legacy`` twins.)",
+          "description": "Indicator slugs to NOT compute. A disabled slug never schedules, and its\nprior result_sets are never consumed: an indicator that *requires* it is\ncascaded out of the run at plan time; an indicator whose input on it is\n*optional* still computes, resolving that input to the absent-fallback\n(e.g. ``sp_access_pt_any_score`` falls back to OSM-only) \u2014 never to the\ndisabled slug's frozen prior results. (Not a variant selector \u2014 the catalog\nis one unified set with no ``__legacy`` twins.)",
           "items": {
             "type": "string"
           },
@@ -255,10 +255,44 @@
       "title": "IndicatorSettings",
       "type": "object"
     },
+    "OpenSpaceConfig": {
+      "additionalProperties": false,
+      "description": "Operator-facing open-space knobs. NOTE: the open-space *definition*\n(which OSM features count, the public-access cascade) is fixed legacy and is\ndeliberately NOT configurable \u2014 the former ``open_space_overrides`` taxonomy\nsection was dropped for that reason. This section carries only the area\n*filter*, not the definition.",
+      "properties": {
+        "threshold": {
+          "$ref": "#/$defs/Threshold",
+          "default": {
+            "enabled": false,
+            "on_missing": "keep",
+            "value": null
+          },
+          "description": "Drop open spaces whose public area (hectares) is below ``value``. Applied in\nthe ingestion Filter phase; off by default (keep every detected open space).\nAdvanced setting.",
+          "title": "Minimum public area",
+          "x-ui": {
+            "advanced": true
+          }
+        }
+      },
+      "title": "OpenSpaceConfig",
+      "type": "object"
+    },
     "PoiConfig": {
       "additionalProperties": false,
       "description": "Per-project redefinition of which OSM features count as destinations,\nwithout editing packaged taxonomies or code. Overlay files are\nfingerprinted, so a re-apply re-derives POIs whenever they change.",
       "properties": {
+        "conflation": {
+          "default": "evidence",
+          "description": "Duplicate handling for OSM destinations. ``evidence`` (default) merges\nonly provable same-venue twins (node-inside-polygon with compatible\nnames, exact name + identity signal, PTv2 platform\u2194stop_position pairs)\nand flags unproven suspects \u2014 spatial proximity alone never deletes a\ndestination. ``none`` counts every matched OSM element raw (the legacy\nv0 behaviour; useful for elementwise comparisons). Advanced setting.",
+          "enum": [
+            "evidence",
+            "none"
+          ],
+          "title": "Conflation",
+          "type": "string",
+          "x-ui": {
+            "advanced": true
+          }
+        },
         "id_presets_dir": {
           "anyOf": [
             {
@@ -300,6 +334,88 @@
         }
       },
       "title": "PoiConfig",
+      "type": "object"
+    },
+    "PopulationConfig": {
+      "additionalProperties": false,
+      "description": "Operator-facing population grid-processing knobs (cell construction + the\nper-cell value filter). The dataset source is configured separately on\n``sources.population``.",
+      "properties": {
+        "active_grid_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Active Grid Name",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "grid_crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grid Crs",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "grid_method": {
+          "default": "raster_pixels",
+          "enum": [
+            "raster_pixels",
+            "metric_regular",
+            "canonical"
+          ],
+          "title": "Grid Method",
+          "type": "string"
+        },
+        "grid_size_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grid Size M",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "round_value": {
+          "default": false,
+          "title": "Round Value",
+          "type": "boolean",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "threshold": {
+          "$ref": "#/$defs/Threshold",
+          "default": {
+            "enabled": false,
+            "on_missing": "keep",
+            "value": null
+          },
+          "x-ui": {
+            "advanced": true
+          }
+        }
+      },
+      "title": "PopulationConfig",
       "type": "object"
     },
     "ProjectDocumentation": {
@@ -678,11 +794,11 @@
     },
     "SamplePointsConfig": {
       "additionalProperties": false,
-      "description": "Origin sampling along the street network (Layer-B intent).\n\nOnly applies under ``street_network.origin_model=\"street_sample_points\"``;\nthe ``grid`` origin model places one origin per grid-cell centroid and\nignores these knobs.",
+      "description": "Origin sampling along the street network (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``, ``exclude_open_space``) apply only under\n``street_network.origin_model=\"street_sample_points\"``; the ``grid`` origin\nmodel places one origin per grid-cell centroid and ignores them.\n``origin_pop_threshold`` is NOT an edge knob \u2014 it filters origins by their\ncell's population and applies under **both** origin models.",
       "properties": {
         "clip_to_grid_cells": {
           "default": false,
-          "description": "When ``True``, drop sample points that fall outside every grid cell.\nRequired for legacy parity when paired with ``region.buffer_m``: the\nbuffered network extends outside the urban polygon, and unclipped suburban\nsample points corrupt within-city z-scores.",
+          "description": "When ``True``, drop sample points that fall outside every grid cell.\nPair with ``region.buffer_m``: the buffered network extends outside the\nurban polygon, and unclipped suburban sample points corrupt within-city\nz-scores.",
           "title": "Clip To Grid Cells",
           "type": "boolean"
         },
@@ -692,12 +808,30 @@
           "title": "Dedup Coincident",
           "type": "boolean"
         },
+        "exclude_open_space": {
+          "default": false,
+          "description": "When ``True``, drop sample points inside areas of open space (points on\npaths *through* parks are not residential origins). Legacy GHSCI v0 parity\n(``_07``'s ``DELETE \u2026 USING open_space_areas``), evaluated against v2's\npublic open-space features; opt-in like the other legacy filters.",
+          "title": "Exclude Open Space",
+          "type": "boolean"
+        },
         "interval_m": {
           "default": 30.0,
           "description": "Spacing between consecutive sample points along each network edge, in\nmetres. Default 30 m matches GHSCI v0 + Higgs et al. 2019; values `<10`\nstart producing coincident points within OSMnx's edge-resolution noise\nfloor.",
           "exclusiveMinimum": 0,
           "title": "Interval M",
           "type": "number"
+        },
+        "origin_pop_threshold": {
+          "$ref": "#/$defs/Threshold",
+          "default": {
+            "enabled": true,
+            "on_missing": "drop",
+            "value": 1.0
+          },
+          "description": "Drop accessibility origins whose containing grid cell holds fewer than\n``value`` people \u2014 don't sample walkability where it is uncertain anyone\nlives. Enabled at 1 person by default (the standard accessibility contract);\ndisable or retune for expert analyses. ``on_missing`` controls origins with no\npopulation data (outside the grid / a cell with no population): defaults to\n``\"drop\"``, set ``\"keep\"`` to include them. Advanced setting.",
+          "x-ui": {
+            "advanced": true
+          }
         }
       },
       "title": "SamplePointsConfig",
@@ -777,8 +911,25 @@
             }
           ],
           "default": null,
-          "description": "Advanced: override the profile's pyrosm highway-exclude list. ``None``\nuses the profile default. (Legacy-parity example: the walk filter that\nkeeps ``cycleway``.)",
+          "description": "Advanced: override the profile's pyrosm highway-exclude list. ``None``\nuses the profile default (``ghsci_pedestrian`` ships the legacy-parity\nlist that keeps ``cycleway``).",
           "title": "Edge Filter Overrides"
+        },
+        "intersection_count_tolerance_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 12.0,
+          "description": "Consolidation tolerance (metres) for intersection *counting* \u2014 merge\nstreet-intersection nodes within this distance into one intersection\nbefore the density / covariate indicators count them (published GHSCI\nmethodology: 12 m). Never modifies the routing graph. ``None`` disables\nconsolidation: every node where \u2265 3 street edges meet counts. Per-slug\n``indicators.overrides`` still wins over this value.",
+          "title": "Intersection Count Tolerance M",
+          "x-ui": {
+            "advanced": true
+          }
         },
         "origin_model": {
           "default": "street_sample_points",
@@ -800,7 +951,7 @@
             }
           ],
           "default": null,
-          "description": "ISO-8601 timestamp/date to pin the Overpass snapshot. Only meaningful\nwhen ``reader=\"overpass\"``.",
+          "description": "ISO-8601 timestamp/date to pin the Overpass snapshot \u2014 the strict\nreproducibility option: the same date always rebuilds the same network.\nSetting it disables the ``overpass_max_age_days`` freshness window. Only\nmeaningful when ``reader=\"overpass\"``.",
           "title": "Overpass Date"
         },
         "overpass_filter_override": {
@@ -816,10 +967,28 @@
           "description": "Advanced: override the profile's Overpass-QL filter (overpass reader\nonly). ``None`` uses the profile default.",
           "title": "Overpass Filter Override"
         },
+        "overpass_max_age_days": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 30,
+          "description": "Freshness window (days) for the Overpass-built network. Re-applies\nwithin a window reuse the cached graph; when the window rolls, the next\napply re-queries *current* Overpass data. ``None`` = never auto-refresh\n(the first build is reused until \"Refresh sources\" or a config change).\nIgnored when an explicit ``overpass_date`` is set (strict pin wins) or\nwhen ``reader=\"pyrosm\"`` (the PBF bytes are fingerprinted instead).",
+          "title": "Overpass Max Age Days",
+          "x-ui": {
+            "advanced": true
+          }
+        },
         "profile": {
-          "default": "walking",
-          "description": "Travel mode the network is built for. Selects the OSM edge filter\n(which ways are traversable): ``walking`` (default; v1 indicators are\npedestrian) / ``cycling`` / ``driving``.",
+          "default": "ghsci_pedestrian",
+          "description": "Travel mode the network is built for. Selects the OSM edge filter\n(which ways are traversable): ``ghsci_pedestrian`` (default) is the\npublished GHSCI methodology pedestrian network \u2014 the Boeing & Higgs 2022\ncustom Overpass filter, byte-identical to legacy v0 under the ``overpass``\nreader. ``walking`` / ``cycling`` / ``driving`` use the OSMnx (overpass\nreader) or pyrosm built-in filters for that mode.",
           "enum": [
+            "ghsci_pedestrian",
             "walking",
             "cycling",
             "driving"
@@ -851,6 +1020,40 @@
         }
       },
       "title": "StreetNetworkConfig",
+      "type": "object"
+    },
+    "Threshold": {
+      "additionalProperties": false,
+      "description": "A configurable minimum-value filter. ``enabled=False`` (default) is off \u2014\nthe layer keeps every feature. When enabled, features whose filtered\nattribute is ``< value`` are dropped in the Filter phase.\n\n``on_missing`` decides what happens to a feature that does not carry the\nfiltered attribute at all: ``\"keep\"`` (default \u2014 don't drop on an absent\noptional attribute) or ``\"drop\"`` (a missing value can't meet the minimum, so\ntreat it as failing the gate). A layer whose attribute can legitimately be\nabsent \u2014 e.g. a sample-point origin outside the population grid carries no\n``cell_population`` \u2014 exposes this as an advanced choice.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "on_missing": {
+          "default": "keep",
+          "enum": [
+            "keep",
+            "drop"
+          ],
+          "title": "On Missing",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "title": "Threshold",
       "type": "object"
     }
   },
@@ -912,7 +1115,7 @@
         "disabled": [],
         "overrides": {}
       },
-      "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer/formula,\nsample-point snap, access-score thresholds, etc. live here as per-slug\noverrides; modern defaults apply when omitted. See\n``ghsci.settings.indicators.IndicatorSettings``."
+      "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, access-score thresholds, etc. live here as per-slug\noverrides; modern defaults apply when omitted. See\n``ghsci.settings.indicators.IndicatorSettings``."
     },
     "metric_crs": {
       "anyOf": [
@@ -931,14 +1134,42 @@
       "title": "Name",
       "type": "string"
     },
+    "open_space": {
+      "$ref": "#/$defs/OpenSpaceConfig",
+      "default": {
+        "threshold": {
+          "enabled": false,
+          "on_missing": "keep",
+          "value": null
+        }
+      },
+      "description": "Operator-facing open-space filter (minimum public area). The open-space\n*definition* stays fixed-legacy and non-configurable; this exposes only the\narea threshold."
+    },
     "poi": {
       "$ref": "#/$defs/PoiConfig",
       "default": {
+        "conflation": "evidence",
         "id_presets_dir": null,
         "layer2_overlay_path": null,
         "who_destinations_path": null
       },
       "description": "Per-project POI (destination) taxonomy overlays. Replaces\n``sources.poi_overrides``."
+    },
+    "population": {
+      "$ref": "#/$defs/PopulationConfig",
+      "default": {
+        "active_grid_name": null,
+        "grid_crs": null,
+        "grid_method": "raster_pixels",
+        "grid_size_m": null,
+        "round_value": false,
+        "threshold": {
+          "enabled": false,
+          "on_missing": "keep",
+          "value": null
+        }
+      },
+      "description": "Operator-facing population grid-processing knobs (cell construction + the\nper-cell value filter). The dataset *source* (upload / auto-fetch) is on\n``sources.population``; these are the processing knobs, threaded to\n``RasterGridLoader`` by the same typed channel as ``sample_points`` /\n``open_space``."
     },
     "region": {
       "discriminator": {
@@ -975,7 +1206,13 @@
       "default": {
         "clip_to_grid_cells": false,
         "dedup_coincident": false,
-        "interval_m": 30.0
+        "exclude_open_space": false,
+        "interval_m": 30.0,
+        "origin_pop_threshold": {
+          "enabled": true,
+          "on_missing": "drop",
+          "value": 1.0
+        }
       },
       "description": "Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).\nReplaces ``sources.sample_points_overrides``."
     },
@@ -987,15 +1224,17 @@
       "default": {
         "connection_threshold": null,
         "edge_filter_overrides": null,
+        "intersection_count_tolerance_m": 12.0,
         "origin_model": "street_sample_points",
         "overpass_date": null,
         "overpass_filter_override": null,
-        "profile": "walking",
+        "overpass_max_age_days": 30,
+        "profile": "ghsci_pedestrian",
         "reader": "overpass",
         "retain_all": false,
         "simplify": true
       },
-      "description": "How the routable street network is built from OSM (travel-mode profile,\norigin model, topology tuning, reader). Replaces the former\n``sources.network_overrides``. Omitted = walking defaults (identical to\nprior behaviour)."
+      "description": "How the routable street network is built from OSM (travel-mode profile,\norigin model, topology tuning, reader). Replaces the former\n``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults\n(the published GHSCI pedestrian network)."
     },
     "target_year": {
       "maximum": 2100,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -25,6 +25,18 @@ ValueType = Literal[
 QualityFlag = Literal[
     "null", "ok", "low_coverage", "imputed", "interpolated", "suspect"
 ]
+
+
+class ObservationLineage(NamedTuple):
+    """Just the two fields the indicator fingerprint hashes off an observation.
+
+    Field names match ``ObservationRow`` so this structurally satisfies the
+    fingerprint's ``HasLineage`` Protocol — same hash, without validating the
+    columns it never reads.
+    """
+
+    id: ObservationId
+    ingestion_run_id: IngestionRunId
 
 
 class ObservationRow(BaseModel):
@@ -109,6 +121,31 @@ class ObservationRepository(Protocol):
         calls this between the feature write and the observation write so orphaned
         observations don't outlive their feature. Idempotent."""
         ...
+
+    def exists_current_observation(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+    ) -> bool:
+        """Whether a current observation exists for the feature type/key.
+
+        This is a scalar planning/readiness probe. Implementations must not
+        materialize ``ObservationRow`` objects to answer it.
+        """
+
+    def list_current_observation_lineage(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+    ) -> list[ObservationLineage]:
+        """``list_current_observations`` narrowed to the two fingerprint fields.
+
+        Same currency predicate and therefore the same row set — only the
+        projection differs. Baseline only (no ``scenario_id``): the sole caller
+        is the weighted-mean pushdown, itself gated on the baseline path.
+        """
 
     def list_current_observations(
         self,

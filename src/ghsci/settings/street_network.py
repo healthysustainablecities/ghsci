@@ -5,10 +5,10 @@ built from OSM. Replaces the former untyped ``ProjectSources.network_overrides``
 dict: these are real settings *in* the process, not "overrides" of anything.
 
 The headline knob is ``profile`` — the travel mode the network is built for
-(walking / cycling / driving). The mode drives the OSM edge filter; the concrete
-mode-specific rules live in the loader's declarative profile registry
-(``ghsci.loaders.builtins.network_profiles``), so adding a mode is a one-line
-registry entry, not a config or loader change.
+(ghsci_pedestrian / walking / cycling / driving). The mode drives the OSM edge
+filter; the concrete mode-specific rules live in the loader's declarative
+profile registry (``ghsci.loaders.builtins.network_profiles``), so adding a
+mode is a one-line registry entry, not a config or loader change.
 
 Resolver-owned plumbing (``feature_type_id``, ``region_record_ref``) and the
 metric ``target_crs`` (derived from the project's ``metric_crs``) are *not* here
@@ -28,12 +28,12 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
 
 # Must match the keys of ``ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES``
 # (enforced by tests). Defined here independently so the settings layer does not
 # import the loaders layer.
-NetworkProfile = Literal["walking", "cycling", "driving"]
+NetworkProfile = Literal["ghsci_pedestrian", "walking", "cycling", "driving"]
 
 # Where accessibility origins come from. ``street_sample_points`` = the GHSCI
 # method (Liu et al. 2022): points interpolated along the network. ``grid`` =
@@ -48,10 +48,13 @@ class StreetNetworkConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
-    profile: NetworkProfile = "walking"
+    profile: NetworkProfile = "ghsci_pedestrian"
     """Travel mode the network is built for. Selects the OSM edge filter
-    (which ways are traversable): ``walking`` (default; v1 indicators are
-    pedestrian) / ``cycling`` / ``driving``."""
+    (which ways are traversable): ``ghsci_pedestrian`` (default) is the
+    published GHSCI methodology pedestrian network — the Boeing & Higgs 2022
+    custom Overpass filter, byte-identical to legacy v0 under the ``overpass``
+    reader. ``walking`` / ``cycling`` / ``driving`` use the OSMnx (overpass
+    reader) or pyrosm built-in filters for that mode."""
 
     origin_model: OriginModel = "street_sample_points"
     """Where accessibility origins come from. ``street_sample_points``
@@ -87,14 +90,36 @@ class StreetNetworkConfig(BaseModel):
     graph-identical to OSMnx/Overpass."""
 
     overpass_date: str | None = None
-    """ISO-8601 timestamp/date to pin the Overpass snapshot. Only meaningful
-    when ``reader="overpass"``."""
+    """ISO-8601 timestamp/date to pin the Overpass snapshot — the strict
+    reproducibility option: the same date always rebuilds the same network.
+    Setting it disables the ``overpass_max_age_days`` freshness window. Only
+    meaningful when ``reader="overpass"``."""
+
+    overpass_max_age_days: PositiveInt | None = Field(
+        default=30, json_schema_extra={"x-ui": {"advanced": True}}
+    )
+    """Freshness window (days) for the Overpass-built network. Re-applies
+    within a window reuse the cached graph; when the window rolls, the next
+    apply re-queries *current* Overpass data. ``None`` = never auto-refresh
+    (the first build is reused until "Refresh sources" or a config change).
+    Ignored when an explicit ``overpass_date`` is set (strict pin wins) or
+    when ``reader="pyrosm"`` (the PBF bytes are fingerprinted instead)."""
 
     edge_filter_overrides: list[str] | None = None
     """Advanced: override the profile's pyrosm highway-exclude list. ``None``
-    uses the profile default. (Legacy-parity example: the walk filter that
-    keeps ``cycleway``.)"""
+    uses the profile default (``ghsci_pedestrian`` ships the legacy-parity
+    list that keeps ``cycleway``)."""
 
     overpass_filter_override: str | None = None
     """Advanced: override the profile's Overpass-QL filter (overpass reader
     only). ``None`` uses the profile default."""
+
+    intersection_count_tolerance_m: PositiveFloat | None = Field(
+        default=12.0, json_schema_extra={"x-ui": {"advanced": True}}
+    )
+    """Consolidation tolerance (metres) for intersection *counting* — merge
+    street-intersection nodes within this distance into one intersection
+    before the density / covariate indicators count them (published GHSCI
+    methodology: 12 m). Never modifies the routing graph. ``None`` disables
+    consolidation: every node where ≥ 3 street edges meet counts. Per-slug
+    ``indicators.overrides`` still wins over this value."""

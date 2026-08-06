@@ -13,7 +13,7 @@ Configuration is managed separately from loaded canonical state. YAML, web forms
 | **Partial unique indexes** | **NOT supported in DuckDB v1.5** (verified empirically: `CREATE UNIQUE INDEX … WHERE …`, `ALTER TABLE … ADD CONSTRAINT … UNIQUE … WHERE …`, and expression-index workarounds all raise `NotImplementedException`). The current-row uniqueness invariants on `feature` / `observation` / `feature_relationship` and the duplicate-run guards on `ingestion_run` / `indicator_result_set` are therefore **enforced at the repository layer** (read-modify-write inside a transaction in the `bulk_upsert_*` / `start_*` methods). When a future DuckDB release ships partial unique indexes, migrations can add them additively without changing the repository contract. The PostgreSQL backend gets the partial unique index from day one. |
 | **Spatial extension** | **mandatory; loaded at every connection open** (`INSTALL spatial; LOAD spatial;`) | Provides GEOS-backed `ST_*` functions, R-tree spatial indexes (`USING RTREE`), and the `GEOMETRY` type used by every `curated.feature.geometry` column. Not optional — the canonical schema does not work without it. |
 | **Spatial extension version** | **≥ 1.5** (R-tree available; tracks the DuckDB ≥ 1.5.0 floor) | R-tree spatial indexing is required by the non-functional contracts in [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md). Earlier versions fall back to sequential scans on geometry filters and miss the city-scale performance budgets. |
-| **Concurrency model** | DuckDB MVCC: multiple readers + **single writer process per database file** | Architectural implication: one apply at a time per project (already a v1 invariant per [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md), `apply_concurrency_per_project=1`). Multiple worker threads inside one apply share one connection; multiple processes do not co-write the same project DB. |
+| **Concurrency model** | DuckDB MVCC within one process; **exactly one owner process per database file** | Architectural implication: one apply at a time per project (already a v1 invariant per [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md), `apply_concurrency_per_project=1`). Multiple worker threads inside one apply share one connection; multiple processes do not co-write the same project DB. Ownership is arbitrated by an advisory lease — see [Per-project ownership](#per-project-ownership) below, which also records the exact verified DuckDB behaviour. |
 | **Threads / memory** | `PRAGMA threads = N` (set to `cpu_workers`); `PRAGMA memory_limit = '<budget>'` (default 4 GB per project DB session) | Bounds DuckDB's internal parallelism and per-query memory use. Set at connection open by the storage manager based on `DeploymentConfig.executor`. |
 | **WAL / durability** | Default WAL on; `CHECKPOINT` after large bulk writes | Crash-recovery safe; checkpoints keep the WAL bounded after `bulk_insert_features` / `bulk_upsert_current_observations` batches. |
 | **JSON / list types** | Native (no extension required) | `_json` columns use DuckDB's native `JSON` type; list columns (e.g. `applies_to`, `citations_json`) use native `LIST(...)` where typed. |
@@ -98,6 +98,86 @@ The global DB owns application execution state:
 The global DB **must not** become the canonical spatial data store. It may carry application-level identifiers pointing at per-project records (next section) but it does not duplicate curated features, observations, or indicator results.
 
 Configuration tables in the global DB are allowed because they represent user intent and run reproducibility, not loaded spatial facts.
+
+## Per-project ownership
+
+A project's `.duckdb` file has **one owner process at a time** — the API, or the
+apply worker it spawns — and handing it over is the single most failure-prone
+moment in the system. Get it wrong and the run dies with
+`worker crashed: DbLockedError`.
+
+### What DuckDB actually does
+
+Verified against the pinned version, not inferred from documentation (the
+behaviour is version-dependent and the docs do not state all of it). Pinned by
+`tests/e2e/test_duckdb_lock_semantics.py`:
+
+| Holder | Second **process** attempts | Result |
+|---|---|---|
+| read-write | read-write | refused |
+| read-write | `read_only=True` | **refused** |
+| read-write | `access_mode='READ_ONLY'` | **refused** |
+| read-only | read-only | succeeds |
+| read-only | read-write | **refused** |
+
+Two consequences the design turns on. First, a read-only open does *not* slip
+past a writer, so "let the API keep serving reads during an ingest" is
+impossible — reads are refused at the gate with a typed 409 instead. Second,
+exclusion runs both ways: read-only handles in the API would lock the *worker*
+out, so the lease is exclusive-only.
+
+Within a single process DuckDB enforces nothing — a second `duckdb.connect()` on
+the same file simply shares the instance. Its own lock therefore cannot catch a
+second `DuckdbBackend`; the lease can, because `flock` binds to the open file
+description rather than the process.
+
+There is also **no DuckDB setting for any of this**: no lock timeout, no
+lock-wait, no retry. Waiting is necessarily ours.
+
+### Why not Quack or DuckLake
+
+Current DuckDB offers exactly two answers for multi-process writes: the Quack
+remote protocol (client-server, beta as of 1.5.2) and DuckLake with a PostgreSQL
+catalog. Both solve **concurrent** writes. We need **serialized ownership** — the
+API owns the file, lends it to a worker for one phase, takes it back — which
+plain read-write mode already supports. Adopting either would be a storage-engine
+rewrite for a problem we do not have.
+
+### The mechanism
+
+Two advisory `flock` sidecars per database (`ghsci.storage.project_lease`),
+chosen because **the kernel releases an flock when its holder dies**: an orphaned
+worker's claim evaporates on its own, so there is no pidfile, no liveness probe
+and no reaper to rot.
+
+| File | Meaning |
+|---|---|
+| `project.duckdb.ghsci-owner.lock` | someone has this database open read-write |
+| `project.duckdb.ghsci-handoff.lock` | a worker is about to become, or is, the owner |
+
+Every acquire is `LOCK_EX | LOCK_NB` — nothing blocks in the kernel, because a
+blocking acquire under the backend's mutex would deadlock. All waiting is done by
+`ghsci.retrying`.
+
+The gate lives *below* every caller, in `open_project_connection`, which returns
+the connection and its lease together. That is deliberate: the previous guard
+(`project_db_locked`) worked only for routes that remembered to ask, and three did
+not — including the SPA's own analysis-state poll, which fires precisely during
+data preparation. A route added next year inherits the gate by existing.
+
+The launcher takes the handoff claim *before* dropping the API's handle and then
+passes the descriptor to the child (`pass_fds`), so ownership is continuous across
+the spawn and dies with the worker however it exits. On success it must
+**`detach()`** (close only) and never `release()` — `LOCK_UN` applies to the
+shared open file description and would drop the claim for the running child too.
+
+Two rules that are easy to violate later:
+
+- **An advisory lease does not stop `rmtree`.** Anything deleting a project's
+  files takes the lease and holds it across the wipe.
+- **Never delete a lock file that may be held.** The lock survives on an unnamed
+  inode while the next acquirer creates a fresh one and excludes nobody — two
+  owners, no error. `remove_data_keeping_diagnostics` preserves the sidecars.
 
 ## Per-project transaction primitive
 

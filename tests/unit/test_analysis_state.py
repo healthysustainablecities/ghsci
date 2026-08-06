@@ -1,0 +1,351 @@
+"""Tier 2 — the analysis-state verdicts, especially ``results`` vs ``indicators``.
+
+``AnalysisStateService.get_state`` is the read model every freshness surface in
+the app trusts: the nav, the dashboard card, the Results route guard. It reads
+one authority — the workflow control plane's publications — so the fixtures
+here are a real (tmp) ``SqliteControlPlane`` with published outputs, plus a
+thin global-backend fake for the draft and the per-project result presence.
+
+The distinction this file exists to hold: stored history and consumable output
+are not the same thing. Invalidated result sets remain recoverable in storage,
+while ``results.status`` prevents clients from treating them as current output.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, cast
+from uuid import UUID, uuid4
+
+import pytest
+
+from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.workflow import (
+    PhaseOutputRow,
+    PhaseRunRow,
+    WorkflowRunRow,
+)
+from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.testing import make_project_config
+from ghsci.workflow.registry import build_default_registry
+
+pytestmark = pytest.mark.unit
+
+PROJECT_ID = ProjectId(UUID("11111111-1111-1111-1111-111111111111"))
+NOW = datetime(2026, 7, 27, 9, 30, tzinfo=UTC)
+CONFIG = make_project_config()
+DATA = "data_preparation"
+INDICATORS = "indicator_computation"
+
+
+def _impl() -> dict[str, Any]:
+    return {
+        "planner": lambda **kwargs: None,
+        "launcher": lambda **kwargs: None,
+        "fingerprint": lambda **kwargs: "fp",
+        "output_validator": lambda **kwargs: None,
+    }
+
+
+class _Snapshot:
+    config_json = CONFIG.model_dump_json()
+
+
+class _ProjectConfigRepo:
+    def __init__(self, draft: dict[str, Any] | None) -> None:
+        self._draft = draft
+
+    def get_project(self, project_id: ProjectId) -> object:
+        return object()
+
+    def get_draft(self, project_id: ProjectId) -> dict[str, Any] | None:
+        return self._draft
+
+    def get_snapshot(self, snapshot_id: Any) -> _Snapshot:
+        return _Snapshot()
+
+
+class _IndicatorResultRepo:
+    def __init__(self, computed: set[str]) -> None:
+        self._computed = computed
+
+    def current_succeeded_sets_by_slug(
+        self, *, network_mode: str, scenario_id: Any
+    ) -> dict[str, Any]:
+        return {slug: object() for slug in self._computed}
+
+
+class _Backend:
+    def __init__(
+        self,
+        *,
+        draft: dict[str, Any] | None,
+        stored_results: set[str] | None,
+    ) -> None:
+        self.project_config = _ProjectConfigRepo(draft)
+        self._stored_results = stored_results
+
+    def open_project_backend(self, project_id: ProjectId) -> Any:
+        if self._stored_results is None:
+            raise RuntimeError("project database unavailable")
+
+        class _Opened:
+            indicator_result = _IndicatorResultRepo(
+                cast(set[str], self._stored_results)
+            )
+
+        return _Opened()
+
+
+@pytest.fixture
+def plane(tmp_path: Path) -> Any:
+    instance = SqliteControlPlane(tmp_path / "global.sqlite")
+    instance.project_config.save_draft(PROJECT_ID, name="LP", codename="lp", config={})
+    yield instance
+    instance.close()
+
+
+def _service(
+    plane: Any,
+    *,
+    stored_results: set[str] | None = None,
+    draft: dict[str, Any] | None = None,
+) -> AnalysisStateService:
+    backend = _Backend(
+        draft=draft if draft is not None else CONFIG.model_dump(mode="json"),
+        stored_results=stored_results,
+    )
+    return AnalysisStateService(
+        cast(Any, backend),
+        workflow_outputs=plane.phase_output,
+        workflow_repository=plane.workflow,
+        phase_registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+    )
+
+
+def _workflow(plane: Any, status: str = "succeeded") -> WorkflowRunRow:
+    return plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=str(PROJECT_ID),
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase=INDICATORS,
+            force=False,
+            stop_after_phase=False,
+            status=status,
+            # No mirrored snapshot in this fixture; _built_config falls back to
+            # the draft, which is the same CONFIG here.
+            config_snapshot_id=None,
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="tester",
+            code_version="v1",
+            trace_context=None,
+            created_at=NOW,
+        )
+    )
+
+
+def _phase(
+    plane: Any,
+    workflow_id: str,
+    key: str,
+    *,
+    status: str,
+    position: int,
+    desired_fingerprint: str | None = None,
+) -> PhaseRunRow:
+    row = PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=workflow_id,
+        phase_key=key,
+        phase_version=1,
+        position=position,
+        status=status,
+        desired_input_fingerprint=desired_fingerprint,
+        created_at=NOW,
+    )
+    plane.workflow.create_phases([row])
+    return row
+
+
+def _publish(
+    plane: Any, workflow_id: str, key: str, fingerprint: str, *, position: int
+) -> PhaseRunRow:
+    phase = _phase(plane, workflow_id, key, status="succeeded", position=position)
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=str(uuid4()),
+            project_id=str(PROJECT_ID),
+            scenario_id=None,
+            scenario_key="",
+            phase_key=key,
+            phase_version=1,
+            generation=1,
+            phase_run_id=phase.id,
+            input_fingerprint=fingerprint,
+            created_at=NOW,
+        ),
+        invalidates=[],
+        now=NOW,
+    )
+    return phase
+
+
+def _desired(service: AnalysisStateService) -> Any:
+    return service.compute_fingerprints(CONFIG)
+
+
+def test_everything_current_when_publications_match_and_results_exist(
+    plane: Any,
+) -> None:
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "current"
+    assert state.indicators.status == "current"
+    assert state.results.status == "current"
+    assert state.overall_status == "current"
+    assert state.results.completed_at is not None
+
+
+def test_results_are_stale_not_missing_when_a_previous_run_produced_them(
+    plane: Any,
+) -> None:
+    """A stored generation remains distinguishable from a never-run phase, but
+    its stale verdict makes it unavailable to consumers."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, "superseded-fp", position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.indicators.status == "stale"
+    assert state.results.status == "stale"
+    assert state.overall_status == "stale"
+
+
+def test_results_are_missing_when_the_stored_sets_were_deleted(plane: Any) -> None:
+    """Maintenance 'Delete indicator results' wipes the sets but not history.
+    Promising a view that cannot render is the failure this component
+    prevents."""
+    service = _service(plane, stored_results=set())
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.indicators.status == "current"
+    assert state.results.status == "missing"
+    assert state.overall_status == "missing"
+
+
+def test_results_are_missing_when_nothing_was_ever_computed(plane: Any) -> None:
+    service = _service(plane, stored_results=set())
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "missing"
+    assert state.indicators.status == "missing"
+    assert state.results.status == "missing"
+    assert "missing_map_layers" in state.reasons
+
+
+def test_a_rebuild_invalidates_previous_results_for_consumers(plane: Any) -> None:
+    """Starting data preparation immediately makes downstream results stale."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    done = _workflow(plane)
+    _publish(plane, done.id, DATA, desired.map_layers, position=100)
+    _publish(plane, done.id, INDICATORS, desired.indicators, position=200)
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, DATA, status="running", position=100)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "running"
+    assert state.overall_status == "running"
+    assert state.active_run_id == active.id
+    assert state.results.status == "stale"
+
+
+def test_a_blocked_phase_surfaces_the_upstream_gap(plane: Any) -> None:
+    """Indicators whose own fingerprint matches but whose prerequisite is stale
+    are blocked — the actionable reason is the upstream gap, not 'settings'."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, "superseded-map-fp", position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "stale"
+    assert state.indicators.status == "stale"
+    assert "upstream_output_changed" in state.indicators.reason_codes
+
+
+def test_a_failed_publication_is_visible_without_a_failed_phase(plane: Any) -> None:
+    """A workflow can fail with every phase succeeded (its publication was
+    abandoned). That failure must reach the read model — it used to vanish."""
+    service = _service(plane, stored_results=set())
+    desired = _desired(service)
+    workflow = _workflow(plane, status="failed")
+    phase = _phase(
+        plane,
+        workflow.id,
+        DATA,
+        status="succeeded",
+        position=100,
+        desired_fingerprint=desired.map_layers,
+    )
+    plane.workflow.set_publication_status(phase.id, status="failed")
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "failed"
+    assert "previous_run_failed" in state.reasons
+
+
+def test_an_invalid_draft_reports_incomplete_everywhere(plane: Any) -> None:
+    service = _service(plane, draft={"name": "not a valid config"})
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.overall_status == "incomplete"
+    assert state.map_layers.status == "incomplete"
+    assert state.results.status == "incomplete"
+
+
+def test_the_read_model_survives_an_unavailable_project_database(plane: Any) -> None:
+    """A read model powering a GET must never raise. A locked/absent project DB
+    degrades the results verdict, nothing else."""
+    service = _service(plane, stored_results=None)
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "current"
+    assert state.indicators.status == "current"
+    assert state.results.status == "missing"

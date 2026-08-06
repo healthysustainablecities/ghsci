@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IndicatorListItem } from '$lib/api/indicators';
 import type { MetricFamily } from '$lib/api/metrics';
-import { aggregateState, computedCount, groupByMetricFamily } from './logical';
+import { groupByMetricFamily, indicatorState } from './logical';
 
 function item(partial: Partial<IndicatorListItem> & { slug: string }): IndicatorListItem {
 	return {
@@ -9,6 +9,7 @@ function item(partial: Partial<IndicatorListItem> & { slug: string }): Indicator
 		category: null,
 		result_grain: 'grid_cell',
 		unit: null,
+		execution_order: 0,
 		computed: false,
 		result_set_id: null,
 		completed_at: null,
@@ -76,6 +77,26 @@ describe('groupByMetricFamily', () => {
 		expect(cards.map((c) => c.key)).toEqual(['population', 'accessibility']); // FAMILY_ORDER
 	});
 
+	it('orders metrics within a family by run order, not alphabetically', () => {
+		// A grid-cell rollup ("Grid-cell mean…") whose name sorts BEFORE its
+		// sample-point producer ("Local neighbourhood…") must still render AFTER it,
+		// because the producer runs first (lower execution_order).
+		const families = [
+			family({ key: 'roll', category: 'density', grains: [{ grain: 'grid_cell', slug: 'roll' }] }),
+			family({
+				key: 'prod',
+				category: 'density',
+				grains: [{ grain: 'sample_point', slug: 'prod' }]
+			})
+		];
+		const items = [
+			item({ slug: 'roll', name: 'Grid-cell mean density', execution_order: 20 }),
+			item({ slug: 'prod', name: 'Local neighbourhood density', execution_order: 3 })
+		];
+		const cards = groupByMetricFamily(families, items);
+		expect(cards[0].metrics.map((m) => m.key)).toEqual(['prod', 'roll']);
+	});
+
 	it('skips members the listing does not carry, and drops empty families', () => {
 		const families = [
 			family({
@@ -101,25 +122,10 @@ describe('groupByMetricFamily', () => {
 	});
 });
 
-describe('aggregateState', () => {
-	const members = [item({ slug: 'a', computed: true }), item({ slug: 'b', computed: false })];
-
-	it('is computed only when every grain is computed', () => {
-		const all = [item({ slug: 'a', computed: true }), item({ slug: 'b', computed: true })];
-		expect(aggregateState(all, null, false)).toBe('computed');
-		expect(aggregateState(members, null, false)).toBe('idle'); // one not computed, no run
-	});
-
-	it('reflects the worst in-flight state (failed > running > pending)', () => {
-		expect(aggregateState(members, new Map([['b', 'failed']]), true)).toBe('failed');
-		expect(aggregateState(members, new Map([['b', 'running']]), true)).toBe('running');
-		expect(aggregateState(members, null, true)).toBe('pending'); // running, b not yet computed
-	});
-});
-
-describe('computedCount', () => {
-	it('counts grains that currently have a result', () => {
-		const members = [item({ slug: 'a', computed: true }), item({ slug: 'b', computed: false })];
-		expect(computedCount(members, null)).toBe(1);
+describe('indicatorState', () => {
+	it('reads the persisted computed flag, and pends an uncomputed row only mid-run', () => {
+		expect(indicatorState(item({ slug: 'a', computed: true }), false)).toBe('computed');
+		expect(indicatorState(item({ slug: 'b', computed: false }), false)).toBe('idle');
+		expect(indicatorState(item({ slug: 'b', computed: false }), true)).toBe('pending');
 	});
 });

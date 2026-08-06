@@ -56,13 +56,16 @@ def _uploaded_pop() -> Any:
 
 
 @pytest.mark.unit
-def test_population_citation_uses_resolved_preset_metadata(
+def test_population_catalog_row_is_a_stable_logical_slot(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    """A WorldPop-preset population source must register WorldPop provenance.
-    The raw selection carries no metadata (it lives on the preset), and the
-    old code fell back to a hardcoded "GHS-POP"/"© JRC" citation — wrong
-    provenance for WorldPop."""
+    """The mutable/current source group must not impersonate one product.
+
+    Canonical product provenance is immutable on each ingestion-run allocation
+    manifest. Keeping the catalog row generic allows the source-scoped orphan
+    sweep to retire the previous active grid when a project switches products,
+    without rewriting or freezing historical citations.
+    """
     cfg = make_project_config(
         population=make_population_source(
             preset="worldpop_r2025a",
@@ -71,9 +74,9 @@ def test_population_citation_uses_resolved_preset_metadata(
     )
     resolve_apply_args(cfg, project_backend, population_cache_dir=tmp_path / "cache")
     row = _source_row(project_backend, "population")
-    assert row.title == "WorldPop Global Population (R2025A, 100 m)"
-    assert row.attribution == "© WorldPop, University of Southampton"
-    assert any("worldpop" in c.lower() for c in row.citations_json)
+    assert row.title == "Project population raster slot"
+    assert row.attribution == "See ingestion-run allocation manifest"
+    assert row.provider == "population-slot"
 
 
 @pytest.mark.unit
@@ -92,6 +95,46 @@ def test_osm_params_and_citation_use_resolved_preset(
     row = _source_row(project_backend, "osm")
     assert row.title == "OpenStreetMap planet extract (Geofabrik)"
     assert row.attribution == "© OpenStreetMap contributors"
+
+
+@pytest.mark.unit
+def test_osm_coverage_and_cadence_are_recorded_from_the_preset(
+    project_backend: Any,
+) -> None:
+    """``05_DATA_PIPELINE.md`` "Source registration checklist": cadence and
+    coverage are part of the source record, and ``expected_update_frequency``
+    is what drives the Data page's freshness indicator. Before this was wired
+    the columns were NULL and the indicator had no inputs at all."""
+    cfg = make_project_config(
+        osm=SourceSelection(loader="osm_loader", preset="osm_geofabrik_planet_latest"),
+        population=_uploaded_pop(),
+    )
+    resolve_apply_args(cfg, project_backend)
+    row = _source_row(project_backend, "osm")
+    assert row.expected_update_frequency == "weekly"
+    assert row.coverage_spatial == "Global"
+    assert row.short_name == "OSM Planet"
+
+
+@pytest.mark.unit
+def test_population_slot_records_cadence_despite_its_placeholder_citation(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """The population slot's citation is deliberately generic (product
+    provenance is versioned per ingestion run), but coverage and cadence ARE
+    slot-level facts and must still be recorded."""
+    cfg = make_project_config(
+        population=make_population_source(
+            preset="worldpop_r2025a",
+            params={"source_path": "pop.tif", "validate_as_cog": False},
+        ),
+    )
+    resolve_apply_args(cfg, project_backend, population_cache_dir=tmp_path / "cache")
+    row = _source_row(project_backend, "population")
+    assert row.title == "Project population raster slot"  # unchanged
+    assert row.coverage_spatial == "Global (per-country)"
+    assert row.coverage_temporal_from is not None
+    assert row.expected_update_frequency == "irregular"
 
 
 @pytest.mark.unit

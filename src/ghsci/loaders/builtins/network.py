@@ -73,13 +73,24 @@ Steps run only if their gate is enabled:
      runs — pyrosm output is not directly osmnx-compatible.
   3. **Build NetworkX graph** (``ox.graph_from_gdfs``). Always
      runs.
-  4. **Simplify** (``ox.simplify_graph``) — gated on
-     ``apply_osmnx_simplify`` (default ``True``). Collapses
-     degree-2 chain nodes (shape vertices along straight street
-     segments) into edge geometry, leaving true intersection
-     nodes joined by polyline edges. This is the standard
-     routable representation; leave ``True`` unless an indicator
-     specifically needs raw shape-vertex topology.
+  4. **Simplify** — gated on ``apply_osmnx_simplify`` (default
+     ``True``). Collapses degree-2 chain nodes (shape vertices
+     along straight street segments) into edge geometry, leaving
+     true intersection nodes joined by polyline edges. This is the
+     standard routable representation; leave ``True`` unless an
+     indicator specifically needs raw shape-vertex topology.
+     **Two simplify sites, one per reader** — the flag is honoured
+     at different points because ordering matters:
+
+     - ``pyrosm``: external ``ox.simplify_graph`` on the clipped
+       graph (this step).
+     - ``overpass``: passed INTO ``ox.graph_from_polygon``, which
+       simplifies the +500 m-buffered download and then truncates
+       to the polygon *without re-simplifying* — deliberately
+       retaining boundary degree-2 nodes whose cross street lies
+       just outside the polygon (legacy v0 relies on exactly this
+       internal ordering; an external post-truncation simplify
+       collapses those nodes and breaks graph parity).
   5. **Largest-component prune** — gated on ``retain_all=False``
      (default). Drop everything except the largest weakly-
      connected component.
@@ -169,12 +180,14 @@ class NetworkLoaderParams(BaseModel):
     bbox bounds the pyrosm extraction. Same convention as
     ``RasterGridLoader.region_record_ref``."""
 
-    profile: NetworkProfile = "walking"
-    """Travel-mode profile the network is built for — ``walking`` (default) /
-    ``cycling`` / ``driving``. The profile drives the OSM edge filter; the
-    concrete mode-specific rules (pyrosm/osmnx network_type, edge excludes,
-    overpass filter) come from ``network_profiles.NETWORK_PROFILES``, so no
-    mode-specific constant is hardcoded in this loader."""
+    profile: NetworkProfile = "ghsci_pedestrian"
+    """Travel-mode profile the network is built for — ``ghsci_pedestrian``
+    (default; the published GHSCI methodology pedestrian filter) / ``walking``
+    / ``cycling`` / ``driving`` (OSMnx/pyrosm built-in filters). The profile
+    drives the OSM edge filter; the concrete mode-specific rules (pyrosm/osmnx
+    network_type, edge excludes, overpass filter) come from
+    ``network_profiles.NETWORK_PROFILES``, so no mode-specific constant is
+    hardcoded in this loader."""
 
     pbf_reader: Literal["overpass", "pyrosm"] = "overpass"
     """PBF reader implementation.
@@ -197,42 +210,51 @@ class NetworkLoaderParams(BaseModel):
 
     overpass_date: str | None = None
     """ISO-8601 timestamp (``YYYY-MM-DDTHH:MM:SSZ``) or just date
-    (``YYYY-MM-DD``) at which to query Overpass. ``None`` (default)
-    uses Overpass current. Translates to
-    ``osmnx.settings.overpass_settings = '[out:json][timeout:90]
-    [date:"<value>"]'`` per legacy ``_03_create_network_resources.py``.
+    (``YYYY-MM-DD``) at which to query Overpass — the strict
+    reproducibility pin. ``None`` (default) uses Overpass current.
+    Translates to ``osmnx.settings.overpass_settings =
+    '[out:json][timeout:90][date:"<value>"]'`` per legacy
+    ``_03_create_network_resources.py``.
 
     Only meaningful when ``pbf_reader="overpass"``. Ignored otherwise.
 
-    **Stale-cache hazard when left ``None``.** With
-    ``pbf_reader="overpass"`` the loader has no ``source_fingerprint``
+    With ``pbf_reader="overpass"`` the loader has no ``source_fingerprint``
     (there are no local source bytes to hash, and fingerprinting must not
     hit the network), so the runner's idempotency key is built from params
-    + upstream ids alone. A dateless Overpass config therefore yields the
-    SAME key on every apply: the first apply's graph is pinned, and a
-    re-apply months later silently reuses it instead of re-querying
-    current Overpass. Set ``overpass_date`` explicitly (changing it
-    changes the key, forcing a rebuild) — or use ``pbf_reader="pyrosm"``,
-    whose PBF bytes are fingerprinted — for reproducibility and refresh.
-    """
+    + upstream ids alone. Freshness of a dateless config is governed by
+    ``overpass_cache_window`` (derived by the resolver from
+    ``street_network.overpass_max_age_days``); only a dateless config with
+    the freshness window disabled pins the first apply's graph forever
+    (until "Refresh sources" or a config change)."""
+
+    overpass_cache_window: str | None = None
+    """Resolver-owned freshness-window token (e.g. ``"2026-06-21"`` — the
+    epoch-anchored start date of the current window derived from
+    ``street_network.overpass_max_age_days``). Participates in the ingestion
+    idempotency key ONLY — it is never sent to Overpass, so a rebuild always
+    queries *current* data. Within a window the token (and thus the key) is
+    stable → the cached graph is reused; when the window rolls the token
+    changes → the next apply rebuilds. ``None`` = no windowing (explicit
+    ``overpass_date`` set, freshness disabled, or the pyrosm reader)."""
 
     overpass_filter_override: str | None = None
     """Advanced: override the profile's Overpass-QL ``custom_filter`` for the
     ``ox.graph_from_polygon`` call. ``None`` (default) uses the profile's
-    filter from ``NETWORK_PROFILES`` (walking → the Boeing & Higgs 2022 walk
-    regex; cycling/driving → osmnx's built-in filter for that mode). Only
-    meaningful when ``pbf_reader="overpass"``."""
+    filter from ``NETWORK_PROFILES`` (ghsci_pedestrian → the Boeing & Higgs
+    2022 pedestrian regex; walking/cycling/driving → osmnx's built-in filter
+    for that mode). Only meaningful when ``pbf_reader="overpass"``."""
 
     edge_filter_overrides: list[str] | None = None
     """Advanced: override the profile's pyrosm highway-exclude list. ``None``
-    (default) uses the profile's ``edge_excludes`` from ``NETWORK_PROFILES``
-    (which for walking is ``None`` → pyrosm's built-in walking filter).
+    (default) uses the profile's ``edge_excludes`` from ``NETWORK_PROFILES``.
 
-    Legacy-parity example for ``walking``: pass the Boeing & Higgs walk list
+    ``ghsci_pedestrian`` ships the Boeing & Higgs legacy-parity list
     ``["motor","proposed","construction","abandoned","platform","raceway",
-    "motorway","motorway_link"]`` — i.e. KEEP ``cycleway`` (pedestrians walk
-    on them), which closed the Las Palmas v2-vs-legacy node-count gap from
-    −8.2% to −6.2%. Applied at runtime by patching
+    "motorway","motorway_link"]`` as its profile default — i.e. KEEP
+    ``cycleway`` (pedestrians walk on them), which closed the Las Palmas
+    v2-vs-legacy node-count gap from −8.2% to −6.2%. ``walking`` uses
+    pyrosm's built-in walking filter (``edge_excludes=None``). Applied at
+    runtime by patching
     ``pyrosm.config.Conf.network_filters[<network_type>]['highway']``."""
 
     retain_all: bool = False
@@ -354,7 +376,7 @@ class NetworkLoader:
         import json
 
         from ghsci.loaders import _artifact_cache as ac
-        from ghsci.loaders.builtins._network_io import write_network_parquet
+        from ghsci.spatial.network_io import write_network_parquet
         from ghsci.storage.errors import ExpectationSuiteFailed
 
         if ctx.artifact_dir is None:
@@ -373,12 +395,25 @@ class NetworkLoader:
         min_nodes = expectations.expected_min_nodes
         min_edges = expectations.expected_min_edges
 
+        # osmnx (overpass mode) keeps a process-global HTTP cache. Manage it under the
+        # deployment cache root (``cache.dir/osmnx``) so it is counted + cleared like
+        # every other download, instead of osmnx's stray CWD-relative ``./cache``.
+        # ``None`` when there is no managed cache root OR caching is globally disabled
+        # (``cache.enabled=False``) — then osmnx caching is turned off rather than
+        # left writing to the default location.
+        osmnx_cache_dir = (
+            ctx.cache_dir / "osmnx"
+            if ctx.cache_dir is not None and ctx.cache_enabled
+            else None
+        )
+
         def _build(staging: Path) -> None:
             graph = self._build_graph(
                 pbf_path=pbf_path,
                 region_polygon=region_polygon,
                 params=params,
                 target_crs=target_crs,
+                osmnx_cache_dir=osmnx_cache_dir,
             )
             built_nodes = graph.number_of_nodes()
             built_edges = graph.number_of_edges()
@@ -489,6 +524,7 @@ class NetworkLoader:
         region_polygon: Any,
         params: NetworkLoaderParams,
         target_crs: str,
+        osmnx_cache_dir: Path | None = None,
     ) -> Any:
         """Read the pedestrian network from ``pbf_path`` clipped to
         ``region_polygon``; build a routable OSMnx graph; apply the
@@ -523,11 +559,21 @@ class NetworkLoader:
             graph = self._read_overpass_to_graph(
                 region_polygon=region_polygon,
                 osmnx_network_type=profile_spec.osmnx_network_type,
+                # ``is not None``, not ``or``: only an ABSENT override falls
+                # back to the profile default (a falsy override like "" must
+                # not silently resurrect the profile filter).
                 custom_filter=(
-                    params.overpass_filter_override or profile_spec.overpass_filter
+                    params.overpass_filter_override
+                    if params.overpass_filter_override is not None
+                    else profile_spec.overpass_filter
                 ),
                 retain_all=params.retain_all,
                 overpass_date=params.overpass_date,
+                # Simplify INSIDE graph_from_polygon (legacy-identical
+                # ordering: simplify the buffered download, then truncate
+                # without re-simplifying). See _read_overpass_to_graph.
+                simplify=params.apply_osmnx_simplify,
+                osmnx_cache_dir=osmnx_cache_dir,
             )
         else:
             if pbf_path is None:
@@ -536,8 +582,13 @@ class NetworkLoader:
                 pbf_path=pbf_path,
                 region_polygon=region_polygon,
                 pyrosm_network_type=profile_spec.pyrosm_network_type,
+                # ``is not None``, not ``or``: an explicit empty list means
+                # "exclude nothing" and must not fall back to the profile's
+                # exclude list (ghsci_pedestrian ships a non-empty default).
                 edge_excludes=(
-                    params.edge_filter_overrides or profile_spec.edge_excludes
+                    params.edge_filter_overrides
+                    if params.edge_filter_overrides is not None
+                    else profile_spec.edge_excludes
                 ),
             )
             nodes_gdf, edges_gdf = self._prepare_for_osmnx(nodes_gdf, edges_gdf)
@@ -553,11 +604,15 @@ class NetworkLoader:
         if graph.number_of_nodes() == 0:
             return graph
 
-        if params.apply_osmnx_simplify:
+        if params.pbf_reader == "pyrosm" and params.apply_osmnx_simplify:
             # Collapse degree-2 chain nodes (shape vertices along
             # straight street segments) into edge geometry. Raw pyrosm
             # output carries every non-orphan node; simplified graphs
             # only carry true intersection nodes.
+            # pyrosm path ONLY: the overpass path simplifies inside
+            # graph_from_polygon (pre-truncation, legacy-identical) —
+            # re-simplifying here would collapse the boundary degree-2
+            # nodes osmnx deliberately retains.
             graph = ox.simplify_graph(graph)
             # simplify can collapse a pathologically tiny graph to
             # nothing; re-check before the prune/project steps (``max()``
@@ -703,13 +758,24 @@ class NetworkLoader:
         custom_filter: str | None,
         retain_all: bool,
         overpass_date: str | None,
+        simplify: bool,
+        osmnx_cache_dir: Path | None = None,
     ) -> Any:
         """Legacy reader path: query Overpass via osmnx.graph_from_polygon.
 
         Mirrors ``_03_create_network_resources.py:109-114``. Requires
-        internet connectivity at apply time. The returned graph is
-        in EPSG:4326 (geographic) and not yet simplified — the
-        existing pipeline (simplify → prune → project) runs on top.
+        internet connectivity at apply time. The returned graph is in
+        EPSG:4326 (geographic).
+
+        ``simplify`` is passed THROUGH to ``graph_from_polygon`` rather
+        than running ``ox.simplify_graph`` afterwards: osmnx simplifies
+        the +500 m-buffered download and then truncates to the polygon
+        WITHOUT re-simplifying, deliberately retaining boundary degree-2
+        nodes whose other street continues just outside the polygon
+        ("don't simplify again" in osmnx ``graph_from_polygon``). An
+        external post-truncation simplify collapses those nodes and
+        rebuilds boundary edge geometries — diverging from legacy v0,
+        which relies on the internal ordering.
 
         Held in its own method as a test seam: unit tests
         monkeypatch this to return synthetic graphs without hitting
@@ -728,13 +794,27 @@ class NetworkLoader:
         # osmnx calls in the same process.
         with _OVERPASS_SETTINGS_LOCK:
             saved_overpass_settings = ox.settings.overpass_settings
+            # ``ox.settings`` is process-global — snapshot + restore the cache knobs
+            # too. A managed cache dir points osmnx at ``cache.dir/osmnx``; ``None``
+            # (no managed root / caching disabled) turns persistent caching OFF rather
+            # than overriding ``cache_folder`` (leaving osmnx's stray ``./cache``).
+            saved_cache_folder = ox.settings.cache_folder
+            saved_use_cache = ox.settings.use_cache
             try:
+                if osmnx_cache_dir is not None:
+                    ox.settings.cache_folder = str(osmnx_cache_dir)
+                    ox.settings.use_cache = True
+                else:
+                    ox.settings.use_cache = False
                 if overpass_date is not None:
-                    # Pin the Overpass query to a historical snapshot.
-                    # Translates to overpass_settings ``[date:"..."]``. Per
-                    # osmnx 2.x convention.
+                    # Pin the Overpass query to a historical snapshot via
+                    # ``[date:"..."]``. Keep osmnx's ``{timeout}``/``{maxsize}``
+                    # placeholders (osmnx substitutes them per request) —
+                    # matching legacy ``_03:30-32``. Attic (historical) queries
+                    # are slow; a hardcoded short timeout risks spurious 504s.
                     ox.settings.overpass_settings = (
-                        f'[out:json][timeout:90][date:"{overpass_date}"]'
+                        f'[out:json][timeout:{{timeout}}][date:"{overpass_date}"]'
+                        "{maxsize}"
                     )
 
                 return ox.graph_from_polygon(
@@ -742,10 +822,12 @@ class NetworkLoader:
                     custom_filter=custom_filter,
                     retain_all=retain_all,
                     network_type=osmnx_network_type,
-                    simplify=False,
+                    simplify=simplify,
                 )
             finally:
                 ox.settings.overpass_settings = saved_overpass_settings
+                ox.settings.cache_folder = saved_cache_folder
+                ox.settings.use_cache = saved_use_cache
 
     def _read_pbf_to_gdfs(
         self,

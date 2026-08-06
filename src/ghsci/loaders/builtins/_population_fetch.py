@@ -14,7 +14,8 @@ Providers (verified June 2026):
   once (cached, shared across projects), then window the AOI locally. Variants:
   ``constrained`` → R2025A (latest, 2015-2030); ``unconstrained`` → the 2000-2020
   UN-adjusted product (R2025A has no unconstrained 100 m).
-- **GHSL** — implemented in a later slice (see ``_fetch_ghsl``).
+- **GHSL** — downloads the intersecting 10° R2023A tiles, skips documented ocean
+  404s, mosaics them, and clips the result to the AOI.
 
 Caching is a content-addressed file under ``<cache_dir>``: the big country
 download lands in ``_src/`` (keyed by provider+variant+iso3+year) and the small

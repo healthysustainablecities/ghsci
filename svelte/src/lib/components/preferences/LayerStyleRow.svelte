@@ -4,7 +4,11 @@
 	import { ColorInput } from '$lib/components/ui/color-input';
 	import { Input } from '$lib/components/ui/input';
 	import { Slider } from '$lib/components/ui/slider';
-	import type { LayerCatalogEntry } from '$lib/components/explore/layerCatalog';
+	import {
+		clampLayerSize,
+		layerSizeSpec,
+		type LayerCatalogEntry
+	} from '$lib/components/explore/layerCatalog';
 	import type { ResolvedLayerStyle } from '$lib/components/explore/paint';
 
 	let {
@@ -26,21 +30,13 @@
 	} = $props();
 
 	const pct = (n: number) => `${Math.round(n * 100)}%`;
-	const styleTarget = $derived(
-		layer.renderAs === 'line' ? 'Line' : layer.renderAs === 'fill' ? 'Border' : 'Point'
-	);
-	const sizeUnit = $derived(
-		layer.renderAs === 'line' ? 'width' : layer.renderAs === 'fill' ? 'width' : 'size'
-	);
-	const sizeMin = $derived(layer.renderAs === 'circle' ? 1 : 0.25);
-	const sizeMax = $derived(layer.renderAs === 'circle' ? 16 : 8);
-	const sizeStep = $derived(layer.renderAs === 'circle' ? 1 : 0.25);
+	// Shared with the layer panel's styling popover — one definition of what a
+	// layer's size means and how far it may go, so the two editors cannot disagree.
+	const spec = $derived(layerSizeSpec(layer.renderAs));
 
 	function commitSize(raw: string): void {
-		const parsed = Number(raw);
-		if (!Number.isFinite(parsed)) return;
-		const clamped = Math.max(sizeMin, Math.min(sizeMax, parsed));
-		onSize(Math.round(clamped / sizeStep) * sizeStep);
+		const size = clampLayerSize(raw, layer.renderAs);
+		if (size !== null) onSize(size);
 	}
 </script>
 
@@ -49,11 +45,11 @@
 >
 	<div class="min-w-0">
 		<div class="truncate text-sm font-medium">{layer.name}</div>
-		<div class="text-muted-foreground text-xs">{styleTarget} styling</div>
+		<div class="text-muted-foreground text-xs">{spec.target} styling</div>
 	</div>
 
 	<div class="grid gap-1.5">
-		<span class="text-muted-foreground text-xs lg:hidden">{styleTarget} color</span>
+		<span class="text-muted-foreground text-xs lg:hidden">{spec.target} color</span>
 		<div class="flex items-center gap-2">
 			<ColorInput
 				value={style.color}
@@ -67,15 +63,15 @@
 	</div>
 
 	<div class="grid gap-1.5">
-		<span class="text-muted-foreground text-xs lg:hidden">{styleTarget} {sizeUnit}</span>
+		<span class="text-muted-foreground text-xs lg:hidden">{spec.target} {spec.unit}</span>
 		<div class="grid grid-cols-[4rem_auto] items-center gap-1.5">
 			<Input
 				type="number"
 				value={style.size}
-				min={sizeMin}
-				max={sizeMax}
-				step={sizeStep}
-				aria-label={`${styleTarget} ${sizeUnit} for ${layer.name}`}
+				min={spec.min}
+				max={spec.max}
+				step={spec.step}
+				aria-label={`${spec.target} ${spec.unit} for ${layer.name}`}
 				class="h-7 w-16 rounded-md px-2 text-right font-mono text-xs"
 				onchange={(e) => commitSize(e.currentTarget.value)}
 			/>
@@ -84,7 +80,7 @@
 	</div>
 
 	<div class="grid gap-1.5">
-		<span class="text-muted-foreground text-xs lg:hidden">{styleTarget} opacity</span>
+		<span class="text-muted-foreground text-xs lg:hidden">{spec.target} opacity</span>
 		<div class="grid grid-cols-[1fr_2.75rem] items-center gap-3">
 			<Slider value={style.opacity} min={0} max={1} step={0.05} onValueChange={onOpacity} />
 			<span class="text-muted-foreground text-right font-mono text-xs">{pct(style.opacity)}</span>

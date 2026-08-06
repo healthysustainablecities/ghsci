@@ -20,7 +20,7 @@ The architecture set was backend-heavy until this addition. The frontend was men
 | Build | Vite | SvelteKit-native; already configured. |
 | Type system | TypeScript strict | Generated SDK requires it; no JS files in `lib/`. |
 | Styling | Tailwind CSS + scoped Svelte styles | Tailwind already a dep (autoprefixer/postcss configured); scoped styles for component-specific overrides. |
-| UI kit | **shadcn-svelte** (bits-ui + tailwind-variants + `@lucide/svelte`) | Native Svelte 5 primitives; copy-in components owned in-repo. Replaces the earlier Carbon experiment. |
+| UI kit | **shadcn-svelte** (bits-ui + tailwind-variants + `@lucide/svelte`) | Native Svelte 5 primitives; copy-in components owned in-repo. |
 | Map | **MapLibre GL** | Already a dep. Open-source, no API key, vector tile native. |
 | Charts | **D3 primitives only** (no Chart.js) | Bespoke charts composed from D3 scales/shapes; no off-the-shelf chart library. |
 | State management | **Svelte 5 runes-first** (`$state`, `$derived`, `$effect`); per-route loaders for server-fetched data; cross-route stores in `lib/stores/` only when state genuinely spans routes; **`@tanstack/svelte-query` v6** (runes-native) for server-read caching/dedup | No external state library (Redux, Zustand). Svelte 5 is sufficient. |
@@ -28,32 +28,61 @@ The architecture set was backend-heavy until this addition. The frontend was men
 | Form rendering | **JSON-Schema-driven** for project config + scenario authoring; **bespoke** for fixed UI (apply button, run viewer) | The Pydantic v2 → JSON Schema pipeline (per `04_CONFIGURATION_MANAGEMENT.md`) makes generated forms cheap. |
 | Testing | Vitest unit + Playwright e2e (already in deps); component tests via Vitest browser playwright | `15_TESTING.md` Tier 1–6 are backend; this doc owns frontend tests. |
 | i18n | **Svelte-i18n** or **Inlang/Paraglide** (decision deferred to first multilingual deliverable; see "i18n" below) | Coordinates with the report-rendering localization catalogs from `13_REPORTS.md`. |
-| Build target | **`@sveltejs/adapter-node`** (primary, in `svelte.config.js`); client-only SPA (`ssr=false` in `+layout.ts`). The node server is the public origin and **proxies `/api` to uvicorn** (`hooks.server.ts`) | Single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`; one origin ⇒ no CORS. Not FastAPI-served static. |
+| Build target | **`@sveltejs/adapter-static`** with `fallback: 'index.html'` and `precompress: true` (`svelte.config.js`); client-only SPA (`ssr=false` in `+layout.ts`). FastAPI serves the build via `app.frontend()` | Single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`; one origin ⇒ no CORS. `precompress` is explicit because adapter-static defaults it OFF where adapter-node defaulted it on. |
+| CSP | `kit.csp` in **hash** mode; the policy ships as a `<meta>` tag in `index.html` | A static shell has no per-request server to stamp a nonce. The API's own header keeps `default-src 'none'`; the SPA response carries only `frame-ancestors 'none'`, because browsers enforce the INTERSECTION of header and meta and any header fetch directive would block the shell's own hashed bootstrap script. |
 
 Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no hand-written API client, no Redux-style stores when runes suffice, no WebSockets when SSE works.
 
 ## Route structure
 
-The app authors **one current project at a time** (see `projectStore` below), so routes are **flat** — there is no `/projects/[project_id]/…` URL segment. The current project is resolved from `projectStore` + a `localStorage` id pointer, not from the URL.
+Routes are **project-scoped**: the open project's id is part of the address, so a
+deep link and a second browser tab each mean exactly one thing. The URL is the
+input and `projectStore` is the state holder — the `localStorage` pointer
+demoted to a *resume hint* consumed only by `/`.
 
 ```text
-/                                       # landing
-/explore                                # the map view (per-grid-cell layers, raw-data overlay)
-/results                                # choropleth indicator-results map + side panel
-/indicators                            # indicator catalog + "Compute indicators" trigger
-/data                                   # raw-source inventory (ingested assets)
-/preferences                            # user preferences (theme, etc.)
-/settings/general                       # project config — identity/metadata
-/settings/region                        # project config — region (with map preview)
-/settings/population                    # project config — population source
-/settings/osm                           # project config — OSM Data
-/settings/network                       # project config — Street Network
-/settings/gtfs                          # project config — Public transport (GTFS)
-/settings/indicators                    # project config — per-indicator overrides/disable
-/settings/config                        # project config — Config (YAML import/export)
+/                                       project picker (redirects to the
+                                        pointer'd project when one exists)
+/projects/{id}                          Overview — status, readiness, next action
+/projects/{id}/analysis                 Analysis — the workspace (see below)
+/projects/{id}/data                     raw-source inventory (ingested assets)
+/projects/{id}/settings/<slug>          project config, one section per slug
+/preferences                            user preferences (theme, map styling)
 ```
 
-There is **no** `/map` (it is `/explore`), and **no** `/runs`, `/reports`, or `/scenarios` routes.
+There are **four** project-level destinations — Overview, Analysis, Data,
+Settings — because those are the durable user *intents*. There is deliberately no
+`/explore`, `/indicators` or `/results`: those were three destinations for one
+workflow (configure → run → read → change a setting → run again), and they are
+one Analysis workspace now. The flat paths survive only as compatibility
+redirects, to be deleted after one release.
+
+**Navigation never starts work.** A route load never issues a mutation. Opening
+`/explore` used to fire `POST /data-preparation/run` from a mount effect, so "show me the map"
+silently began a ~15-minute job; per [RFC 9110
+§9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#name-safe-methods) a
+navigation is a safe, read-only request. Runs are explicit, and the *one* command
+(`Run analysis` / `Update analysis` / `Run again`) is labelled from
+`analysis.overall_status`.
+
+**The ingest/compute split is progress detail, never structure.** GHSCI runs two
+kinds (`data_preparation`, `indicator_computation`) and the reconciler picks. That split may appear
+in a detail line describing what a run is doing right now — never as two
+commands, two cards, two destinations, two statuses or two vocabularies. In
+particular there is no combined progress percentage: the phases count different
+things (terminal tasks vs computed indicators against catalog size).
+
+**Where the not-yet-built subsystems go.** Scenarios
+(`14_SCENARIO_ARCHITECTURE.md`) are a **modifier inside Analysis** — a selector
+in the workspace, compare as a second painted layer; the tile path already
+accepts `scenario_id`. Reports (`13_REPORTS.md`) are an **output of Analysis**,
+beside Export. Neither becomes a fifth tab: they modify or emit from an existing
+intent rather than being one.
+
+Registries (`lib/nav/sections.ts`, `lib/settings/sections.ts`,
+`lib/onboarding/manifest.ts`) and pure modules (`lib/settings/readiness.ts`) hold
+paths **relative** to the project root; `lib/nav/paths.ts` is the single place the
+URL shape is encoded and prefixes them at render.
 
 **Layout strategy:**
 - `+layout.svelte` (root) — global chrome (top nav, current-project selector, toast region).
@@ -215,11 +244,13 @@ Architectural rule (committed): **the frontend never hardcodes user-visible stri
 
 ## Build and deployment
 
-- **`@sveltejs/adapter-node` build** (`svelte.config.js`), output in `svelte/build/`. Client-only SPA (`ssr=false`); the node server still ships the static client.
-- **Two processes** (per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`): the node SvelteKit server is the **single public origin**, and it **proxies `/api` to the uvicorn API** (`svelte/src/hooks.server.ts`). The frontend is **not** served by FastAPI as StaticFiles.
-- **One origin ⇒ no CORS.** The browser only talks to the node server; client code uses relative `/api/...`, so nothing changes moving local → remote.
-- **Asset paths** are relative; the frontend has no hardcoded hostnames.
-- **Build artifacts** build reproducibly from source (`npm run build`); a separate TLS proxy (nginx / platform LB) terminates HTTPS in front of the node server when exposed.
+- **`@sveltejs/adapter-static` build** (`svelte.config.js`), output flat in `svelte/build/` with a generated `index.html`. Client-only SPA (`ssr=false`), so `fallback` is what makes deep links work: any unmatched path returns the shell and the client router takes over.
+- **One web-serving process** (per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`): FastAPI serves the build through `app.frontend()`, which is checked only after every API route misses. There is no Node server — the app is client-only, so the one it used to run did nothing but proxy `/api` back to the same uvicorn.
+- **One origin ⇒ no CORS.** Client code uses relative `/api/...`, so nothing changes moving local → remote. `CorsSettings.allow_origins` ships empty.
+- **Asset paths** are relative; the frontend has no hardcoded hostnames. The single external runtime origin is `https://tiles.openfreemap.org` (basemap style, tiles, glyphs, sprites), enumerated in the CSP.
+- **Precompression is not optional.** `precompress: true` produces the `.gz`/`.br` nginx serves via `gzip_static`; without it every cold load ships 2954 KiB instead of 885 KiB, and nothing fails.
+- **Hashed assets outlive their release.** `switch.sh` publishes `_app/immutable/**` into a shared, verified, append-only store before the release symlink flips, so a tab holding the previous shell can still load its chunks. See `docs/DEPLOY.md`.
+- **Build artifacts** build reproducibly from source (`npm run build`) under a pinned Node (`svelte/.node-version`); nginx terminates HTTPS in front of uvicorn when exposed.
 
 ## Frontend testing strategy
 
@@ -229,14 +260,30 @@ Architectural rule (committed): **the frontend never hardcodes user-visible stri
 |---|---|---|---|
 | Component unit | One component, mocked dependencies | Vitest + jsdom | Every commit |
 | Component integration | Component tree, real API client mocking via MSW | Vitest browser-playwright | Every commit |
-| End-to-end | Full app against a running backend | Playwright | Pre-merge / nightly |
+| End-to-end | Full app against a running backend + an analysed project | Playwright (`svelte/tests/e2e`, `npm run test:e2e`) | Pre-merge / nightly |
 
 End-to-end tests cover the user-visible counterparts of the backend's apply smoke test (Tier 5 of `15_TESTING.md`):
 - Apply a project config; observe SSE events; see run reach `succeeded`; navigate to results.
 - Define a scenario; apply it; view the comparison.
 - Render a report; download the PDF.
 
-Accessibility tests via `@axe-core/playwright` run in the e2e tier on every page; failures block merge.
+This tier exists to catch what the component tiers structurally cannot: they stub
+the map and never produce real CSS. Everything it asserts is a defect that shipped
+past svelte-check, eslint, `npm run build` and the whole component suite —
+Tailwind emitting nothing for `routes/projects/[project_id]/**` (v4 reads the
+brackets as glob syntax) so the map got zero width; a CSP violation from a
+dependency fetching a stylesheet off a CDN; a route load firing a mutation.
+
+It runs **serially**: every test mounts a MapLibre map, and parallel workers
+exhaust headless Chromium's WebGL context limit, which presents as a missing
+canvas rather than as contention.
+
+It reads a project that has already been analysed rather than seeding a fixture —
+the defects it guards only appear against real geometry and real values — and
+skips with an explicit reason when the API or such a project is absent.
+
+Accessibility tests via `@axe-core/playwright` are **not yet wired**; the tier is
+the prerequisite and now exists.
 
 ## Project structure (target)
 
@@ -299,7 +346,7 @@ The current `svelte/src/lib/` already contains `api/`, `components/`, `services/
 | Maps | MapLibre GL | Same |
 | Charts library | D3 primitives only (no Chart.js) | Same |
 | i18n | Library decision per first multilingual deliverable | Same |
-| SSR | Client-only SPA (`ssr=false`) on `@sveltejs/adapter-node`; node server proxies `/api` to uvicorn | Optional SSR if a multi-tenant deployment demands it |
+| SSR | Client-only SPA (`ssr=false`) on `@sveltejs/adapter-static`; FastAPI serves the build | Still client-only. SSR would re-break the localStorage fix documented at `routes/+layout.ts` — with SSR on, pages rendered with store defaults and persisted UI state reset on every reload — and it cannot render a WebGL map anyway. |
 | Authentication UI | None (single-tenant) | Login flow + project ACL UI per `16_SECURITY_AND_DEPLOYMENT.md` |
 | Storybook | None | Add when component library grows past ~30 |
 | Web Components export | None | Reserve if reusable components ever need to embed in third-party UIs |

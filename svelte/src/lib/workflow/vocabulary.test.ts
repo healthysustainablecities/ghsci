@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import {
+	PHASES,
+	REASONS,
+	datasetName,
+	freshnessLabel,
+	phaseActivity,
+	phaseName,
+	runLabel,
+	sentenceCase,
+	statusCondition,
+	type ReasonCode
+} from './vocabulary';
+
+// The enums this module has to cover, transcribed from their definitions so a
+// backend change fails HERE rather than rendering a raw enum to a user.
+//   run status  — ghsci/storage/interfaces/workflow.py (task/phase status)
+//   freshness   — Freshness = Literal[...] in the same file
+//   component   — AnalysisComponentState.status in schema.d.ts
+const RUN_STATUSES = [
+	'not_started',
+	'pending',
+	'blocked',
+	'ready',
+	'running',
+	'cancelling',
+	'succeeded',
+	'failed',
+	'cancelled',
+	'skipped'
+];
+const FRESHNESS = ['unavailable', 'missing', 'current', 'stale', 'blocked'];
+const COMPONENT_STATUSES = ['missing', 'current', 'stale', 'running', 'failed', 'incomplete'];
+
+const ALL_REASONS: ReasonCode[] = [
+	'missing_map_layers',
+	'missing_indicator_results',
+	'settings_changed',
+	'region_changed',
+	'population_source_changed',
+	'indicator_settings_changed',
+	'upstream_output_changed',
+	'previous_run_failed'
+];
+
+describe('labels', () => {
+	it('gives every run status a word that is not the raw enum', () => {
+		for (const status of RUN_STATUSES) {
+			expect(runLabel(status), status).not.toBe(status);
+		}
+	});
+
+	it('gives every freshness and component status a word that is not the raw enum', () => {
+		for (const status of [...FRESHNESS, ...COMPONENT_STATUSES]) {
+			expect(freshnessLabel(status), status).not.toBe(status);
+		}
+	});
+
+	it('says the same thing about every flavour of out-of-date', () => {
+		expect(freshnessLabel('incomplete')).toBe(freshnessLabel('stale'));
+	});
+
+	// The axes are separate on purpose: a task that finished is an event, an
+	// output that is current is a property. Collapsing them is what produced
+	// "Ready" on one page and "Complete" on another for one enum member.
+	it('keeps a finished run distinct from a usable output', () => {
+		expect(runLabel('succeeded')).toBe('Complete');
+		expect(freshnessLabel('current')).toBe('Up to date');
+	});
+
+	it('calls a failure stopped, matching the failure banner and toast', () => {
+		expect(runLabel('failed')).toBe('Stopped');
+		expect(freshnessLabel('failed')).toBe('Stopped');
+	});
+
+	it('returns empty for absent input rather than the string "undefined"', () => {
+		expect(runLabel(undefined)).toBe('');
+		expect(freshnessLabel(null)).toBe('');
+	});
+});
+
+describe('statusCondition', () => {
+	it('buckets every member of both axes', () => {
+		const known = new Set(['none', 'ok', 'busy', 'attention', 'error']);
+		for (const status of [...RUN_STATUSES, ...FRESHNESS, ...COMPONENT_STATUSES]) {
+			expect(known.has(statusCondition(status)), status).toBe(true);
+		}
+	});
+
+	it('agrees with the labels on the states a user acts on', () => {
+		expect(statusCondition('current')).toBe('ok');
+		expect(statusCondition('succeeded')).toBe('ok');
+		expect(statusCondition('running')).toBe('busy');
+		expect(statusCondition('stale')).toBe('attention');
+		expect(statusCondition('failed')).toBe('error');
+	});
+
+	it('treats an unknown status as neutral instead of throwing', () => {
+		expect(statusCondition('something_new')).toBe('none');
+	});
+});
+
+describe('phases', () => {
+	it('derives the noun and the gerund from one record', () => {
+		for (const key of Object.keys(PHASES)) {
+			expect(phaseName(key), key).not.toBe('');
+			expect(phaseActivity(key), key).not.toBe('');
+			expect(phaseActivity(key), key).not.toBe(phaseName(key));
+		}
+	});
+
+	// '' not undefined: callers fall back with `|| '…'`, and `??` let '' through.
+	it('returns empty for an unknown phase key', () => {
+		expect(phaseName('nope')).toBe('');
+		expect(phaseActivity(null)).toBe('');
+	});
+});
+
+describe('reasons', () => {
+	it('has copy for every reason code the API can send', () => {
+		for (const code of ALL_REASONS) {
+			expect(REASONS[code], code).toBeTruthy();
+		}
+		expect(Object.keys(REASONS).sort()).toEqual([...ALL_REASONS].sort());
+	});
+});
+
+// The inspector printed the node_ref itself — `OpenStreetMap.osm.raw_fetch|
+// standardize_to_geoparquet` with its underscores swapped for spaces, truncated
+// at the panel edge. Provider and step chain are addressing; the role is the name.
+describe('datasetName reads the dataset out of a loader node_ref', () => {
+	it('names the dataset, dropping the provider and the step chain', () => {
+		expect(datasetName('OpenStreetMap.osm.raw_fetch|standardize_to_geoparquet')).toBe(
+			'OpenStreetMap extract'
+		);
+		expect(datasetName('derived.sample_points.derive')).toBe('Sample points');
+		expect(datasetName('derived.gtfs.derive')).toBe('Transit schedules');
+	});
+
+	// A loader added after this table must still produce a readable row, and must
+	// not fall back to printing the provider or the steps.
+	it('falls back to the role in sentence case, never the whole ref', () => {
+		expect(datasetName('derived.air_quality.derive')).toBe('Air quality');
+		expect(datasetName('malformed')).toBe('Malformed');
+	});
+});
+
+describe('sentenceCase', () => {
+	it('capitalises once and unpicks separators', () => {
+		expect(sentenceCase('raster_grid')).toBe('Raster grid');
+		expect(sentenceCase('open-space')).toBe('Open space');
+		expect(sentenceCase('')).toBe('');
+	});
+});

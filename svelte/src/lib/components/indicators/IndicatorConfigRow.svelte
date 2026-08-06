@@ -23,7 +23,7 @@
 	);
 	const overrideCount = $derived(Object.keys(cfg.overrides[row.slug] ?? {}).length);
 	const disabled = $derived(cfg.disabled.includes(row.slug));
-	const primaryState = $derived(indicatorState(row, null, false));
+	const primaryState = $derived(indicatorState(row, false));
 
 	// Worth expanding only if there are parameters to edit.
 	const expandable = $derived(hasParams(row));

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict
@@ -131,6 +132,37 @@ class FeatureRepository(Protocol):
     ) -> FeatureRow:
         """Single-row scenario-aware fetch. Raises ``NotFoundError``."""
 
+    def exists_current_feature_type(self, feature_type_slug: str) -> bool:
+        """Whether at least one current feature of ``feature_type_slug`` exists.
+
+        This is a scalar planning/readiness probe. Implementations must not
+        materialize ``FeatureRow`` objects or geometry to answer it.
+        """
+
+    def list_current_feature_attribute(
+        self,
+        *,
+        feature_type_slug: str,
+        attribute_key: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[FeatureId, float | None]:
+        """One numeric scalar out of ``attributes_json``, per current feature.
+
+        For kernels and aggregations that need a per-feature number the loader already
+        derived (``analysis_region_overlap_fraction``, ``area_km2``) and nothing else.
+        Reads the id and the scalar only — pulling whole ``FeatureRow``s would drag a
+        city's worth of WKB polygons through Pydantic to fetch one float per cell.
+
+        Scenario-resolved: honours ``feature_add`` and ``feature_remove``, so an added
+        cell brings its attribute and a removed one takes its attribute away.
+
+        ``None`` means the attribute is **absent** (or not a number), and callers must
+        keep that distinct from ``0.0``. A missing coverage fraction is an error — the
+        cell's share of the region is unknown — whereas a zero one is a perfectly
+        good weight of nothing.
+        """
+        ...
+
     def list_current_features(
         self,
         *,
@@ -209,6 +241,22 @@ class FeatureRepository(Protocol):
         a non-spatial backend would implement its own tiling. The MVT
         ``source-layer`` name is ``type_slug``. Tiles are baseline-only —
         ``scenario_id`` is accepted for interface symmetry but not overlaid.
+        ``simplify_tolerance_m`` is an optional Web-Mercator tolerance used for
+        line generalization before MVT encoding.
+        """
+
+    def export_layer_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+    ) -> None:
+        """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
+
+        This is the build-plane handoff to an external tile materializer. It
+        must use database-native export rather than materializing domain rows or
+        geometry in Python. ``output_path`` must not already exist.
         """
 
 

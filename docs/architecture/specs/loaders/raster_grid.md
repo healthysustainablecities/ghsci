@@ -11,26 +11,24 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: RasterGridLoaderParams
 parameters_fields:
-  [attribute_key, band, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, min_value_threshold, nodata, pixel_inclusion, region_record_ref, relationship_region_record_ref, resampling_method, round_value, source_path, unit, validate_as_cog]
+  [active_grid_name, analysis_region_record_ref, attribute_key, band, dataset_id, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, region_record_ref, round_value, source_path, stac_metadata, threshold, unit, validate_as_cog, value_semantics]
 expectation_set: RasterGridExpectations
 expectation_fields:
-  [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
+  [expected_min_features, expected_min_observations, expected_min_relationships]
 ---
 
 # RasterGridLoader specification
 
 ## 1. Purpose
 
-`RasterGridLoader` is the **general-purpose raster → grid loader**: it
-vectorises the pixels of any rasterio-readable raster (population, DEM,
-NDVI, LST, urban density, …) into `grid_cell` features whose geometry is
-the pixel polygon, plus one per-cell observation carrying the pixel value
-under a configurable `attribute_key`. Its single responsibility is
-turning raster pixels into spatially-aligned analytical cells — cells are
-pixels. It is the default population loader. It does not mosaic multiple
-tiles, does not do zonal aggregation into non-pixel polygons, and does
-not build synthetic grids unrelated to a raster (out of scope — its cells
-ARE raster pixels).
+`RasterGridLoader` is the **general-purpose raster → grid loader**. It has
+three explicit representations: native raster pixels, a local metric regular
+grid, and an opt-in registered canonical lattice. The canonical Phase-2 path is
+population-specific: it accepts certified extensive counts only, allocates by
+integer block sum when congruent and coverage-fraction sum otherwise, emits the
+complete candidate lattice, and hard-gates persistence on global and 10 km
+zone conservation. Density remains deferred because it requires an independently
+governed denominator surface.
 
 ## 2. Identity
 
@@ -53,29 +51,35 @@ ARE raster pixels).
 | `fetch_country_alpha2` | `str \| None` | `None` | — | Resolver-injected project ISO 3166-1 alpha-2 country code; WorldPop selects its per-country raster by this. |
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for `grid_cell`. |
 | `region_record_ref` | `str` | `project_region` | — | `source_record_ref` of the upstream region feature whose polygon clips the raster. |
-| `relationship_region_record_ref` | `str \| None` | `None` | — | `source_record_ref` for the per-cell region containment relationship. When `region_record_ref` points at a buffered acquisition polygon, set this to the unbuffered analysis region so downstream reporting can filter results back to it. `None` means "same as `region_record_ref`". |
+| `analysis_region_record_ref` | `str \| None` | `None` | — | `source_record_ref` of the **unbuffered analysis region** — the polygon that defines what is analytically inside the study area. Everything analytical is measured against it: each cell's `analysis_region_overlap_fraction`, its `spatial_containment` edge, and therefore all regional grouping and population weighting. When `region_record_ref` points at a buffered *acquisition* polygon (the normal case), leave this on `project_region`. `None` means "same as `region_record_ref`" (an unbuffered project). |
 | `band` | `int` | `1` | — | 1-indexed raster band carrying the value to attribute. |
 | `attribute_key` | `str` | `raster_value` | — | Observation `attribute_key` for each pixel value (e.g. `population_total`, `elevation_m`, `ndvi`). |
 | `unit` | `str` | `raster_unit` | — | Observation `unit` (e.g. `people`, `metres`, `index_-1_to_1`). |
-| `nodata` | `float \| None` | `None` | — | Override the raster's embedded NoData value. `None` honours the raster's own metadata. NoData pixels emit no cell and no observation. |
+| `nodata` | `float \| None` | `None` | — | Override the raster's embedded NoData value. `None` honours the raster's own metadata. What a NoData pixel *means* is `nodata_policy`'s decision, not this field's. |
+| `nodata_policy` | `Literal["zero","error","missing"]` | `error` | — | What NoData **means** — a property of the source *product*, not a universal rule. It may mark ocean or outside-model-coverage (no people), or missing/corrupted data (unknown people), and those are not the same claim. `error` (default, safe): a NoData pixel contributing to a cell with positive analysis-region overlap fails ingestion. `zero`: NoData means zero population — valid **only** where the product's documentation says so (cite it in the preset; the three shipped population presets do). `missing`: the cell is emitted with a *null* observation, which makes the regional aggregate raise rather than quietly understate itself. Under `zero` and `missing` the cell is still **emitted, with its containment edge** — silently dropping it is not equivalent to a zero-population cell, since a dropped cell also vanishes from the choropleth, from the region's containment descendants, and from the grid-grain density results. NoData with *no* analysis overlap (the ocean around a coastal city) is never an error and is simply skipped. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `intersect` | — | `intersect`: every pixel touching the region polygon. `centroid`: only pixels whose centroid is inside the region — faster, binary in/out, matches legacy v0's `urban_sample_point_count` convention. |
-| `min_intersection_pct` | `float \| None` | `None` | — | Drop pixels whose region-intersection covers less than this fraction (0.0–1.0) of the pixel area. Only meaningful with `pixel_inclusion="intersect"`. Reproduces the legacy `ST_Area(intersection)/ST_Area(pixel) >= 0.1` filter. Regardless of whether the filter is active (and regardless of `grid_method`), every emitted cell records the computed fraction in `attributes_json["area_intersection_pct"]` — centroid inclusion records `1.0` (binary in/out). |
-| `min_value_threshold` | `float \| None` | `None` | — | Drop pixels whose value (post-rounding) is below the threshold. Legacy GHS-POP parity: `1.0` (matches `pop_min_threshold: 1`). |
-| `round_value` | `bool` | `False` | — | Emit `round(raw)` as the observation value (and the value compared against the threshold). Legacy GHS-POP parity: `True`. |
-| `grid_method` | `Literal["raster_pixels","metric_regular","raster_pixels_in_target_crs"]` | `raster_pixels` | — | Grid construction strategy. `raster_pixels`: each pixel is a cell (modern v2). `metric_regular`: regular metric fishnet with area-weighted pixel sums (legacy-leaning). `raster_pixels_in_target_crs`: reproject raster to `grid_crs` first, then vectorise (true legacy v0 mode). |
-| `grid_size_m` | `float \| None` | `None` | `grid_method="metric_regular"` | Fishnet cell size in metres. Legacy v0 default 100 m. Ignored by the other methods. |
-| `grid_crs` | `str \| None` | `None` | `metric_regular` / `raster_pixels_in_target_crs` | Metric CRS the fishnet is built in / the raster is reprojected into. Should be (near-)equal-area. In `metric_regular` mode falls back to `ProjectConfig.metric_crs` when unset; `raster_pixels_in_target_crs` requires it explicitly. |
-| `resampling_method` | `Literal["nearest","average","bilinear","cubic","sum","med","mode"]` | `nearest` | — | `rasterio.warp.Resampling` algorithm used only when `grid_method="raster_pixels_in_target_crs"` reprojects the raster. `average` is closest to legacy for population; `nearest` kept as default for backward-compat. |
+| `min_intersection_pct` | `float \| None` | `None` | — | Drop pixels whose **acquisition**-region intersection covers less than this fraction (0.0–1.0) of the pixel area. Only meaningful with `pixel_inclusion="intersect"`. This is an *acquisition-side* filter — it decides which pixels are worth vectorising at all — and it is **not** a boundary-weighting rule. Analytical boundary treatment is fractional and automatic (see §4). Do not reach for this expecting the old all-or-nothing 10 % membership test; that test is gone. |
+| `threshold` | `Threshold` | `{enabled:false}` | — | Minimum-value filter on the cell's stamped value (the `attribute_key` observation, e.g. `population_total`). Applied in the ingestion **Filter phase** (not during the pixel read), so the grid is built complete then sub-threshold cells are dropped. Off by default. |
+| `round_value` | `bool` | `False` | raster pixels only | Emit `round(raw)` as the observation value. Allocated grids reject rounding because rounding before or after fractional allocation breaks conservation. |
+| `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | `raster_pixels` | — | Grid construction strategy. `canonical` allocates certified population counts onto a registered, content-addressed lattice. |
+| `active_grid_name` | `str \| None` | `None` | canonical | Registry selector such as `g1_mollweide_100m`. The loader computes and persists the geometry-only `grid_id`; a registry name is not itself an id. |
+| `dataset_id` | `str \| None` | `None` | canonical | Certified product id from a built-in preset, or `custom:<content-sha256>` for an operator declaration. |
+| `value_semantics` | `Literal["count","density"] \| None` | `None` | allocated grids | Must be `count` for metric or canonical allocation. It is never inferred from unit, filename, or provider. |
+| `grid_size_m` | `float \| None` | `None` | `grid_method="metric_regular"` | Fishnet cell size in metres (common default 100 m). Rejected by canonical mode and ignored by `raster_pixels`. |
+| `grid_crs` | `str \| None` | `None` | — | Projected CRS with metre units on both horizontal axes for the `metric_regular` fishnet. Geographic and foot-based CRSs are rejected because `grid_size_m` is interpreted in metres. Optional — unset → the region's auto-picked local UTM zone (`resolve_metric_crs`). Distinct from `SamplePointLoaderParams.grid_crs` (the storage CRS). |
 | `validate_as_cog` | `bool` | `True` | — | Validate the source is a well-formed Cloud-Optimized GeoTIFF (rio-cogeo `cog_validate`) before reading. Set `False` for casual/dev workflows with non-COG fixtures. |
+| `stac_metadata` | `dict \| None` | `None` | — | Optional authoritative STAC asset metadata. Canonical mode cross-checks required Projection and Raster extension fields against the opened raster; absence is valid but recorded as a provenance-completeness warning. |
 
 The `_validate_source_or_fetch` model validator requires at least one of
 `source_path` / `fetch` (post-fetch both are set, so it is "at least one",
-not "exactly one"). The `_validate_band_and_threshold` model validator
+not "exactly one"). The `_validate_band_and_grid` model validator
 enforces `band >= 1`,
 `min_intersection_pct` in `[0.0, 1.0]`, that `min_intersection_pct` is
-not combined with `pixel_inclusion="centroid"`, that `metric_regular`
-supplies a positive `grid_size_m` and a `grid_crs`, and that
-`raster_pixels_in_target_crs` supplies a `grid_crs`.
+not combined with `pixel_inclusion="centroid"`, and that `metric_regular`
+supplies a positive `grid_size_m` (`grid_crs` is optional — auto local UTM when unset).
+An explicit `grid_crs` must be projected and metre-based; angular and non-metre
+coordinate systems fail preflight rather than silently changing the requested scale.
+Metric and canonical allocation reject raster-pixel-only inclusion and rounding knobs.
 
 ## 4. Behavior
 
@@ -101,28 +105,91 @@ The single `derive` step:
 3. Pick the upstream region by a strict `source_record_ref` match and
    decode its EPSG:4326 WKB polygon.
 4. Dispatch on `grid_method`:
-   - `metric_regular` → `_emit_metric_regular_grid`: snap a
-     `grid_size_m` fishnet over the region in `grid_crs`, read the raster
-     window once, and assign each cell an **area-weighted** sum of
-     intersecting pixels via an `STRtree` query.
-   - `raster_pixels_in_target_crs` → `_emit_reprojected_pixel_grid`:
-     reproject the raster into `grid_crs` with the configured
-     `resampling_method`, then vectorise each reprojected pixel.
-   - `raster_pixels` (default) → `_iterate_pixels`: reproject the region
-     into the raster's native CRS once, read only the bounded window,
-     and vectorise each pixel.
-5. For each surviving pixel/cell, apply the `nodata` skip, optional
-   `round_value`, optional `min_value_threshold`, and the
-   `pixel_inclusion` / `min_intersection_pct` boundary policy; derive a
-   deterministic UUID5 id from a raster-global `(row, col)` record ref
-   (`px_*` / `mr_*` / `rt_*`); compute geodesic `area_km2` and the
-   cell∩region `area_intersection_pct` (in the mode's working CRS) for
-   `attributes_json`; reproject the geometry to EPSG:4326; and emit one
-   `grid_cell` `FeatureWrite`, one `ObservationWrite` (with raster-path
-   lineage), and one `spatial_containment` `RelationshipWrite` from the
-   region to the cell.
-6. Return a `CuratedWriteBatch` carrying all cells, observations, and
-   relationships.
+   - `raster_pixels` (default) → `iterate_pixels_vectorized`: reproject the region
+     into the raster's native CRS once and process its bounded window in full-width,
+     block-aligned stripes.
+   - `metric_regular` → `emit_metric_regular_grid`: snap a
+     `grid_size_m` fishnet over the region in `grid_crs` and assign all cells in one
+     batched exactextract call through the same fractional allocator used by canonical
+     off-frame sources.
+   - `canonical` → preflight the AOI and opened raster; enforce any CRS and
+     resolution promises carried by the selected built-in dataset certification;
+     reject unsupported transforms and semantics; allocate onto the registered
+     lattice; perform global and deterministic 10 km-zone conservation; and
+     return a run-level allocation manifest.
+5. Raster-pixel and metric modes retain the feature-value attribute for filtering;
+   only raster-pixel mode supports the explicit v0-compatible rounding option. For
+   `canonical`, emit complete grid features without dataset-dependent values in
+   feature attributes; population lives in observations, with a minimal
+   `allocation_id` lineage reference. Canonical mode rejects thresholding,
+   rounding, centroid membership, and minimum-intersection filtering.
+6. Project footprints to EPSG:4326 (densified), stamp geodesic `area_km2` and
+   both overlap fractions, and emit containment only when
+   `analysis_region_overlap_fraction > 0`.
+7. Return a `CuratedWriteBatch`. Canonical batches additionally carry an
+   `allocation_manifest` in `details_json`; the runner persists it on the
+   ingestion run on success and preserves the typed audit diagnostics on
+   failure.
+
+### Boundary treatment: fractional, not a threshold
+
+Population is an **extensive** quantity, so a cell straddling the analysis-region
+boundary owes the region its *share* of the people, not all of them and not none:
+
+```
+analysis_region_overlap_fraction
+    = geodesic_area(cell INTERSECT project_region) / geodesic_area(cell)
+```
+
+Every cell with any positive overlap gets a containment edge; downstream, regional
+population and every population-weighted regional indicator multiply the cell's
+`population_total` by this fraction. There is **no membership threshold**. The
+previous rule admitted a cell at ≥10 % overlap and dropped it below, so a cell 9.9 %
+inside contributed nothing while one 10.1 % inside contributed its entire population —
+a whole cell's people turning on a 0.2 % boundary nudge.
+
+`population_total` itself is never boundary-adjusted: it is the **complete** cell's
+population, under both `grid_method`s (the `metric_regular` value is not clipped to any
+region). Grid-cell `population_per_sqkm` accordingly stays full-cell population over
+full-cell area. Apportioning is the *aggregation's* job, not the cell's.
+
+### The two overlap fractions are different things
+
+| Attribute | Measured against | How | What it is for |
+| --------- | ---------------- | --- | -------------- |
+| `acquisition_region_overlap_fraction` | the **buffered acquisition** polygon (`region_record_ref`) | planar, in the mode's working CRS | a diagnostic: how much of the pixel the vectoriser reached for. With a buffer it is ~1.0 for essentially every cell and carries **no** boundary information. |
+| `analysis_region_overlap_fraction` | the **unbuffered `project_region`** (`analysis_region_record_ref`) | **geodesic** | *the* analytical quantity — the containment edge, all regional grouping, all population weighting. |
+
+The old `area_intersection_pct` was the former under a name that sounded like the
+latter. It is removed outright, not aliased.
+
+### Densified footprints
+
+A pixel is a rectangle in the **raster's** CRS (Mollweide for GHS-POP) and a fishnet
+cell is a square in `grid_crs` (a local UTM) — but in EPSG:4326 their edges **curve**.
+Transforming only the four corners therefore measures a slightly different polygon than
+the cell actually is. `densify_segment_length_m` measures how finely the edges must be
+subdivided for the transformed cell's geodesic area to converge (relative tolerance
+`1e-7`), decides it **once per raster**, and `to_4326_densified` applies it. For a 100 m
+cell under any sane projection — and for every geographic source — the corners already
+converge and nothing is subdivided, so the common case costs nothing.
+
+The densified polygon is the cell's **footprint of record**: it is what is stored as
+`geometry_wkb_hex`, what `area_km2` measures, and what the overlap fraction intersects.
+Stored polygon, stored area and stored fraction therefore all describe one shape.
+Geodesic areas here are a **bounded approximation, not exact**, and the bound is the
+convergence criterion above.
+
+### Raster coverage is an error, never a short count
+
+The read window is derived from the complete candidate-cell extent (not the region's),
+clamped to the raster, so every pixel that can contribute to a candidate cell is read.
+A cell with `analysis_region_overlap_fraction > 0` that is **not fully inside the
+raster's valid extent fails ingestion** — the population product does not cover the
+study area, and counting the missing part as zero people would understate the region
+silently. (A `quality_flag` would not help: every consumer that did not explicitly
+filter on it would still sum the short count.) Cells with zero analysis overlap may
+extend past the raster; they contribute nothing analytically.
 
 `source_fingerprint` stream-hashes the raster bytes with SHA-256 so the
 runner's ingestion idempotency key tracks content identity — a re-apply
@@ -136,15 +203,32 @@ the downloaded local clip with the fetch intent (provider/year) preserved
 in `metadata_json.fetch`. The runner hashes + stats the file and registers
 the row at ingest time (see `05_DATA_PIPELINE.md` "Raw-zone inventory").
 
+The hook also opens the raster and records the STAC-aligned footprint keys
+`crs`, `bbox`, `gsd`, and `resolution` on `metadata_json` (see
+`05_DATA_PIPELINE.md` "Per-asset metadata (STAC alignment)"), so the Data
+page can show where the source covers and in what CRS without re-opening
+the file. `bbox` is emitted in EPSG:4326 regardless of the raster's own CRS;
+`gsd` is nominal (metres), derived from the centre latitude for a geographic
+CRS. The read is best-effort — an unreadable raster still gets its inventory
+row, with the footprint keys simply absent.
+
 ## 5. Validation & expectations
+
+Canonical mode additionally validates one `grid_id`, unique cell keys,
+coverage accounting, estimator-matched global conservation, and per-zone
+conservation before returning a batch. Independent Shapely per-cell oracles
+remain CI/certification gates because a second exactextract calculation is a
+structural reference, not an independent validation of exactextract.
 
 `RasterGridExpectations` sets `expected_min_features = 1`,
 `expected_min_observations = 1`, and `expected_min_relationships = 1` —
 at least one cell with one observation, else the run is empty (the region
-does not intersect the raster, or a filter is too strict). Because
-containment edges are one-per-cell, the relationship floor is redundant
-with the feature floor. `suite_failure_threshold` keeps its
-`ExpectationSet` default (`0.2`).
+does not intersect the raster, or a filter is too strict).
+
+Containment edges are **not** one-per-cell: a buffered apply emits cells across the
+whole acquisition polygon, and only those with positive analysis-region overlap get an
+edge. The relationship floor is therefore an independent check — it catches a grid that
+was built but landed entirely outside the analysis region.
 
 ## 6. Error conditions
 
@@ -170,21 +254,56 @@ rejects a WorldPop fetch at apply-config time when `project.country` is unset.
 In fetch mode `source_fingerprint` hashes the downloaded local clip (which
 `resolve_runtime_params` has already injected into `source_path`).
 
-## 7. Legacy parity
+## 7. Choosing a grid strategy
 
-`grid_method` is the legacy-parity dial. `raster_pixels` is the modern v2
-default (one read pass, cells inherit the raster's native tessellation).
-`metric_regular` reproduces legacy v0's 100 m PostGIS fishnet
-(`_01_create_study_region.py`) plus the area-weighted population
-assignment of `_05_compile_grid.py`. `raster_pixels_in_target_crs` is the
-true legacy mode — it mirrors `_04_create_population_grid.py`'s
-`gdal.Translate` + `raster2pgsql -t 1x1` + `ST_ConvexHull(rast)` chain by
-reprojecting the raster into `grid_crs` before vectorising. For GHS-POP
-parity also set `round_value=True` and `min_value_threshold=1.0`
-(`pop_est = round(raw)` then drop `< 1`), and `resampling_method="average"`
-to remove the dense-tail over-count that `nearest` introduces.
+`raster_pixels` (default) — cells inherit the raster's native tessellation in one
+read pass: fastest, exact values, no resampling. Use it unless you specifically
+need uniform metric cells.
 
-## 8. References
+`metric_regular` — a project-local regular `grid_size_m` fishnet (in `grid_crs`) with
+area-weighted, mass-conserving pixel sums: uniform square cells of a fixed metric
+size, comparable across regions and rasters, decoupled from raster resolution. Use
+it for analyses that need a consistent footprint within a project. It is **not** the
+legacy GHSCI v0 warp: v0 used a GDAL-chosen ~104.63 m lattice, nearest-neighbour values,
+integer rounding, and full-value boundary inclusion, none of which is mass-conserving.
+Metric record references include the normalized CRS/origin/grain grid digest; changing
+cell size or CRS therefore mints new identities instead of attaching a new footprint to
+an existing row/column ID.
+
+`canonical` — the registered 100 m Mollweide lattice. It uses stable global cell keys,
+integer block sums when the source is congruent, and the shared fractional allocator
+otherwise. Use it when cells must retain identity across products, vintages, and projects.
+
+## 8. Performance and scaling contract
+
+The three paths deliberately optimize different workloads:
+
+- `raster_pixels` reads block-aligned, full-width stripes capped at roughly one million
+  samples. Shapely array operations build and gate pixel boxes; NoData pixels outside the
+  analysis region are removed before acquisition-region intersection. On the July 2026
+  coastal synthetic benchmark (262,144 pixels read, 16,384 emitted), this pre-gate reduced
+  median runtime from 2.334 s to 0.780 s (3.0×) without changing the scalar-oracle bytes.
+- Congruent `canonical` sources take an exact integer block-sum path: no reprojection,
+  resampling, or coverage overlay.
+- `metric_regular` and off-frame `canonical` sources use one batched exactextract call
+  with raster-sequential traversal. Spatially adjacent polygons therefore share raster
+  block reads. The deterministic zone audit remains a second pass because reusing the
+  allocation totals would not be an independent structural check.
+
+COG validation is a data-layout gate, not a promise that every input is fast: Rasterio
+reads whole internal blocks for window requests, so tiled sources aligned to the access
+pattern remain important. Population downloads are clipped and cached locally before
+allocation; remote reads are not mixed into the numerical loop.
+
+The current loader/storage boundary returns three Python object lists and persists them in
+one transaction. It is therefore **city-scale, not continental**. A measured 25,921-cell
+canonical result retained about 194 MB (~7.5 kB/cell); the safety ceiling is 250,000
+candidate cells (roughly 2 GB retained before transient work). Raising that ceiling is not
+a scaling strategy. The next architecture for regional/continental operation must stream
+Arrow/GeoParquet record batches into staged DuckDB tables, run conservation gates over
+staged data, and atomically publish only after the audit succeeds.
+
+## 9. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract; Raw zone content-addressing
 - [`06_CANONICAL_DATA_MODEL.md`](../../06_CANONICAL_DATA_MODEL.md) — storage CRS invariant; observation rows

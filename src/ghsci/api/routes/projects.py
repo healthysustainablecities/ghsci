@@ -2,8 +2,6 @@
 
 - ``PUT  /api/v1/projects/{project_id}/draft`` — autosave the partial
   work-in-progress config (permissive; validated only at apply).
-- ``POST /api/v1/projects/{project_id}/apply`` — snapshot the config
-  and launch an orchestrator run; returns ``run_id`` immediately.
 - ``GET  /api/v1/projects/{project_id}/snapshots`` — cursor-paged list,
   newest-first.
 - ``GET  /api/v1/projects/{project_id}/snapshots/{snapshot_id}`` —
@@ -16,29 +14,16 @@ existing run rather than starting a new one.
 
 from __future__ import annotations
 
-import json
-from datetime import datetime
-from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from datetime import UTC, datetime
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci.api.apply_service import (
-    ExistingApply,
-    cleanup_staged,
-    prepare_apply,
-)
-from ghsci.api.body import parse_project_config
-from ghsci.api.dependencies import ProjectConfigRepoDep
-from ghsci.api.errors import DraftNotFoundError
-from ghsci.api.idempotency import (
-    CachedResponse,
-    IdempotencyStore,
-    get_store,
-    validate_key,
-)
+from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
+from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
+from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
 from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
     audit_curated_integrity,
@@ -49,30 +34,14 @@ from ghsci.api.pagination import (
     decode_cursor,
     encode_cursor,
 )
-from ghsci.api.run_launcher import (
-    dispatch_and_wait,
-    launch_run,
-    parse_wait_seconds,
-    resolve_paths,
-    should_use_worker,
-)
-from ghsci.catalog.resolution import hash_project_config
-from ghsci.code_version import code_version
-from ghsci.indicators import indicator_registry
-from ghsci.orchestration import (
-    Orchestrator,
-    resolve_apply_args,
-)
-from ghsci.orchestration.worker_ipc import WorkerJob
+from ghsci.api.project_db import assert_not_busy
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
-    ProjectInUseError,
     ProjectRecord,
     UnknownSnapshotError,
 )
-from ghsci.storage.interfaces.run import TERMINAL_RUN_STATUSES
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
@@ -123,7 +92,7 @@ class DraftBody(BaseModel):
     codename: str = Field(min_length=1)
 
 
-class ApplyResponse(BaseModel):
+class DataPreparationRunResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: UUID
@@ -137,16 +106,22 @@ class ApplyResponse(BaseModel):
 
 
 @router.get("", status_code=status.HTTP_200_OK)
-def list_projects(repo: ProjectConfigRepoDep) -> list[ProjectSummary]:
+async def list_projects(
+    repo: ProjectConfigRepoDep, gate: DbGateDep
+) -> list[ProjectSummary]:
     """All projects, newest-first — powers the web project selector."""
-    return [ProjectSummary.from_record(record) for record in repo.list_projects()]
+    return await gate.run(
+        lambda: [ProjectSummary.from_record(r) for r in repo.list_projects()],
+        label="projects:list",
+    )
 
 
 @router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
-def save_draft(
+async def save_draft(
     project_id: UUID,
     draft: DraftBody,
     repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
 ) -> ProjectSummary:
     """Persist the project's work-in-progress draft config.
 
@@ -154,19 +129,24 @@ def save_draft(
     a **partial** config object and stores it verbatim. Only ``name`` /
     ``codename`` are required (for the ``projects`` identity row); every
     other section is optional. Completeness is validated only at apply."""
-    record = repo.save_draft(
-        ProjectId(project_id),
-        name=draft.name,
-        codename=draft.codename,
-        config=draft.model_dump(),
-    )
-    return ProjectSummary.from_record(record)
+
+    def _save() -> ProjectSummary:
+        record = repo.save_draft(
+            ProjectId(project_id),
+            name=draft.name,
+            codename=draft.codename,
+            config=draft.model_dump(),
+        )
+        return ProjectSummary.from_record(record)
+
+    return await gate.run(_save, label="projects:save-draft")
 
 
 @router.get("/{project_id}/draft", status_code=status.HTTP_200_OK)
-def get_draft(
+async def get_draft(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
 ) -> dict[str, Any]:
     """The project's current draft config. 404s distinguish an unknown
     project (``not_found``) from a project that has no draft yet
@@ -174,34 +154,72 @@ def get_draft(
 
     YAML rendering is served by the stateless ``POST /api/v1/config/annotate``
     (which renders the *current* client config, not the persisted draft)."""
-    repo.get_project(ProjectId(project_id))  # → 404 not_found if absent
-    draft = repo.get_draft(ProjectId(project_id))
-    if draft is None:
-        raise DraftNotFoundError(str(project_id))
-    return draft
+
+    def _get() -> dict[str, Any]:
+        repo.get_project(ProjectId(project_id))  # → 404 not_found if absent
+        draft = repo.get_draft(ProjectId(project_id))
+        if draft is None:
+            raise DraftNotFoundError(str(project_id))
+        return draft
+
+    return await gate.run(_get, label="projects:get-draft")
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_project(project_id: UUID, request: Request) -> Response:
+async def delete_project(
+    project_id: UUID, request: Request, repo: ProjectConfigRepoDep
+) -> Response:
     """Delete a project and ALL its state — global rows (snapshots/runs/tasks),
     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
 
-    ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-    in flight. The backend orchestrates the cross-tier + filesystem cleanup."""
-    request.app.state.backend.delete_project(ProjectId(project_id))
+    ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+    is running or another process owns the project's database, ``403`` if it is a
+    built-in example fixture (those are seeded + reconciled by the server and
+    can't be removed). The backend orchestrates the cross-tier + filesystem
+    cleanup.
+
+    The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
+    reconcile's dedupe calls the backend method directly and MUST still be able
+    to remove the example."""
+
+    def _delete() -> None:
+        # Before anything is mutated. The backend deletes global rows and the
+        # project row before it reaches the file lease, so a guard that fired
+        # down there would refuse a project it had already half-deleted.
+        assert_not_busy(request, project_id)
+        record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
+        if record.codename in BUILTIN_EXAMPLE_CODENAMES:
+            raise ProtectedProjectError(record.codename)
+        request.app.state.backend.delete_project(ProjectId(project_id))
+
+    await request.app.state.db_gate.run(_delete, label="projects:delete")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{project_id}/reset", status_code=status.HTTP_204_NO_CONTENT)
-def reset_project(project_id: UUID, request: Request) -> Response:
+async def reset_project(project_id: UUID, request: Request) -> Response:
     """Reset a project's DATA but KEEP its config — wipes features/observations/
     indicator results + derived artifacts and the project's runs/tasks, leaving
     the project identity, draft, and config snapshots so a re-apply rebuilds it
     from scratch. The data-only counterpart to ``DELETE /{id}``.
 
-    ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-    in flight. The backend orchestrates the cross-tier + filesystem wipe."""
-    request.app.state.backend.reset_project(ProjectId(project_id))
+    ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+    is running or another process owns the project's database. The backend
+    orchestrates the cross-tier + filesystem wipe."""
+    plane = getattr(request.app.state, "control_plane", None)
+
+    def _reset() -> None:
+        assert_not_busy(request, project_id)
+        request.app.state.backend.reset_project(ProjectId(project_id))
+        # Everything material was wiped; the projection follows.
+        if plane is not None:
+            now = datetime.now(UTC)
+            for phase_key in ("data_preparation", "indicator_computation"):
+                plane.phase_output.invalidate_current(
+                    str(project_id), "", phase_key, now=now, reason="project_reset"
+                )
+
+    await request.app.state.db_gate.run(_reset, label="projects:reset")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -210,8 +228,8 @@ def reset_project(project_id: UUID, request: Request) -> Response:
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
 )
-def audit_project_curated_integrity(
-    project_id: UUID, request: Request
+async def audit_project_curated_integrity(
+    project_id: UUID, request: Request, gate: DbGateDep
 ) -> CuratedIntegrityAudit:
     """Audit current curated dependent rows for one project.
 
@@ -221,12 +239,14 @@ def audit_project_curated_integrity(
     """
     backend = request.app.state.backend
     pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)
-    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
-    if in_flight is not None:
-        raise ProjectInUseError(str(pid))
-    project_backend = backend.open_project_backend(pid)
-    return audit_curated_integrity(project_backend)
+
+    def _audit() -> CuratedIntegrityAudit:
+        backend.project_config.get_project(pid)
+        assert_not_busy(request, project_id)
+        project_backend = backend.open_project_backend(pid)
+        return audit_curated_integrity(project_backend)
+
+    return await gate.run(_audit, label="curated-integrity:audit")
 
 
 @router.post(
@@ -234,8 +254,8 @@ def audit_project_curated_integrity(
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
 )
-def repair_project_curated_integrity(
-    project_id: UUID, request: Request
+async def repair_project_curated_integrity(
+    project_id: UUID, request: Request, gate: DbGateDep
 ) -> CuratedIntegrityAudit:
     """Retire invalid current dependent rows and invalidate layer cache.
 
@@ -245,282 +265,16 @@ def repair_project_curated_integrity(
     """
     backend = request.app.state.backend
     pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)
-    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
-    if in_flight is not None:
-        raise ProjectInUseError(str(pid))
-    project_backend = backend.open_project_backend(pid)
-    audit = repair_curated_integrity(project_backend)
-    backend.project_layers_manifest.delete(pid)
-    return audit
 
+    def _repair() -> CuratedIntegrityAudit:
+        backend.project_config.get_project(pid)
+        assert_not_busy(request, project_id)
+        project_backend = backend.open_project_backend(pid)
+        audit = repair_curated_integrity(project_backend)
+        backend.project_layers_manifest.delete(pid)
+        return audit
 
-def _build_apply_payload(
-    snapshot: ConfigSnapshot, run_id: UUID, run_status: str
-) -> dict[str, object]:
-    # ``run_status`` comes from the runs table, whose CHECK constraint
-    # matches the ``RunStatus`` literal; Pydantic re-validates at runtime.
-    return ApplyResponse(
-        project_id=snapshot.project_id,
-        snapshot_id=snapshot.id,
-        config_hash=snapshot.config_hash,
-        config_version=snapshot.config_version,
-        code_version=snapshot.code_version,
-        run_id=run_id,
-        status=cast("RunStatus", run_status),
-    ).model_dump(mode="json")
-
-
-@router.post(
-    "/{project_id}/apply",
-    status_code=status.HTTP_202_ACCEPTED,
-    responses={202: {"model": ApplyResponse}},
-)
-async def apply(
-    project_id: UUID,
-    repo: ProjectConfigRepoDep,
-    request: Request,
-    refresh: Annotated[bool, Query()] = False,
-) -> Response:
-    # ``refresh=true`` is the per-apply 'refresh sources' bust: re-download /
-    # re-compute every cached artifact and open fresh ingestion runs (pull the
-    # latest upstream snapshot). Operational only — NOT part of the config
-    # snapshot or the apply identity, so a refresh of an unchanged config is a
-    # normal new run (not an idempotent replay of the cached build).
-    force_refresh = refresh
-    config = await parse_project_config(request)
-    # ---- Idempotency-Key short-circuit (per 17_API_DESIGN.md) ----
-    idempotency_key = request.headers.get("idempotency-key")
-    cache_key: str | None = None
-    if idempotency_key is not None:
-        validate_key(idempotency_key)
-        # The Idempotency-Key body fingerprint IS the ProjectConfig hash. Route
-        # it through hash_project_config — the single sanctioned ProjectConfig
-        # hashing entry (deliberately model_dump_json, NOT canonical_digest, so
-        # it matches the snapshot's stored config_json byte-for-byte) — rather
-        # than re-inlining the model_dump_json + sha256 here.
-        _, body_hash = hash_project_config(config)
-        cache_key = IdempotencyStore.cache_key(
-            request.method, request.url.path, idempotency_key
-        )
-        store = get_store(request)
-        cached = store.begin(cache_key, body_hash)
-        if cached is not None:
-            replay_headers = dict(cached.headers)
-            replay_headers["Idempotent-Replayed"] = "true"
-            return Response(
-                content=cached.body,
-                status_code=cached.status,
-                headers=replay_headers,
-                media_type=replay_headers.get("content-type", "application/json"),
-            )
-
-    backend = request.app.state.backend
-    project_pid = ProjectId(project_id)
-    # Bound up-front so the post-try dispatch block (and the cleanup
-    # closures) can never hit an UnboundLocalError; exactly one of
-    # ``orch``/``handle`` is populated in Phase 5 depending on ``use_worker``,
-    # and ``run_row`` is assigned by the Phase-3+4 open.
-    use_worker = False
-    orch: Any = None
-    handle: Any = None
-    run_row: Any = None
-
-    try:
-        deployment = getattr(request.app.state, "deployment", None)
-        paths = resolve_paths(request, project_pid)
-
-        def _existing_run_response(
-            existing_run: Any, existing_snap: ConfigSnapshot
-        ) -> Response:
-            """The 202 for "an apply with this identity is already in flight".
-            Caches itself under the Idempotency-Key (route-scoped store)."""
-            payload = _build_apply_payload(
-                existing_snap, existing_run.id, existing_run.status
-            )
-            body = json.dumps(payload).encode("utf-8")
-            headers = {
-                "content-type": "application/json",
-                "Location": f"/api/v1/runs/{existing_run.id}",
-            }
-            if cache_key is not None:
-                get_store(request).store(
-                    cache_key,
-                    CachedResponse(
-                        body=body, status=status.HTTP_202_ACCEPTED, headers=headers
-                    ),
-                )
-            return Response(
-                content=body,
-                status_code=status.HTTP_202_ACCEPTED,
-                headers=headers,
-                media_type="application/json",
-            )
-
-        # Phases 1-4 (validate+stage -> identity -> immutability -> in-flight ->
-        # atomic open) live in apply_service.prepare_apply. It owns staged-copy
-        # cleanup on every non-owner exit; the route keeps idempotency (the store
-        # is request-scoped: a different-identity conflict or any error is
-        # discarded by the ``except`` below) and dispatch.
-        outcome = prepare_apply(
-            config=config,
-            paths=paths,
-            backend=backend,
-            repo=repo,
-            project_pid=project_pid,
-            force_refresh=force_refresh,
-            trace_context=request.state.traceparent,
-        )
-        if isinstance(outcome, ExistingApply):
-            return _existing_run_response(outcome.existing_run, outcome.existing_snap)
-        # ApplyPlan — this request owns the freshly-opened run.
-        run_row = outcome.run_row
-        snapshot = outcome.snapshot
-        static_apply = outcome.static_apply
-        staged_paths = outcome.staged_paths
-        canonical_pop_params = static_apply.canonical_pop_params
-        canonical_osm_params = static_apply.canonical_osm_params
-        canonical_region_params = static_apply.canonical_region_params
-        canonical_gtfs_params = static_apply.canonical_gtfs_params
-
-        # A successful refresh can change source bytes while the ProjectConfig
-        # hash stays identical, so manifest_cache_version(config_hash) would not
-        # move. Drop any materialized Explore manifest as soon as this apply owns
-        # the project; the next /layers read will rebuild from the freshly
-        # ingested project DB.
-        backend.project_layers_manifest.delete(project_pid)
-
-        use_worker = should_use_worker(deployment, run_kind="apply")
-
-        def _build_job() -> WorkerJob:
-            # Worker path (production default for a real DuckDB deployment): process
-            # isolation for the apply's crash-prone native stack
-            # (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow) so a crash fails
-            # only this run, not the API.
-            assert deployment is not None
-            return WorkerJob(
-                run_id=run_row.id,
-                project_id=project_pid,
-                config_snapshot_id=snapshot.id,
-                config_json=config.model_dump_json(),
-                deployment_json=deployment.model_dump_json(),
-                canonical_pop_params=canonical_pop_params,
-                canonical_osm_params=canonical_osm_params,
-                canonical_region_params=canonical_region_params,
-                canonical_gtfs_params=canonical_gtfs_params,
-                uploads_dir=(
-                    str(paths.uploads_dir) if paths.uploads_dir is not None else None
-                ),
-                uploads_max_size_bytes=paths.uploads_max_size_bytes,
-                staging_dir=(
-                    str(paths.staging_dir) if paths.staging_dir is not None else None
-                ),
-                scratch_dir=str(paths.scratch_root),
-                artifact_dir=str(paths.artifact_root),
-                cache_dir=str(paths.cache_root),
-                staged_paths=list(staged_paths),
-                code_version=code_version(),
-                created_by="api",
-                trace_context=request.state.traceparent,
-                force_refresh=force_refresh,
-            )
-
-        def _build_orch() -> tuple[Orchestrator, Any]:
-            # In-process path: open the project backend, resolve the loader chain,
-            # build the DAG, and mark the run running. The orchestrator owns the
-            # staged file from here — it unlinks it on terminal status (Codex M6
-            # review #16).
-            project_backend = backend.open_project_backend(project_pid)
-            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-            args = resolve_apply_args(
-                config,
-                project_backend,
-                static_config=static_apply,
-                population_cache_dir=paths.population_cache_dir,
-                gtfs_cache_dir=paths.gtfs_cache_dir,
-                transitland_api_key=paths.transitland_api_key,
-            )
-            orch = Orchestrator(
-                global_backend=backend,
-                project_backend=project_backend,
-                project_id=project_pid,
-                config_snapshot_id=snapshot.id,
-                scratch_dir=paths.scratch_root,
-                artifact_dir=paths.artifact_root,
-                cache_dir=paths.cache_root,
-                code_version=code_version(),
-                loader_classes=args.loader_classes,
-                # Apply = ingest-only. Indicators run as a separate
-                # ``indicator_only`` run (POST …/indicators/run).
-                indicator_slugs=[],
-                sources=args.sources,
-                params_by_role=args.params_by_role,
-                network_mode=args.network_mode,
-                created_by="api",
-                trace_context=request.state.traceparent,
-                event_bus=request.app.state.event_bus,
-                lineage_emitter=request.app.state.lineage_emitter,
-                cleanup_paths_on_terminal=[Path(p) for p in staged_paths],
-                force_refresh=force_refresh,
-            )
-            return orch, orch.prepare(run_row=run_row)
-
-        # ---- Phase 5: launch (worker or in-process). The branch + best-effort
-        # fail-marking is shared with the indicator-run route via
-        # run_launcher.launch_run so the two paths can never drift. ----
-        orch, handle, run_row = launch_run(
-            request=request,
-            backend=backend,
-            run_row=run_row,
-            use_worker=use_worker,
-            project_id=project_pid,
-            build_job=_build_job,
-            build_orch=_build_orch,
-            cleanup=lambda: cleanup_staged(staged_paths),
-        )
-    except Exception:
-        if cache_key is not None:
-            get_store(request).discard(cache_key)
-        raise
-
-    # ---- Dispatch + optional Prefer: wait ----
-    # The run is always reachable via GET /runs/{id} regardless of when the HTTP
-    # request returns; ``Prefer: wait=N`` only bounds how long we block for a
-    # terminal status before returning the in-progress run.
-    wait_s = parse_wait_seconds(request.headers.get("prefer"))
-    final_status = await dispatch_and_wait(
-        run_row=run_row,
-        use_worker=use_worker,
-        handle=handle,
-        orch=orch,
-        backend=backend,
-        wait_s=wait_s,
-    )
-
-    payload = _build_apply_payload(snapshot, run_row.id, final_status)
-    body = json.dumps(payload).encode("utf-8")
-    headers = {
-        "content-type": "application/json",
-        "Location": f"/api/v1/runs/{run_row.id}",
-    }
-    # Only claim the preference was honored when the run actually reached a
-    # terminal status within the window — a timed-out wait can leave the
-    # status "pending" (worker path) as well as "running" (RFC 7240).
-    if wait_s > 0 and final_status in TERMINAL_RUN_STATUSES:
-        headers["Preference-Applied"] = f"wait={int(wait_s)}"
-
-    response = Response(
-        content=body,
-        status_code=status.HTTP_202_ACCEPTED,
-        headers=headers,
-        media_type="application/json",
-    )
-    if cache_key is not None:
-        get_store(request).store(
-            cache_key,
-            CachedResponse(body=body, status=status.HTTP_202_ACCEPTED, headers=headers),
-        )
-    return response
+    return await gate.run(_repair, label="curated-integrity:repair")
 
 
 class SnapshotSummary(BaseModel):
@@ -552,13 +306,16 @@ class SnapshotSummary(BaseModel):
 
 
 @router.get("/{project_id}/snapshots", status_code=status.HTTP_200_OK)
-def list_snapshots(
+async def list_snapshots(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
     limit: int = Query(default=50, ge=1, le=200),
     page_token: str | None = Query(default=None),
 ) -> PageEnvelope[SnapshotSummary]:
-    snapshots = repo.list_snapshots(ProjectId(project_id))  # newest-first
+    snapshots = await gate.run(
+        lambda: repo.list_snapshots(ProjectId(project_id)), label="projects:snapshots"
+    )  # newest-first
 
     start = 0
     if page_token is not None:
@@ -593,13 +350,17 @@ def list_snapshots(
     "/{project_id}/snapshots/{snapshot_id}",
     status_code=status.HTTP_200_OK,
 )
-def get_snapshot(
+async def get_snapshot(
     project_id: UUID,
     snapshot_id: UUID,
     repo: ProjectConfigRepoDep,
     request: Request,
+    gate: DbGateDep,
 ) -> Response:
-    snapshot = repo.get_snapshot(ConfigSnapshotId(snapshot_id))
+    snapshot = await gate.run(
+        lambda: repo.get_snapshot(ConfigSnapshotId(snapshot_id)),
+        label="snapshots:get",
+    )
     if snapshot.project_id != project_id:
         # Snapshot exists but belongs to a different project; surface as
         # 404 to avoid leaking cross-project ids via timing.

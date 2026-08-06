@@ -43,7 +43,9 @@ describe('project readiness', () => {
 			guidanceTitle: 'Study area required',
 			guidanceMessage: 'Define and update the study area before building the map.'
 		});
-		expect(readiness.firstMissingHref).toBe('/settings/region');
+		// Relative: readiness is a pure module and must not depend on which project
+		// is open — the consumer prefixes with projectPath().
+		expect(readiness.firstMissingHref).toBe('settings/region');
 		expect(readiness.completedRequiredCount).toBe(3);
 		expect(readiness.requiredCount).toBe(4);
 	});
@@ -59,7 +61,7 @@ describe('project readiness', () => {
 		};
 		const readiness = getProjectReadiness(config);
 		expect(readiness.complete).toBe(true);
-		expect(readiness.firstMissingHref).toBe('/explore');
+		expect(readiness.firstMissingHref).toBe('analysis');
 	});
 
 	it('requires bounds, files, WKT and GeoJSON to carry their region payload', () => {
@@ -120,9 +122,56 @@ describe('project readiness', () => {
 		});
 	});
 
+	it('accepts an explicit {start,end} analysis window, not just a preset name', () => {
+		// Regression: the readiness check used a bare `typeof === 'string'` test, so an
+		// explicit band (an OBJECT) read as "unset" and flagged EVERY GTFS feed as
+		// "needs attention" the moment an operator used a non-preset window.
+		const config = baseConfig();
+		config.sources.gtfs = [
+			{
+				loader: 'gtfs_loader',
+				preset: null,
+				params: {
+					source_path: '/feeds/guaguas.zip',
+					representative_date: '20260618',
+					time_window: { start: '06:30:00', end: '20:00:00' }
+				},
+				metadata: {
+					title: 'Transit',
+					attribution: 'Transit',
+					license: 'custom',
+					citations: ['Transit']
+				}
+			}
+		];
+		const readiness = getProjectReadiness(config);
+		expect(readiness.warnings.map((section) => section.slug)).not.toContain('gtfs');
+	});
+
+	it('does not flag a feed that omits time_window — the backend defaults it', () => {
+		// F3: omitting the key is a VALID config (weekday_am_peak). Flagging it produced a
+		// warning about a window the editor was displaying at the same time.
+		const config = baseConfig();
+		config.sources.gtfs = [
+			{
+				loader: 'gtfs_loader',
+				preset: null,
+				params: { source_path: '/feeds/a.zip', representative_date: '20260618' },
+				metadata: {
+					title: 'Transit',
+					attribution: 'Transit',
+					license: 'custom',
+					citations: ['Transit']
+				}
+			}
+		];
+		const readiness = getProjectReadiness(config);
+		expect(readiness.warnings.map((section) => section.slug)).not.toContain('gtfs');
+	});
+
 	it('maps config paths to settings sections', () => {
-		expect(settingsGuideForConfigPath('/sources/osm/params').href).toBe('/settings/osm');
-		expect(settingsGuideForConfigPath('/sources/gtfs/0/params').href).toBe('/settings/gtfs');
-		expect(settingsGuideForConfigPath('/region/bbox').href).toBe('/settings/region');
+		expect(settingsGuideForConfigPath('/sources/osm/params').href).toBe('settings/osm');
+		expect(settingsGuideForConfigPath('/sources/gtfs/0/params').href).toBe('settings/gtfs');
+		expect(settingsGuideForConfigPath('/region/bbox').href).toBe('settings/region');
 	});
 });

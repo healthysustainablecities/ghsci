@@ -9,6 +9,8 @@ removes/renames a field the example still sets, construction fails here — in C
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from ghsci.settings.examples import (
@@ -28,28 +30,102 @@ def test_las_palmas_example_constructs_and_round_trips() -> None:
 
 
 @pytest.mark.unit
-def test_las_palmas_example_is_zero_setup_apply_ready() -> None:
+def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
+    """The example is a frozen 2023-02-21 snapshot of the published legacy
+    study: exact boundary polygon + dated OSM extract (both bundled package
+    data) + the legacy analysis CRS + a matching Overpass date pin. These pins
+    are what make "Open example" reproduce the published outputs instead of
+    drifting with the map."""
     cfg = las_palmas_example_config()
     assert cfg.codename == LAS_PALMAS_EXAMPLE_CODENAME
-    # Explicit bbox region (no geocode round-trip needed).
-    assert cfg.region.kind == "bounds"
-    # Population auto-fetches (GHSL) so the example applies with no upload.
-    assert cfg.sources.population.params.get("fetch", {}).get("provider") == "ghsl"
-    # OSM is mandatory and present.
+    # Exact legacy urban_study_region polygon, shipped as package data.
+    assert cfg.region.kind == "file"
+    assert cfg.region.path.is_file()
+    assert cfg.region.path.name == "las_palmas_urban_study_region.geojson"
+    # 5000 m — the buffered analysis extent of the legacy run this example
+    # reproduces. Edge-effect only: origins are clipped back to the unbuffered
+    # region, and the in-region network is buffer-invariant (verified by
+    # re-deriving at 1600 m and 5000 m: identical nodes, edges, and length).
+    assert cfg.region.buffer_m == 5000.0
+    # Legacy analysis CRS — buffers/areas match the published geometry.
+    # (Las-Palmas-specific pin; NEW projects should leave metric_crs unset.)
+    assert cfg.metric_crs is not None
+    assert cfg.metric_crs.id == "EPSG:5635"
+    # Street network pinned to the same snapshot instant as the bundled PBF.
+    assert cfg.street_network.overpass_date == "2023-02-21T00:00:00Z"
+    # Published-methodology sample-point filter set (origin count parity;
+    # without these the origin set runs ~27 % over the published 33.6k and
+    # within-city z-scores shift).
+    assert cfg.sample_points.clip_to_grid_cells is True
+    assert cfg.sample_points.dedup_coincident is True
+    assert cfg.sample_points.exclude_open_space is True
+    assert cfg.sample_points.origin_pop_threshold.enabled is True
+    # Population: Mode A on the bundled GHS-POP R2022A tile — the published
+    # study's own product (v2's raster-exact values still run ~6 % above the
+    # published table because legacy lost population to resampling).
+    pop_path = cfg.sources.population.params["source_path"]
+    assert pop_path.endswith("las_palmas_ghs_pop_e2020_r2022a.tif")
+    assert Path(pop_path).is_file()
+    assert "fetch" not in cfg.sources.population.params
+    assert cfg.sources.population.preset is None
+    # OSM is mandatory: Mode A on the bundled dated extract.
     assert cfg.sources.osm.loader == "osm_loader"
-    # metric_crs MUST stay unset so the backend auto-picks the region's local UTM
-    # (Las Palmas → EPSG:32628). Hardcoding it carries over to a changed region
-    # and projects into the wrong zone. (Regression moved here from the frontend
-    # TS factory when the example became backend-owned.)
-    assert cfg.metric_crs is None
+    osm_path = cfg.sources.osm.params["source_path"]
+    assert osm_path.endswith("las_palmas_osm_20230221.pbf")
+    assert Path(osm_path).is_file()
+    # URL/provider discovery keys are dead under Mode A.
+    assert "osm_extract_source" not in cfg.sources.osm.params
+    # GTFS: the published study's own Guaguas feed, bundled; representative
+    # date inside the legacy analysis window (20230405-20230605).
+    assert len(cfg.sources.gtfs) == 1
+    gtfs_path = cfg.sources.gtfs[0].params["source_path"]
+    assert gtfs_path.endswith("las_palmas_gtfs_guaguas_20230222.zip")
+    assert Path(gtfs_path).is_file()
+    assert cfg.sources.gtfs[0].params["representative_date"] == "20230419"
+    # Same TEMPORAL REDUCTION as the legacy run: headway averaged over the
+    # weekdays of the legacy config's 20230405-20230605 window (end-exclusive),
+    # measured across its 07:00-19:00 ``analysis_period`` — not a single day at
+    # the TCQSM AM peak. Restores the legacy stop count (788) and the <=20 min
+    # frequent-stop count (448) exactly.
+    #
+    # The band is stated EXPLICITLY, not as a named vocabulary member: 07:00-19:00
+    # is one project's number, not a published standard, so it belongs here and not
+    # in the shared ``gtfs_vocab`` taxonomy.
+    assert cfg.sources.gtfs[0].params["date_range"] == ["20230405", "20230605"]
+    assert cfg.sources.gtfs[0].params["time_window"] == {
+        "start": "07:00:00",
+        "end": "19:00:00",
+    }
 
 
 @pytest.mark.unit
-def test_las_palmas_example_has_no_removed_legacy_keys() -> None:
-    """Regression: the example must not resurrect the dropped ``open_space``
-    section (the symptom that prompted this work)."""
+def test_example_assets_are_the_sandbox_allowlist() -> None:
+    """The exact-file staging allowlist must cover precisely the two files the
+    example references — no more (a directory-wide trust was deliberately
+    rejected), no fewer (else production uploads mode rejects the example)."""
+    from ghsci.bundled_data import example_asset_paths
+
+    cfg = las_palmas_example_config()
+    allowlist = example_asset_paths()
+    assert cfg.region.path.resolve() in allowlist
+    assert Path(cfg.sources.osm.params["source_path"]).resolve() in allowlist
+    assert Path(cfg.sources.population.params["source_path"]).resolve() in allowlist
+    assert Path(cfg.sources.gtfs[0].params["source_path"]).resolve() in allowlist
+    assert len(allowlist) == 4
+
+
+@pytest.mark.unit
+def test_open_space_config_is_filter_only_not_taxonomy() -> None:
+    """The dropped open_space *taxonomy/cascade* section (the fixed-legacy
+    definition) must not return. The only open_space config is the operator-facing
+    area filter — so the section, if present, carries nothing but ``threshold``."""
     dumped = las_palmas_example_config().model_dump(mode="json", by_alias=True)
-    assert "open_space" not in dumped
+    # The filter section must be present and carry ONLY `threshold` (no taxonomy).
+    assert dumped.get("open_space") == {
+        "threshold": {"enabled": False, "value": None, "on_missing": "keep"}
+    }, f"open_space config must be filter-only; got {dumped.get('open_space')!r}"
+    # And the old top-level taxonomy section name must stay dropped.
+    assert "open_space_overrides" not in dumped
 
 
 @pytest.mark.unit

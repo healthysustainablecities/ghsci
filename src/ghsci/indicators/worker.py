@@ -17,6 +17,7 @@ grouping; cancellation + OpenLineage emission; materialization triggers.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,8 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
+
+_log = logging.getLogger("ghsci.indicators.worker")
 
 
 class IndicatorWorker:
@@ -74,11 +77,16 @@ class IndicatorWorker:
         scenario_id: ScenarioId | None = None,
         network_mode: str | None = None,
         parameters_json: dict[str, Any] | None = None,
+        unavailable_upstreams: set[str] | None = None,
     ) -> Any:
         """Run a single indicator end-to-end. Returns the
         ``IndicatorResultSetRow`` for the (running or freshly completed)
         result_set. A matching active result_set for ``(slug, fingerprint,
         scenario_id, network_mode)`` is reused without re-running the kernel.
+
+        ``unavailable_upstreams``: slugs whose result_sets must not be consumed
+        this run (project-disabled + failed earlier in the run) — enforced by
+        ``InputResolver`` (see its docstring for the stale-epoch rationale).
         """
         kernel = self._registry.get(slug)
         spec: IndicatorSpec = kernel.__indicator_spec__  # type: ignore[attr-defined]
@@ -94,7 +102,10 @@ class IndicatorWorker:
             else dict(params)
         )
         resolved_inputs = self._resolver.resolve(
-            spec, scenario_id=scenario_id, network_mode=network_mode
+            spec,
+            scenario_id=scenario_id,
+            network_mode=network_mode,
+            unavailable_upstreams=unavailable_upstreams,
         )
         fingerprint = compute_input_fingerprint(
             spec, params_json, resolved_inputs, scenario_id, network_mode
@@ -127,7 +138,11 @@ class IndicatorWorker:
 
         rs = self._backend.indicator_result.open_result_set(
             indicator_slug=slug,
-            task_id=effective_task_id,
+            # main's parameter rename (task_id -> task_run_id), with the id
+            # hoisted at the top of the method rather than minted here: the
+            # context, the result set and the error lineage must all name the
+            # same task.
+            task_run_id=effective_task_id,
             scenario_id=scenario_id,
             network_mode=network_mode,
             config_snapshot_id=self._config_snapshot_id,
@@ -155,20 +170,28 @@ class IndicatorWorker:
                 completed_at=datetime.now(UTC),
             )
         except Exception as exc:
-            self._backend.indicator_result.complete_result_set(
-                rs.id,
-                status="failed",
-                completed_at=datetime.now(UTC),
-                lineage_json={
-                    "error": {
-                        "type": type(exc).__name__,
-                        "message": str(exc),
-                        "indicator_slug": slug,
-                        "task_id": str(effective_task_id),
-                        "phase": phase,
-                    }
-                },
-            )
+            # Best-effort: a failure marking the set failed must not replace
+            # the kernel's exception (the task row records the root cause);
+            # reconciliation flips any leftover ``running`` set on next open.
+            try:
+                self._backend.indicator_result.complete_result_set(
+                    rs.id,
+                    status="failed",
+                    completed_at=datetime.now(UTC),
+                    lineage_json={
+                        "error": {
+                            "type": type(exc).__name__,
+                            "message": str(exc),
+                            "indicator_slug": slug,
+                            "task_id": str(effective_task_id),
+                            "phase": phase,
+                        }
+                    },
+                )
+            except Exception:
+                _log.exception(
+                    "failed to mark result_set %s failed after kernel error", rs.id
+                )
             raise
 
     # ---- internals --------------------------------------------------

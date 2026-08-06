@@ -24,6 +24,22 @@ test('info messages use polite status semantics', async () => {
 	await expect.element(screen.getByRole('status')).toHaveTextContent('Ready');
 });
 
+test('the close button is opt-in and calls onDismiss', async () => {
+	let dismissed = 0;
+	const screen = render(InlineMessage, {
+		variant: 'error',
+		title: 'The analysis failed',
+		onDismiss: () => (dismissed += 1)
+	});
+	await screen.getByRole('button', { name: 'Dismiss' }).click();
+	expect(dismissed).toBe(1);
+});
+
+test('no close button without onDismiss', async () => {
+	const screen = render(InlineMessage, { title: 'Study area required' });
+	await expect.element(screen.getByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+});
+
 test('renders optional actions', async () => {
 	const screen = render(InlineMessage, {
 		title: 'Review source',

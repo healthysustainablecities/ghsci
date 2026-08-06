@@ -1,21 +1,36 @@
-"""Analysis state: project output status derived from settings and runs.
+"""Analysis state: project output status derived from settings and publications.
 
-This module is the canonical read model for whether map layers and indicator
-results match the current project settings. It deliberately keeps technical
-fingerprints internal; API and UI consumers see professional state/status terms.
+The canonical read model for whether map layers and indicator results match the
+current project settings. One authority: the workflow control plane's
+publications (``project_phase_state`` + ``phase_outputs``) plus the active
+workflow's execution state. The legacy run-ledger read model this replaces
+kept a second, parallel answer alive — and the two disagreeing is where an
+entire class of "current project shows No results yet" bugs lived.
+
+Technical fingerprints stay internal; API and UI consumers see professional
+state/status terms.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci.settings import ProjectConfig
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.workflow import (
+    PhaseOutputRepository,
+    WorkflowRepository,
+)
+from ghsci.storage.project_lease import ProjectDbBusy
+from ghsci.workflow.registry import PhaseRegistry
 
 AnalysisStatus = Literal[
     "missing", "current", "stale", "running", "failed", "incomplete"
@@ -28,6 +43,7 @@ AnalysisReasonCode = Literal[
     "region_changed",
     "population_source_changed",
     "indicator_settings_changed",
+    "upstream_output_changed",
     "previous_run_failed",
 ]
 
@@ -37,7 +53,26 @@ class AnalysisComponentState(BaseModel):
 
     status: AnalysisStatus
     run_id: str | None = None
+    #: When the run behind this verdict finished. The UI needs it to say *when*
+    #: what is on screen was produced ("Results computed 27 July") without a
+    #: second round-trip.
+    completed_at: datetime | None = None
     reason_codes: list[AnalysisReasonCode] = []
+
+
+def _component(
+    status: AnalysisStatus,
+    *,
+    run_id: str | None = None,
+    completed_at: datetime | None = None,
+    reason_codes: list[AnalysisReasonCode] | None = None,
+) -> AnalysisComponentState:
+    return AnalysisComponentState(
+        status=status,
+        run_id=run_id,
+        completed_at=completed_at,
+        reason_codes=reason_codes or [],
+    )
 
 
 class AnalysisState(BaseModel):
@@ -46,6 +81,8 @@ class AnalysisState(BaseModel):
     project_id: str
     map_layers: AnalysisComponentState
     indicators: AnalysisComponentState
+    #: Whether a consumable indicator-result generation exists. Historical result
+    #: sets may remain stored after invalidation, but consumers must not use them.
     results: AnalysisComponentState
     overall_status: AnalysisStatus
     reasons: list[AnalysisReasonCode] = []
@@ -57,10 +94,6 @@ class AnalysisFingerprints(BaseModel):
 
     map_layers: str
     indicators: str
-
-
-_INGEST_RUN_KINDS = {"apply"}
-_INDICATOR_RUN_KINDS = {"indicator_only"}
 
 
 def _stable_digest(payload: Any) -> str:
@@ -76,11 +109,32 @@ def _model_dict(value: Any) -> Any:
     return value
 
 
-class AnalysisStateService:
-    """Computes analysis state from the current draft plus durable run history."""
+# The two implemented phases, as the wire model names them. The read model is
+# generic over the registry graph everywhere else; only the wire aliases and
+# their "missing" vocabulary are enumerated here, once.
+_MAP_PHASE = "data_preparation"
+_INDICATOR_PHASE = "indicator_computation"
+_MISSING_REASON: dict[str, AnalysisReasonCode] = {
+    _MAP_PHASE: "missing_map_layers",
+    _INDICATOR_PHASE: "missing_indicator_results",
+}
 
-    def __init__(self, backend: GlobalBackend) -> None:
+
+class AnalysisStateService:
+    """Computes analysis state from the draft plus workflow publications."""
+
+    def __init__(
+        self,
+        backend: GlobalBackend,
+        *,
+        workflow_outputs: PhaseOutputRepository | None = None,
+        workflow_repository: WorkflowRepository | None = None,
+        phase_registry: PhaseRegistry | None = None,
+    ) -> None:
         self._backend = backend
+        self._workflow_outputs = workflow_outputs
+        self._workflow_repository = workflow_repository
+        self._phase_registry = phase_registry
 
     def compute_fingerprints(self, config: ProjectConfig) -> AnalysisFingerprints:
         map_payload = {
@@ -90,6 +144,22 @@ class AnalysisStateService:
             "target_year": config.target_year,
             "country": _model_dict(config.country),
             "sources": _model_dict(config.sources),
+            # Grid-processing knobs, not source identity — `sources.population`
+            # carries the dataset, `population` carries how its pixels become
+            # cells. Omitting this section let a lattice switch leave the digest
+            # byte-identical, and the map kept reporting "current" while built
+            # on the previous grid.
+            #
+            # `threshold` is excluded, matching the exclude= in
+            # `apply_resolution.raster_grid_params` exactly: it is a client-side
+            # map filter on `population_total`, never threaded to the loader, so
+            # the grid is built complete either way. Hashing it would make a
+            # display toggle invalidate the build and force a full re-apply.
+            # The rule for this payload is what ingestion consumes, not what the
+            # section happens to contain.
+            "population": config.population.model_dump(
+                mode="json", by_alias=True, exclude={"threshold"}
+            ),
             "street_network": _model_dict(config.street_network),
             "sample_points": _model_dict(config.sample_points),
             "poi": _model_dict(config.poi),
@@ -104,241 +174,288 @@ class AnalysisStateService:
         )
 
     def get_state(self, project_id: ProjectId) -> AnalysisState:
-        self._backend.project_config.get_project(project_id)
-        in_flight = self._backend.run.find_in_flight(project_id, scenario_id=None)
-        draft = self._backend.project_config.get_draft(project_id)
-        built_run = self.latest_current_ingestion(project_id, fingerprint=None)
-        built_fingerprint = self._run_fingerprint(built_run, "map_layers")
+        outputs = self._workflow_outputs
+        workflows = self._workflow_repository
+        registry = self._phase_registry
+        if outputs is None or workflows is None or registry is None:
+            raise RuntimeError(
+                "AnalysisStateService.get_state needs the workflow control "
+                "plane; construct it with workflow_outputs/workflow_repository/"
+                "phase_registry"
+            )
 
+        # 404 boundary: an unknown project is not "no analysis yet".
+        self._backend.project_config.get_project(project_id)
+        project_key = str(project_id)
+        active = workflows.find_active_workflow(project_key, "")
+        latest = active or workflows.get_latest_workflow(project_key, "")
+
+        draft = self._backend.project_config.get_draft(project_id)
+        config: ProjectConfig | None
         try:
             config = ProjectConfig.model_validate(draft) if draft is not None else None
         except ValidationError:
+            config = None
+        if config is None:
+            # A partial draft is first-class; freshness is unanswerable against
+            # an incomplete intent, not an error.
+            incomplete = _component("incomplete")
             return AnalysisState(
-                project_id=str(project_id),
-                map_layers=AnalysisComponentState(status="incomplete"),
-                indicators=AnalysisComponentState(status="incomplete"),
-                results=AnalysisComponentState(status="incomplete"),
+                project_id=project_key,
+                map_layers=incomplete,
+                indicators=incomplete,
+                results=incomplete,
                 overall_status="incomplete",
                 reasons=["settings_changed"],
-                active_run_id=str(in_flight.id) if in_flight is not None else None,
+                active_run_id=active.id if active is not None else None,
             )
 
-        if config is None:
-            current = None
-        else:
-            current = self.compute_fingerprints(config)
+        from ghsci.workflow.freshness import desired_fingerprints, phase_states
+        from ghsci.workflow.scope import derive_freshness
 
-        if in_flight is not None:
-            # An ingest (apply) run is (re)building the map → map layers running.
-            if in_flight.kind in ("apply", "partial_apply"):
-                running = AnalysisComponentState(
-                    status="running", run_id=str(in_flight.id)
-                )
-                return AnalysisState(
-                    project_id=str(project_id),
-                    map_layers=running,
-                    indicators=AnalysisComponentState(status="stale"),
-                    results=AnalysisComponentState(status="stale"),
-                    overall_status="running",
-                    reasons=[],
-                    active_run_id=str(in_flight.id),
-                )
-            # An indicator_only compute reads the existing (committed) map layers
-            # in-process — the map stays current; only indicators/results run.
-            running_indicators = AnalysisComponentState(
-                status="running", run_id=str(in_flight.id)
-            )
-            map_state = self._map_state(
-                project_id, current, built_run, built_fingerprint
-            )
-            return AnalysisState(
-                project_id=str(project_id),
-                map_layers=map_state,
-                indicators=running_indicators,
-                results=running_indicators,
-                overall_status="running",
-                reasons=[],
-                active_run_id=str(in_flight.id),
-            )
-
-        map_state = self._map_state(project_id, current, built_run, built_fingerprint)
-        indicator_state = self._indicator_state(project_id, current, built_run)
-        reasons = list(
-            dict.fromkeys(map_state.reason_codes + indicator_state.reason_codes)
+        desired = self.compute_fingerprints(config)
+        freshness = derive_freshness(
+            registry,
+            phase_states(
+                registry=registry,
+                outputs=outputs,
+                project_id=project_key,
+                scenario_key="",
+                desired=desired,
+            ),
         )
-        overall = self._overall(map_state.status, indicator_state.status)
+        stored = {
+            state.phase_key: state for state in outputs.list_current(project_key, "")
+        }
+
+        def published_component(phase_key: str) -> AnalysisComponentState:
+            """One phase's verdict, read from the freshness oracle directly.
+
+            The oracle already distinguishes current/stale/blocked/missing;
+            re-deriving any of that from raw pointers here is how the previous
+            model silently collapsed ``blocked``.
+            """
+            state = stored.get(phase_key)
+            output = (
+                outputs.get_output(state.current_output_id)
+                if state is not None
+                else None
+            )
+            run_id = output.phase_run_id if output is not None else None
+            completed_at = output.created_at if output is not None else None
+            verdict = freshness.get(phase_key, "missing")
+            missing_reason = _MISSING_REASON.get(phase_key, "settings_changed")
+            if verdict == "current":
+                return _component("current", run_id=run_id, completed_at=completed_at)
+            if verdict in ("missing", "unavailable") or state is None:
+                return _component("missing", reason_codes=[missing_reason])
+            # stale: this phase's own inputs changed or its current output was
+            # explicitly invalidated by an upstream publication. blocked: a
+            # prerequisite is not current. Keep these reasons distinct so every
+            # consumer can explain the same validity decision without heuristics.
+            reasons: list[AnalysisReasonCode] = (
+                ["upstream_output_changed"]
+                if verdict == "blocked"
+                or state.invalidation_reason == "upstream_generation_changed"
+                else ["settings_changed"]
+            )
+            return _component(
+                "stale",
+                run_id=run_id,
+                completed_at=completed_at,
+                reason_codes=reasons,
+            )
+
+        map_state = published_component(_MAP_PHASE)
+        indicator_state = published_component(_INDICATOR_PHASE)
+
+        # --- Execution overlay: what is happening right now ------------
+        active_id: str | None = None
+        if active is not None:
+            active_id = active.id
+            executing = next(
+                (
+                    phase
+                    for phase in workflows.list_phases(active.id)
+                    if phase.status in ("ready", "running", "cancelling")
+                ),
+                None,
+            )
+            if executing is not None and executing.phase_key == _MAP_PHASE:
+                map_state = _component("running")
+                if indicator_state.status == "current":
+                    # A rebuild in progress supersedes downstream currency.
+                    indicator_state = indicator_state.model_copy(
+                        update={"status": "stale"}
+                    )
+            elif executing is not None and executing.phase_key == _INDICATOR_PHASE:
+                indicator_state = _component("running")
+        elif latest is not None and latest.status in ("failed", "cancelled"):
+            # Attach the failure to the phase that carries it — a phase that
+            # failed/was cancelled, or one whose *publication* failed (a
+            # workflow can fail with every phase succeeded; that failure must
+            # not be invisible). Only when the failure is still about the
+            # user's current intent (fingerprints match).
+            wanted = desired_fingerprints(registry=registry, desired=desired)
+            phases = workflows.list_phases(latest.id)
+            culprit = next(
+                (
+                    phase
+                    for phase in reversed(phases)
+                    if phase.status in ("failed", "cancelled")
+                    or phase.publication_status == "failed"
+                ),
+                None,
+            )
+            if culprit is not None and culprit.desired_input_fingerprint == wanted.get(
+                culprit.phase_key
+            ):
+                failed = AnalysisComponentState(
+                    status="failed",
+                    run_id=culprit.id,
+                    completed_at=culprit.completed_at,
+                    reason_codes=["previous_run_failed"],
+                )
+                if culprit.phase_key == _MAP_PHASE:
+                    map_state = failed
+                elif culprit.phase_key == _INDICATOR_PHASE:
+                    indicator_state = failed
+
+        # --- Results: what the view can paint RIGHT NOW ----------------
+        # Presence is checked against the BUILT configuration's travel mode,
+        # not the draft's: switching walking→cycling must read as "out of
+        # date", never as "my results disappeared".
+        results_state = self._results_state(
+            project_id, project_key, indicator_state, config
+        )
+
+        reasons = list(
+            dict.fromkeys(
+                map_state.reason_codes
+                + indicator_state.reason_codes
+                + results_state.reason_codes
+            )
+        )
         return AnalysisState(
-            project_id=str(project_id),
+            project_id=project_key,
             map_layers=map_state,
             indicators=indicator_state,
-            results=indicator_state,
-            overall_status=overall,
+            results=results_state,
+            overall_status=(
+                "running"
+                if active is not None
+                else self._overall(
+                    map_state.status, indicator_state.status, results_state.status
+                )
+            ),
             reasons=reasons,
-            active_run_id=None,
+            active_run_id=active_id,
         )
 
-    def latest_current_ingestion(
-        self, project_id: ProjectId, fingerprint: str | None
-    ) -> Any | None:
-        for row in self._backend.run.list_for_project(project_id, limit=100):
-            if row.kind not in _INGEST_RUN_KINDS:
-                continue
-            if row.status not in ("succeeded", "partial_success"):
-                continue
-            if (
-                fingerprint is None
-                or self._run_fingerprint(row, "map_layers") == fingerprint
-            ):
-                return row
-        return None
+    # --- Internals ----------------------------------------------------
 
-    def latest_current_indicator_results(
-        self, project_id: ProjectId, fingerprint: str | None
-    ) -> Any | None:
-        for row in self._backend.run.list_for_project(project_id, limit=100):
-            if row.kind not in _INDICATOR_RUN_KINDS:
-                continue
-            if row.status not in ("succeeded", "partial_success"):
-                continue
-            if (
-                fingerprint is None
-                or self._run_fingerprint(row, "indicators") == fingerprint
-            ):
-                return row
-        return None
-
-    def _map_state(
+    def _results_state(
         self,
         project_id: ProjectId,
-        current: AnalysisFingerprints | None,
-        built_run: Any | None,
-        built_fingerprint: str | None,
+        project_key: str,
+        indicator_state: AnalysisComponentState,
+        draft_config: ProjectConfig,
     ) -> AnalysisComponentState:
-        if current is None:
-            return AnalysisComponentState(status="incomplete")
-        failed = self._latest_failed_current_run(
-            project_id, current.map_layers, map_phase=True
-        )
-        if built_run is not None and built_fingerprint == current.map_layers:
-            return AnalysisComponentState(status="current", run_id=str(built_run.id))
-        if failed is not None:
-            return AnalysisComponentState(
-                status="failed",
-                run_id=str(failed.id),
-                reason_codes=["previous_run_failed"],
-            )
-        if built_run is None:
-            return AnalysisComponentState(
-                status="missing", reason_codes=["missing_map_layers"]
-            )
-        return AnalysisComponentState(
-            status="stale",
-            run_id=str(built_run.id),
-            reason_codes=self._map_stale_reasons(project_id, built_run),
+        if indicator_state.status == "running":
+            return indicator_state
+        built = self._built_config(project_key) or draft_config
+        stored = self._has_results(project_id, built)
+        if stored is None:
+            # Unreadable, not empty: the project database is owned by an apply
+            # worker. Report what the indicator component knows rather than
+            # asserting an absence we could not verify — the next poll, once the
+            # worker lets go, answers properly.
+            return indicator_state
+        if not stored:
+            return _component("missing", reason_codes=["missing_indicator_results"])
+        if indicator_state.status == "current":
+            return indicator_state
+        # Stored but invalid for the current dependency/configuration generation.
+        # Storage retention is not permission to expose it to consumers.
+        return _component(
+            "stale",
+            run_id=indicator_state.run_id,
+            completed_at=indicator_state.completed_at,
+            reason_codes=indicator_state.reason_codes or ["settings_changed"],
         )
 
-    def _indicator_state(
-        self,
-        project_id: ProjectId,
-        current: AnalysisFingerprints | None,
-        built_run: Any | None,
-    ) -> AnalysisComponentState:
-        if current is None:
-            return AnalysisComponentState(status="incomplete")
-        if (
-            built_run is None
-            or self._run_fingerprint(built_run, "map_layers") != current.map_layers
-        ):
-            return AnalysisComponentState(
-                status="stale", reason_codes=["missing_indicator_results"]
-            )
-        indicator_run = self.latest_current_indicator_results(
-            project_id, current.indicators
-        )
-        if indicator_run is not None:
-            return AnalysisComponentState(
-                status="current", run_id=str(indicator_run.id)
-            )
-        failed = self._latest_failed_current_run(
-            project_id, current.indicators, map_phase=False
-        )
-        if failed is not None:
-            return AnalysisComponentState(
-                status="failed",
-                run_id=str(failed.id),
-                reason_codes=["previous_run_failed"],
-            )
-        any_indicator_run = self.latest_current_indicator_results(project_id, None)
-        if any_indicator_run is None:
-            return AnalysisComponentState(
-                status="missing", reason_codes=["missing_indicator_results"]
-            )
-        return AnalysisComponentState(
-            status="stale",
-            run_id=str(any_indicator_run.id),
-            reason_codes=["indicator_settings_changed"],
-        )
+    def _built_config(self, project_key: str) -> ProjectConfig | None:
+        """The configuration the current indicator results were produced under.
 
-    def _latest_failed_current_run(
-        self, project_id: ProjectId, fingerprint: str, *, map_phase: bool
-    ) -> Any | None:
-        kinds = _INGEST_RUN_KINDS if map_phase else _INDICATOR_RUN_KINDS
-        key: Literal["map_layers", "indicators"] = (
-            "map_layers" if map_phase else "indicators"
-        )
-        for row in self._backend.run.list_for_project(project_id, limit=50):
-            if row.kind in kinds and row.status in ("failed", "cancelled"):
-                if self._run_fingerprint(row, key) == fingerprint:
-                    return row
+        Resolved through the publication chain: current indicator output → its
+        phase → its workflow → the pinned snapshot. Falls back through the
+        data-preparation output, then (at the caller) the draft.
+        """
+        outputs = self._workflow_outputs
+        workflows = self._workflow_repository
+        assert outputs is not None and workflows is not None
+        for phase_key in (_INDICATOR_PHASE, _MAP_PHASE):
+            state = outputs.get_current(project_key, "", phase_key)
+            if state is None:
+                continue
+            output = outputs.get_output(state.current_output_id)
+            if output is None:
+                continue
+            phase = workflows.get_phase(output.phase_run_id)
+            if phase is None:
+                continue
+            workflow = workflows.get_workflow(phase.workflow_run_id)
+            if workflow is None or workflow.config_snapshot_id is None:
+                continue
+            try:
+                snapshot = self._backend.project_config.get_snapshot(
+                    ConfigSnapshotId(UUID(workflow.config_snapshot_id))
+                )
+                return ProjectConfig.model_validate_json(snapshot.config_json)
+            except Exception:
+                continue
         return None
 
-    def _map_stale_reasons(
-        self, project_id: ProjectId, built_run: Any
-    ) -> list[AnalysisReasonCode]:
-        reasons: list[AnalysisReasonCode] = ["settings_changed"]
-        previous_config = self._config_for_run(built_run)
-        draft = self._backend.project_config.get_draft(project_id)
-        try:
-            current_config = ProjectConfig.model_validate(draft)
-        except Exception:
-            return reasons
-        if previous_config is not None:
-            if _model_dict(previous_config.region) != _model_dict(
-                current_config.region
-            ):
-                reasons.append("region_changed")
-            if _model_dict(previous_config.sources.population) != _model_dict(
-                current_config.sources.population
-            ):
-                reasons.append("population_source_changed")
-        return list(dict.fromkeys(reasons))
+    def _has_results(self, project_id: ProjectId, config: ProjectConfig) -> bool | None:
+        """Whether any indicator result set is actually stored for ``config``.
 
-    def _config_for_run(self, row: Any) -> ProjectConfig | None:
-        try:
-            snapshot = self._backend.project_config.get_snapshot(row.config_snapshot_id)
-            return ProjectConfig.model_validate_json(snapshot.config_json)
-        except Exception:
-            return None
+        Three answers, not two: ``None`` means the question could not be asked
+        because another process owns the database. That is a different fact from
+        "no results", and conflating them is what made the analysis panel flicker
+        through `missing` for the length of every data preparation.
 
-    def _run_fingerprint(
-        self, row: Any | None, key: Literal["map_layers", "indicators"]
-    ) -> str | None:
-        if row is None:
+        Storage presence, not run history: Maintenance "Delete indicator
+        results" leaves history behind after wiping the sets, and promising a
+        view that cannot render is the failure the results component exists to
+        prevent.
+        """
+        try:
+            project_backend = self._backend.open_project_backend(project_id)
+            return bool(
+                project_backend.indicator_result.current_succeeded_sets_by_slug(
+                    network_mode=config.street_network.profile,
+                    scenario_id=None,
+                )
+            )
+        except (DbLockedError, DbConnectionClosedError, ProjectDbBusy):
+            # Somebody else owns the project database — an apply worker, almost
+            # always. We did not learn that there are no results; we learned we
+            # cannot look. Saying "missing" here would blank the results panel for
+            # the length of a data preparation and then repopulate it, which reads
+            # as data loss. `None` means unknown, and the caller keeps whatever it
+            # last knew.
             return None
-        value = row.intent_json.get("analysis_fingerprints", {}).get(key)
-        if isinstance(value, str):
-            return value
-        config = self._config_for_run(row)
-        if config is None:
-            return None
-        fingerprints = self.compute_fingerprints(config)
-        return (
-            fingerprints.map_layers if key == "map_layers" else fingerprints.indicators
-        )
+        except Exception:
+            # A read model must never raise — it powers a GET. Any other failure
+            # (an absent database, a corrupt row) genuinely means nothing is
+            # paintable.
+            return False
 
     @staticmethod
     def _overall(
-        map_status: AnalysisStatus, indicator_status: AnalysisStatus
+        map_status: AnalysisStatus,
+        indicator_status: AnalysisStatus,
+        results_status: AnalysisStatus,
     ) -> AnalysisStatus:
         order: tuple[AnalysisStatus, ...] = (
             "running",
@@ -348,7 +465,7 @@ class AnalysisStateService:
             "missing",
         )
         for status in order:
-            if map_status == status or indicator_status == status:
+            if status in (map_status, indicator_status, results_status):
                 return status
         return "current"
 

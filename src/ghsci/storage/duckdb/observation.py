@@ -23,6 +23,7 @@ from ghsci.storage.duckdb._shared import (
     coerce_json,
     fetch_all_dicts,
     placeholders,
+    retire_current_by_ids,
     validate_feature_ids_current,
 )
 from ghsci.storage.duckdb.transactions import atomic
@@ -34,6 +35,7 @@ from ghsci.storage.ids import (
     ScenarioId,
 )
 from ghsci.storage.interfaces.observation import (
+    ObservationLineage,
     ObservationRow,
     ObservationWrite,
 )
@@ -109,19 +111,17 @@ class DuckdbObservationRepository:
             by_attr: dict[str, list[str]] = defaultdict(list)
             for w in writes:
                 by_attr[w.attribute_key].append(str(w.feature_id))
-            _RETIRE_CHUNK = 1000
             for attribute_key, feature_ids in by_attr.items():
-                for start in range(0, len(feature_ids), _RETIRE_CHUNK):
-                    chunk = feature_ids[start : start + _RETIRE_CHUNK]
-                    ph = placeholders(len(chunk))
-                    self._con.execute(
-                        f"UPDATE curated.observation "
-                        f"SET valid_to = ?, is_current = FALSE "
-                        f"WHERE attribute_key = ? "
-                        f"AND is_current = TRUE "
-                        f"AND feature_id IN ({ph})",
-                        [now, attribute_key, *chunk],
-                    )
+                retire_current_by_ids(
+                    self._con,
+                    table="curated.observation",
+                    id_column="feature_id",
+                    ids=feature_ids,
+                    now=now,
+                    extra_predicate="AND attribute_key = ?",
+                    extra_params=[attribute_key],
+                    chunk_size=1000,
+                )
 
             # Bulk INSERT via DuckDB's vectorized DataFrame ingestion.
             # The prior parameterized ``INSERT INTO ... VALUES (?,...),(?,...)``
@@ -188,6 +188,56 @@ class DuckdbObservationRepository:
             [datetime.now(UTC)],
         )
 
+    def exists_current_observation(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+    ) -> bool:
+        """Scalar presence probe with no observation-row materialization."""
+        row = self._con.execute(
+            "SELECT EXISTS ("
+            "SELECT 1 FROM curated.observation o "
+            "JOIN curated.feature f ON f.id = o.feature_id "
+            "WHERE o.is_current = TRUE AND f.is_current = TRUE "
+            "AND o.attribute_key = ? AND f.type_slug = ?"
+            ")",
+            [attribute_key, feature_type_slug],
+        ).fetchone()
+        return bool(row and row[0])
+
+    def list_current_observation_lineage(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+    ) -> list[ObservationLineage]:
+        """``list_current_observations`` narrowed to the fingerprint's
+        ``(id, ingestion_run_id)``.
+
+        The weighted-mean pushdown reads the weight observations purely so their
+        lineage lands in the fingerprint (a population re-ingest must invalidate
+        the cached result); the kernel gets the aggregated dict and never sees
+        them. Building full ``ObservationRow``s for that means a Pydantic
+        validation and a ``json.loads`` per row — ~4.9k rows per regional rollup.
+
+        Same currency predicate as the full read, so the hashed set is identical.
+        Baseline only, matching the pushdown's own ``scenario_id is None`` gate.
+        """
+        sql = (
+            "SELECT o.id, o.ingestion_run_id FROM curated.observation o "
+            "JOIN curated.feature f ON f.id = o.feature_id "
+            "WHERE o.is_current = TRUE AND f.is_current = TRUE "
+            "AND o.attribute_key = ? AND f.type_slug = ? "
+            "ORDER BY o.created_at, o.id"
+        )
+        return [
+            ObservationLineage(id=r[0], ingestion_run_id=r[1])
+            for r in self._con.execute(
+                sql, [attribute_key, feature_type_slug]
+            ).fetchall()
+        ]
+
     def list_current_observations(
         self,
         *,
@@ -208,6 +258,16 @@ class DuckdbObservationRepository:
             "f.type_slug = ?",
         ]
         params: list[Any] = [attribute_key, feature_type_slug]
+        # Baseline keyset pagination is evaluated by DuckDB. Scenario overlays
+        # require the complete baseline and retain their compatibility path.
+        if scenario_id is None and cursor is not None:
+            clauses.append(
+                "row(o.created_at, o.id) > ("
+                "SELECT row(created_at, id) "
+                "FROM curated.observation WHERE id = ? LIMIT 1"
+                ")"
+            )
+            params.append(cursor)
         column_list = ", ".join(f"o.{c}" for c in _COLUMNS.split(", "))
         sql = (
             f"SELECT {column_list} "
@@ -215,6 +275,9 @@ class DuckdbObservationRepository:
             "JOIN curated.feature f ON f.id = o.feature_id "
             f"WHERE {' AND '.join(clauses)} ORDER BY o.created_at, o.id"
         )
+        if scenario_id is None and limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
 
         baseline_dicts = fetch_all_dicts(self._con.execute(sql, params))
         rows = [_row_from_dict(d) for d in baseline_dicts]
@@ -229,7 +292,7 @@ class DuckdbObservationRepository:
             )
             rows.sort(key=lambda r: (r.created_at, str(r.id)))
 
-        if cursor is not None:
+        if scenario_id is not None and cursor is not None:
             for index, row in enumerate(rows):
                 if str(row.id) == cursor:
                     rows = rows[index + 1 :]
@@ -237,7 +300,7 @@ class DuckdbObservationRepository:
             else:
                 return []
 
-        if limit is not None:
+        if scenario_id is not None and limit is not None:
             rows = rows[: int(limit)]
         return rows
 

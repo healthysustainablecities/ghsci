@@ -44,6 +44,7 @@ def stage_source_file(
     staging_dir: Any,
     max_size_bytes: int | None,
     field_label: str = "sources.population.params.source_path",
+    extra_allowed_paths: Any = (),
 ) -> tuple[str, str]:
     """Validate ``source_path`` AND stage a copy into the API-
     controlled ``staging_dir``. Returns the staged copy's path so
@@ -79,7 +80,16 @@ def stage_source_file(
     computed in-stream during the copy so the API handler can
     fold it into the apply identity (Codex M6 review #14: same
     path + different file bytes used to collide on the
-    pre-staging config_hash)."""
+    pre-staging config_hash).
+
+    ``extra_allowed_paths``: EXACT resolved file paths trusted OUTSIDE
+    ``uploads_dir`` — the app's own bundled example assets
+    (``ghsci.bundled_data.example_asset_paths``), never a directory root
+    (a root would trust every shipped file for any user-supplied path).
+    An allowlisted candidate is staged/hashed through the identical
+    NOFOLLOW + fstat + stream-copy pipeline, re-rooted at the file's own
+    parent directory; a leaf symlink — even one placed AT the bundled
+    path — is still refused by the O_NOFOLLOW open."""
     import hashlib
     import os
     import tempfile
@@ -101,10 +111,28 @@ def stage_source_file(
             parent_canonical = candidate.parent.resolve(strict=False)
             relative = (parent_canonical / candidate.name).relative_to(root)
         except ValueError as exc:
-            raise UnresolvableConfigError(
-                f"{field_label} resolves outside "
-                f"the configured uploads directory ({root!s})."
-            ) from exc
+            # Not under uploads_dir — exact-file allowlist fallback.
+            # Parent-only resolve (leaf name kept as-typed, same rationale
+            # as above): a symlink elsewhere pointing at a bundled file
+            # resolves to the SYMLINK's own path, which is not in the
+            # allowlist; a symlink placed at the bundled path itself is
+            # caught by the O_NOFOLLOW leaf open below.
+            parent_canonical = candidate.parent.resolve(strict=False)
+            resolved = parent_canonical / candidate.name
+            allowed = {
+                _Path(p).parent.resolve(strict=False) / _Path(p).name
+                for p in extra_allowed_paths
+            }
+            if resolved not in allowed:
+                raise UnresolvableConfigError(
+                    f"{field_label} resolves outside "
+                    f"the configured uploads directory ({root!s})."
+                ) from exc
+            # Re-root the sandboxed walk at the allowlisted file's parent:
+            # the single-leaf walk reuses the exact NOFOLLOW/fstat/copy
+            # pipeline below, unchanged.
+            root = parent_canonical
+            relative = _Path(resolved.name)
 
     parts = relative.parts
     if not parts:
@@ -180,6 +208,17 @@ def stage_source_file(
             flags = os.O_RDONLY | nofollow
             if not is_leaf:
                 flags |= os.O_DIRECTORY
+            else:
+                # O_NONBLOCK on the leaf, or a FIFO under uploads_dir hangs the
+                # apply forever. The regular-file check below is what refuses a
+                # FIFO, and it cannot run until the open returns — but a
+                # read-only open on a FIFO blocks until somebody opens the write
+                # end, which nobody ever does. Verified: it hangs.
+                #
+                # No effect on a regular file, which is the only thing that gets
+                # past the fstat: regular files are always ready, so reads
+                # behave identically with the flag set.
+                flags |= getattr(os, "O_NONBLOCK", 0)
             try:
                 next_fd = os.open(part, flags, dir_fd=cur_fd)
             except FileNotFoundError as exc:

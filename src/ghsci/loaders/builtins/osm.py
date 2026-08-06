@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
 from ghsci.loaders._fingerprint import stream_file_into
+from ghsci.loaders.builtins._osm_clip import clip_pbf_to_bbox
 from ghsci.loaders.builtins._upstreams import region_aoi_bbox
 from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
@@ -65,7 +67,52 @@ def _md5_of_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+# Short-lived memo for ``_resolve_auto_extract``. Every Mode-B run resolves the
+# same extract TWICE — once in ``source_fingerprint`` (runner, pre-ingest) and
+# again in ``fetch_raw`` — so one run makes two identical network round-trips
+# seconds apart, doubling its exposure to a flaky upstream.
+#
+# ponytail: TTL dict, not ``functools.lru_cache`` — an lru_cache lives as long
+# as the process, and a worker that outlives a Geofabrik republication would
+# keep serving the stale MD5, silently pinning a stale idempotency key and
+# reusing a succeeded ingestion_run (exactly the hazard runner.py's
+# source_fingerprint contract is written to prevent). 5 minutes covers the two
+# calls in one run and cannot span a publication cycle. Also unhashable-safe:
+# ``aoi_bbox`` arrives as a list from JSON params, which lru_cache would reject.
+_RESOLVE_TTL_SECONDS = 300.0
+_RESOLVE_MEMO: dict[
+    tuple[tuple[float, ...], str], tuple[float, tuple[str, str, str]]
+] = {}
+
+
 def _resolve_auto_extract(
+    aoi_bbox: tuple[float, float, float, float] | list[float],
+    extract_source: str = "any",
+    *,
+    sidecar_timeout_seconds: float = 30.0,
+) -> tuple[str, str, str]:
+    """Memoised ``_resolve_auto_extract_uncached`` — see there for the
+    resolution itself. Deduplicates the two identical resolutions one Mode-B
+    run performs (fingerprint, then fetch) within ``_RESOLVE_TTL_SECONDS``.
+
+    Test seam: monkeypatch THIS name to return a synthetic triple; doing so
+    bypasses both the memo and the network.
+    """
+    key = (tuple(float(v) for v in aoi_bbox), extract_source)
+    now = time.monotonic()
+    cached = _RESOLVE_MEMO.get(key)
+    if cached is not None and now - cached[0] < _RESOLVE_TTL_SECONDS:
+        return cached[1]
+    resolved = _resolve_auto_extract_uncached(
+        aoi_bbox,
+        extract_source,
+        sidecar_timeout_seconds=sidecar_timeout_seconds,
+    )
+    _RESOLVE_MEMO[key] = (now, resolved)
+    return resolved
+
+
+def _resolve_auto_extract_uncached(
     aoi_bbox: tuple[float, float, float, float] | list[float],
     extract_source: str = "any",
     *,
@@ -81,6 +128,15 @@ def _resolve_auto_extract(
     Raises ``ValueError`` if no containing extract is found OR
     if the upstream provides neither MD5 nor ETag/Last-Modified.
 
+    The ETag/Last-Modified fallback covers BOTH reasons the sidecar can
+    fail to yield a hex: the upstream doesn't publish one (non-200 /
+    empty body), and the request never completed (timeout, connection
+    reset — Geofabrik's sidecar path throttles independently of the PBF
+    stream). A transport failure used to raise here, which stranded a
+    whole apply on a flaky 50-byte GET while a perfectly good
+    fingerprint was one HEAD away. Only when BOTH the sidecar and the
+    HEAD fail does this raise, quoting both reasons.
+
     Reproducibility note: when ``find_smallest_containing_extracts``
     returns multiple candidates with similar IoU scores, the
     ``[0]`` pick may vary across QuackOSM versions / index
@@ -92,8 +148,9 @@ def _resolve_auto_extract(
     the candidate pool to a single deterministic provider.
     (M8 slice 2 review #3.)
 
-    Test seam: monkeypatch this function to return a synthetic
-    triple. Production code calls QuackOSM + httpx directly.
+    Test seam: monkeypatch ``_resolve_auto_extract`` (the memoised
+    wrapper) to return a synthetic triple. Production code calls
+    QuackOSM + httpx directly.
     """
     import logging
 
@@ -123,26 +180,33 @@ def _resolve_auto_extract(
     extract = extracts[0]
     url = extract.url
     md5_url = url + ".md5"
+    sidecar_error: str
     try:
         resp = httpx.get(
             md5_url, follow_redirects=True, timeout=sidecar_timeout_seconds
         )
     except httpx.HTTPError as exc:
-        raise ValueError(
-            f"OsmLoader: cannot reach MD5 sidecar at {md5_url} "
-            f"({type(exc).__name__}: {exc})."
-        ) from exc
-    if resp.status_code == 200 and resp.text.strip():
-        # Geofabrik format: "<md5_hex>  <filename>"
-        md5_hex = resp.text.strip().split()[0]
-        return extract.id, url, md5_hex
+        sidecar_error = f"{type(exc).__name__}: {exc}"
+    else:
+        if resp.status_code == 200 and resp.text.strip():
+            # Geofabrik format: "<md5_hex>  <filename>"
+            return extract.id, url, resp.text.strip().split()[0]
+        sidecar_error = f"status {resp.status_code}"
+    logging.getLogger("ghsci.loaders.osm").warning(
+        "OsmLoader: MD5 sidecar %s unavailable (%s); falling back to "
+        "ETag/Last-Modified to fingerprint extract %r. The downloaded PBF "
+        "will NOT be MD5-verified this run.",
+        md5_url,
+        sidecar_error,
+        extract.id,
+    )
     # Fallback: HEAD the PBF for ETag / Last-Modified.
     try:
         head = httpx.head(url, follow_redirects=True, timeout=sidecar_timeout_seconds)
     except httpx.HTTPError as exc:
         raise ValueError(
-            f"OsmLoader: upstream {url} did not expose a .md5 "
-            f"sidecar (status {resp.status_code}) AND HEAD failed "
+            f"OsmLoader: MD5 sidecar at {md5_url} unavailable "
+            f"({sidecar_error}) AND HEAD {url} failed "
             f"({type(exc).__name__}: {exc}). Cannot fingerprint."
         ) from exc
     etag = head.headers.get("etag")
@@ -150,8 +214,9 @@ def _resolve_auto_extract(
     fallback = etag or last_mod
     if fallback is None:
         raise ValueError(
-            f"OsmLoader: upstream {url} exposes neither .md5 sidecar "
-            f"nor ETag/Last-Modified — cannot pin fingerprint."
+            f"OsmLoader: MD5 sidecar at {md5_url} unavailable "
+            f"({sidecar_error}) and {url} exposes neither ETag nor "
+            f"Last-Modified — cannot pin fingerprint."
         )
     return extract.id, url, fallback
 
@@ -558,11 +623,28 @@ class OsmLoader:
             params.tags_filter,
             params.keep_all_tags,
             list(params.aoi_bbox) if params.aoi_bbox else None,
+            # Algorithm version. None of the inputs above change when the way the
+            # parquet is PRODUCED changes, so without this a warm cache would
+            # serve pre-clip output forever and a later clip fix could not
+            # invalidate it. Bump on any change to _osm_clip.
+            "clip_v1",
         )
 
         def _parse(staging: Path) -> None:
+            # Clip to the AOI first when the extract is big enough to be worth
+            # it. QuackOSM decodes every element in whatever file it is given, so
+            # a city inside a national extract otherwise pays for the country.
+            # The clip is a superset of the geometry filter, which is still
+            # passed below — that keeps "the clip is safe" a property rather than
+            # something the output depends on.
+            source = raw.path
+            if params.aoi_bbox is not None:
+                clipped = ctx.work_dir / "osm_clip" / "clipped.osm.pbf"
+                if clip_pbf_to_bbox(raw.path, params.aoi_bbox, clipped):
+                    source = clipped
+
             convert_pbf_to_parquet(
-                pbf_path=raw.path,
+                pbf_path=source,
                 tags_filter=params.tags_filter,
                 geometry_filter=aoi_geom,
                 result_file_path=staging / "osm.parquet",
@@ -584,7 +666,7 @@ class OsmLoader:
         # full materialization just for a row-count.
         import pyarrow.parquet as pq
 
-        pq_meta = pq.read_metadata(result_path)  # type: ignore[no-untyped-call]
+        pq_meta = pq.read_metadata(result_path)
         record_count = pq_meta.num_rows
 
         # CRS gate (M7 slice 3 pattern). QuackOSM writes a PROJJSON

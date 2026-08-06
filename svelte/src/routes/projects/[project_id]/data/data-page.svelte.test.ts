@@ -1,0 +1,164 @@
+import { render } from 'vitest-browser-svelte';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { QueryClient } from '@tanstack/svelte-query';
+
+const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('$lib/api/client', () => ({
+	api: { GET: get, POST: vi.fn(), PUT: vi.fn().mockResolvedValue({ error: undefined }) }
+}));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+// WebGL is unavailable in the browser runner; the map is stubbed everywhere.
+vi.mock('$lib/components/widgets/MapPreview.svelte', async () => ({
+	default: (await import('$lib/test/MapPreviewStub.svelte')).default
+}));
+
+import Harness from './DataPageTestHarness.svelte';
+import { formatBytes } from '$lib/utils';
+import { projectStore } from '$lib/stores/project.svelte';
+
+const sampleItem = {
+	id: 'a1',
+	zone: 'raw',
+	file_name: 'es_2024_clip.tif',
+	storage_uri: '/cache/population/es_2024_clip.tif',
+	format: 'geotiff',
+	sha256: 'ab'.repeat(32),
+	size_bytes: 12345678,
+	retrieved_at: '2026-06-12T10:00:00Z',
+	provider: 'worldpop',
+	title: 'WorldPop 100m',
+	license: 'CC-BY-4.0',
+	attribution: 'WorldPop',
+	source_slot: 'population',
+	ingestion_run_id: 'r1',
+	metadata: {},
+	source: {
+		slot: 'population',
+		integration_role: 'population',
+		storage_type: 'raster',
+		loader: 'raster_grid_loader',
+		preset_id: null,
+		short_name: 'WorldPop',
+		citations: ['WorldPop (2025). Global High Resolution Population Denominators.'],
+		methodology_url: null,
+		source_url: null,
+		coverage_spatial: 'Global (per-country)',
+		coverage_temporal_from: '2000-01-01',
+		coverage_temporal_to: '2030-12-31',
+		upstream_version: 'WorldPop-R2025A',
+		last_known_upstream_version: null,
+		expected_update_frequency: 'irregular',
+		freshness: 'unknown'
+	},
+	spatial: {
+		bbox: [-15.9, 27.9, -15.3, 28.2],
+		crs: 'EPSG:4326',
+		gsd: 92.77,
+		resolution: '0.000833° × 0.000833°'
+	},
+	ingest: {
+		run_id: 'r1',
+		status: 'succeeded',
+		started_at: '2026-06-12T09:58:00Z',
+		completed_at: '2026-06-12T10:00:00Z',
+		error: null,
+		code_version: 'abc1234/2.0.0',
+		source_content_sha256: 'cd'.repeat(32)
+	}
+};
+
+const osmItem = {
+	...sampleItem,
+	id: 'a2',
+	file_name: 'canarias-latest.osm.pbf',
+	storage_uri: '/cache/osm/canarias-latest.osm.pbf',
+	format: 'pbf',
+	size_bytes: 4096,
+	provider: 'OpenStreetMap',
+	title: 'OpenStreetMap planet extract (Geofabrik)',
+	license: 'ODbL-1.0',
+	source_slot: 'osm',
+	ingestion_run_id: 'r2',
+	spatial: null,
+	source: {
+		...sampleItem.source,
+		slot: 'osm',
+		integration_role: 'osm',
+		loader: 'osm_loader',
+		citations: ['© OpenStreetMap contributors'],
+		expected_update_frequency: 'weekly',
+		freshness: 'due'
+	},
+	ingest: { ...sampleItem.ingest, run_id: 'r2' }
+};
+
+beforeEach(() => {
+	get.mockReset();
+	projectStore.id = 'p1';
+	projectStore.config = { ...projectStore.config, name: 'Test City' };
+});
+
+test('groups the inventory by source and shows provenance', async () => {
+	get.mockResolvedValue({ data: { items: [sampleItem, osmItem] }, error: undefined });
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('WorldPop 100m')).toBeInTheDocument();
+	await expect
+		.element(screen.getByText('OpenStreetMap planet extract (Geofabrik)'))
+		.toBeInTheDocument();
+	await expect.element(screen.getByText('2 of 2 sources')).toBeInTheDocument();
+	expect(get.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/assets');
+});
+
+test('renders a freshness verdict per source', async () => {
+	get.mockResolvedValue({ data: { items: [sampleItem, osmItem] }, error: undefined });
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('Update due')).toBeInTheDocument();
+	await expect.element(screen.getByText('No cadence declared')).toBeInTheDocument();
+});
+
+test('search filters the sources and updates the count', async () => {
+	get.mockResolvedValue({ data: { items: [sampleItem, osmItem] }, error: undefined });
+	const screen = render(Harness, { client: new QueryClient() });
+	await screen.getByRole('textbox', { name: /search sources/i }).fill('worldpop');
+	await expect.element(screen.getByText('1 of 2 sources')).toBeInTheDocument();
+	expect(screen.getByText('OpenStreetMap planet extract (Geofabrik)').query()).toBeNull();
+});
+
+test('expanding a source reveals CRS, extent, citation — and exactly one map', async () => {
+	get.mockResolvedValue({ data: { items: [sampleItem] }, error: undefined });
+	const screen = render(Harness, { client: new QueryClient() });
+	// Collapsed: the detail block and its map are not mounted.
+	expect(screen.getByTestId('map-stub').query()).toBeNull();
+
+	await screen.getByRole('button', { name: /WorldPop 100m population/ }).click();
+	await expect.element(screen.getByText('EPSG:4326')).toBeInTheDocument();
+	await expect.element(screen.getByText('-15.9, 27.9, -15.3, 28.2')).toBeInTheDocument();
+	await expect
+		.element(screen.getByText(/Global High Resolution Population Denominators/))
+		.toBeInTheDocument();
+	// MapPreview owns fixed map source ids, so a second mounted instance would
+	// collide — the accordion is what prevents it.
+	await expect.element(screen.getByTestId('map-stub')).toBeInTheDocument();
+	expect(screen.getByTestId('map-stub').elements()).toHaveLength(1);
+
+	await screen.getByRole('button', { name: /WorldPop 100m population/ }).click();
+	await expect.element(screen.getByText('EPSG:4326')).not.toBeInTheDocument();
+});
+
+test('empty inventory points to the Analysis workflow and offers no search', async () => {
+	get.mockResolvedValue({ data: { items: [] }, error: undefined });
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText(/nothing ingested yet/i)).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: 'Analysis' }))
+		.toHaveAttribute('href', '/projects/p1/analysis');
+	// Nothing to search: the toolbar must not render on an empty inventory.
+	expect(screen.getByRole('textbox', { name: /search sources/i }).query()).toBeNull();
+});
+
+test('formatBytes humanizes sizes', () => {
+	expect(formatBytes(null)).toBe('—');
+	expect(formatBytes(512)).toBe('512 B');
+	expect(formatBytes(2048)).toBe('2.0 KB');
+	expect(formatBytes(12345678)).toBe('11.8 MB');
+});

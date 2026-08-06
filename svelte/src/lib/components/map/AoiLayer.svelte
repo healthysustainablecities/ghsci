@@ -7,6 +7,7 @@
 	import { GeoJSONSource, LineLayer } from 'svelte-maplibre-gl';
 	import { layerGeojsonQuery } from '$lib/api/layers';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { resolveLayerStyle } from '$lib/components/explore/layerCatalog';
 	import {
 		AOI_BUFFER_FILTER,
 		AOI_REGION_FILTER,
@@ -16,17 +17,55 @@
 
 	// `showBuffer` toggles the dashed acquisition halo. Explore draws it (default);
 	// Results frames + draws the real analysis boundary only.
-	let { projectId, showBuffer = true }: { projectId: string; showBuffer?: boolean } = $props();
+	let {
+		projectId,
+		showBuffer = true,
+		enabled = true,
+		fallbackGeometry = null
+	}: {
+		projectId: string;
+		showBuffer?: boolean;
+		/** Skip the fetch. The geojson endpoint 409s while a SUBPROCESS holds the
+		 *  project DB (i.e. all of data preparation), so asking during a rebuild is
+		 *  guaranteed noise — three retries that cannot succeed. */
+		enabled?: boolean;
+		/** Drawn when the real region GeoJSON isn't available. The draft config's
+		 *  previewed boundary keeps the study area visible through a rebuild, which
+		 *  is the one phase the fetch above cannot serve. */
+		fallbackGeometry?: GeoJSON.Geometry | null;
+	} = $props();
 
 	const features = layerGeojsonQuery(
 		() => projectId,
-		() => 'region'
+		() => 'region',
+		() => enabled
 	);
 
-	// Respect the global zoom-scaling preference (live-applied via RawLayer diff),
-	// but the AOI hue/dash are canonical — not per-layer overridable — so the
-	// depiction stays identical everywhere.
+	// The fallback gets its OWN source and layer ids, and that is not cosmetic.
+	// Two AoiLayers can be mounted at once — ManifestLayers draws the manifest's
+	// `region` entry while a second instance draws the stand-in boundary — and
+	// the second to mount throws `Source "region" already exists.`, silently losing
+	// a layer. The real path used to be self-limiting because it waited on a fetch;
+	// the fallback resolves from a warm cache on the FIRST frame, which is enough to
+	// lose that race. Distinct ids remove the hazard instead of timing it.
+	const preview = $derived<GeoJSON.FeatureCollection | null>(
+		fallbackGeometry
+			? {
+					type: 'FeatureCollection',
+					features: [{ type: 'Feature', geometry: fallbackGeometry, properties: {} }]
+				}
+			: null
+	);
+
+	// Respect the global zoom-scaling preference (live-applied via RawLayer diff).
 	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
+	// The region is a layer like any other: the Preferences route and the layer
+	// panel's styling menu both offer it a colour, width and opacity. They wrote
+	// overrides that nothing read, because the AOI paint was pinned to its
+	// constants — setting the boundary's width did nothing. Resolving here restores
+	// the promise; with no override this returns the catalog entry, which IS the
+	// canonical AOI style, so the default depiction is unchanged.
+	const regionStyle = $derived(resolveLayerStyle('region', undefined, prefsStore.prefs));
 </script>
 
 {#if features.data}
@@ -37,15 +76,24 @@
 		<LineLayer
 			id="region:line"
 			filter={AOI_REGION_FILTER}
-			paint={aoiRegionLinePaint(zoomScaling)}
+			paint={aoiRegionLinePaint(zoomScaling, regionStyle)}
 		/>
-		<!-- Buffer halo: dashed, lighter, non-interactive. -->
+		<!-- Buffer halo: the boundary's OWN paint, dashed. One row in the input-layer
+			 box toggles and styles the pair, so they must read as one thing — colour,
+			 width and opacity all come from the same resolved region style. -->
 		{#if showBuffer}
 			<LineLayer
 				id="region:buffer"
 				filter={AOI_BUFFER_FILTER}
-				paint={aoiBufferLinePaint(zoomScaling)}
+				paint={aoiBufferLinePaint(zoomScaling, regionStyle)}
 			/>
 		{/if}
+	</GeoJSONSource>
+{:else if preview}
+	<!-- The draft preview, drawn with the SAME canonical paint so the boundary looks
+	     identical wherever it comes from. No buffer: the draft has no acquisition
+	     halo, and no filter is needed since this collection holds only the boundary. -->
+	<GeoJSONSource id="region-preview" data={preview}>
+		<LineLayer id="region-preview:line" paint={aoiRegionLinePaint(zoomScaling, regionStyle)} />
 	</GeoJSONSource>
 {/if}

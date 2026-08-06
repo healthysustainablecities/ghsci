@@ -14,7 +14,7 @@ parameters_fields:
   [aoi_bbox, fetch_timeout_seconds, keep_all_tags, osm_extract_source, sidecar_timeout_seconds, source_path, tags_filter]
 expectation_set: OsmExpectations
 expectation_fields:
-  [expected_min_features, expected_min_observations, expected_min_records, expected_min_relationships, expected_source_crs, suite_failure_threshold]
+  [expected_min_features, expected_min_observations, expected_min_records, expected_min_relationships, expected_source_crs]
 ---
 
 # OsmLoader specification
@@ -105,6 +105,23 @@ Three transformation steps, executed in order.
    mid-parse never leaves a half-landed parquet. When no durable `artifact_dir`
    is plumbed (legacy callers / tests), it falls back under the scratch
    `standardized_dir` — degrading to re-parse-each-run rather than failing.
+   **AOI pre-clip (internal).** QuackOSM reads the whole file
+   (`ST_READOSM`) and applies `geometry_filter` in SQL from there: the filter
+   streams, so intermediate disk stays bounded, but every element is still
+   decoded. A city inside a large national extract therefore pays for the whole
+   country — Ljubljana inside `slovenia-latest` (311 MB, 41.9 M nodes, 5.3% in
+   the AOI) measured **5,724 s**. So when the raw PBF exceeds
+   `_osm_clip.MIN_CLIP_BYTES` (32 MB), `standardize` first writes a
+   reference-complete AOI extract to `ctx.work_dir` with pyosmium and hands
+   QuackOSM that instead — measured **75x** faster and **row-identical**
+   (355,834 rows both ways). Entirely in-process via the `osmium` Python wheel;
+   no CLI. The `geometry_filter` is still passed, so the clip stays a
+   performance property rather than a correctness-bearing one. Below the
+   threshold the clip is skipped: its memory cost is flat (~1.4 GB even for
+   Monaco, whose whole-file parse peaks at 390 MB) while the saving scales with
+   extract size. The clip is scratch, never cached — the parquet cache above
+   already dominates it — and the cache key carries a `clip_v1` token so the
+   algorithm can be invalidated independently of its inputs.
 3. **`to_curated`** — emits an **empty `CuratedWriteBatch`** (the
    Standardized parquet is the deliverable). Validates the
    `expected_min_records` gate inline, since the runner's expectation
@@ -135,7 +152,6 @@ on top of the four inherited gates.
 - `expected_min_features`, `expected_min_observations`,
   `expected_min_relationships` — inherited; keep their `ExpectationSet`
   default of `0` (the loader produces none of these).
-- `suite_failure_threshold` — inherited; default `0.2`.
 
 ## 6. Error conditions
 
@@ -151,18 +167,7 @@ on top of the four inherited gates.
   with `expected_source_crs`; the record count is below
   `expected_min_records`; the expectation set fails to construct.
 
-## 7. Legacy parity
-
-`OsmLoader` is greenfield infrastructure rather than a port of a single
-legacy script: legacy GHSCI v0 used osmium / custom PBF handling
-scattered across the network and POI scripts. The QuackOSM-based single
-ingest replaces that with one Standardized asset. The `tags_filter` /
-`keep_all_tags` knobs let operators reproduce a legacy narrowed read
-without changing the downstream contract. Note the documented pyrosm /
-osmium reader drift (see `NetworkLoader` and the accessibility indicators) — a
-parity caveat that originates in this ingest layer.
-
-## 8. References
+## 7. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract and the four medallion zones
 - [`19_POPULATION_VERTICAL_SLICE.md`](../../19_POPULATION_VERTICAL_SLICE.md) — Standardized-asset claim 11

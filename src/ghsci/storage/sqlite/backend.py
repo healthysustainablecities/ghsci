@@ -1,0 +1,136 @@
+"""The SQLite control-plane handle.
+
+Owns the connection, applies the baseline migrations, and exposes the global
+repositories. Deliberately *narrower* than ``GlobalBackend`` at this milestone:
+that protocol still declares ``run`` and ``task``, whose tables are superseded
+by ``phase_runs`` and ``task_runs`` in 0002 (ADR 0003 D4). P1 ships the
+repositories whose tables exist; the full composition lands with the workflow
+schema in P2.
+
+It also does **not** own project-tier lifecycle. ``GlobalBackend`` currently
+declares ``open_project_backend`` / ``delete_project`` / ``reset_project`` and
+the ``shutil.rmtree`` of project directories, which is DuckDB-project-tier work
+that a control plane has no business inheriting — ADR 0003 §6.1 requires it
+extracted into a ``ProjectLifecycle`` collaborator instead.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ghsci.settings import DeploymentConfig
+from ghsci.storage._migrations import MigrationError
+from ghsci.storage.sqlite.connection import open_connection
+from ghsci.storage.sqlite.migrations import MigrationRunner
+from ghsci.storage.sqlite.repositories import (
+    SqliteIncidentRepository,
+    SqlitePhaseOutputRepository,
+    SqliteProjectConfigRepository,
+    SqliteProjectLayersManifestRepository,
+    SqliteWorkflowEventRepository,
+    SqliteWorkflowRepository,
+)
+from ghsci.storage.sqlite.transaction import atomic, forget_connection
+
+# parents[2] is the ``ghsci`` package: this file is ghsci/storage/sqlite/backend.py.
+_PACKAGE_ROOT = Path(__file__).resolve().parents[2]
+CONTROL_MIGRATIONS = _PACKAGE_ROOT / "migrations" / "v1" / "control_sqlite"
+
+
+def default_control_db_path(deployment: DeploymentConfig) -> Path:
+    """Where the control plane lives for ``deployment``.
+
+    Derived from the configured data directory rather than from
+    ``storage.global_db_path``: that setting names a ``.duckdb`` file, and
+    pointing SQLite at it would be a confusing half-migration on disk.
+    """
+
+    return Path(deployment.storage.data_dir) / "global.sqlite"
+
+
+class SqliteControlPlane:
+    """Global control-plane handle backed by SQLite."""
+
+    def __init__(self, path: Path | str) -> None:
+        self._path = Path(path)
+        # ``discover_migrations`` returns [] for a directory that isn't there,
+        # so a mistyped path opens a database with no tables and fails much
+        # later as "no such table". Fail here, where the cause is visible.
+        if not CONTROL_MIGRATIONS.is_dir():
+            raise MigrationError(
+                f"control-plane migrations directory not found: {CONTROL_MIGRATIONS}"
+            )
+        self._con = open_connection(self._path)
+        applied = MigrationRunner(self._con).apply_directory(CONTROL_MIGRATIONS)
+        if not applied and not self._has_baseline():
+            raise MigrationError(
+                f"no migrations applied from {CONTROL_MIGRATIONS} and the "
+                "baseline schema is absent"
+            )
+
+        self.project_config = SqliteProjectConfigRepository(self._con)
+        self.incident = SqliteIncidentRepository(self._con)
+        self.project_layers_manifest = SqliteProjectLayersManifestRepository(self._con)
+        self.workflow = SqliteWorkflowRepository(self._con)
+        self.phase_output = SqlitePhaseOutputRepository(self._con)
+        self.workflow_event = SqliteWorkflowEventRepository(self._con)
+
+    @classmethod
+    def for_deployment(cls, deployment: DeploymentConfig) -> SqliteControlPlane:
+        return cls(default_control_db_path(deployment))
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def _has_baseline(self) -> bool:
+        """True when the baseline tables are present (a re-opened database)."""
+
+        row = self._con.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("projects",),
+        ).fetchone()
+        return bool(row[0])
+
+    def unit_of_work(self) -> object:
+        """One transaction spanning several repositories.
+
+        The repositories' own ``atomic()`` calls nest inside this without
+        opening a second transaction, so a caller can compose writes across
+        them and still get one commit.
+        """
+
+        return atomic(self._con)
+
+    def integrity_check(self) -> list[str]:
+        """Run SQLite's own consistency checks; empty list means healthy.
+
+        Both checks matter and they answer different questions:
+        ``foreign_key_check`` finds rows whose references dangle,
+        ``integrity_check`` finds structural damage to the file itself.
+        """
+
+        problems: list[str] = [
+            f"foreign_key_check: {tuple(row)}"
+            for row in self._con.execute("PRAGMA foreign_key_check").fetchall()
+        ]
+        problems += [
+            f"integrity_check: {row[0]}"
+            for row in self._con.execute("PRAGMA integrity_check").fetchall()
+            if row[0] != "ok"
+        ]
+        return problems
+
+    def close(self) -> None:
+        # WAL leaves a -wal sidecar until a checkpoint; truncating on close
+        # keeps a copied or archived database file self-contained, which the
+        # cutover's archive step depends on.
+        try:
+            self._con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception:  # noqa: BLE001 - best effort; close must not raise
+            pass
+        forget_connection(self._con)
+        self._con.close()
+
+
+__all__ = ["CONTROL_MIGRATIONS", "SqliteControlPlane", "default_control_db_path"]

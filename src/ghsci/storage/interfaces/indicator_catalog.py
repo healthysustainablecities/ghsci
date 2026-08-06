@@ -20,7 +20,14 @@ from ghsci.storage.interfaces.observation import ValueType
 
 IndicatorStatus = Literal["active", "deprecated", "experimental"]
 ComputationKind = Literal["direct", "derived", "composite"]
-InputKind = Literal["feature", "observation", "indicator_result", "asset", "parameter"]
+InputKind = Literal[
+    "feature",
+    "feature_attribute",
+    "observation",
+    "indicator_result",
+    "asset",
+    "parameter",
+]
 AggregationMethod = Literal["sum", "mean", "median", "min", "max", "weighted_mean"]
 
 
@@ -61,6 +68,12 @@ class IndicatorInputRow(BaseModel):
     required: bool = True
     feature_type_slug: str | None = None
     observation_attribute_key: str | None = None
+    feature_attribute_key: str | None = None
+    """The ``curated.feature.attributes_json`` key a ``feature_attribute`` input reads.
+
+    Its own column, not a second tenant of ``observation_attribute_key``: the two name
+    keys in different tables, and collapsing them would make the catalog unable to say
+    which one an input meant."""
     dependency_indicator_slug: str | None = None
     asset_role: str | None = None
     cardinality: Literal["one", "many"] = "many"

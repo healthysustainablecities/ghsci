@@ -57,7 +57,7 @@ def _run_row(run_id: RunId) -> RunRow:
         id=run_id,
         project_id=ProjectId(uuid4()),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
-        kind="apply",
+        kind="data_preparation",
         status="pending",
         created_by="api",
         code_version="test",
@@ -298,7 +298,7 @@ def test_worker_threads_canonical_gtfs_params_into_resolve(
     assert static_config.canonical_region_params is None
 
 
-# --- run_kind (ingest vs indicator_only) -------------------------------------
+# --- run_kind (ingest vs indicator_computation) -------------------------------------
 
 
 @pytest.mark.unit
@@ -306,13 +306,13 @@ def test_worker_job_run_kind_defaults_to_apply_and_round_trips(
     tmp_path: Path,
 ) -> None:
     """``run_kind`` defaults to ``apply`` (every existing producer keeps its
-    semantics) and survives the JSON stdin handoff for ``indicator_only``."""
+    semantics) and survives the JSON stdin handoff for ``indicator_computation``."""
     job = _job(tmp_path)
-    assert job.run_kind == "apply"
+    assert job.run_kind == "data_preparation"
 
-    ind = job.model_copy(update={"run_kind": "indicator_only"})
+    ind = job.model_copy(update={"run_kind": "indicator_computation"})
     round_tripped = WorkerJob.model_validate_json(ind.model_dump_json())
-    assert round_tripped.run_kind == "indicator_only"
+    assert round_tripped.run_kind == "indicator_computation"
 
 
 @pytest.mark.unit
@@ -344,10 +344,10 @@ def test_resolve_run_phases_apply_is_ingest_only(
 
 
 @pytest.mark.unit
-def test_resolve_run_phases_indicator_only_has_no_loaders(
+def test_resolve_run_phases_indicator_computation_has_no_loaders(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """An ``indicator_only`` job resolves the schedulable slugs against prior
+    """An ``indicator_computation`` job resolves the schedulable slugs against prior
     project state and runs NO loaders; ``resolve_apply_args`` (which would
     re-stage sources / mutate the source catalog) must not be touched."""
     from ghsci.orchestration.resolver import IndicatorRunArgs
@@ -361,12 +361,14 @@ def test_resolve_run_phases_indicator_only_has_no_loaders(
     )
 
     def _boom(*args: Any, **kwargs: Any) -> None:
-        raise AssertionError("resolve_apply_args must not run for indicator_only")
+        raise AssertionError(
+            "resolve_apply_args must not run for indicator_computation"
+        )
 
     monkeypatch.setattr("ghsci.orchestration.resolver.resolve_apply_args", _boom)
 
     deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
-    job = _job(tmp_path).model_copy(update={"run_kind": "indicator_only"})
+    job = _job(tmp_path).model_copy(update={"run_kind": "indicator_computation"})
     phases = _resolve_run_phases(deployment, object(), object(), job)
 
     assert phases["loader_classes"] == []
@@ -374,3 +376,35 @@ def test_resolve_run_phases_indicator_only_has_no_loaders(
     assert phases["params_by_role"] == {}
     assert phases["indicator_slugs"] == ["population_per_sqkm"]
     assert phases["network_mode"] == "cycling"
+
+
+@pytest.mark.unit
+def test_a_job_carries_phase_identity_when_a_workflow_owns_it(
+    tmp_path: Path,
+) -> None:
+    """The worker cannot read the control plane, so phase identity travels in
+    the job — the same reason the config and deployment do."""
+    from ghsci.orchestration.worker_ipc import WorkerJob
+
+    base = _job(tmp_path)
+    owned = base.model_copy(
+        update={"workflow_run_id": "wf-1", "phase_run_id": "phase-1"}
+    )
+
+    restored = WorkerJob.model_validate_json(owned.model_dump_json())
+    assert restored.workflow_run_id == "wf-1"
+    assert restored.phase_run_id == "phase-1"
+
+
+@pytest.mark.unit
+def test_a_job_without_a_workflow_is_still_valid(tmp_path: Path) -> None:
+    """Both models coexist until the repoint.
+
+    A run launched by the legacy routes has no phase, and a worker that
+    demanded one could not be started by them.
+    """
+    from ghsci.orchestration.worker_ipc import WorkerJob
+
+    restored = WorkerJob.model_validate_json(_job(tmp_path).model_dump_json())
+    assert restored.workflow_run_id is None
+    assert restored.phase_run_id is None

@@ -15,10 +15,12 @@ import re
 from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from ghsci.settings.accessibility import (
+    OpenSpaceConfig,
     PoiConfig,
     SamplePointsConfig,
 )
 from ghsci.settings.indicators import IndicatorSettings
+from ghsci.settings.population import PopulationConfig
 from ghsci.settings.region import RegionDefinition
 from ghsci.settings.sources import ProjectSources
 from ghsci.settings.street_network import StreetNetworkConfig
@@ -110,8 +112,8 @@ class ProjectConfig(BaseModel):
     street_network: StreetNetworkConfig = StreetNetworkConfig()
     """How the routable street network is built from OSM (travel-mode profile,
     origin model, topology tuning, reader). Replaces the former
-    ``sources.network_overrides``. Omitted = walking defaults (identical to
-    prior behaviour)."""
+    ``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults
+    (the published GHSCI pedestrian network)."""
 
     sample_points: SamplePointsConfig = SamplePointsConfig()
     """Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).
@@ -120,7 +122,7 @@ class ProjectConfig(BaseModel):
     indicators: IndicatorSettings = IndicatorSettings()
     """Per-indicator method/parameter configuration (``overrides`` + ``disabled``)
     — a separate surface from the loader sections above because these knobs are
-    per *indicator*. Accessibility routing radius, density buffer/formula,
+    per *indicator*. Accessibility routing radius, density buffer,
     sample-point snap, access-score thresholds, etc. live here as per-slug
     overrides; modern defaults apply when omitted. See
     ``ghsci.settings.indicators.IndicatorSettings``."""
@@ -128,6 +130,18 @@ class ProjectConfig(BaseModel):
     poi: PoiConfig = PoiConfig()
     """Per-project POI (destination) taxonomy overlays. Replaces
     ``sources.poi_overrides``."""
+
+    open_space: OpenSpaceConfig = OpenSpaceConfig()
+    """Operator-facing open-space filter (minimum public area). The open-space
+    *definition* stays fixed-legacy and non-configurable; this exposes only the
+    area threshold."""
+
+    population: PopulationConfig = PopulationConfig()
+    """Operator-facing population grid-processing knobs (cell construction + the
+    per-cell value filter). The dataset *source* (upload / auto-fetch) is on
+    ``sources.population``; these are the processing knobs, threaded to
+    ``RasterGridLoader`` by the same typed channel as ``sample_points`` /
+    ``open_space``."""
 
     documentation: ProjectDocumentation = ProjectDocumentation()
 

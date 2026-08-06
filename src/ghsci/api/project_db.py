@@ -12,8 +12,29 @@ DuckDB's two documented concurrency patterns:
   API genuinely cannot read until the subprocess exits.
 
 Therefore project-DB **readers guard on** :func:`project_db_locked` (a *subprocess*
-holds the file), NOT on :func:`in_flight_run` (any-kind) — an in-process compute
+holds the file), NOT on :func:`executing_phase` (any-kind) — an in-process compute
 must not block reads. Centralised here so no reader forgets the rule.
+
+**This module is no longer the enforcement.** Readers did forget the rule — three
+paths opened the database with no guard at all, and one of them was the analysis
+poll the SPA runs continuously during exactly the phase that uses a subprocess.
+The hard boundary now lives underneath every caller, in
+``storage.duckdb.connection.open_project_connection``, which takes a cross-process
+lease before it will hand out a connection at all (see the "Per-project ownership"
+section of ``docs/architecture/02_DATABASE_ARCHITECTURE.md``).
+
+What remains here is the *polite* layer, and still worth using: it lets a route
+answer ``pipeline_running`` — a specific, honest 409 the UI already understands —
+instead of letting the storage layer refuse with a generic one. Skipping it is now
+a worse error message rather than a corrupted ingest.
+
+Activity is read from the workflow control plane: the active workflow's
+currently executing phase. Workflow phases never create legacy run rows, so the
+old ``backend.run.find_in_flight`` probe was blind to exactly the work this
+module exists to describe — and, being a ledger nothing writes any more, the
+only thing it could still report was a pre-cutover row that refused every
+delete until the next restart. It is gone; :func:`assert_not_busy` is the one
+question destructive routes ask.
 """
 
 from __future__ import annotations
@@ -26,15 +47,28 @@ from fastapi import Request
 from ghsci.storage.ids import ProjectId
 
 
-def in_flight_run(request: Request, project_id: UUID) -> Any:
-    """The in-flight (pending/running) ``RunRow`` for the project — of ANY kind
-    (apply, indicator_only, report_only) — or ``None``. Use this when you need the
-    run's *kind* (e.g. the layers manifest reports an apply as "building" but an
-    indicator run as "computing"). For deciding whether a READ must wait, use
-    :func:`project_db_locked` instead — an in-process compute is in flight but does
-    NOT lock the file against reads."""
-    backend = request.app.state.backend
-    return backend.run.find_in_flight(ProjectId(project_id), None)
+def executing_phase(request: Request, project_id: UUID) -> Any:
+    """The active workflow's currently executing ``PhaseRunRow``, or ``None``.
+
+    Use this when the *phase kind* matters (the layers manifest reports data
+    preparation as "building" but an indicator compute as "computing"). For
+    deciding whether a READ must wait, use :func:`project_db_locked` — an
+    in-process compute is in flight but does NOT lock the file against reads.
+    """
+    plane = getattr(request.app.state, "control_plane", None)
+    if plane is None:
+        return None
+    active = plane.workflow.find_active_workflow(str(project_id), "")
+    if active is None:
+        return None
+    return next(
+        (
+            phase
+            for phase in plane.workflow.list_phases(active.id)
+            if phase.status in ("ready", "running", "cancelling")
+        ),
+        None,
+    )
 
 
 def project_db_locked(request: Request, project_id: UUID) -> bool:
@@ -42,16 +76,17 @@ def project_db_locked(request: Request, project_id: UUID) -> bool:
     — the only case where the file is locked against the API's reads (DuckDB blocks
     a cross-process open while another process holds read-write; verified).
 
-    A spawned worker is tracked by run id by the ``WorkerSupervisor``
-    (``app.state.worker_supervisor``) — an apply, the ingest mutex-handoff path; a
-    tracked run owns the file cross-process. In-process runs (indicator/report
-    computes) share the API's own connection, so DuckDB MVCC serves reads fine →
-    returns ``False``. **Project-DB readers guard on this**, so they serve during
-    an in-process compute and 409 only during ingest."""
-    run = in_flight_run(request, project_id)
-    if run is None:
+    A spawned worker is tracked by phase-run id by the ``WorkerSupervisor``
+    (``app.state.worker_supervisor``); a tracked run owns the file
+    cross-process. In-process phases (indicator/report computes) share the
+    API's own connection, so DuckDB MVCC serves reads fine → returns ``False``.
+    **Project-DB readers guard on this**, so they serve during an in-process
+    compute and wait only during ingest.
+    """
+    phase = executing_phase(request, project_id)
+    if phase is None:
         return False
-    return bool(request.app.state.worker_supervisor.is_tracked(run.id))
+    return bool(request.app.state.worker_supervisor.is_tracked(UUID(phase.id)))
 
 
 def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:
@@ -61,3 +96,50 @@ def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:
     pid = ProjectId(project_id)
     backend.project_config.get_project(pid)  # 404 if absent
     return backend.open_project_backend(pid)
+
+
+def assert_not_busy(request: Request, project_id: UUID | None = None) -> None:
+    """``ProjectInUseError`` (→ 409) unless nothing is running.
+
+    ``project_id=None`` asks the system-wide question — the cross-project
+    cleanups (download cache, scratch, all indicator results, factory reset)
+    must refuse while *any* workflow is live, not just one project's.
+
+    ONE signal, not four. The control plane is the ledger production actually
+    writes; the legacy DuckDB ``runs`` table has had no INSERT path since the
+    workflow cutover, so consulting it could only ever produce a false positive
+    from a pre-cutover row. The cross-process lease is the other half of the
+    answer, but it is checked where it cannot be forgotten — underneath
+    ``open_project_connection`` and inside ``_exclusive_project_files`` — rather
+    than duplicated here, where it would be stale by the time we acted on it.
+    This is the polite half: a specific, honest 409 naming the workflow, so the
+    UI can say what to wait for instead of "something is running".
+
+    Filtering ``list_non_terminal_workflows`` rather than calling
+    ``find_active_workflow(project_id, "")`` also answers for scenario-scoped
+    workflows, which the baseline-only ``scenario_key=""`` lookup could not see.
+    """
+    from ghsci.storage.interfaces.project_config import ProjectInUseError
+
+    plane = getattr(request.app.state, "control_plane", None)
+    if plane is None:
+        return
+    active = plane.workflow.list_non_terminal_workflows()
+    if project_id is not None:
+        active = [w for w in active if w.project_id == str(project_id)]
+    if not active:
+        return
+    workflow = active[0]
+    phase = next(
+        (
+            p
+            for p in plane.workflow.list_phases(workflow.id)
+            if p.status in ("ready", "running", "cancelling")
+        ),
+        None,
+    )
+    raise ProjectInUseError(
+        workflow.project_id,
+        reason=f"workflow {workflow.id} is {workflow.status}"
+        + (f" (phase {phase.phase_key} {phase.status})" if phase else ""),
+    )

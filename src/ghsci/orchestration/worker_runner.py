@@ -21,14 +21,17 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ghsci.diagnostics_log import BoundedRotatingWriter
 from ghsci.orchestration.events import publish_run_status, publish_task_transition
 from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.orchestration.worker_ipc import (
+    Heartbeat,
     LogEvent,
     RunComplete,
     RunRunning,
@@ -41,16 +44,22 @@ from ghsci.orchestration.worker_ipc import (
     read_events,
 )
 from ghsci.storage.ids import RunId
-from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.backend import OrchestrationProgressBackend
 from ghsci.storage.interfaces.run import RunStatus
 
 _log = logging.getLogger("ghsci.orchestration.worker_runner")
 
 _NON_TERMINAL_TASK = ("pending", "ready", "running")
 
+# How long a timed-out worker gets to honour SIGTERM before SIGKILL. Generous
+# enough for a cooperative shutdown to finish the task it is on and write its
+# outcomes; anything longer just extends how long the project stays locked by a
+# process that has already blown its ceiling.
+_TIMEOUT_KILL_GRACE_S = 30.0
+
 
 def apply_event(
-    event: WorkerEvent, *, backend: GlobalBackend, bus: Any | None
+    event: WorkerEvent, *, backend: OrchestrationProgressBackend, bus: Any | None
 ) -> RunStatus | None:
     """Apply one worker event to the real global ``backend`` and publish SSE on
     ``bus`` (may be ``None`` in tests without an SSE surface).
@@ -75,42 +84,75 @@ def apply_event(
         publish_task_transition(bus, row)
         return None
     if isinstance(event, TaskComplete):
-        row = backend.task.complete_task(
-            event.task_id,
-            status=event.status,
-            completed_at=event.completed_at,
-            ingestion_run_id=event.ingestion_run_id,
-            indicator_result_set_id=event.indicator_result_set_id,
-            report_run_id=event.report_run_id,
-            error=event.error,
-        )
+        # Two branches, one difference: whether the event carried a failure. The
+        # incident and the terminal state must land in ONE transaction, so the
+        # port owns the pair rather than the caller composing them — a crash
+        # between two separate writes is exactly the partial state the combined
+        # event exists to prevent.
+        #
+        # Durably idempotent, not a no-op: the incident insert deduplicates on
+        # its worker-minted id, but a replayed event still re-completes the task
+        # and may republish SSE.
+        if event.failure is not None:
+            row = backend.complete_task_with_incident(
+                event.task_id,
+                failure=event.failure,
+                status=event.status,
+                completed_at=event.completed_at,
+                ingestion_run_id=event.ingestion_run_id,
+                indicator_result_set_id=event.indicator_result_set_id,
+                report_run_id=event.report_run_id,
+                error=event.error,
+            )
+        else:
+            row = backend.task.complete_task(
+                event.task_id,
+                status=event.status,
+                completed_at=event.completed_at,
+                ingestion_run_id=event.ingestion_run_id,
+                indicator_result_set_id=event.indicator_result_set_id,
+                report_run_id=event.report_run_id,
+                error=event.error,
+            )
+        # SSE publication stays OUTSIDE the durable write in both branches: a
+        # failed publish must never roll back a persisted terminal state.
         publish_task_transition(bus, row)
         return None
     if isinstance(event, RunComplete):
-        backend.run.complete_run(
-            event.run_id,
+        # Through the shared finalizer, not straight at the backend. This is the
+        # NORMAL subprocess completion path, and while it hand-rolled the
+        # terminal trio itself, ``finalize_run`` was reached only when a run
+        # crashed — so anything hooked there would have fired on failure and not
+        # on success (ADR 0003 D9).
+        #
+        # ``completed_at`` comes from the event: the worker's own timestamp, not
+        # the moment the parent got round to reading its pipe.
+        return finalize_run(
+            run_repo=backend.run,
+            bus=bus,
+            run_id=event.run_id,
             status=event.status,
-            completed_at=event.completed_at,
             error=event.error,
+            failure=event.failure,
+            incident_backend=backend,
+            completed_at=event.completed_at,
         )
-        publish_run_status(bus, event.run_id, event.status)
-        if bus is not None:
-            bus.clear_cancellation(event.run_id)
-        return event.status
     if isinstance(event, LogEvent):
         _log.log(
             logging.WARNING if event.level in ("warning", "error") else logging.INFO,
-            "apply worker[pid=%s]: %s",
+            "data-preparation worker[pid=%s]: %s",
             event.pid,
             event.message,
         )
         return None
-    # Heartbeat (and any future liveness-only event): nothing to apply.
+    # Heartbeat carries no durable state, so there is nothing to apply here.
+    # The handle records it (see WorkerHandle._run) — liveness belongs to the
+    # thing that owns the process, not to the event replayer.
     return None
 
 
 class WorkerHandle:
-    """Owns one apply worker subprocess + the thread draining its fd-3 events.
+    """Owns one data-preparation worker subprocess and its fd-3 reader thread.
 
     The reader thread applies each event to the real global ``backend`` and
     republishes SSE on ``bus`` via :func:`apply_event`. When the worker's pipe
@@ -125,12 +167,35 @@ class WorkerHandle:
         run_id: RunId,
         proc: subprocess.Popen[bytes],
         read_fd: int,
-        backend: GlobalBackend,
+        backend: OrchestrationProgressBackend,
         bus: Any | None,
         on_done: Callable[[WorkerHandle], None] | None = None,
         liveness_write_fd: int | None = None,
+        project_id: Any | None = None,
+        log_writer: BoundedRotatingWriter | None = None,
+        diagnostics_log_uri: str | None = None,
+        timeout_s: float | None = None,
     ) -> None:
         self.run_id = run_id
+        # Wall-clock ceiling. Without one, a loader wedged on a socket with
+        # no read deadline hangs its run forever and only an API restart
+        # recovers it — the run stays 'running' and nothing surfaces why.
+        self._timeout_s = timeout_s
+        self._timer: threading.Timer | None = None
+        self.last_heartbeat_at: datetime | None = None
+        """When this worker last reported being alive.
+
+        The distinction reconciliation needs: a loader can legitimately run
+        for fifteen minutes without producing a task transition, so silence
+        on the event stream is not evidence of death — but silence on the
+        heartbeat is."""
+        # Carried so the crash path can build a run-scoped incident: a worker
+        # that dies before reporting has no task to attach one to, and the parent
+        # is the only side that still knows which project and log it belonged to.
+        self.project_id = project_id
+        self.diagnostics_log_uri = diagnostics_log_uri
+        self._log_writer = log_writer
+        self._pump: threading.Thread | None = None
         self._proc = proc
         self._read_fd = read_fd
         # Write end of the parent-liveness pipe (see spawn_worker). The API holds it
@@ -144,11 +209,92 @@ class WorkerHandle:
         self.terminal_status: RunStatus | None = None
         self.completed = threading.Event()
         self._thread = threading.Thread(
-            target=self._run, name=f"apply-worker-{run_id}", daemon=True
+            target=self._run, name=f"data-preparation-worker-{run_id}", daemon=True
         )
 
     def start(self) -> None:
         self._thread.start()
+        if self._timeout_s:
+            # Cooperative first: SIGTERM the process group so the worker's
+            # handler flips the cancel flag and its tasks record truthful
+            # outcomes. ``_on_timeout`` escalates to SIGKILL itself if that is
+            # ignored — it cannot be left to the EOF-driven ``_finish``, which a
+            # worker wedged in a syscall never reaches.
+            self._timer = threading.Timer(self._timeout_s, self._on_timeout)
+            self._timer.daemon = True
+            self._timer.start()
+        if self._log_writer is not None and self._proc.stdout is not None:
+            self._pump = threading.Thread(
+                target=self._pump_output, name=f"apply-log-{self.run_id}", daemon=True
+            )
+            self._pump.start()
+
+    def _on_timeout(self) -> None:
+        """Fired by the timer thread when the run outlived its ceiling."""
+        if self._proc.poll() is not None:
+            return  # finished between the timer firing and this running
+        _log.error(
+            "data-preparation run %s exceeded its %ss ceiling; terminating",
+            self.run_id,
+            self._timeout_s,
+        )
+        self.terminate()
+        # SIGTERM only flips a cancel flag the orchestrator polls BETWEEN tasks —
+        # the worker's handler deliberately does not exit — so a process wedged
+        # inside one never sees it, never closes its IPC pipe, and never reaches
+        # ``_finish``. Without escalating here the ceiling is advisory, and the
+        # project's ownership lease stays held until the API restarts. Blocking
+        # is free: this is the timer's own daemon thread. ``completed`` is set by
+        # ``_finish``, so a worker that does shut down cooperatively still wins.
+        if not self.completed.wait(_TIMEOUT_KILL_GRACE_S):
+            _log.error(
+                "data-preparation run %s ignored SIGTERM after %ss; killing its "
+                "process group",
+                self.run_id,
+                _TIMEOUT_KILL_GRACE_S,
+            )
+            self.kill()
+
+    def _disarm_timeout(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _pump_output(self) -> None:
+        """Drain the worker's stdout/stderr into the bounded log.
+
+        DRAINING is the contract; persisting is best effort. If this thread ever
+        stopped reading, the OS pipe would fill and the worker would block on
+        write — turning a logging problem into a hung apply. So a write failure
+        is logged once and the loop keeps consuming (and discarding) rather than
+        exiting.
+        """
+        stream = self._proc.stdout
+        assert stream is not None
+        failed = False
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                if failed or self._log_writer is None:
+                    continue  # keep draining so the worker never blocks
+                try:
+                    self._log_writer.write(chunk)
+                except Exception:  # noqa: BLE001
+                    failed = True
+                    _log.exception(
+                        "diagnostics log write failed for run %s; "
+                        "continuing to drain the worker pipe",
+                        self.run_id,
+                    )
+        except Exception:  # noqa: BLE001
+            _log.exception("diagnostics log pump failed for run %s", self.run_id)
+        finally:
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def terminate(self) -> None:
         """Request cooperative cancel: SIGTERM the worker's process group, whose
@@ -183,11 +329,19 @@ class WorkerHandle:
         try:
             with os.fdopen(self._read_fd, "r") as stream:
                 for event in read_events(stream):
+                    if isinstance(event, Heartbeat):
+                        # Recorded here rather than in apply_event: liveness
+                        # is a property of this process's handle, not durable
+                        # state to replay onto the control plane.
+                        self.last_heartbeat_at = event.ts
+                        continue
                     status = apply_event(event, backend=self._backend, bus=self._bus)
                     if status is not None:
                         self.terminal_status = status
         except Exception:
-            _log.exception("apply-worker reader for run %s failed", self.run_id)
+            _log.exception(
+                "data-preparation worker reader for run %s failed", self.run_id
+            )
         finally:
             self._finish()
 
@@ -201,10 +355,29 @@ class WorkerHandle:
             self._liveness_write_fd = None
 
     def _finish(self) -> None:
+        # First, so a run that finishes just before its ceiling cannot be
+        # signalled after the fact.
+        self._disarm_timeout()
         try:
             rc: int | None = self._proc.wait(timeout=30)
         except Exception:  # noqa: BLE001
+            # EOF on the IPC pipe but the process is still there: the same wedge
+            # ``_on_timeout`` handles, one step later. Reaping is what releases
+            # the project's ownership lease, so leaving it alive holds the
+            # project until the API restarts.
+            _log.error(
+                "data-preparation run %s did not exit after its IPC pipe closed; "
+                "killing its process group",
+                self.run_id,
+            )
+            self.kill()
             rc = None
+        # Join the pump AFTER the process is reaped, so the tail of a crash —
+        # the faulthandler stack dump — is not lost to a race with teardown.
+        if self._pump is not None:
+            self._pump.join(timeout=10)
+        if self._log_writer is not None:
+            self._log_writer.close()
         # The worker has exited (its IPC pipe hit EOF); drop our liveness write end
         # so the fd doesn't leak across the API process's many applies.
         self._close_liveness()
@@ -216,13 +389,14 @@ class WorkerHandle:
                 self._on_done(self)
             except Exception:  # noqa: BLE001
                 _log.exception(
-                    "apply-worker on_done hook failed for run %s", self.run_id
+                    "data-preparation worker on_done hook failed for run %s",
+                    self.run_id,
                 )
 
     def _finalize_failed(self, rc: int | None) -> None:
         """The worker died without reporting a terminal run state — mark the run
         and any non-terminal tasks failed so polling/SSE see a terminal state."""
-        err = f"apply worker exited (code={rc}) without a terminal run state"
+        err = f"data-preparation worker exited (code={rc}) without a terminal run state"
         now = datetime.now(UTC)
         # Fail the worker's in-flight tasks (worker-specific); the shared run-end
         # trio (complete_run → publish → clear cancellation) is delegated below.
@@ -247,12 +421,102 @@ class WorkerHandle:
         self.terminal_status = "failed"
 
 
+# 10 MiB x 5 files = 50 MiB retained per run. "Retained", NOT "max produced":
+# a worker may emit far more; the oldest slice is dropped as it does.
+_LOG_MAX_BYTES = 10 * 1024 * 1024
+_LOG_BACKUPS = 4
+
+
+def _resolve_diagnostics_dir(job: WorkerJob) -> tuple[Path, bool]:
+    """Pick where this run's worker log lives. Returns ``(dir, durable)``.
+
+    Preferred: ``artifacts/<project_id>/runs/<run_id>/diagnostics/``, which
+    survives scratch cleanup — the point of moving off ``scratch`` is that a
+    failed run's evidence used to be deleted by routine maintenance.
+
+    Fallback: the scratch path, when the artifacts root is unset or unwritable.
+    That fallback is **explicitly degraded**: scratch can be cleared by
+    ``clear_scratch`` or a project reset, so the log is NOT durable. The caller
+    records which one it got, so nobody later assumes a guarantee that was never
+    made.
+
+    A run must never fail because its log could not be placed.
+    """
+    if job.artifact_dir:
+        candidate = Path(job.artifact_dir) / "runs" / str(job.run_id) / "diagnostics"
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            # 0o700: the log carries redacted-but-operational detail and native
+            # stack dumps; it is for the service user, not the world.
+            candidate.chmod(0o700)
+            return candidate, True
+        except OSError:
+            _log.warning(
+                "diagnostics artifacts dir unusable for run %s; falling back to "
+                "scratch (NOT durable)",
+                job.run_id,
+                extra={"event": "diagnostics.fallback", "run_id": str(job.run_id)},
+            )
+    scratch = Path(job.scratch_dir)
+    scratch.mkdir(parents=True, exist_ok=True)
+    return scratch, False
+
+
+def _relative_uri(job: WorkerJob, log_dir: Path, *, durable: bool) -> str:
+    """A ``data_dir``-relative DIRECTORY reference for the incident record.
+
+    A directory, not a filename, because the log rotates — ``worker.log`` becomes
+    ``worker.log.1`` and a stored filename would silently stop resolving.
+    Relative, because an absolute host path in an unauthenticated API response
+    discloses the deployment's layout.
+    """
+    suffix = "" if durable else " (scratch fallback; not durable)"
+    if not job.data_dir:
+        # No storage root supplied (tests, and any caller predating the field):
+        # fall back to the bare directory name rather than an absolute path.
+        return log_dir.name + suffix
+    try:
+        return str(log_dir.relative_to(Path(job.data_dir))) + suffix
+    except ValueError:
+        # Outside data_dir — a scratch root elsewhere on disk. Still must not
+        # disclose the absolute layout.
+        return log_dir.name + suffix
+
+
+def _reap_unstarted(
+    proc: subprocess.Popen[bytes],
+    read_fd: int,
+    liveness_write_fd: int,
+    writer: BoundedRotatingWriter,
+) -> None:
+    """Release everything a spawn allocated when the handoff failed.
+
+    Every step is independently best-effort: this runs while an exception is
+    propagating, and a cleanup failure must never replace the spawn failure the
+    caller is about to see.
+    """
+    for close in (
+        lambda: os.close(read_fd),
+        lambda: os.close(liveness_write_fd),
+        writer.close,
+        proc.kill,
+        lambda: proc.wait(timeout=5),
+        lambda: proc.stdout.close() if proc.stdout is not None else None,
+    ):
+        try:
+            close()
+        except Exception:  # noqa: BLE001 - cleanup on an already-failing path
+            _log.debug("worker spawn cleanup step failed", exc_info=True)
+
+
 def spawn_worker(
     job: WorkerJob,
     *,
-    backend: Any,
+    backend: OrchestrationProgressBackend,
     bus: Any | None,
     on_done: Callable[[WorkerHandle], None] | None = None,
+    timeout_s: float | None = None,
+    inherit_fds: tuple[int, ...] = (),
     _argv: list[str] | None = None,
 ) -> WorkerHandle:
     """Launch ``python -m ghsci.orchestration.worker`` for ``job`` and start its
@@ -265,6 +529,13 @@ def spawn_worker(
     whose write end the API keeps open: if the API dies for any reason the kernel
     closes that end, the worker reads EOF and exits, so it can never orphan while
     holding the project-DB lock. ``WorkerHandle`` owns the write end.
+
+    ``inherit_fds`` are extra descriptors handed to the child and then forgotten by
+    this process. Today that is the launcher's project-database claim: an ``flock``
+    lives on the open file description, so passing the descriptor transfers the
+    claim without a moment's gap and lets the kernel drop it when the worker exits.
+    Deliberately not announced through the environment — the worker never needs to
+    name it, and Python will not close a descriptor it has no object for.
 
     ``_argv`` overrides the worker command (tests use a fake worker process).
     """
@@ -283,19 +554,33 @@ def spawn_worker(
     env["PYTHONFAULTHANDLER"] = "1"
     argv = _argv or [sys.executable, "-m", "ghsci.orchestration.worker"]
 
-    log_path = Path(job.scratch_dir) / f"worker-{job.run_id}.log"
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_file = open(log_path, "ab")  # noqa: SIM115 - closed after Popen dups it
+    # The PARENT picks the diagnostics path, not the worker: only this side knows
+    # whether the durable artifacts location was writable or whether we fell back
+    # to scratch, and the incident record must name the file that actually exists.
+    # The chosen URI is handed to the worker on the job so its envelopes can carry
+    # it (see WorkerJob.diagnostics_log_uri).
+    log_dir, durable = _resolve_diagnostics_dir(job)
+    log_path = log_dir / "worker.log"
+    job = job.model_copy(
+        update={"diagnostics_log_uri": _relative_uri(job, log_dir, durable=durable)}
+    )
+    # stdout/stderr are drained by a PUMP rather than handed to the file directly,
+    # so the retention ceiling is enforced while the worker runs. Handing over an
+    # fd cannot bound anything: a runaway worker fills the disk before it exits,
+    # and this disk also holds every project database.
+    writer = BoundedRotatingWriter(
+        log_path, max_bytes=_LOG_MAX_BYTES, backups=_LOG_BACKUPS
+    )
     spawned = False
     try:
         proc: subprocess.Popen[bytes] = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE,
-            stdout=log_file,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             # Inherit the IPC write end + the liveness READ end. NOT life_w: if the
             # child held a write end, EOF would never fire when the API alone dies.
-            pass_fds=(write_fd, life_r),
+            pass_fds=(write_fd, life_r, *inherit_fds),
             # Own session/process group: insulates the worker from terminal/`make`
             # signals and lets WorkerHandle reap it (and native children) via killpg.
             start_new_session=True,
@@ -309,22 +594,35 @@ def spawn_worker(
         # the liveness WRITE end so it doesn't leak.
         os.close(write_fd)
         os.close(life_r)
-        log_file.close()
         if not spawned:
+            writer.close()
             os.close(life_w)
 
     assert proc.stdin is not None
-    proc.stdin.write(job.model_dump_json().encode("utf-8"))
-    proc.stdin.close()
+    try:
+        proc.stdin.write(job.model_dump_json().encode("utf-8"))
+        proc.stdin.close()
+    except Exception:
+        # The child died before reading its job (broken interpreter, import-time
+        # crash), so the write hits a closed pipe. ``WorkerHandle`` is what
+        # normally owns these — it does not exist yet, so nothing else would
+        # ever release them and each failed spawn would leak an fd pair, a log
+        # file and an unreaped process.
+        _reap_unstarted(proc, read_fd, life_w, writer)
+        raise
 
     handle = WorkerHandle(
+        timeout_s=timeout_s,
         run_id=job.run_id,
+        project_id=job.project_id,
         proc=proc,
         read_fd=read_fd,
         backend=backend,
         bus=bus,
         on_done=on_done,
         liveness_write_fd=life_w,
+        log_writer=writer,
+        diagnostics_log_uri=job.diagnostics_log_uri,
     )
     handle.start()
     return handle
@@ -352,15 +650,68 @@ class WorkerSupervisor:
     ) -> None:
         self._spawn = spawn
         self._workers: dict[RunId, WorkerHandle] = {}
+        # Run ids whose worker is being launched but does not exist yet. See
+        # ``reserve``.
+        self._reserved: set[RunId] = set()
         self._lock = threading.Lock()
 
+    @contextmanager
+    def reserve(self, run_id: RunId) -> Iterator[None]:
+        """Hold ``run_id`` as owning the project database across the launch.
+
+        The launcher releases the API's cached project handle before spawning,
+        so between that release and the worker's own open the file belongs to
+        nobody — and a project-DB read landing there would re-open it read-write
+        in the API and cache it, which is exactly what makes the worker's
+        exclusive open fail and takes the whole ingest down with it.
+
+        The reservation makes ``is_tracked`` true for that window, so such a
+        read is answered ``pipeline_running`` — the answer it gets a moment
+        later anyway. Released on exit; a spawn that raises releases it too, and
+        the handle registered inside the block carries the run from there.
+        """
+        with self._lock:
+            self._reserved.add(run_id)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._reserved.discard(run_id)
+
     def spawn(
-        self, job: WorkerJob, *, backend: GlobalBackend, bus: Any | None
+        self,
+        job: WorkerJob,
+        *,
+        backend: OrchestrationProgressBackend,
+        bus: Any | None,
+        timeout_s: float | None = None,
+        inherit_fds: tuple[int, ...] = (),
+        on_exit: Callable[[WorkerHandle], None] | None = None,
     ) -> WorkerHandle:
         """Spawn + track an apply worker. The handle removes itself from the map
         when its run reaches a terminal state (via the reader thread's
-        ``on_done``)."""
-        handle = self._spawn(job, backend=backend, bus=bus, on_done=self._forget)
+        ``on_done``).
+
+        ``on_exit`` runs after the subprocess has been **reaped**, not when it
+        reports its terminal status. The two moments differ by however long the
+        worker takes to shut down, and in that window it still holds the
+        project database's exclusive writer lock — so anything that opens the
+        project database has to wait for this one, not for the status.
+        """
+
+        def _done(handle: WorkerHandle) -> None:
+            self._forget(handle)
+            if on_exit is not None:
+                on_exit(handle)
+
+        handle = self._spawn(
+            job,
+            backend=backend,
+            bus=bus,
+            on_done=_done,
+            timeout_s=timeout_s,
+            inherit_fds=inherit_fds,
+        )
         with self._lock:
             # Completion-before-registration guard: ``spawn_worker`` starts the
             # reader thread before returning, so a fast worker can fire
@@ -387,11 +738,12 @@ class WorkerSupervisor:
             return self._workers.get(run_id)
 
     def is_tracked(self, run_id: RunId) -> bool:
-        """Whether a live worker for ``run_id`` is currently tracked — i.e. a
-        subprocess holds the project DB read-write. ``project_db_locked`` uses this
-        to decide whether a project-DB read must wait for an in-flight ingest."""
+        """Whether a live worker for ``run_id`` owns the project DB read-write —
+        either registered, or reserved because it is mid-launch (see
+        :meth:`reserve`). ``project_db_locked`` uses this to decide whether a
+        project-DB read must wait for an in-flight ingest."""
         with self._lock:
-            return run_id in self._workers
+            return run_id in self._workers or run_id in self._reserved
 
     def cancel(self, run_id: RunId) -> bool:
         """Cooperatively cancel a tracked worker (SIGTERM its process group, which

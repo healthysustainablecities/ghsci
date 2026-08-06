@@ -1,0 +1,10 @@
+[Unit]
+Description=Probe GHSCI API liveness every 30s (restarts ghsci-api on hang)
+
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=30
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

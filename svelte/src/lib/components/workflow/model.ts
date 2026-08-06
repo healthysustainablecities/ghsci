@@ -1,0 +1,147 @@
+// Words and semantics live in $lib/workflow/vocabulary, paint in
+// $lib/components/ui/status-pill; this module owns only the view types and the
+// one rule for WHICH axis a phase row is showing.
+import {
+	type Condition,
+	freshnessLabel,
+	runLabel,
+	statusCondition
+} from '$lib/workflow/vocabulary';
+
+export type WorkflowPhaseAction = {
+	label: string;
+	disabled?: boolean;
+	title?: string;
+};
+
+export type WorkflowBarAction = {
+	label: string;
+	kind: 'run' | 'cancel';
+	disabled?: boolean;
+};
+
+export type WorkflowPhaseView = {
+	key: string;
+	label: string;
+	status: string;
+	freshness?: string;
+	tasksTotal?: number;
+	tasksSucceeded?: number;
+	warningCount?: number;
+	error?: string | null;
+	/** ISO instants the phase began and stopped executing; each absent until it
+	 *  happens. Same pair as a task carries — {@link runDuration} reads either. */
+	startedAt?: string | null;
+	completedAt?: string | null;
+	tasks?: ReadonlyArray<WorkflowTaskView>;
+	action?: WorkflowPhaseAction | null;
+};
+
+export type WorkflowTaskView = {
+	key: string;
+	label: string;
+	status: string;
+	kind?: string;
+	attempt?: number;
+	startedAt?: string | null;
+	completedAt?: string | null;
+	error?: string | null;
+};
+
+/** A phase row carries two independent facts — what its last execution did, and
+ *  whether its output is usable. Which one the user needs depends on the row:
+ *  while it is executing, the run; once it has settled, the output — EXCEPT when
+ *  the run ended badly, where "Stopped" outranks any verdict about the artefact.
+ *
+ *  This is a selection, not a translation. The predecessor (`settledPhaseStatus`
+ *  on the analysis page) rewrote freshness INTO run-status words so a single
+ *  label table could serve both, which is how `current` came to mean "Complete"
+ *  here and "Ready" on the dashboard. */
+export function phaseState(phase: { status: string; freshness?: string }): {
+	label: string;
+	condition: Condition;
+} {
+	// ONE decision: which axis this row is showing. The label table must follow it.
+	// It used to pick `status` when there was no freshness but still label from the
+	// FRESHNESS table, so a run-status word with no freshness beside it fell through
+	// to the raw enum — "Prepare data not_started" on a project whose analysis state
+	// had not loaded yet.
+	const useRunStatus =
+		EXECUTING.has(phase.status) || ABANDONED.has(phase.status) || !phase.freshness;
+	const source = useRunStatus ? phase.status : phase.freshness;
+	return {
+		label: useRunStatus ? runLabel(source) : freshnessLabel(source),
+		condition: statusCondition(source)
+	};
+}
+
+const EXECUTING = new Set(['ready', 'running', 'cancelling']);
+const ABANDONED = new Set(['failed', 'cancelled']);
+
+/** Freshness values that mean there is no output on disk: never produced, or
+ *  produced and since invalidated. */
+const OUTPUTLESS = new Set(['unavailable', 'missing']);
+
+/** Whether a phase's duration is worth showing beside its status.
+ *
+ *  A duration answers "how long did this take?", which only means something if
+ *  the thing it took that long to make still exists. A phase keeps the
+ *  timestamps of whatever ran last even after its output is invalidated, so a
+ *  row reading "Not available" would trail the runtime of a build that is no
+ *  longer there — the two halves of the row contradicting each other.
+ *
+ *  Follows the same axis choice as {@link phaseState}: while a phase is
+ *  executing the duration is the live timer, and on a run that failed or was
+ *  cancelled it says how long it got before stopping. Both are facts about the
+ *  run rather than claims about an artefact, so both keep their clock. */
+export function showsDuration(phase: { status: string; freshness?: string }): boolean {
+	if (EXECUTING.has(phase.status) || ABANDONED.has(phase.status)) return true;
+	return !phase.freshness || !OUTPUTLESS.has(phase.freshness);
+}
+
+/** Elapsed run time as `m:ss`, or `h:mm:ss` once it has been going an hour.
+ *
+ * These phases routinely run for tens of minutes, so the hour field is not
+ * hypothetical. Sub-second precision is: the value re-renders once a second.
+ * Returns null for a phase that has not started, or a clock/timezone skew that
+ * puts its start in the future — showing a negative or wildly large duration
+ * would be worse than showing none. */
+export function formatElapsed(startedAt: string | null | undefined, now: number): string | null {
+	if (!startedAt) return null;
+	const start = Date.parse(startedAt);
+	if (Number.isNaN(start) || Number.isNaN(now)) return null;
+	const total = Math.floor((now - start) / 1000);
+	if (total < 0) return null;
+	const seconds = String(total % 60).padStart(2, '0');
+	const minutes = Math.floor(total / 60) % 60;
+	const hours = Math.floor(total / 3600);
+	return hours
+		? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
+		: `${minutes}:${seconds}`;
+}
+
+/** Anything the inspector times: a task, or the phase containing it. */
+type Timed = { startedAt?: string | null; completedAt?: string | null };
+
+/** How long it has been running, or how long it took — the same reading either
+ *  way, so a row does not change shape the moment it finishes. Null until it
+ *  starts: a planned task, or a phase still waiting its turn, has no clock. */
+export function runDuration(run: Timed, now: number): string | null {
+	if (!run.startedAt) return null;
+	return formatElapsed(run.startedAt, run.completedAt ? Date.parse(run.completedAt) : now);
+}
+
+/** The wall-clock times behind the duration, for the row's tooltip. The panel is
+ *  384px wide — the duration answers "is this stuck?" inline, and the timestamps
+ *  that answer "when exactly?" stay out of the way until asked for. */
+export function runTimes(run: Timed): string | undefined {
+	const clock = (value: string | null | undefined): string | null => {
+		if (!value) return null;
+		const parsed = new Date(value);
+		return Number.isNaN(parsed.getTime()) ? null : parsed.toLocaleTimeString();
+	};
+	const started = clock(run.startedAt);
+	if (!started) return undefined;
+	const finished = clock(run.completedAt);
+	return finished ? `Started ${started} · Finished ${finished}` : `Started ${started}`;
+}

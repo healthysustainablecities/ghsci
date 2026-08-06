@@ -1,0 +1,276 @@
+import { render } from 'vitest-browser-svelte';
+import { expect, test, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
+
+import WorkflowStatusTestHarness from './WorkflowStatusTestHarness.svelte';
+
+const phases = [
+	{
+		key: 'data_preparation',
+		label: 'Prepare data',
+		status: 'succeeded',
+		freshness: 'current',
+		tasksTotal: 4,
+		tasksSucceeded: 4,
+		action: { label: 'Run data preparation' }
+	},
+	{
+		key: 'indicator_computation',
+		label: 'Compute indicators',
+		status: 'running',
+		freshness: 'missing',
+		tasksTotal: 10,
+		tasksSucceeded: 3,
+		warningCount: 1,
+		tasks: [
+			{
+				key: 'indicator:population',
+				label: 'Population density',
+				status: 'running',
+				attempt: 1
+			}
+		],
+		action: { label: 'Run indicator computation' }
+	},
+	{
+		key: 'report_generation',
+		label: 'Generate report',
+		status: 'unavailable',
+		freshness: 'unavailable',
+		action: {
+			label: 'Run report generation',
+			disabled: true,
+			title: 'Report generation is not implemented in this version'
+		}
+	}
+];
+
+// A settled phase row answers "is this output usable?", not "did the run end?".
+// The bar used to answer the second question with a word borrowed from the first,
+// which is why `current` had to be rewritten into the run-status space before it
+// could be labelled at all.
+test('a settled phase reports its output, not its run', async () => {
+	const screen = render(WorkflowStatusTestHarness, { phases: [phases[0]] });
+	await expect.element(screen.getByText('Up to date')).toBeInTheDocument();
+	// "Complete" belongs to the task tier now — a run finishing is a different
+	// fact from an artefact being usable, and one word for both is the bug.
+	expect(screen.getByText('Complete').query()).toBeNull();
+	expect(screen.getByText('current').query()).toBeNull();
+});
+
+test('a settled phase whose output was invalidated says so', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [{ ...phases[0], freshness: 'stale' }]
+	});
+	await expect.element(screen.getByText('Out of date')).toBeInTheDocument();
+});
+
+// Freshness is a verdict about an artefact and cannot describe a run that never
+// produced one; a stopped phase says stopped whatever its stale output claims.
+test('a stopped run outranks the freshness verdict', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [{ ...phases[0], status: 'failed', freshness: 'current' }]
+	});
+	await expect.element(screen.getByText('Stopped')).toBeInTheDocument();
+	expect(screen.getByText('Up to date').query()).toBeNull();
+});
+
+test('shows compact active-phase progress and opens reusable details', async () => {
+	const onPhaseAction = vi.fn();
+	const screen = render(WorkflowStatusTestHarness, {
+		phases,
+		onPhaseAction
+	});
+
+	const bar = screen.getByTestId('workflow-status-bar');
+	await expect.element(bar.getByText('3/10')).toBeInTheDocument();
+	await expect
+		.element(bar.getByRole('progressbar', { name: 'Compute indicators overall phase progress' }))
+		.toHaveAttribute('aria-valuenow', '30');
+
+	await bar.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect.element(details).toBeInTheDocument();
+	await expect.poll(() => screen.getByRole('dialog').elements()).toHaveLength(0);
+	await expect.element(details.getByText('3 of 10 tasks')).toBeInTheDocument();
+	await expect.element(details.getByText('1 warning')).toBeInTheDocument();
+	await expect.element(details.getByText('Population density')).toBeInTheDocument();
+	// "Attempt 1" is what every row said before it had anything to say. A first
+	// attempt is the normal case, so silence is the correct report.
+	await expect
+		.element(
+			details
+				.getByRole('list', { name: 'Compute indicators tasks' })
+				.getByText('Running', { exact: true })
+		)
+		.toBeInTheDocument();
+
+	await details.getByRole('button', { name: 'Run indicator computation' }).click();
+	expect(onPhaseAction).toHaveBeenCalledWith('indicator_computation');
+
+	await userEvent.keyboard('{Escape}');
+	await expect.poll(() => screen.getByTestId('workflow-inspector').elements()).toHaveLength(0);
+});
+
+test('one split control offers the complete workflow and every lifecycle phase', async () => {
+	const onPhaseAction = vi.fn();
+	const onAction = vi.fn();
+	const screen = render(WorkflowStatusTestHarness, {
+		phases,
+		action: { label: 'Run workflow', kind: 'run' },
+		onAction,
+		onPhaseAction
+	});
+
+	await expect.element(screen.getByRole('button', { name: 'Run workflow' })).toBeInTheDocument();
+	await screen.getByRole('button', { name: 'Choose workflow run' }).click();
+	await expect
+		.element(screen.getByRole('menuitem', { name: /run complete workflow/i }))
+		.toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('menuitem', { name: /run data preparation/i }))
+		.toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('menuitem', { name: /run indicator computation/i }))
+		.toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('menuitem', { name: /run report generation/i }))
+		.toHaveAttribute('data-disabled');
+
+	await screen.getByRole('menuitem', { name: /run data preparation/i }).click();
+	expect(onPhaseAction).toHaveBeenCalledWith('data_preparation');
+});
+
+test('keeps the primary workflow command beside compact progress', async () => {
+	const onAction = vi.fn();
+	const screen = render(WorkflowStatusTestHarness, {
+		phases,
+		action: { label: 'Cancel', kind: 'cancel' },
+		onAction
+	});
+
+	await screen.getByRole('button', { name: 'Cancel' }).click();
+	expect(onAction).toHaveBeenCalledOnce();
+	expect(screen.getByRole('button', { name: 'Choose workflow run' }).query()).toBeNull();
+	await expect
+		.element(screen.getByRole('progressbar', { name: 'Compute indicators overall phase progress' }))
+		.toBeInTheDocument();
+});
+
+// The running phase is the one thing a glance at the bar has to answer. It used
+// to say so with a pulsing coloured dot, which reads as a status, not as work in
+// flight; the spinner is the same one the top-bar run pill uses.
+test('the executing phase spins and shows how long it has been running', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [{ ...phases[1], startedAt: new Date(Date.now() - 92_000).toISOString() }]
+	});
+	await expect.element(screen.getByText('1:32')).toBeInTheDocument();
+	expect(document.querySelectorAll('.animate-spin')).toHaveLength(1);
+});
+
+// A phase that has not started has no start instant to count from, and an
+// invented one (the client stamping "now" on first sight) would restart at zero
+// on every reload of a run already an hour in.
+test('a phase with no server start instant shows no timer', async () => {
+	const screen = render(WorkflowStatusTestHarness, { phases: [phases[1]] });
+	await expect.element(screen.getByText('3/10')).toBeInTheDocument();
+	expect(screen.getByText(/^\d+:\d\d$/).query()).toBeNull();
+});
+
+// What a task row owes the user watching a half-hour data preparation: how long
+// this step has been going, and — only when it is not the normal case — that it
+// is being retried.
+test('a task row reports its duration, and its attempt only on a retry', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[1],
+				tasks: [
+					{
+						key: 'loader:osm',
+						label: 'OpenStreetMap extract',
+						status: 'running',
+						attempt: 2,
+						startedAt: new Date(Date.now() - 45_000).toISOString()
+					},
+					{
+						key: 'loader:region',
+						label: 'Study region',
+						status: 'succeeded',
+						attempt: 1,
+						startedAt: '2026-08-04T10:00:00+00:00',
+						completedAt: '2026-08-04T10:00:12+00:00'
+					}
+				]
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect.element(details.getByText('Running · 0:45 · Attempt 2')).toBeInTheDocument();
+	await expect.element(details.getByText('Complete · 0:12')).toBeInTheDocument();
+});
+
+// A task row says what this task is doing and how long it has taken. Everything
+// else the panel already answers one level up: "Optional" restated the kind on a
+// succeeded row, and on a failed one it narrated an outcome visible in the phase
+// row above it.
+test('a task row says its status and its duration, and nothing else', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[1],
+				tasks: [
+					{
+						key: 'bad',
+						label: 'Access to convenience',
+						status: 'failed',
+						startedAt: '2026-08-04T10:00:00+00:00',
+						completedAt: '2026-08-04T10:00:04+00:00'
+					}
+				]
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect.element(details.getByText('Stopped · 0:04')).toBeInTheDocument();
+	expect(details.getByText(/Optional|stop the run/).query()).toBeNull();
+});
+
+// Same total the inspector shows, on the bar itself — so "how long did indicators
+// take last time" does not cost a panel open.
+test('a settled phase trails its total run time in the bar', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[0],
+				startedAt: '2026-08-04T10:00:00+00:00',
+				completedAt: '2026-08-04T10:04:32+00:00'
+			}
+		]
+	});
+
+	const bar = screen.getByTestId('workflow-status-bar');
+	await expect.element(bar.getByText('4:32')).toBeInTheDocument();
+});
+
+// The phase's own total. Its task rows carried durations, but adding eight of
+// them up is not a total — the gaps between tasks belong to the phase too.
+test('a settled phase reports how long it took', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[0],
+				startedAt: '2026-08-04T10:00:00+00:00',
+				completedAt: '2026-08-04T10:04:32+00:00'
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect.element(details.getByText('4 of 4 tasks completed · 4:32')).toBeInTheDocument();
+});

@@ -1,9 +1,10 @@
 """Tier 2 — region-grain reporting covariates (indicator-unification Phase 3).
 
-Covers the four ``covariates.py`` indicators (``pop_per_sqkm``,
-``intersection_count``, ``intersections_per_sqkm``, ``urban_sample_point_count``)
-and pins the **final unified catalog count = 52**. The covariates clip to the
-unbuffered analysis region; these tests exercise that clip directly.
+Covers the ``covariates.py`` indicators (``pop_per_sqkm``, ``region_population``,
+``region_area_sqkm``, ``intersection_count``, ``intersections_per_sqkm``,
+``urban_sample_point_count``, and the grid-grain ``grid_sample_point_count``) and pins
+the **final unified catalog count = 55**. The region covariates clip to the unbuffered
+analysis region; these tests exercise that clip directly.
 """
 
 from __future__ import annotations
@@ -23,12 +24,17 @@ import shapely.wkb
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins.covariates import (
     IntersectionCountParams,
+    compute_grid_sample_point_count,
     compute_intersection_count,
     compute_intersections_per_sqkm,
     compute_pop_per_sqkm,
+    compute_region_area_sqkm,
+    compute_region_population,
     compute_urban_sample_point_count,
 )
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+from ghsci.roi._geometry import geodesic_area_km2
+from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.ids import (
     DataSourceId,
     FeatureTypeId,
@@ -78,15 +84,16 @@ def _feat(
 
 
 class _Obs:
-    """Minimal observation row — the kernel reads ``.value_numeric`` only."""
+    """Minimal observation row — the kernel reads ``.value_numeric`` and, to look up
+    the cell's coverage fraction, ``.feature_id``."""
 
-    def __init__(self, value_numeric: float | None) -> None:
-        self.feature_id = uuid4()
+    def __init__(self, value_numeric: float | None, feature_id: Any = None) -> None:
+        self.feature_id = feature_id or uuid4()
         self.value_numeric = value_numeric
 
 
 def _network_sentinel(graph: Any, tmp_path: Path) -> FeatureRow:
-    from ghsci.loaders.builtins._network_io import write_network_parquet
+    from ghsci.spatial.network_io import write_network_parquet
 
     nodes_path = tmp_path / "nodes.parquet"
     edges_path = tmp_path / "edges.parquet"
@@ -127,11 +134,13 @@ def _all_specs() -> list[Any]:
     return indicator_registry.all_specs()
 
 
-def test_final_unified_catalog_count_is_52() -> None:
+def test_final_unified_catalog_count_is_55() -> None:
     """The unified catalog: 34 (post-Phase-1) + 14 grid/city promotions
-    (Phase 2) + 4 region covariates (Phase 3) = 52, with zero ``__legacy``."""
+    (Phase 2) + 4 region covariates (Phase 3) + 3 legacy-parity adds
+    (``region_population``, ``region_area_sqkm``, ``grid_sample_point_count``)
+    = 55, with zero ``__legacy``."""
     specs = _all_specs()
-    assert len(specs) == 52
+    assert len(specs) == 55
     assert not [s for s in specs if "__legacy" in s.slug]
 
 
@@ -139,6 +148,8 @@ def test_covariates_register_region_grain() -> None:
     _all_specs()
     expected = {
         "pop_per_sqkm": "people_per_km2",
+        "region_population": "people",
+        "region_area_sqkm": "km2",
         "intersection_count": "count",
         "intersections_per_sqkm": "intersections_per_km2",
         "urban_sample_point_count": "count",
@@ -151,6 +162,23 @@ def test_covariates_register_region_grain() -> None:
         # Every covariate reads the region feature so it can clip to the
         # unbuffered analysis region.
         assert "region" in spec.inputs
+
+
+def test_grid_sample_point_count_registers_grid_grain_in_shared_family() -> None:
+    _all_specs()
+    spec = indicator_registry.get_spec("grid_sample_point_count")
+    assert spec.result_grain == "grid_cell"
+    assert spec.computation_kind == "direct"
+    assert spec.unit == "count"
+    # Grouped by the materialised sample_point -> grid_cell containment edge; no network
+    # input, so no reprojection.
+    assert spec.inputs["pts"].grouped_by == "grid_cell"
+    assert "network" not in spec.inputs
+    # One concept at two grains: shares its metric_family with the region twin.
+    assert spec.metric_family == "sample_point_count"
+    assert indicator_registry.get_spec("urban_sample_point_count").metric_family == (
+        "sample_point_count"
+    )
 
 
 def test_intersection_covariates_default_to_legacy_tolerance() -> None:
@@ -177,15 +205,112 @@ def test_pop_per_sqkm_sums_grouped_population_over_region_area() -> None:
         )
         / 1_000_000.0
     )
+    c0, c1 = uuid4(), uuid4()
     inputs = {
         "region": [region],
         # grouped_by="region" → dict[region_id, list[obs]].
-        "pop": {region.id: [_Obs(600.0), _Obs(400.0), _Obs(None)]},
+        "pop": {region.id: [_Obs(600.0, c0), _Obs(400.0, c1)]},
+        # cell_overlap is ALSO grouped_by="region": it is the containment set, so it
+        # names every cell in the region. Both lie wholly inside, so the coverage
+        # weighting is a no-op and the regional population is the plain sum.
+        "cell_overlap": {region.id: {c0: 1.0, c1: 1.0}},
     }
     rows = list(compute_pop_per_sqkm(None, inputs, None))
     assert len(rows) == 1
     assert rows[0].feature_id == region.id
     assert rows[0].value == pytest.approx(1000.0 / area_km2)
+
+
+def test_pop_per_sqkm_weights_boundary_cells_by_coverage() -> None:
+    """Regional population is Σ(population_total × analysis_region_overlap_fraction).
+
+    A cell 30 % inside the region brings 30 % of its people — not all of them (the old
+    rule, for anything ≥10 %), and not none of them (the old rule, below 10 %)."""
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    area_km2 = geodesic_area_km2(
+        shapely.wkb.loads(bytes.fromhex(region.geometry_wkb_hex))
+    )
+    inside, boundary, sliver = uuid4(), uuid4(), uuid4()
+    inputs = {
+        "region": [region],
+        "pop": {
+            region.id: [
+                _Obs(1000.0, inside),
+                _Obs(1000.0, boundary),
+                _Obs(1000.0, sliver),
+            ]
+        },
+        "cell_overlap": {region.id: {inside: 1.0, boundary: 0.3, sliver: 0.05}},
+    }
+    rows = list(compute_pop_per_sqkm(None, inputs, None))
+    # 1000·1.0 + 1000·0.3 + 1000·0.05 = 1350 people, NOT 3000 (all-in) and NOT 1300
+    # (the 5 % sliver silently dropped).
+    assert rows[0].value == pytest.approx(1350.0 / area_km2)
+    assert rows[0].lineage_json["population_boundary_method"] == (
+        "geodesic_fractional_cell_coverage"
+    )
+
+
+def test_pop_per_sqkm_raises_when_a_contributing_cell_has_no_coverage() -> None:
+    """A cell whose overlap fraction is missing cannot be apportioned. Treating the
+    absence as 1.0 would over-count it; as 0.0 would erase it. Neither is a guess worth
+    making silently."""
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    cell = uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        "pop": {region.id: [_Obs(1000.0, cell)]},
+        # The cell IS in the region (it has an edge) but carries no fraction.
+        "cell_overlap": {region.id: {cell: None}},
+    }
+    with pytest.raises(PreconditionFailedError, match="no usable"):
+        list(compute_pop_per_sqkm(None, inputs, None))
+
+
+def test_pop_per_sqkm_raises_when_a_contained_cell_has_no_population() -> None:
+    """A scenario ``observation_remove`` must not quietly shrink the city.
+
+    This is the case the old kernel *structurally could not see*: it iterated the
+    observations it had, so a removed observation simply never appeared, and looked
+    exactly like a cell that was never in the region. Driving the loop from the
+    containment set means the cell is present, its population is absent, and that is an
+    error — missing is not zero.
+    """
+    region = _feat(
+        "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
+    )
+    present, removed = uuid4(), uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        # `removed` is in the region (it has an edge) but its observation is gone.
+        "pop": {region.id: [_Obs(600.0, present)]},
+        "cell_overlap": {region.id: {present: 1.0, removed: 1.0}},
+    }
+    with pytest.raises(PreconditionFailedError, match="no population observation"):
+        list(compute_pop_per_sqkm(None, inputs, None))
+
+
+def test_pop_per_sqkm_raises_on_a_null_population() -> None:
+    """A null population observation is unknown, not zero — the old kernel skipped it."""
+    region = _feat(
+        "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
+    )
+    cell = uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        "pop": {region.id: [_Obs(None, cell)]},
+        "cell_overlap": {region.id: {cell: 1.0}},
+    }
+    with pytest.raises(PreconditionFailedError, match="no population observation"):
+        list(compute_pop_per_sqkm(None, inputs, None))
 
 
 def test_pop_per_sqkm_picks_unbuffered_region_only() -> None:
@@ -195,9 +320,11 @@ def test_pop_per_sqkm_picks_unbuffered_region_only() -> None:
     buffered = _feat(
         "region", sg.box(-1, -1, 1, 1), source_record_ref="project_region_buffered"
     )
+    c_in, c_buf = uuid4(), uuid4()
     inputs = {
         "region": [buffered, unbuffered],
-        "pop": {unbuffered.id: [_Obs(500.0)], buffered.id: [_Obs(9999.0)]},
+        "pop": {unbuffered.id: [_Obs(500.0, c_in)], buffered.id: [_Obs(9999.0, c_buf)]},
+        "cell_overlap": {unbuffered.id: {c_in: 1.0}, buffered.id: {c_buf: 1.0}},
     }
     rows = list(compute_pop_per_sqkm(None, inputs, None))
     assert len(rows) == 1
@@ -208,7 +335,7 @@ def test_pop_per_sqkm_emits_nothing_when_no_population() -> None:
     region = _feat(
         "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
     )
-    inputs: dict[str, Any] = {"region": [region], "pop": {}}
+    inputs: dict[str, Any] = {"region": [region], "pop": {}, "cell_overlap": {}}
     assert list(compute_pop_per_sqkm(None, inputs, None)) == []
 
 
@@ -296,6 +423,39 @@ def test_intersection_count_clips_to_region(tmp_path: Path) -> None:
     assert rows[0].value == 1  # only the inside degree-4 node; outside excluded
 
 
+def test_intersection_count_consolidates_cluster_centroids(tmp_path: Path) -> None:
+    """With a real tolerance the covariate counts consolidated cluster CENTROID
+    points inside the region (legacy semantics) — two nearby intersections are
+    one intersection; disabling consolidation counts both."""
+    from tests._support.network_graphs import two_centre_cluster_graph
+
+    # Offset the cluster to (10, 10) so it sits inside the reprojected region.
+    graph = two_centre_cluster_graph(origin=(10.0, 10.0))
+    sentinel = _network_sentinel(graph, tmp_path)
+    # 4326 region reprojected into the metric graph CRS by the covariate;
+    # 0.002° ≈ 222 m at the equator → covers the whole cluster.
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.002, 0.002),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    inputs = {"region": [region], "network": [sentinel]}
+
+    consolidated = list(
+        compute_intersection_count(
+            None, inputs, IntersectionCountParams(intersection_count_tolerance_m=12.0)
+        )
+    )
+    assert consolidated[0].value == 1  # merged cluster → one centroid point
+
+    degree_based = list(
+        compute_intersection_count(
+            None, inputs, IntersectionCountParams(intersection_count_tolerance_m=None)
+        )
+    )
+    assert degree_based[0].value == 2  # both degree-≥3 centres count
+
+
 def test_intersections_per_sqkm_divides_by_region_area(tmp_path: Path) -> None:
     graph = _intersection_graph()
     sentinel = _network_sentinel(graph, tmp_path)
@@ -320,3 +480,86 @@ def test_intersections_per_sqkm_divides_by_region_area(tmp_path: Path) -> None:
     assert len(rows) == 1
     assert rows[0].value == pytest.approx(1 / area_km2)
     assert math.isfinite(rows[0].value)
+
+
+# ---- region_area_sqkm ------------------------------------------------
+
+
+def test_region_area_sqkm_is_geodesic_area_of_unbuffered_region() -> None:
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    expected = geodesic_area_km2(
+        shapely.wkb.loads(bytes.fromhex(region.geometry_wkb_hex))
+    )
+    rows = list(compute_region_area_sqkm(None, {"region": [region]}, None))
+    assert len(rows) == 1
+    assert rows[0].feature_id == region.id
+    assert rows[0].value == pytest.approx(expected)
+
+
+# ---- region_population + the pop_per_sqkm invariant ------------------
+
+
+def _pop_region_inputs() -> tuple[FeatureRow, dict[str, Any]]:
+    """A region with one wholly-inside cell (1.0) and one boundary cell (0.3)."""
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    inside, boundary = uuid4(), uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        "pop": {region.id: [_Obs(1000.0, inside), _Obs(1000.0, boundary)]},
+        "cell_overlap": {region.id: {inside: 1.0, boundary: 0.3}},
+    }
+    return region, inputs
+
+
+def test_region_population_is_coverage_weighted_sum() -> None:
+    region, inputs = _pop_region_inputs()
+    rows = list(compute_region_population(None, inputs, None))
+    assert len(rows) == 1
+    assert rows[0].feature_id == region.id
+    assert rows[0].value == pytest.approx(1000.0 * 1.0 + 1000.0 * 0.3)
+
+
+def test_region_population_over_area_equals_pop_per_sqkm() -> None:
+    """Load-bearing invariant: region_population / region_area_sqkm == pop_per_sqkm
+    (all three share the coverage-weighted numerator)."""
+    region, inputs = _pop_region_inputs()
+    pop_total = list(compute_region_population(None, inputs, None))[0].value
+    area = list(compute_region_area_sqkm(None, {"region": [region]}, None))[0].value
+    density = list(compute_pop_per_sqkm(None, inputs, None))[0].value
+    assert pop_total / area == pytest.approx(density)
+
+
+def test_region_population_emits_no_row_when_no_contained_cells() -> None:
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    inputs = {"region": [region], "pop": {}, "cell_overlap": {}}
+    assert list(compute_region_population(None, inputs, None)) == []
+
+
+# ---- grid_sample_point_count ----------------------------------------
+
+
+def test_grid_sample_point_count_emits_zero_for_empty_cells() -> None:
+    """Every current cell yields a row; an empty cell (absent from the grouped dict)
+    must emit ``0``, not be omitted."""
+    full = _feat("grid_cell", sg.box(0.0, 0.0, 0.01, 0.01))
+    empty = _feat("grid_cell", sg.box(0.01, 0.0, 0.02, 0.01))
+    # grouped_by="grid_cell" resolves to a dict keyed ONLY by cells with ≥1 child.
+    pts = {full.id: [object(), object(), object()]}
+    inputs = {"cells": [full, empty], "pts": pts}
+    rows = {
+        r.feature_id: r.value
+        for r in compute_grid_sample_point_count(None, inputs, None)
+    }
+    assert rows == {full.id: 3, empty.id: 0}

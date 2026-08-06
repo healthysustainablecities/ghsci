@@ -46,6 +46,17 @@ _GLOBAL_LOCK = threading.RLock()
 _local = threading.local()
 
 
+def _is_no_active_transaction(exc: BaseException) -> bool:
+    """Whether a failed ROLLBACK simply had nothing to roll back.
+
+    DuckDB says ``cannot rollback - no transaction is active`` when the
+    transaction was already resolved — by a nested ``atomic()`` block, or by
+    DuckDB auto-aborting. That is a KNOWN state, not an uncertain one, so it
+    must not be treated as grounds for poisoning the connection.
+    """
+    return isinstance(exc, duckdb.Error) and "no transaction is active" in str(exc)
+
+
 def serialization_lock(con: object = None) -> threading.RLock:
     """The process-wide DuckDB serialization lock.
 
@@ -95,22 +106,72 @@ def atomic(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
                     con.execute("ROLLBACK")
                 except duckdb.Error:
                     # No transaction was active — expected; ignore.
+                    #
+                    # Deliberately NARROW (duckdb.Error, not Exception), unlike
+                    # the failure-path rollback below. This one ENTERS a new
+                    # block: on a poisoned connection it raises
+                    # DatabaseInvalidatedError, which is not a duckdb.Error and
+                    # so escapes here — the intended fail-fast, refusing to open
+                    # a transaction on a dead instance. Widening this catch to
+                    # Exception would silently swallow that and let the block
+                    # proceed.
                     pass
                 con.execute("BEGIN")
             try:
                 yield
                 if is_outer:
                     con.execute("COMMIT")
-            except Exception:
+            except Exception as exc:
+                rollback_failed = False
                 if is_outer:
                     try:
                         con.execute("ROLLBACK")
-                    except duckdb.Error:
-                        # Best-effort — connection state is the caller's
-                        # problem at this point; raising the original
-                        # exception is more useful than masking it.
-                        pass
-                raise
+                    except Exception as rollback_exc:  # noqa: BLE001
+                        # The rollback's own failure is EVIDENCE, never the error
+                        # the caller sees. Catching Exception (not duckdb.Error)
+                        # matters: on a poisoned connection this raises
+                        # DatabaseInvalidatedError, which is not a duckdb.Error,
+                        # and a narrower catch would let it REPLACE the original
+                        # failure being reported.
+                        #
+                        # But "the rollback raised" is NOT the same as "the
+                        # transaction state is unknown". A nested atomic() block
+                        # (or DuckDB's own auto-abort) may already have resolved
+                        # the transaction, so the outer rollback reports
+                        # "cannot rollback - no transaction is active". That
+                        # state is perfectly well known — there simply isn't one
+                        # — and treating it as uncertain would poison a healthy
+                        # connection on every nested failure.
+                        rollback_failed = not _is_no_active_transaction(rollback_exc)
+                        exc.add_note(
+                            "rollback also failed: "
+                            f"{type(rollback_exc).__name__}: {rollback_exc}"
+                        )
+                # Poison ONLY on uncertain transaction state — the one condition
+                # this block uniquely knows about.
+                #
+                # It deliberately does NOT classify ``exc`` itself. The
+                # classifier walks ``__context__``, and inside an ``except``
+                # handler Python sets ``__context__`` to the exception being
+                # handled — so an ``atomic()`` block opened while handling a
+                # PROJECT-database fatal would see that fatal in its chain and
+                # poison the GLOBAL connection, which is perfectly healthy.
+                # Recording why one database died would then kill the database
+                # holding the record.
+                #
+                # Nothing is lost: a genuine fatal is already poisoned by
+                # ``ThreadSafeConnection._invoke_native``, on exactly the
+                # connection whose statement produced it. This clause only adds
+                # the case DuckDB cannot report — a ROLLBACK that failed, leaving
+                # a transaction state we can no longer name.
+                if rollback_failed:
+                    poison = getattr(con, "poison", None)
+                    if callable(poison):
+                        # No-ops on a raw connection: MigrationRunner runs before
+                        # any ThreadSafeConnection exists, and there the open
+                        # itself fails, which is the correct outcome.
+                        poison(f"rollback failed; transaction state unknown: {exc}")
+                raise  # always the ORIGINAL
         finally:
             if depth == 0:
                 _local.depth.pop(cid, None)

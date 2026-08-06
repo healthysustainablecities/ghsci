@@ -3,10 +3,10 @@
 # + 5 (e2e) + 6 (data-quality, runtime).
 
 .PHONY: help
-.PHONY: test-decorator test-unit test-contract test-integration test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations test-parity
-.PHONY: lint type-check install-dev py shell
-.PHONY: dev run stop dump-openapi generate-api
+.PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
+.PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
+.PHONY: lint type-check install-dev py shell reseed-examples reset-data
+.PHONY: build dev run stop dump-openapi generate-api test-web-e2e
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
@@ -16,11 +16,13 @@
 # python's older DuckDB). Overridable so CI — which `pip install`s into the
 # runner's python, not a `.venv` — can run the same targets with `PY=python`.
 PY ?= .venv/bin/python
+PYTEST_ARGS ?=
+PYTEST_PARALLEL ?= -n auto --dist=worksteal -p no:benchmark
 
 help:
 	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
 	@echo ""
-	@echo "  test-fast        Tier 1+2+3 (~60 s; every commit cadence)"
+	@echo "  test-fast        Tier 1+2+3 (every commit; <10 min CI target)"
 	@echo "  test-pre-merge   + Tier 4 (~15 min; pre-merge cadence)"
 	@echo "  test-all         + Tier 5 (~30 min; nightly / release cadence)"
 	@echo ""
@@ -28,10 +30,9 @@ help:
 	@echo "  test-unit        Tier 2 only — kernel-only unit tests"
 	@echo "  test-contract    Tier 3 only — repository contract tests"
 	@echo "  test-integration Tier 4 only — loader integration tests"
+	@echo "  test-network     live upstream smoke tests (explicit / scheduled)"
 	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
 	@echo "  test-perf        performance / benchmark tests"
-	@echo "  test-parity      Las Palmas legacy-v0 parity (slow; needs"
-	@echo "                   /Users/rschifan/Desktop/projects/global-indicators/)"
 	@echo ""
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
@@ -40,31 +41,41 @@ help:
 	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
 	@echo "  shell            open a subshell with the venv activated"
 	@echo ""
-	@echo "  dev              API (auto-reload) + Vite dev server (http://localhost:5173)"
-	@echo "  run              built API + SvelteKit node server (http://localhost:3000)"
+	@echo "  build            build the SPA into svelte/build (prerequisite for run)"
+	@echo "  dev              API (auto-reload) + Vite dev server (http://localhost:5180)"
+	@echo "  run              built API serving the SPA too (http://localhost:8000)"
 	@echo "  stop             kill the dev/run stack (uvicorn + vite) + orphaned workers"
 
 # --- per-tier targets -------------------------------------------------------
 
 test-decorator:
-	$(PY) -m pytest -q -m decorator tests/decorator
+	$(PY) -m pytest -q -p no:benchmark -m decorator tests/decorator $(PYTEST_ARGS)
 
-# -n auto parallelizes across cores (pytest-xdist), amortizing the per-test
-# ephemeral-DuckDB setup. Each test gets a unique tmp_path and workers are
-# separate processes, so temp-file backends + module-global registries are
-# isolated. (test-decorator stays serial — too small to beat worker startup;
-# test-perf stays serial — benchmarks need timing isolation.)
+# xdist parallelizes across cores, amortizing the per-test ephemeral-DuckDB
+# setup. Work stealing matters because native geospatial tests have a much
+# longer tail than pure unit tests; the default scheduler left one worker
+# processing raster cases after the other had gone idle. Each test still gets
+# a unique tmp_path and workers are separate processes, so temp-file backends
+# and module-global registries remain isolated. The benchmark plugin is loaded
+# only by test-perf: loading it under xdist emits warnings and adds no coverage.
+# test-decorator stays serial because it is too small to beat worker startup.
 test-unit:
-	$(PY) -m pytest -q -n auto -m unit tests/unit
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m unit tests/unit $(PYTEST_ARGS)
 
 test-contract:
-	$(PY) -m pytest -q -n auto -m contract tests/contract
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m contract tests/contract $(PYTEST_ARGS)
 
 test-integration:
-	$(PY) -m pytest -q -n auto -m integration tests/integration
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m "integration and not network" tests/integration $(PYTEST_ARGS)
+
+# Live upstream availability is not a deterministic code-correctness gate. Keep
+# it explicit and serial to avoid multiplying large downloads or load against
+# public providers; the scheduled network workflow exercises it independently.
+test-network:
+	GHSCI_NET_TESTS=1 $(PY) -m pytest -q -p no:benchmark -m network tests/integration $(PYTEST_ARGS)
 
 test-e2e:
-	$(PY) -m pytest -q -n auto -m e2e tests/e2e
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m e2e tests/e2e $(PYTEST_ARGS)
 
 test-perf:
 	@mkdir -p reports/benchmarks
@@ -74,17 +85,18 @@ test-perf:
 	  --benchmark-sort=mean \
 	  --benchmark-json=reports/benchmarks/$(shell date +%Y%m%d_%H%M%S).json
 
+# Peak-memory pass. tracemalloc costs ~4x wall-clock and reorders the ranking,
+# so it is opt-in and IGNORE THE TIMINGS from this run — use test-perf for those.
+test-perf-memory:
+	@mkdir -p reports/benchmarks
+	GHSCI_BENCH_MEMORY=1 $(PY) -m pytest -q -m performance tests/perf \
+	  --benchmark-only \
+	  --benchmark-json=reports/benchmarks/mem_$(shell date +%Y%m%d_%H%M%S).json
+
 # Compare any two committed benchmark JSON files. Usage:
 #   make test-perf-compare A=reports/benchmarks/20260101.json B=reports/benchmarks/20260201.json
 test-perf-compare:
 	$(PY) -m pytest_benchmark compare $(A) $(B)
-
-# Las Palmas legacy-v0 parity harness — opt-in, requires the
-# /Users/rschifan/Desktop/projects/global-indicators/ checkout (+ the reference
-# outputs at /Users/rschifan/Desktop/projects/ghsci-example/). See
-# docs/architecture/M10_LEGACY_PARITY_PLAN.md.
-test-parity:
-	$(PY) -m pytest -q -m "parity or parity_harness" tests/parity
 
 # Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
 # invariants suite. Acceptance gate for M3.
@@ -95,7 +107,8 @@ test-performance: test-perf
 
 # --- cadence targets --------------------------------------------------------
 
-# Every commit: tier 1+2+3, ≤ 60 s.
+# Every commit locally: tier 1+2+3. CI runs the independent unit and contract
+# gates concurrently and targets a sub-10-minute critical path.
 test-fast: test-decorator test-unit test-contract
 
 # Pre-merge: + tier 4, ≤ 15 min.
@@ -127,6 +140,26 @@ py:
 shell:
 	@. .venv/bin/activate && exec $${SHELL:-bash}
 
+# Force a reconcile of the built-in example fixtures (Las Palmas) into the local
+# DB — seed if absent, heal the draft to the frozen definition, wipe data built
+# from a superseded config. Run after editing the example's code. Stop any API
+# against the same data_dir first (DuckDB is single-writer per file).
+reseed-examples:
+	@$(PY) scripts/reseed_examples.py
+
+# Weekly closed-beta report over the SQLite control plane (see FEEDBACK.md).
+# Read-only and WAL-safe, so it runs against a live instance:
+#   make beta-report BETA_ARGS="--data-dir /opt/ghsci/data"
+beta-report:
+	@$(PY) -m scripts.beta_report $(BETA_ARGS)
+
+# Offline PHYSICAL reset — delete ALL persisted storage (global DB file, project
+# DBs, artifacts, downloads, scratch, staging, uploads, lineage) while the API +
+# workers are STOPPED. Irreversible. Dry-runs without args; pass --yes to proceed:
+#   make reset-data RESET_ARGS="--yes"
+reset-data:
+	@$(PY) scripts/reset_data.py $(RESET_ARGS)
+
 # --- run / deploy (vertical-slice walking skeleton) -------------------------
 # Prereqs: an active venv (`pip install -e .`) and Node on PATH.
 # `dev`/`run` create .env from the template on first run, load it, ensure the
@@ -136,8 +169,17 @@ shell:
 .env:
 	@cp .env.example .env && echo "Created .env from .env.example — edit as needed."
 
+# Build the SPA into svelte/build — what `run` serves. Kept separate from `run`
+# rather than made a prerequisite: a rebuild is seconds of Vite you don't want on
+# every restart, and `run` already fails loudly on a missing build
+# (GHSCI_SERVER__SERVE_FRONTEND=true), so a forgotten build cannot pass silently.
+build:
+	npm --prefix svelte run build
+
 # Fast dev inner loop: API (auto-reload) + Vite dev server (proxies /api). No
-# build needed — open the Vite URL it prints (http://localhost:5173).
+# build needed — open the Vite URL it prints (http://localhost:5180; the port is
+# pinned with strictPort in svelte/vite.config.ts so a clash fails loudly rather
+# than drifting to another project's dev server).
 dev: .env
 	@set -a; . ./.env; set +a; \
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
@@ -146,14 +188,19 @@ dev: .env
 	npm --prefix svelte run dev & \
 	wait
 
-# Built single-origin run: API + SvelteKit node server (which proxies /api).
-# Run `cd svelte && npm run build` first, then open http://localhost:3000.
+# Built run: ONE process. FastAPI serves the built SPA as well as the API, so
+# there is no Node server and no proxy hop. Run `make build` first, then open
+# http://localhost:8000.
+#
+# SERVE_FRONTEND=true makes a missing or unbuilt frontend a startup failure
+# rather than a healthy API with no UI — which is what you want from a target
+# whose entire purpose is to serve the UI.
 run: .env
 	@set -a; . ./.env; set +a; \
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
 	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
+	GHSCI_SERVER__FRONTEND_DIR=svelte/build GHSCI_SERVER__SERVE_FRONTEND=true \
 	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 & \
-	node svelte/build & \
 	wait
 
 # Stop a running dev/run stack AND any orphaned apply workers (which otherwise
@@ -175,3 +222,9 @@ dump-openapi:
 # Regenerate the committed contract + the frontend typed client from it.
 generate-api: dump-openapi
 	npm --prefix svelte run generate:api
+
+test-web-e2e:
+	@# Frontend Tier 3 (docs/architecture/18_FRONTEND_ARCHITECTURE.md). Needs the API
+	@# up and one project already analysed — it checks against real run output, and
+	@# skips with a clear reason otherwise. Vite is started by playwright itself.
+	npm --prefix svelte run test:e2e

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -20,23 +21,29 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    open_running_data_preparation,
+)
 
 
-def _open_in_flight_run(backend: Any, pid: ProjectId) -> None:
+def _busy_app(backend: Any, pid: ProjectId, tmp_path: Path) -> Any:
+    """An app whose control plane has a live workflow on ``pid``.
+
+    This replaces a helper that inserted a ``pending`` row into the legacy
+    DuckDB ``runs`` table. That table has had no writer since the workflow
+    cutover, so every 409 it produced in production came from a stale
+    pre-cutover row — which is what made project deletion impossible until a
+    restart. The guards read the control plane now, so the tests build the
+    state the control plane actually holds.
+    """
     cfg = make_project_config()
     backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
-    backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="apply",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
+    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    app = create_app(backend)
+    attach_workflow_plane(app, tmp_path)
+    open_running_data_preparation(app.state.control_plane, pid)
+    return app
 
 
 def _seed_stale_population_observation(backend: Any, pid: ProjectId) -> None:
@@ -113,7 +120,7 @@ def test_storage_usage_returns_zero_without_deployment(tmp_path: Path) -> None:
         resp = client.get("/api/v1/system/storage")
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body == {"categories": [], "total_bytes": 0}
+        assert body == {"categories": [], "total_bytes": 0, "warnings": []}
 
 
 @pytest.mark.e2e
@@ -150,12 +157,13 @@ def test_reset_unknown_project_returns_404(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_reset_in_flight_project_returns_409(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
         pid = ProjectId(uuid4())
-        _open_in_flight_run(backend, pid)
+        client = TestClient(_busy_app(backend, pid, tmp_path))
         resp = client.post(f"/api/v1/projects/{pid}/reset")
         assert resp.status_code == 409
         assert resp.json()["code"] == "conflict"
+        # The detail names the workflow, not a generic "a run is in progress".
+        assert "workflow" in resp.json()["detail"]
 
 
 @pytest.mark.e2e
@@ -201,15 +209,14 @@ def test_curated_integrity_repair_in_flight_project_returns_409(
     tmp_path: Path,
 ) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
         pid = ProjectId(uuid4())
-        _open_in_flight_run(backend, pid)
+        client = TestClient(_busy_app(backend, pid, tmp_path))
         resp = client.post(f"/api/v1/projects/{pid}/curated-integrity/repair")
         assert resp.status_code == 409
 
 
 @pytest.mark.e2e
-def test_factory_reset_returns_204_and_removes_all_projects(tmp_path: Path) -> None:
+def test_factory_reset_without_reseed_removes_all_projects(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(create_app(backend))
         for codename in ("turin", "lisbon"):
@@ -219,21 +226,86 @@ def test_factory_reset_returns_204_and_removes_all_projects(tmp_path: Path) -> N
             )
         assert len(client.get("/api/v1/projects").json()) == 2
 
-        resp = client.post("/api/v1/system/reset")
+        # reseed off → a genuinely empty system.
+        resp = client.post(
+            "/api/v1/system/reset", json={"reseed_builtin_examples": False}
+        )
         assert resp.status_code == 204, resp.text
         assert client.get("/api/v1/projects").json() == []
 
 
 @pytest.mark.e2e
-def test_system_mutations_blocked_by_in_flight_run(tmp_path: Path) -> None:
+def test_factory_reset_default_reseeds_builtin_example(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(create_app(backend))
-        _open_in_flight_run(backend, ProjectId(uuid4()))
-        # Every system-wide mutation must refuse while a run is in flight.
+        client.put(
+            f"/api/v1/projects/{uuid4()}/draft",
+            json={"name": "Turin", "codename": "turin"},
+        )
+        # Omitted body ⇒ reseed defaults true → the built-in example is recreated.
+        resp = client.post("/api/v1/system/reset")
+        assert resp.status_code == 204, resp.text
+        codenames = {p["codename"] for p in client.get("/api/v1/projects").json()}
+        assert "turin" not in codenames  # the user project was purged
+        assert codenames == {"las-palmas-example"}  # only the built-in example remains
+
+
+@pytest.mark.e2e
+def test_factory_reset_rejects_unknown_body_field(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        client = TestClient(create_app(backend))
+        resp = client.post("/api/v1/system/reset", json={"bogus": True})
+        # extra="forbid" → the repo's request-validation handler maps to 400.
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["code"] == "request_validation_failed"
+
+
+@pytest.mark.e2e
+def test_system_mutations_blocked_by_in_flight_run(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        client = TestClient(_busy_app(backend, ProjectId(uuid4()), tmp_path))
+        # Every system-wide mutation must refuse while a workflow is live.
         assert client.delete("/api/v1/system/cache").status_code == 409
         assert client.delete("/api/v1/system/scratch").status_code == 409
         assert client.delete("/api/v1/system/indicator-results").status_code == 409
         assert client.post("/api/v1/system/reset").status_code == 409
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_mutation_gets_503_during_reset_while_reads_stay_up(
+    tmp_path: Path,
+) -> None:
+    """The plan's key proof: while a factory reset holds the exclusive maintenance
+    lease (the phase where filesystem cleanup runs OUTSIDE the DB gate), a mutating
+    request is refused with 503 ``maintenance_in_progress`` + ``Retry-After``, while a
+    read stays responsive. Holding the exclusive lease directly stands in for that
+    window without needing to pause a real cleanup."""
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend)
+        coordinator = app.state.maintenance
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://t"
+        ) as client:
+            async with coordinator.exclusive():
+                mutation = await client.put(
+                    f"/api/v1/projects/{uuid4()}/draft",
+                    json={"name": "X", "codename": "x"},
+                )
+                assert mutation.status_code == 503, mutation.text
+                assert mutation.json()["code"] == "maintenance_in_progress"
+                assert mutation.headers.get("retry-after")
+
+                read = await client.get("/api/v1/projects")
+                assert read.status_code == 200, read.text
+
+        # Lease released → mutations flow again.
+        after = await httpx.AsyncClient(transport=transport, base_url="http://t").put(
+            f"/api/v1/projects/{uuid4()}/draft",
+            json={"name": "Y", "codename": "y"},
+        )
+        assert after.status_code in (200, 201), after.text
 
 
 @pytest.mark.e2e
@@ -259,9 +331,8 @@ def test_delete_project_indicator_results_status_codes(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_delete_project_indicator_results_in_flight_409(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
         pid = ProjectId(uuid4())
-        _open_in_flight_run(backend, pid)
+        client = TestClient(_busy_app(backend, pid, tmp_path))
         assert (
             client.delete(f"/api/v1/projects/{pid}/indicator-results").status_code
             == 409

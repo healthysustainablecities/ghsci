@@ -8,8 +8,8 @@ its own Pydantic ``parameters`` model — see ``@indicator(parameters=...)``).
 The indicator set is unified — **one slug per metric**. Wherever v2's
 computation can diverge from the published GHSCI methodology (binary vs
 soft-threshold access, sum vs weighted-mean daily-living, within-city vs
-benchmark walkability, percent vs fraction, ``density_formula``,
-``sample_point_snap`` …) the choice is a **parameter ``override``** on that slug.
+benchmark walkability, percent vs fraction, ``sample_point_snap`` …) the choice
+is a **parameter ``override``** on that slug.
 Defaults reproduce the published methodology; the modern alternatives are opt-in
 override values. ``disabled`` simply skips a slug entirely (it is not a
 variant selector — there are no ``__legacy`` twins).
@@ -46,6 +46,10 @@ class IndicatorSettings(BaseModel):
     (``GET /catalog/indicators``) for each slug's schema + options."""
 
     disabled: list[str] = Field(default_factory=list)
-    """Indicator slugs to NOT compute. A disabled slug (and anything that depends
-    only on it) is dropped from the schedulable set. (Not a variant selector —
-    the catalog is one unified set with no ``__legacy`` twins.)"""
+    """Indicator slugs to NOT compute. A disabled slug never schedules, and its
+    prior result_sets are never consumed: an indicator that *requires* it is
+    cascaded out of the run at plan time; an indicator whose input on it is
+    *optional* still computes, resolving that input to the absent-fallback
+    (e.g. ``sp_access_pt_any_score`` falls back to OSM-only) — never to the
+    disabled slug's frozen prior results. (Not a variant selector — the catalog
+    is one unified set with no ``__legacy`` twins.)"""

@@ -8,7 +8,7 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 
 ## Catalog at a glance
 
-**52 indicators across nine rosters**, one unified set — there are **no `__legacy` twins**. The legacy↔modern method choice (binary vs soft-threshold access, sum vs weighted-mean daily-living, within-city vs benchmark walkability, ×100 percent vs fraction, two-node vs nearest-node snap, unique-cell-mean vs network-buffer density, 12 m intersection consolidation vs degree-≥3) is a **parameter** on each slug. **Defaults reproduce the published GHSCI 1000-city reporting methodology**, so out-of-the-box numbers match the reference table; the modern alternatives are opt-in parameter values (see the per-slug `parameters=` models). Each headline metric is exposed at all three grains (sample-point / grid / region):
+**55 indicators across nine rosters**, one unified set — there are **no `__legacy` twins**. The legacy↔modern method choice (binary vs soft-threshold access, sum vs weighted-mean daily-living, within-city vs benchmark walkability, ×100 percent vs fraction, two-node vs nearest-node snap, 12 m intersection consolidation vs degree-≥3) is a **parameter** on each slug. **Defaults reproduce the published GHSCI 1000-city reporting methodology**, so out-of-the-box numbers match the reference table; the modern alternatives are opt-in parameter values (see the per-slug `parameters=` models). Each headline metric is exposed at all three grains (sample-point / grid / region):
 
 > **Accessibility metrics are indicators, not a loader.** The per-sample-point
 > network distances and neighbourhood densities (the multi-source Dijkstra) are a
@@ -78,14 +78,14 @@ Accessibility scoring of the upstream **distance producer** result against a fix
 
 ## Family 2 — Local-neighbourhood densities (2, `direct` producers)
 
-These ARE the density producer indicators (roster 0): per-sample-point neighbourhood density within a network buffer (default radius = 1000m), computed by bounded Dijkstra over the network (default radius = 1000m).
+These ARE the density producer indicators (roster 0): per-sample-point neighbourhood density — the **mean of the densities of the grid cells reachable** within a network buffer (default radius 1000 m, Higgs et al. 2019), by bounded Dijkstra over the pedestrian network (`unique_cell_mean`).
 
 | # | Slug | `value_type` | Computes |
 |---|---|---|---|
-| 2.1 | `sp_local_nh_avg_pop_density` | `numeric` (people/km²) | population (from `population_total` on `grid_cell`, split over the cell's network nodes) summed over the buffer-reachable set / disc area |
-| 2.2 | `sp_local_nh_avg_intersection_density` | `numeric` (intersections/km²) | intersections in the buffer-reachable set / disc area. Default: `consolidate_intersections` clusters at the published 12 m `intersection_count_tolerance_m`; degree-≥3 nodes is opt-in (`intersection_count_tolerance_m=None`). Density formula default `unique_cell_mean`; sample-point snap default `two_node_interpolation` |
+| 2.1 | `sp_local_nh_avg_pop_density` | `numeric` (people/km²) | the mean of the per-cell population densities (`population_total` / cell area) over the grid cells reachable within the buffer |
+| 2.2 | `sp_local_nh_avg_intersection_density` | `numeric` (intersections/km²) | the mean of the per-cell intersection densities over the reachable cells. Intersections: `consolidate_intersections` clusters at the published 12 m `intersection_count_tolerance_m`; degree-≥3 nodes is opt-in (`intersection_count_tolerance_m=None`); sample-point snap default `two_node_interpolation` |
 
-Both have `computation_kind="direct"`, `aggregation_method="mean"`. Inputs: `FeatureInput("network"/"sample_point"/"grid_cell")` + `ObservationInput("population_total","grid_cell")`. The buffer radius + formula + intersection tolerance are per-project `DensityProducerParams` mapped from `project_config.accessibility` via the indicator-parameter channel (see `10_INDICATOR_EXECUTION.md`).
+Both have `computation_kind="direct"`, `aggregation_method="mean"`. Inputs: `FeatureInput("network"/"sample_point"/"grid_cell")` + `ObservationInput("population_total","grid_cell")`. The buffer radius + intersection tolerance are per-project `DensityProducerParams` mapped via the indicator-parameter channel (`indicators.overrides[<slug>]`; see `10_INDICATOR_EXECUTION.md`).
 
 > **Authoring note — rollups are generated.** Families 2-gc, 4, and 5 below are all
 > *rollups*: a coarser-grain indicator is the finer grain **aggregated up** — a
@@ -258,7 +258,7 @@ Region-level reporting fields that accompany the headline metrics in the publish
 | 6.3 | `intersections_per_sqkm` | `FeatureInput("region")` + `FeatureInput("network")` | `intersection_count` / region geodesic area |
 | 6.4 | `urban_sample_point_count` | `FeatureInput("region")` + `FeatureInput("sample_point")` + `FeatureInput("network")` | count of sample-point origins inside the region (sample points are in the network metric CRS; reproject the region to match) |
 
-`FeatureInput` grouping is unsupported (`idl.py`), so 6.2–6.4 clip with a kernel-side geometric containment test rather than `grouped_by`; the intersection flag computation is the shared `accessibility._compute_intersection_flags` reused by the density producers.
+`FeatureInput` grouping is unsupported (`idl.py`), so 6.2–6.4 clip with a kernel-side geometric containment test rather than `grouped_by`; the intersection-point computation is the shared `accessibility._intersection_points` reused by the density producers.
 
 ## Indicator-to-producer / loader chain summary
 

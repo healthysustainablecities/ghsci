@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -31,6 +32,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_all_dicts,
     fetch_one_dict,
     placeholders,
+    retire_current_by_ids,
 )
 from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
@@ -61,6 +63,18 @@ _READ_COLUMNS = (
     "ST_AsHEXWKB(geometry) AS geometry_hex, name, source_record_ref, "
     "attributes_json, valid_from, valid_to, is_current, created_at"
 )
+
+
+def _numeric_attribute(value: Any) -> float | None:
+    """An ``attributes_json`` value as a float, or ``None`` if it isn't one.
+
+    Mirrors what ``TRY_CAST(attributes_json ->> ? AS DOUBLE)`` does on the baseline
+    path, so the scenario overlay and the SQL projection agree about what "absent"
+    means. Booleans are rejected: ``float(True)`` is 1.0, which would silently make a
+    flag look like full coverage."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
 
 
 def _row_from_dict(d: dict[str, Any]) -> FeatureRow:
@@ -247,27 +261,22 @@ class DuckdbFeatureRepository:
                 new_ids.append(new_id)
                 inserts.append((new_id, write))
 
-            # Bulk retire — chunk row-value IN to avoid binder blow-up.
-            # Bulk retire — group by (feature_type_id, source_id) for
-            # the same DuckDB-row-value-IN-pathology reason documented
-            # in the lookup above.
+            # Bulk retire — group by (feature_type_id, source_id) for the
+            # same DuckDB-row-value-IN pathology documented in the lookup
+            # above; retire_current_by_ids chunks the ref list per group.
             retire_groups: dict[tuple[str, str], list[str]] = defaultdict(list)
             for ftype, src, ref in retire_identities:
                 retire_groups[(ftype, src)].append(ref)
-            _RETIRE_CHUNK = 5000
             for (ftype, src), refs in retire_groups.items():
-                for start in range(0, len(refs), _RETIRE_CHUNK):
-                    chunk_refs = refs[start : start + _RETIRE_CHUNK]
-                    ph = placeholders(len(chunk_refs))
-                    self._con.execute(
-                        "UPDATE curated.feature SET valid_to = ?, "
-                        "is_current = FALSE "
-                        "WHERE is_current = TRUE "
-                        "AND feature_type_id = ? "
-                        "AND source_id = ? "
-                        f"AND source_record_ref IN ({ph})",
-                        [now, ftype, src, *chunk_refs],
-                    )
+                retire_current_by_ids(
+                    self._con,
+                    table="curated.feature",
+                    id_column="source_record_ref",
+                    ids=refs,
+                    now=now,
+                    extra_predicate="AND feature_type_id = ? AND source_id = ?",
+                    extra_params=[ftype, src],
+                )
 
             # Orphan retirement, keyed on the ingestion run. The incoming
             # batch's ingestion run is authoritative for its (feature_type_id,
@@ -399,6 +408,17 @@ class DuckdbFeatureRepository:
             raise NotFoundError(str(feature_id))
         return resolved
 
+    def exists_current_feature_type(self, feature_type_slug: str) -> bool:
+        """Scalar presence probe with no geometry or domain-row materialization."""
+        row = self._con.execute(
+            "SELECT EXISTS ("
+            "SELECT 1 FROM curated.feature "
+            "WHERE is_current = TRUE AND type_slug = ?"
+            ")",
+            [feature_type_slug],
+        ).fetchone()
+        return bool(row and row[0])
+
     def list_current_features(
         self,
         *,
@@ -413,10 +433,25 @@ class DuckdbFeatureRepository:
             clauses.append("type_slug = ?")
             params.append(feature_type_slug)
 
+        # Baseline pagination belongs in DuckDB. Scenario reads still need the
+        # complete baseline before applying add/remove/override deltas, so they
+        # retain the bounded-in-Python compatibility path below.
+        if scenario_id is None and cursor is not None:
+            clauses.append(
+                "row(created_at, id) > ("
+                "SELECT row(created_at, id) "
+                "FROM curated.feature WHERE id = ? LIMIT 1"
+                ")"
+            )
+            params.append(cursor)
+
         sql = (
             f"SELECT {_READ_COLUMNS} FROM curated.feature "
             f"WHERE {' AND '.join(clauses)} ORDER BY created_at, id"
         )
+        if scenario_id is None and limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
         baseline_dicts = fetch_all_dicts(self._con.execute(sql, params))
         rows = [_row_from_dict(d) for d in baseline_dicts]
 
@@ -431,7 +466,7 @@ class DuckdbFeatureRepository:
 
         rows.sort(key=lambda r: (r.created_at, str(r.id)))
 
-        if cursor is not None:
+        if scenario_id is not None and cursor is not None:
             for index, row in enumerate(rows):
                 if str(row.id) == cursor:
                     rows = rows[index + 1 :]
@@ -439,9 +474,45 @@ class DuckdbFeatureRepository:
             else:
                 return []
 
-        if limit is not None:
+        if scenario_id is not None and limit is not None:
             rows = rows[: int(limit)]
         return rows
+
+    def list_current_feature_attribute(
+        self,
+        *,
+        feature_type_slug: str,
+        attribute_key: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[FeatureId, float | None]:
+        if scenario_id is None:
+            # Baseline: straight to the JSON column, id + scalar only, no WKB. This is
+            # the hot path — it backs the coverage multiplier on every regional
+            # weighted mean, once per grid cell in the project.
+            #
+            # `->>` yields NULL when the key is absent; TRY_CAST yields NULL when the
+            # value is not a number. Both surface as None, and the aggregation guard
+            # raises on either — which is right, since neither is a usable fraction.
+            # What matters is that NULL never quietly becomes 0.0.
+            rows = self._fetchall(
+                "SELECT id, TRY_CAST(attributes_json ->> ? AS DOUBLE) "
+                "FROM curated.feature "
+                "WHERE is_current = TRUE AND type_slug = ?",
+                [f"$.{attribute_key}", feature_type_slug],
+            )
+            return {
+                FeatureId(r[0]): (None if r[1] is None else float(r[1])) for r in rows
+            }
+        # Scenario: the overlay adds and removes whole features, and a scenario-added
+        # cell carries its attributes in the delta payload — so the resolved set has to
+        # come from the overlay, which works in FeatureRow terms. Pay the WKB here; a
+        # scenario's delta set is small, and correctness beats the projection win.
+        return {
+            feature.id: _numeric_attribute(feature.attributes_json.get(attribute_key))
+            for feature in self.list_current_features(
+                feature_type_slug=feature_type_slug, scenario_id=scenario_id
+            )
+        }
 
     def count_current_features_by_type(
         self,
@@ -655,6 +726,20 @@ class DuckdbFeatureRepository:
             extent=extent,
             buffer=buffer,
             simplify_tolerance_m=simplify_tolerance_m,
+            include_observation=include_observation,
+        )
+
+    def export_layer_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+    ) -> None:
+        """Database-native, streaming build-plane export for PMTiles."""
+        self._tiles.export_layer_flatgeobuf(
+            type_slug=type_slug,
+            output_path=output_path,
             include_observation=include_observation,
         )
 

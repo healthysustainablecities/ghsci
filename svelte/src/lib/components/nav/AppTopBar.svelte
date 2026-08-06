@@ -1,72 +1,93 @@
 <script lang="ts">
-	// The shared app top bar: brand → Dashboard, an in-place project switcher, the
-	// section nav (active-route highlight), and a right cluster = the per-page action
-	// slot + Preferences + sync status. Lives in the root layout, so it spans every
-	// route. With no project open it shows only the brand (the Dashboard renders the
-	// project selector).
-	import type { Component } from 'svelte';
-	import { page } from '$app/state';
+	// The shared app top bar: brand → Overview, an in-place project switcher, and a
+	// right cluster for project settings, global utilities and background activity.
+	// Analysis and Data are contextual destinations from Overview, not permanent
+	// global navigation. With no project open it shows only the brand and Help.
 	import { goto } from '$app/navigation';
-	import { DropdownMenu } from 'bits-ui';
-	import { ChevronDown, FolderOpen, Plus, SlidersHorizontal, X } from '@lucide/svelte';
-	import { cn } from '$lib/utils';
-	import { projectStore } from '$lib/stores/project.svelte';
+	import { page } from '$app/state';
 	import { projectsQuery } from '$lib/api/queries';
-	import { projectIndicatorsQuery } from '$lib/api/indicators';
-	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
-	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
-	import { navSections, isActive, type NavSection } from '$lib/nav/sections';
-	import { topbar } from '$lib/stores/topbar.svelte';
-	import { activeRun } from '$lib/stores/activeRun.svelte';
-	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
+	import { queryKeys } from '$lib/api/queryKeys';
+	import { isWorkflowTerminal, projectWorkflowStateQuery } from '$lib/api/workflow';
 	import HelpMenu from '$lib/components/nav/HelpMenu.svelte';
+	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
+	import { projectPath, projectRouteOf } from '$lib/nav/paths';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { cn } from '$lib/utils';
+	import { workflowActivity } from '$lib/workflow/activity.svelte';
+	import { ChevronDown, FolderOpen, Plus, Settings, SlidersHorizontal, X } from '@lucide/svelte';
+	import { useQueryClient } from '@tanstack/svelte-query';
+	import { DropdownMenu } from 'bits-ui';
 
 	type ProjectRow = { project_id: string; codename: string; name: string; created_at: string };
 
 	const projects = projectsQuery();
 	const rows = $derived((projects.data ?? []) as ProjectRow[]);
 
-	// Gate the Results section: available ONLY when a current indicator run produced
-	// renderable results (stale/missing/running → locked; the route also redirects).
-	// Reuses the SAME cached queries (['project-indicators', id] + ['analysis-state',
-	// id]) the Dashboard / Results / Indicators pages already populate — TanStack
-	// dedups by key, so the bar is another reader, not a new fetch. Re-keys on
-	// project switch; the +layout bridges invalidate analysis-state on settings save
-	// (auto-lock when stale) and both on run completion (auto-unlock when current).
-	const indicators = projectIndicatorsQuery(() => projectStore.id);
-	const analysis = analysisStateQuery(() => projectStore.id);
-	const resultsReady = $derived(resultsViewable(indicators.data?.items ?? [], analysis.data));
+	// Where we are, read from the ADDRESS. The project layout treats the URL as its
+	// only input and the store TRAILS it, so mid-switch the store still holds the
+	// previous project — comparing against it here would swallow a click on the
+	// project you came from.
+	const route = $derived(projectRouteOf(page.url.pathname));
 
-	async function switchTo(p: ProjectRow): Promise<void> {
-		if (p.project_id === projectStore.id) return;
-		// open() fetch-before-mutates and stays on the current route (no goto); pages
-		// re-fetch via their own lastProjectId reset effects. On failure the previous
-		// project stays intact, so the result is ignored.
-		await projectStore.open(p.project_id, { name: p.name, codename: p.codename });
+	function switchTo(projectId: string): void {
+		if (projectId === route.projectId) return;
+		// Navigating IS the switch. This used to call projectStore.open() and stay
+		// put; the layout's URL→store effect then saw the address still naming the
+		// OLD project and re-opened it, so the switch silently undid itself. Same
+		// section, new project: Overview stays Overview, Analysis stays Analysis.
+		void goto(projectPath(projectId, route.section));
 	}
 
-	// The page that OWNS the running run shows its own inline progress (the update /
-	// refresh button, or Explore's building view), so the global badge would be a
-	// duplicate there — show it only on OTHER routes (cross-route tracking).
-	// /indicators owns apply runs too: its Compute action chains apply→indicators, so
-	// the page shows the ingest phase inline (it FOLLOWs {apply, indicator_only}). Must
-	// stay in sync with the indicators page's FOLLOWED set or the badge double-renders.
-	const RUN_OWNER_ROUTES: Record<string, string[]> = {
-		indicator_only: ['/indicators'],
-		analysis: ['/indicators', '/results'],
-		report_only: ['/indicators'],
-		apply: ['/explore', '/data', '/indicators'],
-		partial_apply: ['/explore', '/data', '/indicators']
-	};
-	const showRunBadge = $derived(
-		activeRun.running && !(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? []).includes(page.url.pathname)
-	);
+	// The ONE workflow poll that survives navigation (same cache key as the
+	// dashboard/analysis pages' — TanStack dedups, so the bar is another reader,
+	// not a second fetch). It feeds the app-wide activity store the query
+	// refetch gates read, and fires the scoped invalidation when a run this
+	// shell watched reaches terminal — so a run started from the dashboard
+	// refreshes every read model even if no page-level effect is mounted.
+	const projectWorkflow = projectWorkflowStateQuery(() => projectStore.id || null);
+	const qc = useQueryClient();
+	$effect(() => {
+		// undefined = not yet resolved (initial load / key change): keep what we
+		// have rather than blanking the app-wide signal. null = the server said
+		// "no workflow", which IS a real answer.
+		if (projectWorkflow.data !== undefined) workflowActivity.state = projectWorkflow.data;
+	});
+	let watchedRunId: string | null = null;
+	$effect(() => {
+		const wf = projectWorkflow.data;
+		const pid = projectStore.id;
+		if (!wf || !pid) return;
+		if (!isWorkflowTerminal(wf.status)) {
+			watchedRunId = wf.workflow_run_id;
+			return;
+		}
+		if (watchedRunId !== wf.workflow_run_id) return;
+		watchedRunId = null;
+		// Result values and layer geometry are content-addressed — by `result_set_id`
+		// and by the `?v=<build version>` on the tile URL — so a new generation is a
+		// new key, not a stale one. Invalidating them here only refetched immutable
+		// bytes. Same omission as the analysis page's `invalidateWorkflowOutputs`.
+		for (const key of [
+			queryKeys.analysisState(pid),
+			queryKeys.layers(pid),
+			queryKeys.projectIndicators(pid),
+			queryKeys.projectAssets(pid)
+		]) {
+			void qc.invalidateQueries({ queryKey: key });
+		}
+	});
 
-	// Badge progress via the SAME shared binding the dashboard cards use — the
-	// authoritative read-model (`indicators`, polled live during a compute) for
-	// indicator runs, task steps for applies. So the badge can never disagree with
-	// the page's bar or the dashboard card.
-	const runProg = activeRunProgress(() => indicators.data?.items ?? []);
+	// The badge exists so a background run is followable from routes that do not
+	// state it themselves. Analysis owns progress; the Overview now states the run
+	// as its own condition, so on both the badge would be a second telling of one
+	// fact on one screen.
+	const statesTheRun = $derived([
+		projectPath(projectStore.id),
+		projectPath(projectStore.id, 'analysis')
+	]);
+	const showRunBadge = $derived(
+		workflowActivity.running && !statesTheRun.includes(page.url.pathname)
+	);
 </script>
 
 <header class="bg-background flex h-12 shrink-0 items-center gap-4 border-b px-4">
@@ -89,7 +110,7 @@
 				>
 					{#each rows as p (p.project_id)}
 						<DropdownMenu.Item
-							onSelect={() => switchTo(p)}
+							onSelect={() => switchTo(p.project_id)}
 							class={cn(
 								'data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col rounded-md px-2 py-1.5 text-sm',
 								p.project_id === projectStore.id && 'font-semibold'
@@ -128,63 +149,42 @@
 			</DropdownMenu.Portal>
 		</DropdownMenu.Root>
 
-		<!-- Section nav. Results is gated: disabled until the project has a renderable
-			 indicator result, since it would otherwise open an empty page. -->
-		<nav class="flex items-center gap-1" aria-label="Sections">
-			{#each navSections as s (s.href)}
-				{@const active = isActive(page.url.pathname, s)}
-				{@const Icon = s.icon as Component}
-				{@const locked = s.href === '/results' && !resultsReady}
-				{#if locked}
-					<span
-						aria-disabled="true"
-						title="Compute indicators to view results"
-						class="text-muted-foreground/40 inline-flex cursor-not-allowed items-center gap-1.5 rounded-md px-2.5 py-1 text-sm"
-					>
-						{@render sectionBody(s, Icon)}
-					</span>
-				{:else}
-					<a
-						href={s.href}
-						aria-label={s.label}
-						aria-current={active ? 'page' : undefined}
-						class={cn(
-							'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm transition-colors',
-							active
-								? 'bg-primary text-primary-foreground font-medium'
-								: 'text-muted-foreground hover:bg-muted hover:text-foreground'
-						)}
-					>
-						{@render sectionBody(s, Icon)}
-					</a>
-				{/if}
-			{/each}
-		</nav>
+		<!-- Analysis and Data are intentionally reached from the project Overview. -->
 	{/if}
 
-	<!-- Right cluster: Help is always reachable (even with no project open); the
-		 run badge + page-action slot + sync controls show only with a project. -->
-	<div class="ml-auto flex items-center gap-3">
+	<!-- Right cluster: global utilities plus a cross-route background-activity
+		 indicator. Page-level commands stay with the surface that owns them. -->
+	<div class="ml-auto flex items-center gap-3" data-testid="utility-actions">
 		{#if projectStore.id}
 			{#if showRunBadge}
 				<!-- Same pill the owning page shows inline (RunIndicator), so navigating
 					 mid-run never changes the indicator's appearance. Shown on routes that
 					 DON'T own the run so the background job is followable from anywhere. -->
 				<RunIndicator
-					label={activeRun.label}
-					done={runProg.count}
-					total={runProg.total}
+					label="Running"
+					done={workflowActivity.phase?.tasks_succeeded ?? 0}
+					total={workflowActivity.phase?.tasks_total ?? 0}
 					data-testid="run-badge"
-					title="A computation is running in the background — click to view progress"
-					onclick={() =>
-						goto(
-							activeRun.kind === 'apply' || activeRun.kind === 'partial_apply'
-								? '/explore'
-								: '/indicators'
-						)}
+					title="The analysis is running in the background — click to view progress"
+					onclick={() => goto(projectPath(projectStore.id, 'analysis'))}
 				/>
 			{/if}
-			{@render topbar.current?.()}
+			<a
+				href={projectPath(projectStore.id, 'settings/general')}
+				aria-label="Settings"
+				title="Project settings"
+				aria-current={page.url.pathname.startsWith(projectPath(projectStore.id, 'settings'))
+					? 'page'
+					: undefined}
+				class={cn(
+					'inline-flex size-7 items-center justify-center rounded-md',
+					page.url.pathname.startsWith(projectPath(projectStore.id, 'settings'))
+						? 'bg-primary text-primary-foreground'
+						: 'text-muted-foreground hover:bg-muted hover:text-foreground'
+				)}
+			>
+				<Settings class="size-4" />
+			</a>
 			<a
 				href="/preferences"
 				aria-label="Preferences"
@@ -197,10 +197,3 @@
 		<HelpMenu />
 	</div>
 </header>
-
-<!-- Shared inner content for a section item — same markup whether it renders as a
-	 link (enabled) or a disabled span (Results, gated). -->
-{#snippet sectionBody(s: NavSection, Icon: Component)}
-	<Icon class="size-3.5" />
-	<span class="hidden sm:inline">{s.label}</span>
-{/snippet}

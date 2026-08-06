@@ -7,13 +7,17 @@ import pytest
 from ghsci.storage.errors import (
     CatalogSyncError,
     CycleDetectedError,
+    DatabaseInvalidatedError,
+    DbLockedError,
     DuplicateIngestionError,
     DuplicateRunError,
     ExpectationSuiteFailed,
     IndicatorDefinitionError,
     LoaderDefinitionError,
     NotFoundError,
+    OrchestrationInvariantError,
     PreconditionFailedError,
+    RuntimeIncompatibleError,
     ScenarioImmutabilityError,
     StorageError,
 )
@@ -31,6 +35,15 @@ _CASES = [
     (CatalogSyncError, "catalog_sync_failed", 500),
     (NotFoundError, "not_found", 404),
     (PreconditionFailedError, "precondition_failed", 409),
+    # Transient vs terminal, and the pair is the point: a lock conflict clears
+    # on its own and is worth retrying; an invalidated instance never does, so
+    # the connection must be discarded rather than retried.
+    (DbLockedError, "db_locked", 409),
+    (DatabaseInvalidatedError, "db_invalidated", 500),
+    # 503, not 409: an unvalidated DuckDB build is an unavailable runtime, not
+    # a conflict with the client's request.
+    (RuntimeIncompatibleError, "runtime_incompatible", 503),
+    (OrchestrationInvariantError, "orchestration_invariant", 500),
 ]
 
 

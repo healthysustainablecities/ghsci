@@ -45,11 +45,10 @@ def test_grid_cell_is_presented_as_population_layer() -> None:
 
 
 @pytest.mark.unit
-def test_only_region_is_visible_by_default() -> None:
-    # A fresh Explore map opens clean — only the study-area boundary; every other
-    # layer is opt-in via the legend.
+def test_all_layers_are_visible_at_every_zoom_by_default() -> None:
     defaults = [slug for slug, style in LAYER_REGISTRY.items() if style.default_visible]
-    assert defaults == ["region"]
+    assert defaults == list(LAYER_REGISTRY)
+    assert {style.minzoom for style in LAYER_REGISTRY.values()} == {0}
 
 
 @pytest.mark.unit

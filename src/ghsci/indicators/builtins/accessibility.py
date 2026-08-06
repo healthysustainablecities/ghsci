@@ -37,7 +37,7 @@ the generic ``ghsci.indicators.config.indicator_params_by_slug`` overlays
 defaults (the indicator analogue of the loaders' ``params_by_role``).
 
 **Graph build** is memoized at the artifact level by
-``_network_io._build_graph_cached`` (keyed on the network artifact's content
+``ghsci.spatial.network_io._build_graph_cached`` (keyed on the network artifact's content
 hash), so the ~10 producers that run sequentially in one worker process rebuild
 the osmnx graph **once** and reuse it. The cheap per-producer rebuild of the
 rustworkx ``PyGraph`` + KDTree over that shared graph is left un-cached (O(V+E),
@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -74,10 +75,14 @@ from ghsci.indicators.builtins._accessibility_config import (
 )
 from ghsci.indicators.builtins._accessibility_core import (
     _batch_nearest_distance,
+    _build_edge_index,
     _build_rx_network,
+    _EdgeIndex,
     _interpolate_density,
     _interpolate_distance,
+    _points_near_network,
     _reachable_nodes,
+    _reachable_nodes_batch,
     _reproject,
     _snap_points_to_nodes,
     _SPEndpoints,
@@ -97,34 +102,47 @@ from ghsci.indicators.idl import (
 
 def _routing_structures(
     sentinel_feature: Any,
-) -> tuple[Any, Any, Any, Any, dict[Any, int]]:
-    """``(osmnx_graph, rx_graph, node_coords, kdtree, nid_to_idx)`` for the
-    network the sentinel feature points at.
+) -> tuple[Any, Any, Any, dict[Any, int], _EdgeIndex]:
+    """``(osmnx_graph, rx_graph, kdtree, nid_to_idx, edge_index)`` for the network the
+    sentinel feature points at.
 
-    The osmnx graph is loaded via ``_network_io.load_network_graph_from_feature``
+    ``_build_rx_network`` no longer returns a node-coordinate array at all — nobody
+    consumed it, and ``kdtree.data`` already exposes the same coordinates.
+
+    The KDTree snaps ORIGINS (sample points, which sit on the network); the edge index
+    snaps DESTINATIONS to their nearest edge so the walk along the street to the door can
+    be charged (see ``_batch_nearest_distance``).
+
+    The osmnx graph is loaded via ``ghsci.spatial.network_io.load_network_graph_from_feature``
     — which is memoized at the artifact-content level (one parquet read +
     ``graph_from_gdfs`` per network artifact, reused across the sibling
     producers in this process). The rustworkx ``PyGraph`` + KDTree are rebuilt
-    per call (O(V+E), cheap) over that shared graph; the expensive part is the
-    memoized load, not this rebuild.
+    per call (O(V+E), cheap) over that shared graph. The edge index is NOT cheap
+    (~0.35 s of STRtree build on a city network) and is memoized on the graph
+    itself — see ``_build_edge_index``.
     """
-    from ghsci.loaders.builtins._network_io import load_network_graph_from_feature
+    from ghsci.spatial.network_io import load_network_graph_from_feature
 
     graph = load_network_graph_from_feature(sentinel_feature)
-    rx_graph, coords, kdtree, nid_to_idx = _build_rx_network(graph)
-    return graph, rx_graph, coords, kdtree, nid_to_idx
+    rx_graph, kdtree, nid_to_idx = _build_rx_network(graph)
+    edge_index = _build_edge_index(graph, nid_to_idx)
+    return graph, rx_graph, kdtree, nid_to_idx, edge_index
 
 
 @dataclass(frozen=True)
 class _RoutingCtx:
     """The shared inputs every accessibility producer needs: the network
-    sentinel + rebuilt routing structures + snapped sample points + CRS."""
+    sentinel + rebuilt routing structures + snapped sample points + CRS.
+
+    The raw ``[(sp_id, Point), …]`` list is deliberately NOT carried: producers consume
+    sample points only as ``sp_node_ids`` / ``sp_endpoints`` (already snapped to the
+    graph), so holding the un-snapped points too was a field nothing read."""
 
     sentinel: Any
     graph: Any
     rx_graph: Any
     kdtree: Any
-    sample_points: list[tuple[Any, shapely.geometry.Point]]
+    edge_index: _EdgeIndex
     sp_node_ids: list[tuple[Any, int]]
     sp_endpoints: dict[Any, _SPEndpoints]
     net_crs: str
@@ -136,12 +154,12 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
     snap the sample points, resolve the network CRS. Returns ``None`` when the
     sentinel, the network nodes, or the sample points are absent — the producer
     then yields nothing (its result_set is empty-but-succeeded)."""
-    from ghsci.loaders.builtins._network_io import network_crs as _net_crs
+    from ghsci.spatial.network_io import network_crs as _net_crs
 
     sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
     if sentinel is None:
         return None
-    graph, rx_graph, _coords, kdtree, nid_to_idx = _routing_structures(sentinel)
+    graph, rx_graph, kdtree, nid_to_idx, edge_index = _routing_structures(sentinel)
     if kdtree is None:
         return None
     sample_points = _load_sample_points(inputs["sample_points"])
@@ -152,7 +170,7 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
         graph=graph,
         rx_graph=rx_graph,
         kdtree=kdtree,
-        sample_points=sample_points,
+        edge_index=edge_index,
         sp_node_ids=_map_sample_points_to_nodes(kdtree, sample_points),
         sp_endpoints=_load_sample_point_endpoints(inputs["sample_points"], nid_to_idx),
         net_crs=_net_crs(graph),
@@ -212,22 +230,82 @@ def _load_sample_point_endpoints(
     return out
 
 
-def _filter_destinations(
-    destination_rows: list[Any], dest: _DestSpec, src_crs: str, network_crs: str
+#: Spacing of pseudo entry points along a polygon destination's boundary —
+#: the published GHSCI methodology (legacy v0 ``_06``: "Generate a point every
+#: 20m along a park outlines", ``ST_LineInterpolatePoint`` over the exterior
+#: ring). Access to a park is access to its EDGE, not its centroid: a
+#: centroid/representative-point collapse overstates distances in proportion
+#: to park size (measured on Las Palmas: large-park access 0.38× legacy).
+_POLYGON_ENTRY_INTERVAL_M = 20.0
+
+#: A polygon entry point further than this from any street is not a usable entrance.
+#: Legacy's open-space gate (``_06``: ``ST_DWithin(n.geom, l.geom, 30)``, whence the
+#: ``aos_public_*_nodes_30m_line`` table names). Without it, a boundary point in the middle
+#: of a ravine still snaps to *some* edge and lets the park be "reached" from there.
+_POLYGON_ENTRY_NETWORK_GATE_M = 30.0
+
+
+def _polygon_entry_points(
+    geom: Any, interval_m: float = _POLYGON_ENTRY_INTERVAL_M
 ) -> Iterable[shapely.geometry.Point]:
-    """Yield destination points (in network CRS) matching the category
-    criterion. POIs/pt_stops are points; open_space polygons collapse to
-    ``representative_point`` for the network-distance computation (matches
-    legacy v0's polygon-centroid handling)."""
+    """Pseudo entry points every ``interval_m`` along each exterior ring of a
+    (Multi)Polygon — the legacy ``aos_nodes`` construction (per-part
+    ``ST_ExteriorRing`` + interpolation at fractions ``0, s, 2s, … ≤ 1``;
+    interior rings/holes deliberately ignored, as in legacy). The caller's
+    multi-source Dijkstra takes the min over all of them, so "distance to the
+    park" becomes distance to its nearest boundary point."""
+    parts = getattr(geom, "geoms", [geom])
+    for part in parts:
+        ring = getattr(part, "exterior", None)
+        if ring is None or ring.length == 0:
+            yield part.representative_point()
+            continue
+        length = ring.length
+        step = interval_m / length
+        fraction = 0.0
+        while fraction <= 1.0:
+            yield ring.interpolate(fraction, normalized=True)
+            fraction += step
+
+
+def _filter_destinations(
+    destination_rows: list[Any],
+    dest: _DestSpec,
+    src_crs: str,
+    network_crs: str,
+    *,
+    edge_index: _EdgeIndex,
+) -> Iterable[shapely.geometry.Point]:
+    """Yield destination points (in network CRS) matching the category criterion.
+
+    POIs/pt_stops are points and pass through unconditionally — legacy snaps them with no
+    proximity gate. Polygon destinations (open_space) expand to pseudo entry points every
+    20 m along their exterior rings (legacy ``aos_nodes``), and those entry points are then
+    **gated to within 30 m of a street** (legacy ``_06``'s ``ST_DWithin(...,30)``, whence
+    ``aos_public_*_nodes_30m_line``). Ungated, a boundary point stranded in a ravine still
+    snaps to some edge and lets the park be "reached" from there.
+
+    ``edge_index`` is REQUIRED, not defaulted: an optional gate is a gate that silently
+    stops running when a caller forgets it, and this one is the difference between 732 and
+    748 reachable Las Palmas parks.
+
+    Entry points are generated in the METRIC network CRS (the 20 m spacing and the 30 m gate
+    must be metres; the stored open_space polygons are geographic 4326)."""
     for feat in destination_rows:
         if feat.type_slug != dest.type_slug:
             continue
         if not _matches_predicate(feat, dest):
             continue
         geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        if geom.geom_type != "Point":
-            geom = geom.representative_point()
-        yield _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
+        if geom.geom_type == "Point":
+            yield _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
+            continue
+        metric_geom = _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
+        yield from _points_near_network(
+            edge_index,
+            list(_polygon_entry_points(metric_geom)),
+            _POLYGON_ENTRY_NETWORK_GATE_M,
+        )
 
 
 def _matches_predicate(feat: Any, dest: _DestSpec) -> bool:
@@ -270,7 +348,13 @@ def _distance_kernel(
         return
 
     destinations = list(
-        _filter_destinations(inputs["destinations"], dest, _CURATED_CRS, ctx.net_crs)
+        _filter_destinations(
+            inputs["destinations"],
+            dest,
+            _CURATED_CRS,
+            ctx.net_crs,
+            edge_index=ctx.edge_index,
+        )
     )
     if not destinations:
         # No destinations of this category in the AOI (e.g. a no-GTFS project
@@ -281,7 +365,7 @@ def _distance_kernel(
 
     distances = _batch_nearest_distance(
         rx_graph=ctx.rx_graph,
-        kdtree=ctx.kdtree,
+        edge_index=ctx.edge_index,
         destinations=destinations,
         max_distance_m=params.accessibility_distance_m,
     )
@@ -375,31 +459,33 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
 # ---------------------------------------------------------------------
 
 
-def _compute_intersection_flags(
+def _intersection_points(
     *,
     rx_graph: Any,
     kdtree: Any,
     intersection_count_tolerance_m: float | None,
     graph: Any,
-) -> dict[int, int]:
-    """Per-node intersection flag (``1`` = intersection, ``0`` = not).
+) -> Any:
+    """Intersection locations as an ``(n, 2)`` float array in the graph CRS.
 
-    Default (``intersection_count_tolerance_m is None``): an intersection is any
-    graph node with degree ≥ 3. Published GHSCI v0 (``<float>``, default 12 m):
-    snap ``ox.consolidate_intersections(tolerance=..., rebuild_graph=False,
-    dead_ends=False)`` clusters to nodes and flag only those — a best-effort
-    legacy consolidation that falls back to the degree≥3 flag if the graph is
+    Published GHSCI v0 (``<float>``, default 12 m): the centroid points of
+    ``ox.consolidate_intersections(tolerance=..., rebuild_graph=False,
+    dead_ends=False)`` clusters — counted *directly* per polygon downstream
+    (legacy ``ST_Contains`` semantics), never snapped back to graph nodes
+    (snapping undercounts merged clusters and misattributes centroids across
+    cell boundaries). Falls back to the degree≥3 coords if the graph is
     malformed (the realistic osmnx errors only, so KeyboardInterrupt /
     SystemExit are not swallowed).
+
+    Opt-in (``intersection_count_tolerance_m is None``): the coordinates of
+    every graph node with degree ≥ 3 (Higgs et al. 2019 flag).
 
     Pure function of ``(rx_graph, kdtree, tol, graph)``; shared by the density
     producer (``_build_density_node_attrs``) and the ``intersection_count`` /
     ``intersections_per_sqkm`` region covariates so all three match the
     published reference."""
-    int_flag_per_node: dict[int, int] = {
-        int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
-        for idx in rx_graph.node_indices()
-    }
+    import numpy as np
+
     if intersection_count_tolerance_m is not None and graph is not None:
         import osmnx as ox
 
@@ -414,16 +500,15 @@ def _compute_intersection_flags(
         except (ValueError, KeyError, AttributeError, RuntimeError, ImportError):
             clusters = None
         if clusters is not None and len(clusters) > 0:
-            int_flag_per_node = dict.fromkeys(int_flag_per_node, 0)
-            import numpy as np
-
-            coords = np.array(
+            return np.array(
                 [(pt.x, pt.y) for pt in clusters.geometry], dtype=np.float64
             )
-            _, snap_idxs = kdtree.query(coords, k=1)
-            for ni in np.atleast_1d(snap_idxs):
-                int_flag_per_node[int(ni)] = 1
-    return int_flag_per_node
+    degree_ge3 = [
+        kdtree.data[int(idx)]
+        for idx in rx_graph.node_indices()
+        if rx_graph.degree(idx) >= 3
+    ]
+    return np.array(degree_ge3, dtype=np.float64).reshape(-1, 2)
 
 
 def _build_density_node_attrs(
@@ -437,19 +522,20 @@ def _build_density_node_attrs(
     intersection_count_tolerance_m: float | None,
     graph: Any,
 ) -> tuple[
-    dict[int, float],
-    dict[int, int],
     dict[int, list[Any]],
     dict[Any, float],
     dict[Any, float],
 ]:
-    """Pre-compute per-node and per-cell attribute maps for both density
-    formulas. Ported verbatim from the former AccessibilityLoader; the only
-    change is the input shape — ``grid_cells`` are resolved feature rows and
-    ``cell_pop`` is the ``{cell_id: population}`` projection (instead of the
-    loader's upstream ``applied`` dict)."""
-    pop_per_node: dict[int, float] = {}
-    int_flag_per_node = _compute_intersection_flags(
+    """Pre-compute the per-node→cell map and per-cell densities for the
+    ``unique_cell_mean`` neighbourhood density. Ported from the former
+    AccessibilityLoader; ``grid_cells`` are resolved feature rows and
+    ``cell_pop`` is the ``{cell_id: population}`` projection.
+
+    The per-cell intersection density (``cell_int_per_sqkm``) counts the
+    intersection POINTS contained by each cell — legacy ``ST_Contains``
+    semantics (boundary-exclusive), matching v0's ``st_contains(h.geom,
+    i.geom)`` per-cell count."""
+    intersection_pts = _intersection_points(
         rx_graph=rx_graph,
         kdtree=kdtree,
         intersection_count_tolerance_m=intersection_count_tolerance_m,
@@ -462,8 +548,6 @@ def _build_density_node_attrs(
 
     if not cell_pop:
         return (
-            pop_per_node,
-            int_flag_per_node,
             node_to_cells,
             cell_pop_per_sqkm,
             cell_int_per_sqkm,
@@ -474,6 +558,8 @@ def _build_density_node_attrs(
     node_indices = list(rx_graph.node_indices())
     node_points = [shapely.geometry.Point(*kdtree.data[idx]) for idx in node_indices]
     node_tree = STRtree(node_points)
+    intersection_geoms = [shapely.geometry.Point(x, y) for x, y in intersection_pts]
+    intersection_tree = STRtree(intersection_geoms)
 
     for feat in grid_cells:
         if getattr(feat, "type_slug", None) != "grid_cell":
@@ -494,29 +580,26 @@ def _build_density_node_attrs(
         area_km2 = attrs.get("area_km2")
         if area_km2 and area_km2 > 0:
             cell_pop_per_sqkm[cell_id] = pop / area_km2
-            in_cell_int_count = sum(
-                1 for nidx in in_cell_node_idxs if int_flag_per_node[nidx] == 1
+            # Count intersection POINTS in the cell (legacy ST_Contains —
+            # boundary-exclusive, so a shared-boundary centroid is not
+            # double-counted), not nodes flagged by snapping.
+            in_cell_int_count = len(
+                intersection_tree.query(polygon, predicate="contains")
             )
             cell_int_per_sqkm[cell_id] = in_cell_int_count / area_km2
         if not in_cell_node_idxs:
             continue
-        share = pop / len(in_cell_node_idxs)
         for nidx in in_cell_node_idxs:
-            pop_per_node[int(nidx)] = pop_per_node.get(int(nidx), 0.0) + share
             # Legacy v0 assigns each node exactly ONE grid_id (a single spatial
             # join). Grid cells tessellate, so a node lands in two cells only on a
             # shared boundary (``covers`` is boundary-inclusive); first cell in
-            # iteration order wins, deterministic across re-applies. Keeping the
-            # list multi-valued double-counted boundary nodes in the
-            # ``unique_cell_mean`` ``touched`` average. ``pop_per_node`` (modern
-            # ``network_buffer_sum``) is left accumulating from every covering
-            # cell — that formula is unchanged.
+            # iteration order wins, deterministic across re-applies — keeping the
+            # list single-valued avoids double-counting boundary nodes in the
+            # ``unique_cell_mean`` ``touched`` average.
             if int(nidx) not in node_to_cells:
                 node_to_cells[int(nidx)] = [cell_id]
 
     return (
-        pop_per_node,
-        int_flag_per_node,
         node_to_cells,
         cell_pop_per_sqkm,
         cell_int_per_sqkm,
@@ -525,18 +608,24 @@ def _build_density_node_attrs(
 
 # Per-sample density values, computed ONCE for both producers. The population
 # and intersection densities share the network artifact, grid cells, population,
-# intersection tolerance, buffer, and formula — so computing them together and
+# intersection tolerance, and buffer — so computing them together and
 # memoizing the result means the per-sample buffer Dijkstra runs once *total*
 # across the two density producers (matching the former single-pass loader)
 # rather than once per producer. Bounded content-addressed memo mirroring
-# ``_network_io._build_graph_cached`` (``lru_cache`` can't be used — the inputs
+# ``spatial.network_io._build_graph_cached`` (``lru_cache`` can't be used — the inputs
 # are unhashable); the cache only needs to span the sibling producers of one
 # compute run.
 _DensityPerSample = dict[Any, tuple[float, float]]
 _DENSITY_PER_SAMPLE_CACHE: dict[
-    tuple[str, float, str, str, str, str], _DensityPerSample
+    tuple[str, float, str, str, str], _DensityPerSample
 ] = {}
 _DENSITY_PER_SAMPLE_CACHE_MAX = 4
+# The two density producers can run CONCURRENTLY under the parallel indicator
+# dispatcher; without the lock both would miss the cold cache and each run the
+# full per-node buffer Dijkstra (the single most expensive kernel section) in
+# duplicate. First caller computes under the lock, the sibling then hits the
+# cache. Reentrancy is not needed (the body never re-enters the memo).
+_DENSITY_PER_SAMPLE_LOCK = threading.Lock()
 
 
 def _density_per_sample(
@@ -547,9 +636,9 @@ def _density_per_sample(
     params: DensityProducerParams,
 ) -> _DensityPerSample:
     """``{sample_point_id: (pop_density, intersection_density)}`` — both metrics
-    in a single pass, memoized so the two density producers share it. The network
-    artifact pins the sample-point set (they're derived from it), so the key need
-    not enumerate sample points."""
+    in a single pass, memoized (thread-safely) so the two density producers share
+    it. The network artifact pins the sample-point set (they're derived from it),
+    so the key need not enumerate sample points."""
     # Content-address the population by sha256 (not ``hash()`` — that is
     # PYTHONHASHSEED-randomised and collision-prone as a key element). Within a
     # run ``artifact_sha256`` already pins the inputs; the cell_pop signature
@@ -561,18 +650,30 @@ def _density_per_sample(
     key = (
         str(ctx.sentinel.attributes_json.get("artifact_sha256", "")),
         params.density_buffer_m,
-        params.density_formula,
         repr(params.intersection_count_tolerance_m),
         params.sample_point_snap,
         cell_pop_sig,
     )
-    cached = _DENSITY_PER_SAMPLE_CACHE.get(key)
-    if cached is not None:
-        return cached
+    with _DENSITY_PER_SAMPLE_LOCK:
+        cached = _DENSITY_PER_SAMPLE_CACHE.get(key)
+        if cached is not None:
+            return cached
+        return _compute_density_per_sample(
+            ctx, key=key, grid_cells=grid_cells, cell_pop=cell_pop, params=params
+        )
 
+
+def _compute_density_per_sample(
+    ctx: _RoutingCtx,
+    *,
+    key: tuple[str, float, str, str, str],
+    grid_cells: list[Any],
+    cell_pop: dict[Any, float],
+    params: DensityProducerParams,
+) -> _DensityPerSample:
+    """Cold-cache body of :func:`_density_per_sample` — runs under
+    ``_DENSITY_PER_SAMPLE_LOCK`` and stores its result under ``key``."""
     (
-        pop_per_node,
-        int_flag_per_node,
         node_to_cells,
         cell_pop_per_sqkm,
         cell_int_per_sqkm,
@@ -588,18 +689,44 @@ def _density_per_sample(
     )
 
     buffer_m = params.density_buffer_m
-    buffer_area_sqkm = math.pi * (buffer_m / 1000.0) ** 2
+
+    two_node = params.sample_point_snap == "two_node_interpolation"
 
     # Many sample points snap to the same network node — run the bounded buffer
     # Dijkstra once per *distinct* node, not once per sample point. The two-node
     # path needs each endpoint's per-node density, so both density and reach are
     # memoized per node.
-    reach_by_node: dict[int, set[int]] = {}
+    #
+    # The distinct nodes are known before any of them is needed, so they go to
+    # ``_reachable_nodes_batch`` in ONE call rather than one search at a time:
+    # the per-search cost is dominated by Python callbacks that a batched native
+    # search does not pay at all (8.9x on a Las-Palmas-scale network — see that
+    # function). Collecting them here is what unlocks it; one source per call is
+    # only 1.6x.
+    nodes_to_reach: set[int] = set()
+    for sp_id, source_node in ctx.sp_node_ids:
+        endpoints = ctx.sp_endpoints.get(sp_id) if two_node else None
+        if endpoints is None:
+            nodes_to_reach.add(source_node)
+            continue
+        if endpoints.n1_idx is not None:
+            nodes_to_reach.add(endpoints.n1_idx)
+        if endpoints.n2_idx is not None:
+            nodes_to_reach.add(endpoints.n2_idx)
+
+    reach_by_node: dict[int, set[int]] = _reachable_nodes_batch(
+        ctx.rx_graph, sorted(nodes_to_reach), buffer_m
+    )
     density_by_node: dict[int, tuple[float, float]] = {}
 
     def _reach(source_node: int) -> set[int]:
         cached_reach = reach_by_node.get(source_node)
         if cached_reach is None:
+            # Not prefetched: a two-node sample point whose interpolation came
+            # back None falls back to its snapped node, which the prefetch does
+            # not enumerate. Rare, so a single-source search is right — and this
+            # keeps the batch an optimisation rather than a correctness
+            # precondition.
             cached_reach = _reachable_nodes(
                 ctx.rx_graph, source_node, max_distance_m=buffer_m
             )
@@ -608,38 +735,23 @@ def _density_per_sample(
 
     def _node_density(node_idx: int) -> tuple[float, float]:
         """Per-node neighbourhood density (the legacy ``nodes_simple`` value):
-        mean of reached cells' densities (``unique_cell_mean``) or buffer-area
-        sums (``network_buffer_sum``). Memoized per node."""
+        the mean of the densities of the grid cells reachable within the buffer
+        (``unique_cell_mean``). Memoized per node."""
         cached = density_by_node.get(node_idx)
         if cached is not None:
             return cached
         reachable = _reach(node_idx)
-        if params.density_formula == "unique_cell_mean":
-            touched = {
-                c for n in reachable if n in node_to_cells for c in node_to_cells[n]
-            }
-            if touched:
-                pop_val = sum(cell_pop_per_sqkm.get(c, 0.0) for c in touched) / len(
-                    touched
-                )
-                int_val = sum(cell_int_per_sqkm.get(c, 0.0) for c in touched) / len(
-                    touched
-                )
-            else:
-                pop_val = 0.0
-                int_val = 0.0
+        touched = {c for n in reachable if n in node_to_cells for c in node_to_cells[n]}
+        if touched:
+            pop_val = sum(cell_pop_per_sqkm.get(c, 0.0) for c in touched) / len(touched)
+            int_val = sum(cell_int_per_sqkm.get(c, 0.0) for c in touched) / len(touched)
         else:
-            pop_val = (
-                sum(pop_per_node.get(n, 0.0) for n in reachable) / buffer_area_sqkm
-            )
-            int_val = (
-                sum(int_flag_per_node.get(n, 0) for n in reachable) / buffer_area_sqkm
-            )
+            pop_val = 0.0
+            int_val = 0.0
         result = (pop_val, int_val)
         density_by_node[node_idx] = result
         return result
 
-    two_node = params.sample_point_snap == "two_node_interpolation"
     out: _DensityPerSample = {}
     for sp_id, source_node in ctx.sp_node_ids:
         endpoints = ctx.sp_endpoints.get(sp_id) if two_node else None
@@ -688,7 +800,6 @@ def _density_kernel(
             quality_flag="ok",
             lineage_json={
                 "buffer_m": params.density_buffer_m,
-                "density_formula": params.density_formula,
             },
         )
 
@@ -713,11 +824,15 @@ def _build_density(
         slug=slug,
         name=name,
         description=(
-            f"Per-sample-point neighbourhood {attribute_kind} density within the "
-            "configured network buffer, computed by bounded Dijkstra over the "
-            "pedestrian network. Consumed by the Family-2-gc grid roll-up and "
-            "Family-3 walkability composite."
+            f"Local neighbourhood {attribute_kind} density at each sample point: "
+            f"the mean {attribute_kind} density of the grid cells reachable within "
+            "the network buffer (default 1 km, Higgs et al. 2019) by bounded "
+            "Dijkstra over the pedestrian network. Rolled up to grid_cell + "
+            "region; consumed by the walkability composite."
         ),
+        # Symmetric metric family (population vs intersection); the grid + region
+        # roll-ups inherit it via their aggregate ``grouped_by`` edges.
+        metric_family=f"neighbourhood_{attribute_kind}_density",
         category="density",
         version="1",
         computation_kind="direct",

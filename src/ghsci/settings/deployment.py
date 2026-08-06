@@ -58,6 +58,26 @@ class StorageSettings(BaseModel):
     runs as a trusted local user and unsandboxed paths are
     intentional."""
 
+    geometry_shredding_min_rows: int = -1
+    """DuckDB's ``geometry_minimum_shredding_size``: the row-group size at
+    which GEOMETRY shredding kicks in. ``-1`` disables shredding entirely
+    (DuckDB's documented "off" value); ``30000`` is DuckDB's own default and
+    ``0`` always shreds.
+
+    Off by default because shredding is the suspected trigger for the 1.5.3
+    fatal that invalidates a project DB mid-apply ("Unsupported geometry type
+    in legacy geometry"), and every real project clears the 30,000-row
+    threshold with uniform POINTs (33,598 ``sample_point`` features at Las
+    Palmas).
+
+    Today this is belt-and-braces rather than load-bearing: shredding is only
+    ever WRITTEN when DuckDB's ``storage_compatibility_version`` is v1.5.0+,
+    and it defaults to v0.10.2, which GHSCI never raises — so project DBs are
+    unshredded either way (verified via ``pragma_storage_info``). Keeping this
+    at ``-1`` means raising the storage version later cannot silently switch
+    shredding on. Re-enable with
+    ``GHSCI_STORAGE__GEOMETRY_SHREDDING_MIN_ROWS=30000``; no code change."""
+
     @model_validator(mode="after")
     def _derive_db_paths_from_data_dir(self) -> "StorageSettings":
         """Make ``data_dir`` the single knob for storage location: derive
@@ -79,6 +99,31 @@ class ExecutorSettings(BaseModel):
     cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
     io_concurrency: int = 16
     apply_concurrency_per_project: int = 1
+    indicator_workers: int = Field(
+        default_factory=lambda: max(1, min(4, (os.cpu_count() or 2) - 1))
+    )
+    """Max indicator kernels computed concurrently within one indicator run
+    (the orchestrator's thread pool). Kernels are CPU-bound (rustworkx Dijkstra,
+    geopandas) and share one read-only network graph; project-DB statements are
+    serialized by ``ThreadSafeConnection`` regardless, so this parallelizes
+    compute, not storage. ``1`` restores strictly sequential dispatch. Capped at
+    4 by default — per-kernel routing structures (rustworkx graph + KDTree +
+    edge index) are rebuilt per task, so peak memory grows with each concurrent
+    worker."""
+    run_timeout_s: int = 7200
+    """Wall-clock ceiling on one data-preparation subprocess.
+
+    There was no per-run or per-task timeout at all: a loader wedged on a socket
+    with no read deadline hung its run forever, and the only recovery was
+    restarting the API. This converts that into a failure the workflow can see
+    and retry.
+
+    Two hours, not the retry policy's 30 minutes, because this is the crude
+    outer bound rather than the expected duration — a full chain is ~15 minutes
+    on a city-sized region, and a slow-but-progressing run on a large region
+    must not be killed for being slow. Set 0 to disable.
+    """
+
     reconcile_orphaned_at_startup: bool = True
     """Run the global-tier reconciliation pass on app construction.
 
@@ -112,6 +157,38 @@ class ExecutorSettings(BaseModel):
     boundary) and only meaningful with a bound deployment (a test app with no
     bound deployment has no deployment and always runs in-process)."""
 
+    admission_marker_path: Path | None = None
+    """Deploy-time admission barrier: while this file exists, the API refuses to
+    admit **new** mutating work with 503 while existing leases drain to zero.
+
+    A deploy that swapped the release out from under a running apply would leave
+    a half-written project database, so the switch has to wait for real
+    quiescence — and "we stopped sending traffic" is not evidence of it. The
+    marker makes the refusal the API's own, checked inside the coordinator's
+    state lock, so there is no window between the check and the lease.
+
+    Placed **outside** ``data_dir`` (default ``/opt/ghsci/.apply-blocked``) so a
+    factory reset or a maintenance sweep cannot clear it, and created only by the
+    deploy script or an operator with shell access. Configurable because the data
+    directory's location is, and a hard-coded path is wrong for anyone whose
+    install root is not ``/opt/ghsci``.
+
+    **Assumes a single-worker Uvicorn**, which the API already requires: it is
+    the sole writer of the global database. A second worker would have its own
+    coordinator, and this one's lease count would describe only half the system.
+    """
+
+    seed_builtin_examples: bool = False
+    """Reconcile the built-in example fixtures (Las Palmas) against their frozen
+    definitions on app construction — seeding an absent example, healing a drifted
+    draft, and wiping data built from a superseded config. See
+    ``ghsci.api.builtin_examples.reconcile_builtin_examples``.
+
+    Default ``False`` so that constructing an app leaves the global tier untouched
+    (tests boot ``create_app_from_deployment`` directly and assert on empty/exact
+    project lists). **Production deployments set this ``True``** so the example is
+    always present and self-heals when its code definition changes."""
+
 
 class ServerSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -122,12 +199,62 @@ class ServerSettings(BaseModel):
     timeout_graceful_shutdown_s: int = 10
     request_timeout_default_s: int = 30
     body_size_limit_mb: int = 10
+    # API-request admission to the process-serialized DuckDB execution gate
+    # (ghsci.api.db_gate). These govern request admission, not the executor.
+    db_max_pending_requests: int = 16
+    """Max DB requests admitted+queued at the gate; excess → 503 immediately."""
+    db_admission_timeout_s: float = 2.0
+    """Bounded wait for an execution slot; exceeded-before-start → 503."""
+    db_max_concurrent_execution: int = 8
+    """Worker threads the gate runs DB callables in. A RESOURCE cap, not the DuckDB
+    serializer (that is _GLOBAL_LOCK, per statement). >1 so one slow handler (e.g. the
+    layers manifest build) can't hold the only slot and starve concurrent DB requests
+    into 503s — they interleave on _GLOBAL_LOCK as they did pre-gate. Must be <=
+    db_max_pending_requests."""
+
+    enable_docs: bool = True
+    """Serve the interactive API docs (``/docs``, ``/redoc`` and Swagger's
+    ``/docs/oauth2-redirect``).
+
+    These are not a reference page: Swagger UI's "Try it out" issues real
+    requests, including mutating ones, from the visitor's browser. v1 ships no
+    authentication (``16_SECURITY_AND_DEPLOYMENT.md``), so on any reachable host
+    that is a ready-made console handed to whoever finds it. It grants no access
+    the open API does not already give — but there is no reason to publish the
+    control panel too.
+
+    True by default because a workstation is where they earn their keep; set
+    False wherever the host is reachable. ``/openapi.json`` is unaffected — the
+    schema is data, and disabling it would also break the docs when they *are*
+    enabled (FastAPI registers them only alongside a schema URL)."""
+
+    frontend_dir: Path | None = None
+    """Directory holding the built SPA (``adapter-static`` output — a flat tree with
+    ``index.html`` at its root). Unset means no frontend is mounted, which is how
+    every test and any API-only deployment runs."""
+
+    serve_frontend: bool = False
+    """Production assertion that the frontend is actually being served. With
+    ``frontend_dir`` optional, a dropped environment variable would otherwise yield a
+    perfectly *healthy* API with no UI behind it — health checks cannot see the
+    difference. When true, a missing or unreadable ``frontend_dir`` is a startup
+    failure instead."""
 
 
 class CorsSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    allow_origins: list[str] = ["*"]
+    allow_origins: list[str] = Field(default_factory=list)
+    """Empty by default: FastAPI serves the SPA itself, so the browser is
+    same-origin and needs no CORS grant at all — including ``expose_headers``,
+    which a same-origin ``fetch`` ignores. The previous ``["*"]`` default let any
+    web origin call the mutating API and shipped in every deployment that never
+    set ``GHSCI_CORS__ALLOW_ORIGINS``.
+
+    Note this is not a CSRF control: CORS governs what *another* origin's
+    JavaScript may read from a response, not whether the request was made. Set
+    explicitly only for a genuinely split-origin deployment."""
+
     allow_credentials: bool = False
     max_age_s: int = 86400
 
@@ -169,10 +296,7 @@ class GeocodingSettings(BaseModel):
 
     provider: Literal["nominatim"] = "nominatim"
     endpoint: str = "https://nominatim.openstreetmap.org"
-    user_agent: str = (
-        "ghsci-global-indicators/2 "
-        "(+https://github.com/healthysustainablecities/global-indicators)"
-    )
+    user_agent: str = "ghsci/2 (+https://github.com/healthysustainablecities/ghsci)"
     """Descriptive User-Agent sent on every geocoding request. Nominatim's
     usage policy requires one that identifies the application; the default
     identifies GHSCI. Override with a contact address for production use."""
@@ -234,6 +358,14 @@ class CacheSettings(BaseModel):
         backend="file",
         ttl_s=2_592_000,  # 30 days
     )
+    map_tiles: CacheNamespacePolicy = CacheNamespacePolicy(
+        backend="file",
+        ttl_s=604_800,  # one build generation is immutable for seven days
+        threshold=256,
+    )
+    """Version-keyed baseline MVT responses. The deliberately conservative
+    entry bound prevents large vector tiles from growing the disposable cache
+    without limit while PMTiles materialization is rolled out."""
     default: CacheNamespacePolicy = CacheNamespacePolicy(backend="memory", ttl_s=3_600)
     """Fallback policy for any namespace without an explicit entry."""
 
@@ -241,6 +373,7 @@ class CacheSettings(BaseModel):
         return {
             "geocoding": self.geocoding,
             "region_preview": self.region_preview,
+            "map_tiles": self.map_tiles,
         }.get(namespace, self.default)
 
     def dir_for(self, namespace: str) -> Path:
@@ -262,6 +395,16 @@ class GtfsSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     transitland_api_key: str | None = None
+
+
+class SpatialServingSettings(BaseModel):
+    """Build-once spatial serving artifacts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pmtiles_enabled: bool = True
+    tippecanoe_path: str = "tippecanoe"
+    materialization_timeout_s: int = Field(default=600, ge=1)
 
 
 class DeploymentConfig(BaseSettings):
@@ -290,6 +433,9 @@ class DeploymentConfig(BaseSettings):
     geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
     gtfs: GtfsSettings = Field(default_factory=GtfsSettings)
+    spatial_serving: SpatialServingSettings = Field(
+        default_factory=SpatialServingSettings
+    )
 
     @model_validator(mode="after")
     def _derive_cache_dir_from_data_dir(self) -> "DeploymentConfig":

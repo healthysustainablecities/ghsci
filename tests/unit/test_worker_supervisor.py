@@ -41,9 +41,18 @@ def _make() -> tuple[WorkerSupervisor, dict[str, Any]]:
     last handle's ``on_done`` so a test can simulate the reader thread firing it."""
     cap: dict[str, Any] = {}
 
-    def fake_spawn(job: Any, *, backend: Any, bus: Any, on_done: Any) -> _FakeHandle:
+    def fake_spawn(
+        job: Any,
+        *,
+        backend: Any,
+        bus: Any,
+        on_done: Any,
+        timeout_s: float | None = None,
+        inherit_fds: tuple[int, ...] = (),
+    ) -> _FakeHandle:
         handle = _FakeHandle(job.run_id)
         cap["on_done"] = on_done
+        cap["timeout_s"] = timeout_s
         return handle
 
     return WorkerSupervisor(spawn=fake_spawn), cap
@@ -55,6 +64,18 @@ def test_spawn_tracks_handle() -> None:
     rid = RunId(uuid4())
     handle = sup.spawn(_FakeJob(rid), backend=None, bus=None)
     assert sup.get(rid) is handle
+
+
+@pytest.mark.unit
+def test_spawn_passes_the_run_timeout_through() -> None:
+    """The ceiling is set per spawn, so a caller with no deployment bound
+    gets no ceiling rather than an arbitrary one."""
+    sup, cap = _make()
+    sup.spawn(_FakeJob(RunId(uuid4())), backend=None, bus=None, timeout_s=1800.0)
+    assert cap["timeout_s"] == 1800.0
+
+    sup.spawn(_FakeJob(RunId(uuid4())), backend=None, bus=None)
+    assert cap["timeout_s"] is None
 
 
 @pytest.mark.unit
@@ -88,7 +109,15 @@ def test_spawn_does_not_track_a_worker_that_already_completed() -> None:
     project-DB readers see ``pipeline_running`` after the subprocess is gone."""
     cap: dict[str, Any] = {}
 
-    def fast_spawn(job: Any, *, backend: Any, bus: Any, on_done: Any) -> _FakeHandle:
+    def fast_spawn(
+        job: Any,
+        *,
+        backend: Any,
+        bus: Any,
+        on_done: Any,
+        timeout_s: float | None = None,
+        inherit_fds: tuple[int, ...] = (),
+    ) -> _FakeHandle:
         handle = _FakeHandle(job.run_id)
         handle.terminal_status = "completed"  # the reader sets it before on_done
         on_done(handle)  # reader thread fires the terminal callback BEFORE return
@@ -99,6 +128,46 @@ def test_spawn_does_not_track_a_worker_that_already_completed() -> None:
     rid = RunId(uuid4())
     sup.spawn(_FakeJob(rid), backend=None, bus=None)
     assert sup.get(rid) is None
+    assert sup.is_tracked(rid) is False
+
+
+@pytest.mark.unit
+def test_a_reserved_run_is_tracked_before_its_worker_exists() -> None:
+    """The launcher releases the API's cached project handle before spawning.
+
+    In that gap the project database belongs to nobody, and a read landing
+    there re-opens it read-write in the API and caches it — which then makes
+    the worker's own exclusive open fail and takes the ingest down. The
+    reservation is what makes ``project_db_locked`` answer truthfully for the
+    whole window rather than only once the handle is registered.
+    """
+    sup, _ = _make()
+    rid = RunId(uuid4())
+
+    assert sup.is_tracked(rid) is False
+    with sup.reserve(rid):
+        assert sup.is_tracked(rid) is True, "the launch window must read as locked"
+        handle = sup.spawn(_FakeJob(rid), backend=None, bus=None)
+    # Coverage is continuous: the registered handle takes over from the
+    # reservation, so there is no instant where the run reads as unlocked.
+    assert sup.is_tracked(rid) is True
+    assert sup.get(rid) is handle
+
+
+@pytest.mark.unit
+def test_a_reservation_is_released_when_the_spawn_raises() -> None:
+    """A failed launch must not leave the project permanently unreadable."""
+
+    def broken_spawn(job: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("no worker for you")
+
+    sup = WorkerSupervisor(spawn=broken_spawn)
+    rid = RunId(uuid4())
+
+    with pytest.raises(RuntimeError, match="no worker"):  # noqa: SIM117
+        with sup.reserve(rid):
+            sup.spawn(_FakeJob(rid), backend=None, bus=None)
+
     assert sup.is_tracked(rid) is False
 
 

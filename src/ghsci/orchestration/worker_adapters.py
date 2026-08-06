@@ -44,6 +44,7 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
+from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunKind, RunProgressWriter, RunRow, RunStatus
 from ghsci.storage.interfaces.task import (
     TaskProgressWriter,
@@ -107,13 +108,18 @@ class _RunNamespace:
         status: RunStatus,
         completed_at: datetime,
         error: str | None = None,
+        failure: FailureEnvelope | None = None,
     ) -> RunRow:
         self._p._run = self._p._run.model_copy(
             update={"status": status, "completed_at": completed_at, "error": error}
         )
         self._p._emit(
             RunComplete(
-                run_id=run_id, status=status, completed_at=completed_at, error=error
+                run_id=run_id,
+                status=status,
+                completed_at=completed_at,
+                error=error,
+                failure=failure,
             )
         )
         return self._p._run
@@ -144,6 +150,19 @@ class _TaskNamespace:
     def get(self, task_id: TaskId) -> TaskRow:
         return self._p._tasks[task_id]
 
+    def list_for_run(self, run_id: RunId) -> list[TaskRow]:
+        """The tasks this process planned, from its own mirror.
+
+        The worker has no database — it emits IPC events and keeps the rows it
+        planned so it can project them back. Ordered by ``created_at`` to match
+        the repository, though a single ``bulk_insert_tasks`` stamps them all
+        alike.
+        """
+        return sorted(
+            (row for row in self._p._tasks.values() if row.run_id == run_id),
+            key=lambda row: row.created_at,
+        )
+
     def transition_ready(
         self, task_ids: list[TaskId], *, status: TaskStatus = "ready"
     ) -> None:
@@ -170,6 +189,7 @@ class _TaskNamespace:
         indicator_result_set_id: IndicatorResultSetId | None = None,
         report_run_id: ReportRunId | None = None,
         error: str | None = None,
+        failure: FailureEnvelope | None = None,
     ) -> TaskRow:
         self._p._tasks[task_id] = self._p._tasks[task_id].model_copy(
             update={
@@ -190,6 +210,7 @@ class _TaskNamespace:
                 indicator_result_set_id=indicator_result_set_id,
                 report_run_id=report_run_id,
                 error=error,
+                failure=failure,
             )
         )
         return self._p._tasks[task_id]
@@ -213,8 +234,62 @@ class WorkerGlobalBackend:
         # these worker stand-ins stay structurally in lockstep with the real
         # RunRepository / TaskRepository surfaces (a repo signature change now
         # fails the type-check instead of breaking the apply subprocess at runtime).
-        self.run: RunProgressWriter = _RunNamespace(self)
-        self.task: TaskProgressWriter = _TaskNamespace(self)
+        self._run_ns = _RunNamespace(self)
+        self.run: RunProgressWriter = self._run_ns
+        # Concrete namespaces retained alongside the protocol-typed attributes:
+        # the incident ports below pass `failure`, which deliberately does NOT
+        # exist on TaskProgressWriter / RunProgressWriter — repositories must not
+        # learn about incidents. Going through the concrete type keeps that
+        # boundary intact instead of widening the protocol for one caller.
+        self._task_ns = _TaskNamespace(self)
+        self.task: TaskProgressWriter = self._task_ns
+
+    def complete_task_with_incident(
+        self,
+        task_id: Any,
+        *,
+        failure: FailureEnvelope,
+        status: Any,
+        completed_at: Any,
+        ingestion_run_id: Any = None,
+        indicator_result_set_id: Any = None,
+        report_run_id: Any = None,
+        error: str | None = None,
+    ) -> Any:
+        """Emit ONE event carrying both the terminal state and the failure.
+
+        The worker cannot write the global database at all — the API process is
+        its sole writer — so "atomic" here means "indivisible on the wire": the
+        parent applies both halves in a single transaction when it handles the
+        event. See ``worker_runner.apply_event``.
+        """
+        return self._task_ns.complete_task(
+            task_id,
+            status=status,
+            completed_at=completed_at,
+            ingestion_run_id=ingestion_run_id,
+            indicator_result_set_id=indicator_result_set_id,
+            report_run_id=report_run_id,
+            error=error,
+            failure=failure,
+        )
+
+    def complete_run_with_incident(
+        self,
+        run_id: Any,
+        *,
+        failure: FailureEnvelope,
+        status: Any,
+        completed_at: Any,
+        error: str,
+    ) -> Any:
+        return self._run_ns.complete_run(
+            run_id,
+            status=status,
+            completed_at=completed_at,
+            error=error,
+            failure=failure,
+        )
 
 
 class WorkerEventBus:

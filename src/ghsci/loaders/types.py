@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -99,6 +99,9 @@ class CuratedWriteBatch(BaseModel):
     features: list[FeatureWrite] = []
     observations: list[ObservationWrite] = []
     relationships: list[RelationshipWrite] = []
+    # Run-level diagnostics/provenance. Persisted on ingestion_run, never copied
+    # into every feature or observation.
+    details_json: dict[str, Any] = Field(default_factory=dict)
 
 
 class LoaderContext(BaseModel):
@@ -150,6 +153,18 @@ class LoaderContext(BaseModel):
     # callers / tests) degrades to per-run scratch (re-download each run).
     cache_dir: Path | None = None
 
+    # ``DeploymentConfig.cache.enabled`` — the global caching kill switch. Threaded
+    # here so a loader that manages a process-global cache (the NetworkLoader's osmnx
+    # HTTP cache) can honour it independently of ``cache_dir`` being set (production
+    # passes a cache root regardless). ``True`` (default) preserves current behaviour;
+    # population/GTFS ignore this field, so their shared ``cache_dir`` contract is
+    # unchanged.
+    cache_enabled: bool = True
+
+    # SHA-256 of the external source bytes when the loader declares a source
+    # fingerprint. Threaded from the runner so provenance does not re-read the file.
+    source_content_sha256: str | None = None
+
     # Per-loader input fingerprint = the runner's idempotency material
     # (params + upstream ingestion ids + source content). The default
     # Tier-2 cache key for whole-output derivations (network graph,
@@ -191,13 +206,6 @@ class ExpectationSet(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-    suite_failure_threshold: float = 0.2
-    """Fraction of records (0-1) that may fail before the run aborts.
-
-    The default 0.2 (20%) follows the architecture's "suite-level
-    failure" example. Per-loader policy may tighten or loosen this.
-    """
 
     expected_min_features: int = 0
     """Reject the run if the batch produced fewer than this many
@@ -268,6 +276,16 @@ class DeriveHook(Protocol):
     ) -> CuratedWriteBatch: ...
 
 
+class BuildFiltersHook(Protocol):
+    """Optional loader classmethod: declare the Filter-phase filters for this layer,
+    built from its validated params. Runs AFTER Build, BEFORE Validate/Persist — the
+    runner applies the returned filters to the ``CuratedWriteBatch`` via
+    ``loaders.filters.apply_filters``. Loaders with nothing to filter omit it (the
+    Filter phase is then a no-op). Return type is ``list[FeatureFilter]``."""
+
+    def __call__(self, params: dict[str, Any]) -> list[Any]: ...
+
+
 class LoaderHooks(Protocol):
     """The full optional-hook surface a loader class MAY implement — the single
     declarative home for the contract previously discoverable only by reading
@@ -287,10 +305,12 @@ class LoaderHooks(Protocol):
     resolve_runtime_params: ResolveRuntimeParamsHook
     source_fingerprint: SourceFingerprintHook
     external_file_reports: ExternalFileReportsHook
+    build_filters: BuildFiltersHook
     derive: DeriveHook
 
 
 __all__ = [
+    "BuildFiltersHook",
     "CuratedWriteBatch",
     "DeriveHook",
     "ExpectationSet",

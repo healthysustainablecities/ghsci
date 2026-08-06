@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 
 from fastapi import APIRouter, Request, status
 from fastapi.responses import Response
@@ -29,6 +30,15 @@ router = APIRouter(prefix="/api/v1/config", tags=["config"])
 # Like the catalog surface: the schema changes only on app release, so a short
 # public cache + ETag is generous (per 17_API_DESIGN.md).
 _SCHEMA_CACHE_CONTROL = "public, max-age=300, must-revalidate"
+
+
+@lru_cache(maxsize=1)
+def _project_config_schema() -> dict[str, object]:
+    """``ProjectConfig.model_json_schema()`` is a pure function of the class
+    definition, but Pydantic rebuilds it on every call (~4.4 ms). The result is
+    frozen at import time, so cache it. ``etagged_json`` only serializes the
+    payload, never mutates it, so a shared dict is safe."""
+    return ProjectConfig.model_json_schema()
 
 
 @router.post("/validate", status_code=status.HTTP_200_OK)
@@ -75,7 +85,7 @@ def config_schema(request: Request) -> Response:
     (per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached."""
 
     return etagged_json(
-        ProjectConfig.model_json_schema(),
+        _project_config_schema(),
         request,
         cache_control=_SCHEMA_CACHE_CONTROL,
     )

@@ -5,6 +5,262 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/projects/{project_id}/workflow-state": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Get Project Workflow State",
+        "description": "The project's active workflow, or its latest terminal workflow.\n\nReturning terminal state keeps the phase timeline useful after completion;\na reload must not erase the user's execution history from the Analysis UI.\n\nThis is the always-on summary poll: task *counts* per phase, no task rows\n\u2014 the per-run detail endpoint carries those for the opened inspector.",
+        "operationId": "get_project_workflow_state_api_v1_projects__project_id__workflow_state_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkflowStateResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Project Workflow State Api V1 Projects  Project Id  Workflow State Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/workflow-runs": {
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Create Workflow Run",
+        "description": "Plan and start a workflow.\n\n202, not 201: the workflow is durably planned when this returns, but the\nwork it describes has barely begun. A 201 would imply the thing the client\nasked for exists, and what exists is the intention to produce it.",
+        "operationId": "create_workflow_run_api_v1_projects__project_id__workflow_runs_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkflowRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateWorkflowResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflow-runs/{workflow_run_id}": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Get Workflow Run",
+        "description": "The durable state of one workflow, with full per-task detail.\n\nRead from the control plane, not from process memory, so a client that\nreconnects after a restart \u2014 or one that was never connected \u2014 sees the same\nanswer as one that watched the whole thing. Polled only while the task\ninspector is open, which is why the task rows ride here and not on the\nproject summary.",
+        "operationId": "get_workflow_run_api_v1_workflow_runs__workflow_run_id__get",
+        "parameters": [
+          {
+            "name": "workflow_run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflow-runs/{workflow_run_id}/cancel": {
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Cancel Workflow Run",
+        "description": "Request cancellation of the workflow's currently executing phase.",
+        "operationId": "cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post",
+        "parameters": [
+          {
+            "name": "workflow_run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelWorkflowResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Health",
+        "description": "Liveness only \u2014 no DB, no shared threadpool.",
+        "operationId": "health_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Health Api V1 Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ready": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Ready",
+        "description": "Readiness \u2014 one bounded admission + a minimal non-mutating query via the DB gate.\n\nReturns ``503`` (``code=not_ready``) when storage cannot accept work within the short\nadmission deadline, without starting a query or leaving a worker behind.",
+        "operationId": "ready_api_v1_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Ready Api V1 Ready Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects": {
       "get": {
         "tags": [
@@ -135,7 +391,7 @@
           "projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight. The backend orchestrates the cross-tier + filesystem cleanup.",
+        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database, ``403`` if it is a\nbuilt-in example fixture (those are seeded + reconciled by the server and\ncan't be removed). The backend orchestrates the cross-tier + filesystem\ncleanup.\n\nThe fixture guard lives HERE, not in ``backend.delete_project`` \u2014 the startup\nreconcile's dedupe calls the backend method directly and MUST still be able\nto remove the example.",
         "operationId": "delete_project_api_v1_projects__project_id__delete",
         "parameters": [
           {
@@ -172,7 +428,7 @@
           "projects"
         ],
         "summary": "Reset Project",
-        "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts and the project's runs/tasks, leaving\nthe project identity, draft, and config snapshots so a re-apply rebuilds it\nfrom scratch. The data-only counterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight. The backend orchestrates the cross-tier + filesystem wipe.",
+        "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts and the project's runs/tasks, leaving\nthe project identity, draft, and config snapshots so a re-apply rebuilds it\nfrom scratch. The data-only counterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database. The backend\norchestrates the cross-tier + filesystem wipe.",
         "operationId": "reset_project_api_v1_projects__project_id__reset_post",
         "parameters": [
           {
@@ -274,59 +530,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CuratedIntegrityAudit"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}/apply": {
-      "post": {
-        "tags": [
-          "projects"
-        ],
-        "summary": "Apply",
-        "operationId": "apply_api_v1_projects__project_id__apply_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "refresh",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Refresh"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApplyResponse"
                 }
               }
             }
@@ -561,13 +764,14 @@
         }
       }
     },
-    "/api/v1/runs/{run_id}": {
+    "/api/v1/runs/{run_id}/incidents": {
       "get": {
         "tags": [
-          "runs"
+          "incidents"
         ],
-        "summary": "Get Run",
-        "operationId": "get_run_api_v1_runs__run_id__get",
+        "summary": "List Run Incidents",
+        "description": "Newest first. Does **not** touch the ``runs`` table \u2014 see the module\ndocstring; a reset removes the run and keeps the incidents.",
+        "operationId": "list_run_incidents_api_v1_runs__run_id__incidents_get",
         "parameters": [
           {
             "name": "run_id",
@@ -586,7 +790,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunResponse"
+                  "$ref": "#/components/schemas/PageEnvelope_IncidentResponse_"
                 }
               }
             }
@@ -604,122 +808,14 @@
         }
       }
     },
-    "/api/v1/runs/{run_id}/tasks": {
+    "/api/v1/runs/{run_id}/diagnostics": {
       "get": {
         "tags": [
-          "runs"
+          "incidents"
         ],
-        "summary": "List Tasks",
-        "operationId": "list_tasks_api_v1_runs__run_id__tasks_get",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 500,
-              "minimum": 1,
-              "default": 100,
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageEnvelope_TaskResponse_"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{run_id}/tasks/{task_id}": {
-      "get": {
-        "tags": [
-          "runs"
-        ],
-        "summary": "Get Task",
-        "operationId": "get_task_api_v1_runs__run_id__tasks__task_id__get",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          },
-          {
-            "name": "task_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Task Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TaskResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{run_id}/events": {
-      "get": {
-        "tags": [
-          "runs"
-        ],
-        "summary": "Stream Events",
-        "description": "SSE event stream per ``12_ORCHESTRATION.md`` \"SSE event stream\".\n\nBehavior:\n- Snapshot the current run + task state immediately so a late\n  subscriber learns the latest status without waiting for the\n  next transition.\n- Subscribe to the in-process event bus and forward each event\n  verbatim until the run reaches a terminal status (then close\n  the stream cleanly).\n- ``sse-starlette`` sends keep-alive ``: ping`` comments every\n  ``_HEARTBEAT_S`` seconds (``ping=``) so the connection stays alive\n  across reverse proxies, and cancels this generator on client\n  disconnect \u2014 the ``finally`` arm frees the subscriber queue.\n\nReceiver-must-be-idempotent: ``subscribe()`` is called *before*\nthe snapshot read, so an event that fires between the two will\nbe both reflected in the snapshot AND replayed from the queue.\nEach task_status event carries the full row, so a duplicate\nupdate is a no-op for any reasonable consumer (UI rerender,\nlog line, etc.).\n\nSingle-process v1: the bus is in-memory. Multi-worker uvicorn\n(or v2 multi-process) would need Redis pub/sub or DB\nLISTEN/NOTIFY. Documented in ``orchestration/events.py``.",
-        "operationId": "stream_events_api_v1_runs__run_id__events_get",
+        "summary": "Get Run Diagnostics",
+        "description": "The failure view for one run: root cause plus per-failed-step detail.\n\nDual-read by id. A workflow phase's incidents and task rows live in the\nSQLite control plane (recorded against the phase run id); the legacy\nledger's live in DuckDB. The id says which \u2014 a phase run never has a\nDuckDB run row \u2014 so one endpoint serves both and ``RunFailure`` keeps\nexplaining failures across the cutover. Degrades rather than 404s when\nneither knows the id: the incidents are the durable part.",
+        "operationId": "get_run_diagnostics_api_v1_runs__run_id__diagnostics_get",
         "parameters": [
           {
             "name": "run_id",
@@ -737,50 +833,8 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{run_id}/cancel": {
-      "post": {
-        "tags": [
-          "runs"
-        ],
-        "summary": "Cancel Run",
-        "description": "Request cooperative cancellation of a run. Returns 202 if\nthe run exists; the orchestrator polls the cancellation flag\nbetween tasks and transitions remaining ones to ``cancelled``\n+ the run row to ``cancelled``.\n\nAlready-terminal runs short-circuit with\n``status: \"already_terminal\"`` and the cancellation flag is\nNOT set \u2014 the orchestrator that would have observed it is\nlong gone, and setting the flag would leak a ``threading.Event``\nin the bus's per-run dict (no consumer to call\n``clear_cancellation``).",
-        "operationId": "cancel_run_api_v1_runs__run_id__cancel_post",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CancelResponse"
+                  "$ref": "#/components/schemas/RunDiagnosticsResponse"
                 }
               }
             }
@@ -798,14 +852,14 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/runs": {
+    "/api/v1/projects/{project_id}/incidents": {
       "get": {
         "tags": [
-          "runs"
+          "incidents"
         ],
-        "summary": "List Project Runs",
-        "description": "N+1 note: each row in the page calls ``list_for_run`` to\naggregate task counts. Acceptable at v1's scale (\u2264200 runs,\n\u226430 tasks per run = \u22646k row reads); when run history grows,\n``TaskRepository`` should expose a ``count_for_run_by_status``\naggregator that uses GROUP BY on the DB side.",
-        "operationId": "list_project_runs_api_v1_projects__project_id__runs_get",
+        "summary": "List Project Incidents",
+        "description": "Newest first, keyset-paged.\n\nKeyset rather than OFFSET because incidents arrive while a user is reading:\nan OFFSET page silently shifts under a new row, showing one incident twice\nand hiding another. The cursor compares the whole\n``(occurred_at, created_at, id)`` tuple, matching ``ORDER BY`` exactly.\n\nDecode failures propagate as ``InvalidCursorError`` /\n``UnsupportedCursorVersionError``, which the central handlers in\n``ghsci.api.errors`` render as ``invalid_cursor`` /\n``cursor_version_unsupported``.",
+        "operationId": "list_project_incidents_api_v1_projects__project_id__incidents_get",
         "parameters": [
           {
             "name": "project_id",
@@ -828,6 +882,22 @@
               "default": 50,
               "title": "Limit"
             }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Token"
+            }
           }
         ],
         "responses": {
@@ -836,7 +906,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PageEnvelope_RunResponse_"
+                  "$ref": "#/components/schemas/PageEnvelope_IncidentResponse_"
                 }
               }
             }
@@ -854,23 +924,22 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/runs/in-flight": {
+    "/api/v1/incidents/{incident_id}": {
       "get": {
         "tags": [
-          "runs"
+          "incidents"
         ],
-        "summary": "Get In Flight Run",
-        "description": "The run (of ANY kind \u2014 apply / indicator_only / report_only) currently\npending or running for this project, or ``null`` when idle. The web app calls\nthis on load / project-open to **re-attach** its cross-route run tracker to a\njob already in flight (the durable run keeps executing in its worker\nregardless of the UI \u2014 this just lets the UI find it again). Runs are\nserialized per project, so there is at most one.",
-        "operationId": "get_in_flight_run_api_v1_projects__project_id__runs_in_flight_get",
+        "summary": "Get Incident",
+        "operationId": "get_incident_api_v1_incidents__incident_id__get",
         "parameters": [
           {
-            "name": "project_id",
+            "name": "incident_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
               "format": "uuid",
-              "title": "Project Id"
+              "title": "Incident Id"
             }
           }
         ],
@@ -880,15 +949,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/RunResponse"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ],
-                  "title": "Response Get In Flight Run Api V1 Projects  Project Id  Runs In Flight Get"
+                  "$ref": "#/components/schemas/IncidentResponse"
                 }
               }
             }
@@ -1352,57 +1413,13 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/indicators/run": {
-      "post": {
-        "tags": [
-          "indicators"
-        ],
-        "summary": "Run Indicators",
-        "description": "Launch an ``indicator_only`` run against the last successful ingest.\n\n- 409 ``ingest_required`` when nothing has been ingested yet.\n- 202 idempotent replay when the same indicator run is already in flight.\n- 409 ``in_flight_config_conflict`` when any *other* run is in flight.\n- 422 ``no_schedulable_indicators`` when the ingested state satisfies no\n  registered indicator's inputs (no run row is opened).",
-        "operationId": "run_indicators_api_v1_projects__project_id__indicators_run_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IndicatorRunResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}/indicator-results": {
       "delete": {
         "tags": [
           "indicator-results"
         ],
         "summary": "Delete Indicator Results",
-        "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u2192 Maintenance).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in\nflight. No-op (still ``204``) when the project has no results.",
+        "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u2192 Maintenance).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running. No-op (still ``204``) when the project has no results.",
         "operationId": "delete_indicator_results_api_v1_projects__project_id__indicator_results_delete",
         "parameters": [
           {
@@ -1673,50 +1690,6 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/analysis/run": {
-      "post": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Run Analysis",
-        "description": "Reconcile the project toward ``current`` by launching the next run.\n\nMap layers stale/missing \u2192 ``apply`` (worker, build page). Otherwise, only\nindicators stale \u2192 ``indicator_only`` (in-process, map stays live). Already\ncurrent or config incomplete \u2192 launch nothing.",
-        "operationId": "run_analysis_api_v1_projects__project_id__analysis_run_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AnalysisRunResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}/layers": {
       "get": {
         "tags": [
@@ -1861,6 +1834,67 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles": {
+      "get": {
+        "tags": [
+          "layers"
+        ],
+        "summary": "Get Layer Pmtiles",
+        "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.",
+        "operationId": "get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "type_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Type Slug"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt": {
       "get": {
         "tags": [
@@ -1894,6 +1928,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 22,
+              "minimum": 0,
               "title": "Z"
             }
           },
@@ -1903,6 +1939,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "minimum": 0,
               "title": "X"
             }
           },
@@ -1912,6 +1949,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "minimum": 0,
               "title": "Y"
             }
           },
@@ -1930,6 +1968,23 @@
                 }
               ],
               "title": "Scenario Id"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
             }
           }
         ],
@@ -1955,13 +2010,35 @@
         }
       }
     },
+    "/api/v1/system/admission": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Admission State",
+        "description": "Read-only. The deploy script polls this until ``shared_lease_count``\nreaches zero before switching the release symlink.\n\nWhy an endpoint and not a CLI: the lease count lives in this process's\nmemory, and a separate process cannot read it. This is also why the barrier\nassumes a single-worker Uvicorn \u2014 which the architecture already requires,\nthe API being the sole writer of the global database.\n\nDeliberately not gated by the DB gate: it touches no database, and it must\nkeep answering precisely when the database is busy or wedged.",
+        "operationId": "get_admission_state_api_v1_system_admission_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdmissionState"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/storage": {
       "get": {
         "tags": [
           "system"
         ],
         "summary": "Get Storage Usage",
-        "description": "Disk footprint per category (downloads, artifacts, project DBs, global\nDB, scratch, uploads). Read-only; powers the Maintenance overview.",
+        "description": "Disk footprint per category (downloads, artifacts, project DBs, global\nDB, scratch, uploads). Read-only; powers the Maintenance overview.\n\nPure filesystem walk (no DuckDB, so no ``_GLOBAL_LOCK``) \u2014 stays a sync\n``def`` in Starlette's threadpool; tracked under the separate non-DB\nblocking-I/O audit, not the DB gate.",
         "operationId": "get_storage_usage_api_v1_system_storage_get",
         "responses": {
           "200": {
@@ -1983,7 +2060,7 @@
           "system"
         ],
         "summary": "Clear Download Cache",
-        "description": "Clear the cross-project Tier-1 download cache (OSM extracts, population\nrasters, GTFS, geocoding). Forces a fresh re-download on the next apply.\n``204`` on success, ``409`` if any run is in flight. Irreversible.",
+        "description": "Clear the cross-project Tier-1 download cache (OSM extracts, population\nrasters, GTFS, geocoding). Forces a fresh re-download on the next apply.\n``204`` on success, ``409`` if any workflow is live. Irreversible.",
         "operationId": "clear_download_cache_api_v1_system_cache_delete",
         "responses": {
           "204": {
@@ -1998,7 +2075,7 @@
           "system"
         ],
         "summary": "Clear Scratch",
-        "description": "Clear temporary/scratch files (orphaned run staging + worker logs). No\ncanonical data lost. ``204`` on success, ``409`` if any run is in flight.",
+        "description": "Clear temporary/scratch files (orphaned run staging + worker logs). No\ncanonical data lost. ``204`` on success, ``409`` if any workflow is live.",
         "operationId": "clear_scratch_api_v1_system_scratch_delete",
         "responses": {
           "204": {
@@ -2013,7 +2090,7 @@
           "system"
         ],
         "summary": "Clear All Indicator Results",
-        "description": "Delete ALL indicator results across every project (features + config kept).\nLets you recompute indicators system-wide without re-ingesting. ``204`` on\nsuccess, ``409`` if any run is in flight.",
+        "description": "Delete ALL indicator results across every project (features + config kept).\nLets you recompute indicators system-wide without re-ingesting. ``204`` on\nsuccess, ``409`` if any workflow is live.",
         "operationId": "clear_all_indicator_results_api_v1_system_indicator_results_delete",
         "responses": {
           "204": {
@@ -2028,11 +2105,38 @@
           "system"
         ],
         "summary": "Factory Reset",
-        "description": "**Factory reset** \u2014 delete ALL projects, databases, caches and downloads,\nreturning the system to first-run state. ``204`` on success, ``409`` if any\nrun is in flight. Irreversible; the web UI gates this behind type-to-confirm.",
+        "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage), and re-seed built-in examples unless the body opts out.\nPhysical deletion of the global DB file is the separate offline command.\n\n``204`` on success; ``409`` if any workflow is live; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).",
         "operationId": "factory_reset_api_v1_system_reset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FactoryResetRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         }
       }
@@ -2040,6 +2144,43 @@
   },
   "components": {
     "schemas": {
+      "AdmissionState": {
+        "properties": {
+          "blocked": {
+            "type": "boolean",
+            "title": "Blocked"
+          },
+          "shared_lease_count": {
+            "type": "integer",
+            "title": "Shared Lease Count"
+          },
+          "idle": {
+            "type": "boolean",
+            "title": "Idle"
+          },
+          "marker_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marker Path"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "blocked",
+          "shared_lease_count",
+          "idle",
+          "marker_path"
+        ],
+        "title": "AdmissionState",
+        "description": "``GET /system/admission`` \u2014 the deploy drain's view of this process."
+      },
       "AnalysisComponentState": {
         "properties": {
           "status": {
@@ -2065,6 +2206,18 @@
             ],
             "title": "Run Id"
           },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
           "reason_codes": {
             "items": {
               "type": "string",
@@ -2075,6 +2228,7 @@
                 "region_changed",
                 "population_source_changed",
                 "indicator_settings_changed",
+                "upstream_output_changed",
                 "previous_run_failed"
               ]
             },
@@ -2089,53 +2243,6 @@
           "status"
         ],
         "title": "AnalysisComponentState"
-      },
-      "AnalysisRunResponse": {
-        "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "run_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Id"
-          },
-          "run_kind": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Kind"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "state": {
-            "$ref": "#/components/schemas/AnalysisState"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "project_id",
-          "status",
-          "state"
-        ],
-        "title": "AnalysisRunResponse"
       },
       "AnalysisState": {
         "properties": {
@@ -2174,6 +2281,7 @@
                 "region_changed",
                 "population_source_changed",
                 "indicator_settings_changed",
+                "upstream_output_changed",
                 "previous_run_failed"
               ]
             },
@@ -2204,30 +2312,8 @@
         ],
         "title": "AnalysisState"
       },
-      "ApplyResponse": {
+      "AssetIngest": {
         "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "snapshot_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Snapshot Id"
-          },
-          "config_hash": {
-            "type": "string",
-            "title": "Config Hash"
-          },
-          "config_version": {
-            "type": "integer",
-            "title": "Config Version"
-          },
-          "code_version": {
-            "type": "string",
-            "title": "Code Version"
-          },
           "run_id": {
             "type": "string",
             "format": "uuid",
@@ -2236,33 +2322,67 @@
           "status": {
             "type": "string",
             "enum": [
-              "pending",
               "running",
               "succeeded",
-              "partial_success",
               "failed",
               "cancelled"
             ],
             "title": "Status"
           },
-          "idempotent_replayed": {
-            "type": "boolean",
-            "title": "Idempotent Replayed",
-            "default": false
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "code_version": {
+            "type": "string",
+            "title": "Code Version"
+          },
+          "source_content_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Content Sha256"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
-          "snapshot_id",
-          "config_hash",
-          "config_version",
-          "code_version",
           "run_id",
-          "status"
+          "status",
+          "started_at",
+          "code_version"
         ],
-        "title": "ApplyResponse"
+        "title": "AssetIngest",
+        "description": "The ``catalog.ingestion_run`` that produced this file.\n\nSeven small facts only \u2014 ``parameters_json`` / ``details_json`` carry the\nfull allocation manifest (candidate rows, audit trail) and would inflate\nevery row of a list response."
       },
       "AssetItem": {
         "properties": {
@@ -2393,6 +2513,36 @@
             "type": "object",
             "title": "Metadata",
             "default": {}
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spatial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSpatial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ingest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetIngest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -2425,6 +2575,259 @@
         ],
         "title": "AssetListResponse"
       },
+      "AssetSource": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "title": "Slot"
+          },
+          "integration_role": {
+            "type": "string",
+            "enum": [
+              "population",
+              "osm",
+              "gtfs",
+              "region",
+              "reference_benchmark",
+              "custom"
+            ],
+            "title": "Integration Role"
+          },
+          "storage_type": {
+            "type": "string",
+            "enum": [
+              "raster",
+              "vector",
+              "tabular",
+              "network",
+              "gtfs"
+            ],
+            "title": "Storage Type"
+          },
+          "loader": {
+            "type": "string",
+            "title": "Loader"
+          },
+          "preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Id"
+          },
+          "short_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Name"
+          },
+          "citations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Citations",
+            "default": []
+          },
+          "methodology_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Methodology Url"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "coverage_spatial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Spatial"
+          },
+          "coverage_temporal_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Temporal From"
+          },
+          "coverage_temporal_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Temporal To"
+          },
+          "upstream_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Version"
+          },
+          "last_known_upstream_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Known Upstream Version"
+          },
+          "expected_update_frequency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "continuous",
+                  "daily",
+                  "weekly",
+                  "monthly",
+                  "annual",
+                  "irregular",
+                  "static"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Update Frequency"
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "current",
+              "due",
+              "upstream_changed",
+              "unknown"
+            ],
+            "title": "Freshness"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slot",
+          "integration_role",
+          "storage_type",
+          "loader",
+          "freshness"
+        ],
+        "title": "AssetSource",
+        "description": "The ``catalog.data_source`` row behind this asset, plus freshness.\n\nColumn names are kept verbatim (``coverage_temporal_from`` rather than\nSTAC's ``start_datetime``): this block IS the catalog row, and STAC names\non a column mirror would invent a third vocabulary. The STAC template is\nscoped to ``metadata_json`` \u2014 see ``AssetSpatial``."
+      },
+      "AssetSpatial": {
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 4,
+                "minItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "crs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crs"
+          },
+          "gsd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gsd"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AssetSpatial",
+        "description": "Footprint of the file, STAC-shaped per ``05_DATA_PIPELINE.md``.\n\n``bbox`` is EPSG:4326 (the STAC contract, and the only thing a web map can\ndraw). ``crs`` is the file's own CRS \u2014 STAC's ``proj:epsg`` analogue, kept\nas a string because not every CRS has an EPSG code."
+      },
       "Body_upload_api_v1_uploads_post": {
         "properties": {
           "file": {
@@ -2439,12 +2842,11 @@
         ],
         "title": "Body_upload_api_v1_uploads_post"
       },
-      "CancelResponse": {
+      "CancelWorkflowResponse": {
         "properties": {
-          "run_id": {
+          "workflow_run_id": {
             "type": "string",
-            "format": "uuid",
-            "title": "Run Id"
+            "title": "Workflow Run Id"
           },
           "status": {
             "type": "string",
@@ -2458,11 +2860,10 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "run_id",
+          "workflow_run_id",
           "status"
         ],
-        "title": "CancelResponse",
-        "description": "``POST /runs/{id}/cancel`` 202 body."
+        "title": "CancelWorkflowResponse"
       },
       "ChoroplethCoverageIssue": {
         "properties": {
@@ -2526,6 +2927,101 @@
         ],
         "title": "ChoroplethStats",
         "description": "The DATA summary a choropleth layer needs for CLIENT-SIDE classification \u2014 the\nglobal value distribution the frontend can't derive from vector tiles (which are\nviewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary\nrides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson\nand MVT layers classify identically.\n\n``percentiles`` is an evenly-spaced quantile array (0%,1%,\u2026,100% \u2192 101 points): a\nfixed-size sorted resample of the distribution that serves every classification\nmethod client-side \u2014 ``min``/``max`` for equal-interval, interpolation for\nquantile, a faithful input for ckmeans natural breaks \u2014 regardless of feature\ncount. It is DATA, not a classification DECISION: the frontend still picks the\nmethod, class count, and ramp and computes the breaks."
+      },
+      "CreateWorkflowRequest": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "required",
+              "phase_only",
+              "through_descendants"
+            ],
+            "title": "Scope",
+            "default": "required"
+          },
+          "start_phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Phase"
+          },
+          "target_phase": {
+            "type": "string",
+            "title": "Target Phase",
+            "default": "indicator_computation"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          },
+          "refresh": {
+            "type": "boolean",
+            "title": "Refresh",
+            "default": false
+          },
+          "stop_after_phase": {
+            "type": "boolean",
+            "title": "Stop After Phase",
+            "default": false
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CreateWorkflowRequest"
+      },
+      "CreateWorkflowResponse": {
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "title": "Workflow Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "target_phase": {
+            "type": "string",
+            "title": "Target Phase"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/PhaseSummary"
+            },
+            "type": "array",
+            "title": "Phases"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workflow_run_id",
+          "status",
+          "scope",
+          "target_phase"
+        ],
+        "title": "CreateWorkflowResponse"
       },
       "CuratedIntegrityAudit": {
         "properties": {
@@ -2710,6 +3206,109 @@
         "title": "DraftBody",
         "description": "Permissive validation for ``PUT \u2026/draft``. The draft is a\nwork-in-progress, possibly-incomplete config (see\n``04_CONFIGURATION_MANAGEMENT.md`` \"Draft vs snapshot\"), so the\nonly hard requirement is the identity needed for the ``projects``\nrow; every other section is optional and passes through via\n``extra=\"allow\"``. Full ``ProjectConfig`` validation is deferred\nto apply."
       },
+      "FactoryResetRequest": {
+        "properties": {
+          "reseed_builtin_examples": {
+            "type": "boolean",
+            "title": "Reseed Builtin Examples",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FactoryResetRequest",
+        "description": "Optional body for ``POST /system/reset``. An omitted body means\n``reseed_builtin_examples=True`` (back-compat with body-less callers)."
+      },
+      "FailedStep": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "node_ref": {
+            "type": "string",
+            "title": "Node Ref"
+          },
+          "incident_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incident Id"
+          },
+          "error_code": {
+            "type": "string",
+            "title": "Error Code"
+          },
+          "error_subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Subtype"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "fatal"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "retryable": {
+            "type": "boolean",
+            "title": "Retryable"
+          },
+          "database_invalidated": {
+            "type": "boolean",
+            "title": "Database Invalidated"
+          },
+          "user_message": {
+            "type": "string",
+            "title": "User Message"
+          },
+          "technical_summary": {
+            "type": "string",
+            "title": "Technical Summary"
+          },
+          "from_run_root": {
+            "type": "boolean",
+            "title": "From Run Root"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "task_id",
+          "node_ref",
+          "incident_id",
+          "error_code",
+          "error_subtype",
+          "severity",
+          "retryable",
+          "database_invalidated",
+          "user_message",
+          "technical_summary",
+          "from_run_root"
+        ],
+        "title": "FailedStep",
+        "description": "One failed task, already joined to the incident that explains it.\n\nThe join is done server-side because the fallback rule is not something a\nclient should have to reimplement: a failed task without its own incident\n(a worker crash fails several tasks at once, and only one run-scoped\nincident describes why) falls back to the run root."
+      },
       "GtfsPreflightBody": {
         "properties": {
           "source_path": {
@@ -2740,18 +3339,69 @@
             "title": "Representative Date"
           },
           "time_window": {
-            "type": "string",
-            "enum": [
-              "weekday_am_peak",
-              "weekday_midday",
-              "weekday_pm_peak",
-              "weekday_evening",
-              "weekday_night",
-              "saturday_daytime",
-              "sunday_daytime"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "weekday_am_peak",
+                  "weekday_midday",
+                  "weekday_pm_peak",
+                  "weekday_evening",
+                  "weekday_night",
+                  "saturday_daytime",
+                  "sunday_daytime"
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/TimeOfDayWindow"
+              }
             ],
             "title": "Time Window",
             "default": "weekday_am_peak"
+          },
+          "date_range": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Range"
+          },
+          "service_days": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "monday",
+                    "tuesday",
+                    "wednesday",
+                    "thursday",
+                    "friday",
+                    "saturday",
+                    "sunday"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Days"
           },
           "route_types": {
             "anyOf": [
@@ -2869,18 +3519,69 @@
             "title": "Representative Date"
           },
           "time_window": {
-            "type": "string",
-            "enum": [
-              "weekday_am_peak",
-              "weekday_midday",
-              "weekday_pm_peak",
-              "weekday_evening",
-              "weekday_night",
-              "saturday_daytime",
-              "sunday_daytime"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "weekday_am_peak",
+                  "weekday_midday",
+                  "weekday_pm_peak",
+                  "weekday_evening",
+                  "weekday_night",
+                  "saturday_daytime",
+                  "sunday_daytime"
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/TimeOfDayWindow"
+              }
             ],
             "title": "Time Window",
             "default": "weekday_am_peak"
+          },
+          "date_range": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Range"
+          },
+          "service_days": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "monday",
+                    "tuesday",
+                    "wednesday",
+                    "thursday",
+                    "friday",
+                    "saturday",
+                    "sunday"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Days"
           },
           "country_code": {
             "anyOf": [
@@ -2960,6 +3661,149 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "IncidentResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "fatal"
+            ],
+            "title": "Severity"
+          },
+          "error_code": {
+            "type": "string",
+            "title": "Error Code"
+          },
+          "error_subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Subtype"
+          },
+          "component": {
+            "type": "string",
+            "title": "Component"
+          },
+          "operation": {
+            "type": "string",
+            "title": "Operation"
+          },
+          "user_message": {
+            "type": "string",
+            "title": "User Message"
+          },
+          "technical_summary": {
+            "type": "string",
+            "title": "Technical Summary"
+          },
+          "retryable": {
+            "type": "boolean",
+            "title": "Retryable"
+          },
+          "database_invalidated": {
+            "type": "boolean",
+            "title": "Database Invalidated"
+          },
+          "code_version": {
+            "type": "string",
+            "title": "Code Version"
+          },
+          "runtime_versions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Runtime Versions"
+          },
+          "diagnostic_context": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Diagnostic Context"
+          },
+          "log_artifact_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Artifact Uri"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "run_id",
+          "task_id",
+          "occurred_at",
+          "severity",
+          "error_code",
+          "error_subtype",
+          "component",
+          "operation",
+          "user_message",
+          "technical_summary",
+          "retryable",
+          "database_invalidated",
+          "code_version",
+          "runtime_versions",
+          "diagnostic_context",
+          "log_artifact_uri",
+          "created_at"
+        ],
+        "title": "IncidentResponse",
+        "description": "One persisted incident, as served.\n\nFields are listed explicitly rather than reflected off ``IncidentRecord``:\nthis model *is* the exposure boundary. Adding a column to the incidents\ntable should not silently publish it on an unauthenticated endpoint, so the\ndecision to serve a field is made here, once, in the open."
+      },
       "IndicatorListItem": {
         "properties": {
           "slug": {
@@ -3015,6 +3859,10 @@
             ],
             "title": "Unit"
           },
+          "execution_order": {
+            "type": "integer",
+            "title": "Execution Order"
+          },
           "parameters_schema": {
             "additionalProperties": true,
             "type": "object",
@@ -3069,6 +3917,7 @@
           "result_grain",
           "computation_kind",
           "value_type",
+          "execution_order",
           "computed"
         ],
         "title": "IndicatorListItem",
@@ -3100,43 +3949,6 @@
           "network_mode"
         ],
         "title": "IndicatorListResponse"
-      },
-      "IndicatorRunResponse": {
-        "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "snapshot_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Snapshot Id"
-          },
-          "run_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Run Id"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "indicator_count": {
-            "type": "integer",
-            "title": "Indicator Count"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "project_id",
-          "snapshot_id",
-          "run_id",
-          "status",
-          "indicator_count"
-        ],
-        "title": "IndicatorRunResponse"
       },
       "IndicatorValuesResponse": {
         "properties": {
@@ -3219,6 +4031,16 @@
             "type": "string",
             "title": "Name"
           },
+          "role": {
+            "type": "string",
+            "enum": [
+              "result",
+              "input",
+              "reference"
+            ],
+            "title": "Role",
+            "default": "input"
+          },
           "transport": {
             "type": "string",
             "enum": [
@@ -3247,6 +4069,17 @@
           "minzoom": {
             "type": "integer",
             "title": "Minzoom"
+          },
+          "maxzoom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxzoom"
           },
           "cluster": {
             "type": "boolean",
@@ -3302,6 +4135,17 @@
               }
             ],
             "title": "Tile Url Template"
+          },
+          "pmtiles_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pmtiles Url"
           }
         },
         "additionalProperties": false,
@@ -3403,11 +4247,11 @@
         ],
         "title": "LayersManifestResponse"
       },
-      "PageEnvelope_RunResponse_": {
+      "PageEnvelope_IncidentResponse_": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/RunResponse"
+              "$ref": "#/components/schemas/IncidentResponse"
             },
             "type": "array",
             "title": "Items"
@@ -3441,7 +4285,7 @@
         "required": [
           "items"
         ],
-        "title": "PageEnvelope[RunResponse]"
+        "title": "PageEnvelope[IncidentResponse]"
       },
       "PageEnvelope_SnapshotSummary_": {
         "properties": {
@@ -3483,16 +4327,40 @@
         ],
         "title": "PageEnvelope[SnapshotSummary]"
       },
-      "PageEnvelope_TaskResponse_": {
+      "PhaseSummary": {
         "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TaskResponse"
-            },
-            "type": "array",
-            "title": "Items"
+          "id": {
+            "type": "string",
+            "title": "Id"
           },
-          "next_page_token": {
+          "phase_key": {
+            "type": "string",
+            "title": "Phase Key"
+          },
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "tasks_total": {
+            "type": "integer",
+            "title": "Tasks Total",
+            "default": 0
+          },
+          "tasks_succeeded": {
+            "type": "integer",
+            "title": "Tasks Succeeded",
+            "default": 0
+          },
+          "warning_count": {
+            "type": "integer",
+            "title": "Warning Count",
+            "default": 0
+          },
+          "error": {
             "anyOf": [
               {
                 "type": "string"
@@ -3501,27 +4369,54 @@
                 "type": "null"
               }
             ],
-            "title": "Next Page Token"
+            "title": "Error"
           },
-          "total_estimate": {
+          "started_at": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string",
+                "format": "date-time"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Total Estimate",
-            "description": "Optional; backends that cannot compute cheaply omit. The frontend treats it as a hint, not a contract."
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "freshness": {
+            "type": "string",
+            "title": "Freshness"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskSummary"
+            },
+            "type": "array",
+            "title": "Tasks"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "items"
+          "id",
+          "phase_key",
+          "position",
+          "status",
+          "freshness"
         ],
-        "title": "PageEnvelope[TaskResponse]"
+        "title": "PhaseSummary"
       },
       "PlaceResolveResponse": {
         "properties": {
@@ -3790,103 +4685,17 @@
         ],
         "title": "RegionSummary"
       },
-      "RunResponse": {
+      "RunDiagnosticsResponse": {
         "properties": {
-          "id": {
+          "run_id": {
             "type": "string",
-            "format": "uuid",
-            "title": "Id"
+            "title": "Run Id"
           },
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
+          "run_available": {
+            "type": "boolean",
+            "title": "Run Available"
           },
-          "config_snapshot_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Config Snapshot Id"
-          },
-          "scenario_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scenario Id"
-          },
-          "kind": {
-            "type": "string",
-            "title": "Kind"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "running",
-              "succeeded",
-              "partial_success",
-              "failed",
-              "cancelled"
-            ],
-            "title": "Status"
-          },
-          "task_counts": {
-            "$ref": "#/components/schemas/TaskCounts"
-          },
-          "started_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started At"
-          },
-          "completed_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Completed At"
-          },
-          "duration_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Duration Ms"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "created_by": {
-            "type": "string",
-            "title": "Created By"
-          },
-          "code_version": {
-            "type": "string",
-            "title": "Code Version"
-          },
-          "trace_context": {
+          "run_status": {
             "anyOf": [
               {
                 "type": "string"
@@ -3895,9 +4704,9 @@
                 "type": "null"
               }
             ],
-            "title": "Trace Context"
+            "title": "Run Status"
           },
-          "error": {
+          "run_error": {
             "anyOf": [
               {
                 "type": "string"
@@ -3906,30 +4715,43 @@
                 "type": "null"
               }
             ],
-            "title": "Error"
+            "title": "Run Error"
+          },
+          "root_incident": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IncidentResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed_steps": {
+            "items": {
+              "$ref": "#/components/schemas/FailedStep"
+            },
+            "type": "array",
+            "title": "Failed Steps"
+          },
+          "incident_count": {
+            "type": "integer",
+            "title": "Incident Count"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "id",
-          "project_id",
-          "config_snapshot_id",
-          "scenario_id",
-          "kind",
-          "status",
-          "task_counts",
-          "started_at",
-          "completed_at",
-          "duration_ms",
-          "created_at",
-          "created_by",
-          "code_version",
-          "trace_context",
-          "error"
+          "run_id",
+          "run_available",
+          "run_status",
+          "run_error",
+          "root_incident",
+          "failed_steps",
+          "incident_count"
         ],
-        "title": "RunResponse",
-        "description": "``GET /runs/{id}`` response shape (subset of the architecture's\nfull ``Run`` model \u2014 full intent + trace_id land in slice 3)."
+        "title": "RunDiagnosticsResponse",
+        "description": "Everything the failure UI needs for one run, in one request."
       },
       "SnapshotSummary": {
         "properties": {
@@ -4010,6 +4832,37 @@
           "bytes": {
             "type": "integer",
             "title": "Bytes"
+          },
+          "cleanup_actions": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "individual_clear",
+                "project_reset",
+                "project_delete",
+                "factory_reset",
+                "offline_reset"
+              ]
+            },
+            "type": "array",
+            "title": "Cleanup Actions"
+          },
+          "factory_reset_effect": {
+            "type": "string",
+            "enum": [
+              "none",
+              "clear_contents",
+              "logical_purge"
+            ],
+            "title": "Factory Reset Effect"
+          },
+          "offline_reset_effect": {
+            "type": "string",
+            "enum": [
+              "none",
+              "remove"
+            ],
+            "title": "Offline Reset Effect"
           }
         },
         "additionalProperties": false,
@@ -4017,7 +4870,10 @@
         "required": [
           "key",
           "label",
-          "bytes"
+          "bytes",
+          "cleanup_actions",
+          "factory_reset_effect",
+          "offline_reset_effect"
         ],
         "title": "StorageCategory",
         "description": "One on-disk category in the storage-usage overview."
@@ -4032,8 +4888,23 @@
             "title": "Categories"
           },
           "total_bytes": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Total Bytes"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -4045,120 +4916,36 @@
         "title": "StorageUsage",
         "description": "Disk footprint per category \u2014 powers Settings \u2192 Maintenance \"Storage\"."
       },
-      "TaskCounts": {
-        "properties": {
-          "total": {
-            "type": "integer",
-            "title": "Total"
-          },
-          "pending": {
-            "type": "integer",
-            "title": "Pending",
-            "default": 0
-          },
-          "ready": {
-            "type": "integer",
-            "title": "Ready",
-            "default": 0
-          },
-          "running": {
-            "type": "integer",
-            "title": "Running",
-            "default": 0
-          },
-          "succeeded": {
-            "type": "integer",
-            "title": "Succeeded",
-            "default": 0
-          },
-          "failed": {
-            "type": "integer",
-            "title": "Failed",
-            "default": 0
-          },
-          "skipped": {
-            "type": "integer",
-            "title": "Skipped",
-            "default": 0
-          },
-          "cancelled": {
-            "type": "integer",
-            "title": "Cancelled",
-            "default": 0
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "total"
-        ],
-        "title": "TaskCounts",
-        "description": "Per ``12_ORCHESTRATION.md`` Run schema \u2014 aggregated for fast UI."
-      },
-      "TaskResponse": {
+      "TaskSummary": {
         "properties": {
           "id": {
             "type": "string",
-            "format": "uuid",
             "title": "Id"
           },
-          "run_id": {
+          "task_key": {
             "type": "string",
-            "format": "uuid",
-            "title": "Run Id"
+            "title": "Task Key"
           },
-          "kind": {
+          "task_kind": {
             "type": "string",
-            "title": "Kind"
+            "title": "Task Kind"
           },
           "node_ref": {
             "type": "string",
             "title": "Node Ref"
           },
+          "required": {
+            "type": "boolean",
+            "title": "Required"
+          },
           "status": {
             "type": "string",
-            "enum": [
-              "pending",
-              "ready",
-              "running",
-              "succeeded",
-              "failed",
-              "skipped",
-              "cancelled"
-            ],
             "title": "Status"
           },
-          "depends_on_task_ids": {
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "type": "array",
-            "title": "Depends On Task Ids"
-          },
-          "ingestion_run_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ingestion Run Id"
-          },
-          "indicator_result_set_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Indicator Result Set Id"
+          "current_attempt_number": {
+            "type": "integer",
+            "title": "Current Attempt Number",
+            "default": 0
           },
           "started_at": {
             "anyOf": [
@@ -4184,26 +4971,6 @@
             ],
             "title": "Completed At"
           },
-          "duration_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Duration Ms"
-          },
-          "attempt": {
-            "type": "integer",
-            "title": "Attempt"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
           "error": {
             "anyOf": [
               {
@@ -4220,21 +4987,34 @@
         "type": "object",
         "required": [
           "id",
-          "run_id",
-          "kind",
+          "task_key",
+          "task_kind",
           "node_ref",
-          "status",
-          "depends_on_task_ids",
-          "ingestion_run_id",
-          "indicator_result_set_id",
-          "started_at",
-          "completed_at",
-          "duration_ms",
-          "attempt",
-          "created_at",
-          "error"
+          "required",
+          "status"
         ],
-        "title": "TaskResponse"
+        "title": "TaskSummary",
+        "description": "One durable task row for the on-demand workflow detail view."
+      },
+      "TimeOfDayWindow": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "TimeOfDayWindow",
+        "description": "An explicit ``HH:MM:SS`` measurement band \u2014 for every window TCQSM does\nnot name (e.g. a 06:30\u201320:00 service day).\n\nTwo rules, both enforced by the validator, both there because breaking either\nyields **null headways and 0% frequent-service access with no error**:\n\n1. ``HH:MM:SS`` only \u2014 the grammar gtfs-kit's ``compute_stop_stats`` actually reads.\n   ``end`` may exceed 24 h (GTFS encodes a post-midnight departure on the previous\n   service day as ``25:30:00``), but nothing looser parses.\n2. **A window crossing midnight uses that >24h notation** (``22:00:00`` \u2192\n   ``30:00:00``, as ``weekday_night`` does), **never a wrap-around**\n   (``22:00:00`` \u2192 ``06:00:00``).\n\nNOTE for future edits: do NOT validate these with ``pd.to_timedelta``. The rest of\nthe GTFS path parses *feed* times with pandas, and it is tempting to reuse it here \u2014\nbut pandas' grammar is strictly wider than the engine's, and that gap is a silent\ndata-loss bug (it accepts ``\"7h\"``, ``\"0\"``, ``\"07:00:00.5\"``). The bounds must be\nparsed by whatever computes the headway."
       },
       "UploadProfileInfo": {
         "properties": {
@@ -4324,6 +5104,54 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WorkflowStateResponse": {
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "title": "Workflow Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "target_phase": {
+            "type": "string",
+            "title": "Target Phase"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/PhaseSummary"
+            },
+            "type": "array",
+            "title": "Phases"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workflow_run_id",
+          "status",
+          "scope",
+          "target_phase"
+        ],
+        "title": "WorkflowStateResponse",
+        "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases measure different things (tasks\nfor data preparation, indicators for computation), so one bar spanning both\nwould be a fiction."
       }
     }
   }

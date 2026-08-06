@@ -171,7 +171,7 @@ def seed_synthetic_city(
     run = pb.ingestion_run.start_ingestion_run(
         source_id=src.id,
         orchestrator="synthetic_bench",
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"synthetic_bench_{scale}_{seed}",
@@ -217,6 +217,14 @@ def seed_synthetic_city(
                         x0, y0, x0 + cell_size, y0 + cell_size
                     ),
                     source_record_ref=f"synth_cell_{i}_{j}",
+                    # The synthetic lattice tiles the analysis region exactly: every
+                    # cell is wholly internal. Production population rollups require
+                    # this explicit multiplier and correctly refuse to guess when it is
+                    # absent; benchmark fixtures must exercise the same contract.
+                    attributes_json={
+                        "acquisition_region_overlap_fraction": 1.0,
+                        "analysis_region_overlap_fraction": 1.0,
+                    },
                     valid_from=now,
                 )
             )
@@ -401,7 +409,7 @@ def _seed_synthetic_network(
 
     import networkx as nx
 
-    from ghsci.loaders.builtins._network_io import write_network_parquet
+    from ghsci.spatial.network_io import write_network_parquet
 
     graph: Any = nx.MultiDiGraph()
     graph.graph["crs"] = _SYNTH_CRS

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { projectPath } from '$lib/nav/paths';
 	// First-run welcome. Opens once (gated on the onboarding flag); replayable from
 	// the Help menu. The four stages render as a monochrome "route" through the
 	// product (icon nodes joined by a spine), using the real nav icons. The primary
@@ -38,13 +39,9 @@
 	// dashboard. The deep-link into a Settings section is intentional: that step
 	// is the genuine first task.
 	const next = $derived(hasProject ? nextStep(signals) : null);
-	const primaryLabel = $derived(
-		!hasProject
-			? m.welcome_cta_create()
-			: next
-				? (m[next.ctaKey] as () => string)()
-				: m.welcome_cta_done()
-	);
+	// Only used once a project exists — the single next action. A brand-new user gets
+	// the explicit example/create CTAs below instead.
+	const primaryLabel = $derived(next ? (m[next.ctaKey] as () => string)() : m.welcome_cta_done());
 
 	// Any close (Escape / overlay / Skip / CTA) marks the welcome as seen.
 	function onOpenChange(nextOpen: boolean) {
@@ -52,10 +49,19 @@
 		if (!nextOpen) onboardingStore.welcomeSeen = true;
 	}
 
-	function primary() {
+	// First run leads with the fully-built example — one click to a working app; the
+	// root route consumes `?example` and opens it. "Create your own" is secondary.
+	function openExample() {
 		onOpenChange(false);
-		if (!hasProject) goto('/?new-project');
-		else goto(next ? next.href(signals) : '/');
+		goto('/?example');
+	}
+	function createProject() {
+		onOpenChange(false);
+		goto('/?new-project');
+	}
+	function continueNext() {
+		onOpenChange(false);
+		goto(next ? projectPath(projectStore.id, next.href(signals)) : '/');
 	}
 </script>
 
@@ -132,11 +138,12 @@
 					{/each}
 				</ol>
 
-				<footer class="mt-2 flex items-center justify-between gap-3">
-					<span class="text-muted-foreground/70 hidden text-xs sm:inline">
-						{m.welcome_footer_hint()}
-					</span>
-					<div class="flex items-center gap-2.5">
+				<footer class="mt-2 flex justify-end">
+					<!-- Buttons only, right-aligned. A "reopen from the help menu" hint used to
+						 sit opposite them; as a shrinkable flex item next to three buttons it
+						 collapsed into a 7-line column at this dialog width, and the Help menu
+						 already carries the same "Getting started" label. -->
+					<div class="flex flex-wrap items-center justify-end gap-2.5">
 						<button
 							type="button"
 							onclick={() => onOpenChange(false)}
@@ -144,14 +151,36 @@
 						>
 							{m.welcome_skip()}
 						</button>
-						<button
-							type="button"
-							onclick={primary}
-							class={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'gap-1.5')}
-						>
-							{primaryLabel}
-							<ArrowRight class="size-4 transition-transform group-hover/button:translate-x-0.5" />
-						</button>
+						{#if !hasProject}
+							<button
+								type="button"
+								onclick={createProject}
+								class={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
+							>
+								{m.welcome_cta_create()}
+							</button>
+							<button
+								type="button"
+								onclick={openExample}
+								class={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'gap-1.5')}
+							>
+								{m.welcome_cta_example()}
+								<ArrowRight
+									class="size-4 transition-transform group-hover/button:translate-x-0.5"
+								/>
+							</button>
+						{:else}
+							<button
+								type="button"
+								onclick={continueNext}
+								class={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'gap-1.5')}
+							>
+								{primaryLabel}
+								<ArrowRight
+									class="size-4 transition-transform group-hover/button:translate-x-0.5"
+								/>
+							</button>
+						{/if}
 					</div>
 				</footer>
 			</div>

@@ -59,8 +59,8 @@ never fail).
 
 ### Cache invalidation — three bust levels
 
-1. **Per-apply `force_refresh`** (the user-facing one): `POST /projects/{id}/apply?refresh=true` —
-   surfaced as "Refresh sources" on the Data page and "Fresh data" next to Explore's Rebuild. It is
+1. **Per-apply `force_refresh`** (the user-facing one): `POST /projects/{id}/data-preparation/run?refresh=true` —
+   surfaced as "Refresh sources" — one name, on the Data page and in the Analysis run menu. It is
    *operational*, never written to the config snapshot or the apply identity. It opens a **fresh
    ingestion_run** (the runner salts the idempotency key with the run id) and `get_or_build(force=…)`
    rebuilds every artifact, so a rebuild pulls the latest upstream (e.g. the current Overpass /

@@ -9,7 +9,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { cn } from '$lib/utils';
 	import type * as GeoJSON from 'geojson';
-	import type { GeoJSONSource, Map as MlMap } from 'maplibre-gl';
+	import type { GeoJSONSource, Map as MlMap, PaddingOptions } from 'maplibre-gl';
 	import { onMount } from 'svelte';
 
 	// AOI map preview: draws the project region on the shared basemap as the
@@ -34,6 +34,7 @@
 		fit = {},
 		interactive = true,
 		attribution = 'default',
+		attributionPosition = 'bottom-right',
 		class: className
 	}: {
 		regionGeometry?: GeoJSON.Geometry | null;
@@ -41,9 +42,16 @@
 		bbox?: [number, number, number, number] | null;
 		loading?: boolean;
 		animate?: boolean;
-		fit?: { padding?: number; maxZoom?: number; duration?: number };
+		// `padding` accepts MapLibre's PaddingOptions as well as a number, so a
+		// caller can reserve a side — the dashboard hero frames the AOI clear of the
+		// title overlaid across its lower third.
+		fit?: { padding?: number | PaddingOptions; maxZoom?: number; duration?: number };
 		interactive?: boolean;
 		attribution?: 'default' | 'compact' | 'hidden';
+		/** Where the compact credit sits. The dashboard hero scrims its lower half,
+		 *  so a bottom-corner icon floats on flat background with nothing to credit;
+		 *  it goes top-left, on the map itself. */
+		attributionPosition?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 		class?: string;
 	} = $props();
 
@@ -67,10 +75,22 @@
 				attributionControl: attribution === 'default' ? undefined : false
 			});
 			if (attribution === 'compact') {
-				m.addControl(new AttributionControl({ compact: true }), 'bottom-right');
+				m.addControl(new AttributionControl({ compact: true }), attributionPosition);
 			}
 			map = m;
-			m.on('load', () => (ready = true));
+			m.on('load', () => {
+				ready = true;
+				// `compact: true` renders the icon AND opens it, and MapLibre only
+				// minimizes on a resize — so a preview that never resizes shows the full
+				// credit line forever, which on the dashboard hero is a white bar across
+				// the primary action. Collapse it to the ⓘ once; the credit is one click
+				// away, which is exactly what compact attribution is for. Safe to do
+				// once: `_updateCompact` re-adds `-show` only when the container is not
+				// already `maplibregl-compact`, and by now it is.
+				m?.getContainer()
+					.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')
+					?.classList.remove('maplibregl-compact-show');
+			});
 		});
 		return () => {
 			cancelled = true;
@@ -145,6 +165,8 @@
 		role="status"
 		aria-live="polite"
 		aria-hidden={curtainHidden}
+		data-testid="map-curtain"
+		data-revealed={curtainHidden}
 	>
 		{#if loading || !camera.revealed}
 			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">

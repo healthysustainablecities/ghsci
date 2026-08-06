@@ -2,24 +2,30 @@
 	// Floating layer toggle panel. Each row binds its layer's `visible` flag (the
 	// parent owns the $state array, so toggling here drives the map directly).
 	//
-	// Two row kinds:
-	//  • Flat-fill / line / circle layers expose an editable colour swatch — picking
-	//    a colour writes a per-layer override to the preferences store (keyed by
-	//    stable type_slug), which the map paints from immediately; the ↺ button
-	//    (shown only when an override exists) reverts to the default. The swatch
-	//    shows the layer's ON-MAP appearance (its colour at its opacity, over white)
-	//    so it matches what's drawn.
-	//  • Choropleth layers (e.g. grid cells by population) have no single colour, so
-	//    they are represented by the layer name only; the graduated legend lives as
-	//    a dedicated map overlay so the panel stays a compact visibility control.
-	import { RotateCcw } from '@lucide/svelte';
+	// One row shape, whatever the layer is:
+	//
+	//   [visibility] [legend symbol] [name] [count] [⋯ styling]
+	//
+	// The symbol is a LEGEND, not a control — drawn as the geometry the layer paints
+	// (see LayerSymbol), including a colour ramp for graduated layers. Editing lives
+	// behind the trailing ⋯ (see LayerStyleMenu). Both of those replace an inline
+	// colour swatch that sat beside the checkbox as a second identical square, and a
+	// reset button that appeared mid-row and shoved the count sideways.
 	import type { LayerManifestEntry } from '$lib/api/layers';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { CATALOG_BY_SLUG, resolveLayerStyle } from './layerCatalog';
-	import PaletteMenu from './PaletteMenu.svelte';
+	import { paletteRamp } from './palettes';
+	import LayerSymbol from './LayerSymbol.svelte';
+	import LayerStyleMenu from './LayerStyleMenu.svelte';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
 
+	// `floating` is gone: the Explore route that floated this over its own map is
+	// now an 18-line redirect, so the docked rail is the only caller. The dark
+	// skin it carried (white text, white accents) was applied REGARDLESS of the
+	// flag, which rendered white-on-light once docked — invisible only because the
+	// app defaults to dark. Theme tokens now, one skin.
 	let { layers }: { layers: VisibleLayer[] } = $props();
 
 	const prefs = $derived(prefsStore.prefs);
@@ -27,69 +33,84 @@
 	function displayName(layer: VisibleLayer): string {
 		return CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name;
 	}
+
+	// Group by ROLE, not by route. A user overlaying an input on an indicator
+	// surface should not have to change page to do it, so the panel names what each
+	// layer IS. Order is fixed (results read first); `z_index` still owns draw order.
+	const ROLE_ORDER = ['result', 'input', 'reference'] as const;
+	// Reference layers stay LAST but carry no heading: with one boundary row under
+	// it, a "Reference / Boundaries and context." header was two lines of chrome
+	// explaining one checkbox. Order alone separates them.
+	//
+	// The input heading is phrased as the action, matching "Select an indicator"
+	// over the other panel's picker: the rail tooltip already names the panel, so a
+	// second "Input layers" would only repeat it — what the bare checkbox list was
+	// missing is that they are there to be turned on.
+	const ROLE_LABELS: Partial<Record<(typeof ROLE_ORDER)[number], string>> = {
+		result: 'Results',
+		input: 'Select an input layer'
+	};
+	const groups = $derived(
+		ROLE_ORDER.map((role) => ({
+			role,
+			label: ROLE_LABELS[role],
+			items: layers.filter((l) => (l.role ?? 'input') === role)
+		})).filter((g) => g.items.length > 0)
+	);
 </script>
 
-<div
-	class="absolute top-16 right-3 left-3 z-10 max-h-[42vh] w-auto space-y-2 overflow-y-auto rounded-lg border border-white/15 bg-zinc-950/88 p-3 text-white shadow-xl shadow-black/25 backdrop-blur sm:top-4 sm:right-4 sm:left-auto sm:max-h-[calc(100vh-2rem)] sm:w-72"
->
-	<h2 class="px-1 text-[11px] font-semibold tracking-wide text-white/55 uppercase">Layers</h2>
-	<ul class="space-y-1">
-		{#each layers as layer (layer.type_slug)}
-			{@const style = resolveLayerStyle(layer.type_slug, layer.color, prefs)}
-			{@const label = displayName(layer)}
-			<li
-				class="rounded-md px-1.5 py-1.5 text-sm transition-colors hover:bg-white/8 focus-within:bg-white/8"
-				data-testid={`layer-row-${layer.type_slug}`}
-			>
-				<div class="flex items-center gap-2">
-					<input
-						type="checkbox"
-						bind:checked={layer.visible}
-						class="size-3.5 accent-white"
-						aria-label={`Show ${label}`}
-					/>
-					{#if layer.choropleth_attribute}
-						<PaletteMenu label={`Change ${label} palette`} />
-					{:else}
-						<!-- Chip = colour at the layer's opacity over white (matches the map over
-							the light basemap); the invisible native picker fills it for editing. -->
-						<label
-							class="relative inline-block size-4 shrink-0 cursor-pointer overflow-hidden rounded-sm border border-white/45 bg-white"
-							title={`Color for ${label}`}
-						>
-							<span
-								class="absolute inset-0"
-								style={`background-color:${style.color};opacity:${style.opacity}`}
-							></span>
-							<input
-								type="color"
-								value={style.color}
-								aria-label={`Color for ${label}`}
-								class="absolute inset-0 cursor-pointer opacity-0"
-								oninput={(e) =>
-									prefsStore.setLayerStyle(layer.type_slug, { color: e.currentTarget.value })}
+<div class="min-w-0 space-y-2">
+	{#each groups as group (group.role)}
+		{#if group.label}
+			<h3 class="text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase">
+				{group.label}
+			</h3>
+		{/if}
+		<ul class="space-y-1">
+			{#each group.items as layer (layer.type_slug)}
+				{@const style = resolveLayerStyle(layer.type_slug, layer.color, prefs)}
+				{@const label = displayName(layer)}
+				{@const choropleth = !!layer.choropleth_attribute}
+				{@const renderAs = CATALOG_BY_SLUG[layer.type_slug]?.renderAs ?? 'circle'}
+				<li
+					class="group hover:bg-muted/60 focus-within:bg-muted/60 rounded-md px-1.5 py-1.5 text-sm transition-colors"
+					data-testid={`layer-row-${layer.type_slug}`}
+				>
+					<div class="flex items-center gap-3">
+						<Checkbox bind:checked={layer.visible} aria-label={`Show ${label}`} />
+						<!-- Symbol and name are ONE unit — together they answer "what is this and
+							 what does it look like on the map" — so they sit in a tight group, set
+							 apart from the checkbox by the wider row gap. Every desktop GIS (QGIS,
+							 ArcGIS Pro, Google Earth) pairs them the same way; splitting them across
+							 the row makes the eye travel to reunite them, and worse as names grow. -->
+						<span class="flex min-w-0 flex-1 items-center gap-2">
+							<LayerSymbol
+								{renderAs}
+								color={style.color}
+								opacity={style.opacity}
+								size={style.size}
+								ramp={choropleth ? paletteRamp(prefs.palette, prefs.classification.classes) : null}
 							/>
-						</label>
-					{/if}
-					<span class="min-w-0 flex-1">
-						<span class="block truncate font-medium leading-5 text-white/92">{label}</span>
-					</span>
-					{#if !layer.choropleth_attribute && prefs.layers[layer.type_slug]?.color}
-						<button
-							type="button"
-							class="shrink-0 text-white/50 hover:text-white"
-							title="Reset to default color"
-							aria-label={`Reset ${label} color`}
-							onclick={() => prefsStore.clearLayerStyle(layer.type_slug, 'color')}
-						>
-							<RotateCcw class="size-3.5" />
-						</button>
-					{/if}
-					<span class="shrink-0 font-mono text-xs text-white/50 tabular-nums">
-						{layer.count.toLocaleString()}
-					</span>
-				</div>
-			</li>
-		{/each}
-	</ul>
+							<span class="text-foreground min-w-0 truncate font-medium leading-5">{label}</span>
+						</span>
+						<span class="text-muted-foreground shrink-0 font-mono text-xs tabular-nums">
+							{layer.count.toLocaleString()}
+						</span>
+						<!-- Always rendered, only revealed on hover/focus: reserving the slot is what
+							 keeps the count column from moving, and keeping it focusable is what keeps
+							 styling reachable without a pointer. -->
+						<LayerStyleMenu
+							slug={layer.type_slug}
+							{label}
+							{renderAs}
+							{style}
+							{choropleth}
+							overridden={!!prefs.layers[layer.type_slug]}
+							class="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+						/>
+					</div>
+				</li>
+			{/each}
+		</ul>
+	{/each}
 </div>

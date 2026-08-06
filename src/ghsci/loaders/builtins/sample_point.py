@@ -70,12 +70,14 @@ from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._upstreams import decode_wkb_hex
 from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
     LoaderContext,
 )
+from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
@@ -114,7 +116,7 @@ class SamplePointLoaderParams(BaseModel):
     interpolates points every ``interval_m`` along the network;
     ``grid`` emits one origin at each grid-cell centroid (1:1 containment).
     Under ``grid`` the per-edge knobs (``interval_m``, ``clip_to_grid_cells``,
-    ``source_record_ref_prefix``) do not apply."""
+    ``exclude_open_space``, ``source_record_ref_prefix``) do not apply."""
 
     interval_m: float = 30.0
     """Spacing between consecutive sample points along each network
@@ -177,6 +179,29 @@ class SamplePointLoaderParams(BaseModel):
     ``DELETE … st_equals``); opt-in like ``clip_to_grid_cells`` so the modern
     default leaves every interpolated point in place."""
 
+    exclude_open_space: bool = False
+    """When ``True``, drop sample points whose geometry intersects an upstream
+    ``open_space`` feature (points along paths *through* parks are not
+    residential origins). Legacy GHSCI v0 parity
+    (``_07_locate_origins_destinations`` ``DELETE … USING open_space_areas …
+    ST_Intersects``); opt-in like the other legacy filters.
+
+    Scope note: v2's ``OpenSpaceLoader`` emits **public** areas of open space
+    only, while legacy's ``open_space_areas`` table also carries not-public and
+    linear branches — so this filter reproduces the legacy step over the public
+    surface (the accessibility-relevant one), not byte-exactly. Measured on Las
+    Palmas the residual is immaterial; revisit only if a parity run proves
+    otherwise."""
+
+    origin_pop_threshold: Threshold = Threshold()
+    """Minimum population of an origin's containing grid cell. Applied in the
+    ingestion Filter phase: origins whose cell holds fewer than ``value`` people
+    are dropped, so accessibility is not sampled where it is uncertain anyone
+    lives. Compared against ``round(cell_population)`` (whole-person counts).
+    The loader param defaults to disabled; ``SamplePointsConfig.origin_pop_threshold``
+    (the project-config default) enables it at 1.0 for the standard accessibility
+    contract."""
+
     @field_validator("interval_m")
     @classmethod
     def _positive(cls, value: float) -> float:
@@ -201,7 +226,7 @@ class SamplePointExpectations(ExpectationSet):
 @source_loader(
     provider="derived",
     integration_role="sample_points",
-    upstream_loaders=["region", "network", "raster_grid"],
+    upstream_loaders=["region", "network", "raster_grid", "open_space"],
     transformation_steps=["derive"],
     standardized_contract="vector_v1",
     produces_feature_types=["sample_point"],
@@ -213,6 +238,30 @@ class SamplePointLoader:
     """Generates evenly-spaced sample points along the pedestrian
     network; writes containment relationships into grid_cells."""
 
+    #: The attribute the origin filter reads — the containing grid cell's
+    #: population, stamped onto each sample point during Build (the cell owns the
+    #: value; the attribute-only Filter predicate needs it on the point). Single
+    #: source for the stamp sites + the filter so the stamp/consume contract can't
+    #: silently drift into a no-op.
+    _CELL_POPULATION_ATTR = "cell_population"
+
+    @classmethod
+    def build_filters(cls, params: dict[str, Any]) -> list[FeatureFilter]:
+        """Filter phase: drop origins whose containing cell's population
+        (stamped as ``cell_population``) is below the configured threshold —
+        don't sample accessibility where habitation is uncertain. Origins with no
+        ``cell_population`` (outside the grid, or a cell with no population) are
+        kept or dropped per ``origin_pop_threshold.on_missing`` (defaults to
+        ``"drop"`` — no known population can't meet a min-population gate)."""
+        p = SamplePointLoaderParams.model_validate(params)
+        if not p.origin_pop_threshold.enabled:
+            return []
+        return [
+            ThresholdFilter(
+                cls._CELL_POPULATION_ATTR, p.origin_pop_threshold, round_value=True
+            )
+        ]
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
@@ -220,6 +269,10 @@ class SamplePointLoader:
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
         grid_cells = list(self._load_grid_cells(upstreams["raster_grid"]))
+        # Population of each grid cell (stamped on the cell feature by
+        # RasterGridLoader), so an origin can carry its containing cell's
+        # population for the Filter phase's origin threshold.
+        cell_pop = self._load_cell_population(upstreams["raster_grid"])
         if not grid_cells:
             raise ValueError(
                 "SamplePointLoader: upstream 'raster_grid' loader "
@@ -240,7 +293,7 @@ class SamplePointLoader:
                 upstreams, params.analysis_region_record_ref, network_crs
             )
             return self._emit_grid_origins(
-                ctx, feature_type_id, reprojected, grid_region_prepared
+                ctx, feature_type_id, reprojected, cell_pop, grid_region_prepared
             )
 
         # ``street_sample_points`` walks every edge, so it needs the full graph.
@@ -249,7 +302,7 @@ class SamplePointLoader:
         # ``params.grid_crs`` (typ. EPSG:4326). Reproject the grid cells INTO
         # the network CRS so containment runs in a single coordinate space
         # (a no-op when the CRSes match — pyproj short-circuits identity).
-        from ghsci.loaders.builtins._network_io import network_crs as _net_crs
+        from ghsci.spatial.network_io import network_crs as _net_crs
 
         graph = self._load_network_graph(upstreams["network"])
         network_crs = _net_crs(graph)
@@ -261,6 +314,29 @@ class SamplePointLoader:
         analysis_region_prepared = self._analysis_region_prepared(
             upstreams, params.analysis_region_record_ref, network_crs
         )
+
+        # Open-space exclusion (legacy ``DELETE … USING open_space_areas``):
+        # polygons are canonical EPSG:4326 (like grid cells) → reproject into
+        # the network CRS where sample points live. Only loaded when enabled so
+        # the knob costs nothing off and the upstream result is not required
+        # by direct-derive callers that never enable it.
+        open_space_polygons: list[BaseGeometry] = []
+        open_space_tree: Any | None = None
+        if params.exclude_open_space:
+            open_space_result = upstreams.get("open_space")
+            if open_space_result is None:
+                raise ValueError(
+                    "SamplePointLoader: exclude_open_space=True requires the "
+                    "'open_space' upstream loader in the apply chain."
+                )
+            open_space_polygons = [
+                _reproject_to(polygon, src_crs="EPSG:4326", dst_crs=network_crs)
+                for polygon in self._load_open_space_polygons(open_space_result)
+            ]
+            if open_space_polygons:
+                from shapely.strtree import STRtree
+
+                open_space_tree = STRtree(open_space_polygons)
 
         cell_polygons = [(cell_id, polygon) for cell_id, _ref, polygon in reprojected]
         # Build an STRtree over the reprojected cell polygons for
@@ -337,6 +413,15 @@ class SamplePointLoader:
                     if coord_key in seen_coords:
                         continue
                     seen_coords.add(coord_key)
+                # Open-space exclusion AFTER dedup — the legacy sequence
+                # (dedup → open-space delete → pop threshold), so a junction
+                # point consumed by dedup still shadows its duplicates even
+                # when it is itself dropped here. Boundary-inclusive
+                # ``intersects`` like legacy ``ST_Intersects``.
+                if open_space_tree is not None and self._intersects_any(
+                    sub_point, open_space_tree, open_space_polygons
+                ):
+                    continue
                 n1_distance = abs(dist_along - llp_u)
                 n2_distance = abs(dist_along - llp_v)
                 # Containment: point-in-polygon via the STRtree.
@@ -391,6 +476,14 @@ class SamplePointLoader:
                             "n2": str(v),
                             "n1_distance": float(n1_distance),
                             "n2_distance": float(n2_distance),
+                            # The containing cell's population, for the origin
+                            # threshold (Filter phase). Absent when the point is
+                            # outside the grid or its cell has no population.
+                            **(
+                                {self._CELL_POPULATION_ATTR: cell_pop[container]}
+                                if container is not None and container in cell_pop
+                                else {}
+                            ),
                         },
                         valid_from=ctx.started_at,
                     )
@@ -413,6 +506,7 @@ class SamplePointLoader:
         ctx: LoaderContext,
         feature_type_id: FeatureTypeId,
         reprojected_cells: list[tuple[Any, str, BaseGeometry]],
+        cell_pop: dict[Any, float],
         analysis_region_prepared: Any | None = None,
     ) -> CuratedWriteBatch:
         """``origin_model="grid"``: emit one origin per grid cell at its
@@ -456,6 +550,13 @@ class SamplePointLoader:
                     attributes_json={
                         "origin_model": "grid",
                         "grid_cell_ref": cell_ref,
+                        # Stamp the cell's population so the origin threshold (Filter
+                        # phase) applies under the grid model too, not just edge-walk.
+                        **(
+                            {self._CELL_POPULATION_ATTR: cell_pop[cell_id]}
+                            if cell_id in cell_pop
+                            else {}
+                        ),
                     },
                     valid_from=ctx.started_at,
                 )
@@ -474,14 +575,14 @@ class SamplePointLoader:
     def _load_network_graph(self, network_result: LoaderRunResult) -> Any:
         """Rebuild the osmnx graph from the network sentinel's GeoArrow
         GeoParquet nodes+edges (shared read path in ``_network_io``)."""
-        from ghsci.loaders.builtins._network_io import load_network_graph
+        from ghsci.loaders.builtins._network_result import load_network_graph
 
         return load_network_graph(network_result)
 
     def _network_target_crs(self, network_result: LoaderRunResult) -> str:
         """Read the network's metric CRS from the sentinel without rebuilding
         the graph (used by the ``grid`` origin model, which needs only the CRS)."""
-        from ghsci.loaders.builtins._network_io import read_network_target_crs
+        from ghsci.loaders.builtins._network_result import read_network_target_crs
 
         return read_network_target_crs(network_result)
 
@@ -518,6 +619,50 @@ class SamplePointLoader:
                 continue
             polygon = decode_wkb_hex(feat.geometry_wkb_hex)
             yield feat.id, feat.source_record_ref, polygon
+
+    def _load_cell_population(self, grid_result: LoaderRunResult) -> dict[Any, float]:
+        """``{grid_cell_id: population_total}`` from the upstream cells (stamped on
+        ``attributes_json`` by RasterGridLoader). Cells without the value are
+        omitted — an origin in such a cell carries no ``cell_population``, so an
+        enabled origin threshold drops it (``origin_pop_threshold.on_missing="drop"``).
+
+        Keyed on the fixed ``population_total`` v1 curated-population contract
+        (CLAUDE.md): a project that overrode RasterGridLoader's ``attribute_key``
+        would also break ``population_per_sqkm`` + the density indicators, so this
+        is a no-op assumption in practice, not a hidden coupling."""
+        out: dict[Any, float] = {}
+        for feat in grid_result.applied.get("features", []):
+            if feat.type_slug != "grid_cell":
+                continue
+            pop = feat.attributes_json.get("population_total")
+            if pop is not None:
+                out[feat.id] = float(pop)
+        return out
+
+    def _load_open_space_polygons(
+        self, open_space_result: LoaderRunResult
+    ) -> Iterable[BaseGeometry]:
+        """Yield the upstream ``open_space`` polygons (canonical EPSG:4326)
+        from OpenSpaceLoader's applied features — the exclusion surface for
+        ``exclude_open_space`` (mirrors ``_load_grid_cells``)."""
+        for feat in open_space_result.applied.get("features", []):
+            if feat.type_slug != "open_space":
+                continue
+            yield decode_wkb_hex(feat.geometry_wkb_hex)
+
+    @staticmethod
+    def _intersects_any(
+        point: shapely.geometry.Point,
+        tree: Any,
+        polygons: list[BaseGeometry],
+    ) -> bool:
+        """True when any indexed polygon intersects the point. STRtree's
+        ``predicate="intersects"`` is symmetric (unlike ``covers`` — see
+        ``_find_container_via_tree``), so candidates ARE matches; the explicit
+        re-check is a cheap guard against bbox-only candidates on older
+        shapely."""
+        candidates = tree.query(point, predicate="intersects")
+        return any(polygons[int(i)].intersects(point) for i in candidates)
 
     def _load_region_polygon(
         self, region_result: LoaderRunResult, record_ref: str
@@ -664,7 +809,7 @@ class SamplePointLoader:
 def _reproject_to(geom: BaseGeometry, *, src_crs: str, dst_crs: str) -> BaseGeometry:
     """Reproject a shapely geometry (delegates to the shared ``_geo.reproject``
     — the single general-reproject impl)."""
-    from ghsci.loaders.builtins._geo import reproject
+    from ghsci.spatial.geo import reproject
 
     return reproject(geom, src_crs=src_crs, dst_crs=dst_crs)  # type: ignore[no-any-return]
 

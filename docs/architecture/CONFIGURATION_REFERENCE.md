@@ -12,7 +12,6 @@ Pydantic v2 models in `src/ghsci/settings/` and `src/ghsci/loaders/builtins/`.
 
 Companion documents:
 - [`LOADER_CONFIGURATION.md`](LOADER_CONFIGURATION.md) — recipe-oriented loader cookbook
-- [`LEGACY_PARITY_CONFIGURATION.md`](LEGACY_PARITY_CONFIGURATION.md) — legacy-v0 parity playbook
 - [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md) — architecture overview
 
 ---
@@ -97,11 +96,11 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
 | `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, origin model, topology, reader) — see §2.6. Replaces the former `sources.network_overrides`. |
 | `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
-| `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer/formula, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
+| `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
 | `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
 | `policy_review_path` | `Path \| None` | `None` | Optional path to a policy-review markdown/PDF; surfaces verbatim in the project report. |
-| `timezone` | `str \| None` | `None` | IANA timezone (e.g. `"Europe/Madrid"`). Used for SSE timestamp rendering and report date formatting. Falls back to `DeploymentConfig.ui.default_timezone` when `None`. |
+| `timezone` | `str \| None` | `None` | IANA timezone (e.g. `"Europe/Madrid"`). Recorded on the project for timestamp rendering. There is no deployment-level default to fall back to — `DeploymentConfig` has no `ui` section. |
 
 **Validators:**
 - `codename`: regex enforcement (`project_config.py:96-104`).
@@ -223,7 +222,7 @@ holds **only operator-facing** knobs; resolver-owned identity (`feature_type_id`
 resolver and structurally absent from these models (`extra="forbid"`).
 
 The accessibility *indicator* knobs (routing radius `accessibility_distance_m`,
-density buffer `density_buffer_m`, `density_formula`,
+density buffer `density_buffer_m`,
 `intersection_count_tolerance_m`, `sample_point_snap`, access-score thresholds)
 are **not** here — they are per-indicator and live under
 `project_config.indicators.overrides[<slug>]` (§6), validated against each
@@ -235,7 +234,7 @@ indicator's parameter schema.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `interval_m` | `PositiveFloat` | `30.0` | Spacing between sample points along each edge (m). Legacy = 30. |
-| `clip_to_grid_cells` | `bool` | `False` | Drop sample points outside every grid cell — legacy parity when paired with `region.buffer_m`. |
+| `clip_to_grid_cells` | `bool` | `False` | Drop sample points outside every grid cell — pair with `region.buffer_m` to keep origins inside the analysis area. |
 
 **`poi: PoiConfig`** — per-project redefinition of which OSM features are
 destinations (overlay files fingerprinted → re-apply re-derives on change).
@@ -268,7 +267,7 @@ selections** — loader processing knobs live in typed top-level sections (§2.6
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `population` | `SourceSelection` | required | Population raster source. Drives `RasterGridLoader`. Typically GHS-POP, WorldPop, or a national gridded census product. |
-| `osm` | `SourceSelection` | required | OpenStreetMap source. **Mandatory** (no default) — 44/45 indicators need a pedestrian network or POIs, so there is no population-only product mode; a config omitting `osm` is rejected at `ProjectConfig` construction. |
+| `osm` | `SourceSelection` | required | OpenStreetMap source. **Mandatory** (no default) — nearly every indicator needs a pedestrian network, POIs, or something derived from them, so there is no population-only product mode; a config omitting `osm` is rejected at `ProjectConfig` construction. |
 | `gtfs` | `list[SourceSelection]` | `[]` | Zero or more GTFS feeds. When non-empty, `GtfsLoader` runs and PT-related indicators activate. |
 | `custom_data` | `list[SourceSelection]` | `[]` | Reserved for custom user-provided datasets (M11+). Accepted in drafts/saved configs, but **apply rejects a non-empty list** (`UnresolvableConfigError`) until a loader is wired — never silently ignored. |
 
@@ -337,7 +336,7 @@ DCAT-aligned dataset metadata.
 
 ## 4. Layer A: `DeploymentConfig` (operator knobs)
 
-`src/ghsci/settings/deployment.py:144-166`
+`src/ghsci/settings/deployment.py`
 
 Operator-level deployment configuration. Driven by `pydantic-settings`:
 environment variables prefixed `GHSCI_` with `__` for nested keys.
@@ -345,18 +344,27 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 > Example: `GHSCI_STORAGE__DATA_DIR=/var/lib/ghsci` sets
 > `DeploymentConfig.storage.data_dir`.
 
+> **A misspelled section name does not warn — it does nothing.** `extra="forbid"`
+> rejects an unknown *field* inside a known section (startup fails, which is what
+> you want), but an unknown top-level section is silently ignored. So
+> `GHSCI_LOG__LEVEL` — a plausible-looking guess at §4.8, whose section is
+> `logging` — sets nothing at all and reports no error. Take the section names
+> below literally.
+
 ### 4.1 `DeploymentConfig` top-level
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `storage` | `StorageSettings` | `StorageSettings()` | Backend choice, data directories, uploads sandbox. §4.2 |
-| `executor` | `ExecutorSettings` | `ExecutorSettings()` | Worker concurrency, orphan reconciliation. §4.3 |
-| `server` | `ServerSettings` | `ServerSettings()` | HTTP host/port, timeouts. §4.4 |
+| `executor` | `ExecutorSettings` | `ExecutorSettings()` | Worker concurrency, run timeout, subprocess isolation, admission barrier. §4.3 |
+| `server` | `ServerSettings` | `ServerSettings()` | Timeouts, body size, DB-gate admission, docs toggle, frontend mount. §4.4 |
 | `cors` | `CorsSettings` | `CorsSettings()` | CORS allowed origins, credentials. §4.5 |
 | `lineage` | `LineageSettings` | `LineageSettings()` | OpenLineage emission. §4.6 |
-| `geocoding` | `GeocodingSettings` | `GeocodingSettings()` | Nominatim client for `region.kind="place"`. §4.7 |
-| `cache` | `CacheSettings` | `CacheSettings()` | Server-side caching (cachelib; `file`/`memory`) — global kill-switch + per-namespace policy. `dir` derives from `storage.data_dir` unless set. See `CACHING.md`. |
-| `gtfs` | `GtfsSettings` | `GtfsSettings()` | Public-transport (GTFS) service-fetch keys. `transitland_api_key: str \| None = None` (env `GHSCI_GTFS__TRANSITLAND_API_KEY`); absent ⇒ the Transitland provider is disabled (discovery returns "configure a key"), the Mobility Database provider is keyless. |
+| `logging` | `LoggingSettings` | `LoggingSettings()` | Log format and level. §4.7 |
+| `geocoding` | `GeocodingSettings` | `GeocodingSettings()` | Nominatim client for `region.kind="place"`. §4.8 |
+| `cache` | `CacheSettings` | `CacheSettings()` | Server-side caching (cachelib; `file`/`memory`) — global kill-switch + per-namespace policy. `dir` derives from `storage.data_dir` unless set. §4.9, and see `CACHING.md`. |
+| `gtfs` | `GtfsSettings` | `GtfsSettings()` | Public-transport (GTFS) service-fetch keys. §4.10 |
+| `spatial_serving` | `SpatialServingSettings` | `SpatialServingSettings()` | Build-once PMTiles materialization. §4.11 |
 
 ### 4.2 `StorageSettings`
 
@@ -369,6 +377,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `uploads_dir` | `Path \| None` | `None` | **Sandbox root** for client-supplied file paths (population, OSM, and file-based regions). When set, the resolver rejects paths outside this root, symlinks leaving the root, and files exceeding `uploads_max_size_bytes`. File-based regions additionally accept only single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`) in uploads mode. When `None`, no restriction — full filesystem access. **Production deployments MUST set this** unless `allow_unrestricted_uploads=True`. |
 | `uploads_max_size_bytes` | `int` | `1_073_741_824` (1 GiB) | Per-file size cap when `uploads_dir` is set. |
 | `allow_unrestricted_uploads` | `bool` | `False` | Explicit operator opt-in to "no source-path sandbox". The factory `create_app_from_deployment` refuses to start unless either `uploads_dir` is set or this is `True`. Dev-only. |
+| `geometry_shredding_min_rows` | `int` | `-1` | DuckDB's `geometry_minimum_shredding_size` — the row-group size at which GEOMETRY shredding starts. `-1` disables it (DuckDB's documented "off"), `30000` is DuckDB's own default, `0` always shreds. Off because shredding is the suspected trigger for the 1.5.3 fatal that invalidates a project DB mid-apply. Belt-and-braces today: shredding is only written when `storage_compatibility_version` is ≥ v1.5.0 and GHSCI never raises it from the v0.10.2 default. |
 
 ### 4.3 `ExecutorSettings`
 
@@ -377,24 +386,35 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `cpu_workers` | `int` | `max(1, (os.cpu_count() or 2) - 1)` | Worker thread count. |
 | `io_concurrency` | `int` | `16` | Max concurrent I/O operations. |
 | `apply_concurrency_per_project` | `int` | `1` | Parallel applies per project. Defaults to 1 for single-tenant safety. |
+| `indicator_workers` | `int` | `max(1, min(4, cpu-1))` | Max indicator kernels computed concurrently within one indicator run (orchestrator thread pool). `1` = sequential dispatch. Parallelizes kernel compute; project-DB statements stay serialized. Capped at 4 by default because each concurrent worker rebuilds its own routing structures (rustworkx graph + KDTree + edge index), so peak memory grows with it. |
+| `run_timeout_s` | `int` | `7200` | Wall-clock ceiling on one data-preparation subprocess; `0` disables. Two hours is a crude outer bound, not an expected duration — a full chain is ~15 min on a city-sized region, and a slow-but-progressing large region must not be killed for being slow. Without it, a loader wedged on a socket with no read deadline hangs its run forever. |
 | `reconcile_orphaned_at_startup` | `bool` | `True` | Run orphan reconciliation pass during app construction. **Set `False`** for multi-worker uvicorn deployments to avoid split-brain. |
+| `apply_in_subprocess` | `bool` | `True` | Run each apply in a separate OS process rather than a thread in the API process. The apply loads a heavy native stack (DuckDB-spatial, GDAL, GEOS, PROJ, pyrosm, rasterio, Arrow); in-process alongside concurrent reads it caused native heap corruption that crashed the server. The worker owns the project DB exclusively for the run (DuckDB is single-writer per file), so Explore for that project is briefly unavailable. `False` is for tests that stub the loader chain in-process. |
+| `admission_marker_path` | `Path \| None` | `None` | Deploy-time drain barrier. While this file exists the API refuses **new** mutating work with `503` while existing leases drain to zero; reads are unaffected. Unset (default) the barrier is inert. Production sets `/opt/ghsci/.apply-blocked` — deliberately **outside** `data_dir`, so a factory reset cannot clear it. Assumes single-worker uvicorn (the lease count lives in one process's memory). See `docs/DEPLOY.md`. |
+| `seed_builtin_examples` | `bool` | `False` | Reconcile the built-in Las Palmas example against its frozen definition on app construction — seed if absent, heal a drifted draft, wipe data built from a superseded config. `False` by default so constructing an app leaves the global tier untouched (tests assert on exact project lists). **Production and the Docker image set `True`.** |
 
 ### 4.4 `ServerSettings`
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `host` | `str` | `"0.0.0.0"` | Bind address. |
-| `port` | `int` | `8000` | HTTP listen port. |
+| `host` | `str` | `"0.0.0.0"` | **Inert.** Nothing reads it — the bind address is uvicorn's `--host` flag. Kept as a declared knob; setting it has no effect. |
+| `port` | `int` | `8000` | **Inert**, on the same terms as `host`. Use uvicorn's `--port`. |
 | `timeout_keep_alive_s` | `int` | `2` | TCP keep-alive timeout. |
 | `timeout_graceful_shutdown_s` | `int` | `10` | Graceful shutdown timeout. |
 | `request_timeout_default_s` | `int` | `30` | Default per-request timeout. |
-| `body_size_limit_mb` | `int` | `10` | Request body size cap. |
+| `body_size_limit_mb` | `int` | `10` | Request body size cap. Uploads need this raised **and** nginx's `client_max_body_size`, or they silently `413`. |
+| `db_max_pending_requests` | `int` | `16` | Max DB requests admitted and queued at the execution gate; excess gets `503` immediately rather than queueing. |
+| `db_admission_timeout_s` | `float` | `2.0` | Bounded wait for an execution slot; exceeded before starting ⇒ `503`. |
+| `db_max_concurrent_execution` | `int` | `8` | Worker threads the gate runs DB callables in. A resource cap, not the DuckDB serializer (that is a per-statement global lock). `>1` so one slow handler cannot hold the only slot and starve concurrent requests into `503`s. Must be ≤ `db_max_pending_requests`. |
+| `enable_docs` | `bool` | `True` | Serve `/docs`, `/redoc` and the Swagger OAuth2 redirect. **Set `False` on any reachable host:** Swagger's "Try it out" issues real mutating requests from the visitor's browser and v1 ships no authentication, making it a control panel rather than a reference page. `/openapi.json` is unaffected. |
+| `frontend_dir` | `Path \| None` | `None` | Directory holding the built SPA (`adapter-static` output — a flat tree with `index.html` at its root). Unset means no frontend is mounted, which is how every test and any API-only deployment runs. |
+| `serve_frontend` | `bool` | `False` | Assertion that the frontend really is being served: when `True`, a missing or unreadable `frontend_dir` is a **startup failure** instead of a healthy API with no UI behind it — a difference no health check can otherwise detect. |
 
 ### 4.5 `CorsSettings`
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `allow_origins` | `list[str]` | `["*"]` | Allowed CORS origins. **Tighten in production.** |
+| `allow_origins` | `list[str]` | `[]` (empty) | Allowed CORS origins. Empty by default because FastAPI serves the SPA itself, so the browser is same-origin and needs no grant at all. The previous `["*"]` default let any web origin call the mutating API in every deployment that never set this. **Not a CSRF control** — CORS governs what another origin's JavaScript may *read* from a response, not whether the request was made. Set only for a genuinely split-origin deployment. |
 | `allow_credentials` | `bool` | `False` | Whether to allow credentials in cross-origin requests. |
 | `max_age_s` | `int` | `86400` | CORS preflight cache max-age (24 h). |
 
@@ -403,11 +423,20 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `transport` | `Literal["file", "http"]` | `"file"` | Where OpenLineage events go. |
-| `file_path` | `Path \| None` | `Path("logs/openlineage")` | Lineage log path (file transport). |
+| `file_path` | `Path \| None` | `Path("logs/openlineage")` | Lineage log path (file transport). **Relative by default**, so it resolves against the working directory — under an immutable release or a container's read-only app directory that is a startup failure (`PermissionError: [Errno 13] ... 'logs'`). Set an absolute path anywhere the working directory is not writable. |
 | `endpoint_url` | `AnyUrl \| None` | `None` | OpenLineage HTTP endpoint (http transport). |
 | `emit_per_task` | `bool` | `False` | When `True`, emit one event per task; `False` emits run-level only (default). Per `12_ORCHESTRATION.md`. |
 
-### 4.7 `GeocodingSettings`
+### 4.7 `LoggingSettings`
+
+Section name is `logging` — env vars are `GHSCI_LOGGING__*`. See `ghsci.observability`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `format` | `Literal["json", "text"]` | `"json"` | `json` emits one structured object per record with correlation ids inline (request / trace / run / project / task / worker_pid) for log aggregation. `text` is the human-readable dev format. |
+| `level` | `Literal["DEBUG","INFO","WARNING","ERROR","CRITICAL"]` | `"INFO"` | Root log level. |
+
+### 4.8 `GeocodingSettings`
 
 Nominatim client for `RegionLoader`'s `kind="place"` mode. Defaults keep an
 out-of-the-box deployment compliant with Nominatim's usage policy.
@@ -416,15 +445,54 @@ out-of-the-box deployment compliant with Nominatim's usage policy.
 |---|---|---|---|
 | `provider` | `Literal["nominatim"]` | `"nominatim"` | Geocoding backend. |
 | `endpoint` | `str` | `"https://nominatim.openstreetmap.org"` | Nominatim base URL (override for a self-hosted instance). |
-| `user_agent` | `str` | `"ghsci-global-indicators/2 (+…)"` | Descriptive UA (ToS requires non-empty; add a contact for production). |
+| `user_agent` | `str` | `"ghsci/2 (+…)"` | Descriptive UA (ToS requires non-empty; add a contact for production). |
 | `timeout_s` | `int` | `30` | Per-request timeout. |
 | `max_results` | `int` | `10` | Max candidate results. |
 | `min_interval_s` | `float` | `1.0` | Min seconds between requests (public-endpoint cap is 1 req/s). |
 | `max_retries` | `int` | `3` | Retries with backoff on 429 / 503 / 5xx. |
 
-> `log`, `cache`, `ui`, and `auth` sections are intentionally absent in v1 — they
-> are re-introduced when actually wired (e.g. `auth` in v2). v1 `DeploymentConfig`
-> ships only the sections it consumes.
+### 4.9 `CacheSettings`
+
+Server-side caching, backed by `cachelib` — no Redis in v1. The cache is an
+optimization and fails open: a fault degrades to the source. See `CACHING.md`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | `bool` | `True` | Global kill-switch; `False` disables all caching (debugging). |
+| `dir` | `Path` | `<data_dir>/cache` | Root for `file` backends. **Derived from `storage.data_dir`** unless set explicitly. Must be persistent (not `/tmp`), but is disposable. |
+| `geocoding` | `CacheNamespacePolicy` | `file`, 7 days | Persisted to disk so a restart serves a previously-resolved boundary without re-hitting Nominatim — whose usage policy *requires* result caching. |
+| `region_preview` | `CacheNamespacePolicy` | `file`, 30 days | Region preview geometry. |
+| `map_tiles` | `CacheNamespacePolicy` | `file`, 7 days, `threshold=256` | Version-keyed baseline MVT responses; one build generation is immutable for seven days. The low entry bound keeps large vector tiles from growing the cache without limit. |
+| `default` | `CacheNamespacePolicy` | `memory`, 1 hour | Fallback for any namespace without an explicit entry. |
+
+**`CacheNamespacePolicy`**
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `backend` | `Literal["file","memory"]` | `"file"` | Where entries live. |
+| `ttl_s` | `int` | `604800` (7 days) | Entry lifetime. |
+| `threshold` | `int` | `2048` | Max entries before LRU pruning — bounds on-disk/in-memory size. |
+
+### 4.10 `GtfsSettings`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `transitland_api_key` | `str \| None` | `None` | Transitland discovery and download need a (free) key. Absent ⇒ that provider is unavailable and the discovery endpoint returns a clear "configure a key" response. The Mobility Database provider is keyless and needs nothing here. |
+
+### 4.11 `SpatialServingSettings`
+
+Build-once spatial serving artifacts (PMTiles), materialized after a successful apply.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `pmtiles_enabled` | `bool` | `True` | Build versioned PMTiles for heavy vector layers. With it off — or with `tippecanoe` missing — applies stay correct but maps use the slower dynamic-MVT fallback. |
+| `tippecanoe_path` | `str` | `"tippecanoe"` | Resolved on `PATH` by default; override only for a non-standard install. |
+| `materialization_timeout_s` | `int` (≥1) | `600` | Ceiling on one materialization. |
+
+> **No `auth` section.** v1 ships no authentication (`16_SECURITY_AND_DEPLOYMENT.md`);
+> `DeploymentConfig` carries only sections the code consumes. Because an unknown
+> top-level section is *ignored* rather than rejected, setting `GHSCI_AUTH__*`
+> fails silently instead of telling you it does nothing.
 
 ---
 
@@ -472,7 +540,7 @@ Defines the **project's analysis region** as one feature row of type `region`.
 
 `src/ghsci/loaders/builtins/raster_grid.py`
 
-Vectorises a raster (typically population) into `grid_cell` features and emits
+Allocates a raster (typically population) to the selected grid representation and emits
 one observation per cell. The population raster is either uploaded (`source_path`)
 or auto-fetched for the AOI (`fetch`) — see `LOADER_CONFIGURATION.md` "Population
 source modes".
@@ -488,24 +556,28 @@ source modes".
 | `band` | `int` | `1` | 1-indexed band. |
 | `attribute_key` | `str` | `"raster_value"` | Observation `attribute_key`. Use `"population_total"` for GHS-POP, `"elevation_m"` for DEMs, etc. |
 | `unit` | `str` | `"raster_unit"` | Observation `unit`. |
-| `nodata` | `float \| None` | `None` | Override raster's embedded NoData. `None` honours metadata. NoData pixels emit no row. |
+| `nodata` | `float \| None` | `None` | Override raster's embedded NoData. `None` honours metadata. Emission follows `nodata_policy`; participating cells are never silently dropped. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `"intersect"` | `"intersect"`: every pixel whose geometry touches the region (modern). `"centroid"`: only pixels whose centroid is inside (legacy v0 convention; faster). |
-| `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose region-intersection coverage < this fraction (0–1). Legacy v0 uses `0.1` (10 %). Each emitted cell carries `attributes_json.area_intersection_pct`. |
-| `min_value_threshold` | `float \| None` | `None` | Drop pixels whose value (after optional rounding) is below threshold. Legacy GHS-POP parity: `1.0`. |
-| `round_value` | `bool` | `False` | When `True`, emit `round(raw)` as value. Legacy parity: `True`. |
-| `grid_method` | `Literal["raster_pixels","metric_regular","raster_pixels_in_target_crs"]` | `"raster_pixels"` | Grid construction strategy. See table below. |
-| `grid_size_m` | `float \| None` | `None` | Fishnet cell size in metres. Required when `grid_method="metric_regular"`. Legacy: `100.0`. |
-| `grid_crs` | `str \| None` | `None` | Metric CRS for fishnet (`metric_regular`) or reprojection target (`raster_pixels_in_target_crs`). Falls back to `ProjectConfig.metric_crs`. Should be equal-area (e.g. `"EPSG:5635"` for Europe). |
-| `resampling_method` | `Literal["nearest","average","bilinear","cubic","sum","med","mode"]` | `"nearest"` | `rasterio.warp.Resampling` algorithm. Only meaningful for `grid_method="raster_pixels_in_target_crs"`. |
+| `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose **acquisition**-region coverage < this fraction (0–1). An acquisition-side filter — *not* a boundary-weighting rule. Analytical boundary treatment is fractional and automatic: every cell carries `attributes_json.analysis_region_overlap_fraction` and contributes its population in proportion to it. The old all-or-nothing 10 % membership test is gone. |
+| `nodata_policy` | `Literal["zero","error","missing"]` | `error` | What the source product's NoData *means*: `zero` (unpopulated — ocean/outside the modelled extent; only where the product documents it, as the shipped population presets do), `error` (safe default — refuse to guess), `missing` (unknown; the cell is emitted with a null observation and the regional aggregate refuses). |
+| `threshold` | `Threshold` | `{enabled:false}` | Drop cells whose stamped value (after optional rounding) is below `value`, in the ingestion Filter phase. Off by default (grid built complete). Set `{enabled:true, value:1.0}` to drop sub-1-person cells. |
+| `round_value` | `bool` | `False` | Raster-pixel compatibility option. Allocated grids reject it because rounding breaks count conservation. |
+| `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | `"raster_pixels"` | Grid construction strategy. See table below. |
+| `active_grid_name` | `str \| None` | `None` | Required by canonical mode; immutable grid-registry name such as `g1_mollweide_100m`. |
+| `dataset_id` | `str \| None` | `None` | Required by canonical mode; certified dataset identity, or `custom:<lowercase SHA-256>` for an operator declaration bound to the source bytes. |
+| `value_semantics` | `Literal["count","density"] \| None` | `None` | Metric and canonical allocation accept only explicit `count`; never inferred from filename or unit. |
+| `grid_size_m` | `float \| None` | `None` | Fishnet cell size in metres. Required when `grid_method="metric_regular"` (common default `100.0`). |
+| `grid_crs` | `str \| None` | `None` | Projected, metre-based CRS for `metric_regular`; geographic and non-metre CRSs are rejected. When unset, the region selects its local UTM CRS. |
 | `validate_as_cog` | `bool` | `True` | Run `rio-cogeo` COG-validation before reading. Set `False` for dev workflows with plain GeoTIFFs. |
+| `stac_metadata` | `dict \| None` | `None` | Optional authoritative STAC asset metadata; canonical mode validates Projection/Raster extension fields against the opened raster and records absence as a provenance warning. |
 
 **`grid_method` comparison:**
 
 | Method | What it does | Use when |
 |---|---|---|
 | `"raster_pixels"` | One `grid_cell` per raster pixel in the raster's native CRS (typically Mollweide for GHS-POP) | Default / modern v2. Fastest. |
-| `"metric_regular"` | Tessellate a fishnet in `grid_crs` at `grid_size_m`; area-weight pixels into cells | Legacy v0 parity; balanced parity profile across pop + intersection indicators |
-| `"raster_pixels_in_target_crs"` | Reproject raster to `grid_crs` with `resampling_method`, then vectorise pixels | True legacy mode. Best for intersection-density parity; degrades pop_walkability |
+| `"metric_regular"` | Tessellate a project-local fishnet in `grid_crs` at `grid_size_m`; area-weight pixels into cells | Uniform metric grid within a project; not the retired v0 warp |
+| `"canonical"` | Allocate certified population counts to a registered, content-addressed equal-area lattice; enforce local and global conservation | Opt-in stable scientific cell identity and governed population accounting |
 
 ### 5.3 `NetworkLoaderParams`
 
@@ -558,18 +630,19 @@ Parses one or more GTFS feeds into `pt_stop` features with headway observations.
 | `region_record_ref` | `str` | `"project_region"` | Upstream region. |
 | `feed_paths` | `list[str]` | required (≥1) | One or more GTFS `.zip` paths. Multi-feed regions merge at feature level via `stop_id` namespacing. |
 | `representative_date` | `str` | required | `YYYYMMDD` date used for headway computation. Loader fails loud if the feed doesn't run on that date. |
-| `time_window` | `TCQSMTimeWindow` | `"weekday_am_peak"` | TCQSM time-of-day bucket (default = legacy paper's weekday AM peak 07:00–10:00). |
-| `threshold_class` | `NACTOFrequencyClass` | `"frequent_20"` | NACTO frequency-class threshold. Stops with `headway_min ≤ class` pass. Use `"frequent_30"` for Boeing & Higgs (2022) v0 parity. |
+| `time_window` | `TimeWindow` | `"weekday_am_peak"` | The time-of-day band: a named TCQSM bucket **or** an explicit `{"start": "06:30:00", "end": "20:00:00"}` band for anything TCQSM does not name. A band crossing midnight uses GTFS `>24h` notation (`22:00:00` → `30:00:00`); a wrap-around is rejected. |
+| `date_range` | `tuple[str, str] \| None` | `None` | Optional end-exclusive `YYYYMMDD` span. When set, headway is the MEAN of the per-date headways across the span's service days (the published v0 temporal reduction). |
+| `service_days` | `tuple[DayOfWeek, ...] \| None` | `None` | Which weekdays `date_range` counts. `None` = the days the `time_window` implies (`saturday_daytime` → Saturday; an explicit band → Mon–Fri). |
 | `route_types` | `list[RouteType] \| None` | `None` | GTFS route_type filter (codes 0/1/2/3/4/5/6/7/11/12). `None` keeps all. |
 | `agency_ids` | `list[str] \| None` | `None` | Agency-id filter. |
 | `interpolate_stop_times` | `bool` | `False` | Fill nulls in `arrival_time` / `departure_time` via gtfs-kit interpolation. Opt-in for older feeds. |
-| `legacy_no_direction_split` | `bool` | `False` | Skip per-direction split + min-across-directions aggregation. Restores bit-exact GHSCI v0 paper parity (which under-reported headway on bidirectional rail). |
+| `legacy_no_direction_split` | `bool` | `False` | Skip per-direction split + min-across-directions aggregation. Reproduces the GHSCI v0 paper's headway calc (which under-reported headway on bidirectional rail). |
 | `source_record_ref_prefix` | `str` | `"pt_stop"` | Record-ref prefix. |
 
 > **Accessibility is no longer a loader.** The former `AccessibilityLoader`
 > (nearest-destination distances + neighbourhood densities) was reclassified as
 > scalar `direct` indicators in `src/ghsci/indicators/builtins/accessibility.py`.
-> Its knobs (`accessibility_distance_m`, `density_buffer_m`, `density_formula`,
+> Its knobs (`accessibility_distance_m`, `density_buffer_m`,
 > `intersection_count_tolerance_m`, `sample_point_snap`) are now per-indicator
 > parameters set via `project_config.indicators.overrides[<slug>]` — see §6 and
 > the producer parameter models `DistanceProducerParams` /
@@ -603,7 +676,7 @@ Generates regularly-spaced sample points along the network edges.
 | `interval_m` | `float` | `30.0` | Spacing along each network edge. Legacy / Higgs et al. 2019: 30 m. |
 | `grid_crs` | `str` | required | CRS of upstream grid_cell features. **No default** — must be set explicitly. v1: `"EPSG:4326"`. |
 | `source_record_ref_prefix` | `str` | `"sp"` | Record-ref prefix. |
-| `clip_to_grid_cells` | `bool` | `False` | When `True`, drop sample points that don't fall inside any upstream `grid_cell`. **Required for legacy parity** when `region.buffer_m` is set — without clipping, suburban points along buffered edges corrupt within-city z-scores. |
+| `clip_to_grid_cells` | `bool` | `False` | When `True`, drop sample points that don't fall inside any upstream `grid_cell`. **Use when `region.buffer_m` is set** — without clipping, suburban points along buffered edges corrupt within-city z-scores. |
 
 ### 5.9 `OpenSpaceLoaderParams`
 
@@ -624,16 +697,79 @@ Derives public Areas of Open Space from OSM via the legacy GHSCI v0 algorithm
 ## 6. Indicator parameters
 
 Per `08_INDICATOR_AUTHORING.md`, the `@indicator` decorator accepts an optional
-`parameters_model: type[BaseModel]`. Kernels read params via the typed model.
+`parameters_model: type[BaseModel]`. Kernels read params through the typed model.
 
-**v1 status:** No registered indicator in the M9/M10 catalog uses
-`parameters_model`. All 45 catalog slugs have their parameters hard-coded in
-the kernel registration (slug, name, description, inputs, output). Family-1
-soft-threshold kernels still use the deprecated `params` constants at module
-scope.
+**Of the 55 registered slugs, 31 declare a `parameters_model`** and 24 take no
+parameters. You set them per slug under `project_config.indicators.overrides`,
+validated against that slug's model:
 
-Future indicators (Family 6, user-defined composites) will adopt
-`parameters_model` and surface knobs through this reference.
+```yaml
+indicators:
+  overrides:
+    sp_distance_fresh_food_market_m:
+      accessibility_distance_m: 1500.0
+    sp_local_nh_avg_pop_density:
+      density_buffer_m: 1000.0
+  disabled: []          # slugs to skip computing
+```
+
+Seven models cover all 31. Each is `extra="forbid"`, so an unknown key is a
+validation error rather than a silently ignored one.
+
+### `DistanceProducerParams` — 8 slugs (`sp_distance_*`)
+
+`src/ghsci/indicators/builtins/_accessibility_config.py`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `accessibility_distance_m` | `float` | `1500.0` | Network routing radius from each sample point. Beyond it a destination counts as unreachable. |
+| `sample_point_snap` | `Literal["nearest_node","two_node_interpolation"]` | `"two_node_interpolation"` | How a sample point attaches to the graph. Interpolation between the edge's two nodes is the published method; `nearest_node` is cheaper and coarser. |
+
+### `DensityProducerParams` — 2 slugs (`sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`)
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `density_buffer_m` | `float` | `1000.0` | Local-neighbourhood buffer the density is averaged over. |
+| `intersection_count_tolerance_m` | `float > 0 \| None` | `12.0` | Cluster tolerance for counting intersections — merges nodes closer than this into one intersection, so a dual-carriageway junction is not counted four times. `None` disables clustering. |
+| `sample_point_snap` | `Literal["nearest_node","two_node_interpolation"]` | `"two_node_interpolation"` | As above. |
+
+### `AccessScoreParams` — 8 slugs (`sp_access_*_score`)
+
+`src/ghsci/indicators/builtins/_params.py`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `scoring` | `Literal["binary","soft_threshold"]` | `"binary"` | `binary` is in-or-out at `threshold_m`. `soft_threshold` applies a logistic decay, so a destination just past the line is not scored identically to one kilometres away. |
+| `threshold_m` | `int` | `500` | The access threshold. |
+| `slope` | `float` | `5.0` | Steepness of the logistic decay; `soft_threshold` only. |
+
+### `AggregationOutputParams` — 9 slugs (`pct_access_500m_*_score`)
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `output` | `Literal["percent","fraction"]` | `"percent"` | Whether the aggregate is reported as 0–100 or 0–1. |
+
+### `IntersectionCountParams` — 2 slugs (`intersection_count`, `intersections_per_sqkm`)
+
+`src/ghsci/indicators/builtins/covariates.py`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `intersection_count_tolerance_m` | `float > 0 \| None` | `12.0` | As above. |
+
+### `DailyLivingParams` — 1 slug (`sp_daily_living_score`)
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `formula` | `Literal["sum","weighted_mean"]` | `"sum"` | How component access scores combine. `sum` is the published method. |
+| `weights` | `dict[str, float]` | required | Per-component weights; used by `weighted_mean`. |
+
+### `WalkabilityParams` — 1 slug (`sp_walkability_index`)
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `reference` | `Literal["within_city","benchmark"]` | `"within_city"` | What the component z-scores are standardised against. `within_city` compares a location to its own city; `benchmark` compares against a fixed external reference, which is what makes values comparable *between* cities. |
+| `component_aliases` | `dict[str, str]` | required | Maps component names to the slugs supplying them. |
 
 ---
 
@@ -661,19 +797,41 @@ delimiter `__`. Examples:
 
 | Env var | Sets |
 |---|---|
-| `GHSCI_STORAGE__BACKEND` | `storage.backend` |
-| `GHSCI_STORAGE__DATA_DIR` | `storage.data_dir` |
-| `GHSCI_STORAGE__GLOBAL_DB_PATH` | `storage.global_db_path` |
+| `GHSCI_STORAGE__DATA_DIR` | `storage.data_dir` — the one knob that relocates the whole tree |
+| `GHSCI_STORAGE__GLOBAL_DB_PATH` | `storage.global_db_path` (derived from `data_dir` if unset) |
 | `GHSCI_STORAGE__UPLOADS_DIR` | `storage.uploads_dir` |
+| `GHSCI_STORAGE__ALLOW_UNRESTRICTED_UPLOADS` | `storage.allow_unrestricted_uploads` |
 | `GHSCI_EXECUTOR__CPU_WORKERS` | `executor.cpu_workers` |
-| `GHSCI_SERVER__HOST` | `server.host` |
-| `GHSCI_SERVER__PORT` | `server.port` |
-| `GHSCI_CORS__ALLOW_ORIGINS` | `cors.allow_origins` (comma-separated list) |
-| `GHSCI_LINEAGE__TRANSPORT` | `lineage.transport` |
-| `GHSCI_LINEAGE__EMIT_PER_TASK` | `lineage.emit_per_task` |
-| `GHSCI_LOG__LEVEL` | `log.level` |
-| `GHSCI_CACHE__IDEMPOTENCY_TTL_S` | `cache.idempotency_ttl_s` |
-| `GHSCI_AUTH__PROVIDER` | `auth.provider` |
+| `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `executor.indicator_workers` |
+| `GHSCI_EXECUTOR__RUN_TIMEOUT_S` | `executor.run_timeout_s` |
+| `GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES` | `executor.seed_builtin_examples` |
+| `GHSCI_EXECUTOR__ADMISSION_MARKER_PATH` | `executor.admission_marker_path` (deploy drain barrier) |
+| `GHSCI_SERVER__BODY_SIZE_LIMIT_MB` | `server.body_size_limit_mb` |
+| `GHSCI_SERVER__ENABLE_DOCS` | `server.enable_docs` |
+| `GHSCI_SERVER__FRONTEND_DIR` | `server.frontend_dir` |
+| `GHSCI_SERVER__SERVE_FRONTEND` | `server.serve_frontend` |
+| `GHSCI_CORS__ALLOW_ORIGINS` | `cors.allow_origins` (JSON list, e.g. `["https://example.org"]`) |
+| `GHSCI_LINEAGE__TRANSPORT` | `lineage.transport` (`file` \| `http`) |
+| `GHSCI_LINEAGE__FILE_PATH` | `lineage.file_path` — make it absolute off a workstation |
+| `GHSCI_LOGGING__LEVEL` | `logging.level` |
+| `GHSCI_LOGGING__FORMAT` | `logging.format` |
+| `GHSCI_GEOCODING__USER_AGENT` | `geocoding.user_agent` |
+| `GHSCI_CACHE__ENABLED` | `cache.enabled` |
+| `GHSCI_CACHE__DIR` | `cache.dir` (derived from `data_dir` if unset) |
+| `GHSCI_GTFS__TRANSITLAND_API_KEY` | `gtfs.transitland_api_key` |
+| `GHSCI_SPATIAL_SERVING__TIPPECANOE_PATH` | `spatial_serving.tippecanoe_path` |
+
+`GHSCI_SERVER__HOST` and `GHSCI_SERVER__PORT` are accepted but **inert** — the
+bind address is uvicorn's `--host` / `--port` (§4.4).
+
+Two failure modes, and they differ:
+
+- **Unknown field in a known section** — e.g. `GHSCI_CACHE__IDEMPOTENCY_TTL_S`,
+  `GHSCI_STORAGE__DSN` — is a `ValidationError` at startup. Loud, which is the
+  point: a typo cannot silently un-set a security knob.
+- **Unknown top-level section** — e.g. `GHSCI_LOG__*` (the section is `logging`),
+  `GHSCI_AUTH__*` (no such section) — is **silently ignored**. Nothing fails and
+  nothing is configured.
 
 A `.env` file at the working directory is loaded automatically.
 
@@ -684,13 +842,13 @@ YAML/JSON or the API.
 
 ## 9. End-to-end YAML example
 
-A complete project YAML demonstrating every commonly-used knob, including
-legacy-v0 parity overrides:
+A complete project YAML demonstrating every commonly-used knob, including the
+optional tuning overrides:
 
 ```yaml
-name: "Las Palmas — legacy parity"
-codename: "es-las-palmas-legacy"
-description: "Bit-exact replication of Boeing & Higgs (2022) for Las Palmas."
+name: "Las Palmas (full config)"
+codename: "es-las-palmas-full"
+description: "Complete project configuration exercising the optional tuning knobs."
 
 region:
   kind: "file"
@@ -719,7 +877,7 @@ sources:
       attribute_key: "population_total"
       pixel_inclusion: "centroid"
       round_value: true
-      min_value_threshold: 1.0
+      threshold: { enabled: true, value: 1.0 }
       grid_method: "metric_regular"
       grid_size_m: 100.0
       grid_crs: "EPSG:5635"
@@ -736,7 +894,6 @@ sources:
       params:
         representative_date: "20230315"
         time_window: "weekday_am_peak"
-        threshold_class: "frequent_30"
 
 # Top-level sections (siblings of `sources`) — how the network is built and
 # how the accessibility pipeline runs. CRS/identity plumbing is resolver-owned
@@ -752,7 +909,7 @@ sample_points:
   interval_m: 30.0
   clip_to_grid_cells: true
 
-# Accessibility routing radius / density buffer / formula are per-INDICATOR
+# Accessibility routing radius / density buffer are per-INDICATOR
 # parameters now (accessibility is indicators, not a loader). Set them as
 # per-slug overrides keyed by the producer slug; unspecified params keep their
 # modern defaults.
@@ -762,11 +919,9 @@ indicators:
       accessibility_distance_m: 1500.0
     sp_local_nh_avg_pop_density:
       density_buffer_m: 1000.0
-      density_formula: "unique_cell_mean"
       intersection_count_tolerance_m: 10.0
     sp_local_nh_avg_intersection_density:
       density_buffer_m: 1000.0
-      density_formula: "unique_cell_mean"
       intersection_count_tolerance_m: 10.0
   # disabled: []   # indicator slugs to skip computing (one unified set; no legacy variants)
 
@@ -780,18 +935,37 @@ The matching deployment env (`.env`):
 GHSCI_STORAGE__DATA_DIR=/var/lib/ghsci
 GHSCI_STORAGE__UPLOADS_DIR=/var/lib/ghsci/uploads
 GHSCI_EXECUTOR__RECONCILE_ORPHANED_AT_STARTUP=true
-GHSCI_SERVER__HOST=127.0.0.1
-GHSCI_SERVER__PORT=8000
-GHSCI_CORS__ALLOW_ORIGINS=https://ghsci.example.org
+GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=true
+# Absolute: the default is relative and fails under an immutable release.
 GHSCI_LINEAGE__TRANSPORT=file
 GHSCI_LINEAGE__FILE_PATH=/var/log/ghsci/openlineage
-GHSCI_LOG__LEVEL=INFO
-GHSCI_LOG__FORMAT=json
+GHSCI_LOGGING__LEVEL=INFO
+GHSCI_LOGGING__FORMAT=json
+# The host is reachable, so do not publish Swagger's mutating console.
+GHSCI_SERVER__ENABLE_DOCS=false
+GHSCI_SERVER__FRONTEND_DIR=/opt/ghsci/current/web/build
+GHSCI_SERVER__SERVE_FRONTEND=true
+GHSCI_GEOCODING__USER_AGENT="ghsci/0.1 (ops@example.org)"
+# CORS stays EMPTY for the normal same-origin deployment — the browser only ever
+# talks to one origin. Set it only for a genuinely split-origin setup.
 ```
+
+The bind address is not here: it is `uvicorn --host 127.0.0.1 --port 8000` in the
+systemd unit.
 
 ---
 
-**Last updated:** 2026-05-13 (post commit `796ebea`).
-**Maintained by:** keep in sync with `src/ghsci/settings/*.py` and
-`src/ghsci/loaders/builtins/*.py`. When a Pydantic field is added or its
-default changes, update this document in the same PR.
+**Last updated:** 2026-08-04.
+
+**Maintained by:** keep in sync with `src/ghsci/settings/*.py`,
+`src/ghsci/loaders/builtins/*.py` and the indicator parameter models in
+`src/ghsci/indicators/builtins/`. When a Pydantic field is added or a default
+changes, update this document in the same PR.
+
+To re-derive §4 and §6 from the code rather than trusting this page:
+
+```bash
+.venv/bin/python -c "
+from ghsci.settings import DeploymentConfig
+import json; print(json.dumps(DeploymentConfig().model_dump(mode='json'), indent=2, default=str))"
+```

@@ -1,0 +1,323 @@
+<script lang="ts">
+	import { analysisStateQuery } from '$lib/api/analysis';
+	import { projectIndicatorsQuery } from '$lib/api/indicators';
+	import { layersManifestQuery } from '$lib/api/layers';
+	import { catalogEnumsQuery, regionPreviewQuery } from '$lib/api/queries';
+	import { isWorkflowTerminal, projectWorkflowStateQuery } from '$lib/api/workflow';
+	import { featureCollectionBounds } from '$lib/components/map/bounds';
+	import ProjectOverviewHero from '$lib/components/project/home/ProjectOverviewHero.svelte';
+	import ProjectStateBlock, {
+		type SetupStep,
+		type StageSummary
+	} from '$lib/components/project/home/ProjectStateBlock.svelte';
+	import { projectPath, settingsHref } from '$lib/nav/paths';
+	import { ONBOARDING_STEPS } from '$lib/onboarding/manifest';
+	import type { OnboardingSignals } from '$lib/onboarding/signals';
+	import * as m from '$lib/paraglide/messages';
+	import { regionPreviewable } from '$lib/region/previewable';
+	import { getProjectReadiness } from '$lib/settings/readiness';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { activePhase, progressPct } from '$lib/workflow/phase';
+	import {
+		freshnessLabel,
+		phaseActivity,
+		reasonText,
+		statusCondition,
+		type Condition
+	} from '$lib/workflow/vocabulary';
+
+	// The Overview names the project's single current condition and the single next
+	// action, then summarises the two outputs at a glance. It never issues a
+	// command — Analysis owns every run control — and it carries no progress bar:
+	// the workflow bar owns progress and counts a different denominator per phase,
+	// so a second bar here could only disagree with it.
+	const projectId = () => projectStore.id;
+
+	// Warm shared settings options so setup pages open immediately.
+	catalogEnumsQuery();
+
+	const analysisState = analysisStateQuery(projectId);
+	const projectWorkflow = projectWorkflowStateQuery(projectId);
+	const manifest = layersManifestQuery(projectId);
+	const listing = projectIndicatorsQuery(projectId);
+
+	const cfg = $derived(projectStore.config);
+	const analysis = $derived(analysisState.data);
+	const readiness = $derived(getProjectReadiness(cfg));
+	// `firstMissingHref` is RELATIVE by contract (readiness.ts) — every registry in
+	// this app holds relative slugs and the consumer scopes them. Three call sites
+	// here used it raw, so "Continue setup" resolved to /projects/settings/region.
+	const continueHref = $derived(projectPath(projectStore.id, readiness.firstMissingHref));
+	const analysisHref = $derived(projectPath(projectStore.id, 'analysis'));
+
+	const activeWorkflow = $derived(
+		projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status)
+			? projectWorkflow.data
+			: null
+	);
+	const executingPhase = $derived(activePhase(activeWorkflow?.phases ?? []));
+	const running = $derived(analysis?.overall_status === 'running' || activeWorkflow !== null);
+
+	// --- identity -------------------------------------------------------------
+
+	function regionKindLabel(kind: string): string {
+		return (
+			{
+				bounds: 'Bounding box',
+				place: 'Place',
+				file: 'Boundary file',
+				wkt: 'WKT geometry',
+				geojson: 'GeoJSON'
+			}[kind] ?? kind
+		);
+	}
+
+	// This page used to carry a third, STRICTER copy of the predicate (a `place`
+	// also needed osm_type + osm_id), so a region that previews fine on
+	// Settings→Region and on Analysis rendered nothing here. `regionPreviewable`
+	// is the shared lax one — the question is "can we draw it", not "can we run".
+	const dashboardRegion = $derived(regionPreviewable(cfg.region) ? cfg.region : null);
+	const hasRegion = $derived(dashboardRegion != null);
+	const regionPreview = regionPreviewQuery(() => dashboardRegion);
+	const previewData = $derived(regionPreview.data);
+	const previewLoading = $derived(regionPreview.isFetching);
+	const regionGeometry = $derived(
+		(previewData?.geometry_geojson as GeoJSON.Geometry | null | undefined) ?? null
+	);
+	const bufferGeometry = $derived(
+		(previewData?.buffer_geojson as GeoJSON.Geometry | null | undefined) ?? null
+	);
+
+	// The response's `bbox` bounds the REGION only, so framing to it clipped the
+	// buffer halo — the study area is the region AND its catchment buffer, and half
+	// of it ran off the top of the hero. Union of what is actually drawn.
+	const heroBbox = $derived(
+		featureCollectionBounds({
+			type: 'FeatureCollection',
+			features: [regionGeometry, bufferGeometry]
+				.filter((g): g is GeoJSON.Geometry => g != null)
+				.map((geometry) => ({ type: 'Feature' as const, geometry, properties: {} }))
+		}) ??
+			(previewData?.bbox as [number, number, number, number] | null) ??
+			null
+	);
+
+	const meta = $derived([
+		cfg.region.query || regionKindLabel(cfg.region.kind),
+		...(cfg.country?.code || cfg.region.country_code
+			? [(cfg.country?.code || cfg.region.country_code) as string]
+			: []),
+		String(cfg.target_year),
+		// Area rides the region preview this page already fetches, so it costs no
+		// request. Formatted exactly as Settings→Region formats it — the same fact
+		// must not appear in two roundings.
+		...(previewData
+			? [`${previewData.area_sqkm.toLocaleString(undefined, { maximumFractionDigits: 1 })} km²`]
+			: [])
+	]);
+
+	// --- setup steps (branch a) ----------------------------------------------
+
+	const t = (k: keyof typeof m) => (m[k] as () => string)();
+
+	// The setup steps read `readiness` only, so the run/results signals they never
+	// consult are stated rather than computed from queries this page no longer makes.
+	const setupSignals = $derived<OnboardingSignals>({ readiness, run: 'todo', results: 'todo' });
+	const setupSteps = $derived.by<SetupStep[]>(() => {
+		const steps = ONBOARDING_STEPS.filter((step) => step.group === 'setup');
+		const nextId = steps.find((step) => step.state(setupSignals) !== 'done')?.id;
+		return steps.map((step) => ({
+			id: step.id,
+			label: t(step.labelKey),
+			desc: t(step.descKey),
+			href: projectPath(projectStore.id, step.href(setupSignals)),
+			done: step.state(setupSignals) === 'done',
+			next: step.id === nextId
+		}));
+	});
+
+	// --- the two outputs, at a glance ----------------------------------------
+
+	const layerCount = $derived(manifest.data?.has_data ? (manifest.data.layers.length ?? 0) : 0);
+	const indicatorItems = $derived(listing.data?.items ?? []);
+	const computedCount = $derived(indicatorItems.filter((item) => item.computed).length);
+
+	// `undefined` is "not answered yet", distinct from any verdict the server can
+	// send. Without this the page states "Not run" / "Ready to run" during the first
+	// paint — and for as long as the API is unreachable — which is a confident claim
+	// about work that may well exist.
+	const stateKnown = $derived(analysis !== undefined);
+
+	const stages = $derived.by<StageSummary[]>(() => {
+		// A phase that is executing right now reports the run; a settled one reports
+		// whether its output is usable. Same rule the workflow bar applies.
+		const dataStatus =
+			executingPhase?.phase_key === 'data_preparation' ? 'running' : analysis?.map_layers.status;
+		const indicatorStatus =
+			executingPhase?.phase_key === 'indicator_computation'
+				? 'running'
+				: analysis?.indicators.status;
+		return [
+			{
+				label: 'Prepared data',
+				status: freshnessLabel(dataStatus) || 'Not run',
+				detail: layerCount ? `${layerCount} map layer${layerCount === 1 ? '' : 's'}` : '',
+				href: projectPath(projectStore.id, 'data'),
+				condition: statusCondition(dataStatus)
+			},
+			{
+				label: 'Indicators',
+				status: freshnessLabel(indicatorStatus) || 'Not run',
+				// Gated on what has been COMPUTED, not on how big the catalog is —
+				// "Not run · 0 of 55" put a denominator on work that hasn't started, while
+				// Prepared data next to it said only "Not run". A count appears once there
+				// is one, exactly as `layerCount` does above.
+				detail: computedCount ? `${computedCount} of ${indicatorItems.length}` : '',
+				href: analysisHref,
+				condition: statusCondition(indicatorStatus)
+			}
+		];
+	});
+
+	// --- the one state machine ------------------------------------------------
+
+	type OverviewState = {
+		condition: Condition;
+		conditionLabel: string;
+		action: { label: string; href: string };
+		title: string;
+		detail?: string;
+		note?: string;
+		reasons?: string[];
+		steps?: SetupStep[];
+	};
+
+	function when(iso: string | null | undefined): string {
+		if (!iso) return '';
+		const at = new Date(iso);
+		if (Number.isNaN(at.getTime())) return '';
+		return at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+	}
+
+	const state = $derived.by<OverviewState>(() => {
+		if (!readiness.complete) {
+			return {
+				condition: 'none',
+				conditionLabel: 'Not set up',
+				action: {
+					label: hasRegion ? 'Continue setup' : 'Define the study area',
+					href: hasRegion ? continueHref : settingsHref(projectStore.id, 'region')
+				},
+				title: 'Set up the project',
+				detail: 'These sections are required before the analysis can run.',
+				note: `${readiness.completedRequiredCount} of ${readiness.requiredCount} required sections complete`,
+				steps: setupSteps
+			};
+		}
+
+		if (!stateKnown) {
+			return {
+				condition: 'none',
+				conditionLabel: '',
+				action: { label: 'Open analysis', href: analysisHref },
+				title: 'Checking the project…',
+				detail: 'Reading the state of the prepared data and the indicator results.'
+			};
+		}
+
+		const condition = statusCondition(analysis?.overall_status);
+		const conditionLabel = freshnessLabel(analysis?.overall_status) || 'Not run';
+
+		if (running) {
+			const done = executingPhase?.tasks_succeeded ?? 0;
+			const total = executingPhase?.tasks_total ?? 0;
+			return {
+				condition: 'busy',
+				conditionLabel: 'Running',
+				action: { label: 'Follow progress', href: analysisHref },
+				title: phaseActivity(executingPhase?.phase_key) || 'Running the workflow',
+				detail: 'The workflow continues in the background, whether or not this page is open.',
+				// A tally, not a bar. The workflow bar owns progress and counts a
+				// different denominator per phase; a second bar here could only
+				// disagree with it.
+				note: total ? `${done} of ${total} tasks · ${progressPct(done, total)}%` : ''
+			};
+		}
+
+		if (analysis?.overall_status === 'current') {
+			return {
+				condition,
+				conditionLabel,
+				action: { label: 'Explore results', href: analysisHref },
+				title: 'Results are up to date',
+				// No detail line: the title is the whole statement, the note carries when,
+				// and the stage row carries the counts. A sentence restating the title is
+				// a line the eye reads to learn nothing.
+				note: when(analysis.results.completed_at ?? analysis.indicators.completed_at)
+			};
+		}
+
+		if (analysis?.overall_status === 'stale' || analysis?.overall_status === 'incomplete') {
+			return {
+				condition,
+				conditionLabel,
+				action: { label: 'Update the analysis', href: analysisHref },
+				title: 'Results are out of date',
+				// The reason list below IS the detail, and the CTA already says where to go.
+				reasons: (analysis.reasons.length ? analysis.reasons : analysis.results.reason_codes).map(
+					reasonText
+				)
+			};
+		}
+
+		if (analysis?.overall_status === 'failed') {
+			return {
+				condition,
+				conditionLabel,
+				// Deep-links straight into the inspector rather than dropping the user
+				// on the workspace to go looking for the failure.
+				action: { label: 'Inspect the failure', href: `${analysisHref}?panel=workflow` },
+				title: 'The last run stopped',
+				detail: 'Analysis shows the task that stopped and can resume from it.'
+			};
+		}
+
+		return {
+			condition,
+			conditionLabel,
+			action: { label: 'Run the analysis', href: analysisHref },
+			title: 'Ready to run'
+		};
+	});
+</script>
+
+<svelte:head><title>{cfg.name || 'Project'} — GHSCI</title></svelte:head>
+
+<ProjectOverviewHero
+	name={cfg.name}
+	{meta}
+	condition={state.condition}
+	conditionLabel={state.conditionLabel}
+	action={state.action}
+	editHref={settingsHref(projectStore.id, 'region')}
+	{hasRegion}
+	{regionGeometry}
+	{bufferGeometry}
+	bbox={heroBbox}
+	loading={previewLoading}
+/>
+
+<main class="mx-auto w-full max-w-5xl space-y-6 px-6 pb-10">
+	{#if cfg.description}
+		<p class="text-muted-foreground max-w-2xl text-sm">{cfg.description}</p>
+	{/if}
+
+	<ProjectStateBlock
+		title={state.title}
+		detail={state.detail ?? ''}
+		note={state.note ?? ''}
+		reasons={state.reasons ?? []}
+		steps={state.steps ?? []}
+		stages={readiness.complete && stateKnown ? stages : []}
+	/>
+</main>

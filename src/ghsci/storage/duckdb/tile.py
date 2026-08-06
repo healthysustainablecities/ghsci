@@ -59,7 +59,14 @@ class DuckdbTileReader:
         # Network edges live in an on-disk GeoParquet referenced by the sentinel
         # feature, not in curated.feature — a separate read path.
         if type_slug == "network":
-            return self._network_layer_tile(z=z, x=x, y=y, extent=extent, buffer=buffer)
+            return self._network_layer_tile(
+                z=z,
+                x=x,
+                y=y,
+                extent=extent,
+                buffer=buffer,
+                simplify_tolerance_m=simplify_tolerance_m,
+            )
         # Choropleth: bake a per-feature observation value into the tile so the
         # client can colour by it (the geojson path does the same via
         # ``include_observations``). The attribute is a trusted registry constant,
@@ -140,8 +147,120 @@ class DuckdbTileReader:
         blob = row[0]
         return bytes(blob) if blob is not None else None
 
+    def export_layer_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+    ) -> None:
+        """Stream a layer from DuckDB/GeoParquet to EPSG:4326 FlatGeobuf."""
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.exists():
+            raise FileExistsError(output_path)
+
+        if type_slug == "network":
+            source = self._network_source()
+            if source is None:
+                raise NotFoundError("network source artifact is not available")
+            edges_path, target_crs, geom_expr = source
+            sql = (
+                "COPY ("
+                "SELECT "
+                "(u::VARCHAR || '-' || v::VARCHAR || '-' || key::VARCHAR) AS id, "
+                f"ST_Transform({geom_expr}, ?, 'EPSG:4326', "
+                "always_xy := true) AS geometry "
+                "FROM read_parquet(?)"
+                ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
+            )
+            # DuckDB binds COPY's destination parameter before parameters in
+            # the SELECT body, irrespective of textual order.
+            self._con.execute(sql, [str(output_path), target_crs, str(edges_path)])
+            return
+
+        obs_join = ""
+        obs_field = ""
+        params: list[Any] = []
+        if include_observation is not None:
+            if not _IDENT_RE.match(include_observation):
+                raise ValueError(
+                    f"invalid observation attribute: {include_observation!r}"
+                )
+            obs_join = (
+                " LEFT JOIN curated.observation o "
+                "ON o.feature_id = f.id AND o.is_current = TRUE "
+                "AND o.quality_flag != 'null' AND o.attribute_key = ?"
+            )
+            obs_field = f", o.value_numeric AS {include_observation}"
+            params.append(include_observation)
+
+        src_crs = layer_geometry_crs(self._con, type_slug)
+        sql = (
+            "COPY ("
+            'SELECT f.id::VARCHAR AS id, f.name AS "name"'
+            + obs_field
+            + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
+            "always_xy := true) AS geometry "
+            "FROM curated.feature f"
+            + obs_join
+            + " WHERE f.is_current = TRUE AND f.type_slug = ?"
+            ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
+        )
+        self._con.execute(
+            sql,
+            [
+                str(output_path),
+                src_crs,
+                *params,
+                type_slug,
+            ],
+        )
+
+    def _network_source(self) -> tuple[Path, str, str] | None:
+        """Resolve the network GeoParquet path, CRS, and geometry SQL."""
+        sentinel = self._con.execute(
+            "SELECT attributes_json FROM curated.feature "
+            "WHERE is_current = TRUE AND type_slug = 'network' LIMIT 1"
+        ).fetchone()
+        if sentinel is None:
+            return None
+        attrs_raw = sentinel[0]
+        attrs = (
+            json.loads(attrs_raw) if isinstance(attrs_raw, str) else (attrs_raw or {})
+        )
+        edges_path = Path(str(attrs.get("edges_path") or ""))
+        if not edges_path.is_file():
+            raise NotFoundError(
+                f"network edges artifact missing on disk: {edges_path}",
+                context={"edges_path": str(edges_path)},
+            )
+        target_crs = str(attrs.get("target_crs") or "EPSG:3857")
+        coltype_row = self._con.execute(
+            "SELECT typeof(geometry) FROM read_parquet(?) LIMIT 1",
+            [str(edges_path)],
+        ).fetchone()
+        if coltype_row is None:
+            return None
+        coltype = str(coltype_row[0])
+        if coltype.startswith("GEOMETRY"):
+            geom_expr = "geometry"
+        elif coltype.startswith("STRUCT"):
+            geom_expr = "ST_MakeLine(list_transform(geometry, p -> ST_Point(p.x, p.y)))"
+        else:
+            raise NotImplementedError(
+                f"unsupported network edge geometry encoding: {coltype}"
+            )
+        return edges_path, target_crs, geom_expr
+
     def _network_layer_tile(
-        self, *, z: int, x: int, y: int, extent: int, buffer: int
+        self,
+        *,
+        z: int,
+        x: int,
+        y: int,
+        extent: int,
+        buffer: int,
+        simplify_tolerance_m: float | None,
     ) -> bytes | None:
         """MVT for the pedestrian network. Edges are NOT curated.feature rows —
         they live in the ``network`` sentinel's on-disk GeoParquet
@@ -153,49 +272,24 @@ class DuckdbTileReader:
         ``STRUCT(x,y)[]`` (rebuilt via ``ST_MakeLine``); the WKB fallback reads
         as a native ``GEOMETRY``.
         """
-        sentinel = self._con.execute(
-            "SELECT attributes_json FROM curated.feature "
-            "WHERE is_current = TRUE AND type_slug = 'network' LIMIT 1"
-        ).fetchone()
-        if sentinel is None:
+        source = self._network_source()
+        if source is None:
             return None
-        attrs_raw = sentinel[0]
-        attrs = (
-            json.loads(attrs_raw) if isinstance(attrs_raw, str) else (attrs_raw or {})
-        )
-        edges_path = attrs.get("edges_path")
-        if not edges_path:
-            return None
-        if not Path(str(edges_path)).is_file():
-            raise NotFoundError(
-                f"network edges artifact missing on disk: {edges_path}",
-                context={"edges_path": str(edges_path)},
-            )
-        target_crs = str(attrs.get("target_crs") or "EPSG:3857")
+        edges_path, target_crs, geom_expr = source
 
-        coltype_row = self._con.execute(
-            "SELECT typeof(geometry) FROM read_parquet(?) LIMIT 1",
-            [str(edges_path)],
-        ).fetchone()
-        if coltype_row is None:
-            return None
-        coltype = str(coltype_row[0])
-        if coltype.startswith("GEOMETRY"):
-            geom_expr = "geometry"
-        elif coltype.startswith("STRUCT"):
-            # GeoArrow LineString → STRUCT(x DOUBLE, y DOUBLE)[]; rebuild it.
-            geom_expr = "ST_MakeLine(list_transform(geometry, p -> ST_Point(p.x, p.y)))"
-        else:
-            raise NotImplementedError(
-                f"unsupported network edge geometry encoding: {coltype}"
-            )
+        transformed_geom = (
+            f"ST_Transform({geom_expr}, ?, 'EPSG:3857', always_xy := true)"
+        )
+        geom_params: list[Any] = [target_crs]
+        if simplify_tolerance_m is not None and simplify_tolerance_m > 0:
+            transformed_geom = f"ST_SimplifyPreserveTopology({transformed_geom}, ?)"
+            geom_params.append(float(simplify_tolerance_m))
 
         sql = (
             "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
             "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
             "edges AS ("
-            f"  SELECT ST_Transform({geom_expr}, ?, 'EPSG:3857',"
-            "          always_xy := true) AS g,"
+            f"  SELECT {transformed_geom} AS g,"
             "         (u::VARCHAR || '-' || v::VARCHAR || '-' || key::VARCHAR) AS id "
             "  FROM read_parquet(?)"
             "), "
@@ -207,7 +301,17 @@ class DuckdbTileReader:
             "COUNT(*) AS nfeat FROM src WHERE mvtgeom IS NOT NULL"
         )
         row = self._con.execute(
-            sql, [z, x, y, target_crs, str(edges_path), extent, buffer, extent]
+            sql,
+            [
+                z,
+                x,
+                y,
+                *geom_params,
+                str(edges_path),
+                extent,
+                buffer,
+                extent,
+            ],
         ).fetchone()
         if row is None or not row[1]:
             return None

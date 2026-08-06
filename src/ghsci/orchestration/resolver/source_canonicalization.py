@@ -18,6 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci._hashing import canonical_digest
 from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.loaders.builtins._population_dataset_registry import (
+    get_population_dataset,
+)
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
@@ -120,12 +123,15 @@ def _canonical_gtfs_source_params(
         # A fetch entry carries no local path — GtfsLoader.resolve_runtime_params
         # downloads it at apply. Only uploaded paths go through the sandbox.
         if path and uploads_dir is not None:
+            from ghsci.bundled_data import example_asset_paths
+
             staged_gtfs, gtfs_sha = stage_source_file(
                 path,
                 uploads_dir=uploads_dir,
                 staging_dir=staging_dir,
                 field_label=f"sources.gtfs[{idx}].params.source_path",
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             entry_params["source_path"] = staged_gtfs
             staged.append(staged_gtfs)
@@ -266,8 +272,22 @@ def validate_static_apply_config(
     # ``extra="forbid"``) and before it can perturb the apply idempotency key —
     # mirrors the region loader excluding its own provenance fields. The full
     # provenance still lives in the snapshot's ``config_json``.
-    for _ui_only in ("original_filename", "size_bytes"):
-        pop_params.pop(_ui_only, None)
+    #
+    # Grid-PROCESSING knobs now live in the typed ``project_config.population``
+    # section (threaded by the resolver), so strip any that an older draft left
+    # in the source params — otherwise the stale value would override the typed
+    # section in the resolver's spread. This source selection carries SOURCE
+    # identity only (``fetch`` / ``source_path``).
+    for _stale in (
+        "original_filename",
+        "size_bytes",
+        "threshold",
+        "round_value",
+        "grid_method",
+        "grid_size_m",
+        "grid_crs",
+    ):
+        pop_params.pop(_stale, None)
     if "source_path" not in pop_params and "fetch" not in pop_params:
         raise UnresolvableConfigError(
             "No population raster has been provided. Upload a population "
@@ -300,6 +320,12 @@ def validate_static_apply_config(
                 "uploads_dir is set but staging_dir is not — cannot "
                 "stage source_path safely."
             )
+        # ``example_asset_paths()`` = the app's own bundled example files
+        # (exact paths, never a root) — the Las Palmas example's shipped
+        # population tile, PBF, and region polygon live outside uploads_dir
+        # by design.
+        from ghsci.bundled_data import example_asset_paths
+
         # Only an uploaded raster has a local file to sandbox. A ``fetch``
         # source has no source_path here — the loader downloads it at run time.
         if "source_path" in pop_params:
@@ -308,6 +334,7 @@ def validate_static_apply_config(
                 uploads_dir=uploads_dir,
                 staging_dir=staging_dir,
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             pop_params["source_path"] = staged_pop
             staged_paths.append(staged_pop)
@@ -321,6 +348,7 @@ def validate_static_apply_config(
                 staging_dir=staging_dir,
                 field_label="sources.osm.params.source_path",
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             osm_params["source_path"] = staged_osm
             staged_paths.append(staged_osm)
@@ -335,9 +363,34 @@ def validate_static_apply_config(
                 staging_dir=staging_dir,
                 field_label="region.path",
                 max_size_bytes=uploads_max_size_bytes,
+                extra_allowed_paths=example_asset_paths(),
             )
             region_params["path"] = staged_region
             staged_paths.append(staged_region)
+
+    if project_config.population.grid_method == "canonical":
+        dataset_id = pop_params.get("dataset_id")
+        semantics = pop_params.get("value_semantics")
+        if not isinstance(dataset_id, str):
+            raise UnresolvableConfigError(
+                "canonical population allocation requires sources.population.params."
+                "dataset_id (built-in presets provide it automatically)"
+            )
+        try:
+            certification = get_population_dataset(dataset_id)
+        except KeyError as exc:
+            raise UnresolvableConfigError(str(exc.args[0])) from None
+        if semantics != "count" or certification.value_semantics != "count":
+            raise UnresolvableConfigError(
+                "canonical Phase 2 supports value_semantics='count' only"
+            )
+        if certification.certification_kind == "operator_declared":
+            declared_digest = dataset_id.removeprefix("custom:")
+            if pop_sha256 is not None and declared_digest != pop_sha256:
+                raise UnresolvableConfigError(
+                    "custom population dataset_id digest does not match the staged "
+                    f"source bytes: declared {declared_digest}, computed {pop_sha256}"
+                )
 
     # GTFS feeds: merge preset defaults, require source_path, and stage each
     # feed .zip through the uploads sandbox (no-op staging when uploads_dir is

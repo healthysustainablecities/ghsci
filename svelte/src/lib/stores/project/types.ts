@@ -90,17 +90,42 @@ export type ProjectDraftConfig = {
 	sample_points?: SamplePointsCfg;
 	indicators?: IndicatorsCfg;
 	poi?: PoiCfg;
+	open_space?: OpenSpaceCfg;
+	population?: PopulationCfg;
 };
 
 // Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
 // (and its unions) are exported — StreetNetworkEditor consumes them; the rest
 // have no external consumers.
-export type NetworkProfile = 'walking' | 'cycling' | 'driving';
+export type NetworkProfile = 'ghsci_pedestrian' | 'walking' | 'cycling' | 'driving';
 export type OriginModel = 'street_sample_points' | 'grid';
+
+export interface ThresholdCfg {
+	enabled: boolean;
+	value: number | null;
+	on_missing?: 'keep' | 'drop';
+}
 
 interface SamplePointsCfg {
 	interval_m: number;
 	clip_to_grid_cells: boolean;
+	dedup_coincident?: boolean;
+	origin_pop_threshold?: ThresholdCfg;
+}
+
+interface OpenSpaceCfg {
+	threshold?: ThresholdCfg;
+}
+
+// Population grid-PROCESSING knobs (the dataset SOURCE is `sources.population`).
+// Field names match the backend PopulationConfig / RasterGridLoaderParams.
+interface PopulationCfg {
+	grid_method?: 'raster_pixels' | 'metric_regular' | 'canonical';
+	active_grid_name?: string | null;
+	grid_size_m?: number | null;
+	grid_crs?: string | null;
+	round_value?: boolean;
+	threshold?: ThresholdCfg;
 }
 // Per-indicator method/parameter config (mirrors backend
 // ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:
@@ -123,6 +148,12 @@ export interface StreetNetwork {
 	retain_all: boolean;
 	connection_threshold: number | null;
 	reader: 'pyrosm' | 'overpass';
+	// Freshness window (days) for the Overpass-built network; null = never
+	// auto-refresh. Ignored for pyrosm or when an explicit overpass_date pins.
+	overpass_max_age_days: number | null;
+	// Consolidation tolerance (m) for intersection COUNTING (density/covariate
+	// indicators); null = count every degree>=3 node. Never touches routing.
+	intersection_count_tolerance_m: number | null;
 }
 
 export type OsmExtractSource = 'any' | 'Geofabrik' | 'BBBike' | 'OSMfr';
@@ -188,7 +219,14 @@ export interface GtfsSource {
 	params: {
 		source_path?: string;
 		representative_date?: string;
-		time_window?: string;
+		// A TCQSM preset name, or an explicit `{start, end}` band. Structural union —
+		// see `TimeWindow` in `$lib/api/gtfs` (kept as an inline shape here to avoid a
+		// store<->api import cycle, same reason `fetch.provider` is a bare string).
+		time_window?: string | { start: string; end: string };
+		// End-exclusive YYYYMMDD span; headway is averaged over its service days.
+		date_range?: [string, string];
+		// Which weekdays `date_range` counts. Omitted = the days `time_window` implies.
+		service_days?: string[];
 		route_types?: number[] | null;
 		agency_ids?: string[] | null;
 		interpolate_stop_times?: boolean;

@@ -97,7 +97,7 @@ def test_osm_auto_fetch_monaco_end_to_end(
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=snapshot_id,
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -160,7 +160,7 @@ def test_osm_aoi_bbox_derived_from_region_at_runtime(
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=snapshot_id,
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )

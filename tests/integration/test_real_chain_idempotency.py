@@ -467,7 +467,7 @@ finally:
     log_text = log_path.read_text()
     assert proc.returncode == 0, log_text  # 0 ⇒ no SIGABRT (-6) and no error exit
     assert "duckdb::FatalException" not in log_text
-    assert "apply worker exited (code=-6)" not in log_text
+    assert "data-preparation worker exited (code=-6)" not in log_text
 
     payload = json.loads(log_text.strip().splitlines()[-1])
     assert payload["statuses"] == ["succeeded", "succeeded", "succeeded"]

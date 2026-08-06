@@ -10,10 +10,18 @@
 // display concern and live only here.
 import { choroplethFillPaint, circlePaint, fillPaint, linePaint } from './paint';
 import { paletteRamp } from './palettes';
-import { choroplethScale, type Classification } from '$lib/choropleth';
+import { choroplethScale, type Classification, type ChoroplethScale } from '$lib/choropleth';
 import type { LayerStyleOverride, MapPrefs, RenderKind, ResolvedLayerStyle } from './paint';
 import type { LayerManifestEntry } from '$lib/api/layers';
+import type { FilterSpecification } from 'maplibre-gl';
+import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
 import { fmt, type TooltipDescriptor } from '$lib/components/map/tooltip';
+
+/** The resolved display cutoff for a choropleth layer: show cells whose value is
+ *  `> min` (inclusive=false) or `>= min` (inclusive=true). Produced by
+ *  `resolveDisplayCutoff`, consumed identically by the data twin (`displayedValues`)
+ *  and the render twin (`layerFilter`) — one object, so the two can never drift. */
+export type DisplayCutoff = { min: number; inclusive: boolean };
 
 export interface LayerCatalogEntry {
 	slug: string;
@@ -103,7 +111,9 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			fields: [
 				{ key: 'stop_id', label: 'Stop' },
 				{ key: 'headway_min', label: 'Headway', format: fmt.minutes },
-				{ key: 'passes_threshold', label: 'Frequent', format: fmt.check }
+				// Same key, classified — the loader no longer ships a `passes_threshold`
+				// boolean, because a cutoff is a view of the headway, not a fact about it.
+				{ key: 'headway_min', label: 'Service', format: fmt.headwayClass }
 			]
 		}
 	},
@@ -192,6 +202,39 @@ export function resolveLayerStyle(
 	};
 }
 
+/** What "size" means for a render kind, and the bounds an editor may offer.
+ *
+ *  One definition because there are two editors — the Preferences route's wide row
+ *  and the layer panel's popover — and a slider that clamps differently from the
+ *  one next to it is a bug the user only finds by comparing them. */
+export function layerSizeSpec(renderAs: RenderKind): {
+	min: number;
+	max: number;
+	step: number;
+	/** What the colour and size actually paint. */
+	target: string;
+	/** "width" for strokes, "size" for points. */
+	unit: string;
+} {
+	if (renderAs === 'circle') return { min: 1, max: 16, step: 1, target: 'Point', unit: 'size' };
+	return {
+		min: 0.25,
+		max: 8,
+		step: 0.25,
+		target: renderAs === 'line' ? 'Line' : 'Border',
+		unit: 'width'
+	};
+}
+
+/** Snap a typed size onto the spec's grid, or `null` when it isn't a number. */
+export function clampLayerSize(raw: string | number, renderAs: RenderKind): number | null {
+	const spec = layerSizeSpec(renderAs);
+	const parsed = Number(raw);
+	if (!Number.isFinite(parsed)) return null;
+	const clamped = Math.max(spec.min, Math.min(spec.max, parsed));
+	return Math.round(clamped / spec.step) * spec.step;
+}
+
 /** Resolve every MapLibre paint object a layer needs, in one place — the SINGLE
  *  paint-derivation shared by `GeoJsonLayer` and `MvtLayer` (both transports paint
  *  identically; only the source differs). Returns the flat `fill`/`line`/`circle`
@@ -204,26 +247,131 @@ export function resolveLayerStyle(
  *  legend renders. No server breaks: a viz change repaints live with no round-trip.
  *  Reading `prefs` here keeps it reactive at the call site. Lives in layerCatalog
  *  (not paint.ts) so it can use `resolveLayerStyle` without a paint↔catalog cycle. */
+/** Classify ALREADY-FILTERED values into the ChoroplethScale the map + legend render.
+ *  Filter-BLIND: it neither knows nor applies any display filter — callers pass
+ *  `displayedValues(...)`. The single scale implementation, so `layerPaint` (map) and
+ *  the legend cannot drift. `null` when the layer is not a choropleth OR the displayed
+ *  domain is empty (e.g. a threshold above the max) — the legend then hides and paint
+ *  falls back to a flat fill, rather than a misleading 0–0 scale over an empty map. */
+export function buildChoroplethScale(
+	layer: LayerManifestEntry,
+	prefs: MapPrefs,
+	values: number[]
+): ChoroplethScale | null {
+	if (!layer.choropleth_attribute) return null;
+	if (values.length === 0) return null;
+	const cls = resolveClassification(layer.type_slug, prefs);
+	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes));
+}
+
 export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, values: number[] = []) {
 	const style = resolveLayerStyle(layer.type_slug, layer.color, prefs);
 	const attr = layer.choropleth_attribute;
+	const scale = buildChoroplethScale(layer, prefs, values);
 	return {
 		fill: fillPaint(style, prefs.zoomScaling),
 		line: linePaint(style, prefs.zoomScaling),
 		circle: circlePaint(style, prefs.zoomScaling),
-		choropleth: attr
-			? choroplethFillPaint(
-					attr,
-					choroplethScale(
-						values,
-						resolveClassification(layer.type_slug, prefs),
-						paletteRamp(prefs.palette, resolveClassification(layer.type_slug, prefs).classes)
-					),
-					style.opacity,
-					prefs.zoomScaling
-				)
-			: null
+		choropleth:
+			attr && scale ? choroplethFillPaint(attr, scale, style.opacity, prefs.zoomScaling) : null
 	};
+}
+
+/** Per-layer display-filter policy: given the live project config, the display cutoff
+ *  for this attribute (or null = show everything). ADD A FILTERABLE LAYER = add one
+ *  entry here; the pipeline (`displayedValues`, `layerFilter`, `buildChoroplethScale`,
+ *  `layerPaint`) is untouched. */
+type DisplayFilterPolicy = (config: ProjectDraftConfig) => DisplayCutoff | null;
+
+const CHOROPLETH_DISPLAY_FILTERS: Record<string, DisplayFilterPolicy> = {
+	population_total: (config) => {
+		// Empty (0) cells are ALWAYS hidden (GHSL encodes sea/empty as 0). An explicit
+		// threshold is an ADDITIONAL floor; a threshold of 0/unset collapses to the
+		// default hide-empty and never re-admits zeros.
+		const t = config.population?.threshold;
+		if (t?.enabled && t.value != null && t.value > 0) return { min: t.value, inclusive: true };
+		return { min: 0, inclusive: false };
+	}
+};
+
+/** THE single display-rule source: resolve a layer's cutoff from its registered policy
+ *  + the live config. Feeds BOTH `displayedValues` (data) and `layerFilter` (render) as
+ *  one object, so the two twins cannot drift. A layer with no registered policy (or no
+ *  choropleth attribute) → null → unfiltered. */
+export function resolveDisplayCutoff(
+	layer: LayerManifestEntry,
+	config: ProjectDraftConfig
+): DisplayCutoff | null {
+	const attr = layer.choropleth_attribute;
+	if (!attr) return null;
+	return CHOROPLETH_DISPLAY_FILTERS[attr]?.(config) ?? null;
+}
+
+/** The values a choropleth ACTUALLY shows: raw stats filtered by the resolved cutoff.
+ *  Hand its output to `buildChoroplethScale` so hidden cells never skew the breaks.
+ *  Pure + GENERIC — no layer, no config, no attribute; just numbers + a cutoff (null =
+ *  passthrough). The SAME cutoff object drives `layerFilter`, so the classified domain
+ *  and the rendered domain always agree. */
+export function displayedValues(values: number[], cutoff: DisplayCutoff | null): number[] {
+	if (!cutoff) return values;
+	return values.filter((v) => (cutoff.inclusive ? v >= cutoff.min : v > cutoff.min));
+}
+
+/** MapLibre `filter` (the render twin) for a choropleth layer given its resolved
+ *  display cutoff. Purely a DISPLAY filter — the curated grid, all indicator results,
+ *  and the region/neighbourhood aggregates keep every cell. Returns `undefined` (show
+ *  every feature) for a non-choropleth layer or a null cutoff. Layer-agnostic: uses the
+ *  layer's own `choropleth_attribute`. */
+export function layerFilter(
+	layer: LayerManifestEntry,
+	cutoff: DisplayCutoff | null
+): FilterSpecification | undefined {
+	const attr = layer.choropleth_attribute;
+	if (!attr || !cutoff) return undefined;
+	return [cutoff.inclusive ? '>=' : '>', ['get', attr], cutoff.min];
+}
+
+/** The tile-URL template(s) for a tiled layer — ONE list, never a `url` + `tiles` pair.
+ *
+ *  MapLibre resolves a source's TileJSON with `extend(tileJSON, options)` and the comment
+ *  in its own code says it: "explicit source options take precedence over TileJSON". So a
+ *  source given BOTH `url: pmtiles://…` and `tiles: []` ends up with the empty array —
+ *  `urls[(x + y) % 0]` is `urls[NaN]`, and every tile load dies on `undefined.replace`
+ *  before a single request is made. Building the template here keeps one code path and
+ *  makes the explicit option the correct one.
+ *
+ *  The PMTiles form is the protocol's own: `pmtiles://<archive-url>/{z}/{x}/{y}`, which is
+ *  exactly what its TileJSON would have returned. The archive URL already carries `?v=`,
+ *  so the coordinates land after the query string — the protocol's greedy
+ *  `pmtiles://(.+)/(\d+)/(\d+)/(\d+)` splits that correctly.
+ *
+ *  In this mode the archive's zoom range is NOT discovered from TileJSON, which is why
+ *  `maxzoom` must come from the manifest — see `sourceZoomRange`. */
+export function tileSourceUrls(
+	layer: LayerManifestEntry,
+	origin: string,
+	version: string | null
+): string[] {
+	if (layer.pmtiles_url) return [`pmtiles://${origin}${layer.pmtiles_url}/{z}/{x}/{y}`];
+	if (layer.tile_url_template) {
+		return [
+			origin + layer.tile_url_template + (version ? `?v=${encodeURIComponent(version)}` : '')
+		];
+	}
+	return [];
+}
+
+/** The zoom range to declare on a tiled source — taken from the MANIFEST, never a
+ *  constant. A PMTiles archive only contains the zooms tippecanoe built (z14 today),
+ *  and a source that claims a deeper ceiling makes MapLibre request tiles the archive
+ *  does not have: the layer DISAPPEARS on zoom-in instead of overzooming its deepest
+ *  available zoom. `undefined` leaves MapLibre's own default in place, which is only
+ *  correct when the server declined to state a maximum. */
+export function sourceZoomRange(layer: LayerManifestEntry): {
+	minzoom: number | undefined;
+	maxzoom: number | undefined;
+} {
+	return { minzoom: layer.minzoom ?? undefined, maxzoom: layer.maxzoom ?? undefined };
 }
 
 /** The deterministic MapLibre layer id(s) a layer renders as, by render kind. The

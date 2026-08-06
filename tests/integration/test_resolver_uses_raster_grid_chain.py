@@ -222,7 +222,7 @@ def test_street_network_config_maps_to_network_params(
     args = resolve_apply_args(cfg, pb)
     np_ = args.params_by_role["network"]
 
-    assert np_["profile"] == "walking"
+    assert np_["profile"] == "ghsci_pedestrian"  # published-methodology default
     # target_crs is resolver-owned, derived from the project metric_crs.
     assert np_["target_crs"] == "EPSG:25830"
     # street_network knobs forwarded under the loader's field names.
@@ -231,9 +231,68 @@ def test_street_network_config_maps_to_network_params(
     assert np_["pbf_reader"] == "overpass"
     # The destructive routing-graph consolidation knob is gone entirely.
     assert "intersection_tolerance_m" not in np_
+    # The counting tolerance is an indicator seed, never a loader param.
+    assert "intersection_count_tolerance_m" not in np_
+    # Freshness: dateless overpass build with the default 30-day policy gets
+    # the resolver-derived window token; the policy field itself never leaks.
+    from datetime import date as _date
+
+    from ghsci.orchestration.resolver.apply_resolution import overpass_cache_window
+
+    assert np_["overpass_cache_window"] == overpass_cache_window(_date.today(), 30)
+    assert "overpass_max_age_days" not in np_
     # resolver-owned identity present; no 'override' dict leakage.
     assert "feature_type_id" in np_
     assert "region_record_ref" in np_
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("sn_kwargs", "expect_token"),
+    [
+        ({"overpass_date": "2026-01-01"}, False),  # strict pin wins
+        ({"overpass_max_age_days": None}, False),  # freshness disabled
+        ({"reader": "pyrosm"}, False),  # PBF bytes fingerprinted instead
+        ({"overpass_max_age_days": 7}, True),  # custom window
+    ],
+)
+def test_overpass_cache_window_interaction_matrix(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId],
+    tmp_path: Path,
+    sn_kwargs: dict[str, Any],
+    expect_token: bool,
+) -> None:
+    """The freshness token is derived only for a dateless overpass build with
+    an active policy; every other combination resolves to ``None``."""
+    from datetime import date as _date
+
+    from ghsci.orchestration.resolver.apply_resolution import overpass_cache_window
+    from ghsci.settings import StreetNetworkConfig
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = make_project_config(
+        name="test-cache-window",
+        population=make_population_source(
+            params={
+                "source_path": str(raster),
+                "attribute_key": "population_total",
+                "unit": "people",
+                "validate_as_cog": False,
+            },
+        ),
+        street_network=StreetNetworkConfig(**sn_kwargs),
+    )
+    token = resolve_apply_args(cfg, pb).params_by_role["network"][
+        "overpass_cache_window"
+    ]
+    if expect_token:
+        assert token == overpass_cache_window(
+            _date.today(), sn_kwargs["overpass_max_age_days"]
+        )
+    else:
+        assert token is None
 
 
 @pytest.mark.integration
@@ -288,7 +347,7 @@ def test_full_apply_via_resolver_writes_population_observations(
         project_backend=pb,
         project_id=project_id,
         config_snapshot_id=snapshot_id,
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -367,7 +426,7 @@ def test_indicator_run_schedules_population_per_sqkm_after_ingest(
         project_backend=pb,
         project_id=project_id,
         config_snapshot_id=snapshot_id,
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -844,7 +903,7 @@ def test_resolver_wires_gtfs_when_feed_configured(
                 params={
                     "source_path": str(gtfs_zip),
                     "representative_date": "20240515",
-                    "threshold_class": "frequent_30",
+                    "legacy_no_direction_split": True,
                 },
             ),
         ],
@@ -865,7 +924,7 @@ def test_resolver_wires_gtfs_when_feed_configured(
     gtfs_params = args.params_by_role["gtfs"]
     assert gtfs_params["feed_paths"] == [str(gtfs_zip)]
     assert gtfs_params["representative_date"] == "20240515"
-    assert gtfs_params["threshold_class"] == "frequent_30"
+    assert gtfs_params["legacy_no_direction_split"] is True
     assert "feature_type_id" in gtfs_params
 
 
@@ -1155,16 +1214,19 @@ def test_gtfs_loader_source_fingerprint_changes_when_bytes_change(
 
 
 @pytest.mark.integration
-def test_gtfs_rejects_divergent_threshold_class_across_feeds(
+def test_gtfs_rejects_a_divergent_apply_window_knob_across_feeds(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """Round-4 GTFS optional-knob divergence: apply-window knobs
-    (time_window, threshold_class, route_types, agency_ids,
-    interpolate_stop_times, legacy_no_direction_split) must match
-    across entries. v1 runs ONE GtfsLoader invocation across every
-    feed; entry #1 setting threshold_class='frequent_30' while entry
-    #2 sets 'frequent_20' was silently dropping entry #2's value.
-    Now it raises."""
+    """Round-4 GTFS optional-knob divergence: the apply-window knobs
+    (time_window, date_range, service_days, route_types, agency_ids,
+    interpolate_stop_times, legacy_no_direction_split) must match across
+    entries. v1 runs ONE GtfsLoader invocation over every feed, taking the
+    knobs from entry #1 — so a divergent value on entry #2 was being silently
+    dropped. Now it raises.
+
+    The guard is generic over ``_GTFS_APPLY_WINDOW_KNOBS``; ``time_window``
+    stands in for all of them here. (It used to be exercised via
+    ``threshold_class``, which has since been deleted as a no-op.)"""
     from ghsci.orchestration.resolver import UnresolvableConfigError
 
     _backend, pb, _pid, _snap = project_backend
@@ -1177,7 +1239,7 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
     feed_a.write_bytes(b"a")
     feed_b.write_bytes(b"b")
 
-    def _gtfs(path: Path, threshold: str) -> SourceSelection:
+    def _gtfs(path: Path, window: str) -> SourceSelection:
         from ghsci.settings import DatasetMetadata as _DM
 
         return SourceSelection(
@@ -1192,23 +1254,23 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
             params={
                 "source_path": str(path),
                 "representative_date": "20240515",
-                "threshold_class": threshold,
+                "time_window": window,
             },
         )
 
     cfg = make_project_config(
-        name="multi-threshold",
-        codename="multi-threshold",
+        name="multi-window",
+        codename="multi-window",
         population=make_population_source(
             params={"source_path": str(raster), "validate_as_cog": False},
         ),
         osm=make_osm_source(params={"source_path": str(pbf)}),
         gtfs=[
-            _gtfs(feed_a, "frequent_30"),
-            _gtfs(feed_b, "frequent_20"),  # divergent
+            _gtfs(feed_a, "weekday_am_peak"),
+            _gtfs(feed_b, "weekday_pm_peak"),  # divergent
         ],
     )
-    with pytest.raises(UnresolvableConfigError, match="threshold_class"):
+    with pytest.raises(UnresolvableConfigError, match="time_window"):
         resolve_apply_args(cfg, pb)
 
 
@@ -1292,7 +1354,7 @@ def test_buffer_points_acquisition_loaders_at_buffered_region(
         == REGION_BUFFERED_SOURCE_RECORD_REF
     )
     assert (
-        args.params_by_role["raster_grid"]["relationship_region_record_ref"]
+        args.params_by_role["raster_grid"]["analysis_region_record_ref"]
         == REGION_SOURCE_RECORD_REF
     )
 
@@ -1335,7 +1397,7 @@ def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
         == REGION_SOURCE_RECORD_REF
     )
     assert (
-        args.params_by_role["raster_grid"]["relationship_region_record_ref"]
+        args.params_by_role["raster_grid"]["analysis_region_record_ref"]
         == REGION_SOURCE_RECORD_REF
     )
     assert args.params_by_role["osm"].get("aoi_bbox") is None
@@ -1347,8 +1409,9 @@ def test_resolver_forwards_accessibility_pipeline_sections(
 ) -> None:
     """The typed accessibility-pipeline sections (sample_points / accessibility /
     poi) map directly into params_by_role — per-project POI redefinition and
-    routing knobs are config. (Open space has no config section; the resolver
-    wires only its identity + metric_crs.) Resolver-owned identity is set by the
+    routing knobs are config. (Open space's only config knob is its filter
+    threshold, which the resolver forwards alongside its identity + metric_crs.)
+    Resolver-owned identity is set by the
     resolver and is *structurally* unreachable from
     the typed config (``extra="forbid"`` has no such field)."""
     from pydantic import ValidationError
@@ -1372,7 +1435,6 @@ def test_resolver_forwards_accessibility_pipeline_sections(
                 "sp_distance_fresh_food_market_m": {"accessibility_distance_m": 500.0},
                 "sp_local_nh_avg_pop_density": {
                     "density_buffer_m": 800.0,
-                    "density_formula": "unique_cell_mean",
                     "intersection_count_tolerance_m": 12.0,
                 },
             }
@@ -1405,7 +1467,6 @@ def test_resolver_forwards_accessibility_pipeline_sections(
     )
     dens = by_slug["sp_local_nh_avg_pop_density"]
     assert dens["density_buffer_m"] == 800.0
-    assert dens["density_formula"] == "unique_cell_mean"
     assert dens["intersection_count_tolerance_m"] == 12.0
 
     poi = args.params_by_role["poi"]
@@ -1423,3 +1484,45 @@ def test_resolver_forwards_accessibility_pipeline_sections(
     # Resolver-owned keys are structurally unreachable from the typed config.
     with pytest.raises(ValidationError):
         PoiConfig(feature_type_id="HACK")  # type: ignore[call-arg]
+
+
+@pytest.mark.integration
+def test_gtfs_window_knobs_that_mean_the_same_thing_do_not_block_apply() -> None:
+    """The cross-feed agreement check compares raw values, so IDENTICAL configs raised
+    UnresolvableConfigError: `service_days` is semantically a SET (consumed as
+    `weekday_column(d) in days`), and a sequence arrives as a tuple from a Python-authored
+    config but as a list from a JSON snapshot round-trip. Neither difference means anything
+    to the loader, so neither may block an apply."""
+    from ghsci.orchestration.resolver.apply_resolution import _comparable_knob
+
+    # A reordered service_days is the same analysis.
+    assert _comparable_knob("service_days", ["monday", "tuesday"]) == _comparable_knob(
+        "service_days", ["tuesday", "monday"]
+    )
+    # ...and so is a reordered route_types / agency_ids. Both are consumed as pure
+    # membership tests (`routes["route_type"].isin(...)`, gtfs-kit's
+    # `restrict_to_agencies`), so order carries no meaning — yet only `service_days` was
+    # registered as set-valued, and two feeds declaring [3, 0] and [0, 3] raised.
+    assert _comparable_knob("route_types", [3, 0]) == _comparable_knob(
+        "route_types", [0, 3]
+    )
+    assert _comparable_knob("agency_ids", ["b", "a"]) == _comparable_knob(
+        "agency_ids", ["a", "b"]
+    )
+    # A tuple and a JSON list are the same range.
+    assert _comparable_knob("date_range", ("20230405", "20230605")) == _comparable_knob(
+        "date_range", ["20230405", "20230605"]
+    )
+    # But genuinely different values still differ.
+    assert _comparable_knob("service_days", ["monday"]) != _comparable_knob(
+        "service_days", ["tuesday"]
+    )
+    assert _comparable_knob("route_types", [3]) != _comparable_knob("route_types", [0])
+    # date_range is an ORDERED pair, not a set — swapping its ends is a different
+    # (invalid) window and must still be caught.
+    assert _comparable_knob("date_range", ["20230405", "20230605"]) != _comparable_knob(
+        "date_range", ["20230605", "20230405"]
+    )
+    assert _comparable_knob("date_range", ["20230405", "20230605"]) != _comparable_knob(
+        "date_range", ["20230405", "20230606"]
+    )

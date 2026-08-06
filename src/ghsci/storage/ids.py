@@ -15,6 +15,13 @@ ConfigSnapshotId = NewType("ConfigSnapshotId", UUID)
 RunId = NewType("RunId", UUID)
 TaskId = NewType("TaskId", UUID)
 
+# The workflow model's execution levels (ADR 0003). Distinct NewTypes from
+# RunId/TaskId on purpose: the project tier now references a *phase run* and a
+# *task run*, and a checker that treated them as interchangeable with the old
+# ids would not catch a call site left pointing at the retired model.
+PhaseRunId = NewType("PhaseRunId", UUID)
+TaskRunId = NewType("TaskRunId", UUID)
+
 DataSourceId = NewType("DataSourceId", UUID)
 IngestionRunId = NewType("IngestionRunId", UUID)
 FileAssetId = NewType("FileAssetId", UUID)
@@ -40,11 +47,13 @@ __all__ = [
     "FileAssetId",
     "IndicatorResultSetId",
     "IngestionRunId",
+    "PhaseRunId",
     "ObservationId",
     "ProjectId",
     "QuarantineRowId",
     "RelationshipId",
     "ReportRunId",
+    "TaskRunId",
     "RunId",
     "ScenarioDeltaId",
     "ScenarioId",

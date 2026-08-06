@@ -686,3 +686,171 @@ def test_resolve_runtime_params_noop_without_region() -> None:
     # clear error later; Mode A with source_path is unaffected).
     params = {"source_path": "/tmp/x.pbf"}
     assert OsmLoader.resolve_runtime_params(params, {}) == params
+
+
+class _FakeExtract:
+    """Minimal stand-in for QuackOSM's extract record (``.id`` + ``.url``)."""
+
+    def __init__(self, id_: str, url: str) -> None:
+        self.id = id_
+        self.url = url
+
+
+_NORD_OVEST_URL = "https://download.geofabrik.de/europe/italy/nord-ovest-latest.osm.pbf"
+
+
+def _patch_extract_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    import quackosm.osm_extracts as qe
+
+    monkeypatch.setattr(
+        qe,
+        "find_smallest_containing_extracts",
+        lambda *_a, **_k: [_FakeExtract("Geofabrik_nord-ovest", _NORD_OVEST_URL)],
+    )
+
+
+@pytest.mark.unit
+def test_resolve_auto_extract_sidecar_timeout_falls_back_to_etag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sidecar TIMEOUT degrades to the ETag fingerprint instead of killing
+    the apply. Geofabrik throttles the 50-byte ``.md5`` path independently of
+    the PBF stream, so a ReadTimeout there says nothing about whether the
+    extract itself is fetchable — and HEAD fingerprints it just as well."""
+    import httpx
+
+    from ghsci.loaders.builtins import osm as osm_module
+
+    _patch_extract_lookup(monkeypatch)
+
+    def _timeout(*_a: object, **_k: object) -> None:
+        raise httpx.ReadTimeout("The read operation timed out")
+
+    monkeypatch.setattr(httpx, "get", _timeout)
+    monkeypatch.setattr(
+        httpx,
+        "head",
+        lambda *_a, **_k: httpx.Response(200, headers={"etag": '"abc-123"'}),
+    )
+
+    extract_id, url, fingerprint = osm_module._resolve_auto_extract_uncached(
+        (7.4, 45.1, 7.9, 45.3), "Geofabrik"
+    )
+
+    assert (extract_id, url) == ("Geofabrik_nord-ovest", _NORD_OVEST_URL)
+    assert fingerprint == '"abc-123"'
+    # Not MD5-shaped, so fetch_raw's ``has_md5`` guard skips MD5 verification
+    # rather than comparing the download against an ETag.
+    assert len(fingerprint) != 32
+
+
+@pytest.mark.unit
+def test_resolve_auto_extract_raises_only_when_sidecar_and_head_both_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both probes dead → raise, quoting BOTH reasons so the operator can tell
+    "upstream is down" from "this extract publishes no sidecar"."""
+    import httpx
+
+    from ghsci.loaders.builtins import osm as osm_module
+
+    _patch_extract_lookup(monkeypatch)
+
+    def _timeout(*_a: object, **_k: object) -> None:
+        raise httpx.ReadTimeout("The read operation timed out")
+
+    monkeypatch.setattr(httpx, "get", _timeout)
+    monkeypatch.setattr(httpx, "head", _timeout)
+
+    with pytest.raises(ValueError, match="ReadTimeout") as excinfo:
+        osm_module._resolve_auto_extract_uncached((7.4, 45.1, 7.9, 45.3), "Geofabrik")
+
+    message = str(excinfo.value)
+    assert ".osm.pbf.md5" in message  # the sidecar reason
+    assert "HEAD" in message  # the fallback reason
+
+
+@pytest.mark.unit
+def test_resolve_auto_extract_memoises_one_resolution_per_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every Mode-B run resolves twice (source_fingerprint, then fetch_raw).
+    The memo collapses that to one network round-trip, and expires so a
+    long-lived worker can never serve an MD5 from a superseded publication."""
+    from ghsci.loaders.builtins import osm as osm_module
+
+    osm_module._RESOLVE_MEMO.clear()
+    calls: list[str] = []
+
+    def _uncached(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
+        calls.append(extract_source)
+        return ("Geofabrik_nord-ovest", _NORD_OVEST_URL, "a" * 32)
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract_uncached", _uncached)
+    try:
+        # List (how aoi_bbox arrives from JSON params) then tuple — the memo
+        # key normalises both, and a list would be unhashable to lru_cache.
+        first = osm_module._resolve_auto_extract([7.4, 45.1, 7.9, 45.3], "Geofabrik")
+        second = osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
+        assert first == second
+        assert calls == ["Geofabrik"]
+
+        # A different AOI is a different key — no false hit.
+        osm_module._resolve_auto_extract((1.0, 2.0, 3.0, 4.0), "Geofabrik")
+        assert len(calls) == 2
+
+        # Expired entry re-resolves rather than pinning a stale MD5 forever.
+        monkeypatch.setattr(osm_module, "_RESOLVE_TTL_SECONDS", -1.0)
+        osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
+        assert len(calls) == 3
+    finally:
+        osm_module._RESOLVE_MEMO.clear()
+
+
+# ---------------------------------------------------------------------
+# AOI pre-clip: same parquet, produced from a smaller PBF.
+#
+# The clip exists because QuackOSM decodes every element in whatever file it is
+# handed, so a city inside a national extract pays for the country — measured
+# 5,724 s for Ljubljana inside slovenia-latest. The clip must be invisible in the
+# output: same rows, or it is silently losing features.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_the_aoi_preclip_does_not_change_the_standardized_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clip on vs clip off, through the real loader, same feature ids.
+
+    Uses the relation-hazard fixture rather than the tiny one: a multipolygon
+    whose ring leaves the bbox is the shape a naive clip drops, and the tiny
+    fixture has no relations at all, so it cannot tell the two apart.
+    """
+    from ghsci.loaders.builtins import _osm_clip
+    from tests.fixtures.osm_fixtures import HAZARD_BBOX, write_relation_hazard_pbf
+
+    def _rows(root: Path, *, clip: bool) -> set[str]:
+        pbf = root / "src" / "hazard.osm.pbf"
+        pbf.parent.mkdir(parents=True)
+        write_relation_hazard_pbf(pbf)
+        ctx = _make_ctx(root)
+        ctx.params["source_path"] = str(pbf)
+        ctx.params["aoi_bbox"] = list(HAZARD_BBOX)
+        ctx.raw_dir.mkdir(exist_ok=True)
+        # 0 clips everything; the real 32 MB threshold is about memory, not
+        # correctness, and no fixture could reach it.
+        monkeypatch.setattr(_osm_clip, "MIN_CLIP_BYTES", 0 if clip else 1 << 40)
+        loader = OsmLoader()
+        std = loader.standardize(ctx, loader.fetch_raw(ctx))
+        table = pq.read_table(std.path, columns=["feature_id"])
+        return set(table.column("feature_id").to_pylist())
+
+    clipped = _rows(tmp_path / "with_clip", clip=True)
+    whole = _rows(tmp_path / "without_clip", clip=False)
+
+    assert clipped == whole, (
+        f"pre-clip changed the output: only-whole={whole - clipped}, "
+        f"only-clipped={clipped - whole}"
+    )
+    assert whole, "fixture produced no rows — the comparison would be vacuous"

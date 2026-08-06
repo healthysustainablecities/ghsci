@@ -16,11 +16,6 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from ghsci.api.body import JsonParseError
-from ghsci.api.idempotency import (
-    IN_FLIGHT_RETRY_AFTER_S,
-    IdempotencyError,
-    IdempotencyKeyInFlight,
-)
 from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
@@ -58,9 +53,15 @@ class ProblemError(Exception):
         """Per-instance ``context`` object for the problem body (default: none)."""
         return None
 
+    def problem_headers(self) -> dict[str, str] | None:
+        """Per-instance response headers (e.g. ``Retry-After`` on a 503). Default
+        none. Declaring a header on the class alone is not enough — the handler
+        forwards whatever this returns."""
+        return None
+
 
 class InFlightConfigConflictError(ProblemError):
-    """``POST /apply`` received a config whose hash differs from the
+    """``POST /data-preparation/run`` received a config whose hash differs from the
     project's currently-in-flight run. We refuse to silently swap
     snapshots underneath the running orchestrator. Maps to RFC 9457
     409 ``in_flight_config_conflict`` so the client can wait for
@@ -113,7 +114,7 @@ class RegionResolutionError(ProblemError):
 
 class IngestRequiredError(ProblemError):
     """``POST …/indicators/run`` for a project with no successful ingest
-    (kind=``apply``) run — there is no data to compute indicators against.
+    (kind=``data_preparation``) run — there is no data to compute indicators against.
     Maps to RFC 9457 409 ``ingest_required``: build the project first."""
 
     http_status = 409
@@ -129,6 +130,110 @@ class IngestRequiredError(ProblemError):
 
     def problem_context(self) -> dict[str, Any] | None:
         return {"project_id": self.project_id}
+
+
+class ActiveWorkflowConflictError(ProblemError):
+    """A workflow is already in flight for this project and scenario.
+
+    Structural rather than advisory: a partial unique index rejects the second
+    insert, so this cannot be lost to a read-before-write race. The client's
+    remedy is to follow the running one, not to retry.
+    """
+
+    http_status = 409
+    problem_code = "active_workflow_exists"
+    problem_title = "A workflow is already running for this project"
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(f"project {project_id} already has a workflow in flight")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"project_id": self.project_id}
+
+
+class WorkflowRequestInvalidError(ProblemError):
+    """A workflow command names an unknown or inconsistent phase selection."""
+
+    http_status = 422
+    problem_code = "workflow_request_invalid"
+    problem_title = "The workflow request is not valid"
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+
+
+class WorkflowUnavailableError(ProblemError):
+    """The API was assembled without its durable workflow control plane."""
+
+    http_status = 503
+    problem_code = "workflow_unavailable"
+    problem_title = "Workflow execution is not available"
+    problem_detail = (
+        "This server instance has no durable workflow control plane configured."
+    )
+
+
+class InvalidIdempotencyKeyError(ProblemError):
+    """The key is not a UUID, so it cannot be relied on to be unique.
+
+    Rejected rather than accepted verbatim, because the failures a weak key
+    produces are silent ones. An empty header — what a client sends when it
+    templates the value and the variable is blank — is a *key*, not the absence
+    of one, so the client's next request replays the first workflow instead of
+    starting the run it asked for. Two callers on one project both using
+    ``retry`` collide the same way, one of them receiving a workflow it did not
+    create.
+    """
+
+    http_status = 400
+    problem_code = "invalid_idempotency_key"
+    problem_title = "Idempotency key is not a valid UUID"
+
+
+class IdempotencyKeyConflictError(ProblemError):
+    """One key, two different requests.
+
+    Returning the first workflow for the second would hide a client bug behind
+    a success, so the mismatch is reported rather than absorbed.
+    """
+
+    http_status = 409
+    problem_code = "idempotency_key_conflict"
+    problem_title = "Idempotency key was used for a different request"
+
+
+class PhasePrerequisiteStaleError(ProblemError):
+    """A workflow phase was requested whose upstream phase is not current.
+
+    The server never silently broadens a request (ADR 0003 §13): running the
+    blocking phase too might be what the user wants, but deciding that for them
+    turns "recompute indicators" into a fifteen-minute data-preparation run
+    they did not ask for. So the refusal names the blocking phase and the phase
+    a broader request would have to start from, and the client offers it.
+    """
+
+    http_status = 409
+    problem_code = "phase_prerequisite_stale"
+    problem_title = "Phase prerequisite is not current"
+
+    def __init__(
+        self, *, requested_phase: str, blocking_phase: str, recommended_start_phase: str
+    ) -> None:
+        self.requested_phase = requested_phase
+        self.blocking_phase = blocking_phase
+        self.recommended_start_phase = recommended_start_phase
+        super().__init__(
+            f"phase {requested_phase!r} cannot run because {blocking_phase!r} is "
+            "not current"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {
+            "requested_phase": self.requested_phase,
+            "blocking_phase": self.blocking_phase,
+            "recommended_start_phase": self.recommended_start_phase,
+        }
 
 
 class NoSchedulableIndicatorsError(ProblemError):
@@ -173,6 +278,35 @@ class PipelineRunningError(ProblemError):
         return {"project_id": self.project_id}
 
 
+class SupersededGenerationError(ProblemError):
+    """A dynamic tile was requested under a map generation this project really
+    did build, but no longer serves. The generated bytes come from the CURRENT
+    canonical tables, so answering 200 would return one generation's data under
+    another's immutable URL. Maps to RFC 9457 410 — gone, and not coming back;
+    the client re-reads the layers manifest for the live generation. A version
+    naming no run of this project is fiction, and 404s instead."""
+
+    http_status = 410
+    problem_code = "superseded_generation"
+    problem_title = "Map generation superseded"
+
+    def __init__(self, *, project_id: str, requested: str, current: str | None) -> None:
+        self.project_id = project_id
+        self.requested = requested
+        self.current = current
+        super().__init__(
+            f"map generation {requested} is superseded for project {project_id}; "
+            f"current generation is {current or '<none built>'}"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {
+            "project_id": self.project_id,
+            "requested_generation": self.requested,
+            "current_generation": self.current,
+        }
+
+
 class DraftNotFoundError(ProblemError):
     """``GET …/draft`` for a project that has no draft yet. Distinct from
     ``UnknownProjectError`` so the 404 body says "no draft" rather than the
@@ -189,6 +323,44 @@ class DraftNotFoundError(ProblemError):
 
     def problem_context(self) -> dict[str, Any] | None:
         return {"project_id": self.project_id}
+
+
+class ApiRouteNotFoundError(ProblemError):
+    """No API route matched the request path.
+
+    Raised by the ``/api`` catch-all guard, which exists because the SPA is
+    mounted at ``/``: FastAPI's frontend fallback serves ``index.html`` for any
+    request whose ``Accept`` admits HTML *or a bare* ``*/*`` — the default for
+    ``curl`` and ``requests`` — so a mistyped API path would otherwise answer
+    HTML 200 instead of a problem document.
+
+    Deliberately an API-owned error rather than ``storage.NotFoundError``: a
+    transport-routing failure is not a storage lookup, and reusing the storage
+    vocabulary for it would blur that boundary. The wire shape is identical.
+    """
+
+    http_status = 404
+    problem_code = "not_found"
+    problem_title = "Resource not found"
+
+
+class ProtectedProjectError(ProblemError):
+    """``DELETE /projects/{id}`` targeted a built-in example fixture. Fixtures
+    are seeded + reconciled by the server and can't be removed via the API (a
+    fresh startup would re-seed them anyway). Maps to RFC 9457 403."""
+
+    http_status = 403
+    problem_code = "protected_project"
+    problem_title = "Built-in example cannot be deleted"
+
+    def __init__(self, codename: str) -> None:
+        self.codename = codename
+        super().__init__(
+            f"project {codename!r} is a built-in example fixture and cannot be deleted"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"codename": self.codename}
 
 
 class UploadRejectedError(ProblemError):
@@ -219,6 +391,68 @@ class PayloadTooLargeError(ProblemError):
         return {"max_bytes": self.max_bytes}
 
 
+#: ``Retry-After`` (seconds) advertised when a mutation is refused because a factory
+#: reset holds the exclusive maintenance lease.
+MAINTENANCE_RETRY_AFTER_S = 5
+
+
+class MaintenanceSafetyError(ProblemError):
+    """A configured reset target failed path-safety validation (unsafe anchor, a
+    root that is a symlink, or two category keys resolving to the same path). Raised
+    **before** any state is modified. Carries only safe category keys — never an
+    absolute filesystem path — so the response can't leak server paths."""
+
+    http_status = 409
+    problem_code = "maintenance_unsafe_configuration"
+    problem_title = "Maintenance target configuration is unsafe"
+    problem_detail = (
+        "A configured reset target failed path-safety validation; no state was "
+        "modified. See server logs for details."
+    )
+
+    def __init__(self, categories: list[str] | None = None) -> None:
+        self.categories = categories or []
+        super().__init__("maintenance target configuration is unsafe")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"categories": self.categories} if self.categories else None
+
+
+class MaintenanceCleanupError(ProblemError):
+    """One or more reset targets could not be fully cleared. The reset may be
+    partially complete and is safe to retry. Carries only safe category keys."""
+
+    http_status = 500
+    problem_code = "maintenance_cleanup_failed"
+    problem_title = "Maintenance cleanup failed"
+    problem_detail = (
+        "One or more targets could not be fully cleared; the reset may be partially "
+        "complete and is safe to retry. See server logs for details."
+    )
+
+    def __init__(self, categories: list[str] | None = None) -> None:
+        self.categories = categories or []
+        super().__init__("maintenance cleanup failed")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"categories": self.categories} if self.categories else None
+
+
+class MaintenanceInProgressError(ProblemError):
+    """A mutating request was refused because a factory reset holds the exclusive
+    maintenance lease. Read-only requests are unaffected; retry after the reset."""
+
+    http_status = 503
+    problem_code = "maintenance_in_progress"
+    problem_title = "Maintenance in progress"
+    problem_detail = (
+        "A factory reset is in progress; mutating requests are refused. Retry shortly."
+    )
+
+    def problem_headers(self) -> dict[str, str] | None:
+        return {"Retry-After": str(MAINTENANCE_RETRY_AFTER_S)}
+
+
 def _problem(
     request: Request,
     *,
@@ -227,6 +461,7 @@ def _problem(
     title: str,
     detail: str,
     context: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body: dict[str, Any] = {
         "type": f"{_PROBLEM_TYPE_BASE}{code}",
@@ -246,6 +481,8 @@ def _problem(
     headers: dict[str, str] = {}
     if request_id:
         headers["X-Request-ID"] = request_id
+    if extra_headers:
+        headers.update(extra_headers)
     return JSONResponse(
         body,
         status_code=status,
@@ -266,6 +503,7 @@ async def problem_error_handler(request: Request, exc: Exception) -> JSONRespons
         title=exc.problem_title,
         detail=exc.problem_detail if exc.problem_detail is not None else str(exc),
         context=exc.problem_context(),
+        extra_headers=exc.problem_headers(),
     )
 
 
@@ -285,17 +523,30 @@ async def unknown_project_handler(request: Request, exc: Exception) -> JSONRespo
 
 
 async def project_in_use_handler(request: Request, exc: Exception) -> JSONResponse:
+    """409 for a project that is busy — naming *what* is busy.
+
+    The detail used to be a fixed sentence about "a run in progress", whichever
+    of the guards had fired. That was actively misleading when the thing holding
+    the project was an apply worker's file lease, or a stale row, and left the
+    operator nothing to act on. ``reason`` carries the specific answer (a named
+    workflow and phase, or the lease holder's PID and age); the sentence falls
+    back to the generic phrasing only when nothing more specific is known.
+
+    ``code`` stays ``conflict``: it is the stable machine-readable contract the
+    SPA and the e2e tests already read, and this change is about the human half.
+    """
     assert isinstance(exc, ProjectInUseError)
+    reason = exc.reason or "the project is in use"
     return _problem(
         request,
         status=409,
         code="conflict",
-        title="Run in progress",
+        title="Project busy",
         detail=(
-            "A run is in progress, so this operation (delete, reset, or "
-            "cleanup) cannot proceed; wait for it to finish or cancel it first."
+            f"This operation (delete, reset, or cleanup) cannot proceed: "
+            f"{reason}. Wait for it to finish, or cancel it first."
         ),
-        context={"project_id": str(exc)},
+        context={"project_id": str(exc), "reason": exc.reason or None},
     )
 
 
@@ -453,21 +704,6 @@ async def json_parse_error_handler(request: Request, exc: Exception) -> JSONResp
         title="Request body is not valid JSON",
         detail=str(exc),
     )
-
-
-async def idempotency_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, IdempotencyError)
-    response = _problem(
-        request,
-        status=exc.status,
-        code=exc.code,
-        title=exc.code.replace("_", " ").title(),
-        detail=str(exc),
-        context=exc.context or None,
-    )
-    if isinstance(exc, IdempotencyKeyInFlight):
-        response.headers["Retry-After"] = str(IN_FLIGHT_RETRY_AFTER_S)
-    return response
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:

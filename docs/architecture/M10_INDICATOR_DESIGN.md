@@ -470,5 +470,3 @@ worker-extension scope all match the canonical roster.
 - `06_CANONICAL_DATA_MODEL.md` — `feature_relationship_closure`,
   value-column-union invariant, fingerprint composition.
 - `M10_PLAN.md` — slice-by-slice scope.
-- `M10_LEGACY_AUDIT.md` — what legacy v0 carries that M10 must
-  capture.

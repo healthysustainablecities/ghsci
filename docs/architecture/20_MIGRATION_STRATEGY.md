@@ -166,7 +166,7 @@ Several feature types the indicators depend on are not directly fetched from ext
 | `pt_stop` (with headway observations) | `GtfsLoader` (`gtfs`) | `region` |
 | **Accessibility metrics** on `sample_point` features (`distance_to_nearest_<category>_m`, `population_within_<buffer>m_network_per_sqkm`, `intersection_density_within_<buffer>m_network_per_sqkm`) | **migrated to indicators** (was `AccessibilityLoader`) | reads `FeatureInput(region/network/sample_point/poi/open_space)` + `ObservationInput(population_total)`; the graph Dijkstra lives in `indicators/builtins/accessibility.py` |
 
-> **Status caveat:** the accessibility row above no longer describes a loader. Accessibility migrated from a planned `AccessibilityLoader` to scalar `direct` distance/density indicators plus `composite` access-score indicators (`indicators/builtins/accessibility.py`); they run in the `kind="indicator_only"` compute run, not the ingest loader chain.
+> **Status caveat:** the accessibility row above no longer describes a loader. Accessibility migrated from a planned `AccessibilityLoader` to scalar `direct` distance/density indicators plus `composite` access-score indicators (`indicators/builtins/accessibility.py`); they run in the `kind="indicator_computation"` compute run, not the ingest loader chain.
 
 This is the **normal loader pattern**, not a special case. The full contract is in `05_DATA_PIPELINE.md`, "Loader contract". Indicator migrations should assume their declared upstream feature types exist; adding a missing derivation is a loader change, not an indicator change.
 

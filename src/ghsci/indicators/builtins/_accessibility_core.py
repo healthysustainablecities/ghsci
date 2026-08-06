@@ -3,7 +3,7 @@
 Split out of ``accessibility.py`` so the routing math (the hardest-to-port part,
 ported verbatim from the former ``AccessibilityLoader``) is unit-testable in
 isolation with hand-built graphs. **Zero I/O and zero config**: no
-``_network_io`` / ``settings`` / ``idl`` imports, no feature-row parsing — the
+network-IO (``ghsci.spatial.network_io``) / ``settings`` / ``idl`` imports, no feature-row parsing — the
 kernel layer (``accessibility``) owns loading + snapping feature rows and hands
 this module plain graphs, KDTrees, and shapely points.
 
@@ -42,13 +42,16 @@ def _edge_length(graph: Any, u: Any, v: Any) -> float:
     return math.hypot(u_data["x"] - v_data["x"], u_data["y"] - v_data["y"])
 
 
-def _build_rx_network(graph: Any) -> tuple[Any, Any, Any, dict[Any, int]]:
+def _build_rx_network(graph: Any) -> tuple[Any, Any, dict[Any, int]]:
     """Convert the OSMnx MultiDiGraph into an undirected ``rustworkx.PyGraph``
     plus a KDTree over node coordinates for nearest-node lookup. Returns
-    ``(rx_graph, node_coords, kdtree, nid_to_idx)`` where ``node_coords[i]`` is
-    the (x, y) of the rustworkx node at index ``i`` and ``nid_to_idx`` maps the
-    OSMnx node id to its rustworkx index (used by the two-node interpolation to
-    resolve a sample point's stored ``n1``/``n2`` to graph indices).
+    ``(rx_graph, kdtree, nid_to_idx)``, where ``nid_to_idx`` maps the OSMnx node id to
+    its rustworkx index (used by the two-node interpolation to resolve a sample point's
+    stored ``n1``/``n2`` to graph indices).
+
+    The node-coordinate array is NOT returned: it exists only to build the KDTree, no
+    caller ever consumed it, and the same coordinates stay reachable as ``kdtree.data``
+    (which is how ``_intersection_points`` reads them).
 
     Undirected because pedestrian distances are symmetric. Edge weights are the
     OSMnx ``length`` attribute (metres in the network's metric CRS); parallel
@@ -82,14 +85,19 @@ def _build_rx_network(graph: Any) -> tuple[Any, Any, Any, dict[Any, int]]:
 
     coords_arr = np.array(coords, dtype=float)
     kdtree = KDTree(coords_arr) if len(coords_arr) > 0 else None
-    return rx_graph, coords_arr, kdtree, nid_to_idx
+    return rx_graph, kdtree, nid_to_idx
 
 
 def _snap_points_to_nodes(
     kdtree: Any, points: list[shapely.geometry.Point]
 ) -> list[int]:
     """Snap each point to the nearest network-node index via the KDTree.
-    ``[]`` when the network is empty (no nodes)."""
+    ``[]`` when the network is empty (no nodes).
+
+    **Origins only.** A sample point is generated ON the network, so its nearest node is
+    genuinely where it sits, and ``_interpolate_distance`` charges the along-edge offset
+    from there. A DESTINATION is off-network and must snap to the nearest EDGE instead —
+    see ``_snap_points_to_edges``."""
     if kdtree is None or not points:
         return []
     import numpy as np
@@ -97,6 +105,153 @@ def _snap_points_to_nodes(
     coords = np.array([(p.x, p.y) for p in points], dtype=float)
     _, indices = kdtree.query(coords, k=1)
     return [int(i) for i in np.atleast_1d(indices)]
+
+
+@dataclass(frozen=True)
+class _DestSnap:
+    """A destination snapped to its nearest network EDGE: the edge's two endpoint nodes
+    plus the along-edge walk from each of them to the destination's projection point.
+
+    The exact mirror of ``_SPEndpoints`` on the origin side — and of legacy's
+    ``n1``/``n2``/``n1_distance``/``n2_distance`` columns, which it reproduces."""
+
+    n1_idx: int
+    n2_idx: int
+    n1_distance: float
+    n2_distance: float
+
+
+@dataclass(frozen=True)
+class _EdgeIndex:
+    """An STRtree over the network's edge GEOMETRIES, plus each edge's endpoint node
+    indices and length. Backs the destination edge-snap and the entry-point proximity
+    gate. ``tree is None`` when the network has no edges."""
+
+    tree: Any
+    geoms: list[Any]
+    endpoints: list[tuple[int, int]]
+    lengths: list[float]
+
+
+#: Where the per-graph edge index is cached (see ``_build_edge_index``).
+_EDGE_INDEX_CACHE_KEY = "_ghsci_edge_index"
+
+
+def _build_edge_index(graph: Any, nid_to_idx: dict[Any, int]) -> _EdgeIndex:
+    """Index the network's edges by geometry, for nearest-EDGE destination snapping.
+
+    Each entry records the edge's geometry (the true polyline — OSMnx keeps it on
+    simplified edges; a straight u→v line otherwise), its two endpoint node indices, and
+    its length. Geometry is oriented so that ``endpoints[i][0]`` is the node the
+    LINESTRING starts at — OSMnx normally emits u→v but does not guarantee it, and a
+    reversed geometry would silently swap the two offsets.
+
+    **Offsets are PLANAR metres in the network's stored CRS; the routing weights are the
+    OSMnx GEODESIC ``length`` attribute.** The two units differ — ``ox.project_graph`` does
+    not recompute ``length`` after projecting. On Las Palmas (EPSG:5635, an equal-area LAEA
+    ~3000 km off its origin) ``geom.length / length`` spans 0.963–1.037, so a 23 m offset
+    carries ~±0.9 m of projection error. This is DELIBERATE: legacy mixes the identical two
+    units (``ghsci.py`` takes offsets from ``ST_LineSubstring`` in the project SRID while
+    pgRouting costs edges on ``e.length``), and reproducing its numbers means reproducing
+    its unit system. Recomputing ``length`` from the projected geometry is the obvious
+    "cleanup" and would silently move every distance in the study.
+
+    **Memoized on the graph.** ``_routing_structures`` runs once per producer (~10 of
+    them share one compute run), and an STRtree over a city's ~62k edges costs ~0.35 s to
+    build — 3.5 s of pure rebuild on a 56 s indicator run. The graph object is already
+    memoized at the artifact-content level (``ghsci.spatial.network_io``), and the node indices
+    ``_build_rx_network`` assigns are deterministic (``graph.nodes()`` iteration order),
+    so one index stays valid for every rebuild over that graph."""
+    cached = graph.graph.get(_EDGE_INDEX_CACHE_KEY)
+    if cached is not None:
+        return cached  # type: ignore[no-any-return]
+
+    import shapely
+    from shapely.geometry import LineString
+
+    geoms: list[Any] = []
+    endpoints: list[tuple[int, int]] = []
+    lengths: list[float] = []
+    for u, v, data in graph.edges(data=True):
+        ui = nid_to_idx.get(u)
+        vi = nid_to_idx.get(v)
+        if ui is None or vi is None or ui == vi:
+            continue
+        u_xy = (graph.nodes[u]["x"], graph.nodes[u]["y"])
+        v_xy = (graph.nodes[v]["x"], graph.nodes[v]["y"])
+        geom = data.get("geometry")
+        # A multi-part geometry has no ``.coords`` (osmnx's
+        # ``consolidate_intersections`` can emit MultiLineString — ``spatial.network_io`` already
+        # guards its WRITE path against the same shape), so fall back to the straight u→v
+        # line exactly as for a missing or degenerate geometry.
+        if geom is None or geom.geom_type != "LineString" or geom.length == 0:
+            geom = LineString([u_xy, v_xy])
+        # Orient: whichever endpoint the geometry actually starts at is n1.
+        first = geom.coords[0]
+        if math.dist(first, u_xy) > math.dist(first, v_xy):
+            ui, vi = vi, ui
+        geoms.append(geom)
+        endpoints.append((ui, vi))
+        lengths.append(float(geom.length))
+    tree = shapely.STRtree(geoms) if geoms else None
+    index = _EdgeIndex(tree=tree, geoms=geoms, endpoints=endpoints, lengths=lengths)
+    graph.graph[_EDGE_INDEX_CACHE_KEY] = index
+    return index
+
+
+def _snap_points_to_edges(
+    edge_index: _EdgeIndex, points: list[shapely.geometry.Point]
+) -> list[_DestSnap]:
+    """Snap each destination to its nearest network EDGE, returning the edge's two
+    endpoint nodes and the along-edge walk from each to the projection point.
+
+    This is the legacy/pgRouting model (``ghsci.add_nearest_node_associations``:
+    ``ST_ClosestPoint`` on the nearest edge by ``<->``, offsets via ``ST_LineSubstring``).
+    The perpendicular hop from the destination onto the line (legacy's
+    ``match_point_distance``) is NOT charged — only the walk ALONG the street."""
+    if edge_index.tree is None or not points:
+        return []
+    import numpy as np
+
+    nearest = np.atleast_1d(edge_index.tree.nearest(points))
+    snaps: list[_DestSnap] = []
+    for pt, ei in zip(points, nearest, strict=True):
+        i = int(ei)
+        geom = edge_index.geoms[i]
+        n1, n2 = edge_index.endpoints[i]
+        along = float(geom.project(pt))
+        snaps.append(
+            _DestSnap(
+                n1_idx=n1,
+                n2_idx=n2,
+                n1_distance=max(0.0, along),
+                n2_distance=max(0.0, edge_index.lengths[i] - along),
+            )
+        )
+    return snaps
+
+
+def _points_near_network(
+    edge_index: _EdgeIndex,
+    points: list[shapely.geometry.Point],
+    max_distance_m: float,
+) -> list[shapely.geometry.Point]:
+    """The subset of ``points`` lying within ``max_distance_m`` of a network edge.
+
+    Legacy's open-space entry-point gate (``_06``: ``ST_DWithin(n.geom, l.geom, 30)``): a
+    boundary point far from any street is not a usable park entrance, and admitting it
+    lets a park be "reached" at whatever its nearest node happens to be. Points only — the
+    gate is not applied to POI/pt_stop destinations, which legacy snaps unconditionally."""
+    if edge_index.tree is None or not points:
+        return []
+    import numpy as np
+
+    nearest = np.atleast_1d(edge_index.tree.nearest(points))
+    return [
+        pt
+        for pt, ei in zip(points, nearest, strict=True)
+        if edge_index.geoms[int(ei)].distance(pt) <= max_distance_m
+    ]
 
 
 def _interpolate_distance(
@@ -154,28 +309,61 @@ def _interpolate_density(
 def _batch_nearest_distance(
     *,
     rx_graph: Any,
-    kdtree: Any,
+    edge_index: _EdgeIndex,
     destinations: list[shapely.geometry.Point],
     max_distance_m: float,
 ) -> dict[int, float]:
-    """Multi-source Dijkstra from destination-snapped nodes via the virtual
-    super-source pattern: add a temporary node with zero-weight edges to every
-    destination node, run a bounded single-source Dijkstra from it, drop the
-    super-source. Returns ``{node_idx: distance_to_nearest_destination_m}`` for
-    every node within ``max_distance_m``. The mutate-then-restore (try/finally)
-    leaves ``rx_graph`` exactly as it was found — this producer owns its
-    ``rx_graph`` (built fresh in ``_routing_structures``), so the restore is a
-    correctness guard for repeated calls within one kernel, not cross-producer
-    state. Ported verbatim."""
-    poi_node_idxs = _snap_points_to_nodes(kdtree, destinations)
-    if not poi_node_idxs:
+    """Multi-source Dijkstra to the nearest destination, **charging the last leg**.
+
+    Each destination snaps to its nearest network EDGE and seeds the virtual super-source
+    with TWO edges — one to each endpoint node, weighted by the along-edge walk from that
+    node to the destination's projection. Dijkstra from the super-source therefore yields,
+    for every node ``N``::
+
+        dist(N) = min over destinations d, over d's endpoints (n, offset) of
+                  [ offset + network_distance(n -> N) ]
+
+    which is exactly legacy's ``MIN(l.dist + p.offset)`` (``setup_sp._dist_from_lookup``).
+
+    This REPLACES a zero-cost nearest-NODE seed. That model came from pandana
+    (``network.set_pois`` assigns each POI to its nearest node for free) and legacy used it
+    too until it moved to pgRouting (#612/#653). Seeding free meant a destination cost
+    nothing to reach once you stood at its node — understating every distance by the walk
+    along the street to its door: a median of 23 m for a PT stop, 52 m for a large park
+    (whose long coastal/ravine perimeters sit far from any intersection). That is the whole
+    of the +1 % on the GTFS access scores and the +16.5 % on ``open_space_large``.
+
+    Offsets are folded with MIN per node: ``rx.PyGraph(multigraph=False)`` REPLACES a
+    duplicate edge rather than keeping both, so two destinations seeding the same node must
+    be reduced here or one silently overwrites the other.
+
+    ``max_distance_m`` now bounds ``offset + network_distance``, whereas legacy bounds
+    ``pgr_drivingDistance`` on the network distance ALONE and adds the offset afterwards —
+    so v2's effective reach from a destination is ``max_distance_m − offset``. Score-neutral
+    for any ``max_distance_m >= threshold_m`` (shipped: 1500 vs 500): everything v2 prunes
+    had a legacy value ``> max_distance_m >= threshold_m``, which scores 0 either way, as
+    does the NULL. It is observable only in raw ``sp_distance_*_m`` values inside the band
+    ``(max_distance_m, max_distance_m + offset]``, which no rollup consumes.
+
+    The mutate-then-restore (try/finally) leaves ``rx_graph`` exactly as it was found."""
+    snaps = _snap_points_to_edges(edge_index, destinations)
+    if not snaps:
         return {}
+
+    seed_offsets: dict[int, float] = {}
+    for snap in snaps:
+        for node_idx, offset in (
+            (snap.n1_idx, snap.n1_distance),
+            (snap.n2_idx, snap.n2_distance),
+        ):
+            current = seed_offsets.get(node_idx)
+            if current is None or offset < current:
+                seed_offsets[node_idx] = offset
 
     super_idx = rx_graph.add_node({"super_source": True})
     super_edge_indices: list[int] = []
-    for poi_idx in set(poi_node_idxs):
-        edge_idx = rx_graph.add_edge(super_idx, poi_idx, 0.0)
-        super_edge_indices.append(edge_idx)
+    for node_idx, offset in seed_offsets.items():
+        super_edge_indices.append(rx_graph.add_edge(super_idx, node_idx, offset))
     try:
         distances = _bounded_dijkstra_distances(rx_graph, [super_idx], max_distance_m)
     finally:
@@ -191,8 +379,118 @@ def _reachable_nodes(
     rx_graph: Any, source_node: int, max_distance_m: float
 ) -> set[int]:
     """Bounded single-source Dijkstra; node indices reachable within
-    ``max_distance_m`` (inclusive)."""
+    ``max_distance_m`` (inclusive).
+
+    Kept for one-off lookups. When many sources are needed at once — the density
+    pass wants ~5 000 — ``_reachable_nodes_batch`` is an order of magnitude
+    faster; see its docstring for why.
+    """
     return set(_bounded_dijkstra_distances(rx_graph, [source_node], max_distance_m))
+
+
+#: Cap on the per-chunk distance matrix scipy materialises, in float64 entries.
+#: 4M entries = 32 MB, which keeps the working set comfortable while leaving the
+#: chunk wide enough to amortise the call. The chunk narrows automatically as the
+#: graph grows, so a large region trades batch width for memory rather than
+#: allocating an unbounded matrix.
+_REACH_BATCH_ENTRIES = 4_000_000
+
+
+def _reachable_nodes_batch(
+    rx_graph: Any, sources: list[int], max_distance_m: float
+) -> dict[int, set[int]]:
+    """``{source: reachable node indices}`` for many sources at once.
+
+    Same answer as calling :func:`_reachable_nodes` per source, an order of
+    magnitude faster, because it never crosses the Python boundary mid-search.
+    ``rx.dijkstra_search`` runs in Rust but calls back into Python once per
+    discovered vertex (the cutoff visitor) and once per edge relaxation (the cost
+    function); at ~200 discovered nodes per search that is millions of callbacks
+    per density pass, and the callbacks — not the algorithm — are the cost.
+    ``scipy.sparse.csgraph.dijkstra`` takes the whole source chunk into C and
+    returns a distance matrix, with ``limit`` doing the same pruning the visitor
+    did.
+
+    Measured on the real Las-Palmas-scale network (5 041 nodes, 9 940 edges,
+    5 029 sources, 1 000 m cutoff): 766ms -> 86ms (8.9x), reachable sets
+    identical for every source, and every one of the 29 400 published density
+    values bit-for-bit unchanged. Batching is what wins — one source per scipy
+    call is only 1.6x — hence the caller collects its distinct nodes up front.
+
+    scipy is already a dependency of this module (it supplies the KDTree), so
+    this adds no new one. rustworkx stays the engine for
+    ``_bounded_dijkstra_distances``, whose caller needs distance *values* rather
+    than a reachable set.
+    """
+    if not sources:
+        return {}
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra as _sp_dijkstra
+
+    n_nodes = rx_graph.num_nodes()
+    edges = rx_graph.weighted_edge_list()
+    if not edges:
+        # No edges: each source reaches only itself (distance 0 <= cutoff).
+        return {int(s): {int(s)} for s in sources}
+
+    rows = np.empty(len(edges), dtype=np.int32)
+    cols = np.empty(len(edges), dtype=np.int32)
+    data = np.empty(len(edges), dtype=np.float64)
+    for i, (u, v, weight) in enumerate(edges):
+        rows[i] = u
+        cols[i] = v
+        data[i] = float(weight)
+    # Upper triangle only; ``directed=False`` makes scipy read it both ways,
+    # matching the undirected PyGraph the pedestrian network is built as.
+    csr = coo_matrix((data, (rows, cols)), shape=(n_nodes, n_nodes)).tocsr()
+
+    chunk = max(1, min(len(sources), _REACH_BATCH_ENTRIES // max(1, n_nodes)))
+    out: dict[int, set[int]] = {}
+    source_array = np.asarray(sources, dtype=np.int32)
+    for start in range(0, len(source_array), chunk):
+        block = source_array[start : start + chunk]
+        distances = np.atleast_2d(
+            _sp_dijkstra(csr, directed=False, indices=block, limit=max_distance_m)
+        )
+        for row, source in zip(distances, block, strict=True):
+            # `limit` leaves unreachable entries as inf, so the comparison is
+            # what selects the reachable set — inclusive, as the visitor was.
+            out[int(source)] = set(np.flatnonzero(row <= max_distance_m).tolist())
+    return out
+
+
+_CUTOFF_VISITOR_CLS: Any = None
+
+
+def _cutoff_visitor_cls() -> Any:
+    """The bounded-search visitor class, built once and reused.
+
+    Defining it inside ``_bounded_dijkstra_distances`` rebuilt the class on every
+    call, and a density indicator makes ~5 000 of them per run. Cached behind a
+    function rather than defined at module scope because ``DijkstraVisitor`` is
+    needed at class-definition time, and this module keeps its heavy imports
+    inside the functions that use them (see the module docstring).
+    """
+    global _CUTOFF_VISITOR_CLS
+    if _CUTOFF_VISITOR_CLS is None:
+        from rustworkx.visit import DijkstraVisitor, PruneSearch
+
+        class _CutoffVisitor(DijkstraVisitor):
+            def __init__(self, cutoff: float) -> None:
+                self.cutoff = cutoff
+                self.distances: dict[int, float] = {}
+
+            def discover_vertex(self, v: int, distance: float) -> None:
+                if distance > self.cutoff:
+                    raise PruneSearch
+                # The int()/float() coercions are deliberate: they pin the key
+                # and value types the callers' dicts and sets are built on, and
+                # they cost nothing measurable next to the callback itself.
+                self.distances[int(v)] = float(distance)
+
+        _CUTOFF_VISITOR_CLS = _CutoffVisitor
+    return _CUTOFF_VISITOR_CLS
 
 
 def _bounded_dijkstra_distances(
@@ -200,42 +498,52 @@ def _bounded_dijkstra_distances(
 ) -> dict[int, float]:
     """Bounded multi-source Dijkstra: ``{node_idx: distance}`` for every node
     discovered at distance <= ``cutoff``. Vertices beyond the cutoff raise
-    ``PruneSearch`` so the search ends naturally. Ported verbatim."""
+    ``PruneSearch`` so the search ends naturally.
+
+    The search runs in Rust but calls back into Python once per discovered
+    vertex and once per edge relaxation, so the wrapper — not the algorithm — is
+    what this costs. Two things follow: the visitor class is built once
+    (``_cutoff_visitor_cls``) rather than per call, and the edge cost is the
+    ``float`` builtin rather than ``lambda w: float(w)``, which drops a Python
+    frame per relaxation. Measured on the real Las-Palmas-scale network, 5 029
+    searches over ~200 nodes each: 809ms -> 685ms (1.18x), byte-identical output
+    on every call.
+
+    The cutoff is load-bearing, not a convenience: replacing the visitor with
+    rustworkx's native ``dijkstra_shortest_path_lengths`` removes the per-vertex
+    callback but explores the whole component, and measured 9x SLOWER.
+    """
     import rustworkx as rx
-    from rustworkx.visit import DijkstraVisitor, PruneSearch
 
-    class _CutoffVisitor(DijkstraVisitor):
-        def __init__(self, cutoff: float) -> None:
-            self.cutoff = cutoff
-            self.distances: dict[int, float] = {}
-
-        def discover_vertex(self, v: int, distance: float) -> None:
-            if distance > self.cutoff:
-                raise PruneSearch
-            self.distances[int(v)] = float(distance)
-
-    visitor = _CutoffVisitor(cutoff=cutoff)
-    rx.dijkstra_search(rx_graph, sources, lambda w: float(w), visitor)
-    return visitor.distances
+    visitor = _cutoff_visitor_cls()(cutoff)
+    rx.dijkstra_search(rx_graph, sources, float, visitor)
+    distances: dict[int, float] = visitor.distances
+    return distances
 
 
 def _reproject(geom: BaseGeometry, *, src_crs: str, dst_crs: str) -> Any:
     """Reproject a shapely geometry (cached Transformer per CRS pair; no-op when
-    the CRSes match) — the single shared impl in ``loaders.builtins._geo``."""
-    from ghsci.loaders.builtins._geo import reproject
+    the CRSes match) — the single shared impl in ``ghsci.spatial.geo``."""
+    from ghsci.spatial.geo import reproject
 
     return reproject(geom, src_crs=src_crs, dst_crs=dst_crs)
 
 
 __all__ = [
+    "_DestSnap",
+    "_EdgeIndex",
     "_SPEndpoints",
     "_batch_nearest_distance",
     "_bounded_dijkstra_distances",
+    "_build_edge_index",
     "_build_rx_network",
     "_edge_length",
     "_interpolate_density",
     "_interpolate_distance",
+    "_points_near_network",
     "_reachable_nodes",
+    "_reachable_nodes_batch",
     "_reproject",
+    "_snap_points_to_edges",
     "_snap_points_to_nodes",
 ]
