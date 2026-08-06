@@ -1,7 +1,8 @@
 -- Per-project DB — make indicator comparison reads travel-mode aware.
 --
--- 0010 added network_mode to current result rows and dedup partitions, but the
--- baseline-vs-scenario comparison view still joined only by feature + indicator.
+-- 0006/0007 carry network_mode on the result rows and the current-result view,
+-- but the baseline-vs-scenario comparison view still joined only by
+-- feature + indicator.
 -- That can compare a walking baseline against a cycling scenario when both modes
 -- coexist. Keep comparisons inside the same travel-mode run dimension.
 
