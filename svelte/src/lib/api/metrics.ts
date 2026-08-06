@@ -1,37 +1,35 @@
-// Metric families — one conceptual indicator across its spatial grains, from the
-// backend `/api/v1/catalog/metrics` projection (the consumption view of the rollup
-// model). Drives the Results explorer's metric picker + grain selector: the user
-// picks a metric once and switches grain, instead of seeing each grain as a
-// separate slug. The response is unstructured on the wire (the route returns a
-// cached Response), so the family shape is typed here.
+// The portal metric catalog, from `/api/v1/catalog/metrics`.
+//
+// One entry per conceptual indicator, already narrowed to the grains the portal
+// shows and already carrying its reader-facing copy: `grid_cell` paints the
+// choropleth, `region` is the city figure. Sample-point results and the distance
+// producers are compute intermediates and never appear here.
+//
+// Items arrive sorted by topic then label, so render in array order — the display
+// order is the backend's, and no ranking table here has to agree with it.
+//
+// The types are GENERATED from openapi.json (the route declares its response model),
+// so a payload change the frontend has not absorbed is a type error rather than a
+// runtime surprise. Do not hand-write this shape again.
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
+import type { components } from '$lib/api/schema';
 import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
 
-export type MetricGrainMember = { grain: string; slug: string };
+export type PublishedGrain = components['schemas']['PublishedGrain'];
+export type PublishedMetric = components['schemas']['PublishedMetric'];
 
-export type MetricFamily = {
-	key: string;
-	name: string;
-	category: string | null;
-	/** Preferred display grain: grid_cell (choropleth) when present, else coarsest. */
-	default_grain: string;
-	/** Available grains, finest → coarsest. */
-	grains: MetricGrainMember[];
-};
-
-type MetricsResponse = { items: MetricFamily[] };
-
-/** The indicator catalog as metric families. Catalog data changes only on app
- *  release → cached an hour, like the enums. */
+/** The portal metric catalog. Contents change only on app release, but the client
+ *  must not hold a stale shape longer than the server says it may: this matches the
+ *  endpoint's own `Cache-Control: max-age=300`, so a revalidation is one cheap 304
+ *  against the ETag and a deployed payload change reaches an open tab promptly. */
 export function catalogMetricsQuery() {
 	return createQuery(() => ({
 		queryKey: queryKeys.catalogMetrics(),
 		enabled: browser,
-		staleTime: 60 * 60_000,
-		queryFn: async () =>
-			unwrap(await api.GET('/api/v1/catalog/metrics')) as unknown as MetricsResponse
+		staleTime: 5 * 60_000,
+		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/metrics'))
 	}));
 }

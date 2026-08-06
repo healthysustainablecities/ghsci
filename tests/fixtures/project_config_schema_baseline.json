@@ -247,7 +247,7 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "description": "Per-indicator parameter overrides, keyed by indicator slug:\n``{slug: {param: value}}``. Each value overrides that indicator's parameter\ndefaults; unspecified params keep their (published) defaults. Validated\nagainst the indicator's parameter schema at apply (an unknown slug, unknown\nparam, or bad value fails there). Example \u2014 opt into the modern soft-threshold\nscore and nearest-node snap: ``{\"sp_access_fresh_food_market_score\":\n{\"scoring\": \"soft_threshold\"}, \"sp_distance_fresh_food_market_m\":\n{\"sample_point_snap\": \"nearest_node\"}}``. See the indicator catalog\n(``GET /catalog/indicators``) for each slug's schema + options.",
+          "description": "Per-indicator parameter overrides, keyed by indicator slug:\n``{slug: {param: value}}``. Each value overrides that indicator's parameter\ndefaults; unspecified params keep their (published) defaults. Validated\nagainst the indicator's parameter schema at apply (an unknown slug, unknown\nparam, or bad value fails there). Example \u2014 opt into the modern soft-threshold\nscore and nearest-node snap: ``{\"sp_access_fresh_food_market_score\":\n{\"scoring\": \"soft_threshold\"}, \"sp_distance_fresh_food_market_m\":\n{\"sample_point_snap\": \"nearest_node\"}}``. Each item of\n``GET /api/v1/projects/{project_id}/indicators`` carries that slug's\n``parameters_schema`` (JSON Schema 2020-12) \u2014 the options and their defaults.\n(``/api/v1/catalog/indicators`` is a *planned* surface, not routed in v1.)",
           "title": "Overrides",
           "type": "object"
         }

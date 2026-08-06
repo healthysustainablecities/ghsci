@@ -19,7 +19,7 @@
 	} from '$lib/api/analysis';
 	import { api } from '$lib/api/client';
 	import type { IndicatorListItem } from '$lib/api/indicators';
-	import { isViewableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
+	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import type { LayerManifestEntry } from '$lib/api/layers';
 	import { layerGeojsonQuery, layersManifestQuery } from '$lib/api/layers';
 	import { catalogMetricsQuery } from '$lib/api/metrics';
@@ -39,16 +39,13 @@
 	import { choroplethScale } from '$lib/choropleth';
 	import AnalysisRail from '$lib/components/analysis/AnalysisRail.svelte';
 	import {
-		buildRenderableFamilies,
-		defaultGrainOption,
-		finiteIndicatorValues,
-		type RenderableFamily
+		buildPickableMetrics,
+		finiteIndicatorValues
 	} from '$lib/components/analysis/indicatorModel';
 	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
 	import { buildAnalysisWorkflowView } from '$lib/components/analysis/workflowModel';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import { paletteRamp } from '$lib/components/explore/palettes';
-	import { groupByMetricFamily } from '$lib/components/indicators/logical';
 	import { aoiBounds } from '$lib/components/map/aoi';
 	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
@@ -93,9 +90,6 @@
 	// per-slug frontier of committed result sets, not the published phase output, so
 	// mid-replacement it mixes the old generation with the new one.
 	const indicatorResultsSettled = $derived(resultsSettled(listing.data?.items ?? [], analysis));
-	const settledIndicatorItems = $derived(
-		indicatorResultsSettled ? (listing.data?.items ?? []) : []
-	);
 	// The weaker question — does a generation exist at all, even one being replaced.
 	// Used ONLY to decide whether the user's selection still means anything.
 	const indicatorResultsAvailable = $derived(resultsAvailable(listing.data?.items ?? [], analysis));
@@ -234,20 +228,17 @@
 		}
 	}
 
-	// Rows come from the FULL listing so the catalog keeps its shape — and the user
-	// keeps their place in it — in every state. `groupByMetricFamily` DROPS a family
-	// whose grains aren't in the items it is given, so feeding it the settled subset
-	// would empty the whole panel the moment a generation started being replaced.
-	//
-	// Selectability is a separate question, and it is decided here rather than in the
-	// panel: when nothing is settled, every row is marked uncomputed, so a row can
-	// never offer a selection that would paint a half-replaced generation.
+	// Items come from the FULL listing, with `computed` forced false while a generation
+	// is being replaced. `buildPickableMetrics` drops a metric whose results are absent,
+	// so feeding it the settled subset would empty the picker the moment a recompute
+	// started — the object the user selects with must not vanish because its output is
+	// momentarily withheld, and marking everything uncomputed is what stops a selection
+	// from painting a half-replaced generation.
 	const catalogItems = $derived(
 		indicatorResultsSettled
 			? (listing.data?.items ?? [])
 			: (listing.data?.items ?? []).map((it) => ({ ...it, computed: false }))
 	);
-	const catalogGroups = $derived(groupByMetricFamily(metricsQuery.data?.items ?? [], catalogItems));
 
 	let updating = $state(false);
 	const workflowInspectorOpen = $derived(page.url.searchParams.get('panel') === 'workflow');
@@ -560,7 +551,7 @@
 	// so only the values need to swap atomically with the label and the scale.
 	type ResultFrame = {
 		item: IndicatorListItem;
-		grain: 'grid_cell' | 'sample_point';
+		grain: 'grid_cell';
 		valueById: Record<string, number>;
 	};
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
@@ -590,54 +581,35 @@
 		if (!indicatorResultsSettled) view.reset();
 	});
 
-	// The map workspace selects only spatial surfaces. Region-grain results belong
-	// in a catalog/report context; the city summary below is derived consistently
-	// from the selected grid or point surface.
-	const viewableItems = $derived(
-		settledIndicatorItems.filter(
-			(item) =>
-				isViewableResultItem(item) &&
-				(item.result_grain === 'grid_cell' || item.result_grain === 'sample_point')
-		)
+	// ONE list. This used to be derived twice — a rail list from the full listing and
+	// a picker list from the settled items, with different predicates — so a computed
+	// non-numeric metric could appear in the picker and then do nothing when clicked.
+	// `buildPickableMetrics` applies one predicate and resolves both surfaces:
+	// `paint` (the choropleth) and `kpi` (the city figure). Order is the backend's.
+	const pickableMetrics = $derived(
+		buildPickableMetrics(metricsQuery.data?.items ?? [], catalogItems)
 	);
-	// Collapse the catalog's per-grain slugs into ONE entry per metric — "access to
-	// open space" is one indicator viewed at sample_point / grid_cell —
-	// keeping only the grains that have a computed result. The family structure comes
-	// from the backend /catalog/metrics projection. A family is offered only if it
-	// has a MAP grain (grid_cell/sample_point). Region-only metrics stay in the rich
-	// catalog/report surfaces rather than becoming a non-map option here.
-	const renderableFamilies = $derived<RenderableFamily[]>(
-		buildRenderableFamilies(metricsQuery.data?.items ?? [], viewableItems)
+	const metricByKey = $derived(new Map(pickableMetrics.map((m) => [m.key, m])));
+	const itemBySlug = $derived(
+		new Map(pickableMetrics.flatMap((m) => (m.paint ? [[m.paint.item.slug, m.paint.item]] : [])))
 	);
-	const familyByKey = $derived(new Map(renderableFamilies.map((f) => [f.key, f])));
-	const itemBySlug = $derived(new Map(viewableItems.map((it) => [it.slug, it])));
 
-	// selection.selectedSlug is a REAL indicator slug; the active family is the one
-	// whose grains include it (drives the picker label + grain selector).
-	const currentFamily = $derived<RenderableFamily | null>(
-		renderableFamilies.find((f) => f.options.some((o) => o.item.slug === selection.selectedSlug)) ??
-			null
+	// selection.selectedSlug is a REAL indicator slug; the active metric is the one
+	// whose painted surface holds it.
+	const currentMetric = $derived(
+		pickableMetrics.find((m) => m.paint?.item.slug === selection.selectedSlug) ?? null
 	);
 	const selectedItem = $derived(
 		selection.selectedSlug ? (itemBySlug.get(selection.selectedSlug) ?? null) : null
 	);
-	// Auto-select the first metric in the RAIL's display order — the list the user
-	// actually sees is the one source of ordering now, so the auto-selection and the
-	// first visible row can't disagree. Only families the map can paint are eligible.
-	const firstFamilyKey = $derived(
-		catalogGroups.flatMap((g) => g.metrics).find((m) => familyByKey.has(m.key))?.key ?? null
-	);
-	const firstMetricItem = $derived(
-		firstFamilyKey && familyByKey.has(firstFamilyKey)
-			? defaultGrainOption(familyByKey.get(firstFamilyKey)!).item
-			: null
-	);
+	// Auto-select the first metric the map can actually paint, in the displayed order,
+	// so the auto-selection and the first visible row cannot disagree.
+	const firstMetricItem = $derived(pickableMetrics.find((m) => m.paint)?.paint?.item ?? null);
 
 	function selectFamily(key: string | null): void {
-		const fam = key ? familyByKey.get(key) : null;
-		if (fam) {
-			const opt = defaultGrainOption(fam);
-			selection.selectMetric(opt.item.slug, opt.item.result_set_id ?? null);
+		const metric = key ? metricByKey.get(key) : null;
+		if (metric?.paint) {
+			selection.selectMetric(metric.paint.item.slug, metric.paint.item.result_set_id ?? null);
 		}
 	}
 	// No raw-count default: auto-select the first computed indicator when nothing
@@ -660,20 +632,15 @@
 			selection.selectMetric(first.slug, first.result_set_id ?? null);
 		}
 	});
-	// The geometry layer to paint: the selected indicator's grain, else grid_cell.
-	const grain = $derived<'grid_cell' | 'sample_point'>(
-		selectedItem?.result_grain === 'sample_point' ? 'sample_point' : 'grid_cell'
-	);
-	// Default the distribution chart per grain (violin reads dense per-point
-	// metrics better than bars); re-defaults on a grain change, the toggle overrides.
-	let lastGrain: string | null = null;
-	$effect(() => {
-		const g = grain;
-		if (g !== lastGrain) {
-			lastGrain = g;
-			selection.setChartKind(g === 'sample_point' ? 'violin' : 'hist');
-		}
-	});
+	// The geometry layer to paint. `grid_cell` is the portal's only map grain — the
+	// choropleth surface — so this is a constant rather than a per-metric choice. It
+	// stays named because the map, the tile lookup and the frame all key off it.
+	//
+	// A per-grain chart default (violin for dense point metrics, bars otherwise) used
+	// to sit here. It is gone with the grain it switched on: `ResultsSelection` already
+	// defaults `chartKind` to 'hist' and re-sets it on `reset()`, so the effect could
+	// only ever have written the value already there.
+	const grain = 'grid_cell' as const;
 
 	// The manifest entry for the painted grain — where the map gets its tile URLs and
 	// zoom range. Geometry is no longer fetched here at all: it is the same immutable
@@ -718,6 +685,33 @@
 		(ready && regionLayer.isPending) || (regionPreviewEnabled && regionPreview.isPending)
 	);
 	const valuesQuery = resultValuesQuery(projectId, () => selection.selectedResultSetId);
+	// The city figure is READ, never recomputed. The pipeline already produced it as a
+	// region-grain indicator — a coverage-weighted population mean — and the browser
+	// averaging the painted grid instead gave a different, wrong number: an unweighted
+	// mean over map squares counts a sparse cell the same as a dense one. Aggregation
+	// belongs to the compute layer; this tier only formats.
+	//
+	// Gated on the metric actually having a city figure, so it never fires for one that
+	// has none. A region result set holds exactly one row.
+	const cityValueQuery = resultValuesQuery(
+		projectId,
+		() => currentMetric?.kpi?.item.result_set_id ?? null
+	);
+	const cityValue = $derived.by(() => {
+		const kpi = currentMetric?.kpi;
+		const data = cityValueQuery.data;
+		if (!kpi || !data || data.result_set_id !== kpi.item.result_set_id) return null;
+		const [value] = Object.values(data.values).filter(
+			(v): v is number => typeof v === 'number' && Number.isFinite(v)
+		);
+		if (value === undefined) return null;
+		return {
+			value,
+			label: currentMetric!.label,
+			unitLabel: currentMetric!.unitLabel,
+			basisNote: kpi.basisNote
+		};
+	});
 	// Commit a new painted frame ONLY when the selected metric is fully ready: its values
 	// (for this result_set) AND its grain's geometry, both settled. Until then `view`
 	// keeps the previous frame on screen, so every switch (same- OR cross-grain) and
@@ -763,14 +757,18 @@
 	const values = $derived(
 		frame ? Object.values(frame.valueById).filter((v) => emptyBelow == null || v >= emptyBelow) : []
 	);
-	const paintedGrain = $derived<'grid_cell' | 'sample_point'>(frame?.grain ?? grain);
+	const paintedGrain = $derived<'grid_cell'>(frame?.grain ?? grain);
 	const paintedLabel = $derived(
 		(frame
-			? (renderableFamilies.find((f) => f.options.some((o) => o.item.slug === frame.item.slug))
-					?.name ?? frame.item.name)
+			? (pickableMetrics.find((m) => m.paint?.item.slug === frame.item.slug)?.label ??
+				frame.item.name)
 			: '') || ''
 	);
-	const paintedUnit = $derived(frame?.item.unit ?? '');
+	const paintedUnit = $derived(
+		frame
+			? (pickableMetrics.find((m) => m.paint?.item.slug === frame.item.slug)?.unitLabel ?? '')
+			: ''
+	);
 
 	// One scale shared by map + legend + chart: the shared client classifier over the
 	// PAINTED frame's values, honouring the same method + class count + palette prefs as
@@ -783,13 +781,11 @@
 		)
 	);
 
-	const metricLabel = $derived(currentFamily?.name ?? selectedItem?.name ?? '');
-	const metricUnit = $derived(selectedItem?.unit ?? '');
-	const metricCaption = $derived(
-		!selectedItem
-			? ''
-			: `per ${grain.replace('_', ' ')}${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
-	);
+	const metricLabel = $derived(currentMetric?.label ?? selectedItem?.name ?? '');
+	// The reader-facing phrase, never the catalog token. Panels and the map tooltip
+	// print this straight — `selectedItem.unit` here is what put "52 percent_0_100"
+	// under every hovered feature.
+	const metricUnit = $derived(currentMetric?.unitLabel ?? '');
 
 	// The single prop every panel receives. GETTERS, not a snapshot: each access
 	// re-reads the `$derived` above, so panels stay reactive without this file
@@ -799,11 +795,14 @@
 		get projectId() {
 			return projectStore.id;
 		},
-		get catalogGroups() {
-			return catalogGroups;
+		get metrics() {
+			return pickableMetrics;
 		},
 		get selectedFamilyKey() {
-			return currentFamily?.key ?? null;
+			return currentMetric?.key ?? null;
+		},
+		get selectedMetric() {
+			return currentMetric;
 		},
 		get selectedItem() {
 			return selectedItem;
@@ -822,11 +821,11 @@
 		get metricUnit() {
 			return metricUnit;
 		},
-		get metricCaption() {
-			return metricCaption;
-		},
 		get metricLoading() {
 			return metricLoading;
+		},
+		get cityValue() {
+			return cityValue;
 		},
 		get values() {
 			return values;
@@ -939,7 +938,7 @@
 			<div
 				class="relative min-h-0 w-full min-w-0 flex-1"
 				data-tour={TOUR_ANCHORS.map}
-				{...{ [TOUR_RESULTS_ATTR]: viewableItems.length > 0 }}
+				{...{ [TOUR_RESULTS_ATTR]: pickableMetrics.some((m) => m.paint) }}
 			>
 				<!-- A failure explains itself WITHOUT taking the surface: the map keeps
 					 working while the banner names what broke and routes to the full

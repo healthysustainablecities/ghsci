@@ -2,7 +2,7 @@
 // /indicators page renders. Indicators carry a free-form `category` from the
 // catalog; this maps each known category to an ordered, labelled, iconned family
 // so ordering/labels live in one place (not scattered across the page markup).
-import { Users, LayoutGrid, MapPin, Footprints, Layers, Boxes } from '@lucide/svelte';
+import { Users, LayoutGrid, Waypoints, MapPin, Footprints, Layers, Boxes } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import { rankIn } from '$lib/utils';
 
@@ -11,33 +11,28 @@ import { rankIn } from '$lib/utils';
 export const FAMILY_ORDER = [
 	'population',
 	'density',
+	'urban_form',
 	'accessibility',
 	'walkability',
 	'aggregation'
 ] as const;
 
-type FamilyMeta = { label: string; icon: Component; blurb?: string };
+// `blurb` used to sit here too — written on five entries and read by nothing.
+type FamilyMeta = { label: string; icon: Component };
 
-export const FAMILY_META: Record<string, FamilyMeta> = {
-	population: { label: 'Population', icon: Users, blurb: 'People and population density' },
-	density: { label: 'Density', icon: LayoutGrid, blurb: 'Neighbourhood densities' },
-	accessibility: {
-		label: 'Accessibility',
-		icon: MapPin,
-		blurb: 'Distance and access to destinations'
-	},
-	walkability: { label: 'Walkability', icon: Footprints, blurb: 'Composite walkability scores' },
-	aggregation: { label: 'Aggregations', icon: Layers, blurb: 'Grid- and city-level rollups' },
+// Not exported: the three accessors below are the whole interface, and exposing the
+// table invited a second lookup path that could disagree with `familyKey`'s fallback.
+const FAMILY_META: Record<string, FamilyMeta> = {
+	population: { label: 'Population', icon: Users },
+	density: { label: 'Density', icon: LayoutGrid },
+	// The catalog's `urban_form` category: study-area extent, street intersections,
+	// sample-point counts. Without this entry `familyKey` sent all six to `other`,
+	// so the headline city stats rendered in an unlabelled bucket sorted last.
+	urban_form: { label: 'Urban form', icon: Waypoints },
+	accessibility: { label: 'Accessibility', icon: MapPin },
+	walkability: { label: 'Walkability', icon: Footprints },
+	aggregation: { label: 'Aggregations', icon: Layers },
 	other: { label: 'Other', icon: Boxes }
-};
-
-/** Human labels for the spatial grains a metric is materialized at (finest →
- *  coarsest). Shared by the Indicators page (grain children) and the Results
- *  explorer's grain selector. */
-export const GRAIN_LABELS: Record<string, string> = {
-	sample_point: 'Sample points',
-	grid_cell: 'Grid',
-	region: 'City'
 };
 
 /** Map a catalog `category` to its family key (the `other` bucket for null/unknown). */

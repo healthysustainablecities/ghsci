@@ -19,9 +19,20 @@
 			Select an indicator to view its spatial distribution.
 		</p>
 	{:else}
-		<div>
+		<!-- Label, then the plain-language summary, then the unit and the surface it is
+			 read at. The summary is the one place the full sentence lands — the picker
+			 truncates it to a single line. -->
+		<div class="space-y-1">
 			<p class="text-sm font-medium">{workspace.metricLabel}</p>
-			<p class="text-muted-foreground text-xs">{workspace.metricCaption}</p>
+			{#if workspace.selectedMetric}
+				<p class="text-muted-foreground text-xs">{workspace.selectedMetric.summary}</p>
+				<p class="text-muted-foreground text-[11px]">
+					{workspace.selectedMetric.unitLabel}
+					{#if workspace.selectedMetric.paint}
+						· {workspace.selectedMetric.paint.grainLabel}
+					{/if}
+				</p>
+			{/if}
 		</div>
 
 		{#if workspace.metricLoading}

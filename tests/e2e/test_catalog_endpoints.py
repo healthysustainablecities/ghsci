@@ -71,23 +71,51 @@ def test_loaders_endpoint_lists_registered_loaders(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_metrics_endpoint_lists_metric_families(client: TestClient) -> None:
+def test_metrics_endpoint_publishes_portal_grains_with_copy(
+    client: TestClient,
+) -> None:
+    """The portal catalog over the wire: portal grains only, dressed in reader copy.
+
+    The registry is the source for structure and ``_metric_labels`` for wording; this
+    checks the two arrive joined, ordered, and free of the sample-point grain."""
     response = client.get("/api/v1/catalog/metrics")
     assert response.status_code == 200
-    families = {item["key"]: item for item in response.json()["items"]}
+    items = response.json()["items"]
+    metrics = {item["key"]: item for item in items}
 
-    # An access metric spans three grains and defaults to the choropleth grain.
-    access = families["sp_access_fresh_food_market_score"]
-    assert access["default_grain"] == "grid_cell"
+    # An access metric publishes its map surface and its city figure — never the
+    # sample-point producer they are both derived from.
+    access = metrics["sp_access_fresh_food_market_score"]
     assert [(g["grain"], g["slug"]) for g in access["grains"]] == [
-        ("sample_point", "sp_access_fresh_food_market_score"),
         ("grid_cell", "pct_access_500m_fresh_food_market_score"),
         ("region", "pop_pct_access_500m_fresh_food_market_score"),
     ]
+    # Copy a reader can act on: the concept, the 500 m threshold, the unit in words.
+    assert access["label"] == "Access to a fresh food market"
+    assert "500 m" in access["summary"]
+    assert access["unit_label"] == "% with access"
+    assert access["topic_label"] == "Access to destinations"
+    # The city figure states how it was formed — the panel renders this instead of a
+    # row count, so it has to travel with the grain.
+    region = next(g for g in access["grains"] if g["grain"] == "region")
+    assert region["label"] == "Whole city"
+    assert "weighted by where people live" in region["basis_note"]
+
     # Population density groups two direct grains via its explicit tag.
-    assert [g["grain"] for g in families["population_density"]["grains"]] == [
+    assert [g["grain"] for g in metrics["population_density"]["grains"]] == [
         "grid_cell",
         "region",
     ]
+
+    # Compute intermediates are not portal objects.
+    assert not [k for k in metrics if k.startswith("sp_distance_")]
+    assert not [
+        g for item in items for g in item["grains"] if g["grain"] == "sample_point"
+    ]
+
+    # The raw topic key is deliberately absent: the backend has already sorted, so a
+    # client groups on the heading it renders.
+    assert "topic" not in access
+
     assert response.headers["cache-control"] == "public, max-age=300, must-revalidate"
     assert response.headers["etag"].startswith('"')

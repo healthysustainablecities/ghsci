@@ -99,15 +99,18 @@ function wireGet(
 		values?: Record<string, number>;
 		valuesByRsid?: Record<string, Record<string, number>>;
 		valuesPromiseByRsid?: Record<string, Promise<Record<string, number>>>;
-		// Metric families backing /catalog/metrics. Defaults to one singleton family
-		// per indicator (each indicator is its own metric); pass explicitly to group
-		// several grains under one family (exercises the grain selector).
+		// Published metrics backing /catalog/metrics. Defaults to one singleton metric
+		// per indicator; pass explicitly to put a map surface and a city figure under
+		// one metric. Shape must match `PublishedMetric` — a mock that drifts from the
+		// real payload is how a page-level suite goes green against a contract the
+		// server no longer serves.
 		families?: {
 			key: string;
-			name: string;
-			category: string | null;
-			default_grain: string;
-			grains: { grain: string; slug: string }[];
+			label: string;
+			summary: string;
+			unit_label: string;
+			topic_label: string;
+			grains: { grain: string; slug: string; label: string; basis_note: string }[];
 		}[];
 		// The shared validity verdict. Only current results (or the last published
 		// generation during indicator recomputation) are consumable.
@@ -169,16 +172,27 @@ function wireGet(
 				error: undefined
 			});
 		}
-		// Metric families (the consumption projection the picker + grain selector read).
+		// The published metric catalog the picker reads.
 		if (path.endsWith('/catalog/metrics')) {
 			const families =
 				opts.families ??
 				(opts.indicators ?? []).map((it) => ({
 					key: it.slug as string,
-					name: it.name as string,
-					category: (it.category ?? null) as string | null,
-					default_grain: it.result_grain as string,
-					grains: [{ grain: it.result_grain as string, slug: it.slug as string }]
+					label: it.name as string,
+					summary: `What ${it.name} measures.`,
+					unit_label: 'units',
+					topic_label: 'Access to destinations',
+					grains: [
+						{
+							grain: it.result_grain as string,
+							slug: it.slug as string,
+							label: it.result_grain === 'region' ? 'Whole city' : 'Map grid',
+							basis_note:
+								it.result_grain === 'region'
+									? 'Averaged across the whole city, weighted by where people live.'
+									: 'Averaged across the sample points inside each map square.'
+						}
+					]
 				}));
 			return Promise.resolve({ data: { items: families }, error: undefined });
 		}
@@ -553,10 +567,11 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 });
 
 test('switching metrics keeps the previous map frame (dimmed) + shows loading, then swaps atomically', async () => {
-	// Two computed grid_cell metrics. The auto-selected one (intersection_density sorts
-	// first in the catalog family order) loads immediately; the switch TARGET
-	// (population density) is delayed so we can observe the switch window. Regression
-	// for: during a switch the map must NOT blank and the legend must NOT collapse — the
+	// Two computed grid_cell metrics. Auto-selection follows the CATALOG's order (the
+	// backend sorts by topic then label, and the page renders that order verbatim), so
+	// the first listed metric is the one selected; it loads immediately, while the
+	// switch TARGET is delayed so we can observe the switch window. Regression for:
+	// during a switch the map must NOT blank and the legend must NOT collapse — the
 	// previous frame stays (dimmed) — AND the loading card must still show so the user
 	// always sees a new indicator is loading.
 	const densityItem2: ListItem = {
@@ -570,7 +585,7 @@ test('switching metrics keeps the previous map frame (dimmed) + shows loading, t
 		resolvePop = resolve;
 	});
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [densityItem, densityItem2],
+		indicators: [densityItem2, densityItem], // intersection density first ⇒ auto-selected
 		valuesByRsid: { 'rs-2': { c0: 5, c1: 9 } }, // intersection density (auto-selected)
 		valuesPromiseByRsid: { 'rs-1': delayedPop } // population density (switch target)
 	});
@@ -603,10 +618,11 @@ test('switching metrics keeps the previous map frame (dimmed) + shows loading, t
 		.toHaveAttribute('aria-busy', 'false');
 });
 
-test('a multi-grain metric collapses to one entry and uses its configured default grain', async () => {
-	// "Access to fresh food market" exists at sample_point AND grid_cell. The catalog
-	// projection groups them into one family, so the picker shows ONE entry and a grain
-	// selector switches between them — instead of two confusing per-grain rows.
+test('a metric published at two grains is one entry, and the map paints the grid one', async () => {
+	// "Access to fresh food market" is published as a map surface (grid) AND a city
+	// figure (region). One picker entry, under its plain-language label — not two rows
+	// named after the slugs behind them. The map paints the grid member; the region
+	// member is the City summary's, not a competing map option.
 	const gridAccess: ListItem = {
 		...densityItem,
 		slug: 'pct_access_500m_fresh_food_market_score',
@@ -615,44 +631,55 @@ test('a multi-grain metric collapses to one entry and uses its configured defaul
 		result_grain: 'grid_cell',
 		result_set_id: 'rs-grid'
 	};
-	const spAccess: ListItem = {
+	const regionAccess: ListItem = {
 		...densityItem,
-		slug: 'sp_access_fresh_food_market_score',
-		name: 'Sample-point access to fresh food market',
-		category: 'accessibility',
-		result_grain: 'sample_point',
-		result_set_id: 'rs-sp'
+		slug: 'pop_pct_access_500m_fresh_food_market_score',
+		name: 'Population-weighted regional access to fresh food market',
+		category: 'aggregation',
+		result_grain: 'region',
+		result_set_id: 'rs-region'
 	};
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [gridAccess, spAccess],
+		indicators: [gridAccess, regionAccess],
 		families: [
 			{
 				key: 'sp_access_fresh_food_market_score',
-				name: 'Access to fresh food market',
-				category: 'accessibility',
-				default_grain: 'grid_cell',
+				label: 'Access to a fresh food market',
+				summary: 'People living within a 500 m walk of a fresh food market.',
+				unit_label: '% with access',
+				topic_label: 'Access to destinations',
 				grains: [
-					{ grain: 'sample_point', slug: 'sp_access_fresh_food_market_score' },
-					{ grain: 'grid_cell', slug: 'pct_access_500m_fresh_food_market_score' }
+					{
+						grain: 'grid_cell',
+						slug: 'pct_access_500m_fresh_food_market_score',
+						label: 'Map grid',
+						basis_note: 'Averaged across the sample points inside each map square.'
+					},
+					{
+						grain: 'region',
+						slug: 'pop_pct_access_500m_fresh_food_market_score',
+						label: 'Whole city',
+						basis_note: 'Averaged across the whole city, weighted by where people live.'
+					}
 				]
 			}
 		],
-		valuesByRsid: { 'rs-grid': { c0: 10, c1: 20 }, 'rs-sp': { c0: 1, c1: 2, c2: 3 } }
+		valuesByRsid: { 'rs-grid': { c0: 10, c1: 20 }, 'rs-region': { r0: 62 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('results-map');
 
-	// One picker entry (the clean family name); defaults to the choropleth grain.
-	await expect.element(map).toHaveAttribute('data-metric-label', 'Access to fresh food market');
+	// One picker entry, carrying the editorial label rather than either slug's name.
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Access to a fresh food market');
 	await expect.element(map).toHaveAttribute('data-grain', 'grid_cell');
 	await expect.element(map).toHaveAttribute('data-value-count', '2');
 
 	// Grain is implementation/configuration detail in this compact workspace; no
 	// second selector competes with the indicator picker.
-	expect(screen.getByRole('button', { name: 'Sample points' }).query()).toBeNull();
+	expect(screen.getByRole('button', { name: 'Whole city' }).query()).toBeNull();
 });
 
-test('region grains stay out of the map selector and city summary uses the map surface', async () => {
+test('region grains stay out of the map selector, and the city summary READS the stored city value', async () => {
 	const gridAccess: ListItem = {
 		...densityItem,
 		slug: 'pct_access_500m_x_score',
@@ -674,12 +701,23 @@ test('region grains stay out of the map selector and city summary uses the map s
 		families: [
 			{
 				key: 'access_x',
-				name: 'Access to X',
-				category: 'accessibility',
-				default_grain: 'grid_cell',
+				label: 'Access to X',
+				summary: 'People living within a 500 m walk of an X.',
+				unit_label: '% with access',
+				topic_label: 'Access to destinations',
 				grains: [
-					{ grain: 'grid_cell', slug: 'pct_access_500m_x_score' },
-					{ grain: 'region', slug: 'pop_pct_access_500m_x_score' }
+					{
+						grain: 'grid_cell',
+						slug: 'pct_access_500m_x_score',
+						label: 'Map grid',
+						basis_note: 'Averaged across the sample points inside each map square.'
+					},
+					{
+						grain: 'region',
+						slug: 'pop_pct_access_500m_x_score',
+						label: 'Whole city',
+						basis_note: 'Averaged across the whole city, weighted by where people live.'
+					}
 				]
 			}
 		],
@@ -692,54 +730,121 @@ test('region grains stay out of the map selector and city summary uses the map s
 	await expect.element(map).toHaveAttribute('data-grain', 'grid_cell');
 	await expect.element(map).toHaveAttribute('data-value-count', '2');
 
-	// Region is not a map-grain option. City summary derives one explicit aggregate
-	// from the selected grid surface instead of mixing a separate region result into
-	// the distribution control.
-	expect(screen.getByRole('button', { name: 'City' }).query()).toBeNull();
+	// Region is not a map-grain option — it has a different role, not a competing one.
+	expect(screen.getByRole('button', { name: 'Whole city' }).query()).toBeNull();
+
+	// The city figure is the STORED region result (82), not an average of the painted
+	// grid. The unweighted mean of the grid values here would be 15 — that number was
+	// what the panel used to show, and it disagreed with the pipeline's own
+	// population-weighted answer. Seeing 82 rather than 15 is the whole fix.
 	await screen.getByRole('tab', { name: 'City summary' }).click();
-	await expect.element(screen.getByTestId('city-summary-panel')).toHaveTextContent('15');
+	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('82');
 	await expect
 		.element(screen.getByTestId('city-summary-panel'))
-		.toHaveTextContent(/unweighted mean across 2 grid cells/i);
+		.toHaveTextContent(/weighted by where people live/i);
+	await expect
+		.element(screen.getByTestId('city-summary-panel'))
+		.not.toHaveTextContent(/unweighted mean/i);
+});
+
+test('a map-only metric says it has no citywide figure rather than inventing one', async () => {
+	// Substituting an average of the map surface is exactly the wrong number this panel
+	// stopped showing, so "no city figure" has to be a state the UI can express.
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
+	await screen.getByRole('tab', { name: 'City summary' }).click();
+	await expect
+		.element(screen.getByTestId('city-summary-panel'))
+		.toHaveTextContent(/no citywide figure/i);
+	expect(screen.getByTestId('city-value').query()).toBeNull();
 });
 
 test('a recompute repoints the selected metric at the new result_set (no reload needed)', async () => {
 	// Regression: after an indicator recompute the SAME slug gets a NEW result_set
 	// id; the page must follow it (the values endpoint is keyed by id) instead of
 	// painting the stale result set until a manual reload.
+	// The metric carries a city figure too, so the repoint is observable on BOTH
+	// surfaces: the painted grid and the stored city value each follow their own new
+	// result_set id.
 	const client = new QueryClient();
+	const cityItemForDensity: ListItem = {
+		...densityItem,
+		slug: 'pop_density_city',
+		name: 'Population density (city)',
+		result_grain: 'region',
+		result_set_id: 'rs-city-1'
+	};
+	const cityFamily = () => ({
+		key: 'population_density',
+		label: 'Population density',
+		summary: 'How many people live in each part of the city.',
+		unit_label: 'people per km²',
+		topic_label: 'Density and street connectivity',
+		grains: [
+			{
+				grain: 'grid_cell',
+				slug: 'population_per_sqkm',
+				label: 'Map grid',
+				basis_note: 'Measured directly for this area, not averaged from smaller ones.'
+			},
+			{
+				grain: 'region',
+				slug: 'pop_density_city',
+				label: 'Whole city',
+				basis_note: 'Averaged across the whole city, weighted by where people live.'
+			}
+		]
+	});
+	const allValues = {
+		'rs-1': { c0: 1000, c1: 3000 },
+		'rs-2': { c0: 5, c1: 7 },
+		'rs-city-1': { r0: 1900 },
+		'rs-city-2': { r0: 42 }
+	};
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [densityItem], // result_set_id 'rs-1'
-		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-2': { c0: 5, c1: 7 } }
+		indicators: [densityItem, cityItemForDensity], // rs-1 / rs-city-1
+		families: [cityFamily()],
+		valuesByRsid: allValues
 	});
 	const screen = render(Harness, { client });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
+	await screen.getByRole('tab', { name: 'City summary' }).click();
+	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('1.9k');
 
-	// Recompute: same slug, NEW result_set id. Re-wire the listing + invalidate it
+	// Recompute: same slugs, NEW result_set ids. Re-wire the listing + invalidate it
 	// (the app-shell completion bridge does this invalidation in production).
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [{ ...densityItem, result_set_id: 'rs-2' }],
-		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-2': { c0: 5, c1: 7 } }
+		indicators: [
+			{ ...densityItem, result_set_id: 'rs-2' },
+			{ ...cityItemForDensity, result_set_id: 'rs-city-2' }
+		],
+		families: [cityFamily()],
+		valuesByRsid: allValues
 	});
 	await client.invalidateQueries({ queryKey: ['project-indicators', 'p1'] });
 
-	// The page repoints to rs-2 automatically — no manual reload. Its city summary
-	// reads the replacement values (mean 6), not the old generation (mean 2000).
-	await screen.getByRole('tab', { name: 'City summary' }).click();
-	await expect.element(screen.getByTestId('city-summary-panel')).toHaveTextContent('6');
+	// The page repoints to the new generation automatically — no manual reload. The
+	// city figure follows its own new result set (42), not the old one (1900).
+	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('42');
 });
 
-test('a sample_point metric defaults the distribution chart to violin', async () => {
+test('a sample-point-only metric is not offered at all', async () => {
+	// Replaces "a sample_point metric defaults the distribution chart to violin".
+	// Sample-point results are compute intermediates — the reference tool publishes at
+	// city and grid scale only — so they are not portal objects and the per-grain chart
+	// default they used to drive is unreachable. The page stays put rather than
+	// offering a metric it cannot paint.
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [samplePointItem],
 		valuesByRsid: { 'rs-sp': { c0: 100, c1: 250, c2: 600 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	// The sole sample-point indicator is auto-selected and the simplified plot
-	// keeps its appropriate default without exposing permanent chart chrome.
-	await expect
-		.element(screen.getByTestId('distribution-chart'))
-		.toHaveAttribute('data-kind', 'violin');
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
+	expect(goto).not.toHaveBeenCalled();
 });
 
 test('region-grain-only indicators → an unpainted map, not a redirect', async () => {
@@ -756,17 +861,23 @@ test('region-grain-only indicators → an unpainted map, not a redirect', async 
 });
 
 test('the rail uses a compact selector rather than an always-on catalog', async () => {
+	const intersections: ListItem = {
+		...densityItem,
+		slug: 'local_nh_intersection_density',
+		name: 'Neighbourhood street connectivity',
+		result_set_id: 'rs-2'
+	};
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [densityItem, samplePointItem],
+		indicators: [densityItem, intersections],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('indicator-selector')).toBeInTheDocument();
 	expect(screen.getByTestId('indicators-catalog').query()).toBeNull();
-	// The list is revealed only on demand.
-	expect(screen.getByText(/distance to fresh food/i).query()).toBeNull();
+	// The list is revealed only on demand — the unselected metric is not on screen.
+	expect(screen.getByText(/street connectivity/i).query()).toBeNull();
 	await screen.getByRole('button', { name: 'Select indicator' }).click();
-	await expect.element(screen.getByText(/distance to fresh food/i)).toBeInTheDocument();
+	await expect.element(screen.getByText(/street connectivity/i).first()).toBeInTheDocument();
 });
 
 // Reading the inputs an indicator was computed from means getting the indicator
