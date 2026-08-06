@@ -115,7 +115,7 @@ faster orientation to the codebase.
 | [docs/architecture/08_INDICATOR_AUTHORING.md](docs/architecture/08_INDICATOR_AUTHORING.md) | Adding or changing an indicator |
 | [docs/architecture/15_TESTING.md](docs/architecture/15_TESTING.md) | Test tiers and what belongs in each |
 | [docs/adr/](docs/adr/) | Architecture decision records |
-| [TESTING.md](TESTING.md) | Closed-beta task script for evaluators (not the developer test guide) |
+| [TESTING.md](TESTING.md) | What we ask of closed-beta evaluators (not the developer test guide) |
 | [CHANGELOG.md](CHANGELOG.md) | One line per deployed build, keyed by `code_version` |
 
 ---

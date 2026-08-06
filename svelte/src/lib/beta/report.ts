@@ -28,8 +28,6 @@ const MAIL_TEMPLATE = [
 	'',
 	'Type of report — bug / confusion / missing / methodology / idea:',
 	'',
-	'Task from TESTING.md (a number, or "none"):',
-	'',
 	'What you were trying to do — the goal, not the clicks:',
 	'',
 	'What you expected to happen:',

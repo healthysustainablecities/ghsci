@@ -311,4 +311,4 @@ docker image rm ghsci
 - [`README.md`](README.md) — what GHSCI is and how it is put together
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — running it on a server, with HTTPS
 - [`docs/architecture/README.md`](docs/architecture/README.md) — how it works inside
-- [`TESTING.md`](TESTING.md) — the closed-beta task script for evaluators
+- [`TESTING.md`](TESTING.md) — what we ask of closed-beta evaluators

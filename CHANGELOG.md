@@ -10,6 +10,17 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Closed beta split into two rounds. Round 1 (running) is unscripted: no task list,
+  no questionnaire, free-text reports by email or GitHub issue, triage and the weekly
+  digest unchanged. The instrumented evaluation — GQM table, SEQ, SUS, CIT, think-aloud
+  — is preserved in `FEEDBACK.md` as round 2 and explicitly not running, because fixed
+  instruments are only worth their norms if the wording stays frozen across the builds
+  being compared, and round 1 is expected to change the workflows they would measure.
+  `TESTING.md` rewritten for round 1; the invitation no longer links a document inside
+  the private repository, no longer describes a landing screen that only the first
+  tester on a shared instance sees, and states the deadline, the do-not-forward rule
+  and how reports are attributed. The `TESTING.md` task number is dropped from the
+  issue form and the mail template.
 - Documentation pass: `INSTALL.md` covering both install routes, a rewritten
   `README.md`, and a `Dockerfile` / `compose.yaml` optional container build
   (source install remains the supported path). `CONFIGURATION_REFERENCE.md`
