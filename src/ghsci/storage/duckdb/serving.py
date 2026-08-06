@@ -67,6 +67,7 @@ class DuckdbServingRepository:
         self,
         *,
         indicator_slug: str,
+        network_mode: str,
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
@@ -81,9 +82,10 @@ class DuckdbServingRepository:
                 "       quality_flag, computed_at "
                 "FROM serving.indicator_result_current_v "
                 "WHERE indicator_slug = ? AND scenario_id IS NULL "
+                "AND network_mode = ? "
                 "ORDER BY computed_at, feature_id"
             )
-            params: list[Any] = [indicator_slug]
+            params: list[Any] = [indicator_slug, network_mode]
         else:
             sql = (
                 "SELECT feature_id, indicator_slug, result_set_id, "
@@ -91,9 +93,10 @@ class DuckdbServingRepository:
                 "       quality_flag, computed_at "
                 "FROM serving.indicator_result_current_v "
                 "WHERE indicator_slug = ? AND scenario_id = ? "
+                "AND network_mode = ? "
                 "ORDER BY computed_at, feature_id"
             )
-            params = [indicator_slug, str(scenario_id)]
+            params = [indicator_slug, str(scenario_id), network_mode]
 
         rows = self._con.execute(sql, params).fetchall()
         out = [
@@ -101,6 +104,7 @@ class DuckdbServingRepository:
                 feature_id=FeatureId(r[0]),
                 indicator_slug=r[1],
                 result_set_id=IndicatorResultSetId(r[2]),
+                network_mode=network_mode,
                 value_numeric=r[3],
                 value_text=r[4],
                 value_json=json.loads(r[5]) if isinstance(r[5], str) else r[5],
@@ -126,6 +130,7 @@ class DuckdbServingRepository:
         *,
         indicator_slug: str,
         scenario_id: ScenarioId,
+        network_mode: str,
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ServingComparisonRow]:
@@ -135,10 +140,10 @@ class DuckdbServingRepository:
             "       baseline_value_numeric, scenario_value_numeric, "
             "       baseline_value_json, scenario_value_json, delta_numeric "
             "FROM serving.indicator_result_compare_v "
-            "WHERE indicator_slug = ? AND scenario_id = ? "
+            "WHERE indicator_slug = ? AND scenario_id = ? AND network_mode = ? "
             "ORDER BY feature_id"
         )
-        params: list[Any] = [indicator_slug, str(scenario_id)]
+        params: list[Any] = [indicator_slug, str(scenario_id), network_mode]
         rows = self._con.execute(sql, params).fetchall()
         out = [
             ServingComparisonRow(

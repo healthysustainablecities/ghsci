@@ -27,7 +27,7 @@ from ghsci._hashing import canonical_digest
 from ghsci._params import validate_params
 from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import InputResolver
-from ghsci.indicators._result_writer import to_persisted_rows
+from ghsci.indicators._result_writer import iter_persisted_rows
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorContext
@@ -90,6 +90,7 @@ class IndicatorWorker:
         """
         kernel = self._registry.get(slug)
         spec: IndicatorSpec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+        effective_task_id = task_id or TaskId(uuid4())
 
         params = self._validate_params(spec, parameters_json or {})
         # Persist + fingerprint use the JSON-serialisable form of the params; the
@@ -137,7 +138,11 @@ class IndicatorWorker:
 
         rs = self._backend.indicator_result.open_result_set(
             indicator_slug=slug,
-            task_run_id=task_id or TaskId(uuid4()),
+            # main's parameter rename (task_id -> task_run_id), with the id
+            # hoisted at the top of the method rather than minted here: the
+            # context, the result set and the error lineage must all name the
+            # same task.
+            task_run_id=effective_task_id,
             scenario_id=scenario_id,
             network_mode=network_mode,
             config_snapshot_id=self._config_snapshot_id,
@@ -147,19 +152,24 @@ class IndicatorWorker:
             code_version=self._code_version,
         )
 
+        phase = "build_context"
         try:
-            ctx = self._build_context(spec, rs.id, scenario_id, network_mode)
+            ctx = self._build_context(
+                spec, rs.id, effective_task_id, scenario_id, network_mode
+            )
+            phase = "kernel"
             kernel_inputs = {
                 alias: resolved.data for alias, resolved in resolved_inputs.items()
             }
-            kernel_rows = list(kernel(ctx, kernel_inputs, params))
-            persisted_rows = to_persisted_rows(spec, rs.id, kernel_rows)
+            kernel_rows = kernel(ctx, kernel_inputs, params)
+            phase = "persist_results"
+            persisted_rows = iter_persisted_rows(spec, rs.id, kernel_rows)
             return self._backend.indicator_result.write_results_and_complete(
                 rs.id,
                 persisted_rows,
                 completed_at=datetime.now(UTC),
             )
-        except Exception:
+        except Exception as exc:
             # Best-effort: a failure marking the set failed must not replace
             # the kernel's exception (the task row records the root cause);
             # reconciliation flips any leftover ``running`` set on next open.
@@ -168,6 +178,15 @@ class IndicatorWorker:
                     rs.id,
                     status="failed",
                     completed_at=datetime.now(UTC),
+                    lineage_json={
+                        "error": {
+                            "type": type(exc).__name__,
+                            "message": str(exc),
+                            "indicator_slug": slug,
+                            "task_id": str(effective_task_id),
+                            "phase": phase,
+                        }
+                    },
                 )
             except Exception:
                 _log.exception(
@@ -195,12 +214,13 @@ class IndicatorWorker:
         self,
         spec: IndicatorSpec,
         result_set_id: IndicatorResultSetId,
+        task_id: TaskId,
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
     ) -> IndicatorContext:
         return IndicatorContext(
             project_id=self._project_id,
-            task_id=TaskId(uuid4()),
+            task_id=task_id,
             result_set_id=result_set_id,
             indicator_slug=spec.slug,
             code_version=self._code_version,

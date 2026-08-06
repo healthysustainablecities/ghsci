@@ -32,7 +32,11 @@ from ghsci.storage.duckdb._shared import (
     validate_feature_ids_exist,
 )
 from ghsci.storage.duckdb.transactions import atomic
-from ghsci.storage.errors import DuplicateRunError, NotFoundError
+from ghsci.storage.errors import (
+    DuplicateRunError,
+    NotFoundError,
+    PreconditionFailedError,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
@@ -68,6 +72,8 @@ _RESULT_COLUMNS = (
     "value_text, value_json, unit, quality_flag, confidence, "
     "status, lineage_json, computed_at"
 )
+
+_RESULT_WRITE_CHUNK_SIZE = 10_000
 
 
 def _set_from_dict(d: dict[str, Any]) -> IndicatorResultSetRow:
@@ -130,130 +136,64 @@ class DuckdbIndicatorResultRepository:
         source_ingestion_run_id: IngestionRunId | None = None,
         lineage_json: dict[str, Any] | None = None,
     ) -> IndicatorResultSetRow:
-        existing = self.find_active_result_set(
-            indicator_slug=indicator_slug,
-            input_fingerprint=input_fingerprint,
-            scenario_id=scenario_id,
-            network_mode=network_mode,
-        )
-        if existing is not None:
-            raise DuplicateRunError(
-                f"indicator_result_set already exists for slug={indicator_slug!r} "
-                f"fingerprint={input_fingerprint!r} scenario={scenario_id} "
-                f"mode={network_mode}",
-                context={
-                    "indicator_slug": indicator_slug,
-                    "input_fingerprint": input_fingerprint,
-                    "scenario_id": str(scenario_id) if scenario_id else None,
-                    "network_mode": network_mode,
-                    "existing_id": str(existing.id),
-                },
+        with atomic(self._con):
+            existing = self.find_active_result_set(
+                indicator_slug=indicator_slug,
+                input_fingerprint=input_fingerprint,
+                scenario_id=scenario_id,
+                network_mode=network_mode,
             )
+            if existing is not None:
+                raise DuplicateRunError(
+                    f"indicator_result_set already exists for slug={indicator_slug!r} "
+                    f"fingerprint={input_fingerprint!r} scenario={scenario_id} "
+                    f"mode={network_mode}",
+                    context={
+                        "indicator_slug": indicator_slug,
+                        "input_fingerprint": input_fingerprint,
+                        "scenario_id": str(scenario_id) if scenario_id else None,
+                        "network_mode": network_mode,
+                        "existing_id": str(existing.id),
+                    },
+                )
 
-        new_id = uuid4()
-        now = datetime.now(UTC)
-        self._con.execute(
-            f"INSERT INTO curated.indicator_result_set ({_SET_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?)",
-            [
-                str(new_id),
-                indicator_slug,
-                str(task_run_id),
-                str(scenario_id) if scenario_id is not None else None,
-                str(source_ingestion_run_id)
-                if source_ingestion_run_id is not None
-                else None,
-                str(config_snapshot_id),
-                parameters_hash,
-                json.dumps(parameters_json or {}),
-                input_fingerprint,
-                code_version,
-                json.dumps(lineage_json or {}),
-                now,
-                network_mode,
-            ],
-        )
-        return self.get_result_set(IndicatorResultSetId(new_id))
+            new_id = uuid4()
+            now = datetime.now(UTC)
+            self._con.execute(
+                f"INSERT INTO curated.indicator_result_set ({_SET_COLUMNS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?)",
+                [
+                    str(new_id),
+                    indicator_slug,
+                    str(task_run_id),
+                    str(scenario_id) if scenario_id is not None else None,
+                    str(source_ingestion_run_id)
+                    if source_ingestion_run_id is not None
+                    else None,
+                    str(config_snapshot_id),
+                    parameters_hash,
+                    json.dumps(parameters_json or {}),
+                    input_fingerprint,
+                    code_version,
+                    json.dumps(lineage_json or {}),
+                    now,
+                    network_mode,
+                ],
+            )
+            return self.get_result_set(IndicatorResultSetId(new_id))
 
     def write_indicator_results(
         self,
         result_set_id: IndicatorResultSetId,
         rows: Iterable[IndicatorResultRow],
     ) -> int:
-        # Materialize once so we can validate feature_ids before
-        # spending any transaction time.
-        materialized = list(rows)
-
         with atomic(self._con):
-            # Result-set existence check inside the transaction so a
-            # concurrent (logical) delete can't slip between this
-            # check and the inserts. Single-writer-per-project makes
-            # the race theoretical, but the cost of being inside the
-            # transaction is zero.
-            existing = self._con.execute(
-                "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
-                [str(result_set_id)],
-            ).fetchone()
-            if existing is None:
-                raise NotFoundError(str(result_set_id))
-
-            # Application-layer FK validation for feature_id (SQL FK
-            # dropped in migration 0006 — DuckDB v1.x blocks UPDATEs
-            # on FK-referenced parents).
-            validate_feature_ids_exist(
-                self._con,
-                {str(r.feature_id) for r in materialized},
-                entity="indicator_result",
+            self._ensure_result_set_exists(result_set_id)
+            return self._write_indicator_results_iter(
+                result_set_id,
+                rows,
+                chunk_size=_RESULT_WRITE_CHUNK_SIZE,
             )
-
-            # Batched INSERT — the prior per-row execute() loop was
-            # 95% of indicator runtime (~310ms for a 1176-row Family-1
-            # indicator). DuckDB's `executemany` turned out to be
-            # sugar for the same per-row loop; the real win is a
-            # single `INSERT ... VALUES (...), (...), ...` statement.
-            # Benchmark on 1176 rows: per-row loop 295ms, executemany
-            # 294ms, single-VALUES 47ms (6x).
-            #
-            # Chunked at 1000 rows per statement so a million-row write
-            # doesn't push DuckDB into pathological binder behaviour.
-            if not materialized:
-                return 0
-            # Vectorized Arrow ingestion replaces parameterized
-            # VALUES (...), (...) — same speedup as observation /
-            # feature / feature_relationship (3-5x at scale). The
-            # prior comment about "per-row vs single-VALUES" still
-            # applies: this is the next step beyond single-VALUES.
-            rs_id = str(result_set_id)
-            n = len(materialized)
-            bulk_insert_arrow(
-                self._con,
-                relation="_ires_bulk_insert",
-                columns={
-                    "id": [str(uuid4()) for _ in materialized],
-                    "result_set_id": [rs_id] * n,
-                    "feature_id": [str(r.feature_id) for r in materialized],
-                    "value_type": [r.value_type for r in materialized],
-                    "value_numeric": [r.value_numeric for r in materialized],
-                    "value_text": [r.value_text for r in materialized],
-                    "value_json": [
-                        json.dumps(r.value_json) if r.value_json is not None else None
-                        for r in materialized
-                    ],
-                    "unit": [r.unit for r in materialized],
-                    "quality_flag": [r.quality_flag for r in materialized],
-                    "confidence": [r.confidence for r in materialized],
-                    "status": [r.status for r in materialized],
-                    "lineage_json": [
-                        json.dumps(r.lineage_json or {}) for r in materialized
-                    ],
-                    "computed_at": [r.computed_at for r in materialized],
-                },
-                insert_sql=(
-                    f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
-                    f"SELECT {_RESULT_COLUMNS} FROM _ires_bulk_insert"
-                ),
-            )
-        return len(materialized)
 
     def write_results_and_complete(
         self,
@@ -264,13 +204,115 @@ class DuckdbIndicatorResultRepository:
         lineage_json: dict[str, Any] | None = None,
     ) -> IndicatorResultSetRow:
         with atomic(self._con):
-            self.write_indicator_results(result_set_id, rows)
+            self._ensure_result_set_exists(result_set_id)
+            self._write_indicator_results_iter(
+                result_set_id,
+                rows,
+                chunk_size=_RESULT_WRITE_CHUNK_SIZE,
+            )
             return self.complete_result_set(
                 result_set_id,
                 status="succeeded",
                 completed_at=completed_at,
                 lineage_json=lineage_json,
             )
+
+    def _ensure_result_set_exists(self, result_set_id: IndicatorResultSetId) -> None:
+        existing = self._con.execute(
+            "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
+            [str(result_set_id)],
+        ).fetchone()
+        if existing is None:
+            raise NotFoundError(str(result_set_id))
+
+    def _write_indicator_results_iter(
+        self,
+        result_set_id: IndicatorResultSetId,
+        rows: Iterable[IndicatorResultRow],
+        *,
+        chunk_size: int,
+    ) -> int:
+        seen_feature_ids: set[str] = set()
+        chunk: list[IndicatorResultRow] = []
+        written = 0
+        for row in rows:
+            chunk.append(row)
+            if len(chunk) >= chunk_size:
+                written += self._write_indicator_results_chunk(
+                    result_set_id, chunk, seen_feature_ids
+                )
+                chunk = []
+        if chunk:
+            written += self._write_indicator_results_chunk(
+                result_set_id, chunk, seen_feature_ids
+            )
+        return written
+
+    def _write_indicator_results_chunk(
+        self,
+        result_set_id: IndicatorResultSetId,
+        materialized: list[IndicatorResultRow],
+        seen_feature_ids: set[str],
+    ) -> int:
+        duplicate_feature_ids: set[str] = set()
+        for r in materialized:
+            fid = str(r.feature_id)
+            if fid in seen_feature_ids:
+                duplicate_feature_ids.add(fid)
+            else:
+                seen_feature_ids.add(fid)
+        if duplicate_feature_ids:
+            examples = sorted(duplicate_feature_ids)[:5]
+            raise PreconditionFailedError(
+                "indicator_result rows must be unique per "
+                f"(result_set_id, feature_id); duplicate feature_id(s): {examples}",
+                context={
+                    "result_set_id": str(result_set_id),
+                    "duplicate_feature_ids": examples,
+                    "duplicate_count": len(duplicate_feature_ids),
+                },
+            )
+
+        # Application-layer FK validation for feature_id (SQL FK dropped in
+        # migration 0006 because DuckDB v1.x blocks UPDATEs on FK-referenced
+        # parents). Validate each bounded chunk before writing it.
+        validate_feature_ids_exist(
+            self._con,
+            {str(r.feature_id) for r in materialized},
+            entity="indicator_result",
+        )
+
+        rs_id = str(result_set_id)
+        n = len(materialized)
+        bulk_insert_arrow(
+            self._con,
+            relation="_ires_bulk_insert",
+            columns={
+                "id": [str(uuid4()) for _ in materialized],
+                "result_set_id": [rs_id] * n,
+                "feature_id": [str(r.feature_id) for r in materialized],
+                "value_type": [r.value_type for r in materialized],
+                "value_numeric": [r.value_numeric for r in materialized],
+                "value_text": [r.value_text for r in materialized],
+                "value_json": [
+                    json.dumps(r.value_json) if r.value_json is not None else None
+                    for r in materialized
+                ],
+                "unit": [r.unit for r in materialized],
+                "quality_flag": [r.quality_flag for r in materialized],
+                "confidence": [r.confidence for r in materialized],
+                "status": [r.status for r in materialized],
+                "lineage_json": [
+                    json.dumps(r.lineage_json or {}) for r in materialized
+                ],
+                "computed_at": [r.computed_at for r in materialized],
+            },
+            insert_sql=(
+                f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
+                f"SELECT {_RESULT_COLUMNS} FROM _ires_bulk_insert"
+            ),
+        )
+        return n
 
     def complete_result_set(
         self,
