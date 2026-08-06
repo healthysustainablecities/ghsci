@@ -55,6 +55,11 @@ _GLOBAL_DB_COMPANIONS: tuple[tuple[str, Literal["file", "directory"]], ...] = (
     (".tmp", "directory"),
 )
 
+# SQLite WAL mode may leave either sidecar after a crash. They belong to the same
+# control database generation and must be removed with it during a clean-start reset;
+# retaining either while replacing the main file is not a supported recovery path.
+_CONTROL_DB_COMPANIONS: tuple[str, ...] = ("-wal", "-shm")
+
 _CATEGORY_LABELS: dict[str, str] = {
     "downloads": "Downloaded sources",
     "scratch": "Temporary files",
@@ -64,6 +69,7 @@ _CATEGORY_LABELS: dict[str, str] = {
     "uploads": "Uploaded files",
     "lineage": "Lineage logs",
     "global_db": "Global database",
+    "control_db": "Workflow control database",
 }
 
 
@@ -229,12 +235,34 @@ def build_reset_manifest(
         "remove",
         {"factory_reset", "offline_reset"},
     )
+    # The SQLite control plane is a separate physical database derived from the
+    # storage root. Online reset does not physically remove database files; the
+    # offline clean-start operation must remove this one so rewritten
+    # pre-deployment baselines cannot collide with an older ledger.
+    control_db = data_dir / "global.sqlite"
+    add(
+        "control_db",
+        control_db,
+        "file",
+        "none",
+        "remove",
+        {"offline_reset"},
+    )
     if operation == "offline_reset":
         for suffix, kind in _GLOBAL_DB_COMPANIONS:
             add(
                 f"global_db_companion{suffix}",
                 Path(f"{storage.global_db_path}{suffix}"),
                 kind,
+                "none",
+                "remove",
+                {"offline_reset"},
+            )
+        for suffix in _CONTROL_DB_COMPANIONS:
+            add(
+                f"control_db_companion{suffix}",
+                Path(f"{control_db}{suffix}"),
+                "file",
                 "none",
                 "remove",
                 {"offline_reset"},
