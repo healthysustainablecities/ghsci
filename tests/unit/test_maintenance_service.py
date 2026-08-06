@@ -65,6 +65,7 @@ def test_storage_usage_sums_each_category(seeded: DeploymentConfig) -> None:
         "artifacts": 40,
         "project_dbs": 30,
         "global_db": 20,
+        "control_db": 0,
         "scratch": 50,
         "uploads": 10,
         "staging": 0,
@@ -137,9 +138,13 @@ def test_manifest_online_vs_offline_targets(tmp_path: Path) -> None:
     # Online: global DB is a logical purge, never a filesystem removal.
     assert online["global_db"].online_action == "logical_purge"
     assert "global_db_companion.wal" not in online  # sidecars are offline-only
+    assert online["control_db"].online_action == "none"
     # Offline: global DB + verified companions are physically removed.
     assert offline["global_db"].offline_action == "remove"
     assert offline["global_db_companion.wal"].offline_action == "remove"
+    assert offline["control_db"].offline_action == "remove"
+    assert offline["control_db_companion-wal"].offline_action == "remove"
+    assert offline["control_db_companion-shm"].offline_action == "remove"
 
 
 @pytest.mark.unit
@@ -206,11 +211,18 @@ def test_strict_clear_keeps_root_and_reports_failure(seeded: DeploymentConfig) -
 
 @pytest.mark.unit
 def test_offline_remove_deletes_targets(seeded: DeploymentConfig) -> None:
+    control_db = Path(seeded.storage.data_dir) / "global.sqlite"
+    control_db.write_text("control")
+    Path(f"{control_db}-wal").write_text("wal")
+    Path(f"{control_db}-shm").write_text("shm")
     resolved = svc.validate_reset_manifest(
         svc.build_reset_manifest(seeded, operation="offline_reset"), seeded
     )
     assert svc.remove_offline_targets(resolved) == []  # no failures
     assert not Path(seeded.storage.global_db_path).exists()  # file removed
+    assert not control_db.exists()
+    assert not Path(f"{control_db}-wal").exists()
+    assert not Path(f"{control_db}-shm").exists()
     assert not (Path(seeded.storage.data_dir) / "scratch").exists()
 
 
