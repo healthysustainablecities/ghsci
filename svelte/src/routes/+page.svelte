@@ -40,7 +40,28 @@
 			page.url.searchParams.has('example');
 		if (!managing) {
 			const pointer = readPointer();
-			if (pointer) void goto(projectPath(pointer), { replaceState: true });
+			// Resume only to a project that STILL EXISTS. A pointer outlives its
+			// project whenever one is deleted elsewhere, or the database is reset
+			// under a browser that kept its localStorage — and resuming blind then
+			// navigated into an id the project route recreated from the blank default
+			// draft, so a dead pointer reappeared as "Untitled project". Confirm
+			// against the list first; a miss drops the pointer and shows the picker,
+			// which is what a first run should look like.
+			if (pointer) {
+				void (async () => {
+					try {
+						const list = await queryClient.ensureQueryData(projectsQueryOptions());
+						if (list.some((p) => p.project_id === pointer)) {
+							await goto(projectPath(pointer), { replaceState: true });
+							return;
+						}
+					} catch {
+						// List unreachable — stay on the picker rather than guess.
+						return;
+					}
+					projectStore.close();
+				})();
+			}
 			return;
 		}
 

@@ -19,13 +19,37 @@ const draftFor = (id: string) => ({
 	response: { status: 200 }
 });
 
+/** The projects the layout will accept as real. It confirms an id against this
+ *  list before opening, because open() falls back to an upsert — so an id that is
+ *  absent here must never reach it. Tests that care about a missing project
+ *  shrink this. */
+let projectRows: { project_id: string; name: string; codename: string }[] = [];
+
+const listResponse = () => ({
+	data: projectRows,
+	error: undefined,
+	response: { status: 200 }
+});
+
+/** Route a mocked GET by URL: the project list vs a per-project draft. */
+const routeGet = (
+	url: string,
+	opts?: { params?: { path?: { project_id?: string } } }
+): Promise<unknown> =>
+	url === '/api/v1/projects'
+		? Promise.resolve(listResponse())
+		: Promise.resolve(draftFor(opts!.params!.path!.project_id!));
+
 beforeEach(() => {
 	get.mockReset();
 	put.mockReset();
 	put.mockResolvedValue({ error: undefined, response: { status: 200 } });
-	get.mockImplementation((_url: string, opts: { params: { path: { project_id: string } } }) =>
-		Promise.resolve(draftFor(opts.params.path.project_id))
-	);
+	projectRows = ['p1', 'p2', 'p3'].map((id) => ({
+		project_id: id,
+		name: id.toUpperCase(),
+		codename: id
+	}));
+	get.mockImplementation(routeGet);
 	setUrl('/projects/p1');
 	projectStore.id = 'p1';
 	projectStore.config = { ...projectStore.config, name: 'P1', codename: 'p1' };
@@ -62,12 +86,15 @@ test('children remount on a switch so once-seeded page state re-seeds', async ()
  *  in any order. One id can be requested more than once. */
 function deferDrafts() {
 	const pending = new Map<string, ((v: unknown) => void)[]>();
-	get.mockImplementation(
-		(_url: string, opts: { params: { path: { project_id: string } } }) =>
-			new Promise((resolve) => {
-				const id = opts.params.path.project_id;
-				pending.set(id, [...(pending.get(id) ?? []), resolve]);
-			})
+	get.mockImplementation((url: string, opts: { params: { path: { project_id: string } } }) =>
+		// Only DRAFTS defer. The project list has to keep answering, or the
+		// layout never gets far enough to request a draft to hold open.
+		url === '/api/v1/projects'
+			? Promise.resolve(listResponse())
+			: new Promise((resolve) => {
+					const id = opts.params.path.project_id;
+					pending.set(id, [...(pending.get(id) ?? []), resolve]);
+				})
 	);
 	return {
 		waitFor: (id: string, nth = 1) => vi.waitFor(() => expect(pending.get(id)?.length).toBe(nth)),
@@ -116,4 +143,41 @@ test('an out-of-order draft response is re-opened, not left stranded', async () 
 
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p3');
 	expect(projectStore.id).toBe('p3');
+});
+
+test('an id that is not in the project list is refused, never recreated', async () => {
+	// The regression this pins: open() falls back to PUT /draft, which is an
+	// upsert. Opening an id that no longer exists therefore RESURRECTED it from
+	// the blank default draft — a deleted project reappeared as "Untitled
+	// project", which is what a stale resume pointer did after a database reset.
+	// No PUT is the assertion that matters; the message is just what the user sees.
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
+
+	setUrl('/projects/gone');
+	await expect
+		.element(screen.getByText('This project no longer exists. It may have been deleted.'))
+		.toBeInTheDocument();
+
+	expect(put).not.toHaveBeenCalled();
+	expect(screen.getByTestId('project-body').query()).toBeNull();
+});
+
+test('a project in the list still opens when its draft is missing', async () => {
+	// The other half: absent draft + present row is a REAL project to adopt, and
+	// the row's identity is what keeps it from being adopted as "Untitled project".
+	// Refusing unknown ids must not start refusing this.
+	get.mockImplementation((url: string, opts: { params: { path: { project_id: string } } }) => {
+		if (url === '/api/v1/projects') return Promise.resolve(listResponse());
+		if (opts.params.path.project_id === 'p2') {
+			return Promise.resolve({ data: undefined, error: {}, response: { status: 404 } });
+		}
+		return Promise.resolve(draftFor(opts.params.path.project_id));
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+
+	setUrl('/projects/p2');
+	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
+	expect(projectStore.id).toBe('p2');
+	expect(projectStore.config.name).not.toBe('Untitled project');
 });

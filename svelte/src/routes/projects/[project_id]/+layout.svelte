@@ -19,8 +19,7 @@
 	// and re-opened it — undoing the switch — while the follower sat blocked on
 	// `opening`. The switcher navigates now; one direction, no cycle to arbitrate.
 	import { page } from '$app/state';
-	import { fetchProjects } from '$lib/api/queries';
-	import { queryKeys } from '$lib/api/queryKeys';
+	import { projectsQueryOptions } from '$lib/api/queries';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { LoadingState } from '$lib/components/ui/loading-state';
 	import { useQueryClient } from '@tanstack/svelte-query';
@@ -43,24 +42,58 @@
 		inFlight = id;
 		failed = null;
 		opening = true;
-		// `identity` is what lets open() seed a real name for a project that has a row
-		// but neither a draft nor a snapshot — without it that project is adopted as
-		// "Untitled project" and the rename is SAVED. The switcher's list is already
-		// cached; read it as a snapshot, not a subscription, so this effect depends on
-		// the address and the store and nothing else.
-		const row = queryClient
-			.getQueryData<Awaited<ReturnType<typeof fetchProjects>>>(queryKeys.projects())
-			?.find((p) => p.project_id === id);
-		void projectStore
-			.open(id, row ? { name: row.name, codename: row.codename } : undefined)
-			.then((res) => {
-				if (inFlight !== id) return; // superseded by a newer switch
+		// Resolve the row BEFORE opening, and fetch the list if it isn't cached yet.
+		//
+		// Two things ride on this, because `open()` falls back to PUT /draft, which
+		// is an upsert:
+		//
+		//   1. An id that no longer exists must NOT be opened. The upsert would
+		//      recreate it from the blank default draft — a deleted project comes
+		//      back as "Untitled project" instead of the address being a dead end.
+		//      That is what a stale resume pointer does after the database is reset.
+		//   2. `identity` is what lets open() seed a real name for a project that
+		//      has a row but neither a draft nor a snapshot. Without it that project
+		//      is adopted as "Untitled project" and the rename is SAVED.
+		//
+		// This used to read `getQueryData` — cache-only — so a cold load straight to
+		// a project URL saw no list at all and hit BOTH failure modes. `ensureQueryData`
+		// is cached-or-fetch, so the answer is always real. It resolves immediately on
+		// the warm path the switcher takes.
+		void (async () => {
+			let row;
+			try {
+				row = (await queryClient.ensureQueryData(projectsQueryOptions())).find(
+					(p) => p.project_id === id
+				);
+			} catch {
+				// The list is unreachable (offline, API down). Opening blind risks the
+				// upsert; refusing is recoverable, and the message says to retry.
+				if (inFlight !== id) return;
 				inFlight = null;
 				opening = false;
-				// A bad id in the URL is a dead end, not a blank workspace: say so and
-				// offer the picker rather than rendering a project that isn't open.
-				if (!res.ok) failed = res.message;
-			});
+				failed = 'Could not reach the server to confirm this project. Check your connection.';
+				return;
+			}
+			if (inFlight !== id) return; // superseded by a newer switch
+
+			if (!row) {
+				inFlight = null;
+				opening = false;
+				failed = 'This project no longer exists. It may have been deleted.';
+				// Drop the resume pointer when it is the thing that sent us here, or
+				// `/` bounces straight back to this dead id on every visit.
+				if (projectStore.id === id) projectStore.close();
+				return;
+			}
+
+			const res = await projectStore.open(id, { name: row.name, codename: row.codename });
+			if (inFlight !== id) return; // superseded by a newer switch
+			inFlight = null;
+			opening = false;
+			// A bad id in the URL is a dead end, not a blank workspace: say so and
+			// offer the picker rather than rendering a project that isn't open.
+			if (!res.ok) failed = res.message;
+		})();
 	});
 </script>
 
