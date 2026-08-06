@@ -573,6 +573,7 @@
   delta_numeric	DOUBLE	NULL
   feature_id	UUID	NOT NULL
   indicator_slug	VARCHAR	NULL
+  network_mode	VARCHAR	NULL
   scenario_id	UUID	NULL
   scenario_value_json	JSON	NULL
   scenario_value_numeric	DOUBLE	NULL

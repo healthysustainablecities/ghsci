@@ -26,6 +26,7 @@ import pytest
 from ghsci.storage.errors import (
     CycleDetectedError,
     DuplicateRunError,
+    PreconditionFailedError,
     ScenarioImmutabilityError,
 )
 from ghsci.storage.ids import (
@@ -187,6 +188,30 @@ def _seed_feature(
     return feat.id, ftype.id, source.id, run
 
 
+def _insert_feature(
+    backend: Any,
+    *,
+    ftype_id: FeatureTypeId,
+    source_id: DataSourceId,
+    run_id: IngestionRunId,
+    source_record_ref: str,
+) -> FeatureId:
+    [feat] = backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ftype_id,
+                type_slug="grid_cell",
+                source_id=source_id,
+                ingestion_run_id=run_id,
+                geometry_wkb_hex=_POLY_WKB_HEX,
+                source_record_ref=source_record_ref,
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    return feat.id
+
+
 def _seed_indicator(backend: Any) -> None:
     backend.indicator_catalog.sync(
         _manifest(defs=[_def("pop_per_sqkm")], h=f"h-{uuid4().hex[:6]}")
@@ -200,6 +225,7 @@ def test_open_result_set_returns_running(project_backend: Any) -> None:
         indicator_slug="pop_per_sqkm",
         task_run_id=TaskId(uuid4()),
         scenario_id=None,
+        network_mode="walking",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
         parameters_json={},
@@ -345,6 +371,7 @@ def test_write_results_and_complete(project_backend: Any) -> None:
         indicator_slug="pop_per_sqkm",
         task_run_id=TaskId(uuid4()),
         scenario_id=None,
+        network_mode="walking",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
         parameters_json={},
@@ -370,6 +397,126 @@ def test_write_results_and_complete(project_backend: Any) -> None:
         rs.id, status="succeeded", completed_at=datetime.now(UTC)
     )
     assert completed.status == "succeeded"
+
+
+@pytest.mark.contract
+def test_write_indicator_results_rejects_duplicate_feature_ids(
+    project_backend: Any,
+) -> None:
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-dup-feature",
+        code_version="test",
+    )
+    row = IndicatorResultRow(
+        result_set_id=rs.id,
+        feature_id=feat_id,
+        value_type="numeric",
+        value_numeric=42.0,
+        computed_at=datetime.now(UTC),
+    )
+
+    with pytest.raises(PreconditionFailedError, match="duplicate feature_id"):
+        project_backend.indicator_result.write_indicator_results(rs.id, [row, row])
+
+    assert project_backend.indicator_result.list_results(rs.id) == []
+
+
+@pytest.mark.contract
+def test_write_results_and_complete_streams_chunks(
+    project_backend: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ghsci.storage.duckdb.indicator_result as indicator_result_module
+
+    _seed_indicator(project_backend)
+    feat_1, ftype_id, source_id, run_id = _seed_feature(project_backend)
+    feat_2 = _insert_feature(
+        project_backend,
+        ftype_id=ftype_id,
+        source_id=source_id,
+        run_id=run_id,
+        source_record_ref="r2",
+    )
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-stream",
+        code_version="test",
+    )
+    monkeypatch.setattr(indicator_result_module, "_RESULT_WRITE_CHUNK_SIZE", 1)
+
+    def rows() -> Iterator[IndicatorResultRow]:
+        for feat_id, value in ((feat_1, 10.0), (feat_2, 20.0)):
+            yield IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=value,
+                computed_at=datetime.now(UTC),
+            )
+
+    completed = project_backend.indicator_result.write_results_and_complete(
+        rs.id,
+        rows(),
+        completed_at=datetime.now(UTC),
+    )
+
+    assert completed.status == "succeeded"
+    stored = project_backend.indicator_result.list_results(rs.id)
+    assert sorted(r.value_numeric for r in stored) == [10.0, 20.0]
+
+
+@pytest.mark.contract
+def test_write_results_and_complete_rejects_duplicate_feature_ids_across_chunks(
+    project_backend: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ghsci.storage.duckdb.indicator_result as indicator_result_module
+
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-stream-dup",
+        code_version="test",
+    )
+    monkeypatch.setattr(indicator_result_module, "_RESULT_WRITE_CHUNK_SIZE", 1)
+
+    def rows() -> Iterator[IndicatorResultRow]:
+        for value in (10.0, 20.0):
+            yield IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=value,
+                computed_at=datetime.now(UTC),
+            )
+
+    with pytest.raises(PreconditionFailedError, match="duplicate feature_id"):
+        project_backend.indicator_result.write_results_and_complete(
+            rs.id,
+            rows(),
+            completed_at=datetime.now(UTC),
+        )
+
+    assert project_backend.indicator_result.list_results(rs.id) == []
 
 
 @pytest.mark.contract
@@ -541,6 +688,7 @@ def test_serving_indicator_results_baseline(project_backend: Any) -> None:
         indicator_slug="pop_per_sqkm",
         task_run_id=TaskId(uuid4()),
         scenario_id=None,
+        network_mode="walking",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
         parameters_json={},
@@ -563,10 +711,11 @@ def test_serving_indicator_results_baseline(project_backend: Any) -> None:
         rs.id, status="succeeded", completed_at=datetime.now(UTC)
     )
     rows = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm"
+        indicator_slug="pop_per_sqkm", network_mode="walking"
     )
     assert {r.feature_id for r in rows} == {feat_id}
     assert rows[0].value_numeric == 10.0
+    assert rows[0].network_mode == "walking"
 
 
 @pytest.mark.contract
@@ -579,6 +728,7 @@ def test_serving_indicator_results_pagination(project_backend: Any) -> None:
         indicator_slug="pop_per_sqkm",
         task_run_id=TaskId(uuid4()),
         scenario_id=None,
+        network_mode="walking",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
         parameters_json={},
@@ -603,15 +753,64 @@ def test_serving_indicator_results_pagination(project_backend: Any) -> None:
 
     # limit=10 alone returns the row.
     rows = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm", limit=10
+        indicator_slug="pop_per_sqkm", network_mode="walking", limit=10
     )
     assert len(rows) == 1
 
     # cursor past the only row returns empty.
     rows = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm", cursor=str(feat_id)
+        indicator_slug="pop_per_sqkm", network_mode="walking", cursor=str(feat_id)
     )
     assert rows == []
+
+
+@pytest.mark.contract
+def test_serving_indicator_results_are_filtered_by_network_mode(
+    project_backend: Any,
+) -> None:
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    repo = project_backend.indicator_result
+
+    for mode, value in (("walking", 10.0), ("cycling", 20.0)):
+        rs = repo.open_result_set(
+            indicator_slug="pop_per_sqkm",
+            task_run_id=TaskId(uuid4()),
+            scenario_id=None,
+            network_mode=mode,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint="fp-mode",
+            code_version="test",
+        )
+        repo.write_indicator_results(
+            rs.id,
+            [
+                IndicatorResultRow(
+                    result_set_id=rs.id,
+                    feature_id=feat_id,
+                    value_type="numeric",
+                    value_numeric=value,
+                    computed_at=datetime.now(UTC),
+                )
+            ],
+        )
+        repo.complete_result_set(
+            rs.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+    walking = project_backend.serving.list_current_indicator_results(
+        indicator_slug="pop_per_sqkm", network_mode="walking"
+    )
+    cycling = project_backend.serving.list_current_indicator_results(
+        indicator_slug="pop_per_sqkm", network_mode="cycling"
+    )
+
+    assert [r.value_numeric for r in walking] == [10.0]
+    assert [r.network_mode for r in walking] == ["walking"]
+    assert [r.value_numeric for r in cycling] == [20.0]
+    assert [r.network_mode for r in cycling] == ["cycling"]
 
 
 @pytest.mark.contract
@@ -626,6 +825,7 @@ def test_serving_indicator_compare_baseline_vs_scenario(
         indicator_slug="pop_per_sqkm",
         task_run_id=TaskId(uuid4()),
         scenario_id=None,
+        network_mode="walking",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
         parameters_json={},
@@ -658,6 +858,7 @@ def test_serving_indicator_compare_baseline_vs_scenario(
         indicator_slug="pop_per_sqkm",
         task_run_id=TaskId(uuid4()),
         scenario_id=sid,
+        network_mode="walking",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
         parameters_json={},
@@ -681,12 +882,100 @@ def test_serving_indicator_compare_baseline_vs_scenario(
     )
 
     rows = project_backend.serving.list_indicator_compare(
-        indicator_slug="pop_per_sqkm", scenario_id=sid
+        indicator_slug="pop_per_sqkm", scenario_id=sid, network_mode="walking"
     )
     assert len(rows) == 1
     assert rows[0].baseline_value_numeric == 10.0
     assert rows[0].scenario_value_numeric == 25.0
     assert rows[0].delta_numeric == 15.0
+
+
+@pytest.mark.contract
+def test_serving_indicator_compare_is_filtered_by_network_mode(
+    project_backend: Any,
+) -> None:
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    sid = project_backend.scenario.create_scenario(
+        project_id=ProjectId(uuid4()),
+        name="mode-cmp",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    repo = project_backend.indicator_result
+
+    for mode, baseline, scenario in (
+        ("walking", 10.0, 15.0),
+        ("cycling", 100.0, 140.0),
+    ):
+        rs_b = repo.open_result_set(
+            indicator_slug="pop_per_sqkm",
+            task_run_id=TaskId(uuid4()),
+            scenario_id=None,
+            network_mode=mode,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint=f"fp-cmp-b-{mode}",
+            code_version="test",
+        )
+        repo.write_indicator_results(
+            rs_b.id,
+            [
+                IndicatorResultRow(
+                    result_set_id=rs_b.id,
+                    feature_id=feat_id,
+                    value_type="numeric",
+                    value_numeric=baseline,
+                    computed_at=datetime.now(UTC),
+                )
+            ],
+        )
+        repo.complete_result_set(
+            rs_b.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+        rs_s = repo.open_result_set(
+            indicator_slug="pop_per_sqkm",
+            task_run_id=TaskId(uuid4()),
+            scenario_id=sid,
+            network_mode=mode,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint=f"fp-cmp-s-{mode}",
+            code_version="test",
+        )
+        repo.write_indicator_results(
+            rs_s.id,
+            [
+                IndicatorResultRow(
+                    result_set_id=rs_s.id,
+                    feature_id=feat_id,
+                    value_type="numeric",
+                    value_numeric=scenario,
+                    computed_at=datetime.now(UTC),
+                )
+            ],
+        )
+        repo.complete_result_set(
+            rs_s.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+    walking = project_backend.serving.list_indicator_compare(
+        indicator_slug="pop_per_sqkm", scenario_id=sid, network_mode="walking"
+    )
+    cycling = project_backend.serving.list_indicator_compare(
+        indicator_slug="pop_per_sqkm", scenario_id=sid, network_mode="cycling"
+    )
+
+    assert len(walking) == 1
+    assert walking[0].baseline_value_numeric == 10.0
+    assert walking[0].scenario_value_numeric == 15.0
+    assert walking[0].delta_numeric == 5.0
+    assert len(cycling) == 1
+    assert cycling[0].baseline_value_numeric == 100.0
+    assert cycling[0].scenario_value_numeric == 140.0
+    assert cycling[0].delta_numeric == 40.0
 
 
 # silence unused-import warnings for IDs used only in synthesized rows
@@ -716,6 +1005,7 @@ def test_serving_results_dedup_to_latest_succeeded_set(
         indicator_slug="pop_per_sqkm",
         task_run_id=TaskId(uuid4()),
         scenario_id=None,
+        network_mode="walking",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
         parameters_json={},
@@ -744,6 +1034,7 @@ def test_serving_results_dedup_to_latest_succeeded_set(
         indicator_slug="pop_per_sqkm",
         task_run_id=TaskId(uuid4()),
         scenario_id=None,
+        network_mode="walking",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
         parameters_json={},
@@ -767,7 +1058,7 @@ def test_serving_results_dedup_to_latest_succeeded_set(
     )
 
     rows = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm"
+        indicator_slug="pop_per_sqkm", network_mode="walking"
     )
     # Exactly one row (no duplicate feature_id), and the newer value wins.
     assert len(rows) == 1
@@ -821,7 +1112,7 @@ def test_delete_all_indicator_results(project_backend: Any) -> None:
     )
     assert (
         project_backend.serving.list_current_indicator_results(
-            indicator_slug="pop_per_sqkm"
+            indicator_slug="pop_per_sqkm", network_mode="walking"
         )
         == []
     )
