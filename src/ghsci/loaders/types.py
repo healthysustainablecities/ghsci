@@ -13,6 +13,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.domain import SourceUpdateMode
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -42,6 +43,24 @@ class RawAsset(BaseModel):
     ingestion_run_id: IngestionRunId
     original_name: str
     metadata_json: dict[str, Any] = {}
+
+
+class ResolvedSource(BaseModel):
+    """Immutable upstream identity selected once for one loader attempt."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_key: str
+    provider: str
+    source_uri: str
+    identity_sha256: str
+    validator_kind: str | None = None
+    validator_value: str | None = None
+    content_sha256: str | None = None
+    expected_size: int | None = None
+    selector_fingerprint: str | None = None
+    resolved_at: datetime
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class ExternalFileReport(BaseModel):
@@ -153,6 +172,12 @@ class LoaderContext(BaseModel):
     # callers / tests) degrades to per-run scratch (re-download each run).
     cache_dir: Path | None = None
 
+    # SQLite control-plane path used only for cache metadata and cross-process
+    # leases. Large payloads remain under ``cache_dir``/``artifact_dir``.
+    # ``None`` keeps isolated tests and unbound legacy callers on the local
+    # staging implementation.
+    cache_catalog_path: Path | None = None
+
     # ``DeploymentConfig.cache.enabled`` — the global caching kill switch. Threaded
     # here so a loader that manages a process-global cache (the NetworkLoader's osmnx
     # HTTP cache) can honour it independently of ``cache_dir`` being set (production
@@ -164,6 +189,10 @@ class LoaderContext(BaseModel):
     # SHA-256 of the external source bytes when the loader declares a source
     # fingerprint. Threaded from the runner so provenance does not re-read the file.
     source_content_sha256: str | None = None
+
+    # Fetch consumes this exact selection and never resolves mutable source
+    # metadata a second time during the same attempt.
+    resolved_source: ResolvedSource | None = None
 
     # Per-loader input fingerprint = the runner's idempotency material
     # (params + upstream ingestion ids + source content). The default
@@ -179,6 +208,7 @@ class LoaderContext(BaseModel):
     # their own reuse (e.g. population ``force_refetch``), so a rebuild
     # pulls the latest upstream snapshot. Default False.
     force_refresh: bool = False
+    source_update_mode: SourceUpdateMode = "use_available"
 
     # Resolved loader parameters (Pydantic model dump from the
     # ``ProjectConfig.sources.<slot>.params`` after preset merging).
@@ -257,6 +287,19 @@ class SourceFingerprintHook(Protocol):
     def __call__(self, params: dict[str, Any]) -> str: ...
 
 
+class ResolveSourceHook(Protocol):
+    """Select an immutable upstream identity before opening the ingestion run."""
+
+    def __call__(
+        self,
+        params: dict[str, Any],
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+    ) -> ResolvedSource: ...
+
+
 class ExternalFileReportsHook(Protocol):
     """Optional loader classmethod: declare external files the loader reads (which
     have no ``RawAsset``) so the runner hashes + registers a raw-zone
@@ -319,7 +362,9 @@ __all__ = [
     "LoaderContext",
     "LoaderHooks",
     "RawAsset",
+    "ResolvedSource",
     "ResolveRuntimeParamsHook",
+    "ResolveSourceHook",
     "SourceFingerprintHook",
     "StandardizedAsset",
 ]

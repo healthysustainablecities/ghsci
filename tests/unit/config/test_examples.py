@@ -30,12 +30,9 @@ def test_las_palmas_example_constructs_and_round_trips() -> None:
 
 
 @pytest.mark.unit
-def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
-    """The example is a frozen 2023-02-21 snapshot of the published legacy
-    study: exact boundary polygon + dated OSM extract (both bundled package
-    data) + the legacy analysis CRS + a matching Overpass date pin. These pins
-    are what make "Open example" reproduce the published outputs instead of
-    drifting with the map."""
+def test_las_palmas_example_is_apply_ready() -> None:
+    """The example keeps published non-OSM inputs and auto-fetches a complete
+    provider PBF for the canonical network path."""
     cfg = las_palmas_example_config()
     assert cfg.codename == LAS_PALMAS_EXAMPLE_CODENAME
     # Exact legacy urban_study_region polygon, shipped as package data.
@@ -51,8 +48,7 @@ def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
     # (Las-Palmas-specific pin; NEW projects should leave metric_crs unset.)
     assert cfg.metric_crs is not None
     assert cfg.metric_crs.id == "EPSG:5635"
-    # Street network pinned to the same snapshot instant as the bundled PBF.
-    assert cfg.street_network.overpass_date == "2023-02-21T00:00:00Z"
+    assert cfg.street_network.profile == "ghsci_pedestrian"
     # Published-methodology sample-point filter set (origin count parity;
     # without these the origin set runs ~27 % over the published 33.6k and
     # within-city z-scores shift).
@@ -68,13 +64,10 @@ def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
     assert Path(pop_path).is_file()
     assert "fetch" not in cfg.sources.population.params
     assert cfg.sources.population.preset is None
-    # OSM is mandatory: Mode A on the bundled dated extract.
+    # OSM is mandatory: Mode B resolves a complete Geofabrik extract.
     assert cfg.sources.osm.loader == "osm_loader"
-    osm_path = cfg.sources.osm.params["source_path"]
-    assert osm_path.endswith("las_palmas_osm_20230221.pbf")
-    assert Path(osm_path).is_file()
-    # URL/provider discovery keys are dead under Mode A.
-    assert "osm_extract_source" not in cfg.sources.osm.params
+    assert "source_path" not in cfg.sources.osm.params
+    assert cfg.sources.osm.params["osm_extract_source"] == "Geofabrik"
     # GTFS: the published study's own Guaguas feed, bundled; representative
     # date inside the legacy analysis window (20230405-20230605).
     assert len(cfg.sources.gtfs) == 1
@@ -100,18 +93,20 @@ def test_las_palmas_example_is_frozen_snapshot_apply_ready() -> None:
 
 @pytest.mark.unit
 def test_example_assets_are_the_sandbox_allowlist() -> None:
-    """The exact-file staging allowlist must cover precisely the two files the
-    example references — no more (a directory-wide trust was deliberately
-    rejected), no fewer (else production uploads mode rejects the example)."""
+    """The allowlist contains exactly the example's bundled file inputs.
+
+    OSM is provider-selected and therefore must not broaden the local-file
+    sandbox allowlist.
+    """
     from ghsci.bundled_data import example_asset_paths
 
     cfg = las_palmas_example_config()
     allowlist = example_asset_paths()
     assert cfg.region.path.resolve() in allowlist
-    assert Path(cfg.sources.osm.params["source_path"]).resolve() in allowlist
+    assert cfg.sources.osm.params == {"osm_extract_source": "Geofabrik"}
     assert Path(cfg.sources.population.params["source_path"]).resolve() in allowlist
     assert Path(cfg.sources.gtfs[0].params["source_path"]).resolve() in allowlist
-    assert len(allowlist) == 4
+    assert len(allowlist) == 3
 
 
 @pytest.mark.unit

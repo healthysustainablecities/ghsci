@@ -10,7 +10,7 @@
 -- v1.5 doesn't support partial unique indexes; see 02_DATABASE_-
 -- ARCHITECTURE.md). PostgreSQL gets the partial unique index.
 
-CREATE TABLE IF NOT EXISTS catalog.ingestion_run (
+CREATE TABLE catalog.ingestion_run (
     id                       UUID     PRIMARY KEY,
     source_id                UUID     NOT NULL REFERENCES catalog.data_source(id),
     orchestrator             TEXT     NOT NULL,
@@ -33,17 +33,17 @@ CREATE TABLE IF NOT EXISTS catalog.ingestion_run (
     CHECK (status IN ('running', 'succeeded', 'failed', 'cancelled'))
 );
 
-CREATE INDEX IF NOT EXISTS ix_ingestion_run_source_status
+CREATE INDEX ix_ingestion_run_source_status
     ON catalog.ingestion_run (source_id, status, started_at);
 -- For the duplicate-run guard: the repository scans by idempotency_key
 -- and filters status='running'/'succeeded' in the application layer.
-CREATE INDEX IF NOT EXISTS ix_ingestion_run_idempotency
+CREATE INDEX ix_ingestion_run_idempotency
     ON catalog.ingestion_run (idempotency_key, status);
 
 -- ---- catalog.ingestion_quarantine ---------------------------------
 -- Records that failed validation during ingestion. Append-only;
 -- writes share the ingestion_run.complete_ingestion_run transaction.
-CREATE TABLE IF NOT EXISTS catalog.ingestion_quarantine (
+CREATE TABLE catalog.ingestion_quarantine (
     id                          UUID     PRIMARY KEY,
     ingestion_run_id            UUID     NOT NULL REFERENCES catalog.ingestion_run(id),
     record_kind                 TEXT     NOT NULL,
@@ -70,5 +70,5 @@ CREATE TABLE IF NOT EXISTS catalog.ingestion_quarantine (
     ))
 );
 
-CREATE INDEX IF NOT EXISTS ix_quarantine_run_code
+CREATE INDEX ix_quarantine_run_code
     ON catalog.ingestion_quarantine (ingestion_run_id, error_code);

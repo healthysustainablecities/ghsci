@@ -53,11 +53,20 @@ JOIN curated.indicator_definition d ON d.slug = i.indicator_slug
 WHERE d.status = 'active';
 
 -- ---- serving.indicator_result_set_v -------------------------------
--- Most-recent succeeded result_set per (indicator_slug, scenario_id).
+-- Most-recent succeeded result set per indicator, scenario and travel mode.
 CREATE OR REPLACE VIEW serving.indicator_result_set_v AS
-SELECT *
-FROM curated.indicator_result_set
-WHERE status = 'succeeded';
+SELECT * EXCLUDE (_dedup_rank)
+FROM (
+    SELECT
+        rs.*,
+        ROW_NUMBER() OVER (
+            PARTITION BY rs.indicator_slug, rs.scenario_id, rs.network_mode
+            ORDER BY rs.completed_at DESC NULLS LAST, rs.created_at DESC, rs.id DESC
+        ) AS _dedup_rank
+    FROM curated.indicator_result_set rs
+    WHERE rs.status = 'succeeded'
+)
+WHERE _dedup_rank = 1;
 
 -- ---- serving.indicator_result_current_v ---------------------------
 -- Joins result rows with their result_set so the API can read by
@@ -68,6 +77,7 @@ SELECT
     rs.indicator_slug,
     rs.id            AS result_set_id,
     rs.scenario_id,
+    rs.network_mode,
     r.value_numeric,
     r.value_text,
     r.value_json,
@@ -75,8 +85,8 @@ SELECT
     r.quality_flag,
     r.computed_at
 FROM curated.indicator_result r
-JOIN curated.indicator_result_set rs ON rs.id = r.result_set_id
-WHERE rs.status = 'succeeded' AND r.status = 'ok';
+JOIN serving.indicator_result_set_v rs ON rs.id = r.result_set_id
+WHERE r.status = 'ok';
 
 -- ---- serving.indicator_result_compare_v ---------------------------
 -- Baseline-vs-scenario per feature for one indicator. v1 surfaces

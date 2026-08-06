@@ -9,7 +9,7 @@ foundational region loader. These modules only import light geo deps
 (shapely/pyproj) at module level, so ``catalog.loaders`` can derive the
 valid source loaders from the registry without paying for the heavy
 pipeline loaders. The pipeline loaders (network, sample_point, poi,
-open_space, accessibility) pull heavier deps (pyrosm/osmnx/rustworkx) and
+open_space, accessibility) pull heavier deps (PyOsmium/OSMnx/rustworkx) and
 register lazily when the resolver imports them at apply time.
 """
 

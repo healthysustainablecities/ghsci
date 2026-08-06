@@ -46,7 +46,8 @@ from ghsci.storage.sqlite.transaction import atomic, execute, fetch_all, fetch_o
 
 _WORKFLOW_COLUMNS = (
     "id, project_id, scenario_id, scenario_key, scope, start_phase, target_phase, "
-    "force, force_refresh, stop_after_phase, status, config_snapshot_id, "
+    "recompute_policy, source_update_mode, source_preflight_completed, "
+    "stop_after_phase, status, config_snapshot_id, "
     "workflow_definition_json, "
     "workflow_definition_hash, idempotency_key, request_fingerprint, created_by, "
     "code_version, trace_context, created_at, started_at, completed_at, error"
@@ -112,7 +113,7 @@ class SqliteWorkflowRepository:
                 self._con.execute(
                     f"INSERT INTO workflow_runs ({_WORKFLOW_COLUMNS}) VALUES "
                     "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                    "?, ?, ?)",
+                    "?, ?, ?, ?)",
                     (
                         to_uuid_text(row.id),
                         to_uuid_text(row.project_id),
@@ -121,8 +122,9 @@ class SqliteWorkflowRepository:
                         row.scope,
                         row.start_phase,
                         row.target_phase,
-                        to_bool_int(row.force),
-                        to_bool_int(row.force_refresh),
+                        row.recompute_policy,
+                        row.source_update_mode,
+                        to_bool_int(row.source_preflight_completed),
                         to_bool_int(row.stop_after_phase),
                         row.status,
                         to_uuid_text(row.config_snapshot_id),
@@ -207,7 +209,10 @@ class SqliteWorkflowRepository:
             self._con,
             f"SELECT {_WORKFLOW_COLUMNS} FROM workflow_runs "
             "WHERE project_id = ? AND scenario_key = ? "
-            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            # UUIDv4 identifiers carry no temporal ordering. ``rowid`` makes
+            # same-timestamp inserts deterministic and reflects the actual
+            # append order of this single-node control plane.
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (to_uuid_text(project_id), scenario_key),
         )
         return None if row is None else _to_workflow(row)
@@ -856,6 +861,15 @@ class SqlitePhaseOutputRepository:
                     to_timestamp_text(now),
                 ),
             )
+            self._con.execute(
+                "DELETE FROM workflow_phase_invalidations "
+                "WHERE project_id = ? AND scenario_key = ? AND phase_key = ?",
+                (
+                    to_uuid_text(output.project_id),
+                    output.scenario_key,
+                    output.phase_key,
+                ),
+            )
             if invalidates:
                 # Only rows that exist are touched: a descendant that never
                 # published has nothing to invalidate, and inserting a stale
@@ -871,6 +885,18 @@ class SqlitePhaseOutputRepository:
                             to_timestamp_text(now),
                             to_uuid_text(output.id),
                             to_timestamp_text(now),
+                            to_uuid_text(output.project_id),
+                            output.scenario_key,
+                            key,
+                        )
+                        for key in invalidates
+                    ],
+                )
+                self._con.executemany(
+                    "DELETE FROM workflow_phase_invalidations "
+                    "WHERE project_id = ? AND scenario_key = ? AND phase_key = ?",
+                    [
+                        (
                             to_uuid_text(output.project_id),
                             output.scenario_key,
                             key,
@@ -921,14 +947,17 @@ class SqlitePhaseOutputRepository:
         *,
         now: datetime,
         reason: str = "data_removed",
+        workflow_run_id: str | None = None,
     ) -> bool:
         # Only a currently-fresh pointer is stamped; a repeat call keeps the
         # original stale_since instead of sliding it forward. The schema
         # requires every stale row to name its invalidating output, and no
         # workflow output caused this — the data under the CURRENT output was
         # removed — so the pointer names itself and the reason says why.
-        return (
-            execute(
+        if workflow_run_id is not None and reason != "upstream_refresh_pending":
+            raise ValueError("workflow_run_id is reserved for upstream_refresh_pending")
+        with atomic(self._con):
+            changed = execute(
                 self._con,
                 "UPDATE project_phase_state SET stale_since = ?, "
                 "invalidated_by_output_id = current_output_id, "
@@ -944,8 +973,45 @@ class SqlitePhaseOutputRepository:
                     phase_key,
                 ),
             )
-            == 1
-        )
+            if changed and workflow_run_id is not None:
+                self._con.execute(
+                    "INSERT INTO workflow_phase_invalidations "
+                    "(project_id, scenario_key, phase_key, workflow_run_id, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        to_uuid_text(project_id),
+                        scenario_key,
+                        phase_key,
+                        to_uuid_text(workflow_run_id),
+                        to_timestamp_text(now),
+                    ),
+                )
+            return changed == 1
+
+    def restore_workflow_invalidations(
+        self, workflow_run_id: str, *, now: datetime
+    ) -> int:
+        """Restore same-input descendants if this run published no replacement."""
+
+        with atomic(self._con):
+            restored = execute(
+                self._con,
+                "UPDATE project_phase_state SET stale_since = NULL, "
+                "invalidated_by_output_id = NULL, invalidation_reason = NULL, "
+                "updated_at = ? WHERE invalidation_reason = "
+                "'upstream_refresh_pending' AND EXISTS ("
+                "SELECT 1 FROM workflow_phase_invalidations pending "
+                "WHERE pending.project_id = project_phase_state.project_id "
+                "AND pending.scenario_key = project_phase_state.scenario_key "
+                "AND pending.phase_key = project_phase_state.phase_key "
+                "AND pending.workflow_run_id = ?)",
+                (to_timestamp_text(now), to_uuid_text(workflow_run_id)),
+            )
+            self._con.execute(
+                "DELETE FROM workflow_phase_invalidations WHERE workflow_run_id = ?",
+                (to_uuid_text(workflow_run_id),),
+            )
+            return restored
 
     def get_output(self, output_id: str) -> PhaseOutputRow | None:
         row = fetch_one(
@@ -1054,8 +1120,11 @@ def _to_workflow(row: Any) -> WorkflowRunRow:
         scope=row["scope"],
         start_phase=row["start_phase"],
         target_phase=row["target_phase"],
-        force=require_bool(row["force"], column="force"),
-        force_refresh=require_bool(row["force_refresh"], column="force_refresh"),
+        recompute_policy=row["recompute_policy"],
+        source_update_mode=row["source_update_mode"],
+        source_preflight_completed=require_bool(
+            row["source_preflight_completed"], column="source_preflight_completed"
+        ),
         stop_after_phase=require_bool(
             row["stop_after_phase"], column="stop_after_phase"
         ),

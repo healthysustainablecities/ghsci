@@ -30,7 +30,8 @@ from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 # routes can never drift and neither imports the other.
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.planner import catalog_execution_order
-from ghsci.settings import ProjectConfig, StreetNetworkConfig
+from ghsci.settings import StreetNetworkConfig
+from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicators"])
@@ -109,7 +110,7 @@ def _draft_profile_or_default(draft: dict[str, object] | None) -> str:
     ``StreetNetworkConfig`` default."""
     from typing import get_args
 
-    from ghsci.settings.street_network import NetworkProfile
+    from ghsci.domain import NetworkProfile
 
     section = (draft or {}).get("street_network")
     profile = section.get("profile") if isinstance(section, dict) else None
@@ -166,7 +167,7 @@ async def list_indicators(
         network_mode: str
         if built_snapshot_id is not None:
             snapshot = repo.get_snapshot(ConfigSnapshotId(UUID(built_snapshot_id)))
-            config = ProjectConfig.model_validate_json(snapshot.config_json)
+            config = project_config_from_stored_json(snapshot.config_json)
             network_mode = config.street_network.profile
         else:
             # No build yet → the mode a fresh apply WOULD use: the saved draft's

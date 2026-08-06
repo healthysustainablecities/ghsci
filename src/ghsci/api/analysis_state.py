@@ -22,6 +22,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci.settings import ProjectConfig
+from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
@@ -87,6 +88,8 @@ class AnalysisState(BaseModel):
     overall_status: AnalysisStatus
     reasons: list[AnalysisReasonCode] = []
     active_run_id: str | None = None
+    last_failed_phase_run_id: str | None = None
+    last_failed_phase: str | None = None
 
 
 class AnalysisFingerprints(BaseModel):
@@ -290,7 +293,13 @@ class AnalysisStateService:
                     )
             elif executing is not None and executing.phase_key == _INDICATOR_PHASE:
                 indicator_state = _component("running")
-        elif latest is not None and latest.status in ("failed", "cancelled"):
+        last_failed_phase_run_id: str | None = None
+        last_failed_phase: str | None = None
+        if (
+            active is None
+            and latest is not None
+            and latest.status in ("failed", "cancelled")
+        ):
             # Attach the failure to the phase that carries it — a phase that
             # failed/was cancelled, or one whose *publication* failed (a
             # workflow can fail with every phase succeeded; that failure must
@@ -310,6 +319,8 @@ class AnalysisStateService:
             if culprit is not None and culprit.desired_input_fingerprint == wanted.get(
                 culprit.phase_key
             ):
+                last_failed_phase_run_id = culprit.id
+                last_failed_phase = culprit.phase_key
                 failed = AnalysisComponentState(
                     status="failed",
                     run_id=culprit.id,
@@ -317,9 +328,14 @@ class AnalysisStateService:
                     reason_codes=["previous_run_failed"],
                 )
                 if culprit.phase_key == _MAP_PHASE:
-                    map_state = failed
+                    # A same-input rerun retains and restores the last serving
+                    # generation. Keep that output usable while reporting the
+                    # failed attempt separately at the top level.
+                    if map_state.status != "current":
+                        map_state = failed
                 elif culprit.phase_key == _INDICATOR_PHASE:
-                    indicator_state = failed
+                    if indicator_state.status != "current":
+                        indicator_state = failed
 
         # --- Results: what the view can paint RIGHT NOW ----------------
         # Presence is checked against the BUILT configuration's travel mode,
@@ -334,6 +350,11 @@ class AnalysisStateService:
                 map_state.reason_codes
                 + indicator_state.reason_codes
                 + results_state.reason_codes
+                + (
+                    ["previous_run_failed"]
+                    if last_failed_phase_run_id is not None
+                    else []
+                )
             )
         )
         return AnalysisState(
@@ -344,12 +365,18 @@ class AnalysisStateService:
             overall_status=(
                 "running"
                 if active is not None
-                else self._overall(
-                    map_state.status, indicator_state.status, results_state.status
+                else (
+                    "failed"
+                    if last_failed_phase_run_id is not None
+                    else self._overall(
+                        map_state.status, indicator_state.status, results_state.status
+                    )
                 )
             ),
             reasons=reasons,
             active_run_id=active_id,
+            last_failed_phase_run_id=last_failed_phase_run_id,
+            last_failed_phase=last_failed_phase,
         )
 
     # --- Internals ----------------------------------------------------
@@ -411,7 +438,7 @@ class AnalysisStateService:
                 snapshot = self._backend.project_config.get_snapshot(
                     ConfigSnapshotId(UUID(workflow.config_snapshot_id))
                 )
-                return ProjectConfig.model_validate_json(snapshot.config_json)
+                return project_config_from_stored_json(snapshot.config_json)
             except Exception:
                 continue
         return None

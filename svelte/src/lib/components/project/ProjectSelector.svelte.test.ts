@@ -1,5 +1,5 @@
 import { render } from 'vitest-browser-svelte';
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	projects: [
@@ -15,7 +15,11 @@ const mocks = vi.hoisted(() => ({
 			{ code: 'IT', name: 'Italy' },
 			{ code: 'ES', name: 'Spain' }
 		]
-	}
+	},
+	queryLoading: false,
+	queryError: false,
+	queryFetching: false,
+	refetch: vi.fn()
 }));
 
 // Feed the selector a static project list (no tanstack/network) so we can drive
@@ -23,8 +27,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('$lib/api/queries', () => ({
 	projectsQuery: () => ({
 		data: mocks.projects,
-		isLoading: false,
-		isError: false
+		isLoading: mocks.queryLoading,
+		isError: mocks.queryError,
+		isFetching: mocks.queryFetching,
+		refetch: mocks.refetch
 	}),
 	catalogEnumsQuery: () => ({
 		data: mocks.enums,
@@ -34,6 +40,13 @@ vi.mock('$lib/api/queries', () => ({
 }));
 
 import ProjectSelector from './ProjectSelector.svelte';
+
+beforeEach(() => {
+	mocks.queryLoading = false;
+	mocks.queryError = false;
+	mocks.queryFetching = false;
+	mocks.refetch.mockReset();
+});
 
 const EXAMPLE_ONLY = [
 	{
@@ -105,6 +118,16 @@ test('shows an inline error when the parent reports a failed open/create', async
 		onDeleteProject: vi.fn()
 	});
 	await expect.element(screen.getByRole('alert')).toHaveTextContent('Could not open the project.');
+});
+
+test('replaces a failed project request with an actionable retry state', async () => {
+	mocks.projects = [];
+	mocks.queryError = true;
+	const { screen } = mount();
+
+	await expect.element(screen.getByRole('alert')).toHaveTextContent('Could not connect to the API');
+	await screen.getByRole('button', { name: 'Retry' }).click();
+	expect(mocks.refetch).toHaveBeenCalledOnce();
 });
 
 test('creates projects from required name, country and year details', async () => {

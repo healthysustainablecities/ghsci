@@ -35,6 +35,7 @@ intersect, never clip geometry, and complete every reference.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -58,6 +59,93 @@ would silently drop. Depth 1 leaves 4. Depth 2 leaves 0, for +0.07% selection
 size and no measurable time."""
 
 
+@dataclass(frozen=True)
+class CompleteExtractStats:
+    """Audit metadata for one reference-complete geographic extraction."""
+
+    seeded_nodes: int
+    input_bytes: int
+    output_bytes: int
+
+
+class OsmExtractError(ValueError):
+    """A PBF cannot safely produce a reference-complete AOI extract."""
+
+    def __init__(self, message: str, *, error_code: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
+def extract_complete_pbf_to_bbox(
+    src: Path,
+    bbox: tuple[float, float, float, float],
+    dest: Path,
+    *,
+    relation_depth: int = BACKWARD_RELATION_DEPTH,
+) -> CompleteExtractStats:
+    """Always write a sorted, reference-complete geographic PBF extract.
+
+    Unlike :func:`clip_pbf_to_bbox`, this correctness primitive has no size
+    threshold. Network construction calls it unconditionally so a small,
+    boundary-clipped upload cannot silently lose the endpoint nodes of ways.
+    """
+
+    size = src.stat().st_size
+    min_lon, min_lat, max_lon, max_lat = bbox
+    tracker = osmium.IdTracker()
+    seeded = 0
+    previous_id = 0
+
+    for entity in osmium.FileProcessor(str(src), osmium.osm.NODE):
+        node = cast("osmium.osm.Node", entity)
+        if node.id < previous_id:
+            raise OsmExtractError(
+                f"OSM source {src!s} is not sorted by node id; "
+                "reference-complete extraction is unsafe.",
+                error_code="osm_source_unsorted",
+            )
+        previous_id = node.id
+        location = node.location
+        if min_lon <= location.lon <= max_lon and min_lat <= location.lat <= max_lat:
+            tracker.add_node(node.id)
+            seeded += 1
+
+    if not seeded:
+        raise OsmExtractError(
+            f"OSM source {src!s} has no nodes inside required bbox {bbox!r}.",
+            error_code="osm_network_filter_empty",
+        )
+
+    tracker.complete_forward_references(str(src), relation_depth=0)
+    tracker.complete_backward_references(str(src), relation_depth=relation_depth)
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with osmium.SimpleWriter(str(dest), overwrite=True) as writer:
+        for obj in osmium.FileProcessor(str(src)).with_filter(tracker.id_filter()):
+            writer.add(obj)
+
+    stats = CompleteExtractStats(
+        seeded_nodes=seeded,
+        input_bytes=size,
+        output_bytes=dest.stat().st_size,
+    )
+    _log.info(
+        "OSM complete extract: %s %.1f MB -> %.1f MB",
+        src.name,
+        size / 1e6,
+        stats.output_bytes / 1e6,
+        extra={
+            "event": "osm_complete_extract",
+            "component": "loaders",
+            "loader_role": "osm",
+            "input_bytes": size,
+            "output_bytes": stats.output_bytes,
+            "feature_count": seeded,
+        },
+    )
+    return stats
+
+
 def clip_pbf_to_bbox(
     src: Path, bbox: tuple[float, float, float, float], dest: Path
 ) -> bool:
@@ -71,73 +159,33 @@ def clip_pbf_to_bbox(
     if size < MIN_CLIP_BYTES:
         return False
 
-    min_lon, min_lat, max_lon, max_lat = bbox
-    tracker = osmium.IdTracker()
-    seeded = 0
-    previous_id = 0
-    sorted_input = True
-
-    for entity in osmium.FileProcessor(str(src), osmium.osm.NODE):
-        # The entity filter is a runtime argument, so mypy cannot narrow the
-        # iterator; `cast` rather than `isinstance` because this loop runs ~42
-        # million times on a national extract and the check would be pure cost.
-        node = cast("osmium.osm.Node", entity)
-        # Reference completion needs a sorted file. Geofabrik extracts are
-        # sorted; an operator-supplied upload may not be, and the failure mode is
-        # silent under-selection, so it is checked rather than assumed. The scan
-        # is happening anyway.
-        if node.id < previous_id:
-            sorted_input = False
-            break
-        previous_id = node.id
-        location = node.location
-        if min_lon <= location.lon <= max_lon and min_lat <= location.lat <= max_lat:
-            tracker.add_node(node.id)
-            seeded += 1
-
-    if not sorted_input:
+    try:
+        stats = extract_complete_pbf_to_bbox(src, bbox, dest)
+    except OsmExtractError as exc:
         _log.warning(
-            "OSM pre-clip skipped: %s is not sorted by id",
+            "OSM pre-clip skipped: %s",
             src.name,
             extra={
                 "event": "osm_clip_skipped",
                 "component": "loaders",
                 "loader_role": "osm",
+                "reason": exc.error_code,
             },
         )
         return False
-
-    if not seeded:
-        # No node inside the bbox means no way or relation intersects it either,
-        # so the parse yields zero rows whether it reads the clip or the original.
-        # Returning False avoids handing ST_READOSM an empty file to find out.
-        return False
-
-    # Forward: the seed nodes pull in the ways that reference them, and those
-    # ways pull in their relations. Backward: complete every one of those, so no
-    # element reaches QuackOSM with a dangling ref.
-    tracker.complete_forward_references(str(src), relation_depth=0)
-    tracker.complete_backward_references(
-        str(src), relation_depth=BACKWARD_RELATION_DEPTH
-    )
-
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with osmium.SimpleWriter(str(dest), overwrite=True) as writer:
-        for obj in osmium.FileProcessor(str(src)).with_filter(tracker.id_filter()):
-            writer.add(obj)
 
     _log.info(
         "OSM pre-clip: %s %.1f MB -> %.1f MB",
         src.name,
         size / 1e6,
-        dest.stat().st_size / 1e6,
+        stats.output_bytes / 1e6,
         extra={
             "event": "osm_clip",
             "component": "loaders",
             "loader_role": "osm",
             "input_bytes": size,
-            "output_bytes": dest.stat().st_size,
-            "feature_count": seeded,
+            "output_bytes": stats.output_bytes,
+            "feature_count": stats.seeded_nodes,
         },
     )
     return True

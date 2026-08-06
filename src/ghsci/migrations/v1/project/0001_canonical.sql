@@ -5,25 +5,19 @@
 --   * catalog.data_source (per-project source registry)
 --   * curated.feature_type (feature class registry)
 --
--- Forward-only, additive, idempotent. Schema-qualified names.
--- The migration runner ensures the spatial extension is loaded.
+-- The migration runner owns `_migration` and loads the spatial extension
+-- before applying this baseline.
 
-CREATE TABLE IF NOT EXISTS _migration (
-    id          TEXT     PRIMARY KEY,
-    applied_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    checksum    TEXT     NOT NULL
-);
-
-CREATE SCHEMA IF NOT EXISTS catalog;
-CREATE SCHEMA IF NOT EXISTS curated;
-CREATE SCHEMA IF NOT EXISTS serving;
+CREATE SCHEMA catalog;
+CREATE SCHEMA curated;
+CREATE SCHEMA serving;
 
 -- ---- catalog.dataset_preset ---------------------------------------
 -- Layer A reference catalog of bundled dataset presets (per
 -- 04_CONFIGURATION_MANAGEMENT.md). Replicated to each per-project DB
 -- at project creation; read-only at runtime. The in-process
 -- ``ghsci.catalog.PresetRegistry`` is the source of truth in v1.
-CREATE TABLE IF NOT EXISTS catalog.dataset_preset (
+CREATE TABLE catalog.dataset_preset (
     id                       TEXT     PRIMARY KEY,  -- snake_case slug
     loader                   TEXT     NOT NULL,
     default_params_json      JSON     NOT NULL DEFAULT '{}',
@@ -38,7 +32,7 @@ CREATE TABLE IF NOT EXISTS catalog.dataset_preset (
 -- attribution / coverage / provenance metadata that reports read
 -- directly. Three orthogonal column groups per the architecture's
 -- "three orthogonal concerns" split.
-CREATE TABLE IF NOT EXISTS catalog.data_source (
+CREATE TABLE catalog.data_source (
     id                          UUID     PRIMARY KEY,
     -- Identity (NOT NULL).
     slot_name                   TEXT     NOT NULL,
@@ -84,11 +78,11 @@ CREATE TABLE IF NOT EXISTS catalog.data_source (
 -- 06_CANONICAL_DATA_MODEL.md. Multi-instance loaders (gtfs.0, gtfs.1)
 -- get distinct slot_name values so two feeds at the same upstream
 -- version do not collide.
-CREATE UNIQUE INDEX IF NOT EXISTS ux_data_source_slot_version
+CREATE UNIQUE INDEX ux_data_source_slot_version
     ON catalog.data_source (slot_name, upstream_version);
 
 -- ---- curated.feature_type -----------------------------------------
-CREATE TABLE IF NOT EXISTS curated.feature_type (
+CREATE TABLE curated.feature_type (
     id                  UUID     PRIMARY KEY,
     type_slug           TEXT     NOT NULL UNIQUE,
     name                TEXT     NOT NULL,

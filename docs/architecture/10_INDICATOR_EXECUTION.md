@@ -199,7 +199,7 @@ Each event carries:
 
 Structured logs accompany every event with stable keys: `indicator_slug`, `result_set_id`, `input_fingerprint`, `code_version`, `project_id`, `run_id`, `status`. Log lines without these keys are a bug.
 
-The transport (HTTP collector, file emitter, no-op) is a configuration concern of the storage manager, not the worker. V1 default is a file emitter under `logs/openlineage/`; production deployments can swap in an HTTP transport without changing indicator code.
+The transport (HTTP collector, file emitter, no-op) is a configuration concern of the storage manager, not the worker. V1 default is a file emitter under `<storage.data_dir>/logs/openlineage/`; production deployments can swap in an HTTP transport without changing indicator code.
 
 ## Failure semantics
 

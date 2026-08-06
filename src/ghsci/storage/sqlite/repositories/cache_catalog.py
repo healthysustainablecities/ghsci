@@ -1,0 +1,426 @@
+"""SQLite cache catalog and cross-process lease repository."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+
+from ghsci.storage.interfaces.cache_catalog import (
+    CacheArtifactMember,
+    CacheArtifactRecord,
+    CacheGenerationRecord,
+    CacheSourceRecord,
+    ProjectSourcePin,
+)
+from ghsci.storage.sqlite._serde import (
+    from_json_text,
+    require_timestamp,
+    to_json_text,
+    to_timestamp_text,
+)
+from ghsci.storage.sqlite.transaction import atomic, fetch_all, fetch_one
+
+
+class SqliteCacheCatalogRepository:
+    """Metadata-only catalog; artifact bytes remain on the filesystem."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._con = connection
+
+    def get_source(self, provider: str, source_key: str) -> CacheSourceRecord | None:
+        row = fetch_one(
+            self._con,
+            "SELECT id, provider, source_key, source_uri, selector_fingerprint, "
+            "upstream_validator, "
+            "checked_at, metadata_json, created_at, updated_at "
+            "FROM cache_sources WHERE provider = ? AND source_key = ?",
+            (provider, source_key),
+        )
+        if row is None:
+            return None
+
+        def _optional_timestamp(name: str) -> datetime | None:
+            value = row[name]
+            return require_timestamp(value, column=name) if value is not None else None
+
+        return CacheSourceRecord(
+            id=row["id"],
+            provider=row["provider"],
+            source_key=row["source_key"],
+            source_uri=row["source_uri"],
+            selector_fingerprint=row["selector_fingerprint"],
+            upstream_validator=row["upstream_validator"],
+            checked_at=_optional_timestamp("checked_at"),
+            metadata=from_json_text(row["metadata_json"]),
+            created_at=require_timestamp(row["created_at"], column="created_at"),
+            updated_at=require_timestamp(row["updated_at"], column="updated_at"),
+        )
+
+    def upsert_source(self, source: CacheSourceRecord) -> None:
+        with atomic(self._con):
+            self._con.execute(
+                "INSERT INTO cache_sources "
+                "(id, provider, source_key, source_uri, selector_fingerprint, "
+                "upstream_validator, "
+                "checked_at, metadata_json, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(provider, source_key) DO UPDATE SET "
+                "source_uri=excluded.source_uri, "
+                "selector_fingerprint=excluded.selector_fingerprint, "
+                "upstream_validator=excluded.upstream_validator, "
+                "checked_at=excluded.checked_at, "
+                "metadata_json=excluded.metadata_json, updated_at=excluded.updated_at",
+                (
+                    source.id,
+                    source.provider,
+                    source.source_key,
+                    source.source_uri,
+                    source.selector_fingerprint,
+                    source.upstream_validator,
+                    to_timestamp_text(source.checked_at) if source.checked_at else None,
+                    to_json_text(source.metadata),
+                    to_timestamp_text(source.created_at),
+                    to_timestamp_text(source.updated_at),
+                ),
+            )
+
+    def get_project_source(
+        self, project_id: str, loader_role: str
+    ) -> ProjectSourcePin | None:
+        row = fetch_one(
+            self._con,
+            "SELECT project_id, loader_role, provider, source_key, "
+            "identity_sha256, selected_at FROM cache_project_sources "
+            "WHERE project_id = ? AND loader_role = ?",
+            (project_id, loader_role),
+        )
+        if row is None:
+            return None
+        return ProjectSourcePin(
+            project_id=row["project_id"],
+            loader_role=row["loader_role"],
+            provider=row["provider"],
+            source_key=row["source_key"],
+            identity_sha256=row["identity_sha256"],
+            selected_at=require_timestamp(row["selected_at"], column="selected_at"),
+        )
+
+    def pin_project_source(self, pin: ProjectSourcePin) -> None:
+        with atomic(self._con):
+            self._con.execute(
+                "INSERT INTO cache_project_sources "
+                "(project_id, loader_role, provider, source_key, identity_sha256, "
+                "selected_at) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(project_id, loader_role) DO UPDATE SET "
+                "provider=excluded.provider, source_key=excluded.source_key, "
+                "identity_sha256=excluded.identity_sha256, "
+                "selected_at=excluded.selected_at",
+                (
+                    pin.project_id,
+                    pin.loader_role,
+                    pin.provider,
+                    pin.source_key,
+                    pin.identity_sha256,
+                    to_timestamp_text(pin.selected_at),
+                ),
+            )
+
+    def get_artifact(self, artifact_key: str) -> CacheArtifactRecord | None:
+        row = fetch_one(
+            self._con,
+            "SELECT a.artifact_key, a.artifact_kind, a.active_generation_id, "
+            "a.last_accessed_at, g.producer, g.producer_version, g.landing_path, "
+            "g.input_manifest_json, g.state, g.size_bytes, g.created_at, "
+            "g.verified_at, g.metadata_json "
+            "FROM cache_artifacts a JOIN cache_artifact_generations g "
+            "ON g.generation_id = a.active_generation_id "
+            "WHERE a.artifact_key = ?",
+            (artifact_key,),
+        )
+        if row is None:
+            return None
+        members = fetch_all(
+            self._con,
+            "SELECT member_name, content_sha256, size_bytes, role "
+            "FROM cache_artifact_members WHERE generation_id = ? "
+            "ORDER BY member_name",
+            (row["active_generation_id"],),
+        )
+        return CacheArtifactRecord(
+            artifact_key=row["artifact_key"],
+            generation_id=row["active_generation_id"],
+            artifact_kind=row["artifact_kind"],
+            producer=row["producer"],
+            producer_version=row["producer_version"],
+            landing_path=row["landing_path"],
+            input_manifest=from_json_text(row["input_manifest_json"]),
+            state=row["state"],
+            size_bytes=int(row["size_bytes"]),
+            created_at=require_timestamp(row["created_at"], column="created_at"),
+            verified_at=(
+                require_timestamp(row["verified_at"], column="verified_at")
+                if row["verified_at"] is not None
+                else None
+            ),
+            last_accessed_at=require_timestamp(
+                row["last_accessed_at"], column="last_accessed_at"
+            ),
+            metadata=from_json_text(row["metadata_json"]),
+            members=tuple(
+                CacheArtifactMember(
+                    member_name=m["member_name"],
+                    content_sha256=m["content_sha256"],
+                    size_bytes=int(m["size_bytes"]),
+                    role=m["role"],
+                )
+                for m in members
+            ),
+        )
+
+    def list_artifacts(self) -> list[CacheArtifactRecord]:
+        rows = fetch_all(
+            self._con,
+            "SELECT artifact_key FROM cache_artifacts "
+            "ORDER BY last_accessed_at ASC, artifact_key ASC",
+        )
+        return [
+            artifact
+            for row in rows
+            if (artifact := self.get_artifact(row["artifact_key"])) is not None
+        ]
+
+    def list_generations(
+        self, artifact_key: str | None = None
+    ) -> list[CacheGenerationRecord]:
+        """Return every immutable generation and whether it is currently visible."""
+
+        where = "WHERE g.artifact_key = ?" if artifact_key is not None else ""
+        rows = fetch_all(
+            self._con,
+            "SELECT g.artifact_key, g.generation_id, g.landing_path, g.size_bytes, "
+            "g.created_at, g.retired_at, a.last_accessed_at, "
+            "g.generation_id = a.active_generation_id AS is_active "
+            "FROM cache_artifact_generations g JOIN cache_artifacts a "
+            f"ON a.artifact_key = g.artifact_key {where} "
+            "ORDER BY a.last_accessed_at, g.created_at",
+            (artifact_key,) if artifact_key is not None else (),
+        )
+        return [
+            CacheGenerationRecord(
+                artifact_key=row["artifact_key"],
+                generation_id=row["generation_id"],
+                landing_path=row["landing_path"],
+                size_bytes=int(row["size_bytes"]),
+                created_at=require_timestamp(row["created_at"], column="created_at"),
+                retired_at=(
+                    require_timestamp(row["retired_at"], column="retired_at")
+                    if row["retired_at"] is not None
+                    else None
+                ),
+                last_accessed_at=require_timestamp(
+                    row["last_accessed_at"], column="last_accessed_at"
+                ),
+                is_active=bool(row["is_active"]),
+            )
+            for row in rows
+        ]
+
+    def delete_inactive_generation(self, artifact_key: str, generation_id: str) -> bool:
+        """Delete catalog metadata only if the generation is still inactive."""
+
+        with atomic(self._con):
+            cursor = self._con.execute(
+                "DELETE FROM cache_artifact_generations WHERE artifact_key = ? "
+                "AND generation_id = ? AND generation_id <> ("
+                "SELECT active_generation_id FROM cache_artifacts "
+                "WHERE artifact_key = ?)",
+                (artifact_key, generation_id, artifact_key),
+            )
+            return cursor.rowcount == 1
+
+    def delete_artifact(self, artifact_key: str) -> None:
+        with atomic(self._con):
+            self._con.execute(
+                "DELETE FROM cache_artifacts WHERE artifact_key = ?", (artifact_key,)
+            )
+
+    def acquire_lease(
+        self,
+        cache_key: str,
+        owner_id: str,
+        *,
+        now: datetime,
+        expires_at: datetime,
+    ) -> bool:
+        now_text = to_timestamp_text(now)
+        with atomic(self._con):
+            self._con.execute(
+                "DELETE FROM cache_leases WHERE cache_key = ? AND expires_at <= ?",
+                (cache_key, now_text),
+            )
+            cur = self._con.execute(
+                "INSERT INTO cache_leases "
+                "(cache_key, owner_id, acquired_at, heartbeat_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(cache_key) DO NOTHING",
+                (
+                    cache_key,
+                    owner_id,
+                    now_text,
+                    now_text,
+                    to_timestamp_text(expires_at),
+                ),
+            )
+            return cur.rowcount == 1
+
+    def heartbeat_lease(
+        self,
+        cache_key: str,
+        owner_id: str,
+        *,
+        now: datetime,
+        expires_at: datetime,
+    ) -> bool:
+        with atomic(self._con):
+            cur = self._con.execute(
+                "UPDATE cache_leases SET heartbeat_at = ?, expires_at = ? "
+                "WHERE cache_key = ? AND owner_id = ?",
+                (
+                    to_timestamp_text(now),
+                    to_timestamp_text(expires_at),
+                    cache_key,
+                    owner_id,
+                ),
+            )
+            return cur.rowcount == 1
+
+    def release_lease(self, cache_key: str, owner_id: str) -> None:
+        with atomic(self._con):
+            self._con.execute(
+                "DELETE FROM cache_leases WHERE cache_key = ? AND owner_id = ?",
+                (cache_key, owner_id),
+            )
+
+    def publish_artifact(self, artifact: CacheArtifactRecord) -> None:
+        with atomic(self._con):
+            self._con.execute(
+                "INSERT INTO cache_artifacts "
+                "(artifact_key, artifact_kind, active_generation_id, last_accessed_at) "
+                "VALUES (?, ?, NULL, ?) "
+                "ON CONFLICT(artifact_key) DO UPDATE SET "
+                "artifact_kind=excluded.artifact_kind, "
+                "last_accessed_at=excluded.last_accessed_at",
+                (
+                    artifact.artifact_key,
+                    artifact.artifact_kind,
+                    to_timestamp_text(artifact.last_accessed_at),
+                ),
+            )
+            self._con.execute(
+                "INSERT INTO cache_artifact_generations "
+                "(generation_id, artifact_key, producer, producer_version, "
+                "landing_path, input_manifest_json, state, size_bytes, created_at, "
+                "verified_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    artifact.generation_id,
+                    artifact.artifact_key,
+                    artifact.producer,
+                    artifact.producer_version,
+                    artifact.landing_path,
+                    to_json_text(artifact.input_manifest),
+                    artifact.state,
+                    artifact.size_bytes,
+                    to_timestamp_text(artifact.created_at),
+                    (
+                        to_timestamp_text(artifact.verified_at)
+                        if artifact.verified_at is not None
+                        else None
+                    ),
+                    to_json_text(artifact.metadata),
+                ),
+            )
+            self._con.executemany(
+                "INSERT INTO cache_artifact_members "
+                "(generation_id, member_name, content_sha256, size_bytes, role) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [
+                    (
+                        artifact.generation_id,
+                        member.member_name,
+                        member.content_sha256,
+                        member.size_bytes,
+                        member.role,
+                    )
+                    for member in artifact.members
+                ],
+            )
+            self._con.execute(
+                "UPDATE cache_artifact_generations SET retired_at = ? "
+                "WHERE generation_id = (SELECT active_generation_id "
+                "FROM cache_artifacts WHERE artifact_key = ?)",
+                (
+                    to_timestamp_text(artifact.created_at),
+                    artifact.artifact_key,
+                ),
+            )
+            self._con.execute(
+                "UPDATE cache_artifacts SET active_generation_id = ? "
+                "WHERE artifact_key = ?",
+                (artifact.generation_id, artifact.artifact_key),
+            )
+
+    def mark_artifact_corrupt(self, artifact_key: str, *, now: datetime) -> None:
+        with atomic(self._con):
+            self._con.execute(
+                "UPDATE cache_artifact_generations SET state = 'corrupt', "
+                "verified_at = ? WHERE generation_id = (SELECT active_generation_id "
+                "FROM cache_artifacts WHERE artifact_key = ?)",
+                (to_timestamp_text(now), artifact_key),
+            )
+
+    def touch_artifact(self, artifact_key: str, *, now: datetime) -> None:
+        with atomic(self._con):
+            self._con.execute(
+                "UPDATE cache_artifacts SET last_accessed_at = ? WHERE artifact_key = ?",
+                (to_timestamp_text(now), artifact_key),
+            )
+
+    def mark_artifact_verified(self, artifact_key: str, *, now: datetime) -> None:
+        """Record a successful full-content verification.
+
+        Keeping this timestamp separate from ordinary access prevents large
+        artifacts from being re-hashed on every hit after the verification
+        interval has elapsed.
+        """
+
+        with atomic(self._con):
+            self._con.execute(
+                "UPDATE cache_artifact_generations SET verified_at = ? "
+                "WHERE generation_id = (SELECT active_generation_id FROM "
+                "cache_artifacts WHERE artifact_key = ?)",
+                (to_timestamp_text(now), artifact_key),
+            )
+            self._con.execute(
+                "UPDATE cache_artifacts SET last_accessed_at = ? WHERE artifact_key = ?",
+                (to_timestamp_text(now), artifact_key),
+            )
+
+    def forget_payloads_under(self, root: str) -> None:
+        """Drop catalog rows for an explicitly cleared filesystem cache root."""
+
+        normalized = str(root).rstrip("/")
+        with atomic(self._con):
+            self._con.execute(
+                "DELETE FROM cache_artifacts WHERE artifact_key IN ("
+                "SELECT artifact_key FROM cache_artifact_generations "
+                "WHERE landing_path = ? OR substr(landing_path, 1, length(?) + 1) "
+                "= ? || '/')",
+                (normalized, normalized, normalized),
+            )
+            # Source selections pin payload validators from this shared cache.
+            # Clearing downloads is an explicit request for a clean acquisition,
+            # so the next ordinary run must resolve upstream again.
+            self._con.execute("DELETE FROM cache_project_sources")
+            self._con.execute("DELETE FROM cache_sources")
+
+
+__all__ = ["SqliteCacheCatalogRepository"]

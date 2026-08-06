@@ -56,6 +56,8 @@ _NON_TERMINAL_TASK = ("pending", "ready", "running")
 # outcomes; anything longer just extends how long the project stays locked by a
 # process that has already blown its ceiling.
 _TIMEOUT_KILL_GRACE_S = 30.0
+_SHUTDOWN_REAP_TIMEOUT_S = 30.0
+_IN_PROCESS_SHUTDOWN_TIMEOUT_S = 30.0
 
 
 def apply_event(
@@ -371,7 +373,15 @@ class WorkerHandle:
                 self.run_id,
             )
             self.kill()
-            rc = None
+            try:
+                rc = self._proc.wait(timeout=30)
+            except Exception:  # noqa: BLE001
+                _log.critical(
+                    "data-preparation run %s could not be reaped after SIGKILL",
+                    self.run_id,
+                    exc_info=True,
+                )
+                rc = None
         # Join the pump AFTER the process is reaped, so the tail of a crash —
         # the faulthandler stack dump — is not lost to a race with teardown.
         if self._pump is not None:
@@ -650,10 +660,45 @@ class WorkerSupervisor:
     ) -> None:
         self._spawn = spawn
         self._workers: dict[RunId, WorkerHandle] = {}
+        self._in_process: dict[str, threading.Thread] = {}
         # Run ids whose worker is being launched but does not exist yet. See
         # ``reserve``.
         self._reserved: set[RunId] = set()
+        self._accepting = True
         self._lock = threading.Lock()
+        self._condition = threading.Condition(self._lock)
+        self._spawning = 0
+
+    def submit_in_process(
+        self,
+        execution_id: str,
+        target: Callable[[], None],
+        *,
+        name: str,
+    ) -> threading.Thread:
+        """Run the test/dev adapter under lifespan ownership.
+
+        Production phases use subprocesses. This adapter is intentionally
+        non-daemon and shutdown joins it before SQLite is closed.
+        """
+
+        def _run() -> None:
+            try:
+                target()
+            finally:
+                with self._lock:
+                    if self._in_process.get(execution_id) is thread:
+                        del self._in_process[execution_id]
+
+        thread = threading.Thread(target=_run, name=name, daemon=False)
+        with self._lock:
+            if not self._accepting:
+                raise RuntimeError("execution supervisor is shutting down")
+            if execution_id in self._in_process:
+                raise RuntimeError(f"execution {execution_id} is already active")
+            self._in_process[execution_id] = thread
+            thread.start()
+        return thread
 
     @contextmanager
     def reserve(self, run_id: RunId) -> Iterator[None]:
@@ -704,15 +749,26 @@ class WorkerSupervisor:
             if on_exit is not None:
                 on_exit(handle)
 
-        handle = self._spawn(
-            job,
-            backend=backend,
-            bus=bus,
-            on_done=_done,
-            timeout_s=timeout_s,
-            inherit_fds=inherit_fds,
-        )
-        with self._lock:
+        with self._condition:
+            if not self._accepting:
+                raise RuntimeError("execution supervisor is shutting down")
+            self._spawning += 1
+
+        try:
+            handle = self._spawn(
+                job,
+                backend=backend,
+                bus=bus,
+                on_done=_done,
+                timeout_s=timeout_s,
+                inherit_fds=inherit_fds,
+            )
+        except BaseException:
+            with self._condition:
+                self._spawning -= 1
+                self._condition.notify_all()
+            raise
+        with self._condition:
             # Completion-before-registration guard: ``spawn_worker`` starts the
             # reader thread before returning, so a fast worker can fire
             # ``on_done`` (= ``_forget``) before we reach this line — finding
@@ -723,6 +779,8 @@ class WorkerSupervisor:
             # readers see ``pipeline_running`` after the subprocess is gone).
             if handle.terminal_status is None:
                 self._workers[job.run_id] = handle
+            self._spawning -= 1
+            self._condition.notify_all()
         return handle
 
     def _forget(self, handle: WorkerHandle) -> None:
@@ -760,20 +818,52 @@ class WorkerSupervisor:
         """Terminate — then kill — every live worker (FastAPI lifespan stop).
         Best-effort: a worker also self-exits when the API dies via its liveness
         pipe, so this is the graceful fast path; the watchdog covers crashes."""
-        with self._lock:
+        with self._condition:
+            self._accepting = False
+            self._condition.notify_all()
+            while self._spawning:
+                self._condition.wait()
             handles = list(self._workers.values())
+            in_process = list(self._in_process.values())
         for handle in handles:
             try:
                 handle.terminate()
             except Exception:  # noqa: BLE001 - best-effort shutdown
                 pass
-        if handles:
-            time.sleep(grace_seconds)
-            for handle in handles:
+        deadline = time.monotonic() + grace_seconds
+        for handle in handles:
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                handle.wait(timeout=remaining)
+            except Exception:  # noqa: BLE001 - shutdown continues to force-kill
+                pass
+        for handle in handles:
+            if not handle.completed.is_set():
                 try:
                     handle.kill()
                 except Exception:  # noqa: BLE001 - best-effort shutdown
                     pass
+        # Reaping is not optional: reader callbacks use control-plane storage.
+        # One shared deadline bounds total shutdown time rather than granting
+        # every wedged worker another 30 seconds serially.
+        reap_deadline = time.monotonic() + _SHUTDOWN_REAP_TIMEOUT_S
+        unreaped: list[str] = []
+        for handle in handles:
+            remaining = max(0.0, reap_deadline - time.monotonic())
+            if not handle.wait(timeout=remaining):
+                unreaped.append(str(handle.run_id))
+        # In-process execution cannot be killed safely. It is test/dev only and
+        # must finish before the control plane is closed, but shutdown itself
+        # still has a hard ceiling.
+        thread_deadline = time.monotonic() + _IN_PROCESS_SHUTDOWN_TIMEOUT_S
+        for thread in in_process:
+            thread.join(timeout=max(0.0, thread_deadline - time.monotonic()))
+        live_threads = [thread.name for thread in in_process if thread.is_alive()]
+        if unreaped or live_threads:
+            raise RuntimeError(
+                "execution supervisor could not quiesce before storage shutdown: "
+                f"unreaped_workers={unreaped}, live_in_process={live_threads}"
+            )
 
 
 __all__ = ["WorkerHandle", "WorkerSupervisor", "apply_event", "spawn_worker"]

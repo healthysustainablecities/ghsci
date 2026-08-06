@@ -500,6 +500,7 @@ def create_app_from_deployment(
         async def _reconcile_workflows() -> None:
             """Periodic safety sweep; callbacks remain the fast path."""
 
+            next_cache_maintenance = asyncio.get_running_loop().time() + 900.0
             while not stop_reconciliation.is_set():
                 try:
                     await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
@@ -514,6 +515,29 @@ def create_app_from_deployment(
                             # interval; it must not tear down the API process.
                             logging.getLogger("ghsci.workflow.recovery").exception(
                                 "periodic workflow reconciliation failed"
+                            )
+                    if (
+                        deployment.cache.enabled
+                        and asyncio.get_running_loop().time() >= next_cache_maintenance
+                    ):
+                        from ghsci.cache.maintenance import (
+                            enforce_shared_cache_budget,
+                        )
+
+                        try:
+                            await asyncio.to_thread(
+                                enforce_shared_cache_budget,
+                                deployment.cache.dir,
+                                _app.state.control_plane.cache_catalog,
+                                max_bytes=deployment.cache.loader_max_bytes,
+                            )
+                        except Exception:  # noqa: BLE001 - retention is fail-open
+                            logging.getLogger("ghsci.cache").exception(
+                                "periodic cache maintenance failed"
+                            )
+                        finally:
+                            next_cache_maintenance = (
+                                asyncio.get_running_loop().time() + 900.0
                             )
 
         try:
@@ -533,6 +557,9 @@ def create_app_from_deployment(
             # The worker treats SIGTERM as a cooperative-cancel request and may not
             # exit, so escalate to SIGKILL after a short grace.
             _app.state.worker_supervisor.shutdown()
+            from ghsci.cache import close_cache_services
+
+            close_cache_services()
             control = getattr(_app.state, "control_plane", None)
             if control is not None:
                 control.close()
@@ -604,6 +631,27 @@ def create_app_from_deployment(
 
     control_plane = SqliteControlPlane.for_deployment(deployment)
     app.state.control_plane = control_plane
+    if deployment.cache.enabled:
+        from ghsci.cache.maintenance import enforce_shared_cache_budget
+
+        try:
+            pruned = enforce_shared_cache_budget(
+                deployment.cache.dir,
+                control_plane.cache_catalog,
+                max_bytes=deployment.cache.loader_max_bytes,
+            )
+            if pruned.artifacts_removed:
+                logging.getLogger("ghsci.cache").info(
+                    "startup cache retention removed %d artifacts (%d -> %d bytes)",
+                    pruned.artifacts_removed,
+                    pruned.bytes_before,
+                    pruned.bytes_after,
+                    extra={"event": "cache_retention"},
+                )
+        except Exception:  # noqa: BLE001 - cache retention is fail-open
+            logging.getLogger("ghsci.cache").exception(
+                "startup cache retention failed; continuing without pruning"
+            )
     if deployment.executor.seed_builtin_examples:
         from ghsci.api.builtin_examples import reconcile_builtin_examples
 
@@ -770,6 +818,7 @@ def create_app_from_deployment(
             },
         ),
         boot_id=app.state.process_boot_id,
+        outputs=control_plane.phase_output,
         publish=_publish_phase,
     )
 

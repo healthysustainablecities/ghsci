@@ -1,7 +1,7 @@
 """IPC wire protocol between the apply worker subprocess and the API process.
 
 The apply pipeline runs in a separate OS process (see ``worker.py``) so its heavy,
-fragile native stack (DuckDB-spatial, GDAL, GEOS, PROJ, pyrosm, rasterio, Arrow)
+fragile native stack (DuckDB-spatial, GDAL, GEOS, PROJ, PyOsmium, OSMnx, rasterio, Arrow)
 cannot corrupt the API process. The worker owns the project DB exclusively; it
 cannot touch the global DB (DuckDB allows one read-write process per file, and the
 API owns the global DB). So the worker reports run/task progress to the API as a
@@ -77,6 +77,10 @@ class WorkerJob(BaseModel):
     canonical_osm_params: dict[str, Any] | None = None
     canonical_region_params: dict[str, Any] | None = None
     canonical_gtfs_params: list[dict[str, Any]] | None = None
+    indicator_slugs: list[str] | None = None
+    indicator_params_by_slug: dict[str, dict[str, Any]] | None = None
+    disabled_indicator_slugs: list[str] | None = None
+    network_mode: str | None = None
     uploads_dir: str | None = None
     uploads_max_size_bytes: int | None = None
     staging_dir: str | None = None
@@ -84,14 +88,17 @@ class WorkerJob(BaseModel):
     artifact_dir: str | None = None
     cache_dir: str | None = None
     """Cross-project Tier-1 cache root (``deployment.cache.dir``)."""
+    cache_catalog_path: str | None = None
+    """SQLite cache metadata/lease catalog; payload bytes stay on disk."""
     staged_paths: list[str] = []
     completed_task_keys: list[str] = []
     """Tasks already succeeded before a restart."""
     code_version: str
     created_by: str = "api"
     trace_context: str | None = None
-    force_refresh: bool = False
-    """Per-apply 'refresh sources' bust (operational, not snapshotted)."""
+    source_update_mode: Literal[
+        "use_available", "check_for_updates", "force_redownload"
+    ] = "use_available"
     data_dir: str | None = None
     """Storage root, so the worker can express paths relative to it rather than
     leaking the deployment's absolute layout into records the API serves."""

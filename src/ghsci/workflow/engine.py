@@ -35,6 +35,7 @@ from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.interfaces.workflow import (
     TERMINAL_PHASE_STATUSES,
     TERMINAL_WORKFLOW_STATUSES,
+    PhaseOutputRepository,
     PhaseRunRow,
     WorkflowEventRepository,
     WorkflowRepository,
@@ -121,6 +122,7 @@ class WorkflowExecutionEngine:
         registry: PhaseRegistry,
         launch: PhaseLauncherFn,
         boot_id: str,
+        outputs: PhaseOutputRepository | None = None,
         publish: PhasePublishFn | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -130,6 +132,7 @@ class WorkflowExecutionEngine:
         self._launch = launch
         self._publish = publish
         self._boot_id = boot_id
+        self._outputs = outputs
         self._now = now
         self._launched_phase_ids: set[str] = set()
         """Phase ids this boot handed to a launcher. The periodic sweep skips
@@ -296,6 +299,7 @@ class WorkflowExecutionEngine:
             # Any publish error was logged and the phase marked; the user's
             # cancellation is the workflow's outcome either way — nothing was
             # made current that a rerun would not redo.
+            self._restore_temporary_invalidations(workflow)
             self._finish(workflow, status="cancelled")
             return
 
@@ -306,6 +310,7 @@ class WorkflowExecutionEngine:
             # thing the caller asked for. The phase keeps its succeeded status
             # and its tasks; only the workflow is failed, and the next run
             # re-runs the phase because nothing was ever made current.
+            self._restore_temporary_invalidations(workflow)
             self._finish(workflow, status="failed", error=unpublished)
             return
 
@@ -313,9 +318,10 @@ class WorkflowExecutionEngine:
         if last_terminal is not None and last_terminal.status not in (
             _UNLOCKS_DOWNSTREAM | _PASSED_OVER
         ):
-            # A failed or cancelled phase ends the workflow. Descendants are
-            # NOT invalidated: invalidation follows successful publication, and
-            # a failed rerun must leave the previous outputs current.
+            # A failed same-input refresh may safely restore its retained
+            # descendants. Input/source changes are permanent invalidations
+            # and the repository deliberately leaves those stale.
+            self._restore_temporary_invalidations(workflow)
             self._finish(
                 workflow,
                 status="cancelled" if last_terminal.status == "cancelled" else "failed",
@@ -333,6 +339,21 @@ class WorkflowExecutionEngine:
             return
 
         self._start(workflow, nxt)
+
+    def _restore_temporary_invalidations(self, workflow: WorkflowRunRow) -> None:
+        # Optional only to keep the pure engine usable by narrow unit tests and
+        # embedders that do not expose serving projections. The application
+        # always injects the repository.
+        if self._outputs is None:
+            return
+        restored = self._outputs.restore_workflow_invalidations(
+            workflow.id, now=self._now()
+        )
+        if restored:
+            self._event(
+                workflow.id,
+                "serving_outputs_restored",
+            )
 
     def _publish_succeeded(
         self, workflow: WorkflowRunRow, phases: list[PhaseRunRow]

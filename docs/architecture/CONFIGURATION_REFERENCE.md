@@ -191,24 +191,20 @@ Author/contact metadata for reports.
 
 How the routable street network is built from OSM. A typed, first-class section
 (`extra="forbid"`) — these are settings *in* the process, not "overrides".
-Omitting it = walking defaults (identical to prior behaviour). The resolver maps
+Omitting it = published GHSCI pedestrian defaults. The resolver maps
 this into `NetworkLoaderParams` (§5.4), supplying identity + `target_crs` itself.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `profile` | `Literal["walking","cycling","driving"]` | `"walking"` | Travel mode the network is built for — selects the OSM edge filter. One mode per apply; every indicator result_set is stamped with this as its `network_mode` (the travel-mode run dimension) so walk/bike/car results from separate applies coexist and compare. |
+| `profile` | `Literal["ghsci_pedestrian","walking","cycling","driving"]` | `"ghsci_pedestrian"` | Versioned travel-mode profile used to select OSM ways and set directionality. Changing it invalidates prepared data and downstream results. |
 | `origin_model` | `Literal["street_sample_points","grid"]` | `"street_sample_points"` | Where accessibility origins come from. `street_sample_points` (GHSCI method, Liu et al. 2022) interpolates points along the network every `interval_m`; `grid` (industry-standard — r5py / Conveyal / IPEA) places one origin per population grid-cell centroid. Both emit `sample_point` features into the **same** indicator graph — the selector never changes an indicator's definition; under `grid` each cell has exactly one origin so per-cell aggregation is an identity. |
 | `simplify` | `bool` | `True` | Run `osmnx.simplify_graph` (collapse degree-2 chain nodes into edge geometry) — the standard routable graph. `False` for raw shape-vertex topology. |
 | `retain_all` | `bool` | `False` | `False` keeps only the largest weakly-connected component; `True` keeps every island. |
 | `connection_threshold` | `PositiveInt \| None` | `None` | Drop weakly-connected components below this node count. |
-| `reader` | `Literal["pyrosm","overpass"]` | `"pyrosm"` | `pyrosm` reads OsmLoader's offline PBF (reproducible); `overpass` queries the Overpass API (legacy v0 mode; needs internet). |
-| `overpass_date` | `str \| None` | `None` | ISO-8601 snapshot pin for the overpass reader. |
-| `edge_filter_overrides` | `list[str] \| None` | `None` | Advanced: override the profile's pyrosm highway-exclude list. |
-| `overpass_filter_override` | `str \| None` | `None` | Advanced: override the profile's Overpass-QL filter (overpass reader only). |
 
 The concrete mode-specific edge rules live in the declarative profile registry
-`ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES` (walking / cycling /
-driving) — adding a mode is a one-line registry entry, with no loader change.
+`ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES`. Network construction
+always consumes OsmLoader's raw PBF and uses OSMnx graph semantics.
 
 ### 2.7 Accessibility-pipeline sections
 
@@ -389,7 +385,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `indicator_workers` | `int` | `max(1, min(4, cpu-1))` | Max indicator kernels computed concurrently within one indicator run (orchestrator thread pool). `1` = sequential dispatch. Parallelizes kernel compute; project-DB statements stay serialized. Capped at 4 by default because each concurrent worker rebuilds its own routing structures (rustworkx graph + KDTree + edge index), so peak memory grows with it. |
 | `run_timeout_s` | `int` | `7200` | Wall-clock ceiling on one data-preparation subprocess; `0` disables. Two hours is a crude outer bound, not an expected duration — a full chain is ~15 min on a city-sized region, and a slow-but-progressing large region must not be killed for being slow. Without it, a loader wedged on a socket with no read deadline hangs its run forever. |
 | `reconcile_orphaned_at_startup` | `bool` | `True` | Run orphan reconciliation pass during app construction. **Set `False`** for multi-worker uvicorn deployments to avoid split-brain. |
-| `apply_in_subprocess` | `bool` | `True` | Run each apply in a separate OS process rather than a thread in the API process. The apply loads a heavy native stack (DuckDB-spatial, GDAL, GEOS, PROJ, pyrosm, rasterio, Arrow); in-process alongside concurrent reads it caused native heap corruption that crashed the server. The worker owns the project DB exclusively for the run (DuckDB is single-writer per file), so Explore for that project is briefly unavailable. `False` is for tests that stub the loader chain in-process. |
+| `apply_in_subprocess` | `bool` | `True` | Run each apply in a separate OS process rather than a thread in the API process. The apply loads a heavy native stack (DuckDB-spatial, GDAL, GEOS, PROJ, osmium/OSMnx, rasterio, Arrow); in-process alongside concurrent reads it caused native heap corruption that crashed the server. The worker owns the project DB exclusively for the run (DuckDB is single-writer per file), so Explore for that project is briefly unavailable. `False` is for tests that stub the loader chain in-process. |
 | `admission_marker_path` | `Path \| None` | `None` | Deploy-time drain barrier. While this file exists the API refuses **new** mutating work with `503` while existing leases drain to zero; reads are unaffected. Unset (default) the barrier is inert. Production sets `/opt/ghsci/.apply-blocked` — deliberately **outside** `data_dir`, so a factory reset cannot clear it. Assumes single-worker uvicorn (the lease count lives in one process's memory). See `docs/DEPLOY.md`. |
 | `seed_builtin_examples` | `bool` | `False` | Reconcile the built-in Las Palmas example against its frozen definition on app construction — seed if absent, heal a drifted draft, wipe data built from a superseded config. `False` by default so constructing an app leaves the global tier untouched (tests assert on exact project lists). **Production and the Docker image set `True`.** |
 
@@ -423,7 +419,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `transport` | `Literal["file", "http"]` | `"file"` | Where OpenLineage events go. |
-| `file_path` | `Path \| None` | `Path("logs/openlineage")` | Lineage log path (file transport). **Relative by default**, so it resolves against the working directory — under an immutable release or a container's read-only app directory that is a startup failure (`PermissionError: [Errno 13] ... 'logs'`). Set an absolute path anywhere the working directory is not writable. |
+| `file_path` | `Path \| None` | `<storage.data_dir>/logs/openlineage` | Lineage log path for file transport. It follows `storage.data_dir` unless explicitly configured, so relocating the application data tree also relocates lineage output. |
 | `endpoint_url` | `AnyUrl \| None` | `None` | OpenLineage HTTP endpoint (http transport). |
 | `emit_per_task` | `bool` | `False` | When `True`, emit one event per task; `False` emits run-level only (default). Per `12_ORCHESTRATION.md`. |
 
@@ -460,6 +456,7 @@ optimization and fails open: a fault degrades to the source. See `CACHING.md`.
 |---|---|---|---|
 | `enabled` | `bool` | `True` | Global kill-switch; `False` disables all caching (debugging). |
 | `dir` | `Path` | `<data_dir>/cache` | Root for `file` backends. **Derived from `storage.data_dir`** unless set explicitly. Must be persistent (not `/tmp`), but is disposable. |
+| `loader_max_bytes` | `int` | `21474836480` (20 GiB) | Startup and periodic physical-byte LRU budget for catalog-managed shared loader payloads such as OSM PBF extracts. Minimum 512 MiB. Does not evict per-project derived artifacts. |
 | `geocoding` | `CacheNamespacePolicy` | `file`, 7 days | Persisted to disk so a restart serves a previously-resolved boundary without re-hitting Nominatim — whose usage policy *requires* result caching. |
 | `region_preview` | `CacheNamespacePolicy` | `file`, 30 days | Region preview geometry. |
 | `map_tiles` | `CacheNamespacePolicy` | `file`, 7 days, `threshold=256` | Version-keyed baseline MVT responses; one build generation is immutable for seven days. The low entry bound keeps large vector tiles from growing the cache without limit. |
@@ -592,14 +589,10 @@ configure `street_network`, not this model directly.
 |---|---|---|---|
 | `feature_type_id` | `str` | required | `feature_type.id` for `network` (resolver-owned). |
 | `region_record_ref` | `str` | `"project_region"` | Upstream region (bbox bounds the extraction; resolver-owned). |
-| `profile` | `Literal["walking","cycling","driving"]` | `"walking"` | Travel-mode profile; drives the OSM edge filter (resolved to pyrosm/osmnx network_type + filters via `network_profiles.NETWORK_PROFILES`). From `street_network.profile`. |
-| `pbf_reader` | `Literal["pyrosm","overpass"]` | `"pyrosm"` | `"pyrosm"`: offline reproducible from local PBF (recommended). `"overpass"`: legacy v0 path using Overpass API with `osmnx.graph_from_polygon`. |
-| `overpass_date` | `str \| None` | `None` | ISO-8601 snapshot timestamp; only used when `pbf_reader="overpass"`. |
-| `overpass_filter_override` | `str \| None` | `None` | Advanced: override the profile's Overpass-QL filter. `None` uses the profile default. |
-| `edge_filter_overrides` | `list[str] \| None` | `None` | Advanced: override the profile's pyrosm highway-exclude list. `None` uses the profile default. |
+| `profile` | `Literal["ghsci_pedestrian","walking","cycling","driving"]` | `"ghsci_pedestrian"` | Versioned tag/direction profile. From `street_network.profile`. |
 | `retain_all` | `bool` | `False` | `False`: keep largest weakly-connected component (default). `True`: keep every island. |
 | `connection_threshold` | `int \| None` | `None` | Drop weakly-connected components below this node count. |
-| `target_crs` | `str` | required (resolver-set) | Metric CRS for `project_graph` — set by the resolver from the project `metric_crs` (no baked-in default). |
+| `target_crs` | `str \| None` | `None` (normally resolver-set) | Metric CRS for the graph; inferred from the region when omitted. |
 | `apply_osmnx_simplify` | `bool` | `True` | Run `osmnx.simplify_graph` before projection, collapsing degree-2 chain nodes into edge geometry — the standard routable graph. |
 
 ### 5.4 `OsmLoaderParams`
@@ -812,12 +805,13 @@ delimiter `__`. Examples:
 | `GHSCI_SERVER__SERVE_FRONTEND` | `server.serve_frontend` |
 | `GHSCI_CORS__ALLOW_ORIGINS` | `cors.allow_origins` (JSON list, e.g. `["https://example.org"]`) |
 | `GHSCI_LINEAGE__TRANSPORT` | `lineage.transport` (`file` \| `http`) |
-| `GHSCI_LINEAGE__FILE_PATH` | `lineage.file_path` — make it absolute off a workstation |
+| `GHSCI_LINEAGE__FILE_PATH` | `lineage.file_path` (derived from `data_dir` if unset) |
 | `GHSCI_LOGGING__LEVEL` | `logging.level` |
 | `GHSCI_LOGGING__FORMAT` | `logging.format` |
 | `GHSCI_GEOCODING__USER_AGENT` | `geocoding.user_agent` |
 | `GHSCI_CACHE__ENABLED` | `cache.enabled` |
 | `GHSCI_CACHE__DIR` | `cache.dir` (derived from `data_dir` if unset) |
+| `GHSCI_CACHE__LOADER_MAX_BYTES` | `cache.loader_max_bytes` (catalog-managed Tier-1 budget) |
 | `GHSCI_GTFS__TRANSITLAND_API_KEY` | `gtfs.transitland_api_key` |
 | `GHSCI_SPATIAL_SERVING__TIPPECANOE_PATH` | `spatial_serving.tippecanoe_path` |
 
@@ -899,11 +893,10 @@ sources:
 # how the accessibility pipeline runs. CRS/identity plumbing is resolver-owned
 # and not configurable here.
 street_network:
-  profile: "walking"        # walking | cycling | driving
+  profile: "ghsci_pedestrian"  # ghsci_pedestrian | walking | cycling | driving
   origin_model: "street_sample_points"   # or "grid"
   simplify: true            # standard routable graph (default)
   retain_all: false
-  reader: "pyrosm"
 
 sample_points:
   interval_m: 30.0

@@ -222,7 +222,7 @@ def test_required_with_force_runs_everything_regardless(registry: Any) -> None:
         scope="required",
         target_phase=INDICATORS,
         freshness=freshness,
-        force=True,
+        recompute_policy="always",
     ) == (DATA, INDICATORS)
 
 

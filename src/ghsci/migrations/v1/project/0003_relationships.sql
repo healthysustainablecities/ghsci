@@ -30,7 +30,7 @@
 -- (the only legal write path) which only accepts FeatureIds the
 -- caller is responsible for verifying — same pattern as
 -- indicator_result.feature_id (see migration 0006).
-CREATE TABLE IF NOT EXISTS curated.feature_relationship (
+CREATE TABLE curated.feature_relationship (
     id                            UUID     NOT NULL,
     parent_feature_id             UUID     NOT NULL,
     child_feature_id              UUID     NOT NULL,

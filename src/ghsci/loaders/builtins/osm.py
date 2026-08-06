@@ -19,8 +19,9 @@ medallion zones in ``05_DATA_PIPELINE.md``.
   the PBF over HTTPS, verifies against the upstream MD5
   companion file, and lands content-addressed.
 
-**Standardize step (both modes).** Runs QuackOSM
-``convert_pbf_to_parquet`` with optional AOI clipping. The
+**Standardize step (both modes).** Publishes one durable, typed,
+reference-complete AOI PBF for large inputs, then runs QuackOSM
+``convert_pbf_to_parquet`` from that prepared source. The
 raster-style "exactly one reprojection step" invariant applies:
 the standardized GeoParquet keeps OSM's native EPSG:4326;
 downstream loaders reproject to project metric CRS as needed.
@@ -33,18 +34,38 @@ derivations land in slices 3-5 as separate downstream loaders.
 from __future__ import annotations
 
 import hashlib
+import logging
+import random
 import shutil
 import time
-from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
+from ghsci.domain import SourceUpdateMode
 from ghsci.loaders._fingerprint import stream_file_into
+from ghsci.loaders.builtins import _osm_clip
 from ghsci.loaders.builtins._osm_clip import clip_pbf_to_bbox
 from ghsci.loaders.builtins._upstreams import region_aoi_bbox
+from ghsci.loaders.builtins.osm_assets import (
+    PREPARED_OSM_EXTRACTOR_VERSION,
+    PREPARED_OSM_MANIFEST_NAME,
+    PREPARED_OSM_METADATA_KEY,
+    PREPARED_OSM_PBF_NAME,
+    PreparedOsmAsset,
+    PreparedOsmManifest,
+    PreparedOsmStrategy,
+    sha256_file,
+    validate_prepared_osm_asset,
+)
+from ghsci.loaders.builtins.osm_network_extract import (
+    NetworkExtractionError,
+    PbfMetadata,
+    read_pbf_metadata,
+)
 from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -53,8 +74,34 @@ from ghsci.loaders.types import (
     ExpectationSet,
     LoaderContext,
     RawAsset,
+    ResolvedSource,
     StandardizedAsset,
 )
+
+
+class OsmUpstreamValidator(BaseModel):
+    """Typed HTTP provenance; an opaque ETag is never inferred to be an MD5."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["md5", "etag", "last_modified"]
+    value: str
+
+
+class OsmExtractResolution(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    extract_id: str
+    url: str
+    validator: OsmUpstreamValidator
+
+
+_OSM_DOWNLOAD_ATTEMPTS = 4
+_OSM_DOWNLOAD_BACKOFF_MAX_SECONDS = 10.0
+
+
+class _TransientOsmDownloadError(RuntimeError):
+    """Retryable transport/server failure while streaming an OSM extract."""
 
 
 def _md5_of_file(path: Path) -> str:
@@ -67,22 +114,130 @@ def _md5_of_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-# Short-lived memo for ``_resolve_auto_extract``. Every Mode-B run resolves the
-# same extract TWICE — once in ``source_fingerprint`` (runner, pre-ingest) and
-# again in ``fetch_raw`` — so one run makes two identical network round-trips
-# seconds apart, doubling its exposure to a flaky upstream.
-#
-# ponytail: TTL dict, not ``functools.lru_cache`` — an lru_cache lives as long
-# as the process, and a worker that outlives a Geofabrik republication would
-# keep serving the stale MD5, silently pinning a stale idempotency key and
-# reusing a succeeded ingestion_run (exactly the hazard runner.py's
-# source_fingerprint contract is written to prevent). 5 minutes covers the two
-# calls in one run and cannot span a publication cycle. Also unhashable-safe:
-# ``aoi_bbox`` arrives as a list from JSON params, which lru_cache would reject.
-_RESOLVE_TTL_SECONDS = 300.0
-_RESOLVE_MEMO: dict[
-    tuple[tuple[float, ...], str], tuple[float, tuple[str, str, str]]
-] = {}
+def _optional_pbf_metadata(path: Path) -> PbfMetadata | None:
+    """Read source lineage when present without rejecting headerless fixtures."""
+    try:
+        return read_pbf_metadata(path)
+    except NetworkExtractionError as exc:
+        if exc.error_code != "osm_source_coverage_unknown":
+            raise
+        return None
+
+
+def _prepare_osm_asset(
+    ctx: LoaderContext,
+    raw: RawAsset,
+    *,
+    aoi_bbox: tuple[float, float, float, float] | None,
+) -> tuple[PreparedOsmAsset, bool]:
+    """Resolve or build the durable PBF shared by all OSM consumers."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    source_metadata = _optional_pbf_metadata(raw.path)
+    raw_bytes = raw.path.stat().st_size
+    should_extract = aoi_bbox is not None and raw_bytes >= _osm_clip.MIN_CLIP_BYTES
+
+    # Small or already-local extracts are fastest and safest in place. The raw
+    # landing is already durable and content-addressed; copying it would waste
+    # disk without reducing the bytes any downstream parser reads.
+    if not should_extract:
+        asset = PreparedOsmAsset(
+            path=raw.path,
+            content_sha256=raw.content_sha256,
+            raw_content_sha256=raw.content_sha256,
+            requested_bounds=aoi_bbox,
+            source_bounds=(source_metadata.bounds if source_metadata else None),
+            source_replication_timestamp=(
+                source_metadata.replication_timestamp if source_metadata else None
+            ),
+            extractor_version=PREPARED_OSM_EXTRACTOR_VERSION,
+            completeness_strategy="source_passthrough",
+            input_bytes=raw_bytes,
+            output_bytes=raw_bytes,
+            seeded_nodes=None,
+        )
+        validate_prepared_osm_asset(asset, raw_content_sha256=raw.content_sha256)
+        return asset, True
+
+    assert aoi_bbox is not None
+
+    base = ac.durable_base(ctx, "prepared", tier=2)
+    key = ac.fingerprint(
+        raw.content_sha256,
+        list(aoi_bbox),
+        PREPARED_OSM_EXTRACTOR_VERSION,
+        _osm_clip.BACKWARD_RELATION_DEPTH,
+        _osm_clip.MIN_CLIP_BYTES,
+    )
+    landing_dir = base / key[:16]
+    members = [PREPARED_OSM_PBF_NAME, PREPARED_OSM_MANIFEST_NAME]
+
+    def _build(staging: Path) -> None:
+        destination = staging / PREPARED_OSM_PBF_NAME
+        extracted = clip_pbf_to_bbox(raw.path, aoi_bbox, destination)
+        strategy: PreparedOsmStrategy = (
+            "complete_references_depth_2" if extracted else "source_passthrough"
+        )
+        if not extracted:
+            shutil.copy2(raw.path, destination)
+        manifest = PreparedOsmManifest(
+            content_sha256=sha256_file(destination),
+            raw_content_sha256=raw.content_sha256,
+            requested_bounds=aoi_bbox,
+            source_bounds=(source_metadata.bounds if source_metadata else None),
+            source_replication_timestamp=(
+                source_metadata.replication_timestamp if source_metadata else None
+            ),
+            extractor_version=PREPARED_OSM_EXTRACTOR_VERSION,
+            completeness_strategy=strategy,
+            input_bytes=raw_bytes,
+            output_bytes=destination.stat().st_size,
+            seeded_nodes=None,
+        )
+        (staging / PREPARED_OSM_MANIFEST_NAME).write_text(
+            manifest.model_dump_json(indent=2)
+        )
+
+    cached = ac.get_or_build_cached(
+        ctx,
+        landing_dir,
+        members,
+        _build,
+        artifact_key=key,
+        artifact_kind="osm_prepared_pbf",
+        producer="ghsci.loaders.osm",
+        producer_version=PREPARED_OSM_EXTRACTOR_VERSION,
+        input_manifest={
+            "raw_content_sha256": raw.content_sha256,
+            "aoi_bbox": list(aoi_bbox),
+            "backward_relation_depth": _osm_clip.BACKWARD_RELATION_DEPTH,
+        },
+        force=ctx.force_refresh,
+    )
+    landing = cached.root_path
+    manifest = PreparedOsmManifest.model_validate_json(
+        (landing / PREPARED_OSM_MANIFEST_NAME).read_text()
+    )
+    asset = PreparedOsmAsset(
+        path=landing / PREPARED_OSM_PBF_NAME,
+        **manifest.model_dump(),
+    )
+    validate_prepared_osm_asset(asset, raw_content_sha256=raw.content_sha256)
+    logging.getLogger("ghsci.loaders.osm").info(
+        "OSM prepared PBF: %s -> %s (cache_hit=%s)",
+        raw.path.name,
+        asset.path.name,
+        cached.outcome == "hit",
+        extra={
+            "event": "osm_prepared_asset",
+            "component": "loaders",
+            "loader_role": "osm",
+            "cache_outcome": cached.outcome,
+            "input_bytes": asset.input_bytes,
+            "output_bytes": asset.output_bytes,
+        },
+    )
+    return asset, cached.outcome == "hit"
 
 
 def _resolve_auto_extract(
@@ -90,69 +245,8 @@ def _resolve_auto_extract(
     extract_source: str = "any",
     *,
     sidecar_timeout_seconds: float = 30.0,
-) -> tuple[str, str, str]:
-    """Memoised ``_resolve_auto_extract_uncached`` — see there for the
-    resolution itself. Deduplicates the two identical resolutions one Mode-B
-    run performs (fingerprint, then fetch) within ``_RESOLVE_TTL_SECONDS``.
-
-    Test seam: monkeypatch THIS name to return a synthetic triple; doing so
-    bypasses both the memo and the network.
-    """
-    key = (tuple(float(v) for v in aoi_bbox), extract_source)
-    now = time.monotonic()
-    cached = _RESOLVE_MEMO.get(key)
-    if cached is not None and now - cached[0] < _RESOLVE_TTL_SECONDS:
-        return cached[1]
-    resolved = _resolve_auto_extract_uncached(
-        aoi_bbox,
-        extract_source,
-        sidecar_timeout_seconds=sidecar_timeout_seconds,
-    )
-    _RESOLVE_MEMO[key] = (now, resolved)
-    return resolved
-
-
-def _resolve_auto_extract_uncached(
-    aoi_bbox: tuple[float, float, float, float] | list[float],
-    extract_source: str = "any",
-    *,
-    sidecar_timeout_seconds: float = 30.0,
-) -> tuple[str, str, str]:
-    """Resolve an AOI bbox to a downloadable PBF extract via
-    QuackOSM's auto-region API + the upstream's MD5 sidecar.
-
-    Returns ``(extract_id, url, upstream_md5_or_etag)``. The
-    third value is the upstream's MD5 hex when a ``.md5`` sidecar
-    is published (Geofabrik pattern); otherwise the upstream's
-    HTTP ETag or Last-Modified header (best-effort fallback).
-    Raises ``ValueError`` if no containing extract is found OR
-    if the upstream provides neither MD5 nor ETag/Last-Modified.
-
-    The ETag/Last-Modified fallback covers BOTH reasons the sidecar can
-    fail to yield a hex: the upstream doesn't publish one (non-200 /
-    empty body), and the request never completed (timeout, connection
-    reset — Geofabrik's sidecar path throttles independently of the PBF
-    stream). A transport failure used to raise here, which stranded a
-    whole apply on a flaky 50-byte GET while a perfectly good
-    fingerprint was one HEAD away. Only when BOTH the sidecar and the
-    HEAD fail does this raise, quoting both reasons.
-
-    Reproducibility note: when ``find_smallest_containing_extracts``
-    returns multiple candidates with similar IoU scores, the
-    ``[0]`` pick may vary across QuackOSM versions / index
-    refreshes, breaking the M6 idempotency contract. We log a
-    structured warning whenever ``len(extracts) > 1`` so
-    operators can see the ambiguous case. For
-    reproducibility-sensitive projects, set
-    ``osm_extract_source="Geofabrik"`` (NOT ``"any"``) to shrink
-    the candidate pool to a single deterministic provider.
-    (M8 slice 2 review #3.)
-
-    Test seam: monkeypatch ``_resolve_auto_extract`` (the memoised
-    wrapper) to return a synthetic triple. Production code calls
-    QuackOSM + httpx directly.
-    """
-    import logging
+) -> OsmExtractResolution:
+    """Resolve an AOI to one immutable extract identity and typed validator."""
 
     import httpx
     import shapely.geometry
@@ -169,9 +263,7 @@ def _resolve_auto_extract_uncached(
         )
     if len(extracts) > 1:
         logging.getLogger("ghsci.loaders.osm").warning(
-            "OsmLoader: %d candidate extracts cover AOI %r from %r; "
-            "picking %r. Reproducibility-sensitive projects should "
-            "narrow the provider via osm_extract_source.",
+            "OsmLoader: %d candidate extracts cover AOI %r from %r; picking %r",
             len(extracts),
             tuple(aoi_bbox),
             extract_source,
@@ -182,25 +274,33 @@ def _resolve_auto_extract_uncached(
     md5_url = url + ".md5"
     sidecar_error: str
     try:
-        resp = httpx.get(
+        response = httpx.get(
             md5_url, follow_redirects=True, timeout=sidecar_timeout_seconds
         )
     except httpx.HTTPError as exc:
         sidecar_error = f"{type(exc).__name__}: {exc}"
     else:
-        if resp.status_code == 200 and resp.text.strip():
-            # Geofabrik format: "<md5_hex>  <filename>"
-            return extract.id, url, resp.text.strip().split()[0]
-        sidecar_error = f"status {resp.status_code}"
+        candidate = response.text.strip().split()[0] if response.text.strip() else ""
+        if (
+            response.status_code == 200
+            and len(candidate) == 32
+            and all(character in "0123456789abcdefABCDEF" for character in candidate)
+        ):
+            return OsmExtractResolution(
+                extract_id=extract.id,
+                url=url,
+                validator=OsmUpstreamValidator(kind="md5", value=candidate.lower()),
+            )
+        sidecar_error = (
+            "invalid MD5 sidecar"
+            if response.status_code == 200
+            else f"status {response.status_code}"
+        )
     logging.getLogger("ghsci.loaders.osm").warning(
-        "OsmLoader: MD5 sidecar %s unavailable (%s); falling back to "
-        "ETag/Last-Modified to fingerprint extract %r. The downloaded PBF "
-        "will NOT be MD5-verified this run.",
-        md5_url,
-        sidecar_error,
+        "OSM MD5 sidecar unavailable for %s (%s); using HTTP metadata",
         extract.id,
+        sidecar_error,
     )
-    # Fallback: HEAD the PBF for ETag / Last-Modified.
     try:
         head = httpx.head(url, follow_redirects=True, timeout=sidecar_timeout_seconds)
     except httpx.HTTPError as exc:
@@ -209,16 +309,93 @@ def _resolve_auto_extract_uncached(
             f"({sidecar_error}) AND HEAD {url} failed "
             f"({type(exc).__name__}: {exc}). Cannot fingerprint."
         ) from exc
-    etag = head.headers.get("etag")
-    last_mod = head.headers.get("last-modified")
-    fallback = etag or last_mod
-    if fallback is None:
+    if head.status_code >= 400:
+        raise ValueError(
+            f"OsmLoader: MD5 sidecar at {md5_url} unavailable "
+            f"({sidecar_error}) AND HEAD {url} returned status "
+            f"{head.status_code}. Cannot fingerprint."
+        )
+    if etag := head.headers.get("etag"):
+        validator = OsmUpstreamValidator(kind="etag", value=etag)
+    elif last_modified := head.headers.get("last-modified"):
+        validator = OsmUpstreamValidator(kind="last_modified", value=last_modified)
+    else:
         raise ValueError(
             f"OsmLoader: MD5 sidecar at {md5_url} unavailable "
             f"({sidecar_error}) and {url} exposes neither ETag nor "
             f"Last-Modified — cannot pin fingerprint."
         )
-    return extract.id, url, fallback
+    return OsmExtractResolution(extract_id=extract.id, url=url, validator=validator)
+
+
+def _resolve_auto_extract_for_policy(
+    aoi_bbox: tuple[float, float, float, float] | list[float],
+    extract_source: str,
+    *,
+    sidecar_timeout_seconds: float,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
+    source_update_mode: SourceUpdateMode,
+) -> OsmExtractResolution:
+    """Resolve the selected extract according to the run's source policy.
+
+    ``use_available`` reads the durable catalog without touching the network.
+    The other modes revalidate the lightweight upstream metadata. Payload
+    redownload is separately controlled by ``force_refresh``.
+    """
+
+    def _network_resolve() -> OsmExtractResolution:
+        return _resolve_auto_extract(
+            aoi_bbox,
+            extract_source,
+            sidecar_timeout_seconds=sidecar_timeout_seconds,
+        )
+
+    if not cache_enabled:
+        return _resolve_auto_extract(
+            aoi_bbox,
+            extract_source,
+            sidecar_timeout_seconds=sidecar_timeout_seconds,
+        )
+    if cache_catalog_path is None:
+        return _network_resolve()
+
+    from ghsci.cache.sources import source_catalog_for
+
+    selector = tagged_digest(
+        "osm_extract_selector_v1",
+        [float(value) for value in aoi_bbox],
+        extract_source,
+    )
+
+    def _decode(record: Any) -> OsmExtractResolution:
+        return OsmExtractResolution(
+            extract_id=str(record.metadata["extract_id"]),
+            url=record.source_uri,
+            validator=OsmUpstreamValidator(
+                kind=record.metadata["validator_kind"],
+                value=record.upstream_validator,
+            ),
+        )
+
+    return source_catalog_for(str(cache_catalog_path.resolve())).resolve(
+        provider="osm_extract",
+        source_key=selector,
+        selector_fingerprint=selector,
+        mode=source_update_mode,
+        resolver=_network_resolve,
+        encode=lambda resolved: (
+            resolved.url,
+            resolved.validator.value,
+            {
+                "extract_id": resolved.extract_id,
+                "validator_kind": resolved.validator.kind,
+                "extract_source": extract_source,
+                "aoi_bbox": [float(value) for value in aoi_bbox],
+            },
+        ),
+        decode=_decode,
+    )
 
 
 class OsmLoaderParams(BaseModel):
@@ -353,62 +530,86 @@ class OsmLoader:
             return params
         # Acquisition loader: prefer the buffered region so the fetched/clipped
         # OSM covers the buffered network and edges aren't truncated.
-        bbox = region_aoi_bbox(region, prefer_buffered=True)
+        # OSMnx simplifies a graph downloaded 500 m beyond the final network
+        # polygon before truncating back to it. Auto-fetch must therefore choose
+        # an extract covering that guard area as well as the project buffer.
+        from ghsci.loaders.builtins.osm_network_extract import NETWORK_GUARD_M
+
+        bbox = region_aoi_bbox(region, prefer_buffered=True, margin_m=NETWORK_GUARD_M)
         if bbox is None:
             return params
         return {**params, "aoi_bbox": bbox}
 
     @classmethod
-    def source_fingerprint(cls, params: dict[str, Any]) -> str:
-        """Return a SHA-256 fingerprint of the source PBF so the
-        runner can fold content identity into the ingestion
-        idempotency key (Codex M6 review #3).
+    def resolve_source_with_context(
+        cls,
+        params: dict[str, Any],
+        *,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        source_update_mode: SourceUpdateMode,
+    ) -> ResolvedSource:
+        """Select one immutable OSM source for fingerprinting and fetching."""
 
-        Always returns a hash or raises — never ``None`` (the runner
-        contract: a ``None`` return would collapse the idempotency key to
-        params-only and silently reuse a stale ingestion_run).
-
-        Mode A (``source_path`` set): hash the file bytes.
-
-        Mode B (``source_path=None``): resolve the auto-fetch URL
-        from the AOI + extract source, fetch the upstream MD5
-        sidecar (Geofabrik publishes ``<name>.osm.pbf.md5`` for
-        every extract — small + fast). Returns
-        ``sha256("<extract_id>|<upstream_md5>")`` so the
-        deterministic idempotency key changes when EITHER the
-        chosen extract OR its upstream bytes change. If the
-        upstream doesn't expose a ``.md5`` sidecar, falls back to
-        ``sha256("<extract_id>|<HEAD-etag-or-modtime>")`` for a
-        best-effort fingerprint.
-        """
         source_path = params.get("source_path")
         if source_path is not None:
-            src = Path(source_path)
-            if not src.exists():
+            path = Path(source_path)
+            if not path.is_file():
                 raise FileNotFoundError(
-                    f"OsmLoader.source_fingerprint: source_path {src!s} "
-                    "does not exist; cannot compute the content "
-                    "fingerprint."
+                    f"OsmLoader.resolve_source: source_path {path!s} does not exist"
                 )
             digest = hashlib.sha256()
-            stream_file_into(digest, src)
-            return digest.hexdigest()
-
-        # Mode B: AOI-driven auto-fetch.
+            stream_file_into(digest, path)
+            content_sha256 = digest.hexdigest()
+            return ResolvedSource(
+                source_key=tagged_digest("osm_local", str(path.resolve())),
+                provider="operator",
+                source_uri=str(path.resolve()),
+                identity_sha256=content_sha256,
+                content_sha256=content_sha256,
+                resolved_at=datetime.now(UTC),
+                metadata={"fetch_mode": "operator"},
+            )
         aoi_bbox = params.get("aoi_bbox")
         if aoi_bbox is None:
             raise ValueError(
-                "OsmLoader.source_fingerprint: Mode B (auto-fetch) "
-                "requires params.aoi_bbox. Set source_path or aoi_bbox."
+                "OsmLoader.resolve_source: Mode B (auto-fetch) requires "
+                "params.aoi_bbox. Set source_path or aoi_bbox."
             )
-        extract_source = params.get("osm_extract_source", "any")
-        sidecar_timeout = float(params.get("sidecar_timeout_seconds", 30.0))
-        extract_id, _url, upstream_md5 = _resolve_auto_extract(
+        extract_source = str(params.get("osm_extract_source", "any"))
+        resolution = _resolve_auto_extract_for_policy(
             aoi_bbox,
             extract_source,
-            sidecar_timeout_seconds=sidecar_timeout,
+            sidecar_timeout_seconds=float(params.get("sidecar_timeout_seconds", 30.0)),
+            cache_catalog_path=cache_catalog_path,
+            cache_enabled=cache_enabled,
+            source_update_mode=source_update_mode,
         )
-        return tagged_digest("osm_extract", extract_id, upstream_md5)
+        selector = tagged_digest(
+            "osm_extract_selector_v1",
+            [float(value) for value in aoi_bbox],
+            extract_source,
+        )
+        return ResolvedSource(
+            source_key=selector,
+            provider="osm_extract",
+            source_uri=resolution.url,
+            identity_sha256=tagged_digest(
+                "osm_extract",
+                resolution.extract_id,
+                resolution.validator.kind,
+                resolution.validator.value,
+            ),
+            validator_kind=resolution.validator.kind,
+            validator_value=resolution.validator.value,
+            selector_fingerprint=selector,
+            resolved_at=datetime.now(UTC),
+            metadata={
+                "extract_id": resolution.extract_id,
+                "extract_source": extract_source,
+                "aoi_bbox": [float(value) for value in aoi_bbox],
+            },
+        )
 
     def fetch_raw(self, ctx: LoaderContext) -> RawAsset:
         """Stage the source PBF under the content-addressed Raw
@@ -423,6 +624,20 @@ class OsmLoader:
         exception-safe cleanup of partial staging on failure.
         """
         params = OsmLoaderParams.model_validate(ctx.params)
+        # The runner always supplies this. Direct loader callers (unit-level
+        # integrations and extension authors) still get the same one-resolution
+        # contract by resolving once at this boundary.
+        if ctx.resolved_source is None:
+            ctx = ctx.model_copy(
+                update={
+                    "resolved_source": self.resolve_source_with_context(
+                        ctx.params,
+                        cache_catalog_path=ctx.cache_catalog_path,
+                        cache_enabled=ctx.cache_enabled,
+                        source_update_mode=ctx.source_update_mode,
+                    )
+                }
+            )
         ctx.raw_dir.mkdir(parents=True, exist_ok=True)
 
         if params.source_path is not None:
@@ -452,9 +667,10 @@ class OsmLoader:
         if not src.exists():
             raise FileNotFoundError(f"OsmLoader: source_path {src!s} does not exist")
 
-        digest = hashlib.sha256()
-        stream_file_into(digest, src)
-        sha256 = digest.hexdigest()
+        resolved = ctx.resolved_source
+        if resolved is None or resolved.content_sha256 is None:
+            raise RuntimeError("operator OSM source was not resolved before fetch")
+        sha256 = resolved.content_sha256
 
         def _stage(staging: Path) -> None:
             shutil.copyfile(src, staging / src.name)
@@ -477,7 +693,7 @@ class OsmLoader:
         """Mode B (slice 2): resolve the AOI to a Geofabrik (or
         BBBike / OSMfr) extract URL and land the PBF in the **durable,
         cross-project Tier-1 cache** (``cache.dir/osm``), keyed by the
-        extract identity ``(extract_id, upstream_md5_or_etag)`` — both
+        extract identity ``(extract_id, validator_kind, validator_value)`` — all
         known *before* download. A rebuild (or a sibling project in the
         same region) reuses the cached extract instead of re-downloading;
         a new Geofabrik publication changes the upstream md5 → a new key →
@@ -490,76 +706,129 @@ class OsmLoader:
         from ghsci.loaders._fingerprint import stream_file_into
 
         assert params.aoi_bbox is not None  # noqa: S101 — runtime-checked above
-        extract_id, url, upstream_md5_or_etag = _resolve_auto_extract(
-            params.aoi_bbox,
-            params.osm_extract_source,
-            sidecar_timeout_seconds=params.sidecar_timeout_seconds,
-        )
+        resolved = ctx.resolved_source
+        if resolved is None or resolved.provider != "osm_extract":
+            raise RuntimeError("remote OSM source was not resolved before fetch")
+        extract_id = str(resolved.metadata["extract_id"])
+        url = resolved.source_uri
+        validator_value = resolved.validator_value
+        validator_kind = resolved.validator_kind
+        if not validator_value or validator_kind not in {
+            "md5",
+            "etag",
+            "last_modified",
+        }:
+            raise RuntimeError("resolved remote OSM source has no validator")
         # Local file name preserves the upstream's filename so
         # operator-eyeballing the cached Raw zone is intuitive.
         file_name = url.rsplit("/", 1)[-1]
-        # MD5 verification only when the upstream gave us a real MD5 hex (the
-        # .md5 sidecar); the ETag fallback isn't guaranteed MD5-shaped.
-        has_md5 = len(upstream_md5_or_etag) == 32 and all(
-            c in "0123456789abcdefABCDEF" for c in upstream_md5_or_etag
-        )
+        has_md5 = validator_kind == "md5"
 
         def _download(staging: Path) -> None:
             """Stream the extract into ``staging/<file_name>`` + verify md5. A
             raise tears the staging dir down (get_or_build), so a corrupt
             download never lands as a future cache hit."""
 
-            def _chunks() -> Iterable[bytes]:
-                with httpx.stream(
-                    "GET",
-                    url,
-                    follow_redirects=True,
-                    timeout=params.fetch_timeout_seconds,
-                ) as response:
-                    response.raise_for_status()
-                    yield from response.iter_bytes(64 * 1024)
-
             dest = staging / file_name
-            chunks = _chunks()
-            try:
-                with dest.open("wb") as fp_out:
-                    for chunk in chunks:
-                        fp_out.write(chunk)
-            finally:
-                close = getattr(chunks, "close", None)
-                if callable(close):
-                    try:
-                        close()
-                    except Exception:  # noqa: BLE001 — best-effort socket release
-                        pass
+            can_resume = validator_kind in {"etag", "last_modified"}
+            for attempt in range(1, _OSM_DOWNLOAD_ATTEMPTS + 1):
+                offset = dest.stat().st_size if can_resume and dest.exists() else 0
+                headers: dict[str, str] = {}
+                if offset:
+                    headers = {
+                        "Range": f"bytes={offset}-",
+                        "If-Range": validator_value,
+                    }
+                elif dest.exists():
+                    dest.unlink()
+                try:
+                    with httpx.stream(
+                        "GET",
+                        url,
+                        headers=headers,
+                        follow_redirects=True,
+                        timeout=params.fetch_timeout_seconds,
+                    ) as response:
+                        status_code = int(getattr(response, "status_code", 200))
+                        if status_code in {408, 425, 429} or status_code >= 500:
+                            raise _TransientOsmDownloadError(
+                                f"upstream returned HTTP {status_code}"
+                            )
+                        response.raise_for_status()
+                        response_headers = getattr(response, "headers", {})
+                        resumed = bool(
+                            offset
+                            and status_code == 206
+                            and str(
+                                response_headers.get("content-range", "")
+                            ).startswith(f"bytes {offset}-")
+                        )
+                        # A server may ignore Range and return 200. That is a
+                        # valid full response, but appending it would corrupt the
+                        # PBF, so restart the file in-place.
+                        mode = "ab" if resumed else "wb"
+                        with dest.open(mode) as output:
+                            for chunk in response.iter_bytes(1024 * 1024):
+                                output.write(chunk)
+                    break
+                except (httpx.TransportError, _TransientOsmDownloadError) as exc:
+                    if attempt == _OSM_DOWNLOAD_ATTEMPTS:
+                        raise
+                    delay = (
+                        min(2 ** (attempt - 1), _OSM_DOWNLOAD_BACKOFF_MAX_SECONDS)
+                        * random.random()
+                    )
+                    logging.getLogger("ghsci.loaders.osm").warning(
+                        "OSM download attempt %d/%d failed; retrying in %.2fs: %s",
+                        attempt,
+                        _OSM_DOWNLOAD_ATTEMPTS,
+                        delay,
+                        exc,
+                    )
+                    time.sleep(delay)
             if has_md5:
                 actual_md5 = _md5_of_file(dest)
-                if actual_md5.lower() != upstream_md5_or_etag.lower():
+                if actual_md5.lower() != validator_value.lower():
                     raise ValueError(
                         f"OsmLoader: downloaded PBF {dest!s} MD5 {actual_md5} "
-                        f"does not match upstream {upstream_md5_or_etag} "
+                        f"does not match upstream {validator_value} "
                         f"(extract_id={extract_id!r}). Treat as transient "
                         "corruption — rerun the apply."
                     )
 
         base = ac.durable_base(ctx, "osm", tier=1)
-        key = ac.fingerprint(extract_id, upstream_md5_or_etag)
-        landing = ac.get_or_build(
+        key = ac.fingerprint(extract_id, validator_kind, validator_value)
+        cached = ac.get_or_build_cached(
+            ctx,
             base / key,
             [file_name],
             _download,
+            artifact_key=key,
+            artifact_kind="osm_source_pbf",
+            producer="ghsci.loaders.osm",
+            producer_version="1",
+            input_manifest={
+                "extract_id": extract_id,
+                "source_uri": url,
+                "upstream_validator_kind": validator_kind,
+                "upstream_validator": validator_value,
+            },
             force=ctx.force_refresh,
         )
+        landing = cached.root_path
         landing_pbf = landing / file_name
         # content_sha256 (the actual bytes' hash, distinct from the extract-
         # identity cache key) is recomputed from the cached file — a cheap
         # local hash vs a re-download, correct on both hit and miss.
-        digest = hashlib.sha256()
-        stream_file_into(digest, landing_pbf)
+        cached_sha256 = (cached.member_sha256 or {}).get(file_name)
+        if cached_sha256 is None:
+            digest = hashlib.sha256()
+            stream_file_into(digest, landing_pbf)
+            cached_sha256 = digest.hexdigest()
 
         return RawAsset(
             path=landing_pbf,
-            content_sha256=digest.hexdigest(),
+            content_sha256=cached_sha256,
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
             original_name=file_name,
@@ -569,7 +838,8 @@ class OsmLoader:
                 "fetch_mode": "auto",
                 "extract_id": extract_id,
                 "extract_source": params.osm_extract_source,
-                "upstream_md5_or_etag": upstream_md5_or_etag,
+                "upstream_validator_kind": validator_kind,
+                "upstream_validator": validator_value,
                 "verified_md5": has_md5,
                 "aoi_bbox": list(params.aoi_bbox),
             },
@@ -607,44 +877,34 @@ class OsmLoader:
         if params.aoi_bbox is not None:
             aoi_geom = shapely.geometry.box(*params.aoi_bbox)
 
+        prepare_started = time.monotonic()
+        prepared_osm, prepared_cache_hit = _prepare_osm_asset(
+            ctx, raw, aoi_bbox=params.aoi_bbox
+        )
+        prepare_seconds = time.monotonic() - prepare_started
+
         # Durable, content-addressed Standardized parse (Tier-2 artifact cache).
         # The runner re-invokes the whole fetch→standardize→to_curated chain on
         # every apply (the ``reused`` ingestion_run flag governs status, not the
         # data path), so without this the PBF would be re-parsed by QuackOSM on
-        # every rebuild — the "PBF tax". The cache key is everything that
-        # determines the parquet's bytes (raw sha + tag filter + keep_all_tags +
-        # AOI) so a tag/AOI change re-parses; ``get_or_build`` skips the parse on
-        # a hit (members already present). ``force_refresh`` re-parses regardless.
+        # every rebuild — the "PBF tax". Geographic extraction is cached
+        # independently above: a tag change re-parses the small prepared source
+        # but does not rescan the regional PBF. ``get_or_build`` skips the parse
+        # on a hit; ``force_refresh`` revalidates the whole source path.
         # Tier-2 namespace = the artifact KIND ("standardized"); ctx.artifact_dir
         # is already the per-role durable dir (``…/artifacts/<project>/osm``).
         base = ac.durable_base(ctx, "standardized", tier=2)
         key = ac.fingerprint(
-            raw.content_sha256,
+            prepared_osm.content_sha256,
             params.tags_filter,
             params.keep_all_tags,
             list(params.aoi_bbox) if params.aoi_bbox else None,
-            # Algorithm version. None of the inputs above change when the way the
-            # parquet is PRODUCED changes, so without this a warm cache would
-            # serve pre-clip output forever and a later clip fix could not
-            # invalidate it. Bump on any change to _osm_clip.
-            "clip_v1",
+            "prepared-geoparquet-v1",
         )
 
         def _parse(staging: Path) -> None:
-            # Clip to the AOI first when the extract is big enough to be worth
-            # it. QuackOSM decodes every element in whatever file it is given, so
-            # a city inside a national extract otherwise pays for the country.
-            # The clip is a superset of the geometry filter, which is still
-            # passed below — that keeps "the clip is safe" a property rather than
-            # something the output depends on.
-            source = raw.path
-            if params.aoi_bbox is not None:
-                clipped = ctx.work_dir / "osm_clip" / "clipped.osm.pbf"
-                if clip_pbf_to_bbox(raw.path, params.aoi_bbox, clipped):
-                    source = clipped
-
             convert_pbf_to_parquet(
-                pbf_path=source,
+                pbf_path=prepared_osm.path,
                 tags_filter=params.tags_filter,
                 geometry_filter=aoi_geom,
                 result_file_path=staging / "osm.parquet",
@@ -655,9 +915,24 @@ class OsmLoader:
                 working_directory=ctx.work_dir / "quackosm",
             )
 
-        landing = ac.get_or_build(
-            base / key[:16], ["osm.parquet"], _parse, force=ctx.force_refresh
+        cached = ac.get_or_build_cached(
+            ctx,
+            base / key[:16],
+            ["osm.parquet"],
+            _parse,
+            artifact_key=key,
+            artifact_kind="osm_standardized_geoparquet",
+            producer="ghsci.loaders.osm",
+            producer_version="prepared-geoparquet-v1",
+            input_manifest={
+                "prepared_content_sha256": prepared_osm.content_sha256,
+                "tags_filter": params.tags_filter,
+                "keep_all_tags": params.keep_all_tags,
+                "aoi_bbox": list(params.aoi_bbox) if params.aoi_bbox else None,
+            },
+            force=ctx.force_refresh,
         )
+        landing = cached.root_path
         result_path = landing / "osm.parquet"
 
         # Read back the parquet briefly for metadata. We stick to
@@ -739,6 +1014,9 @@ class OsmLoader:
                 "record_count": record_count,
                 "tags_filter": params.tags_filter,
                 "aoi_bbox": list(params.aoi_bbox) if params.aoi_bbox else None,
+                PREPARED_OSM_METADATA_KEY: prepared_osm.model_dump(mode="json"),
+                "prepared_osm_cache_hit": prepared_cache_hit,
+                "prepared_osm_seconds": prepare_seconds,
             },
         )
 

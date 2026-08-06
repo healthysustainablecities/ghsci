@@ -10,7 +10,7 @@
 -- partial unique indexes; see 02_DATABASE_ARCHITECTURE.md).
 
 -- ---- curated.indicator_definition ---------------------------------
-CREATE TABLE IF NOT EXISTS curated.indicator_definition (
+CREATE TABLE curated.indicator_definition (
     slug                    TEXT     PRIMARY KEY,
     name                    TEXT     NOT NULL,
     description             TEXT,
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS curated.indicator_definition (
 );
 
 -- ---- curated.indicator_input --------------------------------------
-CREATE TABLE IF NOT EXISTS curated.indicator_input (
+CREATE TABLE curated.indicator_input (
     indicator_slug              TEXT     NOT NULL REFERENCES curated.indicator_definition(slug),
     input_alias                 TEXT     NOT NULL,
     input_kind                  TEXT     NOT NULL,
@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS curated.indicator_input (
 );
 
 -- ---- curated.indicator_dependency ---------------------------------
-CREATE TABLE IF NOT EXISTS curated.indicator_dependency (
+CREATE TABLE curated.indicator_dependency (
     indicator_slug      TEXT     NOT NULL REFERENCES curated.indicator_definition(slug),
     depends_on_slug     TEXT     NOT NULL REFERENCES curated.indicator_definition(slug),
     dependency_role     TEXT,
@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS curated.indicator_dependency (
 );
 
 -- ---- curated.indicator_result_set ---------------------------------
-CREATE TABLE IF NOT EXISTS curated.indicator_result_set (
+CREATE TABLE curated.indicator_result_set (
     id                          UUID     PRIMARY KEY,
     indicator_slug              TEXT     NOT NULL REFERENCES curated.indicator_definition(slug),
     -- task_run_id references the control plane task_runs.id; cross-DB
@@ -90,6 +90,9 @@ CREATE TABLE IF NOT EXISTS curated.indicator_result_set (
     -- baseline = NULL; references catalog.scenario.id — application-
     -- level (DuckDB has no cross-schema FK support).
     scenario_id                 UUID,
+    -- Travel mode is a result-set dimension: walking, cycling and driving
+    -- results coexist for the same indicator and scenario.
+    network_mode                TEXT,
     -- source_ingestion_run_id references catalog.ingestion_run.id;
     -- application-level (cross-schema).
     source_ingestion_run_id     UUID,
@@ -122,7 +125,7 @@ CREATE TABLE IF NOT EXISTS curated.indicator_result_set (
 -- which validates every feature_id against curated.feature inside the
 -- same transaction (atomic() in src/ghsci/storage/duckdb/transactions.py).
 -- See test_atomicity_contract.py::test_indicator_results_reject_unknown_feature_id.
-CREATE TABLE IF NOT EXISTS curated.indicator_result (
+CREATE TABLE curated.indicator_result (
     id                  UUID     NOT NULL,
     result_set_id       UUID     NOT NULL,
     feature_id          UUID     NOT NULL,

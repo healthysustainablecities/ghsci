@@ -6,6 +6,7 @@ import {
 	freshnessLabel,
 	phaseActivity,
 	phaseName,
+	runCommandLabel,
 	runLabel,
 	sentenceCase,
 	statusCondition,
@@ -76,6 +77,41 @@ describe('labels', () => {
 	it('returns empty for absent input rather than the string "undefined"', () => {
 		expect(runLabel(undefined)).toBe('');
 		expect(freshnessLabel(null)).toBe('');
+	});
+});
+
+// The Overview and the Analysis workflow bar offer the SAME command, so they must
+// name it with the same words. They did not: the Overview hardcoded "Run the
+// analysis" / "Update the analysis" while the bar said "Run analysis" / "Update
+// analysis", and `incomplete` diverged further still — the Overview called it an
+// update, the bar called it a first run.
+describe('runCommandLabel', () => {
+	// `running` is excluded on purpose: no run is offered while one is in flight,
+	// so the table has no entry and the fallback would be a command nobody sees.
+	const OFFERABLE = COMPONENT_STATUSES.filter((status) => status !== 'running');
+
+	it('gives every offerable status an imperative that is not the raw enum', () => {
+		for (const status of OFFERABLE) {
+			expect(runCommandLabel(status), status).not.toBe(status);
+			expect(runCommandLabel(status), status).not.toBe('');
+		}
+	});
+
+	// The same collapse `freshnessLabel` makes: both are out of date, and the user's
+	// question — and the command that answers it — is the same one.
+	it('asks for the same command for every flavour of out-of-date', () => {
+		expect(runCommandLabel('incomplete')).toBe(runCommandLabel('stale'));
+	});
+
+	// `current` returning "Run analysis" would offer a plain run the reconciler
+	// refuses to honour (_NO_LAUNCH_STATUS), i.e. a guaranteed no-op button.
+	it('names the forced re-run when the configuration has not changed', () => {
+		expect(runCommandLabel('current')).not.toBe('Run analysis');
+	});
+
+	it('falls back rather than throwing on a status it has never seen', () => {
+		expect(runCommandLabel('a_status_from_the_future')).toBe('Run analysis');
+		expect(runCommandLabel(undefined)).toBe('Run analysis');
 	});
 });
 

@@ -38,7 +38,7 @@ def _workflow(project_id: str) -> WorkflowRunRow:
         scope="required",
         start_phase=None,
         target_phase=DATA,
-        force=False,
+        recompute_policy="if_changed",
         stop_after_phase=False,
         status="running",
         config_snapshot_id=None,

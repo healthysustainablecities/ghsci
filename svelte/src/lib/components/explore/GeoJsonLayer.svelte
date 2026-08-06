@@ -9,7 +9,11 @@
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 
-	let { projectId, layer }: { projectId: string; layer: LayerManifestEntry } = $props();
+	let {
+		projectId,
+		layer,
+		version = null
+	}: { projectId: string; layer: LayerManifestEntry; version?: string | null } = $props();
 
 	// Skip the fetch while a SUBPROCESS holds the project DB — the geojson endpoint
 	// 409s for all of data preparation, so asking is guaranteed noise: three retries
@@ -28,7 +32,8 @@
 	const features = layerGeojsonQuery(
 		() => projectId,
 		() => layer.type_slug,
-		() => !manifest.data?.pipeline_running
+		() => !manifest.data?.pipeline_running,
+		() => version
 	);
 
 	// FILTER FIRST, THEN CLASSIFY. The display cutoff (per-layer policy + live config)

@@ -11,17 +11,11 @@ from the TypeScript, so nothing can drift from it.
 
 Two things this base deliberately does NOT do:
 
-- **It is not built on ``las_palmas_example_config()``.** That is a frozen-study
-  reproduction: a ``RegionFromFile`` with no place pin, ``buffer_m=5000``,
-  ``metric_crs=EPSG:5635`` (Canary Islands), an ``overpass_date`` pinned to 2023
-  and bundled Mode-A source paths. Mutating axes off it would analyse every
-  corpus city in a Canary Islands projection against a 2023 extract. Its
-  codename is also the built-in-example reconcile key.
-- **It does not pin ``overpass_date``.** With it unset and
-  ``overpass_max_age_days=30``, the resolver already derives a deterministic
-  epoch-anchored cache-window token. Setting it instead switches osmnx to an
-  *attic* query, which is slow by its own admission and the first thing public
-  Overpass rate-limits.
+- **It is not built on ``las_palmas_example_config()``.** That example pins a
+  Las Palmas boundary, 5 km buffer, metric CRS, population and transit inputs.
+  Mutating axes off it would analyse every corpus city in a Canary Islands CRS.
+- **It uses the canonical PBF-to-OSMnx network path.** Each corpus region
+  resolves a containing PBF from its configured OSM source.
 
 Variants are built by constructing the real settings models, so their
 cross-field rules (``Threshold`` requires a value when enabled;

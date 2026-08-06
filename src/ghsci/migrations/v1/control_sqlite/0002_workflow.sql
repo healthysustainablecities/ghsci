@@ -36,7 +36,14 @@ CREATE TABLE workflow_runs (
         CHECK (scope IN ('required', 'phase_only', 'through_descendants')),
     start_phase              TEXT,
     target_phase             TEXT NOT NULL,
-    force                    INTEGER NOT NULL DEFAULT 0 CHECK (force IN (0, 1)),
+    recompute_policy         TEXT NOT NULL DEFAULT 'if_changed'
+        CHECK (recompute_policy IN ('if_changed', 'always')),
+    source_update_mode       TEXT NOT NULL DEFAULT 'use_available'
+        CHECK (source_update_mode IN (
+            'use_available', 'check_for_updates', 'force_redownload'
+        )),
+    source_preflight_completed INTEGER NOT NULL DEFAULT 0
+        CHECK (source_preflight_completed IN (0, 1)),
     stop_after_phase         INTEGER NOT NULL DEFAULT 0
         CHECK (stop_after_phase IN (0, 1)),
 
@@ -130,6 +137,10 @@ CREATE TABLE phase_runs (
         CHECK (publication_status IN (
             'not_required', 'pending', 'marker_committed', 'published', 'failed'
         )),
+    publication_attempts     INTEGER NOT NULL DEFAULT 0
+        CHECK (publication_attempts >= 0),
+    relaunch_attempts        INTEGER NOT NULL DEFAULT 0
+        CHECK (relaunch_attempts >= 0),
     artifact_manifest_json   TEXT,
 
     warning_count            INTEGER NOT NULL DEFAULT 0 CHECK (warning_count >= 0),
@@ -315,9 +326,10 @@ CREATE TABLE project_phase_state (
     generation               INTEGER NOT NULL,
     input_fingerprint        TEXT NOT NULL,
 
-    -- Set only when an UPSTREAM phase publishes a new generation. Never set
-    -- when a phase starts, fails, is cancelled, or times out without
-    -- publishing — a failed rerun must leave the previous output current.
+    -- Staleness is a serving decision, not artifact deletion. It is set when
+    -- an upstream generation changes, when desired inputs change, or while a
+    -- same-input upstream refresh is in flight. The latter is reversible and
+    -- is tracked in workflow_phase_invalidations below.
     stale_since              TEXT,
     invalidated_by_output_id TEXT
         REFERENCES phase_outputs(id) ON DELETE RESTRICT,
@@ -327,6 +339,28 @@ CREATE TABLE project_phase_state (
     PRIMARY KEY (project_id, scenario_key, phase_key),
     CHECK ((stale_since IS NULL) = (invalidated_by_output_id IS NULL))
 ) STRICT;
+
+-- A workflow-scoped invalidation is a reversible admission-time safety lock.
+-- It prevents dependent results from being served while their upstream phase
+-- is being recomputed, without deleting the last published generation. A
+-- successful publication converts staleness to output-owned provenance; a
+-- failed same-input attempt removes this row and restores the serving pointer.
+CREATE TABLE workflow_phase_invalidations (
+    project_id      TEXT NOT NULL,
+    scenario_key    TEXT NOT NULL,
+    phase_key       TEXT NOT NULL,
+    workflow_run_id TEXT NOT NULL
+        REFERENCES workflow_runs(id) ON DELETE CASCADE,
+    created_at      TEXT NOT NULL,
+
+    PRIMARY KEY (project_id, scenario_key, phase_key),
+    FOREIGN KEY (project_id, scenario_key, phase_key)
+        REFERENCES project_phase_state(project_id, scenario_key, phase_key)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX ix_workflow_phase_invalidations_run
+    ON workflow_phase_invalidations (workflow_run_id);
 
 -- --------------------------------------------------------------------
 -- workflow_events — durable, the source of truth for SSE
@@ -349,27 +383,3 @@ CREATE TABLE workflow_events (
 
     PRIMARY KEY (workflow_run_id, sequence)
 ) STRICT;
-
--- --------------------------------------------------------------------
--- incidents — point at the workflow model
--- --------------------------------------------------------------------
---
--- The 0001 baseline kept run_id / task_id so the repository contracts could run
--- unchanged against both backends during P1. Those tables never existed here;
--- these are the real references. Which of the four is populated depends on how
--- far execution had got when the failure happened, so all are nullable.
---
--- SQLite permits ADD COLUMN with a REFERENCES clause only when the column
--- defaults to NULL, which is exactly the case here.
-
-ALTER TABLE incidents ADD COLUMN workflow_run_id TEXT
-    REFERENCES workflow_runs(id) ON DELETE SET NULL;
-ALTER TABLE incidents ADD COLUMN phase_run_id TEXT
-    REFERENCES phase_runs(id) ON DELETE SET NULL;
-ALTER TABLE incidents ADD COLUMN task_run_id TEXT
-    REFERENCES task_runs(id) ON DELETE SET NULL;
-ALTER TABLE incidents ADD COLUMN task_attempt_id TEXT
-    REFERENCES task_attempts(id) ON DELETE SET NULL;
-
-CREATE INDEX ix_incidents_workflow ON incidents (workflow_run_id);
-CREATE INDEX ix_incidents_phase_run ON incidents (phase_run_id);

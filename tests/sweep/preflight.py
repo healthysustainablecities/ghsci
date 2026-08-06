@@ -77,12 +77,14 @@ def region_preview(client: httpx.Client, region: CorpusRegion) -> dict[str, Any]
 def check_osm_extract(bbox: tuple[float, float, float, float]) -> str:
     """Resolve the AOI to a Geofabrik extract and verify its md5 sidecar."""
     try:
-        extract_id, url, upstream_md5 = _resolve_auto_extract(bbox, "Geofabrik")
+        resolution = _resolve_auto_extract(bbox, "Geofabrik")
     except Exception as exc:  # noqa: BLE001 — reported, not raised
         raise CheckFailed(f"extract resolution failed: {exc}") from exc
-    if not upstream_md5:
-        raise CheckFailed(f"{extract_id}: no md5 sidecar at {url}")
-    return f"{extract_id} ({url.rsplit('/', 1)[-1]})"
+    if resolution.validator.kind != "md5":
+        raise CheckFailed(
+            f"{resolution.extract_id}: no md5 sidecar at {resolution.url}"
+        )
+    return f"{resolution.extract_id} ({resolution.url.rsplit('/', 1)[-1]})"
 
 
 def check_population_tiles(bbox: tuple[float, float, float, float]) -> str:

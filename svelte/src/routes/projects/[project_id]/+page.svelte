@@ -22,15 +22,29 @@
 		freshnessLabel,
 		phaseActivity,
 		reasonText,
+		runCommandLabel,
 		statusCondition,
 		type Condition
 	} from '$lib/workflow/vocabulary';
 
 	// The Overview names the project's single current condition and the single next
-	// action, then summarises the two outputs at a glance. It never issues a
-	// command — Analysis owns every run control — and it carries no progress bar:
-	// the workflow bar owns progress and counts a different denominator per phase,
-	// so a second bar here could only disagree with it.
+	// action, then summarises the two outputs at a glance. It carries no progress
+	// bar: the workflow bar owns progress and counts a different denominator per
+	// phase, so a second bar here could only disagree with it.
+	//
+	// It holds no run CONTROL — Analysis still owns every one, and this page sends
+	// no request. But two of its branches now ISSUE the command, by linking to
+	// `analysis?autorun=1`: a CTA reading "Run analysis" that lands the user on a
+	// page where they must find a second, much smaller button also reading "Run
+	// analysis" asks for one decision twice. Analysis consumes that intent exactly
+	// once and remains the only executor.
+	//
+	// The other five branches stay pure navigation, deliberately. `current` would
+	// auto-fire a forced full re-run — a job of many minutes — over results the user
+	// came to read. `failed` needs the diagnosis read before choosing retry versus
+	// rebuild, and the restart phase is picked from state this page never consults.
+	// `running` has no run to start. `!stateKnown` must not name a command it cannot
+	// yet know is the right one.
 	const projectId = () => projectStore.id;
 
 	// Warm shared settings options so setup pages open immediately.
@@ -49,6 +63,8 @@
 	// here used it raw, so "Continue setup" resolved to /projects/settings/region.
 	const continueHref = $derived(projectPath(projectStore.id, readiness.firstMissingHref));
 	const analysisHref = $derived(projectPath(projectStore.id, 'analysis'));
+	// The two branches whose CTA is a genuine run verb carry the command with them.
+	const runHref = $derived(`${analysisHref}?autorun=1`);
 
 	const activeWorkflow = $derived(
 		projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status)
@@ -261,7 +277,7 @@
 			return {
 				condition,
 				conditionLabel,
-				action: { label: 'Update the analysis', href: analysisHref },
+				action: { label: runCommandLabel(analysis?.overall_status), href: runHref },
 				title: 'Results are out of date',
 				// The reason list below IS the detail, and the CTA already says where to go.
 				reasons: (analysis.reasons.length ? analysis.reasons : analysis.results.reason_codes).map(
@@ -285,7 +301,7 @@
 		return {
 			condition,
 			conditionLabel,
-			action: { label: 'Run the analysis', href: analysisHref },
+			action: { label: runCommandLabel(analysis?.overall_status), href: runHref },
 			title: 'Ready to run'
 		};
 	});

@@ -349,7 +349,11 @@ def build_layers_manifest(
                     type_slug=slug,
                     scenario_id=scenario_id,
                 ),
-                geojson_url=(f"{base}/geojson" if transport == "geojson" else None),
+                geojson_url=(
+                    f"{base}/geojson" + (f"?v={version}" if version else "")
+                    if transport == "geojson"
+                    else None
+                ),
                 tile_url_template=(
                     f"/api/v1/projects/{project_id}/tiles/{slug}/{{z}}/{{x}}/{{y}}.mvt"
                     if tiles_available

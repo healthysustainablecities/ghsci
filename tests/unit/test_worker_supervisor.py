@@ -8,6 +8,7 @@ machinery, no DuckDB.
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 from uuid import uuid4
 
@@ -23,12 +24,17 @@ class _FakeHandle:
         self.terminated = 0
         self.killed = 0
         self.terminal_status: str | None = None
+        self.completed = threading.Event()
 
     def terminate(self) -> None:
         self.terminated += 1
 
     def kill(self) -> None:
         self.killed += 1
+        self.completed.set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self.completed.wait(timeout)
 
 
 class _FakeJob:
@@ -189,3 +195,47 @@ def test_shutdown_terminates_then_kills_all() -> None:
     ]
     sup.shutdown(grace_seconds=0.0)
     assert all(h.terminated == 1 and h.killed == 1 for h in handles)
+
+
+@pytest.mark.unit
+def test_shutdown_waits_for_an_in_flight_spawn_and_reaps_it() -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    captured: list[_FakeHandle] = []
+
+    def slow_spawn(job: Any, **kwargs: Any) -> _FakeHandle:
+        entered.set()
+        release.wait(5)
+        handle = _FakeHandle(job.run_id)
+        captured.append(handle)
+        return handle
+
+    supervisor = WorkerSupervisor(spawn=slow_spawn)
+    spawn_thread = threading.Thread(
+        target=lambda: supervisor.spawn(
+            _FakeJob(RunId(uuid4())), backend=None, bus=None
+        )
+    )
+    spawn_thread.start()
+    assert entered.wait(5)
+
+    shutdown_thread = threading.Thread(
+        target=lambda: supervisor.shutdown(grace_seconds=0.0)
+    )
+    shutdown_thread.start()
+    with supervisor._condition:  # noqa: SLF001 - synchronizing the race under test
+        assert supervisor._condition.wait_for(  # noqa: SLF001
+            lambda: not supervisor._accepting,
+            timeout=5,  # noqa: SLF001
+        )
+    release.set()
+    spawn_thread.join(5)
+    shutdown_thread.join(5)
+
+    assert not spawn_thread.is_alive()
+    assert not shutdown_thread.is_alive()
+    assert len(captured) == 1
+    assert captured[0].terminated == 1
+    assert captured[0].killed == 1
+    with pytest.raises(RuntimeError, match="shutting down"):
+        supervisor.spawn(_FakeJob(RunId(uuid4())), backend=None, bus=None)

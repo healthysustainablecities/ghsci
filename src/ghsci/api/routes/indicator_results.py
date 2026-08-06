@@ -39,15 +39,6 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 
 _CACHE_CONTROL = "private, max-age=0, must-revalidate"
-_IMMUTABLE_CACHE_CONTROL = "private, max-age=31536000, immutable"
-"""A ``succeeded`` result_set never changes, so its values are cached outright
-rather than revalidated.
-
-``curated.indicator_result`` is append-only (no ``UPDATE`` exists anywhere) and
-each compute mints a fresh ``uuid4`` result_set id, so a cached body can never go
-stale — at worst its id stops being offered by the catalog. Revalidation would be
-no cheaper than a fetch anyway: ``etagged_json`` serializes and hashes the whole
-body before it can compare ``If-None-Match``."""
 
 
 @router.delete(
@@ -244,15 +235,16 @@ async def get_indicator_result_values(
             str(rs.status),
         )
 
-    payload, rs_status = await get_db_gate(request).run(
+    payload, _rs_status = await get_db_gate(request).run(
         _read, label="indicator-results:values"
     )
     return etagged_json(
         payload.model_dump(mode="json"),
         request,
-        cache_control=(
-            _IMMUTABLE_CACHE_CONTROL if rs_status == "succeeded" else _CACHE_CONTROL
-        ),
+        # The stored result rows are immutable, but this representation also
+        # filters them through the current reporting-region generation. Until
+        # that generation is part of the URL identity, the body must revalidate.
+        cache_control=_CACHE_CONTROL,
     )
 
 

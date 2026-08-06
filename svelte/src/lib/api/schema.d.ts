@@ -1180,6 +1180,10 @@ export interface components {
             reasons: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
             /** Active Run Id */
             active_run_id?: string | null;
+            /** Last Failed Phase Run Id */
+            last_failed_phase_run_id?: string | null;
+            /** Last Failed Phase */
+            last_failed_phase?: string | null;
         };
         /**
          * AssetIngest
@@ -1420,15 +1424,17 @@ export interface components {
              */
             target_phase: string;
             /**
-             * Force
-             * @default false
+             * Recompute Policy
+             * @default if_changed
+             * @enum {string}
              */
-            force: boolean;
+            recompute_policy: "if_changed" | "always";
             /**
-             * Refresh
-             * @default false
+             * Source Update Mode
+             * @default use_available
+             * @enum {string}
              */
-            refresh: boolean;
+            source_update_mode: "use_available" | "check_for_updates" | "force_redownload";
             /**
              * Stop After Phase
              * @default false
@@ -3469,6 +3475,7 @@ export interface operations {
             query?: {
                 scenario_id?: string | null;
                 limit?: number | null;
+                v?: string | null;
             };
             header?: never;
             path: {

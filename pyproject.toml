@@ -63,9 +63,8 @@ dependencies = [
     # whole country — measured 5,724 s for Ljubljana inside slovenia-latest.
     # Clipping first is 75x faster and row-identical. See _osm_clip.py.
     "osmium>=4.3",
-    "pyrosm>=0.6.2",                   # M8 NetworkLoader: PBF -> nodes/edges GDFs (offline, no Overpass)
     "gtfs-kit>=12.0.0",                # M9 GtfsLoader: per-stop headway over GTFS .zip
-    "osmnx>=2.1.0",                    # M7 OSM pedestrian-network
+    "osmnx>=2.1.1",                    # canonical OSM graph semantics; follow latest stable on lock refresh
     "rustworkx>=0.17.0",               # M7 graph algorithms
     "scipy>=1.13.0",                   # M10.2 AccessibilityLoader: KDTree spatial index
     # NumPy 2.5 deprecated shape mutation still used by rasterio/exactextract's
@@ -234,7 +233,6 @@ strict_equality = true
 module = [
     "geopandas.*",
     "rasterio.*",
-    "pyrosm.*",
     "gtfs_kit.*",
     "scipy.*",
     # fiona is an optional geopandas engine extra — absent in CI (import-not-found)

@@ -1,8 +1,8 @@
 """Bundled package-data assets (shipped inside the ``ghsci`` wheel).
 
-The Las Palmas example is a frozen, reproducible 2023-02-21 snapshot: its
-region polygon (the legacy ``urban_study_region``) and its OSM extract ship
-as package data so "Open example" needs no upload. This module is the single
+The Las Palmas example bundles its region, population, and GTFS inputs. A small
+historical OSM extract remains a test/benchmark fixture, but production example
+runs select a complete provider PBF at runtime. This module is the single
 resolver for those paths AND the source of the exact-file staging allowlist
 (``example_asset_paths``) the uploads sandbox consults — an allowlist of
 specific shipped files, deliberately never a directory root (a root would
@@ -56,14 +56,13 @@ def bundled_data_path(name: str) -> Path:
 
 
 def example_asset_paths() -> frozenset[Path]:
-    """EXACT resolved paths of the shipped example files — the uploads
-    sandbox's extra allowlist. Only these two files are trusted outside
+    """EXACT resolved paths of the shipped example inputs — the uploads
+    sandbox's extra allowlist. Only these files are trusted outside
     ``uploads_dir``; anything else in the data directory stays untrusted."""
     return frozenset(
         bundled_data_path(name).resolve()
         for name in (
             LAS_PALMAS_REGION_GEOJSON,
-            LAS_PALMAS_OSM_PBF,
             LAS_PALMAS_POP_TIF,
             LAS_PALMAS_GTFS_ZIP,
         )

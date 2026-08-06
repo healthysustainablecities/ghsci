@@ -9,7 +9,7 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', async () => await import('./pageMock.svelte'));
 
 import Harness from './ProjectLayoutTestHarness.svelte';
-import { setPathname } from './pageMock.svelte';
+import { setUrl } from './pageMock.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 
 /** A draft response whose name identifies the project it belongs to. */
@@ -26,7 +26,7 @@ beforeEach(() => {
 	get.mockImplementation((_url: string, opts: { params: { path: { project_id: string } } }) =>
 		Promise.resolve(draftFor(opts.params.path.project_id))
 	);
-	setPathname('/projects/p1');
+	setUrl('/projects/p1');
 	projectStore.id = 'p1';
 	projectStore.config = { ...projectStore.config, name: 'P1', codename: 'p1' };
 });
@@ -34,7 +34,7 @@ beforeEach(() => {
 test('a change of the route project id opens that project', async () => {
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
-	setPathname('/projects/p2');
+	setUrl('/projects/p2');
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
 	expect(projectStore.id).toBe('p2');
 });
@@ -43,18 +43,18 @@ test('switching back to a project already visited still opens it', async () => {
 	// The in-flight flag must be CLEARED on settle. Kept as "have I ever requested
 	// this id" it wedges, which is how the old bidirectional sync went deaf.
 	const screen = render(Harness, { client: new QueryClient() });
-	setPathname('/projects/p2');
+	setUrl('/projects/p2');
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
-	setPathname('/projects/p1');
+	setUrl('/projects/p1');
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
-	setPathname('/projects/p2');
+	setUrl('/projects/p2');
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
 });
 
 test('children remount on a switch so once-seeded page state re-seeds', async () => {
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('seeded-name')).toHaveTextContent('P1');
-	setPathname('/projects/p2');
+	setUrl('/projects/p2');
 	await expect.element(screen.getByTestId('seeded-name')).toHaveTextContent('P2');
 });
 
@@ -81,9 +81,9 @@ test('a superseded draft response does not settle the UI', async () => {
 	const drafts = deferDrafts();
 	const screen = render(Harness, { client: new QueryClient() });
 
-	setPathname('/projects/p2');
+	setUrl('/projects/p2');
 	await drafts.waitFor('p2');
-	setPathname('/projects/p3');
+	setUrl('/projects/p3');
 	await drafts.waitFor('p3');
 
 	drafts.land('p2');
@@ -102,9 +102,9 @@ test('an out-of-order draft response is re-opened, not left stranded', async () 
 	const drafts = deferDrafts();
 	const screen = render(Harness, { client: new QueryClient() });
 
-	setPathname('/projects/p2');
+	setUrl('/projects/p2');
 	await drafts.waitFor('p2');
-	setPathname('/projects/p3');
+	setUrl('/projects/p3');
 	await drafts.waitFor('p3');
 
 	drafts.land('p3');

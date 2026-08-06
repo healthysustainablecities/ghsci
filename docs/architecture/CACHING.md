@@ -1,12 +1,13 @@
 # Caching
 
-GHSCI caches in **two layers, each an off-the-shelf library** — we configure them, we don't
-hand-roll a cache engine.
+GHSCI caches at three distinct levels. They have different identities and must
+not be collapsed into one generic “cache”.
 
 | Layer | Library | Scope | Persistence |
 |---|---|---|---|
 | **Client** | [`@tanstack/svelte-query`](https://tanstack.com/query) v6 (runes-native) | dedups + caches API reads **in-session** | in-memory |
 | **Server** | [`cachelib`](https://pypi.org/project/cachelib/) (Pallets) | memoizes expensive/external work | **`FileSystemCache`** = plain pickled files in a directory (survives reload/restart) |
+| **Loader artifacts** | filesystem payloads + SQLite catalog | source objects and derived artifacts | durable, cross-process |
 
 The two layers answer different halves of "don't call the same thing twice": the client stops the
 browser re-issuing an identical request within a session; the server stops the *backend* re-doing
@@ -43,9 +44,21 @@ fingerprints**, so a changed input → a different key → a miss → a rebuild.
 by construction; no per-loader hand-enumeration of params (the bug that made the old network cache
 output-addressed and rebuild-every-time).
 
-`get_or_build(landing, members, build, force=…)` is the primitive: a **hit** (all `members` exist)
-returns without calling `build`; a **miss** runs `build(staging)` then atomically promotes
-staging → landing. Two tiers, chosen by artifact nature (`durable_base(ctx, ns, tier=…)`):
+`get_or_build_cached(...)` is the production primitive. Payloads remain normal
+files, while `<data_dir>/global.sqlite` stores manifests, member SHA-256 and
+sizes, source validators, and renewable build leases. A hit verifies the
+manifest and sizes; a periodic full SHA-256 check detects same-size corruption.
+A miss builds and fsyncs a private staging directory, verifies every declared
+member, renames it to a new immutable generation, then changes the active
+generation pointer in one SQLite transaction. Readers therefore see either the
+old complete generation or the new complete generation—never an in-place partial
+replacement. A crashed builder's lease expires; orphan staging/unpublished
+generations and retired generations are collected after a 24-hour reader grace.
+
+SQLite is used **only for cache/workflow control metadata**. Spatial features,
+observations and analytical queries remain in DuckDB.
+
+Two tiers are chosen by artifact nature (`durable_base(ctx, ns, tier=…)`):
 
 | Tier | What | Location | Key | Examples |
 |---|---|---|---|---|
@@ -57,22 +70,35 @@ staging → landing. Two tiers, chosen by artifact nature (`durable_base(ctx, ns
 is absent (legacy callers / tests), the tier falls back to per-run scratch (recompute each run,
 never fail).
 
-### Cache invalidation — three bust levels
+### Source policy is not recomputation policy
 
-1. **Per-apply `force_refresh`** (the user-facing one): `POST /projects/{id}/data-preparation/run?refresh=true` —
-   surfaced as "Refresh sources" — one name, on the Data page and in the Analysis run menu. It is
-   *operational*, never written to the config snapshot or the apply identity. It opens a **fresh
-   ingestion_run** (the runner salts the idempotency key with the run id) and `get_or_build(force=…)`
-   rebuilds every artifact, so a rebuild pulls the latest upstream (e.g. the current Overpass /
-   Geofabrik snapshot). Population's `force_refetch` is driven by the same flag.
-2. **Operational**: deleting `cache.dir/<ns>` (Tier 1) or `artifacts/<project>/<ns>` (Tier 2) is
-   always safe — the next apply rebuilds.
-3. **Global kill-switch**: `cache.enabled=false`.
+Workflow requests carry an explicit `source_update_mode`:
+
+| Mode | Meaning |
+|---|---|
+| `use_available` | Recompute from the source snapshot already pinned in the catalog. No OSM metadata request and no payload download on a healthy hit. This is the normal Run again / single-phase behavior. |
+| `check_for_updates` | Revalidate upstream identity. OSM checks the selected extract's small MD5/HTTP validator and downloads only when it changed. Providers without reliable validators (currently GTFS/population) fetch a candidate and let its content hash decide whether downstream work changed. |
+| `force_redownload` | Ignore healthy payload hits and rebuild every affected artifact. Reserved for recovery/diagnostics rather than the normal UI path. |
+
+Recomputation is a separate `recompute_policy` (`if_changed` or `always`). Source
+policy is operational and is not part of project configuration.
+
+The OSM source selector is the AOI plus provider preference. The catalog records
+the chosen extract id, URL and upstream validator. Therefore daily Geofabrik
+publication timestamps do not cause a normal recomputation to contact the
+network or create another 500+ MB cache entry. A deliberate update check changes
+the artifact key only if the upstream validator changes.
+
+Clearing downloads through `DELETE /api/v1/system/cache` removes Tier-1 files
+and their source/catalog rows together. The global `cache.enabled=false` switch
+disables loader reuse as well as small server caches; builds fall back to scratch.
 
 ## Production properties (what keeps a cache from biting)
 
-- **Fail-open** — every `get`/`set` is wrapped; a backend fault (disk full, corrupt file,
-  permissions) logs and degrades to the source. The cache is never a hard dependency.
+- **Repair on read** — missing manifests, missing members, size drift, or failed
+  periodic SHA verification mark an artifact corrupt and rebuild it under a lease.
+- **Cross-process single flight** — SQLite leases with heartbeat/expiry prevent
+  two project workers downloading or deriving the same artifact simultaneously.
 - **Single-flight** — geocoding misses resolve under the geocoder's request lock with a
   double-checked cache read, so N concurrent identical misses make **one** upstream call (a
   stampede would breach the 1 req/s cap and get us banned).
@@ -80,8 +106,11 @@ never fail).
   bump it when geocode-parse or geometry logic changes so old entries are ignored, not served.
 - **Errors aren't cached** — only successful results; transient failures propagate so a retry can
   succeed.
-- **Disk hygiene** — `threshold` (LRU prune) + TTL bound the directory; it's **disposable** (safe
-  to `rm -rf`); keep it on a persistent volume (not `/tmp`).
+- **Disk hygiene** — small cachelib namespaces use TTL/LRU thresholds. Loader
+  staging is bounded by orphan cleanup. Catalog-managed Tier-1 payloads are
+  LRU-pruned at safe process startup to `cache.loader_max_bytes` (20 GiB by
+  default), are visible in Settings → Maintenance, and can be safely cleared
+  while no workflow is live.
 - **Stored as dicts** (`model_dump`), rebuilt on read — a model refactor that no longer validates
   is treated as a miss, not a crash.
 
@@ -104,6 +133,23 @@ calls (then all workers read the shared file cache). For strict 1 req/s, run the
 
 ## Operations
 
-- **Inspect:** `ls <data_dir>/cache/geocoding/`.
-- **Bust everything:** delete `<data_dir>/cache/` (disposable) or set `GHSCI_CACHE__ENABLED=false`.
+- **Inspect:** Settings → Maintenance or the `cache_sources`,
+  `cache_project_sources`, `cache_artifacts`, `cache_artifact_generations`,
+  `cache_artifact_members`, and `cache_leases` tables in `global.sqlite`.
+- **Bust downloaded sources:** use the maintenance endpoint/UI so files and
+  catalog rows are removed coherently.
 - **Bust one logic change:** bump the namespace's `:vN:` key prefix in code.
+- **Retention:** startup and 15-minute maintenance sweeps acquire the artifact
+  lease, remove retired/staging generations after a 24-hour reader grace, then
+  enforce the LRU limit against filesystem bytes (including manifests and
+  abandoned generations), not only the active catalog member sizes.
+- **Connections:** cache/source catalog SQLite handles are PID-scoped and closed
+  explicitly during application shutdown; forked workers never inherit a
+  reusable parent connection.
+
+## Future work
+
+A native osmium extraction backend may further reduce PBF preparation time. It
+is deliberately not part of the current implementation: OSMnx remains the graph
+semantics engine, and any future native extractor must first pass the topology
+and attribute parity suite against the existing OSMnx pipeline.

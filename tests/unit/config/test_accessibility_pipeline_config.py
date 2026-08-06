@@ -11,6 +11,8 @@ its definition is fixed in code. Per-indicator *parameter* validation lives in
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -162,3 +164,77 @@ def test_stale_accessibility_draft_is_forward_migrated() -> None:
     ProjectConfig.model_validate(normalize_draft(dict(stale)))
     assert "accessibility" not in normalize_draft(dict(stale))
     assert normalize_draft(dict(valid)) == valid
+
+
+@pytest.mark.unit
+def test_stale_street_network_backend_fields_are_forward_migrated() -> None:
+    """Saved drafts from the former selectable-reader pipeline self-heal."""
+    from ghsci.settings.draft import normalize_draft
+
+    valid = make_project_config().model_dump(mode="json")
+    stale = dict(valid)
+    stale_network = dict(valid["street_network"])
+    stale_network.update(
+        {
+            "reader": "overpass",
+            "overpass_date": None,
+            "overpass_max_age_days": 30,
+            "edge_filter_overrides": ["motorway"],
+            "overpass_filter_override": '["highway"]["area"!="yes"]',
+        }
+    )
+    stale["street_network"] = stale_network
+
+    with pytest.raises(ValidationError):
+        ProjectConfig.model_validate(stale)
+
+    normalized = normalize_draft(stale)
+    assert normalized is stale
+    assert normalized["street_network"] == valid["street_network"]
+    assert (
+        ProjectConfig.model_validate(normalized).street_network.profile
+        == (valid["street_network"]["profile"])
+    )
+
+
+@pytest.mark.unit
+def test_persisted_snapshot_json_is_forward_migrated_without_rewriting_it() -> None:
+    """Pinned workflows created before a deploy remain safely resumable."""
+    from ghsci.settings.draft import project_config_from_stored_json
+
+    valid = make_project_config().model_dump(mode="json")
+    stale = dict(valid)
+    stale["street_network"] = {
+        **valid["street_network"],
+        "reader": "pyrosm",
+        "overpass_max_age_days": 30,
+    }
+    stored = json.dumps(stale)
+
+    config = project_config_from_stored_json(stored)
+
+    assert config.street_network == make_project_config().street_network
+    assert '"reader": "pyrosm"' in stored
+
+
+@pytest.mark.unit
+def test_draft_migration_does_not_hide_unknown_or_malformed_network_settings() -> None:
+    """Only retired fields migrate; strict validation still catches mistakes."""
+    from ghsci.settings.draft import normalize_draft
+
+    valid = make_project_config().model_dump(mode="json")
+    unknown = dict(valid)
+    unknown["street_network"] = {
+        **valid["street_network"],
+        "readre": "overpass",
+    }
+    normalized_unknown = normalize_draft(unknown)
+    assert normalized_unknown["street_network"]["readre"] == "overpass"
+    with pytest.raises(ValidationError):
+        ProjectConfig.model_validate(normalized_unknown)
+
+    malformed = dict(valid)
+    malformed["street_network"] = "walking"
+    assert normalize_draft(malformed)["street_network"] == "walking"
+    with pytest.raises(ValidationError):
+        ProjectConfig.model_validate(malformed)

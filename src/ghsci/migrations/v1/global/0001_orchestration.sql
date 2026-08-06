@@ -5,7 +5,8 @@
 -- ("Global project_config_snapshot"), and
 -- docs/architecture/12_ORCHESTRATION.md ("Run model" / "Task model").
 --
--- Forward-only, additive, idempotent (CREATE … IF NOT EXISTS).
+-- This is a clean baseline. Idempotency is owned by the migration ledger;
+-- unguarded CREATE statements deliberately expose a malformed partial schema.
 -- Schema-qualified table names; UUIDv7 chosen client-side
 -- (DuckDB has no native UUIDv7 generator).
 --
@@ -23,23 +24,24 @@
 
 -- ---- Project registry --------------------------------------------
 
-CREATE TABLE IF NOT EXISTS projects (
+CREATE TABLE projects (
     id          UUID     PRIMARY KEY,
     codename    TEXT     NOT NULL UNIQUE,
     name        TEXT     NOT NULL,
     created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- v2 multi-tenancy reservation; nullable in v1.
-    owner_id    TEXT
+    owner_id    TEXT,
+    draft_config_json JSON
 );
 
 -- ---- Immutable config snapshot ------------------------------------
 
-CREATE TABLE IF NOT EXISTS project_config_snapshot (
+CREATE TABLE project_config_snapshot (
     id                       UUID      PRIMARY KEY,
     -- Application-level reference, NOT a DB-enforced FK: DuckDB v1.x blocks
     -- UPDATE/DELETE on a FK-referenced parent, which would break `UPDATE projects`
     -- (the web draft autosave) once a snapshot exists. Same reasoning as the
-    -- cross-DB references above and 0002_drop_task_run_fk.sql. Integrity is enforced
+    -- cross-DB references above. Integrity is enforced
     -- at the application layer (snapshots are only created for an existing project
     -- inside `create_snapshot` / `open_apply_atomic`, single-writer).
     project_id               UUID      NOT NULL,
@@ -60,22 +62,23 @@ CREATE TABLE IF NOT EXISTS project_config_snapshot (
     CHECK (source IN ('web_form', 'yaml_import', 'api', 'cli'))
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS ux_project_config_snapshot_hash
+CREATE UNIQUE INDEX ux_project_config_snapshot_hash
     ON project_config_snapshot (project_id, config_hash);
 
-CREATE INDEX IF NOT EXISTS ix_project_config_snapshot_created
+CREATE INDEX ix_project_config_snapshot_created
     ON project_config_snapshot (project_id, created_at DESC);
 
 -- ---- Run lifecycle (per 12_ORCHESTRATION.md "Run model") ----------
 
-CREATE TABLE IF NOT EXISTS runs (
+CREATE TABLE runs (
     id                  UUID      PRIMARY KEY,
     -- Application-level reference, NOT a DB-enforced FK (see project_config_snapshot
     -- above): a FK here blocks `UPDATE projects` once a run exists, breaking the web
     -- draft autosave. Integrity is enforced at the application layer.
     project_id          UUID      NOT NULL,
     config_snapshot_id  UUID      NOT NULL REFERENCES project_config_snapshot(id),
-    -- Closed enum: apply | partial_apply | indicator_only | report_only.
+    -- Legacy executor vocabulary retained only while the workflow adapter still
+    -- calls this repository; values use the professional phase names.
     kind                TEXT      NOT NULL,
     intent_json         JSON      NOT NULL,
     -- baseline = NULL; references catalog.scenario.id in the per-project DB
@@ -92,23 +95,31 @@ CREATE TABLE IF NOT EXISTS runs (
     -- the parent trace ID for every OpenLineage event the run emits.
     trace_context       TEXT,
     created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CHECK (kind IN ('apply', 'partial_apply', 'indicator_only', 'report_only')),
+    CHECK (kind IN (
+        'data_preparation',
+        'partial_data_preparation',
+        'indicator_computation',
+        'report_generation',
+        'analysis'
+    )),
     CHECK (status IN (
         'pending', 'running', 'succeeded',
         'partial_success', 'failed', 'cancelled'
     ))
 );
 
-CREATE INDEX IF NOT EXISTS ix_runs_project_created
+CREATE INDEX ix_runs_project_created
     ON runs (project_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_runs_status
+CREATE INDEX ix_runs_status
     ON runs (status, created_at DESC);
 
 -- ---- Task lifecycle (per 12_ORCHESTRATION.md "Task model") --------
 
-CREATE TABLE IF NOT EXISTS tasks (
+CREATE TABLE tasks (
     id                       UUID      PRIMARY KEY,
-    run_id                   UUID      NOT NULL REFERENCES runs(id),
+    -- Application-enforced: DuckDB blocks status updates on an FK-referenced
+    -- run, while task insertion validates the run inside the same writer.
+    run_id                   UUID      NOT NULL,
     -- Closed enum: loader_step | indicator_compute | materialize.
     kind                     TEXT      NOT NULL,
     -- For loader_step: <provider>.<integration_role>.<transformation_step>.
@@ -135,12 +146,52 @@ CREATE TABLE IF NOT EXISTS tasks (
     ))
 );
 
-CREATE INDEX IF NOT EXISTS ix_tasks_run
+CREATE INDEX ix_tasks_run
     ON tasks (run_id);
-CREATE INDEX IF NOT EXISTS ix_tasks_status
+CREATE INDEX ix_tasks_status
     ON tasks (status, created_at DESC);
 -- Reconciliation pass scans for stale `running` rows; the
 -- (status, started_at) composite is good enough — DuckDB does
 -- not support non-unique partial indexes.
-CREATE INDEX IF NOT EXISTS ix_tasks_status_started
+CREATE INDEX ix_tasks_status_started
     ON tasks (status, started_at);
+
+-- ---- Materialized map-layer manifest -----------------------------
+
+CREATE TABLE project_layers_manifest (
+    project_id     UUID       NOT NULL,
+    version        TEXT       NOT NULL,
+    manifest_json  JSON       NOT NULL,
+    built_at       TIMESTAMP  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (project_id, version)
+);
+
+CREATE INDEX ix_project_layers_manifest_built
+    ON project_layers_manifest (project_id, built_at DESC);
+
+-- ---- Durable failure diagnostics ---------------------------------
+
+CREATE TABLE incidents (
+    id                      UUID      PRIMARY KEY,
+    project_id              UUID      NOT NULL,
+    run_id                  UUID,
+    task_id                 UUID,
+    occurred_at             TIMESTAMP NOT NULL,
+    severity                TEXT      NOT NULL CHECK (severity IN ('error', 'fatal')),
+    error_code              TEXT      NOT NULL,
+    error_subtype           TEXT,
+    component               TEXT      NOT NULL,
+    operation               TEXT      NOT NULL,
+    user_message            TEXT      NOT NULL,
+    technical_summary       TEXT      NOT NULL,
+    retryable               BOOLEAN   NOT NULL,
+    database_invalidated    BOOLEAN   NOT NULL,
+    code_version            TEXT      NOT NULL,
+    runtime_versions_json   JSON      NOT NULL,
+    diagnostic_context_json JSON      NOT NULL,
+    log_artifact_uri        TEXT,
+    created_at              TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX ix_incidents_project ON incidents (project_id);
+CREATE INDEX ix_incidents_run ON incidents (run_id);

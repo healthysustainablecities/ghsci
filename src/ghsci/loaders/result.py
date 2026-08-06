@@ -52,7 +52,7 @@ class LoaderRunResult(BaseModel):
     """The ``RawAsset`` produced by this loader's ``fetch_raw`` step,
     when applicable. Populated for external-fetch loaders so derived
     downstream loaders that need the raw bytes (e.g. NetworkLoader
-    feeding pyrosm a PBF) can reach them via
+    feeding a validated PBF to OSMnx) can reach them via
     ``upstreams[role].raw_asset.path`` rather than re-deriving the
     content-addressed Raw zone path from a private convention.
     ``None`` for derived loaders (no fetch_raw step). Typed as

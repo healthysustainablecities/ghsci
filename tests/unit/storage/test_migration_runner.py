@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import duckdb
@@ -10,6 +11,7 @@ import pytest
 from ghsci.storage.duckdb.migrations import (
     Migration,
     MigrationChecksumMismatch,
+    MigrationError,
     MigrationRunner,
     discover_migrations,
 )
@@ -77,17 +79,47 @@ def test_failed_migration_rolls_back(
     with pytest.raises(Exception):  # noqa: B017 — DuckDB raises a CatalogException
         runner.apply_directory(tmp_path)
 
-    # The first migration succeeded; the second neither created any
-    # tables nor wrote a tracking row.
+    # Fresh bootstrap is one transaction: a late failure leaves no partial
+    # domain schema and records no migration rows.
     tables = {row[0] for row in conn.execute("SHOW TABLES").fetchall()}
-    assert "ok" in tables
+    assert "ok" not in tables
     rowcount = conn.execute("SELECT COUNT(*) FROM _migration").fetchone()
-    assert rowcount is not None and rowcount[0] == 1
+    assert rowcount is not None and rowcount[0] == 0
 
 
 @pytest.mark.unit
-def test_discover_returns_empty_for_missing_directory(tmp_path: Path) -> None:
-    assert discover_migrations(tmp_path / "does-not-exist") == []
+def test_discover_rejects_missing_directory(tmp_path: Path) -> None:
+    with pytest.raises(MigrationError, match="directory not found"):
+        discover_migrations(tmp_path / "does-not-exist")
+
+
+@pytest.mark.unit
+def test_clean_start_baselines_have_no_historical_rewrites() -> None:
+    """A disposable-schema baseline states the final shape directly."""
+
+    root = Path(__file__).resolve().parents[3] / "src/ghsci/migrations/v1"
+    forbidden = re.compile(
+        r"\b(?:ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX)|UPDATE\s+[^;]+\s+SET|"
+        r"CREATE\s+(?:TABLE|INDEX|SCHEMA)\s+IF\s+NOT\s+EXISTS)\b",
+        re.IGNORECASE | re.DOTALL,
+    )
+    for path in sorted(root.rglob("*.sql")):
+        body = "\n".join(
+            line
+            for line in path.read_text().splitlines()
+            if not line.lstrip().startswith("--")
+        )
+        assert forbidden.search(body) is None, f"historical rewrite in {path}"
+
+
+@pytest.mark.unit
+def test_baseline_numbers_are_contiguous_per_database() -> None:
+    root = Path(__file__).resolve().parents[3] / "src/ghsci/migrations/v1"
+    for directory in sorted(path for path in root.iterdir() if path.is_dir()):
+        numbers = [int(path.name[:4]) for path in sorted(directory.glob("*.sql"))]
+        assert numbers == list(range(1, len(numbers) + 1)), (
+            f"non-contiguous baseline in {directory}: {numbers}"
+        )
 
 
 @pytest.mark.unit

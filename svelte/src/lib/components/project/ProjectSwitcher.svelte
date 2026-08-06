@@ -82,28 +82,32 @@
 						</p>
 						<p class="text-muted-foreground truncate text-xs">{fmtDate(p.created_at)}</p>
 					</div>
-					<div class="flex shrink-0 items-center gap-1">
+					<div class="flex shrink-0 items-center gap-2">
 						<Button
 							variant="outline"
 							onclick={() => onOpenProject(p.project_id, { name: p.name, codename: p.codename })}
 						>
 							Open
 						</Button>
-						{#if p.codename !== LAS_PALMAS_CODENAME}
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								class="text-muted-foreground hover:text-destructive"
-								aria-label={`Delete ${p.name}`}
-								title="Delete project"
-								onclick={() => {
-									deleteTarget = { id: p.project_id, name: p.name };
-									confirmOpen = true;
-								}}
-							>
-								<Trash2 class="size-4" />
-							</Button>
-						{/if}
+						<!-- Slot is always rendered (size-7 = icon-sm) so the built-in row, which has
+							 no delete, keeps Open and the trash column aligned with every other row. -->
+						<div class="size-7">
+							{#if p.codename !== LAS_PALMAS_CODENAME}
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									class="text-muted-foreground hover:text-destructive"
+									aria-label={`Delete ${p.name}`}
+									title="Delete project"
+									onclick={() => {
+										deleteTarget = { id: p.project_id, name: p.name };
+										confirmOpen = true;
+									}}
+								>
+									<Trash2 class="size-4" />
+								</Button>
+							{/if}
+						</div>
 					</div>
 				</li>
 			{/each}

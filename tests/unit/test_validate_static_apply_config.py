@@ -561,15 +561,10 @@ def test_uploads_dir_rejects_gtfs_source_path_outside_sandbox(tmp_path: Path) ->
 
 
 @pytest.mark.unit
-def test_bundled_example_stages_region_and_osm_in_uploads_mode(
+def test_bundled_example_stages_local_inputs_and_preserves_auto_osm_mode(
     tmp_path: Path,
 ) -> None:
-    """Production uploads mode + the bundled Las Palmas example: BOTH the
-    shipped region polygon and the shipped dated PBF live OUTSIDE uploads_dir
-    but are exact-file allowlisted (``bundled_data.example_asset_paths``), so
-    they stage normally — canonical params point at staging copies with real
-    content hashes. This is the production-path guarantee behind "Open
-    example → Explore" (Codex plan-review #2/#3)."""
+    """Bundled file inputs stage while provider-selected OSM stays declarative."""
     from ghsci.settings.examples import las_palmas_example_config
 
     uploads = tmp_path / "uploads"
@@ -585,14 +580,12 @@ def test_bundled_example_stages_region_and_osm_in_uploads_mode(
     assert staged_region.is_relative_to(staging)
     assert staged_region.stat().st_size > 0
 
-    staged_osm = Path(result.canonical_osm_params["source_path"])
-    assert staged_osm.is_relative_to(staging)
-    assert staged_osm.stat().st_size > 0
+    assert result.canonical_osm_params == {"osm_extract_source": "Geofabrik"}
 
     staged_pop = Path(result.canonical_pop_params["source_path"])
     assert staged_pop.is_relative_to(staging)
     assert staged_pop.stat().st_size > 0
 
-    # Region + OSM PBF + population tile + GTFS feed — all four staged.
-    assert len(result.staged_paths) == 4
+    # Region + population tile + GTFS feed; OSM is downloaded during the run.
+    assert len(result.staged_paths) == 3
     assert result.content_sha256 is not None

@@ -199,7 +199,7 @@ def test_the_same_key_with_a_different_body_is_a_conflict(
     url = f"/api/v1/projects/{project}/workflow-runs"
     client.post(url, json={}, headers=headers)
 
-    response = client.post(url, json={"force": True}, headers=headers)
+    response = client.post(url, json={"recompute_policy": "always"}, headers=headers)
 
     assert response.status_code == 409
 

@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { projectPath, settingsHref } from '$lib/nav/paths';
 	import SettingsGuidanceMessage from '$lib/components/settings/SettingsGuidanceMessage.svelte';
+	import SettingsNextStep from '$lib/components/settings/SettingsNextStep.svelte';
+	import { StatusPill } from '$lib/components/ui/status-pill';
+	import { projectPath, settingsHref } from '$lib/nav/paths';
 	import { getProjectReadiness } from '$lib/settings/readiness';
 	import { settingsSections } from '$lib/settings/sections';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
-	import { StatusPill } from '$lib/components/ui/status-pill';
 	import type { Snippet } from 'svelte';
 
 	let { children }: { children: Snippet } = $props();
@@ -68,7 +69,7 @@
 			</section>
 
 			<h3 class="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
-				Settings Sections
+				Settings
 			</h3>
 			<ul class="space-y-1">
 				{#each settingsSections as s (s.slug)}
@@ -109,5 +110,12 @@
 	<div class="min-w-0 flex-1 space-y-4">
 		<SettingsGuidanceMessage section={activeReadinessSection} />
 		{@render children()}
+		<!-- Last in reading order: the "what now" that follows the work, not a header
+			 the user scrolls past on the way to it. -->
+		<SettingsNextStep
+			projectId={projectStore.id}
+			{readiness}
+			currentSlug={activeReadinessSection?.slug ?? ''}
+		/>
 	</div>
 </div>

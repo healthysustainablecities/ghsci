@@ -1,120 +1,155 @@
-"""Declarative travel-mode profiles for ``NetworkLoader``.
+"""Versioned, reader-independent OSM street-network profiles.
 
-A *profile* is the travel mode the routable street network is built for —
-``ghsci_pedestrian`` / ``walking`` / ``cycling`` / ``driving``. Each profile
-maps to the concrete OSM edge-filter knobs the two reader paths need:
-
-- **pyrosm** (offline): ``pyrosm_network_type`` selects pyrosm's
-  built-in highway filter; ``edge_excludes`` optionally overrides the
-  highway-exclude list (``None`` = pyrosm's built-in filter for that type).
-- **overpass** (default): ``osmnx_network_type`` selects osmnx's built-in
-  filter; ``overpass_filter`` optionally supplies a custom Overpass-QL filter
-  (``None`` = osmnx's built-in filter for that type). This is the direct OSMnx
-  graph path.
-
-This registry is the single place that knows mode-specific edge rules — it
-replaces the walking-specific constants that used to be hardcoded in
-``network.py``. Adding a mode = adding one entry; nothing in the loader is
-mode-specific anymore.
-
-``ghsci_pedestrian`` (the default) is the published GHSCI methodology network:
-the Boeing & Higgs 2022 custom Overpass filter under the ``overpass`` reader
-(byte-identical to legacy v0's ``network_analysis.pedestrian`` query, so a
-date-pinned build replicates the published network exactly), and the
-legacy-parity highway-exclude list under ``pyrosm``. ``walking`` / ``cycling``
-/ ``driving`` are the pure OSMnx/pyrosm built-in filters. The two readers are
-not graph-identical; choose ``overpass`` when published/OSMnx parity matters,
-and ``pyrosm`` when offline PBF processing matters.
+Each profile has one canonical tag predicate. The same declaration filters
+local PBF ways and renders the Overpass-QL expression used by parity tooling,
+so two reader-specific approximations cannot drift again.
 """
 
 from __future__ import annotations
 
-from typing import Literal
+import re
+from collections.abc import Mapping
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-NetworkProfile = Literal["ghsci_pedestrian", "walking", "cycling", "driving"]
 
-
-class NetworkProfileSpec(BaseModel):
-    """Mode-specific edge rules for one travel-mode profile."""
+class ExcludeTagRegex(BaseModel):
+    """Reject a way when ``tags[key]`` matches ``pattern``."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    pyrosm_network_type: str
-    """pyrosm ``get_network(network_type=...)`` value
-    (``"walking"`` / ``"cycling"`` / ``"driving"`` — ``ghsci_pedestrian``
-    builds on pyrosm's ``"walking"`` type)."""
-
-    osmnx_network_type: str
-    """osmnx ``graph_from_polygon(network_type=...)`` value for the overpass
-    reader path (``"walk"`` / ``"bike"`` / ``"drive"``)."""
-
-    edge_excludes: list[str] | None = None
-    """pyrosm highway-exclude override for this profile. ``None`` leaves
-    pyrosm's built-in filter for ``pyrosm_network_type`` unchanged (the
-    current default behaviour)."""
-
-    overpass_filter: str | None = None
-    """Custom Overpass-QL filter for the overpass reader path. ``None`` lets
-    osmnx use its built-in filter for ``osmnx_network_type``."""
+    key: str
+    pattern: str
 
 
-# Boeing & Higgs 2022 pedestrian filter — byte-identical to legacy v0's
-# ``network_analysis.pedestrian`` Overpass query (config.yml), the published
-# GHSCI street-network definition.
-_GHSCI_PEDESTRIAN_OVERPASS_FILTER = (
-    '["highway"]["area"!~"yes"]'
-    '["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]'
-    '["foot"!~"no"]["service"!~"private"]["access"!~"private"]'
-)
+class NetworkProfileSpec(BaseModel):
+    """Canonical tag and direction semantics for one routable network."""
 
-# Legacy-parity pyrosm highway-exclude list (keeps ``cycleway``) — the closest
-# pyrosm equivalent of the Overpass filter above; the overpass reader remains
-# the parity-exact path.
-_GHSCI_PEDESTRIAN_EDGE_EXCLUDES = [
-    "motor",
-    "proposed",
-    "construction",
-    "abandoned",
-    "platform",
-    "raceway",
-    "motorway",
-    "motorway_link",
-]
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    filter_version: str
+    required_tags: tuple[str, ...] = ("highway",)
+    exclusions: tuple[ExcludeTagRegex, ...]
+    bidirectional: bool
+    useful_node_tags: tuple[str, ...] = ("highway", "junction", "railway", "ref")
+    useful_way_tags: tuple[str, ...] = (
+        "access",
+        "area",
+        "bridge",
+        "est_width",
+        "highway",
+        "junction",
+        "landuse",
+        "lanes",
+        "maxspeed",
+        "name",
+        "oneway",
+        "ref",
+        "service",
+        "tunnel",
+        "width",
+    )
+
+    def matches(self, tags: Mapping[str, Any]) -> bool:
+        """Return whether an OSM way belongs to this profile."""
+
+        if any(tags.get(key) is None for key in self.required_tags):
+            return False
+        return not any(
+            re.search(rule.pattern, str(tags.get(rule.key, "")))
+            for rule in self.exclusions
+        )
+
+    @property
+    def overpass_filter(self) -> str:
+        """Render the equivalent Overpass filter for parity/reference tools."""
+
+        required = "".join(f'["{key}"]' for key in self.required_tags)
+        excluded = "".join(
+            f'["{rule.key}"!~"{rule.pattern}"]' for rule in self.exclusions
+        )
+        return required + excluded
+
+
+def _rules(*items: tuple[str, str]) -> tuple[ExcludeTagRegex, ...]:
+    return tuple(ExcludeTagRegex(key=key, pattern=pattern) for key, pattern in items)
 
 
 NETWORK_PROFILES: dict[str, NetworkProfileSpec] = {
     "ghsci_pedestrian": NetworkProfileSpec(
-        pyrosm_network_type="walking",
-        osmnx_network_type="walk",
-        edge_excludes=_GHSCI_PEDESTRIAN_EDGE_EXCLUDES,
-        overpass_filter=_GHSCI_PEDESTRIAN_OVERPASS_FILTER,
+        filter_version="ghsci-pedestrian-v1",
+        bidirectional=True,
+        exclusions=_rules(
+            ("area", "yes"),
+            (
+                "highway",
+                "motor|proposed|construction|abandoned|platform|raceway",
+            ),
+            ("foot", "no"),
+            ("service", "private"),
+            ("access", "private"),
+        ),
     ),
     "walking": NetworkProfileSpec(
-        pyrosm_network_type="walking",
-        osmnx_network_type="walk",
-        edge_excludes=None,  # pyrosm built-in walking filter
-        overpass_filter=None,  # osmnx built-in walk filter
+        filter_version="osmnx-2.1-walk-v1",
+        bidirectional=True,
+        exclusions=_rules(
+            ("area", "yes"),
+            ("access", "private"),
+            (
+                "highway",
+                "abandoned|bus_guideway|construction|cycleway|motor|no|planned|"
+                "platform|proposed|raceway|razed|rest_area|services",
+            ),
+            ("foot", "no"),
+            ("service", "private"),
+            ("sidewalk", "separate"),
+            ("sidewalk:both", "separate"),
+            ("sidewalk:left", "separate"),
+            ("sidewalk:right", "separate"),
+        ),
     ),
     "cycling": NetworkProfileSpec(
-        pyrosm_network_type="cycling",
-        osmnx_network_type="bike",
-        edge_excludes=None,
-        overpass_filter=None,  # osmnx built-in bike filter
+        filter_version="osmnx-2.1-bike-v1",
+        bidirectional=False,
+        exclusions=_rules(
+            ("area", "yes"),
+            ("access", "private"),
+            (
+                "highway",
+                "abandoned|bus_guideway|construction|corridor|elevator|escalator|"
+                "footway|motor|no|planned|platform|proposed|raceway|razed|"
+                "rest_area|services|steps",
+            ),
+            ("bicycle", "no"),
+            ("service", "private"),
+        ),
     ),
     "driving": NetworkProfileSpec(
-        pyrosm_network_type="driving",
-        osmnx_network_type="drive",
-        edge_excludes=None,
-        overpass_filter=None,  # osmnx built-in drive filter
+        filter_version="osmnx-2.1-drive-v1",
+        bidirectional=False,
+        exclusions=_rules(
+            ("area", "yes"),
+            ("access", "private"),
+            (
+                "highway",
+                "abandoned|bridleway|bus_guideway|construction|corridor|cycleway|"
+                "elevator|escalator|footway|no|path|pedestrian|planned|platform|"
+                "proposed|raceway|razed|rest_area|service|services|steps|track",
+            ),
+            ("motor_vehicle", "no"),
+            ("motorcar", "no"),
+            (
+                "service",
+                "alley|driveway|emergency_access|parking|parking_aisle|private",
+            ),
+        ),
     ),
 }
 
 
 def resolve_profile(profile: str) -> NetworkProfileSpec:
-    """Return the :class:`NetworkProfileSpec` for ``profile`` or raise a clear
-    error listing the registered profiles."""
     try:
         return NETWORK_PROFILES[profile]
     except KeyError:
@@ -126,7 +161,7 @@ def resolve_profile(profile: str) -> NetworkProfileSpec:
 
 __all__ = [
     "NETWORK_PROFILES",
-    "NetworkProfile",
+    "ExcludeTagRegex",
     "NetworkProfileSpec",
     "resolve_profile",
 ]

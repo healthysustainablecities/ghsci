@@ -5,6 +5,8 @@ import { playwright } from '@vitest/browser-playwright';
 import devtoolsJson from 'vite-plugin-devtools-json';
 import { defineConfig } from 'vitest/config';
 
+const apiProxyTarget = process.env.GHSCI_API_PROXY_TARGET ?? 'http://localhost:8000';
+
 export default defineConfig({
 	plugins: [
 		// i18n: compile inlang messages → $lib/paraglide on dev/build. Locale is
@@ -31,7 +33,7 @@ export default defineConfig({
 		strictPort: true,
 		proxy: {
 			'/api': {
-				target: 'http://localhost:8000',
+				target: apiProxyTarget,
 				changeOrigin: true,
 				rewrite: (path) => path.replace(/^\/api/, '/api')
 			}

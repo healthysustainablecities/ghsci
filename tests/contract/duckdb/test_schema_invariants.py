@@ -23,15 +23,25 @@ _PROJECT_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "project"))
 
 # ---- Expected inventory --------------------------------------------
 
-_GLOBAL_TABLES = {"_migration", "projects", "project_config_snapshot", "runs", "tasks"}
+_GLOBAL_TABLES = {
+    "_migration",
+    "projects",
+    "project_config_snapshot",
+    "runs",
+    "tasks",
+    "project_layers_manifest",
+    "incidents",
+}
 
 _PROJECT_TABLES = {
+    "_migration",
     "catalog.dataset_preset",
     "catalog.data_source",
     "catalog.ingestion_run",
     "catalog.ingestion_quarantine",
     "catalog.file_asset",
     "catalog.scenario",
+    "catalog.phase_output_marker",
     "curated.feature_type",
     "curated.feature",
     "curated.observation",
@@ -74,8 +84,8 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "name",
         "created_at",
         "owner_id",
-        # Work-in-progress draft config (0003_project_draft.sql) — partial,
-        # permissive, distinct from the immutable project_config_snapshot.
+        # Work-in-progress draft config: partial and permissive, distinct from
+        # the immutable project_config_snapshot.
         "draft_config_json",
     },
     ("main", "project_config_snapshot"): {
@@ -88,6 +98,33 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "source",
         "code_version",
         "created_by",
+        "created_at",
+    },
+    ("main", "project_layers_manifest"): {
+        "project_id",
+        "version",
+        "manifest_json",
+        "built_at",
+    },
+    ("main", "incidents"): {
+        "id",
+        "project_id",
+        "run_id",
+        "task_id",
+        "occurred_at",
+        "severity",
+        "error_code",
+        "error_subtype",
+        "component",
+        "operation",
+        "user_message",
+        "technical_summary",
+        "retryable",
+        "database_invalidated",
+        "code_version",
+        "runtime_versions_json",
+        "diagnostic_context_json",
+        "log_artifact_uri",
         "created_at",
     },
     ("main", "runs"): {
@@ -210,6 +247,22 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "config_snapshot_id",
         "created_by",
         "created_at",
+    },
+    ("catalog", "phase_output_marker"): {
+        "phase_output_id",
+        "workflow_run_id",
+        "phase_run_id",
+        "phase_key",
+        "scenario_id",
+        "scenario_key",
+        "generation",
+        "input_fingerprint",
+        "semantic_fingerprint",
+        "upstream_output_ids_json",
+        "artifact_manifest_json",
+        "validation_result_json",
+        "invalidates_json",
+        "committed_at",
     },
     ("curated", "feature_type"): {
         "id",
@@ -430,8 +483,7 @@ def _qualified_views(con: duckdb.DuckDBPyConnection) -> set[str]:
 @pytest.mark.contract
 def test_global_tables_present(global_db: duckdb.DuckDBPyConnection) -> None:
     actual = _qualified_tables(global_db)
-    missing = _GLOBAL_TABLES - actual
-    assert not missing, f"missing global tables: {missing}"
+    assert actual == _GLOBAL_TABLES
 
 
 @pytest.mark.contract
@@ -530,12 +582,10 @@ def test_project_tables_and_views_present(
     project_db: duckdb.DuckDBPyConnection,
 ) -> None:
     actual_tables = _qualified_tables(project_db)
-    missing = _PROJECT_TABLES - actual_tables
-    assert not missing, f"missing project tables: {missing}"
+    assert actual_tables == _PROJECT_TABLES
 
     actual_views = _qualified_views(project_db)
-    missing_views = _SERVING_VIEWS - actual_views
-    assert not missing_views, f"missing serving views: {missing_views}"
+    assert actual_views == _SERVING_VIEWS
 
 
 @pytest.mark.contract

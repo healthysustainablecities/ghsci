@@ -197,13 +197,18 @@ def run_case(
     config = build_config(region, variant)
     seed_draft(client, pid, config)
 
-    # `force` replans every phase regardless of freshness; it does NOT re-fetch
+    # The CLI's `--force` maps to recompute_policy=always: it replans every phase
+    # regardless of freshness but does NOT re-fetch
     # sources. That distinction is the whole reason `refresh` is never sent:
     # `refresh` re-downloads everything, costs ~90 MB per case and destroys
     # reproducibility, while `force` just recomputes from what is already
     # cached — which is exactly what a code change needs.
     # No `scenario_id` either: it always raises in this release.
-    status, created = start_workflow(client, pid, force=force)
+    status, created = start_workflow(
+        client,
+        pid,
+        recompute_policy="always" if force else "if_changed",
+    )
     if status == 200 and created.get("status") == "nothing_to_do":
         # Already complete from an earlier invocation — this IS the resume path.
         # Outputs are still collected: the project holds real results, and a

@@ -51,16 +51,20 @@ export function layersManifestQuery(projectId: () => string) {
 export function layerGeojsonQuery(
 	projectId: () => string,
 	typeSlug: () => string,
-	enabled: () => boolean = () => true
+	enabled: () => boolean = () => true,
+	generation: () => string | null = () => null
 ) {
 	return createQuery(() => ({
-		queryKey: queryKeys.layerGeojson(projectId(), typeSlug()),
+		queryKey: queryKeys.layerGeojson(projectId(), typeSlug(), generation()),
 		enabled: browser && !!projectId() && enabled(),
 		staleTime: Infinity,
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/layers/{type_slug}/geojson', {
-					params: { path: { project_id: projectId(), type_slug: typeSlug() } }
+					params: {
+						path: { project_id: projectId(), type_slug: typeSlug() },
+						query: { v: generation() ?? undefined }
+					}
 				})
 			) as GeoJSON.FeatureCollection
 	}));

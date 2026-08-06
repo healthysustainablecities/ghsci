@@ -23,6 +23,8 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.domain import RecomputePolicy, SourceUpdateMode
+
 WorkflowStatus = Literal[
     "pending", "running", "succeeded", "failed", "cancelling", "cancelled"
 ]
@@ -94,11 +96,12 @@ class WorkflowRunRow(BaseModel):
     scope: WorkflowScope
     start_phase: str | None
     target_phase: str
-    force: bool
-    force_refresh: bool = False
-    """Re-fetch declared sources (loader cache bypass). Execution-only:
-    deliberately absent from identity/planning fingerprints, or a refresh
-    would permanently change the published fingerprint."""
+    recompute_policy: RecomputePolicy = "if_changed"
+    """Whether current phase outputs may be reused or must be regenerated."""
+    source_update_mode: SourceUpdateMode = "use_available"
+    """External acquisition policy, independent from phase recomputation."""
+    source_preflight_completed: bool = False
+    """The request already resolved the current remote source identity."""
     stop_after_phase: bool
     status: WorkflowStatus
     config_snapshot_id: str | None
@@ -550,11 +553,24 @@ class PhaseOutputRepository(Protocol):
         *,
         now: datetime,
         reason: str = "data_removed",
+        workflow_run_id: str | None = None,
     ) -> bool:
-        """Maintenance invalidation: the data behind the current output was
-        removed or changed outside a workflow (results deleted, project
-        reset). Without this the projection keeps reporting a freshness the
-        storage can no longer honour."""
+        """Stop serving a current output while retaining its generation.
+
+        ``workflow_run_id`` is supplied only for a reversible, same-input
+        upstream refresh. Permanent invalidations (changed inputs, removed
+        data, or a newly published upstream generation) omit it.
+        """
+        ...
+
+    def restore_workflow_invalidations(
+        self, workflow_run_id: str, *, now: datetime
+    ) -> int:
+        """Restore only reversible invalidations owned by ``workflow_run_id``.
+
+        Returns the number of serving pointers restored. Rows converted to a
+        permanent publication/input invalidation are deliberately untouched.
+        """
         ...
 
     def get_output(self, output_id: str) -> PhaseOutputRow | None: ...

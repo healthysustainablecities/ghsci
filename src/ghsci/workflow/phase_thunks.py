@@ -18,11 +18,13 @@ from typing import Any
 
 from ghsci.api.run_launcher import LaunchContext
 from ghsci.code_version import code_version
+from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
 from ghsci.orchestration.lineage import LineageEmitter
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.settings import ProjectConfig
+from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRepository
 from ghsci.workflow.progress import WorkflowProgressBackend
@@ -60,13 +62,7 @@ def indicator_thunks(
     plane_incidents: Any,
     on_phase_terminal: Any,
 ) -> Any:
-    """Build the indicator phase's ``(build_job, build_orch)`` factory.
-
-    In-process, deliberately: the API has to stay able to read the project
-    database while indicators compute, which a subprocess holding the exclusive
-    writer lock would prevent. ``build_job`` is therefore never called, and
-    raising from it is better than returning a job nothing would run.
-    """
+    """Build the indicator phase's subprocess and test-adapter thunks."""
 
     def factory(
         *,
@@ -76,33 +72,58 @@ def indicator_thunks(
         workflow: Any,
         phase: PhaseRunRow,
     ) -> tuple[Any, Any]:
+        from ghsci.orchestration.worker_ipc import WorkerJob
+
         project_id = ProjectId(_uuid(workflow.project_id))
+        config = _config_for(backend, workflow, project_id)
+        project_backend = backend.open_project_backend(project_id)
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        stored = workflows.list_tasks(phase.id)
+        if stored:
+            _assert_resumable(stored)
+            args = _stored_indicator_args(config, stored)
+        else:
+            args = resolve_indicator_run_args(config, project_backend)
+        if not args.indicator_slugs:
+            raise NoSchedulableWorkError(
+                f"no indicators are schedulable for project {project_id}"
+            )
 
         def build_job() -> Any:
-            raise NoSchedulableWorkError(
-                "indicator computation runs in-process; it has no worker job"
+            if context.deployment is None:
+                raise NoSchedulableWorkError(
+                    "the subprocess path needs a bound deployment to serialize"
+                )
+            return WorkerJob(
+                run_id=_uuid(phase.id),
+                workflow_run_id=workflow.id,
+                phase_run_id=phase.id,
+                run_kind="indicator_computation",
+                project_id=project_id,
+                config_snapshot_id=_snapshot_id(workflow),
+                config_json=config.model_dump_json(),
+                deployment_json=context.deployment.model_dump_json(),
+                indicator_slugs=list(args.indicator_slugs),
+                indicator_params_by_slug=args.params_by_slug,
+                disabled_indicator_slugs=list(args.disabled_slugs),
+                network_mode=args.network_mode,
+                scratch_dir=str(paths.scratch_root),
+                data_dir=str(paths.data_root) if paths.data_root else None,
+                artifact_dir=str(paths.artifact_root),
+                cache_dir=str(paths.cache_root),
+                cache_catalog_path=(
+                    str(paths.cache_catalog_path)
+                    if paths.cache_catalog_path is not None
+                    else None
+                ),
+                completed_task_keys=sorted(_completed_keys(workflows, phase)),
+                source_update_mode=workflow.source_update_mode,
+                code_version=code_version(),
+                created_by="workflow",
+                trace_context=workflow.trace_context,
             )
 
         def build_orch() -> tuple[Any, Any]:
-            config = _config_for(backend, workflow, project_id)
-            project_backend = backend.open_project_backend(project_id)
-            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-            stored = workflows.list_tasks(phase.id)
-            if stored:
-                # Relaunch: re-derive the plan from the durable rows, never
-                # from a fresh schedulability probe. The probe reads *prior
-                # project state*, which the interrupted attempt itself already
-                # changed — replanning against it yields a different DAG and
-                # the plan-immutability guard would (correctly) reject it.
-                _assert_resumable(stored)
-                args = _stored_indicator_args(config, stored)
-            else:
-                args = resolve_indicator_run_args(config, project_backend)
-            if not args.indicator_slugs:
-                raise NoSchedulableWorkError(
-                    f"no indicators are schedulable for project {project_id}"
-                )
-
             progress = WorkflowProgressBackend(
                 workflows=workflows,
                 phase=phase,
@@ -159,7 +180,7 @@ def _config_for(backend: Any, workflow: Any, project_id: ProjectId) -> ProjectCo
     snapshot_id = workflow.config_snapshot_id
     if snapshot_id is not None:
         snapshot = backend.project_config.get_snapshot(_uuid(snapshot_id))
-        return ProjectConfig.model_validate_json(snapshot.config_json)
+        return project_config_from_stored_json(snapshot.config_json)
     draft = backend.project_config.get_draft(project_id)
     return ProjectConfig.model_validate(draft)
 
@@ -203,7 +224,7 @@ def data_preparation_thunks(
     """Build the data-preparation phase's ``(build_job, build_orch)`` factory.
 
     Subprocess by default: the apply's native stack (DuckDB-spatial, GDAL, GEOS,
-    PROJ, pyrosm, rasterio, Arrow) is crash-prone, and isolation means a crash
+    PROJ, PyOsmium, OSMnx, rasterio, Arrow) is crash-prone, and isolation means a crash
     fails this phase rather than the API.
 
     Validation, staging and identity come from
@@ -247,6 +268,11 @@ def data_preparation_thunks(
         snapshot = backend.project_config.create_snapshot(
             project_id, config, source="api", code_version=code_version()
         )
+        execution_source_mode: SourceUpdateMode = (
+            "use_available"
+            if workflow.source_preflight_completed
+            else workflow.source_update_mode
+        )
 
         def build_job() -> Any:
             if context.deployment is None:
@@ -278,11 +304,14 @@ def data_preparation_thunks(
                 data_dir=str(paths.data_root) if paths.data_root else None,
                 artifact_dir=str(paths.artifact_root),
                 cache_dir=str(paths.cache_root),
+                cache_catalog_path=(
+                    str(paths.cache_catalog_path)
+                    if paths.cache_catalog_path is not None
+                    else None
+                ),
                 staged_paths=list(prepared.staged_paths),
                 completed_task_keys=sorted(_completed_keys(workflows, phase)),
-                # The workflow carries the user's "Refresh sources" intent to
-                # the loader cache layer; identity/fingerprints never see it.
-                force_refresh=workflow.force_refresh,
+                source_update_mode=execution_source_mode,
                 code_version=code_version(),
                 created_by="workflow",
                 trace_context=workflow.trace_context,
@@ -316,6 +345,12 @@ def data_preparation_thunks(
                 scratch_dir=paths.scratch_root,
                 artifact_dir=paths.artifact_root,
                 cache_dir=paths.cache_root,
+                cache_catalog_path=paths.cache_catalog_path,
+                cache_enabled=(
+                    context.deployment.cache.enabled
+                    if context.deployment is not None
+                    else True
+                ),
                 code_version=code_version(),
                 loader_classes=args.loader_classes,
                 # Ingest only. Indicators are their own phase, which is the
@@ -332,7 +367,8 @@ def data_preparation_thunks(
                 # on terminal status.
                 cleanup_paths_on_terminal=[Path(p) for p in prepared.staged_paths],
                 completed_task_keys=_completed_keys(workflows, phase),
-                force_refresh=workflow.force_refresh,
+                force_refresh=execution_source_mode == "force_redownload",
+                source_update_mode=execution_source_mode,
             )
             return orch, orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
 

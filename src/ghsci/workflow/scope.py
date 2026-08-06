@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ghsci.domain import RecomputePolicy
 from ghsci.storage.interfaces.workflow import Freshness, WorkflowScope
 from ghsci.workflow.registry import PhaseRegistry
 
@@ -130,7 +131,7 @@ def select_phases(
     target_phase: str,
     freshness: dict[str, Freshness],
     start_phase: str | None = None,
-    force: bool = False,
+    recompute_policy: RecomputePolicy = "if_changed",
 ) -> tuple[str, ...]:
     """The ordered phase keys a workflow with this request should execute.
 
@@ -166,7 +167,7 @@ def select_phases(
     # target. Contiguous rather than only the non-current ones, because running
     # an earlier phase invalidates everything after it anyway — planning a gap
     # would produce a workflow that leaves its own descendants stale.
-    if force:
+    if recompute_policy == "always":
         return tuple(upto)
     for index, key in enumerate(upto):
         if freshness.get(key) != "current":

@@ -76,15 +76,18 @@ Three transformation steps, executed in order.
    auto-region API and lands the extract in the **durable cross-project
    Tier-1 cache** (`cache.dir/osm/<key>`, via the shared
    `_artifact_cache.get_or_build`), keyed by the extract identity
-   (`extract_id` + upstream md5/etag) — both known *before* download. A
+   (`extract_id` + typed validator kind/value) — all known *before* download. A
    rebuild, or a sibling project in the same region, **reuses** the cached
    extract instead of re-downloading; a new Geofabrik publication (changed
    upstream md5) is a new key → a fresh download; `ctx.force_refresh`
    re-downloads regardless. The download verifies the bytes against the
-   upstream `.md5` sidecar (skipped when only an ETag fallback is available);
+   upstream `.md5` sidecar (ETag and Last-Modified remain opaque validators and
+   are never inferred to be MD5 from their shape). Transport failures and
+   retryable HTTP statuses use bounded jittered retry. Partial downloads resume
+   only when an ETag/Last-Modified `If-Range` request receives a matching HTTP
+   206 `Content-Range`; an ignored Range response safely restarts the file.
    a mismatch raises inside the staging build, so a corrupt PBF never lands
-   as a cache hit. Falls back to per-run scratch when no `cache_dir` is
-   plumbed (legacy callers / tests).
+   as a cache hit. Cache-disabled runs land in per-run scratch without reuse.
 2. **`standardize_to_geoparquet`** — run QuackOSM `convert_pbf_to_parquet`
    with optional AOI clipping (`geometry_filter` from `aoi_bbox`) and the
    `tags_filter` / `keep_all_tags` passthrough. The standardized
@@ -128,9 +131,11 @@ Three transformation steps, executed in order.
    evaluation only checks counts against the empty batch and would
    otherwise always pass.
 
-`source_fingerprint` folds source-content identity into the ingestion
-idempotency key: Mode A hashes the file bytes (SHA-256); Mode B returns
-`sha256("<extract_id>|<upstream_md5_or_etag>")`.
+Source resolution folds source-content identity into the ingestion idempotency
+key: Mode A hashes the file bytes (SHA-256); Mode B returns
+`sha256("<extract_id>|<validator_kind>|<validator_value>")`. Keeping the
+validator kind explicit prevents a 32-character ETag from being mistaken for
+an MD5 checksum.
 
 As an external-fetch loader, the `RawAsset` returned by `fetch_raw` (the
 PBF — staged upload or downloaded extract) is registered by the runner as a

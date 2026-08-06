@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
+from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
@@ -106,6 +107,7 @@ class Orchestrator:
         scratch_dir: Path,
         artifact_dir: Path | None = None,
         cache_dir: Path | None = None,
+        cache_catalog_path: Path | None = None,
         cache_enabled: bool = True,
         code_version: str,
         loader_classes: list[type],
@@ -123,6 +125,7 @@ class Orchestrator:
         lineage_emitter: LineageEmitter | None = None,
         cleanup_paths_on_terminal: list[Path] | None = None,
         force_refresh: bool = False,
+        source_update_mode: SourceUpdateMode = "use_available",
         pmtiles_enabled: bool = False,
         tippecanoe_path: str = "tippecanoe",
         pmtiles_timeout_s: int = 600,
@@ -172,12 +175,14 @@ class Orchestrator:
         self._scratch_root = scratch_dir
         self._artifact_root = artifact_dir
         self._cache_dir = cache_dir
+        self._cache_catalog_path = cache_catalog_path
         """Cross-project durable cache root (``deployment.cache.dir``), threaded
         to ``LoaderRunner.cache_dir`` for Tier-1 source downloads."""
         self._cache_enabled = cache_enabled
         """``deployment.cache.enabled`` — threaded to ``LoaderRunner`` → the osmnx
         cache kill switch."""
         self._force_refresh = force_refresh
+        self._source_update_mode = source_update_mode
         """Per-apply 'refresh sources' intent — see ``LoaderRunner.force_refresh``."""
         self._pmtiles_enabled = pmtiles_enabled
         self._tippecanoe_path = tippecanoe_path
@@ -451,10 +456,12 @@ class Orchestrator:
             scratch_dir=self._scratch_dir_or_raise(),
             artifact_dir=self._artifact_root,
             cache_dir=self._cache_dir,
+            cache_catalog_path=self._cache_catalog_path,
             cache_enabled=self._cache_enabled,
             code_version=self._code_version,
             registry=loader_registry,
             force_refresh=self._force_refresh,
+            source_update_mode=self._source_update_mode,
         )
 
         # Dependency-aware failure handling: a loader that fails (or is

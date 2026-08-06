@@ -19,7 +19,9 @@ export function resultValuesQuery(projectId: () => string, resultSetId: () => st
 	return createQuery(() => ({
 		queryKey: queryKeys.resultValues(projectId(), resultSetId()),
 		enabled: browser && !!projectId() && !!resultSetId(),
-		staleTime: Infinity,
+		// The rows are immutable, but the endpoint filters them through the current
+		// reporting-region generation, so the representation must revalidate.
+		staleTime: 30_000,
 		// `staleTime: Infinity` with the default 5-minute `gcTime` contradicts itself:
 		// the bytes are declared eternally fresh and then evicted, so switching back to
 		// a metric after a short detour refetches it. Bounded rather than Infinity —

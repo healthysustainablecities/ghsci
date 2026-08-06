@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { projectStore, type ProjectDraftConfig } from '$lib/stores/project.svelte';
+	import { projectPath } from '$lib/nav/paths';
 	import { configSchemaQuery } from '$lib/api/queries';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
@@ -195,7 +196,12 @@
 					<li class="flex flex-wrap items-baseline gap-x-2">
 						<span class="text-foreground font-medium">{g.label}</span>
 						<span class="text-muted-foreground">— {g.hint}</span>
-						<a href={g.href} class="text-primary hover:underline">Fix →</a>
+						<!-- `g.href` is RELATIVE by contract (readiness.ts) — the consumer scopes
+						 it. Raw, the browser resolved it against this page and produced
+						 /projects/{id}/settings/settings/region. -->
+						<a href={projectPath(projectStore.id, g.href)} class="text-primary hover:underline"
+							>Fix →</a
+						>
 					</li>
 				{/each}
 			</ul>

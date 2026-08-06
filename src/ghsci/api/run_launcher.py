@@ -55,6 +55,7 @@ class ApplyPaths:
     gtfs_cache_dir: Path
     transitland_api_key: str | None
     cache_root: Path
+    cache_catalog_path: Path | None
     scratch_root: Path
     artifact_root: Path
     data_root: Path | None = None
@@ -83,6 +84,7 @@ def resolve_paths(source: Any, project_id: ProjectId) -> ApplyPaths:
             gtfs_cache_dir=Path("data") / "cache" / "gtfs",
             transitland_api_key=None,
             cache_root=Path("data") / "cache",
+            cache_catalog_path=None,
             scratch_root=tmp / "ghsci-scratch",
             artifact_root=tmp / "ghsci-artifacts" / str(project_id),
             data_root=tmp,
@@ -99,6 +101,7 @@ def resolve_paths(source: Any, project_id: ProjectId) -> ApplyPaths:
         # under it (``cache.dir/osm`` etc.). ``cache.enabled=False`` disables
         # caching globally; loaders fall back to recompute when this is unused.
         cache_root=deployment.cache.dir,
+        cache_catalog_path=data_dir / "global.sqlite",
         scratch_root=data_dir / "scratch",
         artifact_root=data_dir / "artifacts" / str(project_id),
         data_root=data_dir,
@@ -112,27 +115,28 @@ def should_use_worker(
 
     Kind-aware by design:
 
-    - **apply / partial_data_preparation** → subprocess (when ``executor.apply_in_subprocess``,
-      the production default): the INGEST stack is heavy + crash-prone
-      (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow), so it runs in its own
+    - **data preparation / partial data preparation / indicator computation** →
+      subprocess (when ``executor.apply_in_subprocess``, the production default):
+      the geospatial/analytical stack is native and a fatal error must fail one
+      phase, not the API process;
+      (DuckDB-spatial/GDAL/GEOS/PROJ/PyOsmium/OSMnx/rasterio/Arrow), so it runs in its own
       process — a crash fails only that run, not the API. An apply rebuilds the map
       anyway, so the Explore "building" state (not live layers) is what's wanted.
 
-    - **indicator_computation / report_generation** → ALWAYS in-process. A subprocess would open
-      the per-project DuckDB read-write and hold an EXCLUSIVE cross-process lock;
-      DuckDB then blocks the API from even READing the file (verified: a read-only
-      open fails while another process holds read-write), so the Explore map goes
-      blank for the whole (~minutes-long) compute. In-process, the compute shares
-      the API's connection and DuckDB MVCC serves the API's concurrent reads — the
-      map stays fully readable while indicators compute (they don't touch geometry).
-      The compute (rustworkx/numpy) is far less crash-prone than ingest.
+      The API intentionally avoids opening the project database during the
+      phase. Layers whose database is exclusively owned by the worker are
+      temporarily unavailable rather than risking a process-wide native crash.
 
     The in-process path is also the TEST/DEV seam — a test app with no bound
     deployment has no deployment, and loader-chain-stub tests set
     ``apply_in_subprocess=False``."""
     if deployment is None or not deployment.executor.apply_in_subprocess:
         return False
-    return run_kind in ("data_preparation", "partial_data_preparation")
+    return run_kind in (
+        "data_preparation",
+        "partial_data_preparation",
+        "indicator_computation",
+    )
 
 
 def parse_wait_seconds(prefer: str | None) -> float:

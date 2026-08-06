@@ -111,7 +111,7 @@ class ProjectConfig(BaseModel):
 
     street_network: StreetNetworkConfig = StreetNetworkConfig()
     """How the routable street network is built from OSM (travel-mode profile,
-    origin model, topology tuning, reader). Replaces the former
+    origin model, and topology tuning). Replaces the former
     ``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults
     (the published GHSCI pedestrian network)."""
 

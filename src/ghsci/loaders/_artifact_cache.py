@@ -32,16 +32,27 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from ghsci._hashing import canonical_digest
+from ghsci.domain import CacheAccessOutcome
 
 if TYPE_CHECKING:
     from ghsci.loaders.types import LoaderContext
 
 CacheTier = Literal[1, 2]
+
+
+@dataclass(frozen=True)
+class CacheBuildResult:
+    """The immutable landing selected for a loader plus observable cache outcome."""
+
+    root_path: Path
+    outcome: CacheAccessOutcome
+    member_sha256: dict[str, str] | None = None
 
 
 def fingerprint(*parts: Any) -> str:
@@ -70,7 +81,9 @@ def durable_base(ctx: LoaderContext, namespace: str, *, tier: CacheTier) -> Path
     recompute-each-run rather than raising.
     """
     if tier == 1:
-        root = ctx.cache_dir
+        # ``cache.enabled`` is a true global switch. Source bytes fall back to
+        # this run's scratch rather than silently persisting under cache.dir.
+        root = ctx.cache_dir if ctx.cache_enabled else None
         scratch_fallback = ctx.raw_dir
     else:
         root = ctx.artifact_dir
@@ -151,4 +164,69 @@ def get_or_build(
     return landing_dir
 
 
-__all__ = ["CacheTier", "durable_base", "fingerprint", "get_or_build"]
+def get_or_build_cached(
+    ctx: LoaderContext,
+    landing_dir: Path,
+    members: Sequence[str],
+    build: Callable[[Path], None],
+    *,
+    artifact_key: str,
+    artifact_kind: str,
+    producer: str,
+    producer_version: str,
+    input_manifest: dict[str, Any] | None = None,
+    force: bool = False,
+) -> CacheBuildResult:
+    """Build through the SQLite catalog when one is bound.
+
+    Unbound tests retain the small filesystem primitive. With caching disabled,
+    source artifacts land in scratch and durable serving artifacts rebuild
+    without reuse.
+    """
+
+    if ctx.cache_enabled and ctx.cache_catalog_path is not None:
+        from ghsci.cache import artifact_cache_for
+
+        artifact = artifact_cache_for(
+            str(ctx.cache_catalog_path.resolve())
+        ).get_or_build(
+            landing_dir,
+            members,
+            build,
+            artifact_key=artifact_key,
+            artifact_kind=artifact_kind,
+            producer=producer,
+            producer_version=producer_version,
+            input_manifest=input_manifest,
+            force=force,
+        )
+        return CacheBuildResult(
+            root_path=artifact.root_path,
+            outcome=artifact.outcome,
+            member_sha256={
+                member.member_name: member.content_sha256 for member in artifact.members
+            },
+        )
+    existed = not force and all((landing_dir / member).is_file() for member in members)
+    root_path = get_or_build(
+        landing_dir,
+        members,
+        build,
+        force=force or not ctx.cache_enabled,
+    )
+    return CacheBuildResult(
+        root_path=root_path,
+        outcome=(
+            "hit" if existed and ctx.cache_enabled else "forced" if force else "built"
+        ),
+    )
+
+
+__all__ = [
+    "CacheTier",
+    "CacheBuildResult",
+    "durable_base",
+    "fingerprint",
+    "get_or_build",
+    "get_or_build_cached",
+]

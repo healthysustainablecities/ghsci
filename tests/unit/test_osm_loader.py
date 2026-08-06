@@ -20,7 +20,16 @@ from uuid import uuid4
 import pyarrow.parquet as pq
 import pytest
 
-from ghsci.loaders.builtins.osm import OsmLoader, OsmLoaderParams
+from ghsci.loaders.builtins.osm import (
+    OsmExtractResolution,
+    OsmLoader,
+    OsmLoaderParams,
+    OsmUpstreamValidator,
+)
+from ghsci.loaders.builtins.osm_assets import (
+    PREPARED_OSM_METADATA_KEY,
+    PreparedOsmAsset,
+)
 from ghsci.loaders.types import LoaderContext
 from ghsci.storage.errors import ExpectationSuiteFailed
 from ghsci.storage.ids import (
@@ -46,25 +55,49 @@ def _make_ctx(tmp_path: Path) -> LoaderContext:
     )
 
 
+def _resolution(
+    value: str, *, kind: str = "md5", url: str = "https://x/monaco.osm.pbf"
+) -> OsmExtractResolution:
+    return OsmExtractResolution(
+        extract_id="Geofabrik_monaco",
+        url=url,
+        validator=OsmUpstreamValidator.model_validate({"kind": kind, "value": value}),
+    )
+
+
 @pytest.mark.unit
-def test_osm_source_fingerprint_no_source_path_no_aoi_raises() -> None:
+def test_osm_source_resolution_no_source_path_no_aoi_raises() -> None:
     """Mode A vs Mode B selection requires EITHER
     ``params.source_path`` (operator-supplied PBF) OR
     ``params.aoi_bbox`` (auto-fetch). Both absent → fail loud at
     the runner's pre-ingest validation rather than silently."""
     with pytest.raises(ValueError, match="aoi_bbox"):
-        OsmLoader.source_fingerprint({})
+        OsmLoader.resolve_source_with_context(
+            {},
+            cache_catalog_path=None,
+            cache_enabled=False,
+            source_update_mode="use_available",
+        )
 
 
 @pytest.mark.unit
-def test_osm_source_fingerprint_streams_and_matches_sha256(tmp_path: Path) -> None:
-    """``source_fingerprint`` returns the sha256 of the PBF bytes.
+def test_osm_source_resolution_streams_and_matches_sha256(tmp_path: Path) -> None:
+    """Source resolution returns the sha256 of the PBF bytes.
     Re-running on the same file yields the same hash; mutating
     the file invalidates."""
     pbf = tmp_path / "tiny.osm.pbf"
     _write_tiny_pbf(pbf)
-    fp1 = OsmLoader.source_fingerprint({"source_path": str(pbf)})
-    fp1_again = OsmLoader.source_fingerprint({"source_path": str(pbf)})
+    kwargs = {
+        "cache_catalog_path": None,
+        "cache_enabled": False,
+        "source_update_mode": "use_available",
+    }
+    fp1 = OsmLoader.resolve_source_with_context(
+        {"source_path": str(pbf)}, **kwargs
+    ).identity_sha256
+    fp1_again = OsmLoader.resolve_source_with_context(
+        {"source_path": str(pbf)}, **kwargs
+    ).identity_sha256
     assert fp1 == fp1_again
     assert len(fp1) == 64  # sha256 hex
 
@@ -88,7 +121,9 @@ def test_osm_fetch_raw_lands_under_content_addressed_path(tmp_path: Path) -> Non
     assert raw.path.name == "tiny.osm.pbf"
     assert raw.path.parent.parent == ctx.raw_dir  # raw_dir/<sha8>/file
     assert len(raw.path.parent.name) == 8
-    assert raw.content_sha256 == OsmLoader.source_fingerprint({"source_path": str(pbf)})
+    import hashlib
+
+    assert raw.content_sha256 == hashlib.sha256(pbf.read_bytes()).hexdigest()
     assert raw.metadata_json["format"] == "osm.pbf"
     assert raw.metadata_json["fetch_mode"] == "operator"
     leftover = list(ctx.raw_dir.glob(".staging_tmp_*"))
@@ -119,6 +154,12 @@ def test_osm_standardize_produces_geoparquet_with_metadata(tmp_path: Path) -> No
     # CRS is OSM-canonical; QuackOSM emits OGC:CRS84 in PROJJSON
     # which is semantically EPSG:4326 (different axis order).
     assert std.metadata_json["crs"] in ("OGC:CRS84", "EPSG:4326")
+    prepared = PreparedOsmAsset.model_validate(
+        std.metadata_json[PREPARED_OSM_METADATA_KEY]
+    )
+    assert prepared.path == raw.path
+    assert prepared.content_sha256 == raw.content_sha256
+    assert prepared.completeness_strategy == "source_passthrough"
 
     # The parquet itself is readable by pyarrow.
     assert std.path.exists()
@@ -258,6 +299,60 @@ def test_osm_standardize_reuses_durable_parquet_skipping_quackosm(
 
 
 @pytest.mark.unit
+def test_osm_prepared_pbf_is_durable_reused_and_checksum_validated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A large-source AOI extraction is one durable, fail-closed operation."""
+    from ghsci.loaders.builtins import osm as osm_module
+
+    pbf = tmp_path / "src" / "tiny.osm.pbf"
+    pbf.parent.mkdir()
+    _write_tiny_pbf(pbf)
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "scratch_std",
+        work_dir=tmp_path / "work",
+        artifact_dir=tmp_path / "artifacts" / "osm",
+        params={
+            "source_path": str(pbf),
+            "aoi_bbox": (7.40, 43.70, 7.45, 43.76),
+        },
+        started_at=datetime.now(UTC),
+    )
+    ctx.raw_dir.mkdir()
+    monkeypatch.setattr(osm_module._osm_clip, "MIN_CLIP_BYTES", 0)
+    calls = {"n": 0}
+    real_clip = osm_module.clip_pbf_to_bbox
+
+    def _counting_clip(*args: object, **kwargs: object) -> bool:
+        calls["n"] += 1
+        return real_clip(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(osm_module, "clip_pbf_to_bbox", _counting_clip)
+    loader = OsmLoader()
+    raw = loader.fetch_raw(ctx)
+    first = loader.standardize(ctx, raw)
+    second = loader.standardize(ctx, raw)
+    prepared = PreparedOsmAsset.model_validate(
+        second.metadata_json[PREPARED_OSM_METADATA_KEY]
+    )
+
+    assert calls["n"] == 1
+    assert first.path == second.path
+    assert prepared.completeness_strategy == "complete_references_depth_2"
+    assert prepared.path.is_file()
+    assert (tmp_path / "artifacts" / "osm" / "prepared") in prepared.path.parents
+
+    prepared.path.write_bytes(prepared.path.read_bytes() + b"corrupt")
+    with pytest.raises(ValueError, match="size does not match"):
+        loader.standardize(ctx, raw)
+
+
+@pytest.mark.unit
 def test_osm_params_default_keep_all_tags_true() -> None:
     """Default policy: keep all tags. Slice 3+ derivation loaders
     may need adjacent tags (e.g. ``opening_hours`` next to
@@ -297,7 +392,7 @@ def test_osmium_round_trip_smoke(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_osm_source_fingerprint_mode_b_uses_extract_id_and_md5(
+def test_osm_source_resolution_mode_b_uses_extract_id_and_typed_md5(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Mode B fingerprint = sha256("<extract_id>|<upstream_md5>").
@@ -309,34 +404,49 @@ def test_osm_source_fingerprint_mode_b_uses_extract_id_and_md5(
 
     def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
         calls.append((tuple(aoi_bbox), extract_source))
-        return (
-            "Geofabrik_monaco",
-            "https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
+        return _resolution(
             "460b75f1dd46bc03d3855d8f0c01a885",
+            url="https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
         )
 
     monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
 
-    fp1 = OsmLoader.source_fingerprint({"aoi_bbox": (7.41, 43.72, 7.43, 43.74)})
-    fp2 = OsmLoader.source_fingerprint({"aoi_bbox": (7.41, 43.72, 7.43, 43.74)})
+    kwargs = {
+        "cache_catalog_path": None,
+        "cache_enabled": False,
+        "source_update_mode": "use_available",
+    }
+    fp1 = OsmLoader.resolve_source_with_context(
+        {"aoi_bbox": (7.41, 43.72, 7.43, 43.74)}, **kwargs
+    ).identity_sha256
+    fp2 = OsmLoader.resolve_source_with_context(
+        {"aoi_bbox": (7.41, 43.72, 7.43, 43.74)}, **kwargs
+    ).identity_sha256
     assert fp1 == fp2
     assert len(fp1) == 64  # sha256 hex
 
     # MD5 change → fingerprint change.
     def _fake_resolve_changed(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
-        return ("Geofabrik_monaco", "https://x", "ffffffffffffffffffffffffffffffff")
+        return _resolution("ffffffffffffffffffffffffffffffff")
 
     monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve_changed)
-    fp3 = OsmLoader.source_fingerprint({"aoi_bbox": (7.41, 43.72, 7.43, 43.74)})
+    fp3 = OsmLoader.resolve_source_with_context(
+        {"aoi_bbox": (7.41, 43.72, 7.43, 43.74)}, **kwargs
+    ).identity_sha256
     assert fp3 != fp1
 
 
 @pytest.mark.unit
-def test_osm_source_fingerprint_mode_b_requires_aoi_bbox() -> None:
+def test_osm_source_resolution_mode_b_requires_aoi_bbox() -> None:
     """Mode B selection is by absence of ``source_path``; the
     runner needs a clear error when ``aoi_bbox`` is also missing."""
     with pytest.raises(ValueError, match="aoi_bbox"):
-        OsmLoader.source_fingerprint({})
+        OsmLoader.resolve_source_with_context(
+            {},
+            cache_catalog_path=None,
+            cache_enabled=False,
+            source_update_mode="use_available",
+        )
 
 
 @pytest.mark.unit
@@ -357,10 +467,9 @@ def test_osm_fetch_raw_mode_b_downloads_via_httpx_and_lands(
     real_md5 = __import__("hashlib").md5(pbf_bytes).hexdigest()
 
     def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
-        return (
-            "Geofabrik_monaco",
-            "https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
+        return _resolution(
             real_md5,
+            url="https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
         )
 
     class _FakeStream:
@@ -400,7 +509,8 @@ def test_osm_fetch_raw_mode_b_downloads_via_httpx_and_lands(
     assert osm_cache in raw.path.parents
     assert raw.metadata_json["fetch_mode"] == "auto"
     assert raw.metadata_json["extract_id"] == "Geofabrik_monaco"
-    assert raw.metadata_json["upstream_md5_or_etag"] == real_md5
+    assert raw.metadata_json["upstream_validator"] == real_md5
+    assert raw.metadata_json["upstream_validator_kind"] == "md5"
     assert raw.metadata_json["verified_md5"] is True
     assert raw.metadata_json["aoi_bbox"] == [7.41, 43.72, 7.43, 43.74]
     # No staging dir leaked under the cache base.
@@ -433,12 +543,7 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
     pbf_bytes = real_pbf.read_bytes()
 
     def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
-        return (
-            "Geofabrik_monaco",
-            "https://x",
-            # Wrong upstream MD5 — provoke mismatch.
-            "0" * 32,
-        )
+        return _resolution("0" * 32)
 
     class _FakeStream:
         def __init__(self, body: bytes) -> None:
@@ -486,7 +591,7 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_purges_corrupted_landing(
     pbf_bytes = real_pbf.read_bytes()
 
     def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
-        return ("Geofabrik_monaco", "https://x", "0" * 32)
+        return _resolution("0" * 32)
 
     class _FakeStream:
         def __init__(self, body: bytes) -> None:
@@ -541,7 +646,7 @@ def test_osm_fetch_raw_mode_b_etag_fallback_skips_md5_verify(
     def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
         # ETag-shaped value (quoted, with weak prefix), not a
         # 32-hex MD5.
-        return ("Geofabrik_monaco", "https://x", 'W/"abc-123"')
+        return _resolution('W/"abc-123"', kind="etag")
 
     class _FakeStream:
         def __init__(self, body: bytes) -> None:
@@ -571,7 +676,63 @@ def test_osm_fetch_raw_mode_b_etag_fallback_skips_md5_verify(
 
     raw = OsmLoader().fetch_raw(ctx)
     assert raw.metadata_json["verified_md5"] is False
-    assert raw.metadata_json["upstream_md5_or_etag"] == 'W/"abc-123"'
+    assert raw.metadata_json["upstream_validator"] == 'W/"abc-123"'
+    assert raw.metadata_json["upstream_validator_kind"] == "etag"
+
+
+@pytest.mark.unit
+def test_osm_download_resumes_only_after_matching_partial_response(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from ghsci.loaders.builtins import osm as osm_module
+
+    monkeypatch.setattr(
+        osm_module,
+        "_resolve_auto_extract",
+        lambda *_a, **_k: _resolution('"snapshot-v1"', kind="etag"),
+    )
+    monkeypatch.setattr(osm_module.time, "sleep", lambda _delay: None)
+    calls: list[dict[str, str]] = []
+
+    class _Stream:
+        def __init__(self, resumed: bool) -> None:
+            self.status_code = 206 if resumed else 200
+            self.headers = {"content-range": "bytes 4-7/8"} if resumed else {}
+            self._resumed = resumed
+
+        def __enter__(self) -> _Stream:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_bytes(self, _chunk_size: int):  # type: ignore[no-untyped-def]
+            if self._resumed:
+                yield b"efgh"
+                return
+            yield b"abcd"
+            raise httpx.ReadError("connection reset")
+
+    def _stream(*_args, headers: dict[str, str], **_kwargs):  # type: ignore[no-untyped-def]
+        calls.append(headers)
+        return _Stream(resumed=len(calls) == 2)
+
+    monkeypatch.setattr(httpx, "stream", _stream)
+    ctx = _make_ctx(tmp_path)
+    ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
+
+    raw = OsmLoader().fetch_raw(ctx)
+
+    assert raw.path.read_bytes() == b"abcdefgh"
+    assert calls == [
+        {},
+        {"Range": "bytes=4-", "If-Range": '"snapshot-v1"'},
+    ]
 
 
 @pytest.mark.unit
@@ -617,6 +778,8 @@ def _region_upstream(features: list[object]) -> object:
 def test_resolve_runtime_params_derives_aoi_from_region() -> None:
     import shapely.geometry
 
+    from ghsci.loaders.builtins._upstreams import region_aoi_bbox
+    from ghsci.loaders.builtins.osm_network_extract import NETWORK_GUARD_M
     from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 
     geom = shapely.geometry.box(-15.5, 28.0, -15.3, 28.2)
@@ -628,17 +791,23 @@ def test_resolve_runtime_params_derives_aoi_from_region() -> None:
         {"osm_extract_source": "Geofabrik"}, upstreams
     )
 
-    assert out["aoi_bbox"] == (-15.5, 28.0, -15.3, 28.2)
+    expected_bbox = region_aoi_bbox(
+        upstreams["region"],
+        margin_m=NETWORK_GUARD_M,
+    )
+    assert out["aoi_bbox"] == expected_bbox
     # Original params are preserved, not mutated in place.
     assert out["osm_extract_source"] == "Geofabrik"
     # Result must round-trip through the params model (valid aoi_bbox field).
-    assert OsmLoaderParams.model_validate(out).aoi_bbox == (-15.5, 28.0, -15.3, 28.2)
+    assert OsmLoaderParams.model_validate(out).aoi_bbox == expected_bbox
 
 
 @pytest.mark.unit
 def test_resolve_runtime_params_prefers_buffered_region() -> None:
     import shapely.geometry
 
+    from ghsci.loaders.builtins._upstreams import region_aoi_bbox
+    from ghsci.loaders.builtins.osm_network_extract import NETWORK_GUARD_M
     from ghsci.loaders.builtins.region import (
         REGION_BUFFERED_SOURCE_RECORD_REF,
         REGION_SOURCE_RECORD_REF,
@@ -659,7 +828,10 @@ def test_resolve_runtime_params_prefers_buffered_region() -> None:
 
     # The buffered acquisition region wins so the fetched/clipped OSM covers
     # the buffered network (edges aren't truncated at the analysis boundary).
-    assert out["aoi_bbox"] == (-15.6, 27.9, -15.2, 28.3)
+    assert out["aoi_bbox"] == region_aoi_bbox(
+        upstreams["region"],
+        margin_m=NETWORK_GUARD_M,
+    )
 
 
 @pytest.mark.unit
@@ -733,15 +905,14 @@ def test_resolve_auto_extract_sidecar_timeout_falls_back_to_etag(
         lambda *_a, **_k: httpx.Response(200, headers={"etag": '"abc-123"'}),
     )
 
-    extract_id, url, fingerprint = osm_module._resolve_auto_extract_uncached(
-        (7.4, 45.1, 7.9, 45.3), "Geofabrik"
-    )
+    resolution = osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
 
-    assert (extract_id, url) == ("Geofabrik_nord-ovest", _NORD_OVEST_URL)
-    assert fingerprint == '"abc-123"'
-    # Not MD5-shaped, so fetch_raw's ``has_md5`` guard skips MD5 verification
-    # rather than comparing the download against an ETag.
-    assert len(fingerprint) != 32
+    assert (resolution.extract_id, resolution.url) == (
+        "Geofabrik_nord-ovest",
+        _NORD_OVEST_URL,
+    )
+    assert resolution.validator.kind == "etag"
+    assert resolution.validator.value == '"abc-123"'
 
 
 @pytest.mark.unit
@@ -763,7 +934,7 @@ def test_resolve_auto_extract_raises_only_when_sidecar_and_head_both_fail(
     monkeypatch.setattr(httpx, "head", _timeout)
 
     with pytest.raises(ValueError, match="ReadTimeout") as excinfo:
-        osm_module._resolve_auto_extract_uncached((7.4, 45.1, 7.9, 45.3), "Geofabrik")
+        osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
 
     message = str(excinfo.value)
     assert ".osm.pbf.md5" in message  # the sidecar reason
@@ -771,40 +942,27 @@ def test_resolve_auto_extract_raises_only_when_sidecar_and_head_both_fail(
 
 
 @pytest.mark.unit
-def test_resolve_auto_extract_memoises_one_resolution_per_run(
+def test_resolve_auto_extract_does_not_infer_md5_from_etag_shape(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every Mode-B run resolves twice (source_fingerprint, then fetch_raw).
-    The memo collapses that to one network round-trip, and expires so a
-    long-lived worker can never serve an MD5 from a superseded publication."""
+    """Validator type comes from the response channel, never string shape."""
+    import httpx
+
     from ghsci.loaders.builtins import osm as osm_module
 
-    osm_module._RESOLVE_MEMO.clear()
-    calls: list[str] = []
+    _patch_extract_lookup(monkeypatch)
+    monkeypatch.setattr(
+        httpx, "get", lambda *_a, **_k: httpx.Response(404, text="missing")
+    )
+    monkeypatch.setattr(
+        httpx,
+        "head",
+        lambda *_a, **_k: httpx.Response(200, headers={"etag": "a" * 32}),
+    )
 
-    def _uncached(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
-        calls.append(extract_source)
-        return ("Geofabrik_nord-ovest", _NORD_OVEST_URL, "a" * 32)
-
-    monkeypatch.setattr(osm_module, "_resolve_auto_extract_uncached", _uncached)
-    try:
-        # List (how aoi_bbox arrives from JSON params) then tuple — the memo
-        # key normalises both, and a list would be unhashable to lru_cache.
-        first = osm_module._resolve_auto_extract([7.4, 45.1, 7.9, 45.3], "Geofabrik")
-        second = osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
-        assert first == second
-        assert calls == ["Geofabrik"]
-
-        # A different AOI is a different key — no false hit.
-        osm_module._resolve_auto_extract((1.0, 2.0, 3.0, 4.0), "Geofabrik")
-        assert len(calls) == 2
-
-        # Expired entry re-resolves rather than pinning a stale MD5 forever.
-        monkeypatch.setattr(osm_module, "_RESOLVE_TTL_SECONDS", -1.0)
-        osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
-        assert len(calls) == 3
-    finally:
-        osm_module._RESOLVE_MEMO.clear()
+    resolution = osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
+    assert resolution.validator.kind == "etag"
+    assert resolution.validator.value == "a" * 32
 
 
 # ---------------------------------------------------------------------

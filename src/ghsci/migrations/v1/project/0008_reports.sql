@@ -5,7 +5,7 @@
 
 -- ---- curated.report_definition ------------------------------------
 -- Synced from the Python ``@report`` registry (M12).
-CREATE TABLE IF NOT EXISTS curated.report_definition (
+CREATE TABLE curated.report_definition (
     slug                    TEXT     PRIMARY KEY,
     name                    TEXT     NOT NULL,
     category                TEXT,
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS curated.report_definition (
 
 -- ---- curated.report_run -------------------------------------------
 -- One render of one report (per language).
-CREATE TABLE IF NOT EXISTS curated.report_run (
+CREATE TABLE curated.report_run (
     id                          UUID     PRIMARY KEY,
     report_slug                 TEXT     NOT NULL REFERENCES curated.report_definition(slug),
     -- task_run_id references the control plane task_runs.id; cross-DB
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS curated.report_run (
     CHECK (status IN ('running', 'succeeded', 'failed', 'cancelled'))
 );
 
-CREATE INDEX IF NOT EXISTS ix_report_run_status
+CREATE INDEX ix_report_run_status
     ON curated.report_run (status, started_at DESC);
-CREATE INDEX IF NOT EXISTS ix_report_run_slug
+CREATE INDEX ix_report_run_slug
     ON curated.report_run (report_slug, language);

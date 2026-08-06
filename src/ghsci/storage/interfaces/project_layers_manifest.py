@@ -1,13 +1,13 @@
 """``ProjectLayersManifestRepository`` — materialized Explore-map manifest.
 
-Owns the global-tier ``project_layers_manifest`` table (migration
-``0004``): a serving cache of the Explore layers manifest, keyed by
+Owns the global-tier ``project_layers_manifest`` table: a serving cache of the
+Explore layers manifest, keyed by
 ``(project_id, version)`` where ``version`` is the build's
 ``config_hash``. Lets ``GET …/layers`` serve the manifest from the
 GLOBAL DB without opening the per-project DuckDB — which is blocked
 whenever any run (apply or indicator/report) holds the per-project
 single-writer lock. See ``api/routes/layers.py`` for the read path and
-migration ``0004_project_layers_manifest.sql`` for the rationale.
+the architecture documentation for the rationale.
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { ArrowLeft, ArrowRight, Compass } from '@lucide/svelte';
+	import { ArrowLeft, ArrowRight, Compass, RefreshCw } from '@lucide/svelte';
 	import { catalogEnumsQuery, projectsQuery } from '$lib/api/queries';
 	import ProjectCreateWizard from '$lib/components/project/ProjectCreateWizard.svelte';
 	import ProjectSwitcher, { type ProjectRow } from '$lib/components/project/ProjectSwitcher.svelte';
@@ -152,7 +152,24 @@
 	{#if status === 'loading'}
 		<LoadingState size="inline" message="Loading projects…" />
 	{:else if status === 'error'}
-		<p class="text-destructive text-sm">Could not reach the API. Is the backend running?</p>
+		<div
+			role="alert"
+			class="border-destructive/40 bg-destructive/10 flex items-center justify-between gap-4 rounded-lg border px-4 py-3"
+		>
+			<div class="space-y-0.5">
+				<p class="text-destructive text-sm font-medium">Could not connect to the API</p>
+				<p class="text-muted-foreground text-xs">Check that the backend started successfully.</p>
+			</div>
+			<button
+				type="button"
+				class={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'shrink-0 gap-1.5')}
+				onclick={() => void query.refetch()}
+				disabled={query.isFetching}
+			>
+				<RefreshCw class={cn('size-3.5', query.isFetching && 'animate-spin')} />
+				Retry
+			</button>
+		</div>
 	{:else if !hasUserProjects}
 		<!-- First run: lead with the example, no Switch/New tabs (a single row needs none). -->
 		{#if mode === 'create'}

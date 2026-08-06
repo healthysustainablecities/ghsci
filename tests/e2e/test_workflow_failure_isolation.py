@@ -151,23 +151,26 @@ def test_a_config_that_cannot_be_resolved_does_not_open_a_phase_it_cannot_run(
     assert _can_run_again(workflow_client, pid)
 
 
-def test_refresh_is_recorded_on_the_workflow_for_audit(
+def test_source_update_check_is_recorded_on_the_workflow_for_audit(
     workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
-    """ "Refresh sources" is operational, not a configuration change: it busts
-    the download and artifact caches without altering identity or fingerprints.
-    It is recorded on the workflow so a later reader can tell a refreshed build
-    from an ordinary one."""
+    """Source policy is durable but does not alter configuration identity or
+    planning fingerprints."""
     pid = str(uuid4())
     seed_draft(workflow_client, pid, workflow_config(tmp_path))
 
-    state = run_workflow(workflow_client, pid, refresh=True, **_DATA_PREP)
+    state = run_workflow(
+        workflow_client,
+        pid,
+        source_update_mode="check_for_updates",
+        **_DATA_PREP,
+    )
     assert state["status"] == "succeeded"
 
     plane = workflow_client.app.state.control_plane
     stored = plane.workflow.get_workflow(state["workflow_run_id"])
     assert stored is not None
-    assert stored.force_refresh is True
+    assert stored.source_update_mode == "check_for_updates"
 
 
 def test_a_rejected_workflow_leaves_no_project_database_behind(

@@ -25,10 +25,13 @@ from ghsci.storage.interfaces.project_config import ProjectConfigRepository
 
 #: Mutating HTTP methods that take a shared maintenance lease (reads take none).
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-#: The factory-reset route, EXCLUDED from the shared lease — it takes the exclusive
-#: lease itself. Compared against the normalized path so the ``/reset/`` redirect
-#: form can't bypass the exclusion.
-_FACTORY_RESET_PATH = "/api/v1/system/reset"
+
+
+def exclusive_maintenance_endpoint(func: Any) -> Any:
+    """Mark a route that owns the coordinator's exclusive lease itself."""
+
+    func.__ghsci_exclusive_maintenance__ = True
+    return func
 
 
 def get_project_config_repo(request: Request) -> ProjectConfigRepository:
@@ -79,11 +82,11 @@ async def require_shared_maintenance_lease(request: Request) -> AsyncIterator[No
     redirect form can't slip through. Raises ``MaintenanceInProgressError`` (503, via
     the shared coordinator) when a reset is pending/in-flight."""
     coordinator = get_maintenance_coordinator(request)
-    normalized = request.url.path.rstrip("/") or "/"
+    endpoint = request.scope.get("endpoint")
     if (
         coordinator is None
         or request.method not in _MUTATING_METHODS
-        or normalized == _FACTORY_RESET_PATH
+        or bool(getattr(endpoint, "__ghsci_exclusive_maintenance__", False))
     ):
         yield
         return
