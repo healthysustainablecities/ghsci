@@ -49,11 +49,6 @@ from ghsci.storage.errors import DatabaseInvalidatedError, DbConnectionClosedErr
 
 _T = TypeVar("_T")
 
-# How long ``close`` waits for in-flight native work before closing anyway. Long
-# enough to outlast any single statement and most transactions; short enough that
-# a close on a dying interpreter cannot wedge it. See ``ThreadSafeConnection.close``.
-_CLOSE_LOCK_TIMEOUT_S = 30.0
-
 
 class _EagerResult:
     """A fully-fetched query result.
@@ -332,27 +327,25 @@ class ThreadSafeConnection:
         afterwards on the contract that DuckDB has let the file go. A surviving
         cursor makes that contract false: the lease reads free while the file is
         still held, and the worker we are handing over to fails its own open.
+
+        The wait is unbounded, and that is deliberate. A first cut bounded it, so
+        that a close arriving during interpreter shutdown could not hang — but a
+        timeout here does not decline to close, it closes *anyway*, which is the
+        native race this method exists to prevent, now wearing a lock that says
+        it is safe. Either wait or don't; giving up halfway is the one option
+        that is worse than both. Blocking is not a new failure mode either: every
+        statement in the process already serializes on this lock, so a thread
+        that held it forever has stopped the process regardless. The shutdown
+        case is handled where it arises — see ``DuckdbBackend.__del__``.
         """
-        # ponytail: bounded wait, not an unbounded one. Serializing close against
-        # in-flight statements is the point, but ``DuckdbBackend.__del__`` calls
-        # this, so it can run on a GC thread or during interpreter shutdown —
-        # where waiting forever on a process-wide lock hangs the process, which
-        # is worse than the race being avoided. Upgrade path if this is ever
-        # observed to expire: an explicit quiesce before close, not a longer wait.
-        lock = serialization_lock(self)
-        acquired = lock.acquire(timeout=_CLOSE_LOCK_TIMEOUT_S)
-        try:
-            with self._create_lock:
-                for cursor in self._cursors:
-                    try:
-                        cursor.close()
-                    except Exception:  # noqa: BLE001 - best-effort; the root is next
-                        pass
-                self._cursors.clear()
-                self._root.close()
-        finally:
-            if acquired:
-                lock.release()
+        with serialization_lock(self), self._create_lock:
+            for cursor in self._cursors:
+                try:
+                    cursor.close()
+                except Exception:  # noqa: BLE001 - best-effort; the root is next
+                    pass
+            self._cursors.clear()
+            self._root.close()
 
     def __getattr__(self, name: str) -> Any:
         # Delegate anything else to the calling thread's private cursor. Note
