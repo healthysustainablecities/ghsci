@@ -212,14 +212,15 @@ export interface paths {
          * @description Delete a project and ALL its state — global rows (snapshots/runs/tasks),
          *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-         *     in flight, ``403`` if it is a built-in example fixture (those are seeded +
-         *     reconciled by the server and can't be removed). The backend orchestrates the
-         *     cross-tier + filesystem cleanup.
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+         *     is running or another process owns the project's database, ``403`` if it is a
+         *     built-in example fixture (those are seeded + reconciled by the server and
+         *     can't be removed). The backend orchestrates the cross-tier + filesystem
+         *     cleanup.
          *
-         *     The fixture guard lives HERE, not in ``backend.delete_project`` — factory
-         *     reset (``delete_all_projects``) and the startup reconcile's dedupe both call
-         *     the backend method directly and MUST still be able to remove the example.
+         *     The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
+         *     reconcile's dedupe calls the backend method directly and MUST still be able
+         *     to remove the example.
          */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
@@ -243,8 +244,9 @@ export interface paths {
          *     the project identity, draft, and config snapshots so a re-apply rebuilds it
          *     from scratch. The data-only counterpart to ``DELETE /{id}``.
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-         *     in flight. The backend orchestrates the cross-tier + filesystem wipe.
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+         *     is running or another process owns the project's database. The backend
+         *     orchestrates the cross-tier + filesystem wipe.
          */
         post: operations["reset_project_api_v1_projects__project_id__reset_post"];
         delete?: never;
@@ -792,8 +794,8 @@ export interface paths {
          *     ingested features/observations and config. Lets you recompute indicators
          *     without a full re-ingest (Settings → Maintenance).
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in
-         *     flight. No-op (still ``204``) when the project has no results.
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+         *     is running. No-op (still ``204``) when the project has no results.
          */
         delete: operations["delete_indicator_results_api_v1_projects__project_id__indicator_results_delete"];
         options?: never;
@@ -1040,7 +1042,7 @@ export interface paths {
          * Clear Download Cache
          * @description Clear the cross-project Tier-1 download cache (OSM extracts, population
          *     rasters, GTFS, geocoding). Forces a fresh re-download on the next apply.
-         *     ``204`` on success, ``409`` if any run is in flight. Irreversible.
+         *     ``204`` on success, ``409`` if any workflow is live. Irreversible.
          */
         delete: operations["clear_download_cache_api_v1_system_cache_delete"];
         options?: never;
@@ -1061,7 +1063,7 @@ export interface paths {
         /**
          * Clear Scratch
          * @description Clear temporary/scratch files (orphaned run staging + worker logs). No
-         *     canonical data lost. ``204`` on success, ``409`` if any run is in flight.
+         *     canonical data lost. ``204`` on success, ``409`` if any workflow is live.
          */
         delete: operations["clear_scratch_api_v1_system_scratch_delete"];
         options?: never;
@@ -1083,7 +1085,7 @@ export interface paths {
          * Clear All Indicator Results
          * @description Delete ALL indicator results across every project (features + config kept).
          *     Lets you recompute indicators system-wide without re-ingesting. ``204`` on
-         *     success, ``409`` if any run is in flight.
+         *     success, ``409`` if any workflow is live.
          */
         delete: operations["clear_all_indicator_results_api_v1_system_indicator_results_delete"];
         options?: never;
@@ -1108,7 +1110,7 @@ export interface paths {
          *     DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
          *     Physical deletion of the global DB file is the separate offline command.
          *
-         *     ``204`` on success; ``409`` if a run is in flight; ``409``
+         *     ``204`` on success; ``409`` if any workflow is live; ``409``
          *     ``maintenance_unsafe_configuration`` if a target fails path validation (no state
          *     changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
          *     (partially complete, safe to retry). Idempotent.
@@ -1180,6 +1182,39 @@ export interface components {
             active_run_id?: string | null;
         };
         /**
+         * AssetIngest
+         * @description The ``catalog.ingestion_run`` that produced this file.
+         *
+         *     Seven small facts only — ``parameters_json`` / ``details_json`` carry the
+         *     full allocation manifest (candidate rows, audit trail) and would inflate
+         *     every row of a list response.
+         */
+        AssetIngest: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "cancelled";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Code Version */
+            code_version: string;
+            /** Source Content Sha256 */
+            source_content_sha256?: string | null;
+        };
+        /**
          * AssetItem
          * @description One file asset + its source's citation block.
          */
@@ -1228,11 +1263,92 @@ export interface components {
             metadata: {
                 [key: string]: unknown;
             };
+            source?: components["schemas"]["AssetSource"] | null;
+            spatial?: components["schemas"]["AssetSpatial"] | null;
+            ingest?: components["schemas"]["AssetIngest"] | null;
         };
         /** AssetListResponse */
         AssetListResponse: {
             /** Items */
             items: components["schemas"]["AssetItem"][];
+        };
+        /**
+         * AssetSource
+         * @description The ``catalog.data_source`` row behind this asset, plus freshness.
+         *
+         *     Column names are kept verbatim (``coverage_temporal_from`` rather than
+         *     STAC's ``start_datetime``): this block IS the catalog row, and STAC names
+         *     on a column mirror would invent a third vocabulary. The STAC template is
+         *     scoped to ``metadata_json`` — see ``AssetSpatial``.
+         */
+        AssetSource: {
+            /** Slot */
+            slot: string;
+            /**
+             * Integration Role
+             * @enum {string}
+             */
+            integration_role: "population" | "osm" | "gtfs" | "region" | "reference_benchmark" | "custom";
+            /**
+             * Storage Type
+             * @enum {string}
+             */
+            storage_type: "raster" | "vector" | "tabular" | "network" | "gtfs";
+            /** Loader */
+            loader: string;
+            /** Preset Id */
+            preset_id?: string | null;
+            /** Short Name */
+            short_name?: string | null;
+            /**
+             * Citations
+             * @default []
+             */
+            citations: string[];
+            /** Methodology Url */
+            methodology_url?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Coverage Spatial */
+            coverage_spatial?: string | null;
+            /** Coverage Temporal From */
+            coverage_temporal_from?: string | null;
+            /** Coverage Temporal To */
+            coverage_temporal_to?: string | null;
+            /** Upstream Version */
+            upstream_version?: string | null;
+            /** Last Known Upstream Version */
+            last_known_upstream_version?: string | null;
+            /** Expected Update Frequency */
+            expected_update_frequency?: ("continuous" | "daily" | "weekly" | "monthly" | "annual" | "irregular" | "static") | null;
+            /**
+             * Freshness
+             * @enum {string}
+             */
+            freshness: "current" | "due" | "upstream_changed" | "unknown";
+        };
+        /**
+         * AssetSpatial
+         * @description Footprint of the file, STAC-shaped per ``05_DATA_PIPELINE.md``.
+         *
+         *     ``bbox`` is EPSG:4326 (the STAC contract, and the only thing a web map can
+         *     draw). ``crs`` is the file's own CRS — STAC's ``proj:epsg`` analogue, kept
+         *     as a string because not every CRS has an EPSG code.
+         */
+        AssetSpatial: {
+            /** Bbox */
+            bbox?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /** Crs */
+            crs?: string | null;
+            /** Gsd */
+            gsd?: number | null;
+            /** Resolution */
+            resolution?: string | null;
         };
         /** Body_upload_api_v1_uploads_post */
         Body_upload_api_v1_uploads_post: {
@@ -1815,6 +1931,10 @@ export interface components {
             warning_count: number;
             /** Error */
             error?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
             /** Freshness */
             freshness: string;
             /** Tasks */
@@ -2042,6 +2162,10 @@ export interface components {
              * @default 0
              */
             current_attempt_number: number;
+            /** Started At */
+            started_at?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
             /** Error */
             error?: string | null;
         };

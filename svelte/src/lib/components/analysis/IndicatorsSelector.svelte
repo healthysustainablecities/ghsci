@@ -2,8 +2,9 @@
 	// Compact map-indicator picker. This is intentionally not a catalog: it shows
 	// only the minimum needed to switch the analytical layer and reveals the list
 	// on demand, following the combobox pattern used by map viewers.
-	import { Check, ChevronsUpDown, Search } from '@lucide/svelte';
+	import { Check, ChevronsUpDown, Grid2x2, Grid2x2X, Search } from '@lucide/svelte';
 	import { Command, Popover } from 'bits-ui';
+	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
@@ -40,10 +41,32 @@
 	}
 </script>
 
-<div class="space-y-1.5" data-testid="indicator-selector">
-	<span class="text-muted-foreground block text-[11px] font-semibold tracking-wide uppercase">
-		Select an indicator
-	</span>
+<div class="space-y-1.5" data-testid="indicator-selector" data-tour={TOUR_ANCHORS.indicator}>
+	<div class="flex items-center justify-between gap-2">
+		<span class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+			Select an indicator
+		</span>
+		<!-- Visibility sits on the section heading, not beside the combobox: the
+			 trigger is the full-width control, and squeezing this inside it would
+			 compete with the chevron for the same corner. The glyph is the painted
+			 surface itself — a cell grid — rather than the generic eye, and it does not
+			 collide with the rail's Layers icon for the input-layers panel. -->
+		<button
+			type="button"
+			aria-pressed={!workspace.indicatorVisible}
+			aria-label={workspace.indicatorVisible ? 'Hide indicator layer' : 'Show indicator layer'}
+			title={workspace.indicatorVisible ? 'Hide indicator layer' : 'Show indicator layer'}
+			data-testid="indicator-visibility"
+			onclick={() => workspace.setIndicatorVisible(!workspace.indicatorVisible)}
+			class="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 -my-1 rounded p-1 transition-colors focus-visible:ring-2 focus-visible:outline-none"
+		>
+			{#if workspace.indicatorVisible}
+				<Grid2x2 class="size-3.5" />
+			{:else}
+				<Grid2x2X class="size-3.5" />
+			{/if}
+		</button>
+	</div>
 	<Popover.Root bind:open>
 		<Popover.Trigger
 			{disabled}

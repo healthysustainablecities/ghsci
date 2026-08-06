@@ -20,6 +20,7 @@
 	} from '$lib/api/diagnostics';
 	import { roleFromNodeRef, stepLabel } from '$lib/components/explore/pipelineSteps';
 	import { settingsHref } from '$lib/nav/paths';
+	import { emailReportUrl } from '$lib/beta/report';
 
 	let {
 		projectId,
@@ -178,6 +179,24 @@
 						navigator.clipboard?.writeText(technicalDetails(primary, rootIncident).join('\n'))}
 				>
 					Copy details
+				</Button>
+				<!-- Same lines, same redaction contract — one is copied, the other is
+					 carried into a prefilled report so a tester reports in two clicks.
+					 Routed to the no-account destination: the repository is private, so
+					 sending a non-collaborator to GitHub from a failure screen is a 404
+					 at the worst possible moment. -->
+				<Button
+					size="sm"
+					variant="ghost"
+					class="mt-1 h-7 px-2"
+					onclick={() =>
+						window.open(
+							emailReportUrl(technicalDetails(primary, rootIncident)),
+							'_blank',
+							'noopener'
+						)}
+				>
+					Report this failure
 				</Button>
 			</div>
 		</details>

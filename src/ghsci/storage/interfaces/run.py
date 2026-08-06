@@ -5,12 +5,20 @@ Owns the global-tier ``runs`` table per
 ``POST /api/v1/projects/{id}/data-preparation/run`` invocation; status aggregates
 from child task statuses.
 
-Slice 1 surfaces the minimum needed for an end-to-end apply path:
-``open_run`` (creates a ``pending`` row), ``mark_run_running`` /
-``complete_run``, single-row reads, and ``find_in_flight`` for the
-project-level idempotency guard. Cross-DB writes that *also* touch
+Surfaces ``open_run`` (creates a ``pending`` row), ``mark_run_running`` /
+``complete_run``, and single-row reads. Cross-DB writes that *also* touch
 per-project tables (e.g., ``ingestion_run``) live in their own
 repositories — this one only mutates the orchestration DB.
+
+**Historical rows only.** ADR 0003 moved execution to the SQLite control
+plane, and no live path writes here any more: the workflow executor's
+progress backend shadows ``backend.run`` and records phase runs instead. What
+remains is the read surface ``GET /runs/{id}/diagnostics`` needs to explain
+pre-cutover failures, plus ``open_run`` for the tests that build those
+fixtures. The in-flight *guards* that used to live here were deleted — a
+ledger nothing writes can only answer that question wrongly, and it did:
+a stale pre-cutover row refused every project delete until the next restart.
+Ask ``api.project_db.assert_not_busy`` instead.
 """
 
 from __future__ import annotations
@@ -113,52 +121,6 @@ class RunProgressWriter(Protocol):
 
 class RunRepository(RunProgressWriter, Protocol):
     """Lifecycle for the global ``runs`` table."""
-
-    def open_run_if_none_in_flight(
-        self,
-        *,
-        project_id: ProjectId,
-        config_snapshot_id: ConfigSnapshotId,
-        kind: RunKind,
-        intent_json: dict[str, Any],
-        scenario_id: ScenarioId | None,
-        created_by: str,
-        code_version: str,
-        trace_context: str | None = None,
-    ) -> tuple[RunRow, bool]:
-        """Atomic find-or-open keyed on ``(project_id, scenario_id)``.
-
-        Returns ``(row, was_opened)``:
-        - If no ``pending``/``running`` run exists for the project +
-          scenario: open a new ``pending`` row, ``was_opened=True``.
-        - Otherwise: return the existing in-flight row,
-          ``was_opened=False``.
-
-        The check + insert run inside one transaction (DuckDB) or
-        under one lock (memory) so concurrent ``POST /data-preparation/run`` calls
-        cannot both observe "no in-flight" and both create new
-        runs. Codex M6 review #8 caught the prior find-then-open
-        sequence relying on single-process-single-event-loop
-        invariants that wouldn't hold under multi-worker uvicorn
-        or v2 PostgreSQL."""
-        ...
-
-    def find_in_flight(
-        self, project_id: ProjectId, scenario_id: ScenarioId | None
-    ) -> RunRow | None:
-        """Return the running/pending run for ``(project_id, scenario_id)``
-        or ``None``. Used by the project-level apply idempotency guard
-        per ``12_ORCHESTRATION.md`` "API surface"."""
-        ...
-
-    def find_any_in_flight(self) -> RunRow | None:
-        """Return any ``pending``/``running`` run across ALL projects, or
-        ``None``. The system-wide analogue of ``find_in_flight``: the
-        maintenance guards that wipe cross-project state (clear download
-        cache / scratch / factory reset) must refuse while *any* run is in
-        flight, not just one project's — clearing the shared cache out from
-        under a running apply would corrupt its inputs mid-build."""
-        ...
 
     def list_for_project(
         self, project_id: ProjectId, *, limit: int = 50, kind: RunKind | None = None

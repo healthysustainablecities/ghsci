@@ -14,7 +14,7 @@ parameters_fields:
   [feature_type_id, metric_crs, region_record_ref, source_record_ref_prefix, threshold]
 expectation_set: OpenSpaceExpectations
 expectation_fields:
-  [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
+  [expected_min_features, expected_min_observations, expected_min_relationships]
 ---
 
 # OpenSpaceLoader specification
@@ -106,9 +106,8 @@ has no operator file input.
 
 `OpenSpaceExpectations` sets `expected_min_features = 0` because synthetic test
 AOIs may legitimately produce zero matches; real-city applies tighten this via
-project config. `expected_min_observations`, `expected_min_relationships`, and
-`suite_failure_threshold` keep their `ExpectationSet` defaults (`0`, `0`,
-`0.2`).
+project config. `expected_min_observations` and `expected_min_relationships` keep their
+`ExpectationSet` defaults (`0`, `0`).
 
 ## 6. Error conditions
 

@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.interfaces.phase_output_marker import (
     PhaseOutputMarker,
     PhaseOutputMarkerRepository,
@@ -204,8 +205,17 @@ class PhasePublisher:
                     # published. Back to not_required: the task frontier
                     # resumes and the phase publishes normally when it
                     # finishes.
+                    #
+                    # Compare-and-set on the status this sweep READ. Opening the
+                    # project database to look for the marker takes as long as
+                    # that database is busy, and a live publication can complete
+                    # inside that window — resetting on the stale snapshot would
+                    # record a published output as not_required and make the next
+                    # advance republish it.
                     self._workflows.set_publication_status(
-                        phase.id, status="not_required"
+                        phase.id,
+                        status="not_required",
+                        expected=phase.publication_status,
                     )
                     resolved += 1
                     continue
@@ -215,6 +225,24 @@ class PhasePublisher:
                     project_id=project_id,
                 )
                 resolved += 1
+            except (DbLockedError, DbConnectionClosedError) as exc:
+                # A busy database is not a failed publication, and the attempt
+                # counter is DURABLE — so counting this burned a phase's whole
+                # allowance in ~16s of sweeps (8 attempts at 2s) and marked a
+                # perfectly good output permanently `failed`. Nothing is wrong
+                # here except the timing: an apply worker holds the file, and the
+                # next sweep finds it free. Log and leave the row alone.
+                _log.info(
+                    "reconciling publication of phase %s deferred: %s",
+                    phase.id,
+                    exc,
+                    extra={
+                        "event": "publication_waiting_for_project_db",
+                        "component": "workflow",
+                        "retryable": True,
+                    },
+                )
+                continue
             except Exception:
                 attempts = self._workflows.increment_publication_attempts(phase.id)
                 if attempts >= MAX_PUBLICATION_ATTEMPTS:

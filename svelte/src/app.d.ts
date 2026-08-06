@@ -5,9 +5,7 @@ declare global {
 		// interface Error {}
 		// interface Locals {}
 		// interface PageData {}
-		interface PageState {
-			workflowInspector?: boolean;
-		}
+		// interface PageState {}
 		// interface Platform {}
 	}
 }

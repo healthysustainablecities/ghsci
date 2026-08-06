@@ -207,13 +207,6 @@ class ExpectationSet(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    suite_failure_threshold: float = 0.2
-    """Fraction of records (0-1) that may fail before the run aborts.
-
-    The default 0.2 (20%) follows the architecture's "suite-level
-    failure" example. Per-loader policy may tighten or loosen this.
-    """
-
     expected_min_features: int = 0
     """Reject the run if the batch produced fewer than this many
     feature rows. ``0`` (default) skips the check — appropriate for

@@ -10,6 +10,7 @@
 	import type {
 		Map as MlMap,
 		MapLayerMouseEvent,
+		VectorTileSource as MlVectorTileSource,
 		LngLatLike,
 		FillLayerSpecification,
 		LineLayerSpecification,
@@ -28,7 +29,11 @@
 	import type { MapBbox } from '$lib/components/map/mapCamera';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
 	import { choroplethFillPaint, choroplethCirclePaint } from '$lib/components/explore/paint';
-	import { tileSourceUrls, sourceZoomRange } from '$lib/components/explore/layerCatalog';
+	import {
+		tileSourceUrls,
+		sourceZoomRange,
+		resolveLayerStyle
+	} from '$lib/components/explore/layerCatalog';
 	import { ensurePmtilesProtocol } from '$lib/components/explore/pmtilesProtocol';
 	import { syncFeatureValues } from './featureValues';
 	import { choroplethOpacityExpr, type ValueRange } from './choroplethOpacity';
@@ -56,6 +61,7 @@
 		regionFallback = false,
 		regionFallbackGeometry = null,
 		selection,
+		visible = true,
 		manifestLayers = [],
 		manifestVersion = null
 	}: {
@@ -95,6 +101,11 @@
 		 *  rebuild still shows where the study area is. */
 		regionFallbackGeometry?: GeoJSON.Geometry | null;
 		selection: ResultsSelection;
+		/** Paint the indicator surface at all. Off sets its layers to `visibility: none`
+		 *  — the input layers underneath are then unobstructed, and nothing hit-tests
+		 *  over them either, which an opacity-0 layer would still do. The SOURCE stays
+		 *  mounted; see `hiddenWhenOff` for why unmounting it does not work. */
+		visible?: boolean;
 		/** Pipeline input/reference layers drawn UNDER the result surface, so a user
 		 *  can overlay an input on an indicator without leaving the workspace. Empty
 		 *  when the caller wants results alone. */
@@ -132,39 +143,54 @@
 	// Replaces a rebuild of the whole FeatureCollection + `setData()`, which made
 	// MapLibre re-tile every feature in the worker on each metric click even though
 	// the geometry was identical.
-	let applied: { src: string; values: Record<string, number> } = { src: '', values: {} };
+	//
+	// Driven by the BOUND SOURCE, not by the map plus a poll for the id: svelte-maplibre-gl
+	// assigns `gridSource` once the source is really on the map and clears it on unmount, so
+	// this effect re-runs on exactly the events that matter and needs no rAF retry (which had
+	// to be cancelled on teardown AND on the map's own removal), and no `sourcedata` listener
+	// (MapLibre fires none when a source is re-ADDED — measured).
+	//
+	// And keyed on the source OBJECT, never on its id: feature-state lives inside the source,
+	// so a source that was destroyed and re-created has none, while an id-keyed cache would
+	// report the same id + the same values, skip every write, and leave every cell with no
+	// value — which the opacity expression paints as fully transparent. Hiding and re-showing
+	// the surface did exactly that.
+	let gridSource = $state<MlVectorTileSource | undefined>();
+	let applied: { source: unknown; values: Record<string, number> } = { source: null, values: {} };
 	$effect(() => {
 		const m = map;
 		const src = SRC;
 		const values = valueById;
-		if (!m) return;
+		const source = gridSource;
+		if (!m || !source) return;
+		syncFeatureValues(m, src, grain, applied.source === source ? applied.values : {}, values);
+		applied = { source, values };
+		// State written before a source's first tiles land is replayed onto those tiles as
+		// they arrive — and that replay schedules NO render. Without this the values are
+		// right, the paint expression is right, and the surface still stays blank until
+		// something unrelated repaints the map: a pan, a resize, a hover.
+		m.triggerRepaint();
+	});
 
-		let frame = 0;
-		const apply = () => {
-			// The source is added in a microtask by svelte-maplibre-gl, and a style
-			// swap re-adds it; wait rather than dropping the values on the floor.
-			if (!m.getSource(src)) {
-				frame = requestAnimationFrame(apply);
+	// A basemap switch usually diffs the style and keeps our source (and its state) intact —
+	// but MapLibre falls back to a full rebuild whenever the diff fails, which drops every
+	// feature-state while handing back the SAME source object, so identity cannot see it.
+	// Forget what was applied and let the effect above write it again.
+	$effect(() => {
+		const m = map;
+		if (!m) return;
+		const onStyleLoad = () => {
+			const source = m.getSource(SRC);
+			if (!source) {
+				applied = { source: null, values: {} };
 				return;
 			}
-			syncFeatureValues(m, src, grain, applied.src === src ? applied.values : {}, values);
-			applied = { src, values };
-		};
-		apply();
-
-		// A basemap switch usually diffs the style and keeps our source (and its
-		// state) intact — but MapLibre falls back to a full rebuild whenever the diff
-		// fails, which drops every feature-state and floods the map with the no-data
-		// colour. Re-apply from scratch on any style load.
-		const onStyleLoad = () => {
-			applied = { src: '', values: {} };
-			apply();
+			syncFeatureValues(m, SRC, grain, {}, valueById);
+			applied = { source, values: valueById };
+			m.triggerRepaint();
 		};
 		m.on('style.load', onStyleLoad);
-		return () => {
-			if (frame) cancelAnimationFrame(frame);
-			m.off('style.load', onStyleLoad);
-		};
+		return () => m.off('style.load', onStyleLoad);
 	});
 
 	if (browser) ensurePmtilesProtocol();
@@ -178,6 +204,18 @@
 	const hasValues = $derived(Object.keys(valueById).length > 0);
 
 	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
+
+	// The indicator surface sits ON TOP of the input layer of the same grain, so
+	// styling that layer and seeing nothing change is indistinguishable from a
+	// broken control — the edit did apply, to a layer this one covers. Both read
+	// the same per-layer entry, so the panel's one control governs both surfaces.
+	//
+	// SIZE and OPACITY only. Colour stays graduated: this layer's whole job is to
+	// encode the metric, and a flat colour would erase the thing being shown (the
+	// palette is its colour control). The catalog defaults for `grid_cell` and
+	// `sample_point` are exactly the values that used to be hardcoded here, so
+	// with no override this is a no-op.
+	const grainStyle = $derived(resolveLayerStyle(grain, undefined, prefsStore.prefs));
 
 	// PERF + UX: the active range changes on every pointer move, and a data-driven
 	// opacity repaints the whole layer on each change. The map keeps a latest-only
@@ -233,7 +271,7 @@
 			attr: ATTR,
 			range: mapRange,
 			dim,
-			base: 0.85,
+			base: grainStyle.opacity,
 			hideBelow: hideBelowValue
 		})
 	);
@@ -241,7 +279,7 @@
 		choroplethOpacityExpr({ attr: ATTR, range: mapRange, dim, base: 1, hideBelow: hideBelowValue })
 	);
 
-	const fillBase = $derived(choroplethFillPaint(VALUE_REF, scale, 0.85, zoomScaling));
+	const fillBase = $derived(choroplethFillPaint(VALUE_REF, scale, grainStyle.opacity, zoomScaling));
 	const fillPaint = $derived<FillLayerSpecification['paint']>({
 		...fillBase.fill,
 		'fill-opacity': fillOpacity,
@@ -253,9 +291,18 @@
 		'line-opacity-transition': NO_PAINT_TRANSITION
 	});
 	const circlePaint = $derived<CircleLayerSpecification['paint']>({
-		...choroplethCirclePaint(VALUE_REF, scale, 0.85, 4, zoomScaling),
+		...choroplethCirclePaint(VALUE_REF, scale, grainStyle.opacity, grainStyle.size, zoomScaling),
 		'circle-opacity': fillOpacity,
 		'circle-opacity-transition': NO_PAINT_TRANSITION
+	});
+	// Hiding the surface hides its LAYERS; the source stays mounted. Unmounting the source
+	// was the obvious reading of "off", and it does not work: MapLibre never re-requests
+	// tiles for the re-added source (`isSourceLoaded` false, zero source features), so the
+	// surface came back permanently blank — and it took every feature-state with it on the
+	// way out. `visibility: none` is also excluded from hit-testing, which is the property
+	// that made unmounting attractive in the first place.
+	const hiddenWhenOff = $derived<{ visibility: 'visible' | 'none' }>({
+		visibility: visible ? 'visible' : 'none'
 	});
 	const tooltipDescriptor = $derived<TooltipDescriptor>({
 		title: metricLabel,
@@ -304,6 +351,14 @@
 		selection.setHoveredValue(null);
 		if (map) map.getCanvas().style.cursor = '';
 	}
+
+	// Hiding the surface out from under the cursor fires no `mouseleave`, so the
+	// hover would survive its own layer: a tooltip pinned over nothing, and a
+	// FeatureState addressing a source that just unmounted — the "source does not
+	// exist" channel nobody watches. Drop it with the layer.
+	$effect(() => {
+		if (!visible) onLeave();
+	});
 </script>
 
 <BaseMap
@@ -324,7 +379,6 @@
 			{map}
 			layers={manifestLayers}
 			version={manifestVersion}
-			showAoiBuffer={false}
 			{regionFetchable}
 			{regionFallbackGeometry}
 			suppressTooltip={hoveredId != null}
@@ -346,6 +400,7 @@
 				 value join and the hover key address. -->
 			<VectorTileSource
 				id={SRC}
+				bind:source={gridSource}
 				{tiles}
 				minzoom={zoom.minzoom}
 				maxzoom={zoom.maxzoom}
@@ -355,6 +410,7 @@
 					<CircleLayer
 						id={`${SRC}:circle`}
 						sourceLayer={grain}
+						layout={hiddenWhenOff}
 						paint={circlePaint}
 						onmousemove={onMove}
 						onmouseleave={onLeave}
@@ -363,11 +419,17 @@
 					<FillLayer
 						id={`${SRC}:fill`}
 						sourceLayer={grain}
+						layout={hiddenWhenOff}
 						paint={fillPaint}
 						onmousemove={onMove}
 						onmouseleave={onLeave}
 					/>
-					<LineLayer id={`${SRC}:outline`} sourceLayer={grain} paint={outlinePaint} />
+					<LineLayer
+						id={`${SRC}:outline`}
+						sourceLayer={grain}
+						layout={hiddenWhenOff}
+						paint={outlinePaint}
+					/>
 				{/if}
 			</VectorTileSource>
 		{/if}

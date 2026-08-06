@@ -91,6 +91,33 @@ test('the project switcher opens and lists the other projects', async () => {
 	await expect.element(screen.getByText(/^beta$/i)).not.toBeInTheDocument();
 });
 
+test('switching project navigates to the same section under the new project', async () => {
+	pageState.url.pathname = '/projects/p1/settings/network';
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('menuitem', { name: /beta city/i }).click();
+	expect(goto).toHaveBeenCalledWith('/projects/p2/settings/network');
+	// The address IS the switch. Opening the project here instead raced the project
+	// layout's URL→store effect, which saw the address still naming the old project
+	// and re-opened it — the switch silently undid itself.
+	expect(projectStore.id).toBe('p1');
+});
+
+test('switching from the Overview stays on the Overview', async () => {
+	pageState.url.pathname = '/projects/p1';
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('menuitem', { name: /beta city/i }).click();
+	expect(goto).toHaveBeenCalledWith('/projects/p2');
+});
+
+test('selecting the project already in the address is a no-op', async () => {
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('menuitem', { name: /alpha city/i }).click();
+	expect(goto).not.toHaveBeenCalled();
+});
+
 test('project menu exposes explicit switch and create actions', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /alpha city/i }).click();

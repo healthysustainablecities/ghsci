@@ -21,6 +21,16 @@ export interface MapCameraSyncOptions {
 	fit?: FitBoundsOptions;
 }
 
+/** How long the curtain may stay up after the camera has framed the target.
+ *  MapLibre fires `idle` only once EVERY source has settled, so a single tile
+ *  request that hangs (one slow basemap tile from the CDN is enough) means it
+ *  never fires at all — and the curtain then sits over a map that is fully
+ *  painted underneath, until something unrelated repaints it. A window resize
+ *  was the only cure. The fit is instant, so by the time this timer starts the
+ *  camera is ALREADY at the target: it bounds nothing but how long we keep
+ *  hiding tile pop-in, which is worth a few seconds and never worth a hang. */
+const REVEAL_TIMEOUT_MS = 4000;
+
 export class MapCamera {
 	/** The map has framed the target at least once and settled → lift the curtain. */
 	revealed = $state(false);
@@ -49,9 +59,17 @@ export class MapCamera {
 		if (this.#armed || this.revealed) return;
 		if (this.#fittedKey) {
 			this.#armed = true;
-			map.once('idle', () => {
+			const reveal = () => {
 				this.revealed = true;
-			});
+			};
+			// A settled map fires no FURTHER `idle`, so waiting for one here waits
+			// forever — and `idle` may never come at all (see REVEAL_TIMEOUT_MS).
+			// Neither case may outlive the curtain.
+			if (map.loaded()) reveal();
+			else {
+				map.once('idle', reveal);
+				setTimeout(reveal, REVEAL_TIMEOUT_MS);
+			}
 		} else if (!loading) {
 			this.revealed = true;
 		}

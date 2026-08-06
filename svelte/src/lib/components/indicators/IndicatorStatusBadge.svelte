@@ -2,13 +2,13 @@
 	// One indicator's compute status as a single icon (no text label — the icon +
 	// colour carry it; an sr-only label + title keep it accessible and testable).
 	// `state` is resolved upstream by indicatorState() so the badge and the counts
-	// stay in lockstep. `prefix` labels the icon in parity-compare mode.
+	// stay in lockstep.
 	import { Check, Clock, CircleX, CircleDashed } from '@lucide/svelte';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { cn } from '$lib/utils';
 	import type { IndicatorState } from './logical';
 
-	let { state, prefix }: { state: IndicatorState; prefix?: string } = $props();
+	let { state }: { state: IndicatorState } = $props();
 
 	const meta: Record<IndicatorState, { label: string; cls: string }> = {
 		computed: { label: 'Computed', cls: 'text-emerald-600 dark:text-emerald-400' },
@@ -20,9 +20,6 @@
 </script>
 
 <span class="inline-flex items-center gap-1.5">
-	{#if prefix}
-		<span class="text-muted-foreground w-12 shrink-0 text-[11px] font-medium">{prefix}</span>
-	{/if}
 	<span
 		class={cn('inline-flex items-center', meta[state].cls)}
 		title={meta[state].label}

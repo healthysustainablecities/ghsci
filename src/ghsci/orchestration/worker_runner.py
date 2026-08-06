@@ -21,7 +21,8 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,16 +44,22 @@ from ghsci.orchestration.worker_ipc import (
     read_events,
 )
 from ghsci.storage.ids import RunId
-from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.backend import OrchestrationProgressBackend
 from ghsci.storage.interfaces.run import RunStatus
 
 _log = logging.getLogger("ghsci.orchestration.worker_runner")
 
 _NON_TERMINAL_TASK = ("pending", "ready", "running")
 
+# How long a timed-out worker gets to honour SIGTERM before SIGKILL. Generous
+# enough for a cooperative shutdown to finish the task it is on and write its
+# outcomes; anything longer just extends how long the project stays locked by a
+# process that has already blown its ceiling.
+_TIMEOUT_KILL_GRACE_S = 30.0
+
 
 def apply_event(
-    event: WorkerEvent, *, backend: GlobalBackend, bus: Any | None
+    event: WorkerEvent, *, backend: OrchestrationProgressBackend, bus: Any | None
 ) -> RunStatus | None:
     """Apply one worker event to the real global ``backend`` and publish SSE on
     ``bus`` (may be ``None`` in tests without an SSE surface).
@@ -160,7 +167,7 @@ class WorkerHandle:
         run_id: RunId,
         proc: subprocess.Popen[bytes],
         read_fd: int,
-        backend: GlobalBackend,
+        backend: OrchestrationProgressBackend,
         bus: Any | None,
         on_done: Callable[[WorkerHandle], None] | None = None,
         liveness_write_fd: int | None = None,
@@ -210,8 +217,9 @@ class WorkerHandle:
         if self._timeout_s:
             # Cooperative first: SIGTERM the process group so the worker's
             # handler flips the cancel flag and its tasks record truthful
-            # outcomes. The EOF-driven _finish then reaps it, and escalates
-            # to SIGKILL on the existing shutdown path if it ignores that.
+            # outcomes. ``_on_timeout`` escalates to SIGKILL itself if that is
+            # ignored — it cannot be left to the EOF-driven ``_finish``, which a
+            # worker wedged in a syscall never reaches.
             self._timer = threading.Timer(self._timeout_s, self._on_timeout)
             self._timer.daemon = True
             self._timer.start()
@@ -231,6 +239,21 @@ class WorkerHandle:
             self._timeout_s,
         )
         self.terminate()
+        # SIGTERM only flips a cancel flag the orchestrator polls BETWEEN tasks —
+        # the worker's handler deliberately does not exit — so a process wedged
+        # inside one never sees it, never closes its IPC pipe, and never reaches
+        # ``_finish``. Without escalating here the ceiling is advisory, and the
+        # project's ownership lease stays held until the API restarts. Blocking
+        # is free: this is the timer's own daemon thread. ``completed`` is set by
+        # ``_finish``, so a worker that does shut down cooperatively still wins.
+        if not self.completed.wait(_TIMEOUT_KILL_GRACE_S):
+            _log.error(
+                "data-preparation run %s ignored SIGTERM after %ss; killing its "
+                "process group",
+                self.run_id,
+                _TIMEOUT_KILL_GRACE_S,
+            )
+            self.kill()
 
     def _disarm_timeout(self) -> None:
         if self._timer is not None:
@@ -338,6 +361,16 @@ class WorkerHandle:
         try:
             rc: int | None = self._proc.wait(timeout=30)
         except Exception:  # noqa: BLE001
+            # EOF on the IPC pipe but the process is still there: the same wedge
+            # ``_on_timeout`` handles, one step later. Reaping is what releases
+            # the project's ownership lease, so leaving it alive holds the
+            # project until the API restarts.
+            _log.error(
+                "data-preparation run %s did not exit after its IPC pipe closed; "
+                "killing its process group",
+                self.run_id,
+            )
+            self.kill()
             rc = None
         # Join the pump AFTER the process is reaped, so the tail of a crash —
         # the faulthandler stack dump — is not lost to a race with teardown.
@@ -450,13 +483,40 @@ def _relative_uri(job: WorkerJob, log_dir: Path, *, durable: bool) -> str:
         return log_dir.name + suffix
 
 
+def _reap_unstarted(
+    proc: subprocess.Popen[bytes],
+    read_fd: int,
+    liveness_write_fd: int,
+    writer: BoundedRotatingWriter,
+) -> None:
+    """Release everything a spawn allocated when the handoff failed.
+
+    Every step is independently best-effort: this runs while an exception is
+    propagating, and a cleanup failure must never replace the spawn failure the
+    caller is about to see.
+    """
+    for close in (
+        lambda: os.close(read_fd),
+        lambda: os.close(liveness_write_fd),
+        writer.close,
+        proc.kill,
+        lambda: proc.wait(timeout=5),
+        lambda: proc.stdout.close() if proc.stdout is not None else None,
+    ):
+        try:
+            close()
+        except Exception:  # noqa: BLE001 - cleanup on an already-failing path
+            _log.debug("worker spawn cleanup step failed", exc_info=True)
+
+
 def spawn_worker(
     job: WorkerJob,
     *,
-    backend: Any,
+    backend: OrchestrationProgressBackend,
     bus: Any | None,
     on_done: Callable[[WorkerHandle], None] | None = None,
     timeout_s: float | None = None,
+    inherit_fds: tuple[int, ...] = (),
     _argv: list[str] | None = None,
 ) -> WorkerHandle:
     """Launch ``python -m ghsci.orchestration.worker`` for ``job`` and start its
@@ -469,6 +529,13 @@ def spawn_worker(
     whose write end the API keeps open: if the API dies for any reason the kernel
     closes that end, the worker reads EOF and exits, so it can never orphan while
     holding the project-DB lock. ``WorkerHandle`` owns the write end.
+
+    ``inherit_fds`` are extra descriptors handed to the child and then forgotten by
+    this process. Today that is the launcher's project-database claim: an ``flock``
+    lives on the open file description, so passing the descriptor transfers the
+    claim without a moment's gap and lets the kernel drop it when the worker exits.
+    Deliberately not announced through the environment — the worker never needs to
+    name it, and Python will not close a descriptor it has no object for.
 
     ``_argv`` overrides the worker command (tests use a fake worker process).
     """
@@ -513,7 +580,7 @@ def spawn_worker(
             stderr=subprocess.STDOUT,
             # Inherit the IPC write end + the liveness READ end. NOT life_w: if the
             # child held a write end, EOF would never fire when the API alone dies.
-            pass_fds=(write_fd, life_r),
+            pass_fds=(write_fd, life_r, *inherit_fds),
             # Own session/process group: insulates the worker from terminal/`make`
             # signals and lets WorkerHandle reap it (and native children) via killpg.
             start_new_session=True,
@@ -532,8 +599,17 @@ def spawn_worker(
             os.close(life_w)
 
     assert proc.stdin is not None
-    proc.stdin.write(job.model_dump_json().encode("utf-8"))
-    proc.stdin.close()
+    try:
+        proc.stdin.write(job.model_dump_json().encode("utf-8"))
+        proc.stdin.close()
+    except Exception:
+        # The child died before reading its job (broken interpreter, import-time
+        # crash), so the write hits a closed pipe. ``WorkerHandle`` is what
+        # normally owns these — it does not exist yet, so nothing else would
+        # ever release them and each failed spawn would leak an fd pair, a log
+        # file and an unreaped process.
+        _reap_unstarted(proc, read_fd, life_w, writer)
+        raise
 
     handle = WorkerHandle(
         timeout_s=timeout_s,
@@ -574,15 +650,42 @@ class WorkerSupervisor:
     ) -> None:
         self._spawn = spawn
         self._workers: dict[RunId, WorkerHandle] = {}
+        # Run ids whose worker is being launched but does not exist yet. See
+        # ``reserve``.
+        self._reserved: set[RunId] = set()
         self._lock = threading.Lock()
+
+    @contextmanager
+    def reserve(self, run_id: RunId) -> Iterator[None]:
+        """Hold ``run_id`` as owning the project database across the launch.
+
+        The launcher releases the API's cached project handle before spawning,
+        so between that release and the worker's own open the file belongs to
+        nobody — and a project-DB read landing there would re-open it read-write
+        in the API and cache it, which is exactly what makes the worker's
+        exclusive open fail and takes the whole ingest down with it.
+
+        The reservation makes ``is_tracked`` true for that window, so such a
+        read is answered ``pipeline_running`` — the answer it gets a moment
+        later anyway. Released on exit; a spawn that raises releases it too, and
+        the handle registered inside the block carries the run from there.
+        """
+        with self._lock:
+            self._reserved.add(run_id)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._reserved.discard(run_id)
 
     def spawn(
         self,
         job: WorkerJob,
         *,
-        backend: GlobalBackend,
+        backend: OrchestrationProgressBackend,
         bus: Any | None,
         timeout_s: float | None = None,
+        inherit_fds: tuple[int, ...] = (),
         on_exit: Callable[[WorkerHandle], None] | None = None,
     ) -> WorkerHandle:
         """Spawn + track an apply worker. The handle removes itself from the map
@@ -602,7 +705,12 @@ class WorkerSupervisor:
                 on_exit(handle)
 
         handle = self._spawn(
-            job, backend=backend, bus=bus, on_done=_done, timeout_s=timeout_s
+            job,
+            backend=backend,
+            bus=bus,
+            on_done=_done,
+            timeout_s=timeout_s,
+            inherit_fds=inherit_fds,
         )
         with self._lock:
             # Completion-before-registration guard: ``spawn_worker`` starts the
@@ -630,11 +738,12 @@ class WorkerSupervisor:
             return self._workers.get(run_id)
 
     def is_tracked(self, run_id: RunId) -> bool:
-        """Whether a live worker for ``run_id`` is currently tracked — i.e. a
-        subprocess holds the project DB read-write. ``project_db_locked`` uses this
-        to decide whether a project-DB read must wait for an in-flight ingest."""
+        """Whether a live worker for ``run_id`` owns the project DB read-write —
+        either registered, or reserved because it is mid-launch (see
+        :meth:`reserve`). ``project_db_locked`` uses this to decide whether a
+        project-DB read must wait for an in-flight ingest."""
         with self._lock:
-            return run_id in self._workers
+            return run_id in self._workers or run_id in self._reserved
 
     def cancel(self, run_id: RunId) -> bool:
         """Cooperatively cancel a tracked worker (SIGTERM its process group, which

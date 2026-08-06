@@ -34,12 +34,11 @@ from ghsci.api.pagination import (
     decode_cursor,
     encode_cursor,
 )
-from ghsci.api.project_db import assert_no_active_workflow
+from ghsci.api.project_db import assert_not_busy
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
-    ProjectInUseError,
     ProjectRecord,
     UnknownSnapshotError,
 )
@@ -173,16 +172,21 @@ async def delete_project(
     """Delete a project and ALL its state — global rows (snapshots/runs/tasks),
     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
 
-    ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-    in flight, ``403`` if it is a built-in example fixture (those are seeded +
-    reconciled by the server and can't be removed). The backend orchestrates the
-    cross-tier + filesystem cleanup.
+    ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+    is running or another process owns the project's database, ``403`` if it is a
+    built-in example fixture (those are seeded + reconciled by the server and
+    can't be removed). The backend orchestrates the cross-tier + filesystem
+    cleanup.
 
-    The fixture guard lives HERE, not in ``backend.delete_project`` — factory
-    reset (``delete_all_projects``) and the startup reconcile's dedupe both call
-    the backend method directly and MUST still be able to remove the example."""
+    The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
+    reconcile's dedupe calls the backend method directly and MUST still be able
+    to remove the example."""
 
     def _delete() -> None:
+        # Before anything is mutated. The backend deletes global rows and the
+        # project row before it reaches the file lease, so a guard that fired
+        # down there would refuse a project it had already half-deleted.
+        assert_not_busy(request, project_id)
         record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
         if record.codename in BUILTIN_EXAMPLE_CODENAMES:
             raise ProtectedProjectError(record.codename)
@@ -199,11 +203,13 @@ async def reset_project(project_id: UUID, request: Request) -> Response:
     the project identity, draft, and config snapshots so a re-apply rebuilds it
     from scratch. The data-only counterpart to ``DELETE /{id}``.
 
-    ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-    in flight. The backend orchestrates the cross-tier + filesystem wipe."""
+    ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+    is running or another process owns the project's database. The backend
+    orchestrates the cross-tier + filesystem wipe."""
     plane = getattr(request.app.state, "control_plane", None)
 
     def _reset() -> None:
+        assert_not_busy(request, project_id)
         request.app.state.backend.reset_project(ProjectId(project_id))
         # Everything material was wiped; the projection follows.
         if plane is not None:
@@ -236,10 +242,7 @@ async def audit_project_curated_integrity(
 
     def _audit() -> CuratedIntegrityAudit:
         backend.project_config.get_project(pid)
-        in_flight = backend.run.find_in_flight(pid, scenario_id=None)
-        if in_flight is not None:
-            raise ProjectInUseError(str(pid))
-        assert_no_active_workflow(request, project_id)
+        assert_not_busy(request, project_id)
         project_backend = backend.open_project_backend(pid)
         return audit_curated_integrity(project_backend)
 
@@ -265,10 +268,7 @@ async def repair_project_curated_integrity(
 
     def _repair() -> CuratedIntegrityAudit:
         backend.project_config.get_project(pid)
-        in_flight = backend.run.find_in_flight(pid, scenario_id=None)
-        if in_flight is not None:
-            raise ProjectInUseError(str(pid))
-        assert_no_active_workflow(request, project_id)
+        assert_not_busy(request, project_id)
         project_backend = backend.open_project_backend(pid)
         audit = repair_curated_integrity(project_backend)
         backend.project_layers_manifest.delete(pid)

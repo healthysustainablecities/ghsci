@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, HttpUrl
 
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.settings.metadata import DatasetMetadata
@@ -24,22 +24,45 @@ from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import DataSourceId, FeatureTypeId
 from ghsci.storage.interfaces.backend import ProjectBackend
 
-# Citation fallback for derived chain links that have no external upstream
-# attribution (region, network, sample_points, poi, open_space — all produced
-# from the project's own inputs). Distinct from OSM/GTFS citations, which carry
-# the upstream dataset's real attribution.
-_CITATION_FALLBACK = {
-    "title": "auto-registered",
-    "attribution": "auto-registered",
-    "license": "CC0-1.0",
-    "citations": ["auto-registered"],
+# Fallback for a source whose resolved metadata is missing entirely (an OSM or
+# GTFS entry with no preset provenance). Says so rather than inventing one.
+_UNKNOWN_CITATION = {
+    "title": "Unspecified source",
+    "attribution": "No attribution recorded",
+    "license": "Unknown",
+    "citations": [],
 }
+
+
+def _derived_citation(
+    title: str,
+    attribution: str = "Derived from the project's own inputs",
+) -> dict[str, Any]:
+    """Citation for a chain link with no external upstream attribution.
+
+    ``region``, ``network``, ``sample_points``, ``poi`` and ``open_space`` are
+    all produced from the project's own inputs, so there is nothing upstream to
+    attribute — but each still needs a truthful ``title``, because the Data
+    page uses it as the source card's heading. ``citations`` is empty (there is
+    nothing to cite), which keeps the "Cite this source" block off those cards.
+
+    ``license`` is "Unknown", not a concrete SPDX id: an uploaded AOI carries
+    whatever terms the user's own file carries, and the OSM-derived links
+    inherit OSM's. Neither is knowable here, so claiming one would be a
+    fabrication on a page whose whole job is provenance.
+    """
+    return {
+        "title": title,
+        "attribution": attribution,
+        "license": "Unknown",
+        "citations": [],
+    }
 
 
 def _citation(
     meta: DatasetMetadata | None,
     *,
-    fallback: dict[str, Any] = _CITATION_FALLBACK,
+    fallback: dict[str, Any] = _UNKNOWN_CITATION,
 ) -> dict[str, Any]:
     """Source-catalog ``citation`` dict from dataset metadata.
 
@@ -57,6 +80,48 @@ def _citation(
         "attribution": meta.attribution,
         "license": meta.license,
         "citations": list(meta.citations),
+        "short_name": meta.short_name,
+        "methodology_url": _url(meta.methodology_url),
+    }
+
+
+def _url(value: HttpUrl | None) -> str | None:
+    """``HttpUrl`` -> ``str`` for the DuckDB parameter binding."""
+    return None if value is None else str(value)
+
+
+def _coverage(meta: DatasetMetadata | None) -> dict[str, Any]:
+    """Source-catalog ``coverage`` dict from dataset metadata.
+
+    Keys match what ``register_or_get_source`` reads (``temporal_from``,
+    ``temporal_to``, ``spatial``); ``DatasetMetadata`` groups the two dates
+    into one ``DateRange``, so this is where that shape is flattened.
+    """
+    if meta is None:
+        return {}
+    span = meta.coverage_temporal
+    return {
+        "temporal_from": span.from_ if span is not None else None,
+        "temporal_to": span.to if span is not None else None,
+        "spatial": meta.coverage_spatial,
+    }
+
+
+def _provenance(meta: DatasetMetadata | None) -> dict[str, Any]:
+    """Source-catalog ``provenance`` dict from dataset metadata.
+
+    ``expected_update_frequency`` is renamed from ``update_frequency`` across
+    this boundary (the DCAT ``accrualPeriodicity`` value the Data page's
+    freshness indicator reads, per ``05_DATA_PIPELINE.md`` "Source
+    registration checklist"). ``last_known_upstream_version`` stays unset —
+    nothing performs the conditional upstream re-check that would fill it yet.
+    """
+    if meta is None:
+        return {}
+    return {
+        "source_url": _url(meta.source_url),
+        "expected_update_frequency": meta.update_frequency,
+        "retrieved_at": meta.retrieved_at,
     }
 
 
@@ -117,7 +182,13 @@ def provision_apply(
         loader="region",
         upstream_version="v1",
         preset_id=None,
-        citation=_CITATION_FALLBACK,
+        # The AOI is the project's own input (uploaded file, place query, WKT,
+        # GeoJSON or bbox — every RegionDefinition kind), not something derived
+        # downstream, hence its own attribution.
+        citation=_derived_citation(
+            "Study region boundary",
+            "Defined in the project configuration",
+        ),
     ).id
 
     # Single raster source — RasterGridLoader emits both grid_cell features
@@ -128,6 +199,10 @@ def provision_apply(
     # provider/citation/vintage live immutably on each ingestion-run allocation
     # manifest; otherwise switching GHS-POP ↔ WorldPop freezes the first product's
     # citation onto later observations.
+    # Coverage + cadence ARE slot-level (which years, which extent, how often the
+    # product republishes), so they come from the resolved metadata even though
+    # the citation above deliberately does not.
+    resolved_population = resolve_source_selection(project_config.sources.population)
     src["raster_grid"] = backend.source_catalog.register_or_get_source(
         slot_name="population",
         provider="population-slot",
@@ -142,6 +217,8 @@ def provision_apply(
             "license": "See ingestion-run allocation manifest",
             "citations": ["Product provenance is versioned per ingestion run"],
         },
+        coverage=_coverage(resolved_population.metadata),
+        provenance=_provenance(resolved_population.metadata),
     ).id
 
     # ---- OSM-chain feature types ----------------------------------
@@ -195,6 +272,8 @@ def provision_apply(
         upstream_version="v1",
         preset_id=None,
         citation=_citation(resolved_osm.metadata),
+        coverage=_coverage(resolved_osm.metadata),
+        provenance=_provenance(resolved_osm.metadata),
     ).id
     # NetworkLoader is fully derived; register the slot so its upstream_loaders
     # declaration resolves and lineage records the source. Role "custom" because
@@ -207,11 +286,15 @@ def provision_apply(
         loader="network",
         upstream_version="v1",
         preset_id=None,
-        citation=_CITATION_FALLBACK,
+        citation=_derived_citation("Pedestrian network"),
     ).id
 
     # ---- Accessibility chain sources (sample_points/poi/open_space) ----
-    for slot in ("sample_points", "poi", "open_space"):
+    for slot, title in (
+        ("sample_points", "Sample points"),
+        ("poi", "Points of interest"),
+        ("open_space", "Public open space"),
+    ):
         src[slot] = backend.source_catalog.register_or_get_source(
             slot_name=slot,
             provider="derived",
@@ -223,7 +306,7 @@ def provision_apply(
             loader=slot,
             upstream_version="v1",
             preset_id=None,
-            citation=_CITATION_FALLBACK,
+            citation=_derived_citation(title),
         ).id
 
     # ---- GTFS source (only when configured) -----------------------
@@ -240,6 +323,8 @@ def provision_apply(
             upstream_version="v1",
             preset_id=None,
             citation=_citation(gtfs_meta),
+            coverage=_coverage(gtfs_meta),
+            provenance=_provenance(gtfs_meta),
         ).id
 
     return Provisioned(feature_type_ids=ft, sources=src)

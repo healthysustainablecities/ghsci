@@ -44,6 +44,30 @@ def test_file_backend_persists_across_calls(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_a_file_backend_is_built_once_per_directory(tmp_path: Path) -> None:
+    """Constructing a ``FileSystemCache`` enumerates the whole cache directory
+    to seed its file count, and ``region_preview`` resolves its cache on every
+    request — so rebuilding it per call re-listed a directory bounded at 2048
+    entries, at a cost that grew as the cache filled."""
+    deployment = _deployment(tmp_path)
+
+    first = get_cache("geocoding", deployment)
+    second = get_cache("geocoding", deployment)
+
+    assert first._backend is second._backend  # noqa: SLF001 — the point of the test
+
+
+@pytest.mark.unit
+def test_separate_cache_directories_get_separate_backends(tmp_path: Path) -> None:
+    """The memo is keyed on the resolved directory, not the namespace alone —
+    two deployments must not share one another's cache."""
+    one = get_cache("geocoding", _deployment(tmp_path / "a"))
+    two = get_cache("geocoding", _deployment(tmp_path / "b"))
+
+    assert one._backend is not two._backend  # noqa: SLF001
+
+
+@pytest.mark.unit
 def test_memory_namespace_does_not_touch_disk(tmp_path: Path) -> None:
     deployment = _deployment(tmp_path)
     # 'default' policy is memory — a separate instance won't see the value and

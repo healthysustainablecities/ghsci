@@ -82,6 +82,7 @@ from ghsci.indicators.builtins._accessibility_core import (
     _interpolate_distance,
     _points_near_network,
     _reachable_nodes,
+    _reachable_nodes_batch,
     _reproject,
     _snap_points_to_nodes,
     _SPEndpoints,
@@ -689,16 +690,43 @@ def _compute_density_per_sample(
 
     buffer_m = params.density_buffer_m
 
+    two_node = params.sample_point_snap == "two_node_interpolation"
+
     # Many sample points snap to the same network node — run the bounded buffer
     # Dijkstra once per *distinct* node, not once per sample point. The two-node
     # path needs each endpoint's per-node density, so both density and reach are
     # memoized per node.
-    reach_by_node: dict[int, set[int]] = {}
+    #
+    # The distinct nodes are known before any of them is needed, so they go to
+    # ``_reachable_nodes_batch`` in ONE call rather than one search at a time:
+    # the per-search cost is dominated by Python callbacks that a batched native
+    # search does not pay at all (8.9x on a Las-Palmas-scale network — see that
+    # function). Collecting them here is what unlocks it; one source per call is
+    # only 1.6x.
+    nodes_to_reach: set[int] = set()
+    for sp_id, source_node in ctx.sp_node_ids:
+        endpoints = ctx.sp_endpoints.get(sp_id) if two_node else None
+        if endpoints is None:
+            nodes_to_reach.add(source_node)
+            continue
+        if endpoints.n1_idx is not None:
+            nodes_to_reach.add(endpoints.n1_idx)
+        if endpoints.n2_idx is not None:
+            nodes_to_reach.add(endpoints.n2_idx)
+
+    reach_by_node: dict[int, set[int]] = _reachable_nodes_batch(
+        ctx.rx_graph, sorted(nodes_to_reach), buffer_m
+    )
     density_by_node: dict[int, tuple[float, float]] = {}
 
     def _reach(source_node: int) -> set[int]:
         cached_reach = reach_by_node.get(source_node)
         if cached_reach is None:
+            # Not prefetched: a two-node sample point whose interpolation came
+            # back None falls back to its snapped node, which the prefetch does
+            # not enumerate. Rare, so a single-source search is right — and this
+            # keeps the batch an optimisation rather than a correctness
+            # precondition.
             cached_reach = _reachable_nodes(
                 ctx.rx_graph, source_node, max_distance_m=buffer_m
             )
@@ -724,7 +752,6 @@ def _compute_density_per_sample(
         density_by_node[node_idx] = result
         return result
 
-    two_node = params.sample_point_snap == "two_node_interpolation"
     out: _DensityPerSample = {}
     for sp_id, source_node in ctx.sp_node_ids:
         endpoints = ctx.sp_endpoints.get(sp_id) if two_node else None

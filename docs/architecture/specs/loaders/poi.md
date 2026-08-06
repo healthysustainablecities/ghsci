@@ -14,7 +14,7 @@ parameters_fields:
   [conflation, feature_type_id, id_presets_dir, layer2_overlay_path, region_record_ref, source_record_ref_prefix, who_destinations_path]
 expectation_set: PoiExpectations
 expectation_fields:
-  [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
+  [expected_min_features, expected_min_observations, expected_min_relationships]
 ---
 
 # PoiLoader specification
@@ -125,9 +125,8 @@ stable constant (never `None`, per the runner contract).
 `PoiExpectations` sets `expected_min_features = 0` because real apply
 runs against tiny test AOIs may produce zero matches; end-to-end runs
 against real cities tighten this via project config.
-`expected_min_observations`, `expected_min_relationships`, and
-`suite_failure_threshold` keep their `ExpectationSet` defaults (`0`,
-`0`, `0.2`).
+`expected_min_observations` and `expected_min_relationships` keep their
+`ExpectationSet` defaults (`0`, `0`).
 
 ## 6. Error conditions
 

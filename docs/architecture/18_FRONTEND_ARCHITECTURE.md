@@ -48,7 +48,6 @@ demoted to a *resume hint* consumed only by `/`.
 /projects/{id}/data                     raw-source inventory (ingested assets)
 /projects/{id}/settings/<slug>          project config, one section per slug
 /preferences                            user preferences (theme, map styling)
-/parity-check                           TEMP legacy-parity view
 ```
 
 There are **four** project-level destinations — Overview, Analysis, Data,

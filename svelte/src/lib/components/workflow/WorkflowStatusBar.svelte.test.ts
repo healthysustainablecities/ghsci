@@ -27,8 +27,7 @@ const phases = [
 				key: 'indicator:population',
 				label: 'Population density',
 				status: 'running',
-				attempt: 1,
-				required: true
+				attempt: 1
 			}
 		],
 		action: { label: 'Run indicator computation' }
@@ -96,7 +95,15 @@ test('shows compact active-phase progress and opens reusable details', async () 
 	await expect.element(details.getByText('3 of 10 tasks')).toBeInTheDocument();
 	await expect.element(details.getByText('1 warning')).toBeInTheDocument();
 	await expect.element(details.getByText('Population density')).toBeInTheDocument();
-	await expect.element(details.getByText('Running · Attempt 1')).toBeInTheDocument();
+	// "Attempt 1" is what every row said before it had anything to say. A first
+	// attempt is the normal case, so silence is the correct report.
+	await expect
+		.element(
+			details
+				.getByRole('list', { name: 'Compute indicators tasks' })
+				.getByText('Running', { exact: true })
+		)
+		.toBeInTheDocument();
 
 	await details.getByRole('button', { name: 'Run indicator computation' }).click();
 	expect(onPhaseAction).toHaveBeenCalledWith('indicator_computation');
@@ -148,4 +155,122 @@ test('keeps the primary workflow command beside compact progress', async () => {
 	await expect
 		.element(screen.getByRole('progressbar', { name: 'Compute indicators overall phase progress' }))
 		.toBeInTheDocument();
+});
+
+// The running phase is the one thing a glance at the bar has to answer. It used
+// to say so with a pulsing coloured dot, which reads as a status, not as work in
+// flight; the spinner is the same one the top-bar run pill uses.
+test('the executing phase spins and shows how long it has been running', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [{ ...phases[1], startedAt: new Date(Date.now() - 92_000).toISOString() }]
+	});
+	await expect.element(screen.getByText('1:32')).toBeInTheDocument();
+	expect(document.querySelectorAll('.animate-spin')).toHaveLength(1);
+});
+
+// A phase that has not started has no start instant to count from, and an
+// invented one (the client stamping "now" on first sight) would restart at zero
+// on every reload of a run already an hour in.
+test('a phase with no server start instant shows no timer', async () => {
+	const screen = render(WorkflowStatusTestHarness, { phases: [phases[1]] });
+	await expect.element(screen.getByText('3/10')).toBeInTheDocument();
+	expect(screen.getByText(/^\d+:\d\d$/).query()).toBeNull();
+});
+
+// What a task row owes the user watching a half-hour data preparation: how long
+// this step has been going, and — only when it is not the normal case — that it
+// is being retried.
+test('a task row reports its duration, and its attempt only on a retry', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[1],
+				tasks: [
+					{
+						key: 'loader:osm',
+						label: 'OpenStreetMap extract',
+						status: 'running',
+						attempt: 2,
+						startedAt: new Date(Date.now() - 45_000).toISOString()
+					},
+					{
+						key: 'loader:region',
+						label: 'Study region',
+						status: 'succeeded',
+						attempt: 1,
+						startedAt: '2026-08-04T10:00:00+00:00',
+						completedAt: '2026-08-04T10:00:12+00:00'
+					}
+				]
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect.element(details.getByText('Running · 0:45 · Attempt 2')).toBeInTheDocument();
+	await expect.element(details.getByText('Complete · 0:12')).toBeInTheDocument();
+});
+
+// A task row says what this task is doing and how long it has taken. Everything
+// else the panel already answers one level up: "Optional" restated the kind on a
+// succeeded row, and on a failed one it narrated an outcome visible in the phase
+// row above it.
+test('a task row says its status and its duration, and nothing else', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[1],
+				tasks: [
+					{
+						key: 'bad',
+						label: 'Access to convenience',
+						status: 'failed',
+						startedAt: '2026-08-04T10:00:00+00:00',
+						completedAt: '2026-08-04T10:00:04+00:00'
+					}
+				]
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect.element(details.getByText('Stopped · 0:04')).toBeInTheDocument();
+	expect(details.getByText(/Optional|stop the run/).query()).toBeNull();
+});
+
+// Same total the inspector shows, on the bar itself — so "how long did indicators
+// take last time" does not cost a panel open.
+test('a settled phase trails its total run time in the bar', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[0],
+				startedAt: '2026-08-04T10:00:00+00:00',
+				completedAt: '2026-08-04T10:04:32+00:00'
+			}
+		]
+	});
+
+	const bar = screen.getByTestId('workflow-status-bar');
+	await expect.element(bar.getByText('4:32')).toBeInTheDocument();
+});
+
+// The phase's own total. Its task rows carried durations, but adding eight of
+// them up is not a total — the gaps between tasks belong to the phase too.
+test('a settled phase reports how long it took', async () => {
+	const screen = render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[0],
+				startedAt: '2026-08-04T10:00:00+00:00',
+				completedAt: '2026-08-04T10:04:32+00:00'
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect.element(details.getByText('4 of 4 tasks completed · 4:32')).toBeInTheDocument();
 });

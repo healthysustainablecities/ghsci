@@ -409,6 +409,15 @@ class WorkflowRepository(Protocol):
 
     def list_tasks(self, phase_run_id: str) -> list[TaskRunRow]: ...
 
+    def get_task(self, task_run_id: str) -> TaskRunRow | None:
+        """One task row by id, or ``None``.
+
+        The progress adapter reads a single task after every transition, three
+        times per task. Doing that through :meth:`list_tasks` made a phase cost
+        O(tasks²) rows for no reason other than the absence of this method.
+        """
+        ...
+
     def list_dependencies(self, phase_run_id: str) -> list[tuple[str, str]]: ...
 
     def promote_ready_tasks(self, phase_run_id: str) -> list[str]:
@@ -457,6 +466,21 @@ class WorkflowRepository(Protocol):
 
         A stale token is rejected rather than applied: a delayed completion from
         a superseded attempt must not overwrite current state.
+        """
+        ...
+
+    def settle_unstarted_task(
+        self, task_run_id: str, *, status: TaskStatus, now: datetime, error: str | None
+    ) -> bool:
+        """Drive a task that was NEVER claimed to a terminal status.
+
+        The cascade path needs this. When a loader fails, every dependent is
+        marked ``skipped`` — and none of them were ever claimed, so none has an
+        attempt for :meth:`complete_task` to fence on.
+
+        Bounded to ``current_attempt_number = 0`` so it cannot become a way
+        around that fence: anything that has ever run still settles only
+        through its own attempt. Returns whether a row moved.
         """
         ...
 

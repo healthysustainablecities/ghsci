@@ -11,47 +11,56 @@
 	// `open()` is already fetch-before-mutate and already writes the pointer, so
 	// there is no new load path here — just one place that calls it, replacing the
 	// five per-page "no project → bounce home" guards.
+	//
+	// The sync is ONE-directional on purpose. A second effect used to follow the
+	// store back into the address, for a top bar that switched project by mutating
+	// the store without navigating. Both effects read `projectStore.id`, so they
+	// raced: on a switch this effect saw the address still naming the OLD project
+	// and re-opened it — undoing the switch — while the follower sat blocked on
+	// `opening`. The switcher navigates now; one direction, no cycle to arbitrate.
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { fetchProjects } from '$lib/api/queries';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { LoadingState } from '$lib/components/ui/loading-state';
+	import { useQueryClient } from '@tanstack/svelte-query';
 
 	let { children } = $props();
 
 	let opening = $state(false);
 	let failed = $state<string | null>(null);
-	let lastRequested: string | null = null;
+	// Non-reactive on purpose: writing it must never re-run the effect that owns it.
+	// Cleared when the request settles — a sticky "have I ever asked for this id"
+	// sentinel is what made the old code stop reacting after one open.
+	let inFlight: string | null = null;
 
+	const queryClient = useQueryClient();
 	const routeProjectId = $derived(page.params.project_id ?? '');
 
 	$effect(() => {
 		const id = routeProjectId;
-		if (!id || id === projectStore.id || id === lastRequested) return;
-		lastRequested = id;
+		if (!id || id === projectStore.id || id === inFlight) return;
+		inFlight = id;
 		failed = null;
 		opening = true;
-		void projectStore.open(id).then((res) => {
-			opening = false;
-			// A bad id in the URL is a dead end, not a blank workspace: say so and
-			// offer the picker rather than rendering a project that isn't open.
-			if (!res.ok) failed = res.message;
-		});
-	});
-
-	// The store resolved to a DIFFERENT project (the top-bar switcher changes the
-	// store, not the URL) — follow it so the address never lies about what is open.
-	// Guarded on `opening` and the in-flight request: while a URL-driven open()
-	// is still awaiting its fetch the store legitimately holds the PREVIOUS id,
-	// and following it here bounced every deep link back to the old project
-	// before snapping forward — two spurious history entries and a wrong-project
-	// flash per switch.
-	$effect(() => {
-		if (opening || lastRequested === routeProjectId) return;
-		if (projectStore.id && routeProjectId && projectStore.id !== routeProjectId) {
-			const rest = page.url.pathname.split('/').slice(3).join('/');
-			lastRequested = projectStore.id;
-			goto(`/projects/${projectStore.id}${rest ? `/${rest}` : ''}`, { replaceState: true });
-		}
+		// `identity` is what lets open() seed a real name for a project that has a row
+		// but neither a draft nor a snapshot — without it that project is adopted as
+		// "Untitled project" and the rename is SAVED. The switcher's list is already
+		// cached; read it as a snapshot, not a subscription, so this effect depends on
+		// the address and the store and nothing else.
+		const row = queryClient
+			.getQueryData<Awaited<ReturnType<typeof fetchProjects>>>(queryKeys.projects())
+			?.find((p) => p.project_id === id);
+		void projectStore
+			.open(id, row ? { name: row.name, codename: row.codename } : undefined)
+			.then((res) => {
+				if (inFlight !== id) return; // superseded by a newer switch
+				inFlight = null;
+				opening = false;
+				// A bad id in the URL is a dead end, not a blank workspace: say so and
+				// offer the picker rather than rendering a project that isn't open.
+				if (!res.ok) failed = res.message;
+			});
 	});
 </script>
 
@@ -64,5 +73,9 @@
 {:else if opening || (!projectStore.id && routeProjectId)}
 	<LoadingState message="Opening project…" />
 {:else}
-	{@render children?.()}
+	<!-- Remount on a switch: page state seeded once at init (Settings → Config's
+		 editor, Settings → Region's committed region) would otherwise keep showing
+		 the previous project — SvelteKit reuses components across param-only
+		 navigations. -->
+	{#key routeProjectId}{@render children?.()}{/key}
 {/if}

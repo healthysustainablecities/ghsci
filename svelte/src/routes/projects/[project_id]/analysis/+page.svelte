@@ -9,7 +9,7 @@
 	// sample_point dots), with the scale computed client-side from those values.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
-	import { goto, replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
 		analysisStateQuery,
@@ -50,6 +50,7 @@
 	import WorkflowInspector from '$lib/components/workflow/WorkflowInspector.svelte';
 	import WorkflowStatusBar from '$lib/components/workflow/WorkflowStatusBar.svelte';
 	import type { WorkflowBarAction, WorkflowPhaseView } from '$lib/components/workflow/model';
+	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '$lib/onboarding/tourAnchors';
 	import { regionPreviewable } from '$lib/region/previewable';
 	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
@@ -57,13 +58,9 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import { activePhase } from '$lib/workflow/phase';
-	import { phaseName } from '$lib/workflow/vocabulary';
+	import { datasetName, phaseName, sentenceCase } from '$lib/workflow/vocabulary';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
-
-	$effect(() => {
-		if (!projectStore.resuming && !projectStore.id) goto('/');
-	});
 
 	const projectId = () => projectStore.id;
 	const manifest = layersManifestQuery(projectId);
@@ -125,6 +122,11 @@
 		}
 	});
 	const activeLayers = $derived(layers.filter((l) => l.visible));
+	// The indicator surface's own visibility — session-only, deliberately unlike the
+	// input layers above. Hiding it is a "look underneath for a moment" gesture, and
+	// a project that reopened days later with a blank map and a selected indicator
+	// would read as a broken run, not as a remembered preference.
+	let indicatorVisible = $state(true);
 	// With a `region` entry in the manifest, the Input layers checkbox is the ONE
 	// control over the boundary — on by default (seeded above), and off means off.
 	// The map's stand-in boundary is for a project that has no entry to toggle yet.
@@ -241,27 +243,30 @@
 	let updating = $state(false);
 	const workflowInspectorOpen = $derived(page.url.searchParams.get('panel') === 'workflow');
 
+	// Opening is a real history entry, so Back closes the inspector. Guarded on the
+	// current state: "View diagnostics" on the failure banner sits over the map and
+	// stays clickable while the panel is open, and re-opening an open panel used to
+	// push a SECOND `panel=workflow` entry.
 	function openWorkflowInspector() {
+		if (workflowInspectorOpen) return;
 		const url = new URL(page.url);
 		url.searchParams.set('panel', 'workflow');
-		void goto(url, {
-			keepFocus: true,
-			noScroll: true,
-			state: { ...page.state, workflowInspector: true }
-		});
+		void goto(url, { keepFocus: true, noScroll: true });
 	}
 
 	function closeWorkflowInspector() {
-		// A locally opened inspector is a real history entry, so Back closes it.
-		// A directly shared `?panel=workflow` URL has no such entry and is cleaned
-		// in place instead of unexpectedly navigating away from the project.
-		if (page.state.workflowInspector) {
-			window.history.back();
-			return;
-		}
+		// `goto`, NOT `replaceState`. Shallow routing's replaceState writes the address
+		// bar and `page.state` and leaves `page.url` on the router's last navigation
+		// (SvelteKit client.js) — and `page.url` is what `workflowInspectorOpen` reads,
+		// so closing updated the URL in the bar while the panel stayed open. That is
+		// what made Hide details, the ✕ and Escape (one handler, one bug) look dead.
+		// Nor does it press Back: Back was a bet that the previous entry carries no
+		// `panel=workflow`, and it lost whenever a second push slipped in.
+		// `replaceState: true` keeps the closed panel off the history stack, so Back
+		// still leaves the page rather than replaying the open one.
 		const url = new URL(page.url);
 		url.searchParams.delete('panel');
-		replaceState(url, { ...page.state, workflowInspector: false });
+		void goto(url, { keepFocus: true, noScroll: true, replaceState: true });
 	}
 
 	function toggleWorkflowInspector() {
@@ -319,6 +324,18 @@
 		return blocked ? 'blocked' : 'not_started';
 	}
 
+	// An indicator task addresses itself by slug, and the catalog this page already
+	// holds is the only place the human name lives — `sp_distance_fresh_food_market_m`
+	// is not something sentence case can rescue. Loaders have no such registry, so
+	// their integration role carries the name instead.
+	const indicatorNames = $derived(
+		new Map((listing.data?.items ?? []).map((item) => [item.slug, item.name]))
+	);
+	function taskName(kind: string, nodeRef: string): string {
+		if (kind === 'indicator_compute') return indicatorNames.get(nodeRef) ?? sentenceCase(nodeRef);
+		return datasetName(nodeRef);
+	}
+
 	const workflowSteps = $derived(
 		(observedWorkflow?.phases ?? []).map((phase) => ({
 			key: phase.phase_key,
@@ -329,15 +346,18 @@
 			tasksSucceeded: phase.tasks_succeeded,
 			warningCount: phase.warning_count,
 			error: phase.error,
+			startedAt: phase.started_at,
+			completedAt: phase.completed_at,
 			// Rows come from the inspector's detail query; the summary poll
 			// deliberately carries none.
 			tasks: (detailTasksByPhase.get(phase.phase_key) ?? []).map((task) => ({
 				key: task.task_key,
-				label: task.node_ref.replaceAll('_', ' ').replaceAll('-', ' '),
+				label: taskName(task.task_kind, task.node_ref),
 				status: task.status,
 				kind: task.task_kind,
 				attempt: task.current_attempt_number,
-				required: task.required,
+				startedAt: task.started_at,
+				completedAt: task.completed_at,
 				error: task.error
 			}))
 		}))
@@ -731,8 +751,11 @@
 		(regionPreview.data?.geometry_geojson as GeoJSON.Geometry | null | undefined) ?? null
 	);
 	// The generated bbox type is `number[]`; the API always returns four ordinates.
+	// Buffered footprint: the map DRAWS the acquisition halo (AoiLayer's default), and
+	// framing follows depiction — at city scale 1600 m overruns the 40 px fit padding,
+	// so framing the bare boundary would clip the very ring we just turned on.
 	const regionBounds = $derived(
-		aoiBounds(regionLayer.data, false) ??
+		aoiBounds(regionLayer.data, true) ??
 			(regionPreview.data?.bbox as [number, number, number, number] | undefined) ??
 			null
 	);
@@ -782,7 +805,22 @@
 	const EMPTY_DENSITY = 1;
 	const metricLoading = $derived(view.isLoading);
 	const switching = $derived(view.isStale);
-	const values = $derived(frame ? Object.values(frame.valueById) : []);
+	// The floor the painted frame treats as empty, in the metric's own units. ONE
+	// derivation feeds both the paint and the classification below — if they drifted,
+	// the legend would describe cells the map does not draw.
+	const emptyBelow = $derived(frame?.item.slug === 'population_per_sqkm' ? EMPTY_DENSITY : null);
+	// Classify what is PAINTED, not what was returned. Hidden cells used to shape the
+	// breaks they were then excluded from: Turin's 13% empty grid cells dragged the
+	// first quantile-7 break down to 0.18 people/km², so the bottom colour class
+	// described ground the map never draws and the populated range had six classes to
+	// share, not seven. Breaks over the painted values instead —
+	// [38.6, 301, 1269, 4441, 10799, 20551] rather than
+	// [0.18, 43, 442, 2164, 7901, 18504]. Same class count; one more usable class,
+	// and the low end separates. It also un-spikes the distribution chart and starts
+	// the legend at the first value the map actually shows.
+	const values = $derived(
+		frame ? Object.values(frame.valueById).filter((v) => emptyBelow == null || v >= emptyBelow) : []
+	);
 	const paintedGrain = $derived<'grid_cell' | 'sample_point'>(frame?.grain ?? grain);
 	const paintedLabel = $derived(
 		(frame
@@ -832,6 +870,10 @@
 			return recomputing;
 		},
 		selectFamily,
+		get indicatorVisible() {
+			return indicatorVisible;
+		},
+		setIndicatorVisible: (value: boolean) => (indicatorVisible = value),
 		get metricLabel() {
 			return metricLabel;
 		},
@@ -873,7 +915,7 @@
 	/>
 
 	<div class="relative flex min-h-0 flex-1 overflow-hidden">
-		<div class="relative min-h-0 min-w-0 flex-1" data-tour="analysis-map">
+		<div class="relative min-h-0 min-w-0 flex-1">
 			{#if !projectStore.id}
 				<!-- redirecting to the selector -->
 			{:else if manifest.isPending || listing.isPending || analysisState.isPending}
@@ -933,7 +975,11 @@
 				 left column at sm+, bottom sheet on a phone, by CSS alone. -->
 			<AnalysisRail {workspace} />
 
-			<div class="relative min-h-0 w-full min-w-0 flex-1">
+			<div
+				class="relative min-h-0 w-full min-w-0 flex-1"
+				data-tour={TOUR_ANCHORS.map}
+				{...{ [TOUR_RESULTS_ATTR]: viewableItems.length > 0 }}
+			>
 				<!-- A failure explains itself WITHOUT taking the surface: the map keeps
 					 working while the banner names what broke and routes to the full
 					 diagnostics in the inspector. InlineMessage sets role/aria-live itself,
@@ -960,7 +1006,7 @@
 					valueById={frame?.valueById ?? {}}
 					{scale}
 					grain={paintedGrain}
-					hideBelowValue={frame?.item.slug === 'population_per_sqkm' ? EMPTY_DENSITY : null}
+					hideBelowValue={emptyBelow}
 					metricLabel={paintedLabel}
 					metricUnit={paintedUnit}
 					pending={switching}
@@ -970,6 +1016,7 @@
 					regionFallback={!regionInManifest}
 					regionFallbackGeometry={regionPreviewGeometry}
 					{selection}
+					visible={indicatorVisible}
 					manifestLayers={activeLayers}
 					manifestVersion={m?.version ?? null}
 				/>
@@ -992,8 +1039,9 @@
 				<!-- Floating legend over the map (Felt/Kepler style); non-interactive so it
 						 never steals map drags. Shown only when a frame is painted; describes that
 						 committed frame (paintedLabel) and dims in sync with the map while a newer
-						 metric is loading. -->
-				{#if frame}
+						 metric is loading. Goes with the surface when it is hidden — a colour
+						 ramp keyed to nothing on screen is worse than no legend. -->
+				{#if frame && indicatorVisible}
 					<div
 						class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
 						class:opacity-50={switching}

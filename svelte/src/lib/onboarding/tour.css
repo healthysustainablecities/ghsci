@@ -1,0 +1,123 @@
+/* driver.js theming, scoped to `popoverClass: 'ghsci-tour'`.
+ *
+ * driver.css hardcodes a light popover (`color:#2d2d2d; background-color:#fff`)
+ * and exposes no colour variables. This app ships dark and has no toggle
+ * (app.html sets class="dark"), so untouched the tour renders as a white card
+ * floating over a dark workspace. Everything below maps it onto the same
+ * shadcn tokens every other surface uses, so the popover reads as part of the
+ * app rather than as a third-party widget.
+ *
+ * Loaded from `analysisTour.ts`, NOT from app.css, so it rides the same lazy
+ * chunk as driver.js itself and costs nothing until someone opens the tour.
+ *
+ * Plain CSS on purpose — no `@apply`. This file is not part of the Tailwind
+ * entry (app.css), so it has no theme context; the tokens are global custom
+ * properties and `var()` reaches them from anywhere.
+ */
+
+.driver-popover.ghsci-tour {
+	/* .driver-popover declares `all:unset` then sets font-family from this var,
+	   so overriding the var is the only way in. */
+	--driver-popover-font-family: inherit;
+
+	background-color: var(--popover);
+	color: var(--popover-foreground);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	box-shadow:
+		0 10px 15px -3px rgb(0 0 0 / 0.3),
+		0 4px 6px -4px rgb(0 0 0 / 0.3);
+	max-width: 320px;
+	padding: 0.875rem 1rem;
+}
+
+.ghsci-tour .driver-popover-title {
+	/* 19px/700 is the default and is a headline; this is a hint attached to a
+	   control, so it matches the app's card titles instead. */
+	font-size: 0.875rem;
+	font-weight: 600;
+	line-height: 1.4;
+	color: var(--popover-foreground);
+}
+
+.ghsci-tour .driver-popover-description {
+	font-size: 0.8125rem;
+	line-height: 1.5;
+	color: var(--muted-foreground);
+}
+
+.ghsci-tour .driver-popover-progress-text {
+	font-size: 0.75rem;
+	color: var(--muted-foreground);
+	font-variant-numeric: tabular-nums;
+}
+
+.ghsci-tour .driver-popover-footer {
+	margin-top: 0.875rem;
+	gap: 0.75rem;
+}
+
+.ghsci-tour .driver-popover-footer-btn {
+	background-color: transparent;
+	color: var(--foreground);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	padding: 0.25rem 0.625rem;
+	font-size: 0.75rem;
+	font-weight: 500;
+	line-height: 1.4;
+	transition: background-color 0.15s ease;
+}
+
+.ghsci-tour .driver-popover-footer-btn:hover {
+	background-color: var(--muted);
+}
+
+/* The forward button is the primary action, as it is everywhere else. driver
+   reuses this one element for both Next and the final Done, so one rule covers
+   both states. */
+.ghsci-tour .driver-popover-next-btn {
+	background-color: var(--primary);
+	color: var(--primary-foreground);
+	border-color: transparent;
+}
+
+.ghsci-tour .driver-popover-next-btn:hover {
+	background-color: color-mix(in oklab, var(--primary) 85%, transparent);
+}
+
+.ghsci-tour .driver-popover-footer-btn:focus-visible,
+.ghsci-tour .driver-popover-close-btn:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 50%, transparent);
+}
+
+.ghsci-tour .driver-popover-close-btn {
+	color: var(--muted-foreground);
+}
+
+.ghsci-tour .driver-popover-close-btn:hover,
+.ghsci-tour .driver-popover-close-btn:focus {
+	color: var(--foreground);
+}
+
+/* The arrow, per side — NOT via the `border-color` shorthand.
+ *
+ * driver.css paints all four borders once (`.driver-popover-arrow{border:5px
+ * solid #fff}`) and each `-side-*` class blanks the three that are not the
+ * point. A shorthand override at this specificity would repaint all four and
+ * turn the triangle into a 10px square. Only the visible edge gets recoloured.
+ *
+ * (`-side-center` and `-side-over` are `display:none`; they need nothing.) */
+.ghsci-tour .driver-popover-arrow-side-left {
+	border-left-color: var(--popover);
+}
+.ghsci-tour .driver-popover-arrow-side-right {
+	border-right-color: var(--popover);
+}
+.ghsci-tour .driver-popover-arrow-side-top {
+	border-top-color: var(--popover);
+}
+.ghsci-tour .driver-popover-arrow-side-bottom {
+	border-bottom-color: var(--popover);
+}

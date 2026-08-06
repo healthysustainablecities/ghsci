@@ -66,15 +66,14 @@ describe('AOI line paint', () => {
 		expect(paint).not.toHaveProperty('line-dasharray');
 	});
 
-	it('buffer line is the same hue, dashed, and lighter', () => {
-		const paint = aoiBufferLinePaint(true);
-		expect(paint['line-color']).toBe(AOI_COLOR);
-		expect(paint['line-dasharray']).toEqual([2, 2]);
-		expect(paint['line-opacity']).toBeLessThan(1);
+	it('buffer line is the boundary paint plus a dash — nothing else differs', () => {
+		const { 'line-dasharray': dash, ...rest } = aoiBufferLinePaint(true);
+		expect(dash).toEqual([2, 2]);
+		expect(rest).toEqual(aoiRegionLinePaint(true));
 	});
 
 	it('respects the zoom-scaling toggle (flat width when off)', () => {
-		expect(aoiBufferLinePaint(false)['line-width']).toBe(1.5);
+		expect(aoiBufferLinePaint(false)['line-width']).toBe(2);
 		expect(Array.isArray(aoiBufferLinePaint(true)['line-width'])).toBe(true);
 	});
 
@@ -88,10 +87,14 @@ describe('AOI line paint', () => {
 		expect(JSON.stringify(paint['line-opacity'])).toContain('0.4');
 	});
 
-	it('buffer follows the region colour but keeps its own secondary width', () => {
-		const paint = aoiBufferLinePaint(false, { color: '#ff0000', size: 6, opacity: 0.4 });
-		expect(paint['line-color']).toBe('#ff0000');
-		expect(paint['line-width']).toBe(1.5);
+	// One row in the input-layer box toggles and styles the whole AOI, so an override
+	// set there must land on BOTH lines — same colour, same width, same opacity.
+	it('buffer follows the region style exactly, dash aside', () => {
+		const style = { color: '#ff0000', size: 6, opacity: 0.4 };
+		const { 'line-dasharray': dash, ...rest } = aoiBufferLinePaint(false, style);
+		expect(dash).toEqual([2, 2]);
+		expect(rest).toEqual(aoiRegionLinePaint(false, style));
+		expect(rest['line-width']).toBe(6);
 	});
 });
 

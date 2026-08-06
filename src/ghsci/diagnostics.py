@@ -33,6 +33,20 @@ FailureRole = Literal["default", "invalidation_root", "invalidation_consequence"
 
 _UNKNOWN_CODE = "unknown_error"
 
+# The genuinely transient failures: the same operation, unchanged, is expected to
+# succeed once another process lets go of a database file. Everything else is
+# deterministic as far as this layer can tell, and retrying it burns attempts to
+# reach the same answer — so the set stays closed and small, and membership is
+# argued for one code at a time.
+#
+#   db_locked             another process holds the file
+#   db_connection_closed  ownership was handed over mid-statement
+#
+# This is the single source of retryability: `workflow/retry` reads the incident's
+# verdict rather than re-deriving one, because a second taxonomy would drift from
+# the first and the one nearer the failure has the context.
+_RETRYABLE_CODES = frozenset({"db_locked", "db_connection_closed"})
+
 _USER_MESSAGES = {
     "db_invalidated": (
         "Project storage stopped safely while saving a step. Your project "
@@ -153,8 +167,7 @@ class FailureEnvelopeFactory:
             code = getattr(exc, "code", _UNKNOWN_CODE)
         if self._is_invalidated(exc):
             return "db_invalidated", "fatal", True, False
-        # db_locked is the one genuinely transient case in the taxonomy.
-        return code, "error", False, code == "db_locked"
+        return code, "error", False, code in _RETRYABLE_CODES
 
     def _is_invalidated(self, exc: BaseException) -> bool:
         try:
@@ -200,6 +213,15 @@ class FailureEnvelopeFactory:
         notes = getattr(exc, "__notes__", None)
         if notes:
             context["notes"] = list(notes)
+        # A StorageError carries the structured detail gathered where the failure
+        # happened — for a lock conflict, which process holds the file. Dropping it
+        # here left the incident saying only "db_locked", which tells an operator
+        # what went wrong but not who to look at. Merged before `extra` so an
+        # explicit caller-supplied value still wins, and before redaction so it is
+        # scrubbed on the same terms as everything else.
+        carried = getattr(exc, "context", None)
+        if isinstance(carried, dict):
+            context.update(carried)
         if extra:
             context.update(extra)
         try:

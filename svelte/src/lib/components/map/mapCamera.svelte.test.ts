@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Map as MlMap } from 'maplibre-gl';
 import { MapCamera } from './mapCamera.svelte';
 
-function fakeMap() {
+function fakeMap({ loaded = false } = {}) {
 	const idle: Array<() => void> = [];
 	const fitBounds = vi.fn();
 	const map = {
 		fitBounds,
+		loaded: () => loaded,
 		once: (ev: string, cb: () => void) => {
 			if (ev === 'idle') idle.push(cb);
 		}
@@ -35,6 +36,31 @@ describe('MapCamera', () => {
 		expect(cam.revealed).toBe(false); // fit issued, not yet settled
 		settle();
 		expect(cam.revealed).toBe(true);
+	});
+
+	it('reveals with no idle at all when the map is already settled', () => {
+		// An already-settled map fires no FURTHER idle, so `once('idle')` alone
+		// would wait for an event that is never coming.
+		const { map } = fakeMap({ loaded: true });
+		const cam = new MapCamera();
+
+		cam.sync(map, [1, 2, 3, 4], 'proj-a');
+		expect(cam.revealed).toBe(true);
+	});
+
+	it('reveals anyway when the map never settles (a tile request that hangs)', () => {
+		vi.useFakeTimers();
+		try {
+			const { map } = fakeMap();
+			const cam = new MapCamera();
+
+			cam.sync(map, [1, 2, 3, 4], 'proj-a'); // fitted, but `idle` never fires
+			expect(cam.revealed).toBe(false);
+			vi.advanceTimersByTime(10_000);
+			expect(cam.revealed).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('waits (no reveal) while loading with no bounds', () => {

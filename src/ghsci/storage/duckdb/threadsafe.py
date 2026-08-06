@@ -45,7 +45,7 @@ import duckdb
 
 from ghsci.storage.duckdb.connection import classify_duckdb_error, fatal_subtype
 from ghsci.storage.duckdb.transactions import serialization_lock
-from ghsci.storage.errors import DatabaseInvalidatedError
+from ghsci.storage.errors import DatabaseInvalidatedError, DbConnectionClosedError
 
 _T = TypeVar("_T")
 
@@ -173,6 +173,11 @@ class ThreadSafeConnection:
         # Serializes ``root.cursor()`` so two first-touch threads can't race
         # on the root's internal connection manager during cursor creation.
         self._create_lock = threading.Lock()
+        # Every cursor handed out, so ``close`` can close them. A thread-local
+        # alone is write-only from any other thread: the cursors of threads that
+        # have moved on are unreachable, and closing only the root leaves them
+        # alive. See ``close``.
+        self._cursors: list[duckdb.DuckDBPyConnection] = []
         # Poison state. Real instance attributes, set here rather than lazily,
         # so ``__getattr__`` is NEVER involved in reading them — an unset
         # attribute would fall through to the native cursor and, on a dead
@@ -185,6 +190,7 @@ class ThreadSafeConnection:
         if con is None:
             with self._create_lock:
                 con = self._root.cursor()
+                self._cursors.append(con)
             self._local.con = con
         return con
 
@@ -257,11 +263,23 @@ class ThreadSafeConnection:
                 # is whatever the caller happened to be handling — frequently an
                 # unrelated connection's fatal — and attributing that to THIS
                 # connection would poison a healthy database.
-                if classify_duckdb_error(exc, follow_chain=False) == "invalidated":
+                verdict = classify_duckdb_error(exc, follow_chain=False)
+                if verdict == "invalidated":
                     self.poison(str(exc))
                     raise DatabaseInvalidatedError(
                         f"DuckDB database invalidated by a fatal error: {exc}",
                         context={"subtype": fatal_subtype(exc)},
+                    ) from exc
+                if verdict == "closed":
+                    # Someone closed this instance while our statement was running
+                    # — in practice a phase launch handing the project database to
+                    # an apply worker. Deliberate, so pointedly NOT poisoned: the
+                    # instance is not damaged, it is gone, and the next request
+                    # gets a fresh one. Typed here rather than left raw so it lands
+                    # as a retryable 409 instead of an unexplained 500 in whichever
+                    # request happened to be in flight at the handover.
+                    raise DbConnectionClosedError(
+                        f"the database was closed while this statement ran: {exc}"
                     ) from exc
                 raise
 
@@ -291,12 +309,42 @@ class ThreadSafeConnection:
         return _CursorHandle(self)
 
     def close(self) -> None:
-        """Close the underlying database (invalidates all per-thread cursors).
+        """Close every cursor this instance handed out, then the database.
 
-        Deliberately NOT guarded: closing a dead instance is exactly what must
-        still work, so the single-writer file lock is released.
+        Guarded by the serialization lock, like every other native operation
+        here. It used to be the one exception, on the reasoning that closing a
+        dead instance must always work — but the module exists because
+        concurrent native access to one DuckDB instance corrupts the heap (see
+        the module docstring), and closing the root while another thread is
+        inside ``fetchall`` on a child cursor is exactly that. Taking the lock
+        makes close wait for the statement — or, since ``atomic()`` holds the
+        same lock, for the whole transaction — instead of racing it.
+
+        Closing the registered cursors is the other half. ``close()`` on the
+        root does not reach the child cursor *objects*, which stay alive in the
+        thread-locals of every thread that ever touched this project, and
+        ``DuckdbProjectBackend.close`` releases the ownership lease straight
+        afterwards on the contract that DuckDB has let the file go. A surviving
+        cursor makes that contract false: the lease reads free while the file is
+        still held, and the worker we are handing over to fails its own open.
+
+        The wait is unbounded, and that is deliberate. A first cut bounded it, so
+        that a close arriving during interpreter shutdown could not hang — but a
+        timeout here does not decline to close, it closes *anyway*, which is the
+        native race this method exists to prevent, now wearing a lock that says
+        it is safe. Either wait or don't; giving up halfway is the one option
+        that is worse than both. Blocking is not a new failure mode either: every
+        statement in the process already serializes on this lock, so a thread
+        that held it forever has stopped the process regardless. The shutdown
+        case is handled where it arises — see ``DuckdbBackend.__del__``.
         """
-        with self._create_lock:
+        with serialization_lock(self), self._create_lock:
+            for cursor in self._cursors:
+                try:
+                    cursor.close()
+                except Exception:  # noqa: BLE001 - best-effort; the root is next
+                    pass
+            self._cursors.clear()
             self._root.close()
 
     def __getattr__(self, name: str) -> Any:

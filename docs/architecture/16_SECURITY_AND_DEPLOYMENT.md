@@ -6,7 +6,9 @@ GHSCI's mission (per `README.md`) is to support "the Global Observatory of Healt
 
 ## v1 deployment model: single-tenant, single-user
 
-V1 is shipped as software users **install and run themselves**: on a laptop or a small server. **No Docker** — the deployment is the simplest professional setup (a reverse proxy in front of plain processes). The model is identical to dbt-core, OSMnx, or pandas — a Python package with a FastAPI process, a SvelteKit frontend, and a DuckDB file under the project directory.
+V1 is shipped as software users **install and run themselves**: on a laptop or a small server. The model is identical to dbt-core, OSMnx, or pandas — a Python package with a FastAPI process, a SvelteKit frontend, and a DuckDB file under the project directory.
+
+**Containers are not the deployment unit.** The deployed setup is the simplest professional one — a reverse proxy in front of plain processes, per `docs/DEPLOY.md`. The repository does ship a `Dockerfile` (`INSTALL.md`), but as a convenience for evaluating the application locally: it packages the same single process, and adds no isolation boundary that this section's posture depends on. Everything below applies to a container the same way it applies to a venv on a host, because a container running one uvicorn with no authentication in front of it is exactly as open as a venv running one uvicorn with no authentication in front of it.
 
 | Concern | v1 posture |
 |---|---|
@@ -58,7 +60,7 @@ A future hosted deployment serving 1000 cities — the long-term mission — is 
 
 What a v1 GHSCI deployment looks like:
 
-- **One web-serving process** (per `docs/DEPLOY.md`; no Docker):
+- **One web-serving process** (per `docs/DEPLOY.md`):
   - the **API** — `uvicorn ghsci.api:create_app_from_deployment --factory` (bound to localhost), which **also serves the built SPA** via `app.frontend()` when `server.frontend_dir` is set. The browser is same-origin, so there is no CORS.
   Runs under systemd. Apply workers are subprocesses of it, so this is not a single-*process* claim — it is a single web-serving service.
   A Node SvelteKit server (`@sveltejs/adapter-node`) used to sit in front, but the app is client-only (`ssr = false`) and its only server-side job was forwarding `/api` to this same uvicorn. Node is now build-time only.

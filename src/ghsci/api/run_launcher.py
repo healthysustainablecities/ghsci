@@ -15,11 +15,19 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
+from ghsci.orchestration.events import OrchestrationEventBus
+from ghsci.orchestration.lineage import LineageEmitter
 from ghsci.orchestration.run_finalize import finalize_run
+from ghsci.orchestration.worker_runner import WorkerSupervisor
+from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.backend import (
+    GlobalBackend,
+    OrchestrationProgressBackend,
+)
+from ghsci.storage.project_lease import ProjectDbHandoff
 
 _log = logging.getLogger("ghsci.api.run_launcher")
 
@@ -97,7 +105,9 @@ def resolve_paths(source: Any, project_id: ProjectId) -> ApplyPaths:
     )
 
 
-def should_use_worker(deployment: Any, *, run_kind: str = "data_preparation") -> bool:
+def should_use_worker(
+    deployment: DeploymentConfig | None, *, run_kind: str = "data_preparation"
+) -> bool:
     """Whether the run dispatches in a separate worker process.
 
     Kind-aware by design:
@@ -188,6 +198,26 @@ async def dispatch_and_wait(
     return final_status
 
 
+def _project_handoff(context: Any, project_id: ProjectId) -> ProjectDbHandoff | None:
+    """Claim the project database on behalf of the worker about to be spawned.
+
+    ``None`` when the app carries no deployment — bare test apps assemble a
+    launcher without one, and they have no real project files to protect.
+
+    A ``ProjectDbBusy`` here means somebody already owns this project, which is a
+    genuine refusal to start a second worker on it, so it propagates: the caller's
+    handler records the run as failed to spawn, which is exactly what happened.
+    """
+    deployment = getattr(context, "deployment", None)
+    if deployment is None:
+        return None
+    from ghsci.storage.duckdb.backend import _resolve_project_path
+
+    handoff = ProjectDbHandoff(_resolve_project_path(deployment, project_id))
+    handoff.acquire()
+    return handoff
+
+
 def fail_owned_run(
     backend: GlobalBackend,
     run_row: Any,
@@ -224,6 +254,21 @@ def fail_owned_run(
         cleanup()
 
 
+class PhaseProgressBackend(OrchestrationProgressBackend, Protocol):
+    """Where a workflow-driven phase reports progress.
+
+    Declared here rather than beside the storage ports because ``advance_now``
+    is not a storage concern — it is how the thing that owns the phase learns
+    the phase finished. Stated at all because this parameter was ``Any``, and
+    that is what let a progress backend missing a method the crash path needed
+    reach the supervisor unchecked.
+    """
+
+    def advance_now(self) -> None:
+        """Fire the owner's advancement hook, after a terminal write."""
+        ...
+
+
 @dataclass(frozen=True)
 class LaunchContext:
     """Everything launching a run needs from the application.
@@ -239,9 +284,22 @@ class LaunchContext:
     the one thing this architecture exists to prevent.
     """
 
-    worker_supervisor: Any
-    event_bus: Any = None
-    deployment: Any = None
+    worker_supervisor: WorkerSupervisor | None
+    """``None`` on an app assembled without one (a bare ``create_app``).
+
+    Optional rather than required because ``from_app_state`` tolerates a partial
+    test app, and typed rather than ``Any`` because the worker path is the one
+    place a missing method goes unnoticed — it runs on a reader thread, inside a
+    best-effort ``except``."""
+    event_bus: OrchestrationEventBus | None = None
+    deployment: DeploymentConfig | None = None
+    lineage_emitter: LineageEmitter | None = None
+    """The process's run-lineage emitter, shared by in-process phases.
+
+    Shared rather than rebuilt for the same reason ``event_bus`` is: there is
+    one per process, the composition root already built it, and a second one
+    would be a second open file appender writing the same stream. The
+    subprocess worker builds its own only because it cannot reach this one."""
 
     @classmethod
     def from_app_state(cls, state: Any) -> LaunchContext:
@@ -256,6 +314,7 @@ class LaunchContext:
             worker_supervisor=getattr(state, "worker_supervisor", None),
             event_bus=getattr(state, "event_bus", None),
             deployment=getattr(state, "deployment", None),
+            lineage_emitter=getattr(state, "lineage_emitter", None),
         )
 
 
@@ -269,7 +328,7 @@ def launch_run(
     build_job: Callable[[], Any],
     build_orch: Callable[[], tuple[Any, Any]],
     cleanup: Callable[[], None] | None = None,
-    progress_backend: Any | None = None,
+    progress_backend: PhaseProgressBackend | None = None,
 ) -> tuple[Any, Any, Any]:
     """Shared launch tail for the apply + indicator-run routes, so the two paths
     can never drift.
@@ -287,9 +346,6 @@ def launch_run(
     (in-process path). The worker handle-release, supervisor spawn, and
     best-effort failure marking are identical and owned here."""
     if use_worker:
-        # Release any cached project-DB handle so the worker can open the project
-        # DB read-write exclusively (DuckDB is single-writer/file).
-        backend.close_project_backend(project_id)
         # Same defensive read the rest of this module uses: a test app wired
         # with create_app(backend) has no deployment bound, and no ceiling is
         # the right default there rather than an arbitrary one.
@@ -300,27 +356,80 @@ def launch_run(
             else None
         )
         try:
-            handle = context.worker_supervisor.spawn(
-                build_job(),
-                # Where the worker's replayed events LAND. Distinct from
-                # ``backend``, which is used above for project-handle
-                # lifecycle: a workflow-driven phase reports progress to its
-                # phase run, and passing the global tier here would file the
-                # worker's whole DAG under the retired model instead.
-                backend=progress_backend or backend,
-                bus=context.event_bus,
-                timeout_s=_timeout_s,
-                # After the process is REAPED, not when it reports terminal.
-                # Between those two moments it still holds the project
-                # database's exclusive writer lock, and everything advancement
-                # does next needs that database — publication writes the marker
-                # into it, and the next phase opens it.
-                on_exit=(
-                    (lambda _handle: progress_backend.advance_now())
-                    if progress_backend is not None
-                    else None
-                ),
-            )
+            supervisor = context.worker_supervisor
+            if supervisor is None:
+                # Previously an AttributeError on ``None``, which reached the
+                # failure handler as the run's recorded reason. Naming it says
+                # what is actually wrong: this app was assembled without the
+                # thing that owns worker processes, so nothing could have run.
+                raise RuntimeError(
+                    "the subprocess path needs a worker supervisor; this app was "
+                    "assembled without one"
+                )
+            # Built BEFORE the handle is released: it needs no project database,
+            # and a job that fails to build should not have cost us the handle.
+            # NOTHING inside the claim below may open the project database.
+            job = build_job()
+            # The claim that closes the release-then-spawn window for good.
+            #
+            # Releasing the cached handle hands the project database to nobody
+            # until the worker opens it, and a read landing in that gap re-opens
+            # it read-write in the API and caches it — which is what then makes
+            # the worker's exclusive open fail and kills the ingest. `reserve`
+            # already made in-process readers wait, but only the ones that
+            # remembered to ask; this claim is a real cross-process lock, so a
+            # reader that never heard of the supervisor is refused too.
+            #
+            # It is taken BEFORE the handle is dropped and handed to the child by
+            # descriptor inheritance, so ownership is continuous from before we
+            # let go until after the worker is gone — and dies with the worker
+            # whatever kills it. See ProjectDbHandoff.
+            handoff = _project_handoff(context, project_id)
+            spawned = False
+            try:
+                with supervisor.reserve(job.run_id):
+                    # Release any cached project-DB handle so the worker can open
+                    # the project DB read-write exclusively (single-writer/file).
+                    backend.close_project_backend(project_id)
+                    handle = supervisor.spawn(
+                        job,
+                        # Where the worker's replayed events LAND. Distinct from
+                        # ``backend``, which is used above for project-handle
+                        # lifecycle: a workflow-driven phase reports progress to
+                        # its phase run, and passing the global tier here would
+                        # file the worker's whole DAG under the retired model.
+                        backend=progress_backend or backend,
+                        bus=context.event_bus,
+                        timeout_s=_timeout_s,
+                        # The claim travels to the child here. Python keeps no
+                        # object for an inherited descriptor, so the worker needs
+                        # to know nothing about it.
+                        inherit_fds=(
+                            (handoff.fd,)
+                            if handoff is not None and handoff.fd is not None
+                            else ()
+                        ),
+                        # After the process is REAPED, not when it reports
+                        # terminal. Between those two moments it still holds the
+                        # project database's exclusive writer lock, and everything
+                        # advancement does next needs that database — publication
+                        # writes the marker into it, and the next phase opens it.
+                        on_exit=(
+                            (lambda _handle: progress_backend.advance_now())
+                            if progress_backend is not None
+                            else None
+                        ),
+                    )
+                    spawned = True
+            finally:
+                if handoff is not None:
+                    # detach, NOT release. Both descriptors refer to one open file
+                    # description, so LOCK_UN here would drop the claim for the
+                    # running child too and silently reopen the race this exists
+                    # to close. On the failure branch nobody inherited it, so a
+                    # real release is both correct and necessary — leaving it held
+                    # would wedge the project until this process exits.
+                    handoff.detach() if spawned else handoff.release()
         except Exception as exc:
             fail_owned_run(backend, run_row, "worker_spawn", exc, cleanup=cleanup)
             raise

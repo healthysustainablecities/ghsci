@@ -27,7 +27,7 @@ from ghsci.settings.accessibility import SamplePointsConfig
 from ghsci.settings.metadata import (
     GHS_POP_R2022A_DATASET_METADATA,
     GTFS_GUAGUAS_2023_DATASET_METADATA,
-    OSM_DATASET_METADATA,
+    OSM_LAS_PALMAS_20230221_DATASET_METADATA,
 )
 from ghsci.settings.project_config import (
     CountryReference,
@@ -92,10 +92,9 @@ def las_palmas_example_config(
       v2 reads the raster natively (no warp) and carries each count intact, so it
       keeps that population. **v2 is the more accurate side.**
 
-      Measured, not asserted: replaying legacy's chain on its own lattice
-      reproduces **98 %** of its published population grid cell-for-cell (same
-      cell, same integer count) — see
-      ``data_parity/legacy_population_replication.py``. The CRS change itself
+      Measured, not asserted: replaying legacy's own warp chain on the lattice
+      GDAL picks for it reproduces **98 %** of its published population grid
+      cell-for-cell (same cell, same integer count). The CRS change itself
       cannot lose mass (Mollweide and EPSG:5635 are both equal-area; the warp
       costs ~0.4 %).
 
@@ -104,7 +103,7 @@ def las_palmas_example_config(
       **fixed**: boundary cells are now weighted by a geodesic
       ``analysis_region_overlap_fraction`` rather than admitted or rejected whole.
       Regional population is a coverage-weighted estimate under a uniform-within-cell
-      allocation assumption — see ``docs/parity/LAS_PALMAS_PARITY_2026-07-07.md``.
+      allocation assumption.
 
     - **Sample points** carry the published methodology's full filter set
       (grid clip + coincident dedup + open-space exclusion; the population
@@ -156,13 +155,14 @@ def las_palmas_example_config(
             ),
             # OSM is mandatory; Mode A on the bundled dated extract — the
             # uploads sandbox trusts exactly this file via
-            # ``bundled_data.example_asset_paths``. A preset-less source
-            # carries explicit metadata (ODbL attribution).
+            # ``bundled_data.example_asset_paths``. A preset-less source carries
+            # explicit metadata — the dated-snapshot record, not the generic OSM
+            # one, so the inventory dates and bounds THIS extract.
             osm=SourceSelection(
                 loader="osm_loader",
                 preset=None,
                 params={"source_path": str(bundled_data_path(LAS_PALMAS_OSM_PBF))},
-                metadata=OSM_DATASET_METADATA,
+                metadata=OSM_LAS_PALMAS_20230221_DATASET_METADATA,
             ),
             # GTFS: the published study's own Guaguas feed (bundled, retrieved
             # 2023-02-22), reduced over the SAME temporal window as the legacy

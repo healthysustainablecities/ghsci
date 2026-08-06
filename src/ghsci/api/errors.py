@@ -16,11 +16,6 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from ghsci.api.body import JsonParseError
-from ghsci.api.idempotency import (
-    IN_FLIGHT_RETRY_AFTER_S,
-    IdempotencyError,
-    IdempotencyKeyInFlight,
-)
 from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
@@ -177,6 +172,23 @@ class WorkflowUnavailableError(ProblemError):
     problem_detail = (
         "This server instance has no durable workflow control plane configured."
     )
+
+
+class InvalidIdempotencyKeyError(ProblemError):
+    """The key is not a UUID, so it cannot be relied on to be unique.
+
+    Rejected rather than accepted verbatim, because the failures a weak key
+    produces are silent ones. An empty header — what a client sends when it
+    templates the value and the variable is blank — is a *key*, not the absence
+    of one, so the client's next request replays the first workflow instead of
+    starting the run it asked for. Two callers on one project both using
+    ``retry`` collide the same way, one of them receiving a workflow it did not
+    create.
+    """
+
+    http_status = 400
+    problem_code = "invalid_idempotency_key"
+    problem_title = "Idempotency key is not a valid UUID"
 
 
 class IdempotencyKeyConflictError(ProblemError):
@@ -511,17 +523,30 @@ async def unknown_project_handler(request: Request, exc: Exception) -> JSONRespo
 
 
 async def project_in_use_handler(request: Request, exc: Exception) -> JSONResponse:
+    """409 for a project that is busy — naming *what* is busy.
+
+    The detail used to be a fixed sentence about "a run in progress", whichever
+    of the guards had fired. That was actively misleading when the thing holding
+    the project was an apply worker's file lease, or a stale row, and left the
+    operator nothing to act on. ``reason`` carries the specific answer (a named
+    workflow and phase, or the lease holder's PID and age); the sentence falls
+    back to the generic phrasing only when nothing more specific is known.
+
+    ``code`` stays ``conflict``: it is the stable machine-readable contract the
+    SPA and the e2e tests already read, and this change is about the human half.
+    """
     assert isinstance(exc, ProjectInUseError)
+    reason = exc.reason or "the project is in use"
     return _problem(
         request,
         status=409,
         code="conflict",
-        title="Run in progress",
+        title="Project busy",
         detail=(
-            "A run is in progress, so this operation (delete, reset, or "
-            "cleanup) cannot proceed; wait for it to finish or cancel it first."
+            f"This operation (delete, reset, or cleanup) cannot proceed: "
+            f"{reason}. Wait for it to finish, or cancel it first."
         ),
-        context={"project_id": str(exc)},
+        context={"project_id": str(exc), "reason": exc.reason or None},
     )
 
 
@@ -679,21 +704,6 @@ async def json_parse_error_handler(request: Request, exc: Exception) -> JSONResp
         title="Request body is not valid JSON",
         detail=str(exc),
     )
-
-
-async def idempotency_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, IdempotencyError)
-    response = _problem(
-        request,
-        status=exc.status,
-        code=exc.code,
-        title=exc.code.replace("_", " ").title(),
-        detail=str(exc),
-        context=exc.context or None,
-    )
-    if isinstance(exc, IdempotencyKeyInFlight):
-        response.headers["Retry-After"] = str(IN_FLIGHT_RETRY_AFTER_S)
-    return response
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:

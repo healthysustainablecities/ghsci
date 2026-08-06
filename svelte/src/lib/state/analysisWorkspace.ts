@@ -40,6 +40,11 @@ export type AnalysisWorkspace = {
 	 *  with must not disappear just because its output is momentarily withheld. */
 	readonly recomputing: boolean;
 	selectFamily(key: string | null): void;
+	/** Whether the indicator surface is painted. The selected indicator and its
+	 *  visibility are separate facts — hiding it is how you read the input layers
+	 *  it was computed from without losing your place in the catalog. */
+	readonly indicatorVisible: boolean;
+	setIndicatorVisible(visible: boolean): void;
 
 	// --- the readout ---------------------------------------------------------
 	readonly metricLabel: string;

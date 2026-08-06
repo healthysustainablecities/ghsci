@@ -7,7 +7,7 @@
 	import { oneDark } from '@codemirror/theme-one-dark';
 	import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 	import { evaluateYaml, makeValidator, type YamlResult } from './validate';
-	import type { ValidateFunction } from 'ajv/dist/2020';
+	import type { Validator } from '@cfworker/json-schema';
 
 	// Reusable CodeMirror 6 YAML editor with schema validation. Parse errors show
 	// inline (precise positions); the parsed value + schema diagnostics are emitted
@@ -28,10 +28,24 @@
 	let container: HTMLDivElement;
 	let view: EditorView | undefined;
 
-	// Compile the schema once per identity (the served schema is cached/stable).
-	let validate: ValidateFunction | null = null;
+	// Build the validator once per schema identity (the served schema is cached/stable).
+	//
+	// GUARDED because an unguarded throw here is not a local failure: Svelte runs this
+	// and `onMount` below as user effects in one flush, and a throw unwinds the rest of
+	// that flush. That is how ajv's CSP failure used to destroy the editor — the schema
+	// blew up, `onMount` never ran, and the page rendered with no CodeMirror at all.
+	// cfworker doesn't eval, so that specific cause is gone; the guard is what keeps ANY
+	// bad schema a degraded editor instead of a blank one.
+	let validate: Validator | null = null;
 	$effect(() => {
-		validate = schema ? makeValidator(schema) : null;
+		try {
+			validate = schema ? makeValidator(schema) : null;
+		} catch (e) {
+			// Degrade to parse-only linting. Client validation is advisory by contract
+			// (see ./validate) — the server's Pydantic model is the real gate.
+			console.error('Schema validator unavailable — editing without inline validation.', e);
+			validate = null;
+		}
 	});
 
 	function emit(text: string): void {
