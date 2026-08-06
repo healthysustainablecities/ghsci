@@ -78,6 +78,27 @@ export function phaseState(phase: { status: string; freshness?: string }): {
 const EXECUTING = new Set(['ready', 'running', 'cancelling']);
 const ABANDONED = new Set(['failed', 'cancelled']);
 
+/** Freshness values that mean there is no output on disk: never produced, or
+ *  produced and since invalidated. */
+const OUTPUTLESS = new Set(['unavailable', 'missing']);
+
+/** Whether a phase's duration is worth showing beside its status.
+ *
+ *  A duration answers "how long did this take?", which only means something if
+ *  the thing it took that long to make still exists. A phase keeps the
+ *  timestamps of whatever ran last even after its output is invalidated, so a
+ *  row reading "Not available" would trail the runtime of a build that is no
+ *  longer there — the two halves of the row contradicting each other.
+ *
+ *  Follows the same axis choice as {@link phaseState}: while a phase is
+ *  executing the duration is the live timer, and on a run that failed or was
+ *  cancelled it says how long it got before stopping. Both are facts about the
+ *  run rather than claims about an artefact, so both keep their clock. */
+export function showsDuration(phase: { status: string; freshness?: string }): boolean {
+	if (EXECUTING.has(phase.status) || ABANDONED.has(phase.status)) return true;
+	return !phase.freshness || !OUTPUTLESS.has(phase.freshness);
+}
+
 /** Elapsed run time as `m:ss`, or `h:mm:ss` once it has been going an hour.
  *
  * These phases routinely run for tens of minutes, so the hour field is not

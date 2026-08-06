@@ -11,6 +11,7 @@
 		phaseState,
 		runDuration,
 		runTimes,
+		showsDuration,
 		type WorkflowBarAction,
 		type WorkflowPhaseView
 	} from './model';
@@ -124,10 +125,12 @@
 						<span class={`hidden text-xs sm:inline ${conditionTextClass(state.condition)}`}>
 							{state.label}
 						</span>
-						{#if duration}
+						{#if duration && showsDuration(phase)}
 							<!-- Total run time of a finished phase. Same `runDuration` the
 								 inspector rows use, so the two never disagree. Muted and
-								 responsive-hidden alongside the status word it trails. -->
+								 responsive-hidden alongside the status word it trails.
+								 Hidden when the row is reporting that there is no output: a
+								 clock beside "Not available" times a build that is gone. -->
 							<span
 								class="text-muted-foreground/70 hidden text-xs tabular-nums sm:inline"
 								title={runTimes(phase)}
