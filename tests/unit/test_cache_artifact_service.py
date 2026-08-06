@@ -11,6 +11,7 @@ import pytest
 
 from ghsci.cache import CACHE_MANIFEST_NAME, ArtifactCache
 from ghsci.cache.maintenance import (
+    _filesystem_bytes,
     collect_shared_cache_garbage,
     enforce_shared_cache_budget,
 )
@@ -300,16 +301,26 @@ def test_startup_budget_prunes_oldest_managed_shared_artifact(tmp_path: Path) ->
             producer_version="1",
         )
 
+    # Physical accounting includes each generation's manifest and directory
+    # entries, not only the three payload bytes recorded in the catalog — and a
+    # directory entry is 96 bytes on APFS against 4096 on ext4. A hard-coded budget
+    # therefore encodes the filesystem it was written on: 600 evicts exactly one
+    # artifact on macOS and BOTH on Linux, where one artifact alone already exceeds
+    # it. Derive the budget from the measured size instead, so "big enough for one,
+    # too small for two" holds wherever the suite runs.
+    kept = _filesystem_bytes(root / ("f" * 64))
+    budget = kept + kept // 2
+
     plane = SqliteControlPlane(tmp_path / "global.sqlite")
     try:
-        # Physical accounting includes each generation's manifest and directory
-        # entries, not only the three payload bytes recorded in the catalog.
-        result = enforce_shared_cache_budget(root, plane.cache_catalog, max_bytes=600)
+        result = enforce_shared_cache_budget(
+            root, plane.cache_catalog, max_bytes=budget
+        )
     finally:
         plane.close()
 
-    assert result.bytes_before > 6
-    assert 0 < result.bytes_after <= 600
+    assert result.bytes_before > budget
+    assert 0 < result.bytes_after <= budget
     assert result.artifacts_removed == 1
     assert not (root / ("e" * 64)).exists()
     assert (root / ("f" * 64)).exists()
