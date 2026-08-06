@@ -1,6 +1,8 @@
 # Indicator Catalog (v1)
 
-This document explains the **methodology** behind the v1 indicators — what each family computes, which published choice is the default, and which alternatives are opt-in parameters. The roster itself (slug, grain, computation kind, unit, valid range, parameter model, declared inputs) is **generated from the registry** — see [Roster](#roster) below. Adding an `@indicator` updates this document by running `make gen-catalog`; there is no second list to keep in step, and `tests/unit/test_docs_parity.py` fails if the block is stale.
+This document explains the **methodology** behind the v1 indicators — what each family computes, which published choice is the default, and which alternatives are opt-in parameters.
+
+**There is deliberately no roster here.** Slug, grain, computation kind, unit, valid range, parameter model and declared inputs are all declared on `@indicator` and held by `indicator_registry`; a Markdown copy would be a second source of truth with nothing to enforce it, and it drifted (52 listed against 55 registered) for exactly that reason. See [Reading the roster](#reading-the-roster) for where to get the live list.
 
 The contributor surface (decorator signature, typed input DSL, kernel contract, anti-patterns) is in [`08_INDICATOR_AUTHORING.md`](08_INDICATOR_AUTHORING.md). The runtime model is in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md). The data model the inputs reference is in [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md).
 
@@ -30,16 +32,20 @@ Where the kernels live:
 > `AccessibilityLoader`). The access scores are **`composite`** consumers of these
 > producers via `IndicatorResultInput`.
 
-## Roster
+## Reading the roster
 
-Generated from `indicator_registry` — do not edit by hand.
+Ask the code, in whichever form suits the question:
 
-<!-- BEGIN GENERATED: indicator-roster (make gen-catalog) -->
-<!-- END GENERATED: indicator-roster -->
+| Question | Where |
+|---|---|
+| Which indicators exist, with units, bounds, parameter schemas and grains? | `GET /api/v1/catalog/metrics` — the registry projected as metric families (one conceptual indicator across its grains, with the preferred display grain) |
+| Which will *this* project compute, and which already have results? | `GET /api/v1/projects/{project_id}/indicators` — the same registry joined with computed status. Always readable, even while an indicator run holds the project DB |
+| The full specs in-process | `indicator_registry.all_specs()` after importing `ghsci.indicators.builtins`; `.to_manifest()` for the catalog-sync projection |
+| The kernels themselves | the modules in the table above |
 
-Reading the `Declared inputs` column: `alias=feature:<type>` is a `FeatureInput`, `obs:<attribute>@<type>` an `ObservationInput`, `attr:<attribute>@<type>` a `FeatureAttributeInput`, `result:<slug>` an `IndicatorResultInput`. A `→<grain>` suffix is that input's `grouped_by`; a trailing `?` marks `required=False`.
+The registry list is the app-wide catalog; **what a given project computes is a subset of it**. The planner's feasibility pass drops any chain whose declared inputs cannot be produced — a project with no GTFS feed leaves the whole transit-access chain unscheduled rather than writing null rows — and `indicators.disabled` removes slugs outright. Only the per-project endpoint answers "what will actually run here".
 
-Every `result:` edge names a slug in this same table, and every `feature:` / `obs:` leaf is produced by a loader documented in [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md) — that closure is what makes the catalog schedulable, and the planner enforces it rather than this document asserting it.
+Every `IndicatorResultInput` names a slug in the same registry, and every `FeatureInput` / `ObservationInput` leaf is produced by a loader documented in [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md). That closure is what makes the catalog schedulable, and the planner enforces it — this document asserting it would prove nothing.
 
 ## Method notes
 

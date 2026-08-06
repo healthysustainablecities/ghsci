@@ -14,7 +14,7 @@ This directory defines the target architecture for GHSCI's canonical spatial dat
 8. `08_INDICATOR_AUTHORING.md` - contributor surface: how to add or change an indicator.
 9. `09_INDICATOR_LIFECYCLE.md` - catalog sync, deprecation, validation surfaces.
 10. `10_INDICATOR_EXECUTION.md` - planner, worker, kernel, materialization, failure semantics.
-11. `11_INDICATOR_CATALOG.md` - canonical roster of v1 indicators (**55 slugs, one unified set, no `__legacy` twins**; legacy↔modern method is a per-slug parameter defaulted to the published methodology); every input traces to a producing loader or upstream indicator.
+11. `11_INDICATOR_CATALOG.md` - methodology behind the v1 indicators (**one unified set, no `__legacy` twins**; legacy↔modern method is a per-slug parameter defaulted to the published methodology). The roster itself is not duplicated in prose — read it from the registry or `GET /api/v1/catalog/metrics`.
 12. `12_ORCHESTRATION.md` - run model, task DAG, dispatch semantics, and the build-vs-buy rationale for executing **one phase**. Read together with [`adr/0003-server-owned-project-workflow.md`](../adr/0003-server-owned-project-workflow.md), which owns the layer above it (phase sequencing, durable workflow state, the HTTP surface) and supersedes this document's API-surface and SSE sections; doc 12's status table says which of its sections still stand.
 13. `13_REPORTS.md` - reports as a third typed-transformation kind (alongside loaders and indicators); localization first-class.
 14. `14_SCENARIO_ARCHITECTURE.md` - cross-cutting scenario story; v1 implements core scenario behavior; UX polish in Phase 9.
@@ -70,7 +70,7 @@ flowchart TD
 | `08_INDICATOR_AUTHORING.md` | Contributor-facing decorator surface, typed-input DSL, examples, anti-patterns |
 | `09_INDICATOR_LIFECYCLE.md` | Catalog sync algorithm, deprecation flow, validation surfaces |
 | `10_INDICATOR_EXECUTION.md` | Planner / worker / kernel contracts, materialization, failure semantics |
-| `11_INDICATOR_CATALOG.md` | Canonical roster of v1 indicators (53) with per-indicator inputs, producers, and decorator skeletons; coverage check that every input traces to a documented producer |
+| `11_INDICATOR_CATALOG.md` | Methodology behind the v1 indicators: what each family computes, which published choice is the default, which alternatives are opt-in parameters. Deliberately carries no roster — that lives in the registry |
 | `12_ORCHESTRATION.md` | Run + task DAG model, dispatch, status aggregation, API surface, OpenLineage at run level; v1 in-process reference implementation; refactoring plan for existing orchestrator code |
 | `13_REPORTS.md` | Reports as a typed transformation; `@report` decorator; multilingual rendering; reference benchmarks |
 | `15_TESTING.md` | Six-tier test architecture: decorator / kernel-unit / repository-contract / loader-integration / apply-smoke / data-quality |

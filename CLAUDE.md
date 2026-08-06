@@ -20,7 +20,7 @@ The full target architecture lives in [`docs/architecture/`](docs/architecture/)
 8. `08_INDICATOR_AUTHORING.md` — Pydantic IDL contract for `@indicator`
 9. `09_INDICATOR_LIFECYCLE.md` — catalog sync + validation surfaces
 10. `10_INDICATOR_EXECUTION.md` — planner / worker / kernel
-11. `11_INDICATOR_CATALOG.md` — indicator roster (5 families + accessibility producers)
+11. `11_INDICATOR_CATALOG.md` — indicator methodology (roster lives in the registry, not the doc)
 12. `12_ORCHESTRATION.md` — runs + tasks + DAG; SSE; cross-DB transaction policy
 13. `13_REPORTS.md` — `@report` decorator + multilingual rendering
 14. `14_SCENARIO_ARCHITECTURE.md` — scenarios; overlay model

@@ -5,7 +5,7 @@ This document is the **hub** for the indicator subsystem. It states the system-l
 - [`08_INDICATOR_AUTHORING.md`](08_INDICATOR_AUTHORING.md) — how to add or change an indicator (the contributor surface).
 - [`09_INDICATOR_LIFECYCLE.md`](09_INDICATOR_LIFECYCLE.md) — catalog sync, deprecation, validation surfaces.
 - [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md) — planner, worker, kernel, materialization, failure semantics.
-- [`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md) — canonical roster of v1 indicators (**55 slugs, one unified set, no `__legacy` twins**; the legacy↔modern method choice is a per-slug parameter defaulted to the published methodology); the per-family breakdown, per-indicator inputs and producers live there rather than being restated here.
+- [`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md) — methodology behind the v1 indicators (**one unified set, no `__legacy` twins**; the legacy↔modern method choice is a per-slug parameter defaulted to the published methodology): what each family computes and why each default is the published one. The roster — slugs, grains, units, inputs — is read from the registry rather than restated in prose anywhere.
 - [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md) — cross-cutting scenario story; v1 implements core behavior (data model, repository overlay, worker propagation, comparison endpoints).
 
 For canonical tables see [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md). For repository ports see [`03_STORAGE_ABSTRACTION.md`](03_STORAGE_ABSTRACTION.md). For vocabulary see [`01_TERMINOLOGY.md`](01_TERMINOLOGY.md). Do not redefine those terms here.
