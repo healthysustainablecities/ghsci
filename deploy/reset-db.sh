@@ -42,7 +42,7 @@ esac
 }
 
 echo "RESET GHSCI data under: $DATA_DIR"
-echo "  deletes: global.duckdb(+.wal), projects/, cache/, uploads/, scratch/"
+echo "  deletes: global.duckdb(+.wal), global.sqlite(+-wal,-shm), projects/, cache/, uploads/, scratch/"
 echo "  keeps:   $APP_DIR/.env, code, logs        (IRREVERSIBLE)"
 if [ "${1:-}" != "--yes" ] && [ "${1:-}" != "-y" ]; then
 	read -r -p 'Type RESET to proceed: ' ans
@@ -59,8 +59,16 @@ echo "==> wiping data"
 # Explicit paths (not a glob) so a surprise entry under DATA_DIR is never nuked.
 # Deleting contents leaves DATA_DIR itself (and its ghsci ownership) intact; the
 # service recreates the subdirs it needs on startup.
+# global.sqlite is the SQLite control plane (ADR 0003) — a second physical
+# database holding its own _migration ledger. Leaving it while replacing
+# global.duckdb is not a clean slate: a release that rewrote an already-applied
+# control_sqlite baseline hits MigrationChecksumMismatch on startup and the API
+# refuses to boot. WAL mode leaves -wal/-shm sidecars belonging to the same
+# generation, so they go with it.
 rm -rf \
 	"$DATA_DIR/global.duckdb" "$DATA_DIR/global.duckdb.wal" \
+	"$DATA_DIR/global.sqlite" "$DATA_DIR/global.sqlite-wal" \
+	"$DATA_DIR/global.sqlite-shm" \
 	"$DATA_DIR/projects" "$DATA_DIR/cache" "$DATA_DIR/uploads" "$DATA_DIR/scratch"
 
 echo "==> starting services (API rebuilds the DB + re-seeds the example)"
