@@ -898,22 +898,6 @@
           "description": "Drop weakly-connected components below this node count. ``None``\n(default) keeps whatever the largest-component / ``retain_all`` logic\nproduced.",
           "title": "Connection Threshold"
         },
-        "edge_filter_overrides": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Advanced: override the profile's pyrosm highway-exclude list. ``None``\nuses the profile default (``ghsci_pedestrian`` ships the legacy-parity\nlist that keeps ``cycleway``).",
-          "title": "Edge Filter Overrides"
-        },
         "intersection_count_tolerance_m": {
           "anyOf": [
             {
@@ -941,52 +925,9 @@
           "title": "Origin Model",
           "type": "string"
         },
-        "overpass_date": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "ISO-8601 timestamp/date to pin the Overpass snapshot \u2014 the strict\nreproducibility option: the same date always rebuilds the same network.\nSetting it disables the ``overpass_max_age_days`` freshness window. Only\nmeaningful when ``reader=\"overpass\"``.",
-          "title": "Overpass Date"
-        },
-        "overpass_filter_override": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Advanced: override the profile's Overpass-QL filter (overpass reader\nonly). ``None`` uses the profile default.",
-          "title": "Overpass Filter Override"
-        },
-        "overpass_max_age_days": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": 30,
-          "description": "Freshness window (days) for the Overpass-built network. Re-applies\nwithin a window reuse the cached graph; when the window rolls, the next\napply re-queries *current* Overpass data. ``None`` = never auto-refresh\n(the first build is reused until \"Refresh sources\" or a config change).\nIgnored when an explicit ``overpass_date`` is set (strict pin wins) or\nwhen ``reader=\"pyrosm\"`` (the PBF bytes are fingerprinted instead).",
-          "title": "Overpass Max Age Days",
-          "x-ui": {
-            "advanced": true
-          }
-        },
         "profile": {
           "default": "ghsci_pedestrian",
-          "description": "Travel mode the network is built for. Selects the OSM edge filter\n(which ways are traversable): ``ghsci_pedestrian`` (default) is the\npublished GHSCI methodology pedestrian network \u2014 the Boeing & Higgs 2022\ncustom Overpass filter, byte-identical to legacy v0 under the ``overpass``\nreader. ``walking`` / ``cycling`` / ``driving`` use the OSMnx (overpass\nreader) or pyrosm built-in filters for that mode.",
+          "description": "Travel mode the network is built for. Selects the OSM edge filter\n(which ways are traversable): ``ghsci_pedestrian`` (default) is the\npublished GHSCI methodology pedestrian network \u2014 the Boeing & Higgs 2022\ntag filter. ``walking`` / ``cycling`` / ``driving`` use versioned OSMnx\n2.1 tag semantics. Every profile is built from the same raw PBF path.",
           "enum": [
             "ghsci_pedestrian",
             "walking",
@@ -994,16 +935,6 @@
             "driving"
           ],
           "title": "Profile",
-          "type": "string"
-        },
-        "reader": {
-          "default": "overpass",
-          "description": "Network reader. ``overpass`` (default) queries the Overpass API via\nosmnx, matching the direct OSMnx network path. ``pyrosm`` reads\nOsmLoader's offline PBF \u2014 reproducible and airgap-friendly, but not\ngraph-identical to OSMnx/Overpass.",
-          "enum": [
-            "overpass",
-            "pyrosm"
-          ],
-          "title": "Reader",
           "type": "string"
         },
         "retain_all": {
@@ -1223,18 +1154,13 @@
       "$ref": "#/$defs/StreetNetworkConfig",
       "default": {
         "connection_threshold": null,
-        "edge_filter_overrides": null,
         "intersection_count_tolerance_m": 12.0,
         "origin_model": "street_sample_points",
-        "overpass_date": null,
-        "overpass_filter_override": null,
-        "overpass_max_age_days": 30,
         "profile": "ghsci_pedestrian",
-        "reader": "overpass",
         "retain_all": false,
         "simplify": true
       },
-      "description": "How the routable street network is built from OSM (travel-mode profile,\norigin model, topology tuning, reader). Replaces the former\n``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults\n(the published GHSCI pedestrian network)."
+      "description": "How the routable street network is built from OSM (travel-mode profile,\norigin model, and topology tuning). Replaces the former\n``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults\n(the published GHSCI pedestrian network)."
     },
     "target_year": {
       "maximum": 2100,

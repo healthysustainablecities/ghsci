@@ -103,10 +103,37 @@ const FRESHNESS_LABELS: Record<string, string> = {
 	failed: 'Stopped'
 };
 
+/** The imperative for the app's ONE run command, keyed by the same freshness axis
+ *  `freshnessLabel` reads (`AnalysisState.overall_status`).
+ *
+ *  Every surface that OFFERS the run says this. Surfaces that merely navigate to
+ *  it deliberately do not — see routes/projects/[project_id]/+page.svelte, where
+ *  five of seven branches point at Analysis without commanding anything.
+ *
+ *  No `running` entry, on purpose: while a workflow runs there is no run to
+ *  start (the bar shows Cancel), so a fallback here could only name a command
+ *  that is not being offered. */
+const RUN_COMMANDS: Record<string, string> = {
+	failed: 'Run again',
+	stale: 'Update analysis',
+	// Partially produced is a repair, not a first run — and it is the same repair
+	// `stale` asks for, exactly as `freshnessLabel` says the same thing about both.
+	incomplete: 'Update analysis',
+	// Never "Re-run analysis": `current` means the CONFIGURATION has not changed,
+	// and this command forces a full re-run through every descendant. The old
+	// wording promised a no-op the reconciler refuses to honour.
+	current: 'Re-run workflow'
+};
+
 /** A run's or task's own status. */
 export function runLabel(status: string | null | undefined): string {
 	if (!status) return '';
 	return RUN_LABELS[status] ?? status;
+}
+
+/** What the button that starts the workflow should say. See `RUN_COMMANDS`. */
+export function runCommandLabel(overallStatus: string | null | undefined): string {
+	return RUN_COMMANDS[overallStatus ?? ''] ?? 'Run analysis';
 }
 
 /** Whether an output is usable — `PhaseSummary.freshness` and every

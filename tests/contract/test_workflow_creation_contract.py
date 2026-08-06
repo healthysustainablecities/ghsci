@@ -168,7 +168,7 @@ def test_force_plans_everything_even_when_current(
         plane,
         registry,
         project,
-        force=True,
+        recompute_policy="always",
         states={DATA: _current(DATA), INDICATORS: _current(INDICATORS)},
     )
 
@@ -301,11 +301,11 @@ def test_a_created_workflow_is_immediately_advanceable(
     assert stored.status == "running"
 
 
-def test_refresh_rides_the_row_but_never_the_plan(
+def test_source_update_mode_rides_the_row_but_never_the_plan(
     plane: SqliteControlPlane, registry: Any, project: str
 ) -> None:
-    """'Refresh sources' intent is execution-only: it reaches the executor
-    (loader cache bypass) via the durable row, while phase selection and the
+    """Source-update intent is execution-only: it reaches the executor via the
+    durable row, while phase selection and the
     planning fingerprint stay identical to a non-refresh request — otherwise a
     refresh would permanently change the published fingerprint and every later
     non-refresh run would read stale."""
@@ -313,13 +313,29 @@ def test_refresh_rides_the_row_but_never_the_plan(
         plane,
         registry,
         project,
-        refresh=True,
+        source_update_mode="check_for_updates",
         states={DATA: _stale(DATA), INDICATORS: _stale(INDICATORS)},
     )
 
     stored = plane.workflow.get_workflow(workflow.id)
     assert stored is not None
-    assert stored.force_refresh is True
-    assert stored.force is False, "refresh does not widen the scope"
+    assert stored.source_update_mode == "check_for_updates"
+    assert stored.recompute_policy == "if_changed", "source checks do not widen scope"
     baseline_keys = [p.phase_key for p in phases]
     assert baseline_keys == [DATA, INDICATORS]
+
+
+def test_force_redownload_is_stored_as_the_canonical_source_policy(
+    plane: SqliteControlPlane, registry: Any, project: str
+) -> None:
+    workflow, _ = _create(
+        plane,
+        registry,
+        project,
+        source_update_mode="force_redownload",
+        states={DATA: _stale(DATA), INDICATORS: _stale(INDICATORS)},
+    )
+
+    stored = plane.workflow.get_workflow(workflow.id)
+    assert stored is not None
+    assert stored.source_update_mode == "force_redownload"

@@ -145,7 +145,7 @@ class ExecutorSettings(BaseModel):
     background thread in the API process.
 
     Default ``True``: the apply loads a heavy, fragile native stack
-    (DuckDB-spatial, GDAL, GEOS, PROJ, pyrosm, rasterio, Arrow) and writes the
+    (DuckDB-spatial, GDAL, GEOS, PROJ, PyOsmium, OSMnx, rasterio, Arrow) and writes the
     project DuckDB; running it in-process alongside concurrent Explore reads
     caused native heap corruption that crashed the whole server. Isolating it in
     a subprocess means a worker crash only fails that run. The worker owns the
@@ -351,6 +351,14 @@ class CacheSettings(BaseModel):
     """Root for ``file`` backends. Derived from ``storage.data_dir`` unless set
     explicitly. Must be a persistent path (not ``/tmp``). Disposable."""
 
+    loader_max_bytes: int = Field(default=21_474_836_480, ge=536_870_912)
+    """Maximum catalog-managed Tier-1 loader payloads (default 20 GiB).
+
+    Enforced at startup and periodically under per-artifact leases. Oldest
+    accessed source artifacts are removed first; derived project artifacts and
+    active-run files are never part of this budget.
+    """
+
     geocoding: CacheNamespacePolicy = CacheNamespacePolicy(
         backend="file", ttl_s=604_800
     )
@@ -439,8 +447,19 @@ class DeploymentConfig(BaseSettings):
 
     @model_validator(mode="after")
     def _derive_cache_dir_from_data_dir(self) -> "DeploymentConfig":
-        """Keep ``storage.data_dir`` the single storage knob: place the cache
-        under ``<data_dir>/cache`` unless ``cache.dir`` was set explicitly."""
+        """Keep ``storage.data_dir`` the single storage-root knob.
+
+        Cache and file-lineage paths follow it unless an operator explicitly
+        configured either path.  In particular, the lineage default must not be
+        CWD-relative: releases and containers commonly have a read-only working
+        directory, and an offline reset of a relocated data tree must not leave
+        application-owned lineage files behind elsewhere.
+        """
         if "dir" not in self.cache.model_fields_set:
             self.cache.dir = self.storage.data_dir / "cache"
+        if (
+            self.lineage.transport == "file"
+            and "file_path" not in self.lineage.model_fields_set
+        ):
+            self.lineage.file_path = self.storage.data_dir / "logs" / "openlineage"
         return self

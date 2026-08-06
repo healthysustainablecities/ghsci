@@ -40,7 +40,6 @@ export type {
 export { OSM_METADATA } from './project/types';
 export {
 	DEFAULT_INTERSECTION_TOLERANCE_M,
-	DEFAULT_OVERPASS_MAX_AGE_DAYS,
 	defaultProjectDraft,
 	defaultStreetNetwork,
 	defaultOriginThreshold,

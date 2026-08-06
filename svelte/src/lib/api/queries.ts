@@ -7,7 +7,7 @@
 // Adding a cached read = one factory here. Queries are gated to `browser` so
 // nothing fetches during SSR.
 import { browser } from '$app/environment';
-import { createQuery } from '@tanstack/svelte-query';
+import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
@@ -18,6 +18,19 @@ import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
 // runtime cycle). Every field but `kind` is optional, so an in-progress region
 // still fits.
 export type RegionInput = ProjectDraftConfig['region'];
+
+// Project discovery is the application's entry gate and talks to a local API.
+// It must fail visibly when that API is unavailable: without a deadline, a dev
+// proxy whose upstream died during startup can leave the home page pending
+// forever. Eight seconds is generous for this tiny local read while keeping the
+// recovery path responsive. Callers may also cancel it (TanStack does on
+// unmount); AbortSignal.any preserves both cancellation reasons.
+const PROJECT_LIST_TIMEOUT_MS = 8_000;
+
+function projectListSignal(callerSignal?: AbortSignal): AbortSignal {
+	const deadline = AbortSignal.timeout(PROJECT_LIST_TIMEOUT_MS);
+	return callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline;
+}
 
 /** The actual region-preview fetch. Extracted so it can be unit-tested for
  *  dedup independently of component rendering. */
@@ -68,16 +81,27 @@ export function regionPreviewQuery(region: () => RegionInput | null) {
 
 /** Imperative fetch of all projects — shared by projectsQuery and callers that need
  *  the list on demand (e.g. queryClient.ensureQueryData before opening the example). */
-export async function fetchProjects() {
-	return unwrap(await api.GET('/api/v1/projects'));
+export async function fetchProjects(signal?: AbortSignal) {
+	return unwrap(
+		await api.GET('/api/v1/projects', {
+			signal: projectListSignal(signal)
+		})
+	);
 }
 
 /** All projects — powers the selector. Short stale time; invalidated on create. */
+export function projectsQueryOptions() {
+	return queryOptions({
+		queryKey: queryKeys.projects(),
+		retry: false,
+		queryFn: ({ signal }) => fetchProjects(signal)
+	});
+}
+
 export function projectsQuery() {
 	return createQuery(() => ({
-		queryKey: queryKeys.projects(),
-		enabled: browser,
-		queryFn: fetchProjects
+		...projectsQueryOptions(),
+		enabled: browser
 	}));
 }
 

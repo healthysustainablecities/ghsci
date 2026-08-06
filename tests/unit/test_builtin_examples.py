@@ -126,7 +126,7 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
                     scope="required",
                     start_phase=None,
                     target_phase="data_preparation",
-                    force=False,
+                    recompute_policy="if_changed",
                     stop_after_phase=False,
                     status="succeeded",
                     config_snapshot_id=str(snap.id),

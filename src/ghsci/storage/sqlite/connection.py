@@ -96,4 +96,27 @@ def translate_error(exc: sqlite3.Error) -> Exception:
     return exc
 
 
-__all__ = ["is_lock_error", "open_connection", "open_in_memory", "translate_error"]
+def close_connection(con: sqlite3.Connection) -> None:
+    """Checkpoint, serialize, close, and release lock bookkeeping safely."""
+
+    from ghsci.storage.sqlite.transaction import forget_connection, serialization_lock
+
+    with serialization_lock(con):
+        try:
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception:  # noqa: BLE001 - close is idempotent and best effort
+            pass
+        try:
+            con.close()
+        except Exception:  # noqa: BLE001 - idempotent close
+            pass
+    forget_connection(con)
+
+
+__all__ = [
+    "close_connection",
+    "is_lock_error",
+    "open_connection",
+    "open_in_memory",
+    "translate_error",
+]

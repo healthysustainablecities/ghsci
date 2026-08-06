@@ -32,7 +32,7 @@ def _deployment(tmp_path: Path) -> DeploymentConfig:
                 "uploads_dir": str(tmp_path / "uploads"),
             },
             # Pin the lineage dir under tmp so the storage walk stays deterministic
-            # (its default, ``logs/openlineage``, is CWD-relative).
+            # (the default follows ``storage.data_dir``).
             "lineage": {"transport": "file", "file_path": str(tmp_path / "logs")},
         }
     )

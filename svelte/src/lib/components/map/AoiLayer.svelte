@@ -19,11 +19,13 @@
 	// Results frames + draws the real analysis boundary only.
 	let {
 		projectId,
+		version = null,
 		showBuffer = true,
 		enabled = true,
 		fallbackGeometry = null
 	}: {
 		projectId: string;
+		version?: string | null;
 		showBuffer?: boolean;
 		/** Skip the fetch. The geojson endpoint 409s while a SUBPROCESS holds the
 		 *  project DB (i.e. all of data preparation), so asking during a rebuild is
@@ -38,7 +40,8 @@
 	const features = layerGeojsonQuery(
 		() => projectId,
 		() => 'region',
-		() => enabled
+		() => enabled,
+		() => version
 	);
 
 	// The fallback gets its OWN source and layer ids, and that is not cosmetic.

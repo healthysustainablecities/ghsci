@@ -62,7 +62,7 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
 
   lineage: LineageSettings           # OpenLineage emission
     transport                        Literal["file", "http"] = "file"
-    file_path                        Path | None         = "logs/openlineage"
+    file_path                        Path | None         = "<storage.data_dir>/logs/openlineage"
     endpoint_url                     AnyUrl | None       = None   # used when transport="http"
     emit_per_task                    bool                = False  # per-step events
                                                                   # (per ingestion_run +
@@ -570,8 +570,8 @@ ProjectDocumentation
 #   osmnx_intersection_tolerance_m -> accessibility.intersection_count_tolerance_m
 #       (legacy used it only for the intersection *count*, rebuild_graph=False;
 #        the routing graph is never consolidated)
-#   pedestrian_network_filter      -> street_network.edge_filter_overrides /
-#                                     overpass_filter_override
+#   pedestrian_network_filter      -> a versioned profile in
+#                                     network_profiles.NETWORK_PROFILES
 # (soft_threshold_slope is an indicator-kernel parameter, not project config.)
 ```
 

@@ -84,9 +84,31 @@ test('project settings links to the settings workspace and highlights every sett
 		.toHaveAttribute('aria-current', 'page');
 });
 
+test('the project name is a link to that project’s Overview', async () => {
+	pageState.url.pathname = '/projects/p1/settings/network';
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	// The Overview needs a labelled address in the chrome. The brand cannot be it:
+	// it points at `/`, which resolves through the resume pointer — the last project
+	// opened in ANY tab, not the one this address names.
+	await expect
+		.element(screen.getByRole('link', { name: 'Alpha City' }))
+		.toHaveAttribute('href', '/projects/p1');
+	expect(screen.getByRole('link', { name: 'Alpha City' }).query()).not.toHaveAttribute(
+		'aria-current'
+	);
+});
+
+test('the project name is marked current on the Overview itself', async () => {
+	pageState.url.pathname = '/projects/p1';
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByRole('link', { name: 'Alpha City' }))
+		.toHaveAttribute('aria-current', 'page');
+});
+
 test('the project switcher opens and lists the other projects', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('button', { name: /switch project/i }).click();
 	await expect.element(screen.getByText('Beta City')).toBeInTheDocument();
 	await expect.element(screen.getByText(/^beta$/i)).not.toBeInTheDocument();
 });
@@ -94,7 +116,7 @@ test('the project switcher opens and lists the other projects', async () => {
 test('switching project navigates to the same section under the new project', async () => {
 	pageState.url.pathname = '/projects/p1/settings/network';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('button', { name: /switch project/i }).click();
 	await screen.getByRole('menuitem', { name: /beta city/i }).click();
 	expect(goto).toHaveBeenCalledWith('/projects/p2/settings/network');
 	// The address IS the switch. Opening the project here instead raced the project
@@ -106,21 +128,21 @@ test('switching project navigates to the same section under the new project', as
 test('switching from the Overview stays on the Overview', async () => {
 	pageState.url.pathname = '/projects/p1';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('button', { name: /switch project/i }).click();
 	await screen.getByRole('menuitem', { name: /beta city/i }).click();
 	expect(goto).toHaveBeenCalledWith('/projects/p2');
 });
 
 test('selecting the project already in the address is a no-op', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('button', { name: /switch project/i }).click();
 	await screen.getByRole('menuitem', { name: /alpha city/i }).click();
 	expect(goto).not.toHaveBeenCalled();
 });
 
 test('project menu exposes explicit switch and create actions', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('button', { name: /switch project/i }).click();
 	await expect
 		.element(screen.getByRole('menuitem', { name: /switch project/i }))
 		.toBeInTheDocument();
@@ -131,14 +153,14 @@ test('project menu exposes explicit switch and create actions', async () => {
 
 test('"New project…" routes to project creation', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('button', { name: /switch project/i }).click();
 	await screen.getByRole('menuitem', { name: /new project/i }).click();
 	expect(goto).toHaveBeenCalledWith('/?new-project');
 });
 
 test('"Close project" clears the open project and returns to the selector', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('button', { name: /switch project/i }).click();
 	await expect
 		.element(screen.getByRole('menuitem', { name: /close project/i }))
 		.toBeInTheDocument();

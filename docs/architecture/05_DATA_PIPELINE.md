@@ -41,7 +41,7 @@ Every geospatial operation in the pipeline binds to a named, well-maintained lib
 | Geometry algebra | **shapely 2.x** | Vectorized GEOS operations; Python spatial-algebra standard. |
 | GeoParquet write/read | **geopandas + pyarrow** (WKB encoding per GeoParquet 1.0/1.1 default) | GeoParquet 1.1 (OGC, May 2024) is the columnar geospatial standard. WKB is the universally-supported encoding; GeoArrow encoding is opt-in for 1.1-aware readers and remains a v2 option once ecosystem support is uniform. |
 | CRS transforms | **pyproj** | PROJ-bindings; the Python CRS library. |
-| OSM PBF reading | **pyrosm** for bulk reads + **osmnx** for graph extraction | pyrosm is 4–10× faster than osmnx for full-extract reads; osmnx remains the standard for pedestrian-network graph cleaning. |
+| OSM network reading | **pyosmium** for sparse, reference-complete PBF extraction + **OSMnx** for graph semantics | Streaming extraction keeps memory proportional to the acquisition area; OSMnx remains the single graph-normalization engine. |
 | Network analysis | **rustworkx** | Rust-backed graph algorithms; ~10–50× faster than NetworkX for shortest-path ops. Apache 2.0; IBM/Qiskit-maintained. |
 | Zonal statistics | **exactextract** | Pixel-area-weighted overlap; the geospatial standard for accurate raster-vector aggregation (used by WorldPop, UN OCHA, USGS). Avoids the centroid-only / pixel-count errors of naïve approaches. |
 | GTFS parsing + validation | **gtfs-kit** | See [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md#multi-step-external-loader-gtfsloader). |
@@ -241,17 +241,24 @@ Rules:
   a durable root (the per-project `artifact_dir`, surviving scratch cleanup) in
   a directory keyed by a content hash of everything that determines its bytes,
   so re-runs never silently overwrite **and** an unchanged input skips the
-  conversion entirely. The OSM implementation (`OsmLoader.standardize`) keys on
-  `sha256(raw_sha · tags_filter · keep_all_tags · aoi_bbox)[:16]`:
+  conversion entirely. Before GeoParquet conversion, `OsmLoader` also publishes
+  one reference-complete prepared PBF for large inputs. Its identity depends
+  only on the raw bytes, exact acquisition bbox, and extractor version, so a tag
+  change can rebuild GeoParquet without repeating geographic extraction:
 
   ```text
+  <artifact_dir>/prepared/<key16>/prepared.osm.pbf
+  <artifact_dir>/prepared/<key16>/prepared-osm.json
   <artifact_dir>/standardized/<key16>/osm.parquet
   ```
 
-  When that file already exists, QuackOSM is **not** re-run — the prior parse is
-  reused (avoids the "PBF tax"), the same way `fetch_raw` reuses the downloaded
-  PBF and `NetworkLoader` reuses its graph artifact. A scratch fallback applies
-  when no durable root is plumbed.
+  The prepared manifest records raw/prepared SHA-256, exact requested and source
+  bounds, snapshot timestamp, completeness strategy, extractor version, and byte
+  counts. Both QuackOSM and `NetworkLoader` consume that same validated PBF.
+  Corrupt, mismatched, or missing prepared artifacts fail closed. There is no
+  raw-PBF compatibility path: every `NetworkLoader` run consumes the typed
+  `prepared_osm` contract. When the GeoParquet exists, QuackOSM is not re-run.
+  A scratch fallback applies when no durable root is plumbed.
 - `catalog.file_asset` registration of **Standardized** files is part of the
   target design but **not yet wired** in v1 (see the `CuratedWriteBatch` status
   note below) — the durable on-disk content-addressing above is what provides
@@ -527,7 +534,7 @@ public_open_space|leisure=park OR landuse=recreation_ground OR leisure=garden|po
 | Column | Type | Notes |
 |---|---|---|
 | `category` | str | Snake_case category slug; becomes `<category>` in observation keys (`distance_to_nearest_<category>_m`). Validated against the `produces_observation_keys` declaration. |
-| `osm_filter` | str | Overpass-QL-style tag filter; supports `tag=value`, `tag=*`, `OR`, `AND`, `NOT`. Parsed by `pyrosm` / `osmnx` filter parser. |
+| `osm_filter` | str | Overpass-QL-style tag filter used by the applicable OSM feature loader. Network filters are versioned profiles, not free-form reader overrides. |
 | `geometry_kinds` | csv list | Subset of `point,line,polygon`; rows whose geometry kind is not listed are dropped. |
 | `min_area_m2` | float | Polygons below this area are dropped (computed in the project's `metric_crs`). Empty = no minimum. |
 | `notes` | str | Free text; not consumed by code. |

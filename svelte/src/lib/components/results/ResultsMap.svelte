@@ -451,6 +451,7 @@
 	{#if regionFallback}
 		<AoiLayer
 			{projectId}
+			version={manifestVersion}
 			showBuffer={false}
 			enabled={regionFetchable}
 			fallbackGeometry={regionFallbackGeometry}

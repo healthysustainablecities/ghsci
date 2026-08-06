@@ -580,7 +580,29 @@ def clear_downloads(deployment: DeploymentConfig | None) -> None:
     next apply re-downloads. No-op without a deployment."""
     if deployment is None:
         return
-    _clear_dir_contents(Path(deployment.cache.dir))
+    cache_root = Path(deployment.cache.dir)
+    _clear_dir_contents(cache_root)
+
+    # Keep the SQLite control plane consistent with the filesystem mutation.
+    # Without this, ordinary reruns would retain stale source selections after
+    # the operator explicitly asked to clear downloaded inputs.
+    from ghsci.storage.sqlite.connection import open_connection
+    from ghsci.storage.sqlite.migrations import MigrationRunner
+    from ghsci.storage.sqlite.repositories.cache_catalog import (
+        SqliteCacheCatalogRepository,
+    )
+    from ghsci.storage.sqlite.transaction import forget_connection
+
+    connection = open_connection(Path(deployment.storage.data_dir) / "global.sqlite")
+    migrations = Path(__file__).resolve().parents[1] / "migrations/v1/control_sqlite"
+    MigrationRunner(connection).apply_directory(migrations)
+    try:
+        SqliteCacheCatalogRepository(connection).forget_payloads_under(
+            str(cache_root.resolve())
+        )
+    finally:
+        connection.close()
+        forget_connection(connection)
 
 
 def clear_scratch(deployment: DeploymentConfig | None) -> None:

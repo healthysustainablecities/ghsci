@@ -1,10 +1,8 @@
 """Tier 2 — NetworkLoader graph-building pipeline.
 
-Exercises the simplify / prune / project / geoparquet / sentinel
-chain by monkeypatching ``_read_pbf_to_gdfs`` to return synthetic
-nodes + edges GeoDataFrames. Pyrosm + a real PBF is reserved for
-slice 4's contract test (which monkeypatches at the same seam to
-keep the suite hermetic)."""
+Exercises persistence, expectations, caching, and sentinel contracts with a
+synthetic canonical OSMnx graph. Real PBF extraction has focused tests in
+``test_osm_network_extract.py``."""
 
 from __future__ import annotations
 
@@ -14,7 +12,6 @@ from typing import Any
 from uuid import uuid4
 
 import geopandas as gpd
-import pandas as pd
 import pytest
 import shapely.geometry as sg
 import shapely.wkb
@@ -24,9 +21,17 @@ from ghsci.loaders.builtins.network import (
     NetworkExpectations,
     NetworkLoader,
     NetworkLoaderParams,
+    _network_pbf_from_upstream,
 )
+from ghsci.loaders.builtins.osm_assets import PreparedOsmAsset, sha256_file
+from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionManifest
 from ghsci.loaders.result import LoaderRunResult
-from ghsci.loaders.types import CuratedWriteBatch, LoaderContext, RawAsset
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    LoaderContext,
+    RawAsset,
+    StandardizedAsset,
+)
 from ghsci.storage.errors import ExpectationSuiteFailed
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -42,12 +47,9 @@ def _net_params(**kw: Any) -> NetworkLoaderParams:
     resolver-owned ``target_crs`` (set from the project ``metric_crs`` in
     production) so call sites only specify the knobs they exercise.
 
-    Also defaults to the pyrosm reader and ``apply_osmnx_simplify=False``:
-    the synthetic minimal fixtures here exercise the mocked PBF seam on raw
-    topology, and ``simplify_graph`` would collapse them. Production defaults
-    are asserted separately."""
+    The synthetic minimal fixtures use raw topology; production defaults are
+    asserted separately."""
     kw.setdefault("target_crs", "EPSG:3857")
-    kw.setdefault("pbf_reader", "pyrosm")
     kw.setdefault("apply_osmnx_simplify", False)
     return NetworkLoaderParams(**kw)
 
@@ -165,9 +167,37 @@ def _make_region_upstream() -> tuple[LoaderRunResult, sg.Polygon]:
     )
 
 
-def _make_osm_upstream(pbf_path: Path) -> LoaderRunResult:
+def _make_osm_upstream(
+    pbf_path: Path, *, prepared_exists: bool = True
+) -> LoaderRunResult:
     from ghsci.loaders.decorator import LoaderSpec
 
+    pbf_path.parent.mkdir(parents=True, exist_ok=True)
+    if prepared_exists:
+        pbf_path.touch()
+    content_sha256 = sha256_file(pbf_path) if prepared_exists else "0" * 64
+    source_id = DataSourceId(uuid4())
+    ingestion_run_id = IngestionRunId(uuid4())
+    prepared = PreparedOsmAsset(
+        path=pbf_path,
+        content_sha256=content_sha256,
+        raw_content_sha256=content_sha256,
+        requested_bounds=None,
+        source_bounds=None,
+        source_replication_timestamp=None,
+        extractor_version="test",
+        completeness_strategy="source_passthrough",
+        input_bytes=pbf_path.stat().st_size if prepared_exists else 0,
+        output_bytes=pbf_path.stat().st_size if prepared_exists else 0,
+        seeded_nodes=None,
+    )
+    standardized = StandardizedAsset(
+        path=pbf_path.with_suffix(".parquet"),
+        contract="vector_v1",
+        source_id=source_id,
+        ingestion_run_id=ingestion_run_id,
+        metadata_json={"prepared_osm": prepared.model_dump(mode="json")},
+    )
     return LoaderRunResult(
         loader_cls=type("FakeOsm", (), {}),
         spec=LoaderSpec(
@@ -176,17 +206,123 @@ def _make_osm_upstream(pbf_path: Path) -> LoaderRunResult:
             transformation_steps=["raw_fetch"],
             standardized_contract="vector_v1",
         ),
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=ingestion_run_id,
         batch=CuratedWriteBatch(),
         applied={},
         raw_asset=RawAsset(
             path=pbf_path,
-            content_sha256="0" * 64,
-            source_id=DataSourceId(uuid4()),
-            ingestion_run_id=IngestionRunId(uuid4()),
+            content_sha256=content_sha256,
+            source_id=source_id,
+            ingestion_run_id=ingestion_run_id,
             original_name=pbf_path.name,
         ),
+        standardized_asset=standardized,
     )
+
+
+def _make_prepared_osm_upstream(
+    tmp_path: Path,
+    *,
+    requested_bounds: tuple[float, float, float, float] = (12.0, 44.0, 13.0, 46.0),
+) -> tuple[LoaderRunResult, PreparedOsmAsset]:
+    raw_path = tmp_path / "raw.osm.pbf"
+    prepared_path = tmp_path / "prepared.osm.pbf"
+    raw_path.write_bytes(b"raw-source")
+    prepared_path.write_bytes(b"prepared-source")
+    raw_sha = sha256_file(raw_path)
+    prepared = PreparedOsmAsset(
+        path=prepared_path,
+        content_sha256=sha256_file(prepared_path),
+        raw_content_sha256=raw_sha,
+        requested_bounds=requested_bounds,
+        source_bounds=(10.0, 40.0, 15.0, 50.0),
+        source_replication_timestamp="2026-08-06T00:00:00Z",
+        extractor_version="test",
+        completeness_strategy="complete_references_depth_2",
+        input_bytes=raw_path.stat().st_size,
+        output_bytes=prepared_path.stat().st_size,
+        seeded_nodes=10,
+    )
+    result = _make_osm_upstream(raw_path)
+    assert result.raw_asset is not None
+    raw_asset = result.raw_asset.model_copy(update={"content_sha256": raw_sha})
+    standardized = StandardizedAsset(
+        path=tmp_path / "osm.parquet",
+        contract="vector_v1",
+        source_id=raw_asset.source_id,
+        ingestion_run_id=raw_asset.ingestion_run_id,
+        metadata_json={"prepared_osm": prepared.model_dump(mode="json")},
+    )
+    return (
+        result.model_copy(
+            update={
+                "raw_asset": raw_asset,
+                "standardized_asset": standardized,
+            }
+        ),
+        prepared,
+    )
+
+
+@pytest.mark.unit
+def test_network_resolves_validated_prepared_pbf(tmp_path: Path) -> None:
+    upstream, prepared = _make_prepared_osm_upstream(tmp_path)
+    resolved, metadata = _network_pbf_from_upstream(
+        upstream,
+        raw_sha256=upstream.raw_asset.content_sha256,
+        required_bounds=(12.1, 44.1, 12.9, 45.9),
+    )
+    assert resolved == prepared
+    assert metadata is not None
+    assert metadata.bounds == prepared.requested_bounds
+
+
+@pytest.mark.unit
+def test_network_requires_prepared_pbf_contract(tmp_path: Path) -> None:
+    upstream = _make_osm_upstream(tmp_path / "raw.osm.pbf")
+    assert upstream.standardized_asset is not None
+    without_contract = upstream.model_copy(
+        update={
+            "standardized_asset": upstream.standardized_asset.model_copy(
+                update={"metadata_json": {}}
+            )
+        }
+    )
+    with pytest.raises(ValueError, match="missing required 'prepared_osm'"):
+        _network_pbf_from_upstream(
+            without_contract,
+            raw_sha256=without_contract.raw_asset.content_sha256,
+            required_bounds=(12.1, 44.1, 12.9, 45.9),
+        )
+
+
+@pytest.mark.unit
+def test_network_rejects_corrupt_prepared_pbf_without_raw_fallback(
+    tmp_path: Path,
+) -> None:
+    upstream, prepared = _make_prepared_osm_upstream(tmp_path)
+    prepared.path.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="Prepared OSM artifact is invalid"):
+        _network_pbf_from_upstream(
+            upstream,
+            raw_sha256=upstream.raw_asset.content_sha256,
+            required_bounds=(12.1, 44.1, 12.9, 45.9),
+        )
+
+
+@pytest.mark.unit
+def test_network_rejects_prepared_pbf_with_insufficient_coverage(
+    tmp_path: Path,
+) -> None:
+    upstream, _ = _make_prepared_osm_upstream(
+        tmp_path, requested_bounds=(12.2, 44.2, 12.8, 45.8)
+    )
+    with pytest.raises(ValueError, match="does not cover"):
+        _network_pbf_from_upstream(
+            upstream,
+            raw_sha256=upstream.raw_asset.content_sha256,
+            required_bounds=(12.1, 44.1, 12.9, 45.9),
+        )
 
 
 # ---------------------------------------------------------------------
@@ -224,17 +360,44 @@ def test_params_accept_none_for_optional_pruning() -> None:
 
 @pytest.fixture
 def patched_loader(monkeypatch: pytest.MonkeyPatch) -> NetworkLoader:
-    """A NetworkLoader whose ``_read_pbf_to_gdfs`` returns the
-    synthetic walking network — the rest of the pipeline (compose,
-    prune, project, pickle, sentinel) runs unchanged."""
+    """A NetworkLoader whose expensive PBF build returns a synthetic graph."""
     loader = NetworkLoader()
 
-    def _fake_read(
-        self: NetworkLoader, **_: Any
-    ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-        return _synthetic_walking_network()
+    def _fake_build(
+        self: NetworkLoader, *, params: NetworkLoaderParams, target_crs: str, **_: Any
+    ) -> tuple[Any, NetworkExtractionManifest]:
+        import networkx as nx
+        import osmnx as ox
 
-    monkeypatch.setattr(NetworkLoader, "_read_pbf_to_gdfs", _fake_read)
+        nodes, edges = _synthetic_walking_network()
+        graph = ox.graph_from_gdfs(nodes, edges)
+        if not params.retain_all:
+            largest = max(nx.weakly_connected_components(graph), key=len)
+            graph = graph.subgraph(largest).copy()
+        if params.connection_threshold is not None:
+            kept: set[Any] = set()
+            for component in nx.weakly_connected_components(graph):
+                if len(component) >= params.connection_threshold:
+                    kept.update(component)
+            graph = graph.subgraph(kept).copy()
+        graph = ox.project_graph(graph, to_crs=target_crs)
+        manifest = NetworkExtractionManifest(
+            extractor_version="test",
+            filter_version="test",
+            filter_sha256="0" * 64,
+            source_bounds=(12.0, 44.0, 13.0, 46.0),
+            source_replication_timestamp=None,
+            required_bounds=(12.0, 44.0, 13.0, 46.0),
+            seeded_nodes=6,
+            selected_nodes=6,
+            selected_ways=5,
+            source_bytes=1,
+            source_passes=3,
+            xml_bytes=1,
+        )
+        return graph, manifest
+
+    monkeypatch.setattr(NetworkLoader, "_build_graph", _fake_build)
     return loader
 
 
@@ -407,7 +570,7 @@ def test_missing_raw_asset_raises_clear_error(
 ) -> None:
     """Defense-in-depth: if upstream OsmLoader didn't propagate a
     raw_asset (runner contract bug), surface a clear error pointing
-    at the broken contract instead of crashing later in pyrosm."""
+    at the broken contract instead of crashing later in graph construction."""
     region_upstream, _ = _make_region_upstream()
     from ghsci.loaders.decorator import LoaderSpec
 
@@ -433,19 +596,21 @@ def test_missing_raw_asset_raises_clear_error(
 
 
 @pytest.mark.unit
-def test_missing_pbf_file_raises_clear_error(
+def test_missing_prepared_pbf_file_raises_clear_error(
     tmp_path: Path, patched_loader: NetworkLoader
 ) -> None:
     region_upstream, _ = _make_region_upstream()
-    osm_upstream = _make_osm_upstream(tmp_path / "definitely_not_there.pbf")
-    # Note: we deliberately do NOT touch the path.
+    osm_upstream = _make_osm_upstream(
+        tmp_path / "definitely_not_there.pbf", prepared_exists=False
+    )
 
     ctx = _make_ctx(
         work_dir=tmp_path,
         params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
     )
-    with pytest.raises(FileNotFoundError, match="raw PBF"):
+    with pytest.raises(ExpectationSuiteFailed) as exc:
         patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+    assert exc.value.context["error_code"] == "osm_prepared_artifact_invalid"
 
 
 @pytest.mark.unit
@@ -456,22 +621,12 @@ def test_empty_graph_fires_expectation_suite_failed(
     streets) MUST fail loud with ExpectationSuiteFailed and a
     structured error_code, not silently land an empty pickle."""
 
-    def _empty_read(
-        self: NetworkLoader, **_: Any
-    ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-        empty_nodes = gpd.GeoDataFrame(
-            pd.DataFrame(columns=["osmid", "x", "y", "geometry", "street_count"]),
-            geometry="geometry",
-            crs="EPSG:4326",
-        ).set_index("osmid")
-        empty_edges = gpd.GeoDataFrame(
-            pd.DataFrame(columns=["u", "v", "key", "osmid", "geometry", "length"]),
-            geometry="geometry",
-            crs="EPSG:4326",
-        ).set_index(["u", "v", "key"])
-        return empty_nodes, empty_edges
+    def _empty_build(self: NetworkLoader, **_: Any) -> tuple[Any, Any]:
+        import networkx as nx
 
-    monkeypatch.setattr(NetworkLoader, "_read_pbf_to_gdfs", _empty_read)
+        return nx.MultiDiGraph(crs="EPSG:3857"), None
+
+    monkeypatch.setattr(NetworkLoader, "_build_graph", _empty_build)
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     osm_upstream.raw_asset.path.touch()
@@ -554,221 +709,6 @@ def test_apply_osmnx_simplify_default_is_true() -> None:
     production default."""
     p = NetworkLoaderParams(feature_type_id=str(uuid4()), target_crs="EPSG:3857")
     assert p.apply_osmnx_simplify is True
-
-
-@pytest.mark.unit
-def test_prepare_for_osmnx_assigns_unique_parallel_edge_keys() -> None:
-    nodes = gpd.GeoDataFrame(
-        [
-            {"id": 1, "lon": 7.0, "lat": 45.0, "geometry": sg.Point(7.0, 45.0)},
-            {"id": 2, "lon": 7.1, "lat": 45.1, "geometry": sg.Point(7.1, 45.1)},
-        ],
-        geometry="geometry",
-        crs="EPSG:4326",
-    )
-    edges = gpd.GeoDataFrame(
-        [
-            {
-                "u": 1,
-                "v": 2,
-                "osmid": 10,
-                "length": 10.0,
-                "geometry": sg.LineString([(7.0, 45.0), (7.1, 45.1)]),
-            },
-            {
-                "u": 1,
-                "v": 2,
-                "osmid": 11,
-                "length": 11.0,
-                "geometry": sg.LineString([(7.0, 45.0), (7.05, 45.08), (7.1, 45.1)]),
-            },
-        ],
-        geometry="geometry",
-        crs="EPSG:4326",
-    )
-
-    _nodes, prepared_edges = NetworkLoader._prepare_for_osmnx(nodes, edges)
-
-    assert prepared_edges.index.names == ["u", "v", "key"]
-    assert prepared_edges.index.is_unique
-    assert list(prepared_edges.index.get_level_values("key")) == [0, 1]
-
-
-@pytest.mark.unit
-def test_apply_osmnx_simplify_true_invokes_simplify_graph(
-    tmp_path: Path,
-    patched_loader: NetworkLoader,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The gate is wired: setting ``apply_osmnx_simplify=True`` calls
-    ``osmnx.simplify_graph`` exactly once during graph construction.
-    The synthetic 4-node square has no degree-2 chain to collapse,
-    so node count is unchanged — the test asserts the call happened,
-    not the topology shape (covered by parity tests)."""
-    import osmnx as ox
-
-    call_count = {"n": 0}
-    real_simplify = ox.simplify_graph
-
-    def _spy(graph, *args, **kwargs):  # type: ignore[no-untyped-def]
-        call_count["n"] += 1
-        return real_simplify(graph, *args, **kwargs)
-
-    monkeypatch.setattr(ox, "simplify_graph", _spy)
-
-    region_upstream, _ = _make_region_upstream()
-    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
-    osm_upstream.raw_asset.path.touch()
-
-    ctx = _make_ctx(
-        work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()),
-            apply_osmnx_simplify=True,
-        ).model_dump(),
-    )
-    patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
-    assert call_count["n"] == 1
-
-
-@pytest.mark.unit
-def test_apply_osmnx_simplify_false_skips_simplify_graph(
-    tmp_path: Path,
-    patched_loader: NetworkLoader,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The gate is wired the other way: with ``apply_osmnx_simplify=False``
-    the simplify call is skipped."""
-    import osmnx as ox
-
-    called = {"n": 0}
-
-    def _spy(*args, **kwargs):  # type: ignore[no-untyped-def]
-        called["n"] += 1
-        return ox.simplify_graph(*args, **kwargs)
-
-    monkeypatch.setattr(ox, "simplify_graph", _spy)
-
-    region_upstream, _ = _make_region_upstream()
-    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
-    osm_upstream.raw_asset.path.touch()
-
-    ctx = _make_ctx(
-        work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()),
-            apply_osmnx_simplify=False,
-        ).model_dump(),
-    )
-    patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
-    assert called["n"] == 0
-
-
-def _overpass_synthetic_graph() -> Any:
-    """Minimal osmnx-compatible graph a fake ``graph_from_polygon`` returns:
-    2 connected nodes with x/y attrs (project_graph needs them) in 4326."""
-    import networkx as nx
-
-    g = nx.MultiDiGraph(crs="EPSG:4326")
-    g.add_node(1, x=12.500, y=45.000)
-    g.add_node(2, x=12.501, y=45.000)
-    g.add_edge(1, 2, 0, length=78.6)
-    return g
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("simplify_flag", [True, False])
-def test_overpass_reader_simplifies_inside_graph_from_polygon(
-    monkeypatch: pytest.MonkeyPatch,
-    simplify_flag: bool,
-) -> None:
-    """Legacy graph-parity regression (osmnx simplify ordering).
-
-    The overpass path must pass ``apply_osmnx_simplify`` INTO
-    ``ox.graph_from_polygon`` — osmnx simplifies the +500 m-buffered
-    download and then truncates WITHOUT re-simplifying, deliberately
-    retaining boundary degree-2 nodes. It must NEVER run the external
-    ``ox.simplify_graph`` afterwards: post-truncation simplify collapses
-    those boundary nodes and breaks node/edge parity with legacy v0."""
-    import osmnx as ox
-
-    captured: dict[str, Any] = {}
-
-    def fake_graph_from_polygon(polygon: Any, **kwargs: Any) -> Any:
-        captured.update(kwargs)
-        return _overpass_synthetic_graph()
-
-    external_simplify_calls = {"n": 0}
-
-    def _spy(*args: Any, **kwargs: Any) -> Any:
-        external_simplify_calls["n"] += 1
-        return args[0]
-
-    monkeypatch.setattr(ox, "graph_from_polygon", fake_graph_from_polygon)
-    monkeypatch.setattr(ox, "simplify_graph", _spy)
-
-    graph = NetworkLoader()._build_graph(
-        pbf_path=None,
-        region_polygon=sg.box(12.490, 44.990, 12.510, 45.010),
-        params=_net_params(
-            feature_type_id=str(uuid4()),
-            pbf_reader="overpass",
-            apply_osmnx_simplify=simplify_flag,
-        ),
-        target_crs="EPSG:3857",
-    )
-
-    assert captured["simplify"] is simplify_flag
-    assert external_simplify_calls["n"] == 0
-    assert graph.number_of_nodes() == 2
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("osmnx_cache_dir", "expect_use_cache"),
-    [(Path("/managed/cache/osmnx"), True), (None, False)],
-)
-def test_overpass_osmnx_cache_honours_kill_switch_and_restores(
-    monkeypatch: pytest.MonkeyPatch,
-    osmnx_cache_dir: Path | None,
-    expect_use_cache: bool,
-) -> None:
-    """A managed cache dir points osmnx at ``cache.dir/osmnx`` (persistent caching
-    on); ``None`` (no managed root / ``cache.enabled=False``) turns caching OFF
-    WITHOUT overriding ``cache_folder``. ``ox.settings`` is restored either way."""
-    import osmnx as ox
-
-    seen: dict[str, Any] = {}
-
-    def fake_graph_from_polygon(polygon: Any, **kwargs: Any) -> Any:
-        seen["cache_folder"] = ox.settings.cache_folder
-        seen["use_cache"] = ox.settings.use_cache
-        return _overpass_synthetic_graph()
-
-    monkeypatch.setattr(ox, "graph_from_polygon", fake_graph_from_polygon)
-    before_folder = ox.settings.cache_folder
-    before_use = ox.settings.use_cache
-
-    NetworkLoader()._build_graph(
-        pbf_path=None,
-        region_polygon=sg.box(12.490, 44.990, 12.510, 45.010),
-        params=_net_params(
-            feature_type_id=str(uuid4()),
-            pbf_reader="overpass",
-            apply_osmnx_simplify=False,
-        ),
-        target_crs="EPSG:3857",
-        osmnx_cache_dir=osmnx_cache_dir,
-    )
-
-    assert seen["use_cache"] is expect_use_cache
-    if osmnx_cache_dir is not None:
-        assert seen["cache_folder"] == str(osmnx_cache_dir)
-    else:
-        assert seen["cache_folder"] == before_folder  # not overridden when disabled
-    # Process-global settings restored after the call.
-    assert ox.settings.cache_folder == before_folder
-    assert ox.settings.use_cache == before_use
 
 
 @pytest.mark.unit
@@ -885,78 +825,3 @@ def test_region_record_ref_mismatch_raises_clear_error(
     )
     with pytest.raises(ValueError, match="nonexistent_region"):
         patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
-
-
-@pytest.mark.unit
-def test_read_overpass_serializes_settings_mutation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``ox.settings.overpass_settings`` is process-global: the
-    mutate → query → restore sequence must run under
-    ``_OVERPASS_SETTINGS_LOCK`` (same discipline as ``_PYROSM_CONF_LOCK``)
-    so a concurrent run can't observe a transient ``[date:...]`` pin, and
-    the snapshot must be restored afterwards."""
-    import networkx as nx
-    import osmnx as ox
-
-    from ghsci.loaders.builtins import network as network_module
-
-    seen: dict[str, Any] = {}
-
-    def fake_graph_from_polygon(polygon: Any, **kwargs: Any) -> nx.MultiDiGraph:
-        seen["locked"] = network_module._OVERPASS_SETTINGS_LOCK.locked()
-        seen["settings"] = ox.settings.overpass_settings
-        return nx.MultiDiGraph(crs="EPSG:4326")
-
-    monkeypatch.setattr(ox, "graph_from_polygon", fake_graph_from_polygon)
-    saved = ox.settings.overpass_settings
-
-    NetworkLoader()._read_overpass_to_graph(
-        region_polygon=sg.box(12.49, 44.99, 12.51, 45.01),
-        osmnx_network_type="walk",
-        custom_filter=None,
-        retain_all=False,
-        overpass_date="2023-01-01",
-        simplify=True,
-    )
-    assert seen["locked"] is True
-    assert '[date:"2023-01-01"]' in seen["settings"]
-    # The pin must keep osmnx's substitution placeholders (legacy _03 does):
-    # {timeout} — attic queries are slow, no hardcoded short timeout — and
-    # {maxsize} for the server memory hint.
-    assert "[timeout:{timeout}]" in seen["settings"]
-    assert seen["settings"].endswith("{maxsize}")
-    assert ox.settings.overpass_settings == saved  # snapshot restored
-    assert not network_module._OVERPASS_SETTINGS_LOCK.locked()  # released
-
-
-@pytest.mark.unit
-def test_reproject_edge_geoms_handles_mixed_crs_state() -> None:
-    """osmnx.project_graph can leave edges MIXED — some already rebuilt in dst_crs
-    from the projected nodes, some still in src_crs (4326). A single-sample heuristic
-    double-projects the already-projected ones (metres treated as degrees → inf), the
-    real cause of the disconnected Turin network. Per-edge detection must leave BOTH
-    finite and in projected space."""
-    import math
-
-    import networkx as nx
-
-    g = nx.MultiDiGraph(crs="EPSG:4326")
-    # Still in EPSG:4326 (Turin lon/lat) — must be reprojected.
-    g.add_edge(1, 2, 0, geometry=sg.LineString([(7.66, 45.06), (7.67, 45.07)]))
-    # ALREADY in EPSG:32632 (Turin metres ~396 k) — must be left untouched; the old
-    # single-sample code would re-project this and overflow it to inf.
-    g.add_edge(
-        2,
-        3,
-        0,
-        geometry=sg.LineString([(396_000.0, 4_990_000.0), (397_000.0, 4_991_000.0)]),
-    )
-
-    NetworkLoader._reproject_edge_geoms(g, src_crs="EPSG:4326", dst_crs="EPSG:32632")
-
-    for _u, _v, data in g.edges(data=True):
-        for x, y in data["geometry"].coords:
-            assert math.isfinite(x) and math.isfinite(y), f"non-finite coord {x},{y}"
-            # Both edges end up in projected (metric) space — |easting| ≫ 180.
-            assert abs(x) > 180

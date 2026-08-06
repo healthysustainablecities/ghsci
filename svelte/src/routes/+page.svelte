@@ -6,12 +6,12 @@
 	// an address of its own (`/projects/{id}`), so this route has one job — and the
 	// localStorage pointer demotes from "the open project" to a resume hint used
 	// only here, which is what lets two tabs hold two different projects.
-	import { goto, replaceState } from '$app/navigation';
+	import { afterNavigate, goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
 	import { queryKeys } from '$lib/api/queryKeys';
-	import { catalogEnumsQuery, fetchProjects } from '$lib/api/queries';
+	import { projectsQueryOptions } from '$lib/api/queries';
 	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
 	import { projectPath } from '$lib/nav/paths';
 	import { readPointer } from '$lib/stores/project/persistence';
@@ -25,27 +25,29 @@
 	let deleteError = $state<string | null>(null);
 	let projectSelectorMode = $state<'switch' | 'create'>('switch');
 
-	// Warm the catalog-enums cache so the config forms load instantly later.
-	catalogEnumsQuery();
-
 	const queryClient = useQueryClient();
 
 	// Resume: with a pointer and no explicit project-management intent, go straight
 	// to the project the user last had open. This is the ONLY consumer of the
 	// pointer now — every other surface reads the id from the URL.
-	$effect(() => {
+	let initialIntentHandled = false;
+	afterNavigate(() => {
+		if (initialIntentHandled) return;
+		initialIntentHandled = true;
 		const managing =
 			page.url.searchParams.has('projects') ||
 			page.url.searchParams.has('new-project') ||
 			page.url.searchParams.has('example');
-		if (managing) return;
-		const pointer = readPointer();
-		if (pointer) goto(projectPath(pointer), { replaceState: true });
-	});
+		if (!managing) {
+			const pointer = readPointer();
+			if (pointer) void goto(projectPath(pointer), { replaceState: true });
+			return;
+		}
 
-	// The top bar lands here with an explicit project-management intent. Consume the
-	// one-shot param so a reload doesn't re-open the picker.
-	$effect(() => {
+		// The top bar lands here with an explicit project-management intent. Consume
+		// the one-shot param so a reload doesn't re-open the picker. Navigation APIs
+		// are only valid after the client router has mounted; an eager effect here
+		// threw before the projects query could settle and left the page loading.
 		if (page.url.searchParams.has('new-project')) {
 			projectSelectorMode = 'create';
 			replaceState('/', {});
@@ -57,7 +59,7 @@
 			// not a view). Consume the one-shot before opening so a reload can't
 			// re-trigger it.
 			replaceState('/', {});
-			void openExample();
+			void openExampleSafely();
 		}
 	});
 
@@ -70,12 +72,20 @@
 		else selectorError = res.message;
 	}
 
+	// Create lands on the Overview, exactly as `openProject` does — one destination
+	// after opening a project, not two. It used to deep-link into
+	// `settings/region?onboarding=1`, which dropped the user mid-hierarchy on a page
+	// with no way back and no way on: the checklist, the readiness count and the
+	// single next action all live on the Overview, and the create flow skipped them.
+	// A new project is 3/4 complete (the form supplies name/country/year, the draft
+	// defaults supply the sources), so the Overview names Region as the one gap and
+	// links straight to it. The `?onboarding=1` flag was never read by anything.
 	async function createProject(input: ProjectCreateInput) {
 		selectorError = null;
 		const res = await projectStore.create(input);
 		if (res.ok) {
 			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
-			await goto(`${projectPath(projectStore.id, 'settings/region')}?onboarding=1`);
+			await goto(projectPath(projectStore.id));
 		} else selectorError = res.message;
 	}
 
@@ -86,10 +96,7 @@
 	// correctly mints it.
 	async function openExample() {
 		selectorError = null;
-		const list = await queryClient.ensureQueryData({
-			queryKey: queryKeys.projects(),
-			queryFn: fetchProjects
-		});
+		const list = await queryClient.ensureQueryData(projectsQueryOptions());
 		const row = list.find((p) => p.codename === LAS_PALMAS_CODENAME);
 		const existing = row
 			? { id: row.project_id, name: row.name, codename: row.codename }
@@ -99,6 +106,14 @@
 			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 			await goto(projectPath(projectStore.id));
 		} else selectorError = res.message;
+	}
+
+	async function openExampleSafely() {
+		try {
+			await openExample();
+		} catch (error) {
+			selectorError = error instanceof Error ? error.message : String(error);
+		}
 	}
 
 	async function deleteProject(id: string, name: string) {
@@ -119,7 +134,7 @@
 	error={selectorError}
 	onOpenProject={openProject}
 	onCreateProject={createProject}
-	onOpenExample={openExample}
+	onOpenExample={openExampleSafely}
 	onDeleteProject={deleteProject}
 />
 

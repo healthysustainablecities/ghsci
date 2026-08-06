@@ -30,10 +30,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
 
-# Must match the keys of ``ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES``
-# (enforced by tests). Defined here independently so the settings layer does not
-# import the loaders layer.
-NetworkProfile = Literal["ghsci_pedestrian", "walking", "cycling", "driving"]
+from ghsci.domain import NetworkProfile
 
 # Where accessibility origins come from. ``street_sample_points`` = the GHSCI
 # method (Liu et al. 2022): points interpolated along the network. ``grid`` =
@@ -52,9 +49,8 @@ class StreetNetworkConfig(BaseModel):
     """Travel mode the network is built for. Selects the OSM edge filter
     (which ways are traversable): ``ghsci_pedestrian`` (default) is the
     published GHSCI methodology pedestrian network — the Boeing & Higgs 2022
-    custom Overpass filter, byte-identical to legacy v0 under the ``overpass``
-    reader. ``walking`` / ``cycling`` / ``driving`` use the OSMnx (overpass
-    reader) or pyrosm built-in filters for that mode."""
+    tag filter. ``walking`` / ``cycling`` / ``driving`` use versioned OSMnx
+    2.1 tag semantics. Every profile is built from the same raw PBF path."""
 
     origin_model: OriginModel = "street_sample_points"
     """Where accessibility origins come from. ``street_sample_points``
@@ -82,37 +78,6 @@ class StreetNetworkConfig(BaseModel):
     """Drop weakly-connected components below this node count. ``None``
     (default) keeps whatever the largest-component / ``retain_all`` logic
     produced."""
-
-    reader: Literal["overpass", "pyrosm"] = "overpass"
-    """Network reader. ``overpass`` (default) queries the Overpass API via
-    osmnx, matching the direct OSMnx network path. ``pyrosm`` reads
-    OsmLoader's offline PBF — reproducible and airgap-friendly, but not
-    graph-identical to OSMnx/Overpass."""
-
-    overpass_date: str | None = None
-    """ISO-8601 timestamp/date to pin the Overpass snapshot — the strict
-    reproducibility option: the same date always rebuilds the same network.
-    Setting it disables the ``overpass_max_age_days`` freshness window. Only
-    meaningful when ``reader="overpass"``."""
-
-    overpass_max_age_days: PositiveInt | None = Field(
-        default=30, json_schema_extra={"x-ui": {"advanced": True}}
-    )
-    """Freshness window (days) for the Overpass-built network. Re-applies
-    within a window reuse the cached graph; when the window rolls, the next
-    apply re-queries *current* Overpass data. ``None`` = never auto-refresh
-    (the first build is reused until "Refresh sources" or a config change).
-    Ignored when an explicit ``overpass_date`` is set (strict pin wins) or
-    when ``reader="pyrosm"`` (the PBF bytes are fingerprinted instead)."""
-
-    edge_filter_overrides: list[str] | None = None
-    """Advanced: override the profile's pyrosm highway-exclude list. ``None``
-    uses the profile default (``ghsci_pedestrian`` ships the legacy-parity
-    list that keeps ``cycleway``)."""
-
-    overpass_filter_override: str | None = None
-    """Advanced: override the profile's Overpass-QL filter (overpass reader
-    only). ``None`` uses the profile default."""
 
     intersection_count_tolerance_m: PositiveFloat | None = Field(
         default=12.0, json_schema_extra={"x-ui": {"advanced": True}}

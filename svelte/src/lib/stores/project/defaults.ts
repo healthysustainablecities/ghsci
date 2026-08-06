@@ -99,7 +99,6 @@ function defaultDraftSources(): ProjectDraftConfig['sources'] {
 /** Backend defaults mirrored once — the editor's toggle-restore and seed
  *  logic reuse these instead of re-stating the literals. */
 export const DEFAULT_INTERSECTION_TOLERANCE_M = 12.0;
-export const DEFAULT_OVERPASS_MAX_AGE_DAYS = 30;
 
 /** Default street-network settings (GHSCI pedestrian, published methodology;
  *  standard simplified routable graph). */
@@ -110,8 +109,6 @@ export function defaultStreetNetwork(): StreetNetwork {
 		simplify: true,
 		retain_all: false,
 		connection_threshold: null,
-		reader: 'overpass',
-		overpass_max_age_days: DEFAULT_OVERPASS_MAX_AGE_DAYS,
 		intersection_count_tolerance_m: DEFAULT_INTERSECTION_TOLERANCE_M
 	};
 }

@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from multiprocessing import get_context
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from ghsci.cache import CACHE_MANIFEST_NAME, ArtifactCache
+from ghsci.cache.maintenance import (
+    collect_shared_cache_garbage,
+    enforce_shared_cache_budget,
+)
+from ghsci.storage.sqlite.backend import SqliteControlPlane
+
+pytestmark = pytest.mark.unit
+
+
+def _process_cache_build(
+    catalog: str,
+    landing: str,
+    marker: str,
+    entered,
+    release,
+    errors,
+    force: bool,
+    calling,
+) -> None:
+    try:
+        cache = ArtifactCache(Path(catalog))
+
+        def build(staging: Path) -> None:
+            with Path(marker).open("a") as stream:
+                stream.write("built\n")
+            entered.set()
+            release.wait(10)
+            (staging / "data.bin").write_bytes(b"one")
+
+        calling.set()
+        cache.get_or_build(
+            Path(landing),
+            ["data.bin"],
+            build,
+            artifact_key="d" * 64,
+            artifact_kind="test",
+            producer="test",
+            producer_version="1",
+            force=force,
+        )
+    except BaseException as exc:  # pragma: no cover - asserted in parent
+        errors.put(repr(exc))
+
+
+def test_manifest_hit_skips_builder_and_records_member_digest(tmp_path: Path) -> None:
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    landing = tmp_path / "objects" / "artifact"
+    calls = 0
+
+    def build(staging: Path) -> None:
+        nonlocal calls
+        calls += 1
+        (staging / "data.bin").write_bytes(b"payload")
+
+    first = cache.get_or_build(
+        landing,
+        ["data.bin"],
+        build,
+        artifact_key="a" * 64,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+    second = cache.get_or_build(
+        landing,
+        ["data.bin"],
+        build,
+        artifact_key="a" * 64,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+
+    assert calls == 1
+    assert first.root_path == second.root_path
+    assert second.outcome == "hit"
+    assert (first.root_path / CACHE_MANIFEST_NAME).is_file()
+    assert cache.member_sha256("a" * 64, "data.bin") == (
+        "239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5"
+    )
+
+
+def test_size_corruption_is_repaired_on_read(tmp_path: Path) -> None:
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    landing = tmp_path / "objects" / "artifact"
+    builds = 0
+
+    def build(staging: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (staging / "data.bin").write_bytes(b"healthy")
+
+    kwargs = dict(
+        artifact_key="b" * 64,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+    first = cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+    (first.root_path / "data.bin").write_bytes(b"broken-and-a-different-size")
+    repaired = cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+
+    assert builds == 2
+    assert repaired.outcome == "repaired"
+    assert repaired.root_path != first.root_path
+    assert (repaired.root_path / "data.bin").read_bytes() == b"healthy"
+
+
+def test_unpublished_generation_is_never_adopted(tmp_path: Path) -> None:
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    landing = tmp_path / "objects" / "artifact"
+    builds = 0
+
+    def build(staging: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (staging / "data.bin").write_bytes(f"payload-{builds}".encode())
+
+    publish = cache._repo.publish_artifact  # noqa: SLF001 - fault-injection seam
+
+    def crash_before_catalog_commit(record) -> None:
+        raise RuntimeError("simulated crash before catalog publication")
+
+    cache._repo.publish_artifact = crash_before_catalog_commit  # type: ignore[method-assign]  # noqa: SLF001
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        cache.get_or_build(
+            landing,
+            ["data.bin"],
+            build,
+            artifact_key="9" * 64,
+            artifact_kind="test",
+            producer="test",
+            producer_version="1",
+        )
+    cache._repo.publish_artifact = publish  # type: ignore[method-assign]  # noqa: SLF001
+
+    artifact = cache.get_or_build(
+        landing,
+        ["data.bin"],
+        build,
+        artifact_key="9" * 64,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+
+    assert builds == 2
+    assert (artifact.root_path / "data.bin").read_bytes() == b"payload-2"
+    assert (
+        len([path for path in landing.iterdir() if not path.name.startswith(".")]) == 2
+    )
+
+
+def test_threads_singleflight_one_builder(tmp_path: Path) -> None:
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    landing = tmp_path / "objects" / "artifact"
+    entered = threading.Event()
+    release = threading.Event()
+    calls = 0
+    errors: list[BaseException] = []
+
+    def build(staging: Path) -> None:
+        nonlocal calls
+        calls += 1
+        entered.set()
+        release.wait(5)
+        (staging / "data.bin").write_bytes(b"one")
+
+    def run() -> None:
+        try:
+            cache.get_or_build(
+                landing,
+                ["data.bin"],
+                build,
+                artifact_key="c" * 64,
+                artifact_kind="test",
+                producer="test",
+                producer_version="1",
+            )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    first = threading.Thread(target=run)
+    second = threading.Thread(target=run)
+    first.start()
+    assert entered.wait(5)
+    second.start()
+    release.set()
+    first.join(10)
+    second.join(10)
+
+    assert errors == []
+    assert calls == 1
+
+
+def test_processes_singleflight_through_sqlite_lease(tmp_path: Path) -> None:
+    ctx = get_context("spawn")
+    catalog = str(tmp_path / "global.sqlite")
+    landing = str(tmp_path / "objects" / "artifact")
+    marker = str(tmp_path / "builds.txt")
+    entered = ctx.Event()
+    release = ctx.Event()
+    errors = ctx.Queue()
+    first_calling = ctx.Event()
+    second_calling = ctx.Event()
+
+    first = ctx.Process(
+        target=_process_cache_build,
+        args=(catalog, landing, marker, entered, release, errors, False, first_calling),
+    )
+    second = ctx.Process(
+        target=_process_cache_build,
+        args=(
+            catalog,
+            landing,
+            marker,
+            entered,
+            release,
+            errors,
+            False,
+            second_calling,
+        ),
+    )
+    first.start()
+    assert entered.wait(10)
+    second.start()
+    assert second_calling.wait(10)
+    time.sleep(0.3)
+    release.set()
+    first.join(15)
+    second.join(15)
+
+    assert first.exitcode == 0
+    assert second.exitcode == 0
+    assert errors.empty()
+    assert Path(marker).read_text().splitlines() == ["built"]
+
+
+def test_concurrent_forced_processes_still_coalesce(tmp_path: Path) -> None:
+    ctx = get_context("spawn")
+    catalog = str(tmp_path / "global.sqlite")
+    landing = str(tmp_path / "objects" / "artifact")
+    marker = str(tmp_path / "builds.txt")
+    entered = ctx.Event()
+    release = ctx.Event()
+    errors = ctx.Queue()
+    first_calling = ctx.Event()
+    second_calling = ctx.Event()
+
+    first = ctx.Process(
+        target=_process_cache_build,
+        args=(catalog, landing, marker, entered, release, errors, True, first_calling),
+    )
+    second = ctx.Process(
+        target=_process_cache_build,
+        args=(catalog, landing, marker, entered, release, errors, True, second_calling),
+    )
+    first.start()
+    assert entered.wait(10)
+    second.start()
+    assert second_calling.wait(10)
+    time.sleep(0.5)
+    release.set()
+    first.join(15)
+    second.join(15)
+
+    assert first.exitcode == 0
+    assert second.exitcode == 0
+    assert errors.empty()
+    assert Path(marker).read_text().splitlines() == ["built"]
+
+
+def test_startup_budget_prunes_oldest_managed_shared_artifact(tmp_path: Path) -> None:
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    root = tmp_path / "shared"
+
+    def build(staging: Path) -> None:
+        (staging / "data.bin").write_bytes(b"123")
+
+    for key in ("e" * 64, "f" * 64):
+        cache.get_or_build(
+            root / key,
+            ["data.bin"],
+            build,
+            artifact_key=key,
+            artifact_kind="source",
+            producer="test",
+            producer_version="1",
+        )
+
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        # Physical accounting includes each generation's manifest and directory
+        # entries, not only the three payload bytes recorded in the catalog.
+        result = enforce_shared_cache_budget(root, plane.cache_catalog, max_bytes=600)
+    finally:
+        plane.close()
+
+    assert result.bytes_before > 6
+    assert 0 < result.bytes_after <= 600
+    assert result.artifacts_removed == 1
+    assert not (root / ("e" * 64)).exists()
+    assert (root / ("f" * 64)).exists()
+
+
+def test_periodic_gc_reaps_only_old_inactive_and_owned_orphans(tmp_path: Path) -> None:
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    landing = tmp_path / "shared" / ("a" * 64)
+
+    def build(staging: Path) -> None:
+        (staging / "data.bin").write_bytes(b"payload")
+
+    first = cache.get_or_build(
+        landing,
+        ["data.bin"],
+        build,
+        artifact_key="a" * 64,
+        artifact_kind="source",
+        producer="test",
+        producer_version="1",
+    )
+    current = cache.get_or_build(
+        landing,
+        ["data.bin"],
+        build,
+        artifact_key="a" * 64,
+        artifact_kind="source",
+        producer="test",
+        producer_version="1",
+        force=True,
+    )
+    orphan = landing / f".staging_{uuid4()}"
+    orphan.mkdir()
+    (orphan / "partial").write_bytes(b"partial")
+    old = datetime.now(UTC) - timedelta(days=2)
+    old_timestamp = old.timestamp()
+    orphan.touch()
+    import os
+
+    os.utime(orphan, (old_timestamp, old_timestamp))
+
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        with plane.unit_of_work():
+            plane._con.execute(  # noqa: SLF001 - age a catalog row for retention
+                "UPDATE cache_artifact_generations SET retired_at = ? "
+                "WHERE generation_id = ?",
+                (old.isoformat(), first.generation_id),
+            )
+        result = collect_shared_cache_garbage(tmp_path / "shared", plane.cache_catalog)
+    finally:
+        plane.close()
+        cache.close()
+
+    assert result.generations_removed == 1
+    assert result.orphan_directories_removed == 1
+    assert not first.root_path.exists()
+    assert current.root_path.exists()

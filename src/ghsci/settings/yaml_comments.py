@@ -71,7 +71,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     # --- Street network -----------------------------------------------------
     "street_network": (
         "How the routable street network is built from OSM "
-        "(travel-mode profile, topology tuning, reader)."
+        "(travel-mode profile and topology tuning)."
     ),
     "street_network.profile": (
         "Travel mode: ghsci_pedestrian (published filter; default) / walking "
@@ -80,10 +80,6 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "street_network.intersection_count_tolerance_m": (
         "Merge intersections within this distance in m before counting "
         "(12 = published); null = degree>=3."
-    ),
-    "street_network.overpass_max_age_days": (
-        "Re-query Overpass when cached network is older than this many days; "
-        "null = never auto-refresh."
     ),
     # --- Documentation ------------------------------------------------------
     "documentation": "Authorship / contact metadata (optional).",

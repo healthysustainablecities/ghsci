@@ -93,13 +93,23 @@ def main(argv: list[str] | None = None) -> int:
         "--yes", action="store_true", help="Actually delete (required to proceed)."
     )
     parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="Override the storage root; every target and lifecycle lock follows it.",
+    )
+    parser.add_argument(
         "--include-legacy-cwd-osmnx-cache",
         action="store_true",
         help="Also remove the legacy CWD-relative osmnx cache (./cache).",
     )
     args = parser.parse_args(argv)
 
-    deployment = DeploymentConfig()
+    deployment = (
+        DeploymentConfig(storage={"data_dir": args.data_dir})
+        if args.data_dir is not None
+        else DeploymentConfig()
+    )
     storage = deployment.storage
 
     manifest = svc.build_reset_manifest(deployment, operation="offline_reset")

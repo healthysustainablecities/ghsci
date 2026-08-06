@@ -9,6 +9,12 @@ from ghsci.storage.interfaces.backend import (
     ProjectBackend,
     RunTaskBackend,
 )
+from ghsci.storage.interfaces.cache_catalog import (
+    CacheArtifactMember,
+    CacheArtifactRecord,
+    CacheCatalogRepository,
+    CacheSourceRecord,
+)
 from ghsci.storage.interfaces.dataset_preset import (
     DatasetPresetRepository,
     DatasetPresetRow,
@@ -114,6 +120,10 @@ from ghsci.storage.interfaces.source_catalog import (
 __all__ = [
     "AggregationMethod",
     "CatalogManifest",
+    "CacheArtifactMember",
+    "CacheArtifactRecord",
+    "CacheCatalogRepository",
+    "CacheSourceRecord",
     "ComputationKind",
     "ConfigSnapshot",
     "DataSourceRow",

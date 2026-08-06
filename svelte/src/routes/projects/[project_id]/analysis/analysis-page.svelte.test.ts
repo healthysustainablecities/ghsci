@@ -9,14 +9,29 @@ vi.mock('$lib/api/client', () => ({
 }));
 const { goto, replaceState } = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto, replaceState }));
+// A real, drivable address. This page reads `page.url.searchParams` for the
+// inspector's `?panel` and the Overview's one-shot `?autorun`, so the address has
+// to be settable per test rather than a constant.
+vi.mock('$app/state', async () => await import('../pageMock.svelte'));
 // Stub the map so the page renders without MapLibre/WebGL.
 vi.mock('$lib/components/results/ResultsMap.svelte', async () => ({
 	default: (await import('$lib/test/ResultsMapStub.svelte')).default
 }));
 
 import Harness from './AnalysisPageTestHarness.svelte';
+import { setUrl } from '../pageMock.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { analysisPanels } from '$lib/stores/analysisPanels.svelte';
+
+/** Run launches only. The page also POSTs `/regions/preview` for the study-area
+ *  overlay — that is a read dressed as a POST, not a run, and counting it made
+ *  "exactly ONE request" a claim about HTTP verbs rather than about the chain the
+ *  server owns. */
+const runCalls = () =>
+	post.mock.calls.filter((c) => String(c[0]).endsWith('/workflow-runs')) as [
+		string,
+		{ body: Record<string, unknown> }
+	][];
 
 type Manifest = {
 	project_id: string;
@@ -106,6 +121,9 @@ function wireGet(
 		/** Status reported by GET /runs/{id} for legacy per-phase progress. */
 		runStatus?: string;
 		workflow?: Record<string, unknown> | null;
+		/** GET /analysis/state fails. The run plan is chosen from that state, so an
+		 *  unreadable one must not be treated as any particular verdict. */
+		analysisStateError?: boolean;
 	} = {}
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
@@ -117,6 +135,13 @@ function wireGet(
 				: Promise.resolve({ data: m, error: undefined });
 		}
 		if (path.endsWith('/analysis/state')) {
+			if (opts.analysisStateError) {
+				return Promise.resolve({
+					data: undefined,
+					error: { detail: 'boom' },
+					response: { status: 500 }
+				});
+			}
 			const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
 			return Promise.resolve({
 				data: {
@@ -259,8 +284,27 @@ beforeEach(() => {
 	});
 	goto.mockReset();
 	replaceState.mockReset();
+	// No intent by default — every test that wants one opts in.
+	setUrl('/projects/p1/analysis');
 	projectStore.id = 'p1';
-	projectStore.config = { ...projectStore.config, name: 'Test City' };
+	// Readiness-COMPLETE by default. The seed used to be `{ ...config, name }` over
+	// `defaultProjectDraft()`, which leaves `country: null` and an unresolved region
+	// — 2 of 4. That was fine while this page ignored readiness; now that the run
+	// control is gated on it, an incomplete default would disable the button under
+	// every test here. The sources in the draft defaults are already complete, so
+	// country + a resolved region are the whole difference.
+	projectStore.config = {
+		...projectStore.config,
+		name: 'Test City',
+		country: { code: 'IT' },
+		region: {
+			kind: 'place',
+			query: 'Turin, Italy',
+			country_code: 'IT',
+			osm_type: 'relation',
+			osm_id: 44880
+		}
+	};
 	analysisPanels.setRailOpen(true);
 	analysisPanels.setActivePanel('distribution');
 });
@@ -307,6 +351,30 @@ test('invalidated results → workflow bar identifies the phase that must run ag
 	await expect
 		.element(workflow.getByRole('button', { name: /update analysis/i }))
 		.toBeInTheDocument();
+});
+
+test('incomplete setup → the run is blocked and the page says which section is missing', async () => {
+	// Arriving here incomplete is a real path: a deep link, a bookmark, or the top
+	// bar's run badge. The button used to be enabled and the request went out for
+	// the backend to reject, with nothing on screen naming the gap.
+	projectStore.config = { ...projectStore.config, region: { kind: 'place' } };
+	wireGet(manifest({ has_data: false }), { indicators: [], resultsStatus: 'missing' });
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('Setup incomplete')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /go to region/i }))
+		.toHaveAttribute('href', '/projects/p1/settings/region');
+	await expect
+		.element(
+			screen.getByTestId('workflow-status-bar').getByRole('button', { name: /run analysis/i })
+		)
+		.toBeDisabled();
+});
+
+test('complete setup → no blocking banner', async () => {
+	wireGet(manifest({ has_data: false }), { indicators: [], resultsStatus: 'missing' });
+	const screen = render(Harness, { client: new QueryClient() });
+	expect(screen.getByText('Setup incomplete').query()).toBeNull();
 });
 
 test('nothing ever computed → an unpainted map, still no redirect', async () => {
@@ -793,16 +861,52 @@ test('running data preparation alone does not auto-run descendants', async () =>
 	await screen.getByRole('button', { name: 'Choose workflow run' }).click();
 	await screen.getByRole('menuitem', { name: /run data preparation/i }).click();
 
-	await expect.poll(() => post.mock.calls.length).toBe(1);
+	await expect.poll(() => runCalls().length).toBe(1);
 	expect(post).toHaveBeenCalledWith('/api/v1/projects/{project_id}/workflow-runs', {
-		params: { path: { project_id: 'p1' } },
+		// Every command carries a fresh idempotency key, so a double-submit replays
+		// the first answer instead of colliding with it. The VALUE is random by
+		// design; that one is sent at all is the assertion.
+		params: {
+			path: { project_id: 'p1' },
+			header: { 'Idempotency-Key': expect.any(String) }
+		},
 		body: {
 			scope: 'phase_only',
 			start_phase: 'data_preparation',
 			target_phase: 'data_preparation',
 			stop_after_phase: false,
-			force: true,
-			refresh: true
+			recompute_policy: 'always',
+			source_update_mode: 'use_available'
+		}
+	});
+});
+
+test('checking source updates is explicit and revalidates without forcing downloads', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await screen.getByRole('button', { name: 'Choose workflow run' }).click();
+	await screen.getByRole('menuitem', { name: /check for source updates/i }).click();
+
+	await expect.poll(() => runCalls().length).toBe(1);
+	expect(post).toHaveBeenCalledWith('/api/v1/projects/{project_id}/workflow-runs', {
+		// Every command carries a fresh idempotency key, so a double-submit replays
+		// the first answer instead of colliding with it. The VALUE is random by
+		// design; that one is sent at all is the assertion.
+		params: {
+			path: { project_id: 'p1' },
+			header: { 'Idempotency-Key': expect.any(String) }
+		},
+		body: {
+			scope: 'through_descendants',
+			start_phase: 'data_preparation',
+			target_phase: 'report_generation',
+			stop_after_phase: false,
+			recompute_policy: 'always',
+			source_update_mode: 'check_for_updates'
 		}
 	});
 });
@@ -810,7 +914,7 @@ test('running data preparation alone does not auto-run descendants', async () =>
 // Freshness comes from PUBLISHED outputs, and a failed attempt publishes nothing —
 // so the previous generation stays `current`, a `required` plan comes back empty,
 // and the server answers "nothing to do" over a visibly broken workflow. The retry
-// therefore has to force, and name where to start.
+// therefore requests unconditional recomputation and names where to start.
 test('after a failure the retry forces from the failed phase, not a required plan', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
@@ -823,16 +927,22 @@ test('after a failure the retry forces from the failed phase, not a required pla
 
 	await screen.getByRole('button', { name: /run again/i }).click();
 
-	await expect.poll(() => post.mock.calls.length).toBe(1);
+	await expect.poll(() => runCalls().length).toBe(1);
 	expect(post).toHaveBeenCalledWith('/api/v1/projects/{project_id}/workflow-runs', {
-		params: { path: { project_id: 'p1' } },
+		// Every command carries a fresh idempotency key, so a double-submit replays
+		// the first answer instead of colliding with it. The VALUE is random by
+		// design; that one is sent at all is the assertion.
+		params: {
+			path: { project_id: 'p1' },
+			header: { 'Idempotency-Key': expect.any(String) }
+		},
 		body: {
 			scope: 'through_descendants',
 			start_phase: 'indicator_computation',
 			target_phase: 'report_generation',
 			stop_after_phase: false,
-			force: true,
-			refresh: false
+			recompute_policy: 'always',
+			source_update_mode: 'use_available'
 		}
 	});
 });
@@ -849,9 +959,9 @@ test('a retry whose prepared data is not current restarts one phase back', async
 
 	await screen.getByRole('button', { name: /run again/i }).click();
 
-	await expect.poll(() => post.mock.calls.length).toBe(1);
-	expect(post.mock.calls[0][1].body.start_phase).toBe('data_preparation');
-	expect(post.mock.calls[0][1].body.force).toBe(true);
+	await expect.poll(() => runCalls().length).toBe(1);
+	expect(runCalls()[0][1].body.start_phase).toBe('data_preparation');
+	expect(runCalls()[0][1].body.recompute_policy).toBe('always');
 });
 
 test('one Run analysis click sends exactly ONE request — the server owns the chain', async () => {
@@ -893,9 +1003,117 @@ test('one Run analysis click sends exactly ONE request — the server owns the c
 	const run = screen.getByRole('button', { name: /run analysis|update analysis/i }).first();
 	await run.click();
 
-	await expect.poll(() => post.mock.calls.length, { timeout: 5000 }).toBe(1);
+	await expect.poll(() => runCalls().length, { timeout: 5000 }).toBe(1);
 	// And it stays one: the old chain fired on the run reaching a terminal
 	// status, so waiting past that point is what would have caught it.
 	await new Promise((resolve) => setTimeout(resolve, 300));
-	expect(post.mock.calls.length).toBe(1);
+	expect(runCalls().length).toBe(1);
+});
+
+// --- the Overview's one-shot run intent -------------------------------------
+//
+// The Overview's CTA used to be a link that only navigated, so starting an
+// analysis cost two clicks on two buttons that did not even say the same words.
+// It now lands here with `?autorun=1` and this page executes it — the Overview
+// still sends no request of its own.
+
+test('arriving with the run intent starts the workflow — no second click', async () => {
+	setUrl('/projects/p1/analysis?autorun=1');
+	wireGet(manifest({}), { resultsStatus: 'missing' });
+
+	render(Harness, { client: new QueryClient() });
+
+	await expect.poll(() => runCalls().length).toBe(1);
+	// The intent is spent on arrival: the address it leaves behind carries no
+	// `autorun`, and it replaces its history entry, so neither a reload nor Back
+	// can fire the run a second time.
+	const [url, opts] = goto.mock.calls.at(-1) as [URL, { replaceState?: boolean }];
+	expect(new URL(url).searchParams.has('autorun')).toBe(false);
+	expect(opts.replaceState).toBe(true);
+});
+
+test('the run intent is spent once, however many times the effect re-runs', async () => {
+	// The whole reason the sentinel is a plain `let` and not `$state`. This effect
+	// reads the analysis state, the workflow state and the address, all of which
+	// change while a run starts.
+	setUrl('/projects/p1/analysis?autorun=1');
+	wireGet(manifest({}), { resultsStatus: 'missing' });
+
+	render(Harness, { client: new QueryClient() });
+
+	await expect.poll(() => runCalls().length).toBe(1);
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	expect(runCalls().length).toBe(1);
+});
+
+test('the intent waits for the analysis state, then sends the plan that state implies', async () => {
+	// The race the gate exists for. `analysisState` resolves a tick after mount, so
+	// an ungated effect fires while `overall_status` is still undefined — which
+	// makes `rerunStartPhase` null and sends a bare required plan. The server would
+	// answer that with an empty plan and the user would be told "nothing to run"
+	// over a workflow they had just asked to restart.
+	setUrl('/projects/p1/analysis?autorun=1');
+	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		resultsStatus: 'failed',
+		mapLayersStatus: 'current'
+	});
+
+	render(Harness, { client: new QueryClient() });
+
+	await expect.poll(() => runCalls().length).toBe(1);
+	expect(runCalls()[0][1].body.start_phase).toBe('indicator_computation');
+	expect(runCalls()[0][1].body.recompute_policy).toBe('always');
+});
+
+test('a run already in flight is followed, not restarted', async () => {
+	// Arriving on a stale CTA, or on a run someone else started. POSTing here would
+	// answer a perfectly healthy workflow with a red 409 naming a raw uuid.
+	setUrl('/projects/p1/analysis?autorun=1');
+	wireGet(manifest({ has_data: true, layers: [gridLayer] }), {
+		indicators: [densityItem],
+		resultsStatus: 'running',
+		workflow: {
+			workflow_run_id: 'wf-live',
+			status: 'running',
+			scope: 'required',
+			target_phase: 'indicator_computation',
+			phases: [{ id: 'ph-1', phase_key: 'data_preparation', position: 100, status: 'running' }]
+		}
+	});
+
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByRole('button', { name: /cancel/i })).toBeInTheDocument();
+	expect(runCalls().length).toBe(0);
+});
+
+test('setup incomplete refuses the intent rather than queueing it', async () => {
+	setUrl('/projects/p1/analysis?autorun=1');
+	// Back to the draft defaults: country null and an unresolved region, i.e. 2 of 4.
+	projectStore.config = { ...projectStore.config, country: null };
+	wireGet(manifest({}), { resultsStatus: 'missing' });
+
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText(/setup incomplete/i)).toBeInTheDocument();
+	expect(runCalls().length).toBe(0);
+	// Still spent: a reload must not retry a command the project cannot accept.
+	const [url] = goto.mock.calls.at(-1) as [URL];
+	expect(new URL(url).searchParams.has('autorun')).toBe(false);
+});
+
+test('an unreadable project state does not swallow the command silently', async () => {
+	// Holding forever would be indistinguishable from the two-click bug being fixed,
+	// so the query erroring is one of the two bounded exits.
+	setUrl('/projects/p1/analysis?autorun=1');
+	wireGet(manifest({}), { analysisStateError: true });
+
+	// Retries off: the exit is bounded BY the retries being exhausted, so the real
+	// app waits them out and this test would only be waiting on backoff.
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(Harness, { client });
+
+	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
+	expect(runCalls().length).toBe(0);
 });

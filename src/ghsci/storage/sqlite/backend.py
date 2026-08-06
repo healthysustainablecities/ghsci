@@ -1,11 +1,7 @@
 """The SQLite control-plane handle.
 
-Owns the connection, applies the baseline migrations, and exposes the global
-repositories. Deliberately *narrower* than ``GlobalBackend`` at this milestone:
-that protocol still declares ``run`` and ``task``, whose tables are superseded
-by ``phase_runs`` and ``task_runs`` in 0002 (ADR 0003 D4). P1 ships the
-repositories whose tables exist; the full composition lands with the workflow
-schema in P2.
+Owns the connection, applies the clean control-plane baseline, and exposes the
+authoritative project, workflow, incident, manifest, and cache repositories.
 
 It also does **not** own project-tier lifecycle. ``GlobalBackend`` currently
 declares ``open_project_backend`` / ``delete_project`` / ``reset_project`` and
@@ -23,6 +19,7 @@ from ghsci.storage._migrations import MigrationError
 from ghsci.storage.sqlite.connection import open_connection
 from ghsci.storage.sqlite.migrations import MigrationRunner
 from ghsci.storage.sqlite.repositories import (
+    SqliteCacheCatalogRepository,
     SqliteIncidentRepository,
     SqlitePhaseOutputRepository,
     SqliteProjectConfigRepository,
@@ -30,7 +27,7 @@ from ghsci.storage.sqlite.repositories import (
     SqliteWorkflowEventRepository,
     SqliteWorkflowRepository,
 )
-from ghsci.storage.sqlite.transaction import atomic, forget_connection
+from ghsci.storage.sqlite.transaction import atomic
 
 # parents[2] is the ``ghsci`` package: this file is ghsci/storage/sqlite/backend.py.
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
@@ -69,6 +66,7 @@ class SqliteControlPlane:
             )
 
         self.project_config = SqliteProjectConfigRepository(self._con)
+        self.cache_catalog = SqliteCacheCatalogRepository(self._con)
         self.incident = SqliteIncidentRepository(self._con)
         self.project_layers_manifest = SqliteProjectLayersManifestRepository(self._con)
         self.workflow = SqliteWorkflowRepository(self._con)
@@ -125,12 +123,9 @@ class SqliteControlPlane:
         # WAL leaves a -wal sidecar until a checkpoint; truncating on close
         # keeps a copied or archived database file self-contained, which the
         # cutover's archive step depends on.
-        try:
-            self._con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        except Exception:  # noqa: BLE001 - best effort; close must not raise
-            pass
-        forget_connection(self._con)
-        self._con.close()
+        from ghsci.storage.sqlite.connection import close_connection
+
+        close_connection(self._con)
 
 
 __all__ = ["CONTROL_MIGRATIONS", "SqliteControlPlane", "default_control_db_path"]

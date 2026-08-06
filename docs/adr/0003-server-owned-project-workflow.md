@@ -86,20 +86,18 @@ idempotency. Each project DuckDB keeps its spatial and analytical data and gains
 phase-publication marker.
 
 The motivating cost of DuckDB as a control plane is **schema evolution**, not
-concurrency. Widening one CHECK constraint requires a full
-`CREATE TABLE AS SELECT` → `DROP` → `RENAME` rebuild; global migrations `0005`,
-`0006` and `0009` are three such rebuilds of `runs`, and `0006` exists *only* to
-repair FK-source corruption caused by `0005`'s rename. A workflow control plane
-changes its status enums repeatedly. Secondary gains: partial unique indexes make
+concurrency. Before the authorised clean-baseline consolidation, widening one
+CHECK constraint required repeated `CREATE TABLE AS SELECT` → `DROP` → `RENAME`
+rebuilds of `runs`, including a follow-up repair for an FK source altered by a
+rename. A workflow control plane changes its status enums repeatedly. Secondary
+gains: partial unique indexes make
 one-active-workflow a database invariant; `sqlite3` is stdlib; and the global
 connection stops running `INSTALL spatial; LOAD spatial;`
 (`storage/duckdb/connection.py:183-187`) for a database with no geometry.
 
-The migration is tractable because the SQL is portable. Verified across all nine
-current global migrations: no sequences, ENUMs, LIST/STRUCT/MAP/ARRAY,
-TIMESTAMPTZ, macros, QUALIFY or window functions. The only DuckDB-isms are the
-native `UUID` and `JSON` types (→ `TEXT`), one `ADD COLUMN IF NOT EXISTS`, and two
-JSON functions in a single data migration. None is carried forward.
+The migration was tractable because the schema used no sequences, ENUMs,
+LIST/STRUCT/MAP/ARRAY, TIMESTAMPTZ, macros, QUALIFY or window functions. The
+remaining DuckDB-specific UUID and JSON types map to canonical SQLite TEXT.
 
 Connection configuration, every connection:
 
@@ -116,13 +114,10 @@ safer initial default for a control plane. Only `storage/sqlite` may import
 
 ### D2 — Foreign keys are declared, because the reason they were dropped expires
 
-The current schema has almost no foreign keys, and that was not an oversight.
-`migrations/v1/global/0002_drop_task_run_fk.sql:1-14`:
-
-> DuckDB v1.x blocks UPDATEs on FK-referenced parents. The orchestrator
-> transitions `runs.status` (pending → running → terminal) AFTER inserting child
-> `tasks` rows, which DuckDB rejects with "Constraint Error: ... still referenced
-> by a foreign key in a different table".
+The legacy DuckDB control schema has almost no foreign keys, and that was not an
+oversight: DuckDB blocks status updates on rows referenced by foreign keys. The
+executor transitions `runs.status` after inserting child `tasks`, so that
+relationship remains application-enforced until the legacy store is removed.
 
 The same cause dropped `indicator_result.feature_id` in project migration `0006`.
 SQLite has no such limitation. Real foreign keys with explicit delete behavior are
@@ -519,14 +514,15 @@ applied.
 Run by one command rather than manual deletion:
 
 ```text
-ghsci reset-for-workflow-cutover --archive-to <validated-path> --yes
+make reset-data RESET_ARGS="--yes"
 ```
 
-It must refuse while the API or workers are running, reject archive paths inside
-directories being moved, archive the old global database and project directories,
-preserve validated Tier-1 cache entries only when requested, initialize the SQLite
-control plane, run integrity checks, produce a machine-readable reset report, and
-be idempotent or fail safely if partially completed.
+The supported clean-start operation is the same offline physical reset used by
+deployments. It validates every configuration-derived target before mutation,
+refuses while the API or a worker holds a lifecycle/project lease, removes the
+DuckDB and SQLite state plus owned payload roots, and lets a cold start create the
+consolidated baseline schemas. Operators who need rollback first snapshot or
+archive the configured data volume with their deployment storage tooling.
 
 Two existing facts shape the implementation:
 
@@ -535,18 +531,17 @@ Two existing facts shape the implementation:
   `LOCK_SH` for their process lifetime while an offline reset takes a non-blocking
   exclusive `LOCK_EX` (`:82`, `:106`). `scripts/reset_data.py:129` already uses it,
   with a `_probe_db_locks` pre-check at `:57`. Reuse it; do not invent a PID file.
-- **There is no `ghsci` console script.** `pyproject.toml` declares no
-  `[project.scripts]`; everything today is a `scripts/*.py` run directly or via
-  `python -m`. Either add the entry point or name the command
-  `scripts/reset_for_workflow_cutover.py` — do not assume `ghsci …` resolves.
+- **There is no `ghsci` console script.** The supported entry point is the
+  Make target above, which invokes `scripts/reset_data.py` with the repository's
+  environment.
 
 Cache retention: Tier 1 entries are cross-project and keyed by source identity
 (OSM extract by `extract_id`+md5, population raster) — they qualify for retention.
 Tier 2 entries are per-project under `ctx.artifact_dir`, keyed by
 `ctx.input_fingerprint` — they are archived with the project directories.
 
-Cutover sequence: stop the old application → run the reset command → retain only
-validated Tier-1 cache entries → deploy the new application → recreate projects →
+Cutover sequence: stop the old application → archive the data volume if rollback is
+required → run the reset command → deploy the new application → recreate projects →
 run data preparation and indicators → verify workflow state, outputs and dashboard
 → keep the old application plus archived data available for rollback.
 

@@ -298,6 +298,7 @@ async def get_layer_geojson(
     request: Request,
     scenario_id: Annotated[UUID | None, Query()] = None,
     limit: int | None = Query(default=None, ge=1),
+    version: Annotated[str | None, Query(alias="v", max_length=128)] = None,
 ) -> Response:
     if type_slug not in LAYER_REGISTRY:
         raise NotFoundError(
@@ -306,6 +307,14 @@ async def get_layer_geojson(
         )
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
+    requested = MapGeneration.parse(version) if version is not None else None
+    if version is not None and requested is None:
+        raise NotFoundError(
+            "unknown layer generation",
+            context={"project_id": str(project_id), "requested_generation": version},
+        )
+    if requested is not None and scenario_id is None:
+        await _require_current_generation(request, project_id, requested)
     cap = int(limit) if limit is not None else DEFAULT_FEATURE_CAP
     # A choropleth layer (e.g. grid_cell coloured by population_total) carries its
     # observation value as a per-feature property so the frontend can build a
@@ -324,7 +333,15 @@ async def get_layer_geojson(
 
     rows = await get_db_gate(request).run(_read, label="layers:geojson")
     payload = feature_collection(rows, cap=cap).model_dump(mode="json")
-    return etagged_json(payload, request, cache_control=_LAYERS_CACHE_CONTROL)
+    return etagged_json(
+        payload,
+        request,
+        cache_control=(
+            _VERSIONED_TILE_CACHE_CONTROL
+            if requested is not None and scenario_id is None
+            else _LAYERS_CACHE_CONTROL
+        ),
+    )
 
 
 _MVT_MEDIA_TYPE = "application/vnd.mapbox-vector-tile"

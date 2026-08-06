@@ -92,31 +92,6 @@ OSM_DATASET_METADATA = DatasetMetadata(
     citations=["OpenStreetMap"],
 )
 
-# Provenance for the bundled Las Palmas example OSM extract — the legacy study's
-# published 2023-02-21 snapshot. A dedicated record rather than the generic one
-# above for the same reason the population and GTFS examples have their own: this
-# is one frozen dated file, not "OpenStreetMap in general", and the whole example
-# is pinned to that instant (see ``examples.LAS_PALMAS_SNAPSHOT_OVERPASS_DATE``).
-OSM_LAS_PALMAS_20230221_DATASET_METADATA = DatasetMetadata(
-    title="OpenStreetMap extract, Las Palmas de Gran Canaria (2023-02-21)",
-    short_name="OSM 2023-02-21",
-    attribution="© OpenStreetMap contributors",
-    license="ODbL",
-    citations=[
-        "OpenStreetMap contributors (2023): Las Palmas de Gran Canaria extract, "
-        "https://www.openstreetmap.org (snapshot 2023-02-21)"
-    ],
-    coverage_spatial="Las Palmas de Gran Canaria, Spain",
-    coverage_temporal=DateRange.model_validate(
-        {"from": date(2023, 2, 21), "to": date(2023, 2, 21)}
-    ),
-    # Bundled snapshot, never re-fetched — the live OSM database is continuous,
-    # but this file is not it.
-    update_frequency="static",
-    source_url=HttpUrl("https://www.openstreetmap.org"),
-    retrieved_at=datetime(2023, 2, 21, tzinfo=UTC),
-)
-
 # Provenance for the bundled Las Palmas example GTFS feed — the exact feed the
 # published legacy study used (legacy region config ``gtfs_feeds``: provider
 # Guaguas, published 2023, source http://www.guaguas.com/transit/google_transit.zip).

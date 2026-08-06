@@ -6,11 +6,8 @@
 -- Three DuckDB rebuild migrations (0005, 0006, 0009) and the FK-repair
 -- migration that one of them made necessary simply do not exist here.
 --
--- `runs` and `tasks` are deliberately ABSENT. They are superseded by
--- `phase_runs` and `task_runs` in 0002_workflow.sql (ADR D4). `incidents` keeps
--- its existing `run_id` / `task_id` columns for now so that the repository
--- contracts pass unchanged against both backends during P1; 0002 replaces them
--- with the four workflow references.
+-- `runs` and `tasks` are deliberately absent. They are superseded by
+-- `phase_runs` and `task_runs` in the workflow baseline (ADR D4).
 --
 -- Conventions, frozen in storage/sqlite/_serde.py and relied on by every
 -- repository:
@@ -77,9 +74,9 @@ CREATE TABLE incidents (
     id                       TEXT    NOT NULL PRIMARY KEY,
     project_id               TEXT    NOT NULL
         REFERENCES projects(id) ON DELETE CASCADE,
-    -- Superseded by workflow_run_id / phase_run_id / task_run_id /
-    -- task_attempt_id in 0002_workflow.sql. FK-less on purpose: the tables they
-    -- name do not exist in this baseline.
+    -- These identifiers point at the executor-compatible phase/task ids. They
+    -- are application-level references because incident recording must remain
+    -- possible while recovering an incomplete workflow transaction.
     run_id                   TEXT,
     task_id                  TEXT,
     occurred_at              TEXT    NOT NULL,
@@ -91,8 +88,6 @@ CREATE TABLE incidents (
     operation                TEXT    NOT NULL,
     user_message             TEXT    NOT NULL,
     technical_summary        TEXT    NOT NULL,
-    -- Feeds the retry classification in ADR D-retries: the workflow engine
-    -- consumes this rather than maintaining a parallel taxonomy.
     retryable                INTEGER NOT NULL CHECK (retryable IN (0, 1)),
     database_invalidated     INTEGER NOT NULL CHECK (database_invalidated IN (0, 1)),
     code_version             TEXT    NOT NULL,
@@ -102,10 +97,6 @@ CREATE TABLE incidents (
     created_at               TEXT    NOT NULL
 ) STRICT;
 
--- Keyset pagination over the project incident feed orders by
--- (occurred_at, created_at, id); the index carries the same prefix so the
--- ORDER BY is served rather than sorted.
 CREATE INDEX ix_incidents_project
     ON incidents (project_id, occurred_at DESC, created_at DESC, id DESC);
-
 CREATE INDEX ix_incidents_run ON incidents (run_id);

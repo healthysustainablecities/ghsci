@@ -252,8 +252,8 @@ For a future PostgreSQL/PostGIS backend, the same logical schemas and repository
 
 | DB | Schema | Tables / Responsibility | Documentation owner |
 |---|---|---|---|
-| Global | (default) | `projects`, `project_config_snapshot` — project intent and immutable validated snapshots. | This doc + [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) (`project_config_snapshot` schema) |
-| Global | (default) | `runs`, `tasks` — run + task lifecycle. | [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) ("Run model", "Task model") |
+| SQLite control | (default) | Projects, snapshots, workflow/phase/task state, incidents, layer manifests and the cache catalog. This is the authoritative control plane. | This doc + [`adr/0003-server-owned-project-workflow.md`](../adr/0003-server-owned-project-workflow.md) |
+| Legacy global DuckDB | (default) | Executor-compatible `runs` and `tasks` while the workflow progress adapter still has callers. No new control-plane responsibility belongs here. | [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) |
 | Per-project | `catalog` | Source registration, presets, ingestion attempts, file assets, ingestion quarantine, scenarios. | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) |
 | Per-project | `curated` | Feature types, features, observations, feature_relationship, scenario deltas, indicator definitions / inputs / dependencies / result sets / results, report definitions + runs. | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) + [`13_REPORTS.md`](13_REPORTS.md) |
 | Per-project | `serving` | Read-only views over curated tables (preferred read interface for APIs and tile services). | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) |
@@ -261,15 +261,19 @@ For a future PostgreSQL/PostGIS backend, the same logical schemas and repository
 
 ## Migration posture
 
-V1 migrations target DuckDB only. They are written so a future PostgreSQL implementation can mirror the same logical model, but v1 does not require Postgres-specific features.
+The clean-start baseline has three migration sets: SQLite control state, the
+temporary global DuckDB executor store, and per-project analytical DuckDB.
 
 Rules:
 
-- **Two migration sets, one per DB tier:** `migrations/v1/global/0001_*.sql` for the global orchestration DB; `migrations/v1/project/0001_*.sql` for each project spatial DB. Per-project migrations run on every project-DB creation; global migrations run once at app start.
+- **Final-state baselines:** baseline files state the schema directly. They contain no historical `ALTER`, `DROP`, backup-table rebuild, or data-backfill sequence.
+- **Three sets while the executor cutover remains:** `control_sqlite`, `global`, and `project`. The `global` set is removed when the remaining legacy executor callers are gone.
 - **Forward-only.** No down-migrations. Schema removal / column rename is reserved for v2.
-- **Additive within a major version.** New columns are added with defaults; existing columns are not renamed or dropped. This is what makes old snapshot reproducibility safe (see "Forward-compatibility of snapshots" above).
+- **Published migrations are immutable.** This repository's pre-deployment databases are disposable, which authorised the baseline rewrite. After deployment, every change receives a new forward migration.
 - **Tracked in a `_migration` table per DB** (`id`, `applied_at`, `checksum`). The migration runner refuses to re-apply a migration whose checksum has changed.
-- **Idempotent DDL** via `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, etc. — a re-run of all migrations on a populated DB is a no-op.
+- **Ledger-owned idempotency.** Baseline DDL uses unguarded `CREATE`; `IF NOT EXISTS` would hide a malformed partial schema. Reopening a valid database is a no-op because the ledger skips applied files.
+- **Atomic pristine bootstrap.** When the ledger is empty, the complete migration directory commits or rolls back as one unit.
+- **Strict discovery.** A missing/empty directory, malformed filename, checksum drift, or invalid SQL fails startup immediately.
 - **Schema-qualified table names** everywhere (`catalog.data_source`, never bare `data_source`).
 - **Geometry columns in EPSG:4326** unless a table explicitly documents a different CRS (the canonical-CRS invariant).
 - **No backend-specific SQL outside the migration files and the DuckDB adapter.** Application services, ingestion workers, and indicators call repository methods, never raw SQL.

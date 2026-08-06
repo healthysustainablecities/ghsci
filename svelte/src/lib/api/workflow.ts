@@ -15,9 +15,9 @@ export type WorkflowStartRequest = {
 	scope?: WorkflowScope;
 	start_phase?: string;
 	target_phase?: string;
-	force?: boolean;
-	/** Re-fetch declared sources before data preparation. */
-	refresh?: boolean;
+	recompute_policy?: 'if_changed' | 'always';
+	/** Select whether data preparation reuses, revalidates, or redownloads sources. */
+	source_update_mode?: 'use_available' | 'check_for_updates' | 'force_redownload';
 	stop_after_phase?: boolean;
 };
 
@@ -37,7 +37,16 @@ export function isWorkflowTerminal(status: string | undefined): boolean {
 
 export async function startWorkflow(projectId: string, body: WorkflowStartRequest = {}) {
 	return api.POST('/api/v1/projects/{project_id}/workflow-runs', {
-		params: { path: { project_id: projectId } },
+		params: {
+			path: { project_id: projectId },
+			// One key per COMMAND, minted here rather than by the caller: a
+			// double-submit — the impatient second click, a retried request — then
+			// replays the first answer instead of colliding with it and coming back as
+			// a 409 the user has to interpret. The server already fingerprints the
+			// body against the key, so a genuinely different command still gets
+			// planned.
+			header: { 'Idempotency-Key': crypto.randomUUID() }
+		},
 		// target_phase and stop_after_phase have server defaults but the generated
 		// client types them required, so they are stated rather than omitted.
 		body: {
@@ -46,8 +55,8 @@ export async function startWorkflow(projectId: string, body: WorkflowStartReques
 			// the server deliberately falls back to the furthest available phase.
 			target_phase: 'report_generation',
 			stop_after_phase: false,
-			force: false,
-			refresh: false,
+			recompute_policy: 'if_changed',
+			source_update_mode: 'use_available',
 			...body
 		}
 	});

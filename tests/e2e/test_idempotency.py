@@ -94,7 +94,7 @@ def test_the_same_key_with_a_different_request_is_a_conflict(
     first = _post(workflow_client, pid, key=_KEY_A)
     assert first.status_code == 202, first.text
 
-    conflict = _post(workflow_client, pid, key=_KEY_A, force=True)
+    conflict = _post(workflow_client, pid, key=_KEY_A, recompute_policy="always")
 
     assert conflict.status_code == 409, conflict.text
     assert conflict.headers["content-type"].startswith("application/problem+json")

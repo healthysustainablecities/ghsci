@@ -330,7 +330,7 @@ move off local disk into per-tenant object space; the community edition writes t
   concurrent in-flight multipart uploads per tenant** + an **S3-event post-upload reconcile** (verify actual
   bytes against remaining quota → reject/delete + fail the run if over). The suffix/type validation is
   preserved as a server-side check on the completion callback.
-- **`materialize_to_scratch(key) → local path`:** loaders/indicators needing a real local file (pyrosm,
+- **`materialize_to_scratch(key) → local path`:** loaders/indicators needing a real local file (osmium/OSMnx,
   rasterio, GDAL) get a cached local materialization; the community filesystem adapter = identity.
 - **`source_fingerprint` continuity:** external-file loaders fingerprint over object ETag/size/key instead of
   local bytes — the idempotency contract is preserved.

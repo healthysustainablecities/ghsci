@@ -471,7 +471,7 @@ def test_deleting_results_invalidates_the_projection(
                 scope="required",
                 start_phase=None,
                 target_phase="indicator_computation",
-                force=False,
+                recompute_policy="if_changed",
                 stop_after_phase=False,
                 status="succeeded",
                 config_snapshot_id=None,

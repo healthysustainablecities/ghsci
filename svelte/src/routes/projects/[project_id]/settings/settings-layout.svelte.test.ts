@@ -74,3 +74,55 @@ test('settings layout hides markers and guidance when required setup is complete
 		.element(screen.getByRole('link', { name: /region, needs attention/i }))
 		.not.toBeInTheDocument();
 });
+
+// The footer is the shell's way OUT. Settings used to have none: ten sections, an
+// autosave pill and no link back to the project or on to the analysis, so the only
+// exit was the brand wordmark — which points at `/` and reaches the Overview only
+// through the resume pointer.
+
+test('the footer points at the next required section, never at the page it is on', async () => {
+	pageState.url.pathname = '/projects/p1/settings/population';
+	const screen = render(SettingsLayoutHarness);
+	await expect
+		.element(screen.getByRole('link', { name: /project overview/i }))
+		.toHaveAttribute('href', '/projects/p1');
+	await expect
+		.element(screen.getByTestId('settings-next-action'))
+		.toHaveAttribute('href', '/projects/p1/settings/region');
+	await expect.element(screen.getByText(/next: region/i)).toBeInTheDocument();
+});
+
+test('when the only gap IS this page, the footer says so instead of linking to itself', async () => {
+	// Region is the single missing section and the address is Region. A forward
+	// link here would point at the page the user is already standing on.
+	const screen = render(SettingsLayoutHarness);
+	await expect
+		.element(screen.getByText('Finish this section to complete setup.'))
+		.toBeInTheDocument();
+	expect(screen.getByTestId('settings-next-action').query()).toBeNull();
+});
+
+test('setup complete → the footer opens the way to Analysis', async () => {
+	projectStore.config.region = {
+		kind: 'place',
+		query: 'Turin, Italy',
+		country_code: 'IT',
+		osm_type: 'relation',
+		osm_id: 44880
+	};
+	const screen = render(SettingsLayoutHarness);
+	await expect.element(screen.getByText('Setup complete')).toBeInTheDocument();
+	// "Go to Analysis", not "Run analysis". A link that reads like a command must
+	// START the job — the Overview's run CTA does, via `?autorun=1` — and this one
+	// only opens the page, where the command is labelled from
+	// `analysis.overall_status` and planned from state this link never reads.
+	await expect
+		.element(screen.getByRole('link', { name: /go to analysis/i }))
+		.toHaveAttribute('href', '/projects/p1/analysis');
+});
+
+test('no project open → no footer', async () => {
+	projectStore.id = '';
+	const screen = render(SettingsLayoutHarness);
+	expect(screen.getByTestId('settings-next-step').query()).toBeNull();
+});

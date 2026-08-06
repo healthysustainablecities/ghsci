@@ -87,7 +87,15 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "task_attempts",
             "phase_outputs",
             "project_phase_state",
+            "workflow_phase_invalidations",
             "workflow_events",
+            # 0003 — filesystem cache metadata + coordination
+            "cache_sources",
+            "cache_project_sources",
+            "cache_artifacts",
+            "cache_artifact_generations",
+            "cache_artifact_members",
+            "cache_leases",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.
@@ -101,6 +109,23 @@ def test_integrity_check_is_clean_on_a_fresh_database(tmp_path: Path) -> None:
     plane = SqliteControlPlane(tmp_path / "global.sqlite")
     try:
         assert plane.integrity_check() == []
+    finally:
+        plane.close()
+
+
+def test_workflow_schema_uses_only_canonical_source_update_policy(
+    tmp_path: Path,
+) -> None:
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        columns = {
+            row[1] for row in plane._con.execute("PRAGMA table_info(workflow_runs)")
+        }
+        assert "source_update_mode" in columns
+        assert "source_preflight_completed" in columns
+        assert "recompute_policy" in columns
+        assert "force" not in columns
+        assert "force_refresh" not in columns
     finally:
         plane.close()
 
@@ -185,6 +210,33 @@ def test_a_failing_migration_records_nothing() -> None:
         con.execute("SELECT count(*) FROM sqlite_master WHERE name = 'ok'").fetchone()[
             0
         ]
+        == 0
+    )
+
+
+def test_pristine_bootstrap_rolls_back_every_migration_on_late_failure() -> None:
+    con = open_in_memory()
+    runner = MigrationRunner(con)
+    first = "CREATE TABLE first_table (a TEXT) STRICT;"
+    broken = "CREATE TABLE broken (a TEXT) STRICT; INVALID SQL;"
+
+    with pytest.raises(sqlite3.Error):
+        runner.apply_migrations(
+            [
+                Migration(
+                    "0001_first.sql", Path("0001_first.sql"), first, checksum(first)
+                ),
+                Migration(
+                    "0002_broken.sql", Path("0002_broken.sql"), broken, checksum(broken)
+                ),
+            ]
+        )
+
+    assert runner.applied() == {}
+    assert (
+        con.execute(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'first_table'"
+        ).fetchone()[0]
         == 0
     )
 

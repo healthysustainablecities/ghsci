@@ -12,7 +12,7 @@
 -- ---- curated.feature ----------------------------------------------
 -- Geometries are EPSG:4326 unless explicitly otherwise (canonical
 -- CRS invariant; loaders reproject in the standardize step).
-CREATE TABLE IF NOT EXISTS curated.feature (
+CREATE TABLE curated.feature (
     id                   UUID     NOT NULL,
     feature_type_id      UUID     NOT NULL REFERENCES curated.feature_type(id),
     type_slug            TEXT     NOT NULL,
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS curated.feature (
 );
 
 -- R-tree spatial index over the active geometry (spatial extension ≥ 1.1).
-CREATE INDEX IF NOT EXISTS rt_feature_geometry
+CREATE INDEX rt_feature_geometry
     ON curated.feature USING RTREE (geometry);
 
 -- NOTE: curated.feature deliberately has NO ART secondary indexes — only the
@@ -64,7 +64,7 @@ CREATE INDEX IF NOT EXISTS rt_feature_geometry
 -- block — same pattern as feature_relationship.{parent,child}_-
 -- feature_id (migration 0003) and indicator_result.feature_id
 -- (migration 0006).
-CREATE TABLE IF NOT EXISTS curated.observation (
+CREATE TABLE curated.observation (
     id                  UUID     NOT NULL,
     feature_id          UUID     NOT NULL,
     -- source_id references catalog.data_source(id) — application-level
@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS curated.observation (
 -- ---- catalog.file_asset -------------------------------------------
 -- Registers durable files (Raw, Standardized, materialization, report
 -- output). Files are assets, not canonical results.
-CREATE TABLE IF NOT EXISTS catalog.file_asset (
+CREATE TABLE catalog.file_asset (
     id                  UUID     PRIMARY KEY,
     source_id           UUID     REFERENCES catalog.data_source(id),
     -- ingestion_run_id forward reference (table in 0004).
@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS catalog.file_asset (
     CHECK (zone IN ('raw', 'standardized', 'curated', 'serving', 'report'))
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS ux_file_asset_storage_uri
+CREATE UNIQUE INDEX ux_file_asset_storage_uri
     ON catalog.file_asset (storage_uri);
-CREATE INDEX IF NOT EXISTS ix_file_asset_run
+CREATE INDEX ix_file_asset_run
     ON catalog.file_asset (ingestion_run_id);

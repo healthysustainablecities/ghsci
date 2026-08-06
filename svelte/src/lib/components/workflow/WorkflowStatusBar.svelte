@@ -23,6 +23,7 @@
 		detailsOpen = false,
 		onDetailsToggle,
 		onAction,
+		onCheckForUpdates,
 		onPhaseAction
 	}: {
 		title?: string;
@@ -31,6 +32,7 @@
 		detailsOpen?: boolean;
 		onDetailsToggle: () => void;
 		onAction?: () => void | Promise<void>;
+		onCheckForUpdates?: () => void | Promise<void>;
 		onPhaseAction?: (phaseKey: string) => void | Promise<void>;
 	} = $props();
 
@@ -179,6 +181,15 @@
 							<span class="font-medium">Run complete workflow</span>
 						</DropdownMenu.Item>
 						<DropdownMenu.Separator class="bg-border my-1 h-px" />
+						{#if onCheckForUpdates}
+							<DropdownMenu.Item
+								onSelect={() => void onCheckForUpdates?.()}
+								class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center rounded-md px-2 py-1.5 text-sm outline-none"
+							>
+								<span class="font-medium">Check for source updates</span>
+							</DropdownMenu.Item>
+							<DropdownMenu.Separator class="bg-border my-1 h-px" />
+						{/if}
 
 						{#each phaseActions as phase (phase.key)}
 							<DropdownMenu.Item

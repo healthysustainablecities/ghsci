@@ -6,7 +6,7 @@
 -- Scenario chain depth ≤ 5 + cycle prevention enforced at the
 -- repository layer (resolve_ancestor_chain).
 
-CREATE TABLE IF NOT EXISTS catalog.scenario (
+CREATE TABLE catalog.scenario (
     id                       UUID     PRIMARY KEY,
     -- project_id references the global projects.id; cross-DB
     -- application-level reference.
@@ -22,15 +22,15 @@ CREATE TABLE IF NOT EXISTS catalog.scenario (
 );
 
 -- Scenario name is project-unique.
-CREATE UNIQUE INDEX IF NOT EXISTS ux_scenario_project_name
+CREATE UNIQUE INDEX ux_scenario_project_name
     ON catalog.scenario (project_id, name);
 
-CREATE INDEX IF NOT EXISTS ix_scenario_parent
+CREATE INDEX ix_scenario_parent
     ON catalog.scenario (parent_scenario_id);
 
 -- ---- curated.scenario_delta ---------------------------------------
 -- Append-only typed deltas per scenario. Six delta kinds.
-CREATE TABLE IF NOT EXISTS curated.scenario_delta (
+CREATE TABLE curated.scenario_delta (
     id                              UUID     PRIMARY KEY,
     -- scenario_id references catalog.scenario(id) — application-level
     -- (DuckDB doesn't support cross-schema FKs).
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS curated.scenario_delta (
     )
 );
 
-CREATE INDEX IF NOT EXISTS ix_delta_scenario_kind
+CREATE INDEX ix_delta_scenario_kind
     ON curated.scenario_delta (scenario_id, delta_kind);
-CREATE INDEX IF NOT EXISTS ix_delta_target_feature
+CREATE INDEX ix_delta_target_feature
     ON curated.scenario_delta (target_feature_id);

@@ -84,6 +84,7 @@ def engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionE
         ),
         launch=launcher,
         boot_id="boot-1",
+        outputs=plane.phase_output,
         now=lambda: NOW,
     )
 
@@ -107,7 +108,7 @@ def _workflow(
             scope="required",
             start_phase=None,
             target_phase=INDICATORS,
-            force=False,
+            recompute_policy="if_changed",
             stop_after_phase=stop_after_phase,
             status="pending",
             config_snapshot_id=None,
@@ -487,6 +488,7 @@ def publishing_engine(
         ),
         launch=launcher,
         boot_id="boot-1",
+        outputs=plane.phase_output,
         publish=publisher,
         now=lambda: NOW,
     )

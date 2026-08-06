@@ -1,9 +1,8 @@
 """Tier 3 — NetworkLoader end-to-end against project_backend.
 
-Monkeypatches ``NetworkLoader._read_pbf_to_gdfs`` to return synthetic
-nodes + edges GeoDataFrames so the suite stays hermetic (no real PBF
-needed; pyrosm + OSMnx PBF parsing are exercised in M8 slice 4 perf
-tests against a real Geofabrik extract).
+Monkeypatches ``NetworkLoader._build_graph`` to return a synthetic canonical
+OSMnx graph so the persistence suite stays hermetic. Real PBF extraction is
+covered by the focused unit/parity suite.
 
 What the contract tier validates beyond the unit tier: the sentinel
 ``network`` feature flows through ``backend.apply_curated_write_batch``
@@ -20,13 +19,21 @@ from typing import Any
 from uuid import uuid4
 
 import geopandas as gpd
+import networkx as nx
 import pytest
 import shapely.geometry as sg
 import shapely.wkb
 
 from ghsci.loaders.builtins.network import NetworkLoader, NetworkLoaderParams
+from ghsci.loaders.builtins.osm_assets import PreparedOsmAsset, sha256_file
+from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionManifest
 from ghsci.loaders.result import LoaderRunResult
-from ghsci.loaders.types import CuratedWriteBatch, LoaderContext, RawAsset
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    LoaderContext,
+    RawAsset,
+    StandardizedAsset,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -46,13 +53,9 @@ def project_backend(tmp_path: Path) -> Iterator[tuple[Any, ProjectId]]:
 
 def _net_params(**kw: Any) -> NetworkLoaderParams:
     """``NetworkLoaderParams`` for tests, injecting the resolver-owned
-    ``target_crs`` (set from the project ``metric_crs`` in production) and
-    defaulting to the pyrosm reader and ``apply_osmnx_simplify=False`` so the
-    synthetic minimal graph survives intact (``simplify_graph`` would collapse
-    it); these contract tests exercise sentinel/persistence plumbing, not live
-    Overpass."""
+    ``target_crs`` and disabling simplification for the synthetic graph; these
+    tests exercise sentinel/persistence plumbing, not PBF parsing."""
     kw.setdefault("target_crs", "EPSG:3857")
-    kw.setdefault("pbf_reader", "pyrosm")
     kw.setdefault("apply_osmnx_simplify", False)
     return NetworkLoaderParams(**kw)
 
@@ -106,17 +109,33 @@ def _synthetic_walking_network() -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
 
 
 @pytest.fixture(autouse=True)
-def _patch_pyrosm(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Replace the pyrosm PBF read seam with the synthetic network so
-    the contract suite needs no PBF file on disk and no pyrosm
-    upstream behavior assumptions."""
+def _patch_network_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace expensive PBF construction with a canonical synthetic graph."""
 
-    def _fake_read(
-        self: NetworkLoader, **_: Any
-    ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-        return _synthetic_walking_network()
+    def _fake_build(
+        self: NetworkLoader, *, target_crs: str, **_: Any
+    ) -> tuple[Any, NetworkExtractionManifest]:
+        import osmnx as ox
 
-    monkeypatch.setattr(NetworkLoader, "_read_pbf_to_gdfs", _fake_read)
+        nodes, edges = _synthetic_walking_network()
+        graph = ox.project_graph(ox.graph_from_gdfs(nodes, edges), to_crs=target_crs)
+        manifest = NetworkExtractionManifest(
+            extractor_version="test",
+            filter_version="test",
+            filter_sha256="0" * 64,
+            source_bounds=(12.0, 44.0, 13.0, 46.0),
+            source_replication_timestamp=None,
+            required_bounds=(12.0, 44.0, 13.0, 46.0),
+            seeded_nodes=4,
+            selected_nodes=4,
+            selected_ways=4,
+            source_bytes=1,
+            source_passes=3,
+            xml_bytes=1,
+        )
+        return graph, manifest
+
+    monkeypatch.setattr(NetworkLoader, "_build_graph", _fake_build)
 
 
 def _seed_network_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
@@ -198,7 +217,23 @@ def _make_region_upstream(backend: Any) -> LoaderRunResult:
 def _make_osm_upstream(pbf_path: Path) -> LoaderRunResult:
     from ghsci.loaders.decorator import LoaderSpec
 
-    pbf_path.touch()  # the loader checks pbf_path.exists() before delegating
+    pbf_path.touch()
+    content_sha256 = sha256_file(pbf_path)
+    source_id = DataSourceId(uuid4())
+    ingestion_run_id = IngestionRunId(uuid4())
+    prepared = PreparedOsmAsset(
+        path=pbf_path,
+        content_sha256=content_sha256,
+        raw_content_sha256=content_sha256,
+        requested_bounds=None,
+        source_bounds=None,
+        source_replication_timestamp=None,
+        extractor_version="test",
+        completeness_strategy="source_passthrough",
+        input_bytes=pbf_path.stat().st_size,
+        output_bytes=pbf_path.stat().st_size,
+        seeded_nodes=None,
+    )
     return LoaderRunResult(
         loader_cls=type("FakeOsm", (), {}),
         spec=LoaderSpec(
@@ -207,15 +242,22 @@ def _make_osm_upstream(pbf_path: Path) -> LoaderRunResult:
             transformation_steps=["raw_fetch"],
             standardized_contract="vector_v1",
         ),
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=ingestion_run_id,
         batch=CuratedWriteBatch(),
         applied={},
         raw_asset=RawAsset(
             path=pbf_path,
-            content_sha256="0" * 64,
-            source_id=DataSourceId(uuid4()),
-            ingestion_run_id=IngestionRunId(uuid4()),
+            content_sha256=content_sha256,
+            source_id=source_id,
+            ingestion_run_id=ingestion_run_id,
             original_name=pbf_path.name,
+        ),
+        standardized_asset=StandardizedAsset(
+            path=pbf_path.with_suffix(".parquet"),
+            contract="vector_v1",
+            source_id=source_id,
+            ingestion_run_id=ingestion_run_id,
+            metadata_json={"prepared_osm": prepared.model_dump(mode="json")},
         ),
     )
 
@@ -610,9 +652,6 @@ def test_network_loader_failed_run_leaves_no_orphan_in_work_dir(
     after build) must NOT leave a half-written orphan in work_dir.
     Validation runs BEFORE staging, AND any exception during
     promotion cleans up the staging file."""
-    import geopandas as gpd
-    import pandas as pd
-
     backend, project_id = project_backend
     region_upstream = _make_region_upstream(backend)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
@@ -620,22 +659,10 @@ def test_network_loader_failed_run_leaves_no_orphan_in_work_dir(
 
     # Force the build to return an empty graph (AOI doesn't intersect
     # any streets).
-    def _empty_read(
-        self: NetworkLoader, **_: Any
-    ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-        empty_nodes = gpd.GeoDataFrame(
-            pd.DataFrame(columns=["osmid", "x", "y", "geometry", "street_count"]),
-            geometry="geometry",
-            crs="EPSG:4326",
-        ).set_index("osmid")
-        empty_edges = gpd.GeoDataFrame(
-            pd.DataFrame(columns=["u", "v", "key", "osmid", "geometry", "length"]),
-            geometry="geometry",
-            crs="EPSG:4326",
-        ).set_index(["u", "v", "key"])
-        return empty_nodes, empty_edges
+    def _empty_build(self: NetworkLoader, **_: Any) -> tuple[nx.MultiDiGraph, None]:
+        return nx.MultiDiGraph(crs="EPSG:4326"), None
 
-    monkeypatch.setattr(NetworkLoader, "_read_pbf_to_gdfs", _empty_read)
+    monkeypatch.setattr(NetworkLoader, "_build_graph", _empty_build)
 
     ctx = _make_ctx(
         project_id=project_id,

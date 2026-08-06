@@ -69,14 +69,25 @@ class MigrationRunner:
         newly_applied: list[Migration] = []
 
         for migration in migrations:
-            if migration.id in applied:
-                if applied[migration.id] != migration.checksum:
-                    raise MigrationChecksumMismatch(
-                        migration_id=migration.id,
-                        applied_checksum=applied[migration.id],
-                        file_checksum=migration.checksum,
-                    )
-                continue
+            if migration.id in applied and applied[migration.id] != migration.checksum:
+                raise MigrationChecksumMismatch(
+                    migration_id=migration.id,
+                    applied_checksum=applied[migration.id],
+                    file_checksum=migration.checksum,
+                )
+
+        pending = [migration for migration in migrations if migration.id not in applied]
+        if not pending:
+            return []
+
+        if not applied:
+            with atomic(self._con):
+                for migration in pending:
+                    self._apply_one(migration)
+                    newly_applied.append(migration)
+            return newly_applied
+
+        for migration in pending:
             self._apply_one(migration)
             newly_applied.append(migration)
 

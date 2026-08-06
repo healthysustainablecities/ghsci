@@ -8,17 +8,15 @@ frontend-only ``lasPalmasExampleDraft()`` TypeScript copy suffered — it
 duplicated the Pydantic schema in TS and went stale, leaving an ``open_space``
 key in persisted drafts after the field was removed.)
 
-The example is a **frozen, reproducible 2023-02-21 snapshot** of the published
-GHSCI Las Palmas study: the exact legacy analysis boundary and the exact dated
-OSM data ship as package data (``ghsci.bundled_data``), so "Open example →
-Explore" reproduces the published outputs rather than drifting with the map.
+The example keeps the published boundary, population and transit inputs. OSM is
+resolved as a current, checksum-pinned provider PBF so it covers the acquisition
+buffer plus OSMnx's graph-construction guard area.
 """
 
 from __future__ import annotations
 
 from ghsci.bundled_data import (
     LAS_PALMAS_GTFS_ZIP,
-    LAS_PALMAS_OSM_PBF,
     LAS_PALMAS_POP_TIF,
     LAS_PALMAS_REGION_GEOJSON,
     bundled_data_path,
@@ -27,7 +25,7 @@ from ghsci.settings.accessibility import SamplePointsConfig
 from ghsci.settings.metadata import (
     GHS_POP_R2022A_DATASET_METADATA,
     GTFS_GUAGUAS_2023_DATASET_METADATA,
-    OSM_LAS_PALMAS_20230221_DATASET_METADATA,
+    OSM_DATASET_METADATA,
 )
 from ghsci.settings.project_config import (
     CountryReference,
@@ -39,12 +37,6 @@ from ghsci.settings.sources import ProjectSources, SourceSelection
 from ghsci.settings.street_network import StreetNetworkConfig
 
 LAS_PALMAS_EXAMPLE_CODENAME = "las-palmas-example"
-
-#: The OSM snapshot date the whole example is frozen to: the bundled PBF is the
-#: legacy project's published 2023-02-21 extract, and the street network pins
-#: its Overpass query to the same instant (attic query), so network,
-#: destinations, and open space all describe the same map.
-LAS_PALMAS_SNAPSHOT_OVERPASS_DATE = "2023-02-21T00:00:00Z"
 
 
 def las_palmas_example_config(
@@ -64,12 +56,10 @@ def las_palmas_example_config(
       network is provably buffer-invariant (re-derived at 1600 m and 5000 m —
       identical node set, edge set, and total length to 2 dp). A wider buffer
       costs ingest time and buys edge fairness; it does not move the numbers.
-    - **OSM** = the legacy project's dated 2023-02-21 extract (bundled, Mode A
-      ``source_path``) — destinations/open space come from the same map the
-      published outputs used.
-    - **Street network** pins ``overpass_date`` to the same instant, so the
-      Overpass-built pedestrian graph matches the snapshot too (network parity
-      vs the published outputs is exact — verified 2026-07-06).
+    - **OSM** = an automatically resolved Geofabrik PBF covering the complete
+      acquisition extent. Its checksum and replication timestamp are retained
+      in lineage; refreshing data intentionally advances the map snapshot.
+    - **Street network** = the canonical PBF-to-OSMnx graph path.
     - **metric_crs = EPSG:5635** (the legacy analysis CRS) so buffers and areas
       match the published geometry to the metre. A *new* project should leave
       ``metric_crs`` unset (backend auto-picks the local UTM zone); this pin is
@@ -125,9 +115,7 @@ def las_palmas_example_config(
             buffer_m=5000.0,
         ),
         metric_crs=CRSReference(id="EPSG:5635"),
-        street_network=StreetNetworkConfig(
-            overpass_date=LAS_PALMAS_SNAPSHOT_OVERPASS_DATE,
-        ),
+        street_network=StreetNetworkConfig(),
         sample_points=SamplePointsConfig(
             clip_to_grid_cells=True,
             dedup_coincident=True,
@@ -153,16 +141,14 @@ def las_palmas_example_config(
                 },
                 metadata=GHS_POP_R2022A_DATASET_METADATA,
             ),
-            # OSM is mandatory; Mode A on the bundled dated extract — the
-            # uploads sandbox trusts exactly this file via
-            # ``bundled_data.example_asset_paths``. A preset-less source carries
-            # explicit metadata — the dated-snapshot record, not the generic OSM
-            # one, so the inventory dates and bounds THIS extract.
+            # OSM is mandatory. Auto-fetch resolves a provider PBF covering the
+            # buffered acquisition region plus OSMnx's 500 m guard; the raw
+            # checksum is retained as immutable run provenance.
             osm=SourceSelection(
                 loader="osm_loader",
                 preset=None,
-                params={"source_path": str(bundled_data_path(LAS_PALMAS_OSM_PBF))},
-                metadata=OSM_LAS_PALMAS_20230221_DATASET_METADATA,
+                params={"osm_extract_source": "Geofabrik"},
+                metadata=OSM_DATASET_METADATA,
             ),
             # GTFS: the published study's own Guaguas feed (bundled, retrieved
             # 2023-02-22), reduced over the SAME temporal window as the legacy

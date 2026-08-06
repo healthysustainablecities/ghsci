@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ghsci._params import validate_params
+from ghsci.domain import SourceUpdateMode
 from ghsci.loaders._ingestion import (
     IngestionRunLifecycle,
     RawAssetRecorder,
@@ -43,6 +44,7 @@ from ghsci.loaders.types import (
     DeriveHook,
     LoaderContext,
     ResolveRuntimeParamsHook,
+    ResolveSourceHook,
     SourceFingerprintHook,
 )
 from ghsci.storage.ids import (
@@ -74,10 +76,12 @@ class LoaderRunner:
         scratch_dir: Path,
         artifact_dir: Path | None = None,
         cache_dir: Path | None = None,
+        cache_catalog_path: Path | None = None,
         cache_enabled: bool = True,
         code_version: str = "v1",
         registry: LoaderRegistry | None = None,
         force_refresh: bool = False,
+        source_update_mode: SourceUpdateMode = "use_available",
     ) -> None:
         self._backend = project_backend
         self._project_id = project_id
@@ -86,6 +90,7 @@ class LoaderRunner:
         self._scratch_dir = scratch_dir
         self._artifact_dir = artifact_dir
         self._cache_dir = cache_dir
+        self._cache_catalog_path = cache_catalog_path
         self._cache_enabled = cache_enabled
         """``DeploymentConfig.cache.enabled`` — threaded into
         ``LoaderContext.cache_enabled`` (the osmnx cache kill switch)."""
@@ -94,6 +99,7 @@ class LoaderRunner:
         (OSM extract, population raster). ``None`` → loaders fall back to
         per-run scratch (re-download each run)."""
         self._force_refresh = force_refresh
+        self._source_update_mode = source_update_mode
         """Per-apply 'refresh sources' intent (operational, never snapshotted).
         When True, source-fetch loaders open a fresh ingestion_run and the
         artifact cache rebuilds every artifact — see ``LoaderContext.force_refresh``."""
@@ -211,7 +217,18 @@ class LoaderRunner:
             params = self._validate_params(
                 spec,
                 resolve_runtime(
-                    params, upstreams_for_hook, force_refresh=self._force_refresh
+                    params,
+                    upstreams_for_hook,
+                    # OSM performs cheap validator checks through its contextual
+                    # fingerprint. GTFS/population providers do not consistently
+                    # expose validators, so an explicit update check must fetch
+                    # their candidate payload and let the content hash decide
+                    # whether downstream work is actually stale.
+                    force_refresh=(
+                        self._force_refresh
+                        or self._source_update_mode == "check_for_updates"
+                        or not self._cache_enabled
+                    ),
                 ),
             )
 
@@ -246,12 +263,26 @@ class LoaderRunner:
         # external content (derived loaders like Region / Grid
         # whose inputs are project_config + upstreams) simply
         # don't declare the method.
+        resolve_source: ResolveSourceHook | None = getattr(
+            cls, "resolve_source_with_context", None
+        )
         fingerprint_fn: SourceFingerprintHook | None = getattr(
             cls, "source_fingerprint", None
         )
-        source_content_sha256 = (
-            fingerprint_fn(params) if callable(fingerprint_fn) else None
-        )
+        resolved_source = None
+        source_content_sha256: str | None
+        if callable(resolve_source):
+            resolved_source = resolve_source(
+                params,
+                cache_catalog_path=self._cache_catalog_path,
+                cache_enabled=self._cache_enabled,
+                source_update_mode=self._source_update_mode,
+            )
+            source_content_sha256 = resolved_source.identity_sha256
+        else:
+            source_content_sha256 = (
+                fingerprint_fn(params) if callable(fingerprint_fn) else None
+            )
 
         # Open the ingestion_run; on a deterministic-key collision
         # with a prior ``succeeded`` row, reuse that row's id and
@@ -307,6 +338,7 @@ class LoaderRunner:
             params=params,
             input_fingerprint=input_fingerprint,
             source_content_sha256=source_content_sha256,
+            resolved_source=resolved_source,
         )
 
         gc_was_enabled = False
@@ -400,6 +432,27 @@ class LoaderRunner:
             if gc_was_enabled:
                 gc.enable()
                 gc.collect()
+
+        # A source becomes the project's durable pin only after its complete
+        # loader transaction succeeded. A failed download or validation must
+        # leave the last usable source selected.
+        if (
+            resolved_source is not None
+            and resolved_source.provider == "osm_extract"
+            and self._cache_enabled
+            and self._cache_catalog_path is not None
+        ):
+            from ghsci.cache.sources import source_catalog_for
+
+            source_catalog_for(
+                str(self._cache_catalog_path.resolve())
+            ).pin_project_source(
+                project_id=str(self._project_id),
+                loader_role=spec.integration_role,
+                provider=resolved_source.provider,
+                source_key=resolved_source.source_key,
+                identity_sha256=resolved_source.identity_sha256,
+            )
 
         return {
             **results,
@@ -556,6 +609,7 @@ class LoaderRunner:
         params: dict[str, Any],
         input_fingerprint: str | None = None,
         source_content_sha256: str | None = None,
+        resolved_source: Any | None = None,
     ) -> LoaderContext:
         role_dir = self._scratch_dir / spec.integration_role
         artifact_dir: Path | None = None
@@ -574,10 +628,13 @@ class LoaderRunner:
             # ``cache_dir`` is the shared cross-project root — NOT role-suffixed;
             # each loader picks its own namespace (e.g. ctx.cache_dir/"osm").
             cache_dir=self._cache_dir,
+            cache_catalog_path=self._cache_catalog_path,
             cache_enabled=self._cache_enabled,
             input_fingerprint=input_fingerprint,
             source_content_sha256=source_content_sha256,
+            resolved_source=resolved_source,
             force_refresh=self._force_refresh,
+            source_update_mode=self._source_update_mode,
             params=dict(params),
             started_at=datetime.now(UTC),
         )
@@ -645,7 +702,7 @@ class LoaderRunner:
         downstream loaders consume them via
         ``upstreams[<role>].standardized_asset.path`` (parsed/curated
         view) and ``upstreams[<role>].raw_asset.path`` (the original
-        bytes; e.g. NetworkLoader feeding a PBF to pyrosm) instead of
+        bytes; e.g. NetworkLoader feeding a PBF to OSMnx) instead of
         re-deriving the file paths from a private convention."""
         # Materialize the role-scoped scratch dirs lazily so loaders
         # that don't actually use them don't pay for fs ops.

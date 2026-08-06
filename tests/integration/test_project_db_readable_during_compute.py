@@ -167,7 +167,7 @@ def _open_running_data_preparation(plane: Any, pid: ProjectId) -> Any:
             scope="required",
             start_phase=None,
             target_phase="data_preparation",
-            force=False,
+            recompute_policy="if_changed",
             stop_after_phase=False,
             status="running",
             config_snapshot_id=None,

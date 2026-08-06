@@ -64,8 +64,26 @@ test.describe('Project overview', () => {
 			);
 		}
 
+		// The CTA is a COMMAND on the not-run and out-of-date branches — it carries
+		// `?autorun=1` and Analysis fires it on arrival. This test only wants to know
+		// the route resolves, so the launch is blocked at the wire rather than left to
+		// run: the fixture selects on `results.status === 'current'`, but the CTA
+		// branches on `overall_status`, which is stale the moment any freshness reason
+		// fired over still-current results. Without this, the assertion below would go
+		// on passing while a real multi-minute pipeline started.
+		const launches: string[] = [];
+		await page.route('**/workflow-runs', async (route, request) => {
+			if (request.method() === 'POST') {
+				launches.push(request.url());
+				await route.abort();
+				return;
+			}
+			await route.continue();
+		});
+
 		await page.locator('[data-role="next-action"]').click();
 		await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/`));
+		expect(launches, 'checking that a route resolves must not launch a workflow').toEqual([]);
 	});
 
 	test('opening the overview starts no work', async ({ page, project }) => {

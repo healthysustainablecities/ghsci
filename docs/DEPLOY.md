@@ -137,14 +137,11 @@ which nginx has any business seeing.
   sandbox. Back up by copying the data dir while no apply is running (see
   `docs/architecture/16_SECURITY_AND_DEPLOYMENT.md`).
 - **Migrations** apply automatically when the API starts (`create_app_from_deployment`).
-- **Every writable path must be ABSOLUTE under an immutable release.** The
-  release directory is `chmod -R a-w`, and `WorkingDirectory=/opt/ghsci/current`,
-  so any relative default resolves inside it and fails at startup.
-  `GHSCI_LINEAGE__FILE_PATH` is the one that bites — it defaults to the relative
-  `logs/openlineage` and takes the API down with
-  `PermissionError: [Errno 13] Permission denied: 'logs'`. `data_dir`,
-  `uploads_dir` and `cache.dir` are already absolute in the production template
-  for the same reason.
+- **Every explicitly configured writable path must be ABSOLUTE under an
+  immutable release.** The release directory is `chmod -R a-w`, and
+  `WorkingDirectory=/opt/ghsci/current`, so relative overrides resolve inside it.
+  Cache and file-lineage defaults follow `storage.data_dir`; `uploads_dir` remains
+  an explicit security boundary and the production template sets it absolutely.
 - **OpenAPI contract:** `openapi.json` is committed; regenerate it and the typed
   frontend client with `make generate-api` whenever the API changes.
 

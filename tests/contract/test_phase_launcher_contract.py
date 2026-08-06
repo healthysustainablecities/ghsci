@@ -50,6 +50,13 @@ class _Supervisor:
         self.spawned.append(job)
         return object()
 
+    def submit_in_process(
+        self, execution_id: str, target: Any, *, name: str
+    ) -> threading.Thread:
+        thread = threading.Thread(target=target, name=name)
+        thread.start()
+        return thread
+
 
 def _request(phase_key: str) -> LaunchRequest:
     project_id = str(uuid4())
@@ -62,7 +69,7 @@ def _request(phase_key: str) -> LaunchRequest:
             scope="required",
             start_phase=None,
             target_phase=phase_key,
-            force=False,
+            recompute_policy="if_changed",
             stop_after_phase=False,
             status="running",
             config_snapshot_id=None,

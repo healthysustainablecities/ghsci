@@ -1,6 +1,13 @@
 <script lang="ts">
-	// The shared app top bar: brand → Overview, an in-place project switcher, and a
-	// right cluster for project settings, global utilities and background activity.
+	// The shared app top bar: brand → app root, the project NAME → that project's
+	// Overview, a chevron beside it for switching, and a right cluster for project
+	// settings, global utilities and background activity.
+	//
+	// Name and chevron are two controls, not one. As a single dropdown trigger the
+	// Overview had no labelled address anywhere in the chrome: from Settings, Data or
+	// Analysis the only way back was the brand, which points at `/` and arrives at
+	// the Overview only via the resume pointer — and that pointer names whichever
+	// project was opened LAST, so in two tabs it can land you in the other one's.
 	// Analysis and Data are contextual destinations from Overview, not permanent
 	// global navigation. With no project open it shows only the brand and Help.
 	import { goto } from '$app/navigation';
@@ -81,6 +88,7 @@
 	// state it themselves. Analysis owns progress; the Overview now states the run
 	// as its own condition, so on both the badge would be a second telling of one
 	// fact on one screen.
+	const onOverview = $derived(page.url.pathname === projectPath(projectStore.id));
 	const statesTheRun = $derived([
 		projectPath(projectStore.id),
 		projectPath(projectStore.id, 'analysis')
@@ -94,17 +102,29 @@
 	<a href="/" class="text-foreground shrink-0 text-sm font-black tracking-tight">GHSCI</a>
 
 	{#if projectStore.id}
-		<!-- Project switcher -->
+		<!-- Project home + switcher. `Root` renders no element of its own, so the two
+			 controls need a wrapper — as direct children of the header they would be
+			 pushed apart by its `gap-4` and read as unrelated. -->
 		<DropdownMenu.Root>
-			<DropdownMenu.Trigger
-				class="text-foreground hover:bg-muted data-[state=open]:bg-muted focus-visible:ring-ring/50 flex max-w-[14rem] items-center gap-1.5 rounded-md px-2 py-1 text-sm outline-none focus-visible:ring-2"
-			>
-				<span class="truncate font-medium">{projectStore.config.name || 'Unnamed Project'}</span>
-				<ChevronDown class="text-muted-foreground size-3.5 shrink-0" />
-			</DropdownMenu.Trigger>
+			<div class="flex min-w-0 items-center">
+				<a
+					href={projectPath(projectStore.id)}
+					aria-current={onOverview ? 'page' : undefined}
+					class="text-foreground hover:bg-muted focus-visible:ring-ring/50 max-w-[14rem] truncate rounded-md px-2 py-1 text-sm font-medium outline-none focus-visible:ring-2"
+				>
+					{projectStore.config.name || 'Unnamed Project'}
+				</a>
+				<DropdownMenu.Trigger
+					aria-label="Switch project"
+					title="Switch project"
+					class="text-muted-foreground hover:bg-muted hover:text-foreground data-[state=open]:bg-muted focus-visible:ring-ring/50 inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+				>
+					<ChevronDown class="size-3.5" />
+				</DropdownMenu.Trigger>
+			</div>
 			<DropdownMenu.Portal>
 				<DropdownMenu.Content
-					align="start"
+					align="end"
 					sideOffset={6}
 					class="bg-popover text-popover-foreground z-50 max-h-[70vh] min-w-[16rem] overflow-y-auto rounded-lg border p-1 shadow-md outline-none"
 				>

@@ -50,7 +50,7 @@
 		<div>
 			<h2 class="text-base font-semibold">Create project</h2>
 			<p class="text-muted-foreground mt-1 text-sm">
-				Start with the basic details. Next, you’ll define the study region in Settings.
+				Start with the basic details. Next, the project overview walks you through the study region.
 			</p>
 		</div>
 	</header>

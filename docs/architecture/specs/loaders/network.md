@@ -10,169 +10,161 @@ produces_feature_types: [network]
 produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: NetworkLoaderParams
-parameters_fields:
-  [apply_osmnx_simplify, connection_threshold, edge_filter_overrides, feature_type_id, overpass_cache_window, overpass_date, overpass_filter_override, pbf_reader, profile, region_record_ref, retain_all, target_crs]
+parameters_fields: [apply_osmnx_simplify, connection_threshold, feature_type_id, profile, region_record_ref, retain_all, target_crs]
 expectation_set: NetworkExpectations
-expectation_fields:
-  [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships]
+expectation_fields: [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships]
 ---
 
 # NetworkLoader specification
 
-## 1. Purpose
+## Purpose and architecture
 
-`NetworkLoader` is the **derived street-network loader**: it builds a
-routable pedestrian network from OsmLoader's already-fetched raw PBF,
-persists it as two **GeoArrow-encoded GeoParquet** files (`nodes.parquet`,
-`edges.parquet`) — portable, DuckDB/QGIS-inspectable, version-safe (replacing
-the prior opaque pickled NetworkX blob) — and emits a single sentinel
-`network` feature carrying the artifact references (`nodes_path`/`edges_path`/
-`artifact_sha256`) plus summary stats. SamplePointLoader + the accessibility
-indicators rebuild the in-memory osmnx graph via `graph_from_gdfs` on load (lossless for
-node coords + edge length/geometry), so routing + the intersection-density
-count operate on the same on-disk graph. It exists so accessibility indicators
-have an offline, reproducible graph — legacy v0 derived the network from a live
-Overpass query at runtime, which broke reproducibility and made airgapped
-deploys impossible. v2 reads the OSM bytes from `upstreams["osm"]` via `pyrosm`
-and runs the standard OSMnx simplify / prune / project pipeline on top — the
-**simplified** graph (intersection nodes joined by polyline edges) is the
-routable representation. It does **not** run
-`consolidate_intersections(rebuild_graph=True)`: rebuilding the routing graph
-that way collapses dense intersection clusters into super-nodes with straight
-radial connectors (a map "starburst" + corrupt routing topology). Intersection
-density is counted non-destructively in the accessibility density indicators
-(`rebuild_graph=False`).
+`NetworkLoader` builds GHSCI's routable graph from the validated prepared PBF
+published by `OsmLoader`. There is one production path:
 
-## 2. Identity
+```text
+uploaded or auto-downloaded PBF
+  → durable reference-complete AOI PBF + typed manifest
+  → checksum and coverage validation
+  → sparse, reference-complete profile extraction
+  → OSM XML
+  → OSMnx graph semantics
+  → GeoParquet nodes + edges
+```
 
-- **Integration role** — `network`
-- **Provider** — `derived` (consumes OsmLoader's PBF; no fetch of its own, unless `pbf_reader="overpass"`)
-- **Standardized contract** — `network_v1`
-- **Required upstreams** — `region`, `osm`
-- **Optional upstreams** — none
-- **Produces** — feature type `network` (one sentinel feature); no relationships; no observations
+The PBF owns source identity, snapshot provenance, and offline reproducibility.
+OSMnx owns graph construction, directionality, simplification, truncation, street
+counts, and projection. The application never queries Overpass while building a
+network and has no alternative Pyrosm graph backend. This prevents two reader
+implementations from drifting while retaining the OSMnx normalization relied on
+by GHSCI indicators.
 
-## 3. Configuration parameters
+The graph is stored as GeoArrow-encoded GeoParquet (`nodes.parquet` and
+`edges.parquet`) plus `meta.json`. A single curated `network` feature points to
+these artifacts. Routing consumers reconstruct the graph losslessly with
+`graph_from_gdfs`.
 
-`NetworkLoaderParams` (Pydantic v2, `extra="forbid"`, frozen).
+## Inputs
 
-| Field | Type | Default | Required when | Semantics |
-| ----- | ---- | ------- | ------------- | --------- |
-| `feature_type_id` | `str` | — | always | Pre-registered `feature_type.id` for the `network` sentinel feature (`geometry_family="polygon"` — the sentinel carries the AOI polygon as its geometry). |
-| `region_record_ref` | `str` | `project_region` | — | `source_record_ref` of the upstream RegionLoader feature whose polygon bounds the extraction. |
-| `profile` | `Literal["ghsci_pedestrian","walking","cycling","driving"]` | `ghsci_pedestrian` | — | Travel-mode profile the network is built for; drives the OSM edge filter. `ghsci_pedestrian` (default) is the published GHSCI methodology network — the Boeing & Higgs 2022 custom Overpass filter (byte-identical to legacy v0's `network_analysis.pedestrian` query) under the overpass reader, and the legacy-parity highway-exclude list under pyrosm. `walking`/`cycling`/`driving` are the pure OSMnx/pyrosm built-in filters. Resolves via `network_profiles.NETWORK_PROFILES` — no mode-specific constant is hardcoded in the loader. (Set from `ProjectConfig.street_network.profile`. Existing drafts saved when `walking` still meant the published filter are auto-migrated to `ghsci_pedestrian` by global migration 0007; `walking` now means the OSMnx built-in walk filter.) |
-| `pbf_reader` | `Literal["overpass","pyrosm"]` | `overpass` | — | `overpass` (default): online Overpass query via `osmnx.graph_from_polygon` — legacy v0 reproducibility mode; requires internet at apply time. `pyrosm`: offline, reproducible, reads OsmLoader's PBF. |
-| `overpass_date` | `str \| None` | `None` | — | ISO-8601 timestamp/date pinning a historical Overpass snapshot — the strict reproducibility option; setting it disables the freshness window. Only meaningful when `pbf_reader="overpass"`. The overpass reader has no `source_fingerprint`, so the idempotency key comes from params + upstream ids alone; freshness of a dateless config is governed by `overpass_cache_window`. A dateless config with the window disabled pins the first apply's graph until "Refresh sources" or a config change. |
-| `overpass_cache_window` | `str \| None` | — (resolver-set) | — | Freshness-window token derived by the resolver from `street_network.overpass_max_age_days` (epoch-anchored window start date, e.g. `"2026-06-21"`). Enters the ingestion idempotency key ONLY — never sent to Overpass, so rebuilds query *current* data: same token within a window → cached graph reused; window rolls → next apply rebuilds. `None` = no windowing (explicit `overpass_date`, freshness disabled, or pyrosm reader). |
-| `overpass_filter_override` | `str \| None` | `None` | — | Advanced: override the profile's Overpass-QL `custom_filter`. `None` uses the profile default (ghsci_pedestrian → Boeing & Higgs 2022 regex; walking/cycling/driving → osmnx built-in). Only meaningful when `pbf_reader="overpass"`. |
-| `edge_filter_overrides` | `list[str] \| None` | `None` | — | Advanced: override the profile's pyrosm highway-exclude list (patches `pyrosm.config.Conf`). `None` uses the profile default (ghsci_pedestrian → the legacy-parity list that keeps `cycleway`; walking → pyrosm built-in). |
-| `retain_all` | `bool` | `False` | — | `False` (default) drops everything except the largest weakly-connected component. `True` keeps every island (and any mapping-error isolates). |
-| `connection_threshold` | `int \| None` | `None` | — | Drop weakly-connected components with fewer nodes than this. `None` keeps every component the largest-component / `retain_all` logic produced. |
-| `target_crs` | `str` | — (resolver-set) | always | Metric CRS for `ox.project_graph`. Set by the resolver from the project's `metric_crs` (no baked-in default). Must be metric (length metrics assume metres); `EPSG:3857` is a reasonable global default. |
-| `apply_osmnx_simplify` | `bool` | `True` | — | Topological simplification: collapse degree-2 chain nodes into edge geometry (intersection nodes joined by polyline edges). `True` (default) is the standard routable representation; set `False` only for the rare indicator that needs raw shape-vertex topology. Honoured at a different point per reader (see §4 step 5) — pyrosm runs `osmnx.simplify_graph` after `graph_from_gdfs`; overpass passes the flag *into* `graph_from_polygon` so osmnx simplifies before its final polygon truncation (legacy-identical boundary-node retention). |
+- `region`: supplies the final analysis polygon.
+- `osm`: supplies both raw-source lineage and a typed `prepared_osm` descriptor
+  through its standardized-asset metadata. Large sources are reduced once to a
+  reference-complete AOI PBF; small or already-clipped sources use their durable
+  raw landing directly. Uploaded and auto-downloaded inputs follow this same
+  contract.
 
-`connection_threshold` is `PositiveInt | None` (so `>= 1` when set).
+For automatic extract selection, `OsmLoader.resolve_runtime_params` expands the
+acquisition bbox by the OSMnx 500 m guard before choosing/downloading an extract.
+Raw passthrough PBFs must declare header bounds containing the same guarded
+area. For pyosmium-prepared PBFs (whose writer does not retain `HeaderBBox`),
+the atomically committed manifest's exact requested bounds are authoritative.
+The loader fails closed when the manifest, checksum, raw lineage, or coverage
+is absent, malformed, or insufficient.
 
-## 4. Behavior
+## Parameters
 
-The single `derive` step:
+`NetworkLoaderParams` is frozen and uses `extra="forbid"`.
 
-1. Validate `ctx.params` into `NetworkLoaderParams` and resolve
-   `feature_type_id`.
-2. Resolve the upstream OSM raw PBF from `upstreams["osm"].raw_asset.path`
-   (raising if the asset is missing or the file is gone from disk).
-3. Pick the upstream region polygon by a strict `source_record_ref`
-   match. The edge-effect-mitigation buffer (legacy `study_buffer`) is not
-   applied here — it is emitted once by RegionLoader as the
-   `project_region_buffered` feature; when `ProjectConfig.region.buffer_m > 0`
-   the resolver points `region_record_ref` at that buffered region so the
-   graph is built from it.
-4. Build the graph (`_build_graph`): read the network — `pyrosm`
-   `get_network` from the PBF, or `ox.graph_from_polygon` against Overpass
-   when `pbf_reader="overpass"` — adapt pyrosm's columns/index to the
-   OSMnx contract (`_prepare_for_osmnx`), and assemble a NetworkX graph.
-5. Apply the gated pipeline in order: topological simplification (if
-   `apply_osmnx_simplify`, the default), largest-component prune (if not
-   `retain_all`), component-size prune (if `connection_threshold` set),
-   `project_graph` to `target_crs`, and edge-geometry reprojection. The
-   routing graph is never rebuilt by `consolidate_intersections`.
-   **Simplification site differs by reader**: under `pyrosm` it is an
-   external `ox.simplify_graph` on the clipped graph; under `overpass` the
-   flag is passed into `ox.graph_from_polygon`, which simplifies the
-   +500 m-buffered download and then truncates to the polygon **without
-   re-simplifying** — retaining boundary degree-2 nodes whose cross street
-   lies just outside the polygon. Legacy v0 relies on exactly this internal
-   ordering; an external post-truncation simplify on the overpass path
-   would collapse those nodes and break legacy graph parity. The overpass
-   date pin keeps osmnx's `{timeout}`/`{maxsize}` placeholders in
-   `overpass_settings` (attic queries are slow — no hardcoded short
-   timeout).
-   The build + persist (steps 5–7) run inside the **Tier-2 input-addressed
-   artifact cache** (`_artifact_cache.get_or_build`), keyed by
-   `ctx.input_fingerprint` (the runner idempotency material: params + upstream
-   OSM/region identity) under `ctx.artifact_dir/graph/<fp16>/`. On a **cache
-   hit** the entire pyrosm/osmnx build is **skipped** — the sentinel is emitted
-   from the cached `nodes.parquet`/`edges.parquet` + a small `meta.json` (node/
-   edge counts, `artifact_sha256`). Any network param (profile, simplify, prune,
-   filters, `target_crs`) or upstream change → a new fingerprint → a rebuild;
-   `ctx.force_refresh` rebuilds regardless (and, for `pbf_reader="overpass"`,
-   re-queries for the latest snapshot). This replaces the prior *output*-
-   addressed scheme (`<artifact_dir>/<sha[:8]>`), which had to build the graph
-   first just to compute the path — so a rebuild rebuilt the graph every time.
-6. Validate the graph **before** writing any artifact — fewer than
-   `expected_min_nodes` nodes or `expected_min_edges` edges (read off the
-   spec's `NetworkExpectations`; defaults 1/1) raises `ExpectationSuiteFailed`
-   inside the cached build, so no useless artifact lands on disk.
-7. Persist the graph: write `nodes.parquet` (osmid, x, y, Point) and
-   `edges.parquet` (u, v, key, length, LineString) as GeoArrow-encoded
-   GeoParquet (shared writer `ghsci.spatial.network_io.write_network_parquet`), SHA-256 the
-   combined bytes into `meta.json`, and let `get_or_build` atomically promote
-   the staging dir to the input-addressed landing.
-8. Emit one sentinel `network` `FeatureWrite` — geometry = the AOI
-   polygon, `attributes_json` = `nodes_path`/`edges_path`/`artifact_format`
-   (`"geoparquet"`)/`artifact_sha256` plus `n_nodes`, `n_edges`, `target_crs`,
-   `profile`, `retain_all`, `connection_threshold`, `apply_osmnx_simplify`
-   — wrapped in a `CuratedWriteBatch`.
+| Field | Type | Default | Semantics |
+|---|---|---:|---|
+| `feature_type_id` | `str` | required | Resolver-owned feature type ID for the sentinel. |
+| `region_record_ref` | `str` | `project_region` | Region feature used for final graph truncation. |
+| `profile` | `ghsci_pedestrian \| walking \| cycling \| driving` | `ghsci_pedestrian` | Versioned tag and direction profile. |
+| `retain_all` | `bool` | `false` | Keep every weak component; otherwise keep the largest. |
+| `connection_threshold` | `PositiveInt \| null` | `null` | Remove weak components smaller than this many nodes. |
+| `target_crs` | `str \| null` | `null` | Resolver-selected metric CRS; inferred when omitted. |
+| `apply_osmnx_simplify` | `bool` | `true` | Apply OSMnx topological simplification. |
 
-## 5. Validation & expectations
+Reader selection, Overpass dates/freshness, and reader-specific filter overrides
+are intentionally not parameters. Source freshness belongs to the OSM PBF source,
+not to graph construction.
 
-`NetworkExpectations` extends `ExpectationSet` with two network-specific
-floors on top of the four inherited fields:
+## Extraction correctness and performance
 
-- `expected_min_features` — `1`; one sentinel feature per apply.
-- `expected_min_nodes` — `1`; the graph must carry at least one node.
-- `expected_min_edges` — `1`; the graph must carry at least one edge.
-- `expected_min_observations` — `0` (inherited default); NetworkLoader
-  emits no observations.
-- `expected_min_relationships` — `0` (inherited default); it emits no
-  relationships.
+`osm_network_extract.py` uses three streaming passes over the prepared PBF:
 
-The node/edge minimums are not enforced via `expected_min_features`
-(which is always `1` here, since the routability lives in the sentinel's
-payload, not its row count). Instead `derive` raises
-`ExpectationSuiteFailed` directly when `n_nodes < expected_min_nodes` or
-`n_edges < expected_min_edges`, before any artifact is persisted. The
-floors are read off the loader spec's `expectation_set` (the same channel
-`LoaderRunner._evaluate_expectations` uses), so a subclass that
-re-decorates with a stricter `NetworkExpectations` actually raises the
-gate; the defaults keep the behavior at 1/1.
+1. collect node IDs inside the guarded acquisition bbox;
+2. select profile-matching ways touching any collected node and collect every
+   node reference from those ways;
+3. write all selected ways and every referenced node to OSM XML.
 
-## 6. Error conditions
+This matches complete-way Overpass selection semantics: a way intersecting the
+area is retained whole, including endpoint nodes outside the bbox. Missing node
+references are reported as a structured failure; they are never silently
+dropped. Independent passes make element ordering irrelevant.
 
-- `ValueError` — param rejection (`connection_threshold < 1`); the OSM
-  upstream did not propagate a `raw_asset`; the named `region_record_ref`
-  not found upstream; `ctx.artifact_dir` is `None` (a deployment misconfig —
-  the durable artifact root is unset); pyrosm returned no network for the
-  requested `profile`.
-- `FileNotFoundError` — the upstream OSM raw PBF is referenced but
-  missing on disk (Raw zone cleaned between loaders, or a skipped
-  OsmLoader fetch step).
-- `ExpectationSuiteFailed` — the built graph has zero nodes or zero
-  edges (wrong AOI, wrong `profile`, or a PBF that does not cover
-  the region); raised with a structured `value_out_of_range` error code.
+The sparse sets scale with the acquisition area. The network path does not use
+libosmium's dense global-ID tracker, avoiding its roughly 1.5–2 GB fixed memory
+cost. The reference-complete AOI PBF is created once by `OsmLoader`, then reused
+by QuackOSM and every network rebuild instead of rescanning the regional PBF.
 
-## 7. References
+Profiles in `network_profiles.py` are the single source of truth. Each has a
+versioned predicate, directionality, and explicit useful node/way tags. The
+equivalent Overpass filter is generated only for parity tooling.
 
-- [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract; Raw zone content-addressing
-- [`16_SECURITY_AND_DEPLOYMENT.md`](../../16_SECURITY_AND_DEPLOYMENT.md) — single-tenant single-machine v1 posture (no PostGIS/pgRouting)
-- [`LOADER_CONFIGURATION.md`](../../LOADER_CONFIGURATION.md) — configuration recipes
+## OSMnx operation order
+
+The builder mirrors `graph_from_polygon` semantics:
+
+1. parse the complete XML with `graph_from_xml(simplify=false, retain_all=true)`;
+2. truncate to the polygon buffered by 500 m;
+3. optionally retain only the largest weak component;
+4. simplify while the guard is still present;
+5. truncate to the final analysis polygon;
+6. optionally retain the largest component;
+7. apply the optional component-size threshold;
+8. derive `street_count` from the guarded graph for final nodes;
+9. project to the metric CRS.
+
+The process-global OSMnx useful-tag settings are set explicitly under a lock and
+restored in `finally`, so concurrent builds cannot leak profile state.
+`consolidate_intersections(rebuild_graph=true)` is never used because it changes
+routing topology; indicator code performs non-destructive intersection counting.
+
+## Reproducibility and cache identity
+
+The artifact fingerprint includes:
+
+- the validated prepared PBF SHA-256 (with the raw SHA retained as lineage);
+- input fingerprint and exact AOI WKB;
+- all validated parameters and the full versioned profile;
+- target CRS;
+- extractor, builder, and installed OSMnx versions.
+
+The full SHA-256 is used as the artifact directory name. Publication is staged
+and atomically promoted. `force_refresh` rebuilds the same identity safely.
+`meta.json` records raw and prepared PBF hashes, the prepared-asset contract,
+PBF bounds/timestamp, profile/filter hashes, selected counts, OSMnx version, a
+deterministic semantic graph SHA, artifact SHA, CRS, and node/edge counts.
+
+## Failures
+
+The loader fails without publishing an artifact when:
+
+- prepared metadata, bytes, checksum, raw lineage, or coverage is invalid;
+- a source-passthrough PBF has unknown or insufficient header coverage;
+- no nodes or matching ways exist in the area;
+- any selected way references a missing node;
+- truncation or a component threshold produces an empty graph;
+- the graph fails configured node/edge expectations;
+- the raw asset, region, artifact root, or file is missing.
+
+Extraction/build failures carry stable error codes in
+`ExpectationSuiteFailed.context`. Cache staging cleanup ensures a failed build
+cannot leave a publishable partial graph.
+
+## Verification gates
+
+- filter unit tests cover every profile and rejected legacy keys;
+- extraction tests cover PBF header bounds, insufficient coverage, boundary
+  references, missing references, and an end-to-end PBF→OSMnx graph;
+- prepared-asset tests cover durable reuse, checksum corruption, raw-source
+  mismatch, missing contracts, and insufficient guarded coverage;
+- a parity test feeds the exact selected elements through OSMnx's XML and
+  Overpass-response parsers and requires identical nodes, keyed edges, and raw
+  attributes;
+- contract tests cover atomic persistence, cache reuse/invalidation, metadata,
+  content hashes, and failed-build cleanup;
+- `scripts/benchmark_network_readers.py` runs production XML and the JSON parity
+  oracle in isolated subprocesses and records wall time, peak RSS, topology, and
+  semantic hashes.

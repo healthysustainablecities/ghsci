@@ -175,30 +175,22 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 |---|---|---|---|
 | `feature_type_id` | str | required | network sentinel feature type |
 | `region_record_ref` | str | `"project_region"` | `"project_region"` |
-| `profile` | `"ghsci_pedestrian"`/`"walking"`/`"cycling"`/`"driving"` | `"ghsci_pedestrian"` | `"ghsci_pedestrian"` (published GHSCI pedestrian filter; the others are OSMnx/pyrosm built-ins) |
+| `profile` | `"ghsci_pedestrian"`/`"walking"`/`"cycling"`/`"driving"` | `"ghsci_pedestrian"` | `"ghsci_pedestrian"` (published filter; the others are versioned OSMnx profiles) |
 | `retain_all` | bool | `False` (largest comp) | `False` |
 | `connection_threshold` | int \| None | `None` | `None` |
 | `target_crs` | str | resolver-set from `metric_crs` | local UTM if available (set project `metric_crs`) |
 | **`apply_osmnx_simplify`** (config: `simplify`) | bool | `True` | `True` |
 
 > Configured via the typed top-level **`street_network`** section (profile,
-> origin_model, simplify, retain_all, connection_threshold, reader), not a
+> origin_model, simplify, retain_all, connection_threshold), not a
 > `network_overrides` dict. The `feature_type_id` / `region_record_ref` /
 > `target_crs` rows are resolver-owned. The profile's concrete edge filters come
 > from `network_profiles.NETWORK_PROFILES`. `origin_model` is forwarded by the
 > resolver into `sample_points` params (the SamplePointLoader generation path).
 >
-> **OSM freshness is a windowed policy, not a hazard.** The overpass reader
-> has no `source_fingerprint` (no local bytes to hash; fingerprinting must not
-> hit the network), so the idempotency key is built from params + upstream ids
-> alone. `street_network.overpass_max_age_days` (default 30; advanced) bounds
-> staleness: the resolver derives an epoch-anchored window token
-> (`overpass_cache_window` loader param) that enters the key — re-applies
-> within a window reuse the cached graph; when the window rolls, the next
-> apply re-queries *current* Overpass. Overrides: explicit `overpass_date` =
-> strict historical pin (window disabled); `overpass_max_age_days: null` =
-> never auto-refresh (pin-forever); "Refresh sources" busts regardless via the
-> run-id salt; `reader="pyrosm"` fingerprints the PBF bytes instead.
+> **Source freshness belongs to OsmLoader.** NetworkLoader always consumes the
+> raw PBF, whether uploaded or selected/downloaded from an extract provider.
+> Its SHA-256 and snapshot metadata enter artifact provenance and cache identity.
 >
 > The routing graph is the **simplified** graph (standard routable
 > representation). NetworkLoader does **not** run
@@ -210,15 +202,9 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 
 ### Pipeline order
 
-The pipeline is documented in `NetworkLoader`'s class docstring;
-every step is gated on a parameter so configurations compose. Knobs
-are independent booleans/values rather than enums so combinations
-are unambiguous.
-
-`overpass` is the default `pbf_reader` (direct OSMnx path — legacy v0
-reproducibility mode; combine with `overpass_date` to pin a snapshot).
-`pyrosm` is the offline alternative for airgapped deploys; it is not
-graph-identical to OSMnx/Overpass.
+The canonical pipeline is PBF → sparse complete-way XML extraction → OSMnx.
+It mirrors `graph_from_polygon`'s guarded truncate, simplify, final truncate,
+street-count, and projection order. See `specs/loaders/network.md`.
 
 ---
 
@@ -235,7 +221,7 @@ typed sections (`extra="forbid"`), so no key-stripping is needed.
 
 | Config section | Forwards to | Operator-facing keys |
 |---|---|---|
-| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold`, `reader`, `overpass_date`, `overpass_max_age_days` (→ derived `overpass_cache_window`), `overpass_filter_override`, `edge_filter_overrides` (`intersection_count_tolerance_m` goes to the indicators — see below) |
+| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold` (`intersection_count_tolerance_m` goes to the indicators — see below) |
 | `sample_points` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
 | `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
 | `open_space` | `OpenSpaceLoaderParams` | `metric_crs` (resolver-wired; rest are defaults) |

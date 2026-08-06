@@ -169,6 +169,21 @@ describe('project readiness', () => {
 		expect(readiness.warnings.map((section) => section.slug)).not.toContain('gtfs');
 	});
 
+	it('orders missingRequired by the setup sequence', () => {
+		// Load-bearing ordering, not incidental: `missingRequired[0]` IS "what next"
+		// for the Overview CTA, the settings footer and the Analysis block banner.
+		// Reorder `baseSections` and all three silently start pointing elsewhere.
+		const config = baseConfig();
+		config.country = null;
+		config.sources.population = { loader: '', preset: null, params: {} };
+		const readiness = getProjectReadiness(config);
+		expect(readiness.missingRequired.map((section) => section.slug)).toEqual([
+			'general',
+			'region',
+			'population'
+		]);
+	});
+
 	it('maps config paths to settings sections', () => {
 		expect(settingsGuideForConfigPath('/sources/osm/params').href).toBe('settings/osm');
 		expect(settingsGuideForConfigPath('/sources/gtfs/0/params').href).toBe('settings/gtfs');

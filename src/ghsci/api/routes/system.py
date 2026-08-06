@@ -16,6 +16,7 @@ Per-project "reset data" is **not** here — it lives next to ``delete_project``
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 import anyio
@@ -23,7 +24,7 @@ from fastapi import APIRouter, Body, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api import maintenance_service
-from ghsci.api.dependencies import get_db_gate
+from ghsci.api.dependencies import exclusive_maintenance_endpoint, get_db_gate
 from ghsci.api.errors import MaintenanceCleanupError
 from ghsci.api.maintenance_service import StorageUsage
 from ghsci.api.project_db import assert_not_busy
@@ -98,6 +99,7 @@ def get_storage_usage(request: Request) -> StorageUsage:
 
 
 @router.delete("/cache", status_code=status.HTTP_204_NO_CONTENT)
+@exclusive_maintenance_endpoint
 async def clear_download_cache(request: Request) -> Response:
     """Clear the cross-project Tier-1 download cache (OSM extracts, population
     rasters, GTFS, geocoding). Forces a fresh re-download on the next apply.
@@ -106,21 +108,35 @@ async def clear_download_cache(request: Request) -> Response:
     # the SQLite control plane and the clear is filesystem work, so spending a
     # DuckDB execution slot on it would only let a wedged DuckDB block a cleanup
     # that never opens it.
-    assert_not_busy(request)
-    maintenance_service.clear_downloads(_deployment(request))
+    async with request.app.state.maintenance.exclusive():
+        assert_not_busy(request)
+        await anyio.to_thread.run_sync(
+            maintenance_service.clear_downloads, _deployment(request)
+        )
+        plane = _plane(request)
+        deployment = _deployment(request)
+        if plane is not None and deployment is not None:
+            plane.cache_catalog.forget_payloads_under(
+                str(Path(deployment.cache.dir).resolve())
+            )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/scratch", status_code=status.HTTP_204_NO_CONTENT)
+@exclusive_maintenance_endpoint
 async def clear_scratch(request: Request) -> Response:
     """Clear temporary/scratch files (orphaned run staging + worker logs). No
     canonical data lost. ``204`` on success, ``409`` if any workflow is live."""
-    assert_not_busy(request)  # SQLite-only; no DB gate (see clear_download_cache)
-    maintenance_service.clear_scratch(_deployment(request))
+    async with request.app.state.maintenance.exclusive():
+        assert_not_busy(request)
+        await anyio.to_thread.run_sync(
+            maintenance_service.clear_scratch, _deployment(request)
+        )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/indicator-results", status_code=status.HTTP_204_NO_CONTENT)
+@exclusive_maintenance_endpoint
 async def clear_all_indicator_results(request: Request) -> Response:
     """Delete ALL indicator results across every project (features + config kept).
     Lets you recompute indicators system-wide without re-ingesting. ``204`` on
@@ -142,7 +158,8 @@ async def clear_all_indicator_results(request: Request) -> Response:
                     reason="results_deleted",
                 )
 
-    await get_db_gate(request).run(_clear, label="system:clear-indicator-results")
+    async with request.app.state.maintenance.exclusive():
+        await get_db_gate(request).run(_clear, label="system:clear-indicator-results")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -156,6 +173,7 @@ class FactoryResetRequest(BaseModel):
 
 
 @router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
+@exclusive_maintenance_endpoint
 async def factory_reset(
     request: Request,
     body: Annotated[FactoryResetRequest | None, Body()] = None,
@@ -204,6 +222,16 @@ async def factory_reset(
         await anyio.to_thread.run_sync(
             maintenance_service.clear_online_filesystem_targets, resolved_targets
         )
+
+        # The cache payload root was cleared in phase 2; forget its validators
+        # and manifests in the SQLite control plane before admitting new work.
+        # Otherwise a post-reset ordinary run could try to reconstruct a now-
+        # missing historical OSM object from a stale pinned checksum.
+        plane = _plane(request)
+        if deployment is not None and plane is not None:
+            plane.cache_catalog.forget_payloads_under(
+                str(Path(deployment.cache.dir).resolve())
+            )
 
         # Phase 3 — DB gate: optional strict example reseed.
         if reseed:

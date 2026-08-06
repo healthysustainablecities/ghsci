@@ -506,12 +506,19 @@ class GtfsLoader:
         key = ctx.input_fingerprint or ac.fingerprint(
             ctx.params, shapely.wkb.dumps(region_polygon).hex()
         )
-        landing = ac.get_or_build(
+        cached = ac.get_or_build_cached(
+            ctx,
             ac.durable_base(ctx, "stats", tier=2) / key[:16],
             ["stop_records.json"],
             _compute,
+            artifact_key=key,
+            artifact_kind="gtfs_stop_statistics",
+            producer="ghsci.loaders.gtfs",
+            producer_version="1",
+            input_manifest={"loader_input_fingerprint": ctx.input_fingerprint},
             force=ctx.force_refresh,
         )
+        landing = cached.root_path
         all_records: list[_StopRecord] = [
             _stop_record_from_json(d)
             for d in json.loads((landing / "stop_records.json").read_text())

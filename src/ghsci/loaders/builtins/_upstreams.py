@@ -122,6 +122,7 @@ def region_aoi_bbox(
     region_result: Any,
     *,
     prefer_buffered: bool = True,
+    margin_m: float = 0.0,
 ) -> tuple[float, float, float, float] | None:
     """``(min_lon, min_lat, max_lon, max_lat)`` of the resolved region, or
     ``None`` when no region feature is present.
@@ -140,7 +141,12 @@ def region_aoi_bbox(
     feat = _selected_region_feature(region_result, prefer_buffered=prefer_buffered)
     if feat is None:
         return None
-    minx, miny, maxx, maxy = decode_wkb_hex(feat.geometry_wkb_hex).bounds
+    geometry = decode_wkb_hex(feat.geometry_wkb_hex)
+    if margin_m:
+        from ghsci.roi._geometry import buffer_polygon
+
+        geometry = buffer_polygon(geometry, margin_m)
+    minx, miny, maxx, maxy = geometry.bounds
     return (float(minx), float(miny), float(maxx), float(maxy))
 
 

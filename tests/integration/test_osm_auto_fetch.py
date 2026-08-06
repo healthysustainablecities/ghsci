@@ -181,21 +181,17 @@ def test_osm_aoi_bbox_derived_from_region_at_runtime(
     osm_run = backend.ingestion_run.get(results["osm"].ingestion_run_id)
     assert osm_run.status == "succeeded"
     # The standardized asset records the runtime-derived clip bbox. The OSM
-    # ACQUISITION loader derives its AOI from the BUFFERED region
-    # (osm.py resolve_runtime_params → region_aoi_bbox(prefer_buffered=True))
-    # so the fetch/clip isn't edge-truncated — so the clip bbox is the buffered
-    # region's bounds, which strictly CONTAIN the unbuffered analysis bbox.
-    import shapely.wkb
+    # ACQUISITION loader derives its AOI from the BUFFERED region plus OSMnx's
+    # 500 m graph-construction guard, so fetch/clip cannot truncate ways needed
+    # before the final graph is simplified and clipped back to the region.
+    from ghsci.loaders.builtins._upstreams import region_aoi_bbox
+    from ghsci.loaders.builtins.osm_network_extract import NETWORK_GUARD_M
 
     std_meta = results["osm"].standardized_asset.metadata_json
-    [buffered] = [
-        r
-        for r in backend.feature.list_current_features(feature_type_slug="region")
-        if r.source_record_ref == "project_region_buffered"
-    ]
-    expected_aoi = list(
-        shapely.wkb.loads(bytes.fromhex(buffered.geometry_wkb_hex)).bounds
+    expected_aoi = region_aoi_bbox(
+        results["region"], prefer_buffered=True, margin_m=NETWORK_GUARD_M
     )
+    assert expected_aoi is not None
     assert std_meta["aoi_bbox"] == pytest.approx(expected_aoi)
     # Sanity: the buffered acquisition AOI strictly contains the analysis region.
     assert std_meta["aoi_bbox"][0] < region_bbox[0]

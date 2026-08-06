@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const e2ePort = Number(process.env.GHSCI_E2E_PORT ?? '5180');
+const e2eOrigin = process.env.GHSCI_E2E_BASE_URL ?? `http://localhost:${e2ePort}`;
+
 // Tier 3 of the frontend testing model in `docs/architecture/18_FRONTEND_ARCHITECTURE.md`
 // — the one that was documented but never existed.
 //
@@ -33,14 +36,14 @@ export default defineConfig({
 	retries: process.env.CI ? 1 : 0,
 	reporter: process.env.CI ? [['github'], ['list']] : [['list']],
 	use: {
-		baseURL: process.env.GHSCI_E2E_BASE_URL ?? 'http://localhost:5180',
+		baseURL: e2eOrigin,
 		trace: 'on-first-retry',
 		screenshot: 'only-on-failure'
 	},
 	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 	webServer: {
-		command: 'npm run dev',
-		url: 'http://localhost:5180',
+		command: `npm run dev -- --port ${e2ePort} --strictPort`,
+		url: e2eOrigin,
 		// A dev server is usually already up while working; don't fight it.
 		reuseExistingServer: true,
 		timeout: 120_000

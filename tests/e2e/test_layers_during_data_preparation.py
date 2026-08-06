@@ -87,7 +87,7 @@ def _publish_prior_build(
             scope="required",
             start_phase=None,
             target_phase="data_preparation",
-            force=False,
+            recompute_policy="if_changed",
             stop_after_phase=False,
             status="succeeded",
             config_snapshot_id=str(snapshot.id),

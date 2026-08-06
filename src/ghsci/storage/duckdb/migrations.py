@@ -92,32 +92,45 @@ class MigrationRunner:
         applied = self.applied()
         newly_applied: list[Migration] = []
 
+        # Validate all known checksums before executing anything. Otherwise an
+        # early new migration could commit before drift in a later file is
+        # discovered.
         for migration in migrations:
-            if migration.id in applied:
-                if applied[migration.id] != migration.checksum:
-                    raise MigrationChecksumMismatch(
-                        migration_id=migration.id,
-                        applied_checksum=applied[migration.id],
-                        file_checksum=migration.checksum,
-                    )
-                continue
-
-            # Uses the shared ``atomic()`` rather than hand-rolled
-            # BEGIN/COMMIT/ROLLBACK. The old shape did
-            # ``except Exception: self._con.execute("ROLLBACK"); raise`` — and if
-            # that ROLLBACK itself raised (exactly what happens on an invalidated
-            # instance) it REPLACED the migration's real failure. Migrations run
-            # at every project open, so that error is the first thing an operator
-            # sees and was the least useful one available.
-            with atomic(self._con):
-                self._con.execute(migration.sql)
-                self._con.execute(
-                    "INSERT INTO _migration (id, checksum) VALUES (?, ?)",
-                    [migration.id, migration.checksum],
+            if migration.id in applied and applied[migration.id] != migration.checksum:
+                raise MigrationChecksumMismatch(
+                    migration_id=migration.id,
+                    applied_checksum=applied[migration.id],
+                    file_checksum=migration.checksum,
                 )
+
+        pending = [migration for migration in migrations if migration.id not in applied]
+        if not pending:
+            return []
+
+        # A pristine database is bootstrap, not an upgrade. Apply the complete
+        # schema atomically so a late failure cannot leave a half-built DB.
+        if not applied:
+            with atomic(self._con):
+                for migration in pending:
+                    self._apply_one(migration)
+                    newly_applied.append(migration)
+            return newly_applied
+
+        for migration in pending:
+            self._apply_one(migration)
             newly_applied.append(migration)
 
         return newly_applied
+
+    def _apply_one(self, migration: Migration) -> None:
+        """Apply one body and ledger row in the caller's transaction."""
+
+        with atomic(self._con):
+            self._con.execute(migration.sql)
+            self._con.execute(
+                "INSERT INTO _migration (id, checksum) VALUES (?, ?)",
+                [migration.id, migration.checksum],
+            )
 
 
 __all__ = [

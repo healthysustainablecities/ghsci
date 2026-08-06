@@ -3,7 +3,7 @@
 Reads a :class:`~ghsci.orchestration.worker_ipc.WorkerJob` (JSON) from **stdin**,
 runs the apply pipeline against the project DB it owns exclusively, and reports
 run/task progress as ``worker_ipc`` events on **fd 3** (a dedicated pipe — NOT
-stdout, which the native GDAL/pyrosm/rasterio stack writes to freely).
+stdout, which the native GDAL/PyOsmium/OSMnx/rasterio stack writes to freely).
 
 Process isolation is the whole point: the apply's heavy native stack runs here,
 so a crash (even a SIGSEGV) only fails this run — the API process is untouched.
@@ -143,6 +143,16 @@ def _resolve_run_phases(
     unit-testable without the stdin/subprocess harness (cf.
     ``_resolve_worker_apply_args``)."""
     if job.run_kind == "indicator_computation":
+        if job.indicator_slugs is not None:
+            return {
+                "loader_classes": [],
+                "indicator_slugs": job.indicator_slugs,
+                "sources": {},
+                "params_by_role": {},
+                "params_by_slug": job.indicator_params_by_slug or {},
+                "disabled_slugs": set(job.disabled_indicator_slugs or []),
+                "network_mode": job.network_mode or "ghsci_pedestrian",
+            }
         from ghsci.orchestration.resolver import resolve_indicator_run_args
 
         ind_args = resolve_indicator_run_args(config, project_backend)
@@ -247,10 +257,11 @@ def main() -> int:
     # PYTHONFAULTHANDLER (set by the parent) dumps the native stack to this log,
     # and the parent's reaper still marks the run failed on the abnormal exit.
     try:
-        from ghsci.settings import DeploymentConfig, ProjectConfig
+        from ghsci.settings import DeploymentConfig
+        from ghsci.settings.draft import project_config_from_stored_json
 
         deployment = DeploymentConfig.model_validate_json(job.deployment_json)
-        config = ProjectConfig.model_validate_json(job.config_json)
+        config = project_config_from_stored_json(job.config_json)
 
         # Structured logging + correlation context for the subprocess: every
         # worker log line carries the originating trace_id (from the launching
@@ -312,6 +323,9 @@ def main() -> int:
             scratch_dir=Path(job.scratch_dir),
             artifact_dir=Path(job.artifact_dir) if job.artifact_dir else None,
             cache_dir=Path(job.cache_dir) if job.cache_dir else None,
+            cache_catalog_path=(
+                Path(job.cache_catalog_path) if job.cache_catalog_path else None
+            ),
             # Honour the global caching kill switch for the osmnx HTTP cache (the
             # production apply path builds the network here).
             cache_enabled=deployment.cache.enabled,
@@ -324,7 +338,11 @@ def main() -> int:
             disabled_slugs=phases["disabled_slugs"],
             indicator_max_workers=deployment.executor.indicator_workers,
             network_mode=phases["network_mode"],
-            force_refresh=job.run_kind == "data_preparation" and job.force_refresh,
+            force_refresh=(
+                job.run_kind == "data_preparation"
+                and job.source_update_mode == "force_redownload"
+            ),
+            source_update_mode=job.source_update_mode,
             pmtiles_enabled=deployment.spatial_serving.pmtiles_enabled,
             tippecanoe_path=deployment.spatial_serving.tippecanoe_path,
             pmtiles_timeout_s=(deployment.spatial_serving.materialization_timeout_s),

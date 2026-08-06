@@ -1,0 +1,121 @@
+{
+  "runtime": {
+    "python": "3.13.1",
+    "osmnx": "2.1.1",
+    "networkx": "3.6.1",
+    "osmium": "4.3.1"
+  },
+  "fixture": {
+    "pbf": "/tmp/ghsci-canary-islands-260805.osm.pbf",
+    "pbf_bytes": 59623760,
+    "region": "/Users/rschifan/Desktop/projects/ghsci/src/ghsci/loaders/data/las_palmas_urban_study_region.geojson",
+    "region_buffer_m": 0.0,
+    "target_crs": "EPSG:5635"
+  },
+  "results": [
+    {
+      "method": "pbf_osmnx_xml",
+      "nodes": 11966,
+      "edges": 34218,
+      "total_edge_length_m": 2273021.6391734844,
+      "canonical_content_sha256": "74d3eca464ecbf07d602fe0ff7417decffc6b59ebd55df4fd59ce9f05f53e902",
+      "component_sizes": [
+        11966
+      ],
+      "details": {
+        "extractor_version": "sparse-complete-ways-xml-v2",
+        "filter_version": "ghsci-pedestrian-v1",
+        "filter_sha256": "d50aef36e1ef632ee3645d7a33c2c2cff524d4151b4424eb9a7a8794c703fa24",
+        "source_bounds": [
+          -18.92352,
+          26.361175,
+          -12.478753,
+          30.256481
+        ],
+        "source_replication_timestamp": "2026-08-05T20:21:23Z",
+        "required_bounds": [
+          -15.502230936024183,
+          28.02401414856003,
+          -15.397814660080332,
+          28.175278727967253
+        ],
+        "seeded_nodes": 429733,
+        "selected_nodes": 78180,
+        "selected_ways": 13867,
+        "source_bytes": 59623760,
+        "source_passes": 3,
+        "xml_bytes": 14370318
+      },
+      "worker_wall_seconds": 22.000283166300505,
+      "wall_seconds": 22.49600062519312,
+      "peak_rss_bytes": 879902720,
+      "peak_rss_mib": 839.140625
+    },
+    {
+      "method": "pbf_osmnx_json",
+      "nodes": 11966,
+      "edges": 34218,
+      "total_edge_length_m": 2273021.6391734844,
+      "canonical_content_sha256": "74d3eca464ecbf07d602fe0ff7417decffc6b59ebd55df4fd59ce9f05f53e902",
+      "component_sizes": [
+        11966
+      ],
+      "details": {
+        "extractor_version": "sparse-complete-ways-xml-v2",
+        "filter_version": "ghsci-pedestrian-v1",
+        "filter_sha256": "d50aef36e1ef632ee3645d7a33c2c2cff524d4151b4424eb9a7a8794c703fa24",
+        "source_bounds": [
+          -18.92352,
+          26.361175,
+          -12.478753,
+          30.256481
+        ],
+        "source_replication_timestamp": "2026-08-05T20:21:23Z",
+        "required_bounds": [
+          -15.502230936024183,
+          28.02401414856003,
+          -15.397814660080332,
+          28.175278727967253
+        ],
+        "seeded_nodes": 429733,
+        "selected_nodes": 78180,
+        "selected_ways": 13867,
+        "source_bytes": 59623760,
+        "source_passes": 3,
+        "xml_bytes": 14370318
+      },
+      "worker_wall_seconds": 22.27638900000602,
+      "wall_seconds": 22.761001834180206,
+      "peak_rss_bytes": 915423232,
+      "peak_rss_mib": 873.015625
+    }
+  ],
+  "comparisons": [
+    {
+      "a": "pbf_osmnx_xml",
+      "b": "pbf_osmnx_json",
+      "exact_node_set": true,
+      "exact_edge_multiset": true,
+      "exact_keyed_edge_multiset": true,
+      "exact_directed_topology": true,
+      "exact_undirected_topology": true,
+      "exact_canonical_graph_content": true,
+      "shared_nodes": 11966,
+      "nodes_only_a": 0,
+      "nodes_only_b": 0,
+      "node_jaccard": 1.0,
+      "shared_edges": 34218,
+      "edges_only_a": 0,
+      "edges_only_b": 0,
+      "edge_jaccard": 1.0,
+      "shared_directed_endpoints": 34218,
+      "directed_endpoint_jaccard": 1.0,
+      "shared_undirected_endpoints": 34218,
+      "undirected_endpoint_jaccard": 1.0,
+      "street_count_nodes_comparable": 11966,
+      "shared_node_street_count_matches": 11966,
+      "shared_node_street_count_match_rate": 1.0,
+      "edge_length_delta_pct": 0.0
+    }
+  ]
+}

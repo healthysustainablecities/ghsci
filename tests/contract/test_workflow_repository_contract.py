@@ -73,7 +73,7 @@ def _workflow(
             scope="required",
             start_phase=None,
             target_phase="indicator_computation",
-            force=False,
+            recompute_policy="if_changed",
             stop_after_phase=False,
             status=status,  # type: ignore[arg-type]
             config_snapshot_id=None,
@@ -216,7 +216,7 @@ def test_workflow_and_phase_plan_are_one_atomic_commit(
         scope="required",
         start_phase=None,
         target_phase="indicator_computation",
-        force=False,
+        recompute_policy="if_changed",
         stop_after_phase=False,
         status="pending",
         config_snapshot_id=None,
@@ -692,29 +692,75 @@ def test_a_republished_phase_becomes_current_again(
     assert current.generation == 2
 
 
-def test_a_failed_rerun_leaves_the_previous_output_current(
+def test_a_failed_same_input_rerun_restores_dependent_serving_outputs(
     plane: SqliteControlPlane, project: str
 ) -> None:
-    """Acceptance 20. Invalidation happens only after successful publication,
-    so a phase that fails must not disturb what is already current."""
+    """A retained generation is hidden during recompute and restored on failure."""
     workflow = _workflow(plane, project)
     good = _phase(plane, workflow.id, key="data_preparation", position=100)
     published = plane.phase_output.publish(
         _output(plane, project, good.id), invalidates=[], now=NOW
     )
+    indicators = _phase(plane, workflow.id, key="indicator_computation", position=200)
+    indicator_output = plane.phase_output.publish(
+        _output(
+            plane,
+            project,
+            indicators.id,
+            phase_key="indicator_computation",
+        ),
+        invalidates=[],
+        now=NOW,
+    )
     plane.workflow.set_workflow_status(workflow.id, status="succeeded")
 
     rerun = _workflow(plane, project)
-    failing = _phase(plane, rerun.id, key="data_preparation", position=100)
-    plane.workflow.claim_phase_start(failing.id, now=NOW, fingerprint="fp2")
-    plane.workflow.complete_phase(
-        failing.id, status="failed", now=NOW, error="loader exploded"
+    assert plane.phase_output.invalidate_current(
+        project,
+        "",
+        "indicator_computation",
+        now=NOW,
+        reason="upstream_refresh_pending",
+        workflow_run_id=rerun.id,
     )
+    hidden = plane.phase_output.get_current(project, "", "indicator_computation")
+    assert hidden is not None and hidden.stale_since is not None
+
+    assert plane.phase_output.restore_workflow_invalidations(rerun.id, now=NOW) == 1
 
     current = plane.phase_output.get_current(project, "", "data_preparation")
     assert current is not None
     assert current.current_output_id == published.id
     assert current.stale_since is None
+    restored = plane.phase_output.get_current(project, "", "indicator_computation")
+    assert restored is not None
+    assert restored.current_output_id == indicator_output.id
+    assert restored.stale_since is None
+
+
+def test_changed_input_invalidation_cannot_be_restored(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    workflow = _workflow(plane, project)
+    phase = _phase(plane, workflow.id, key="indicator_computation", position=100)
+    plane.phase_output.publish(
+        _output(plane, project, phase.id, phase_key="indicator_computation"),
+        invalidates=[],
+        now=NOW,
+    )
+    plane.workflow.set_workflow_status(workflow.id, status="succeeded")
+    rerun = _workflow(plane, project)
+
+    assert plane.phase_output.invalidate_current(
+        project,
+        "",
+        "indicator_computation",
+        now=NOW,
+        reason="upstream_inputs_changed",
+    )
+    assert plane.phase_output.restore_workflow_invalidations(rerun.id, now=NOW) == 0
+    current = plane.phase_output.get_current(project, "", "indicator_computation")
+    assert current is not None and current.stale_since is not None
 
 
 # --- Events (ADR D16, D17) --------------------------------------------

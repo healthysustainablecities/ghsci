@@ -137,7 +137,7 @@ def _workflow(plane: Any, status: str = "succeeded") -> WorkflowRunRow:
             scope="required",
             start_phase=None,
             target_phase=INDICATORS,
-            force=False,
+            recompute_policy="if_changed",
             stop_after_phase=False,
             status=status,
             # No mirrored snapshot in this fixture; _built_config falls back to
@@ -323,6 +323,35 @@ def test_a_failed_publication_is_visible_without_a_failed_phase(plane: Any) -> N
 
     assert state.map_layers.status == "failed"
     assert "previous_run_failed" in state.reasons
+
+
+def test_failed_same_input_refresh_keeps_restored_generation_servable(
+    plane: Any,
+) -> None:
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    published = _workflow(plane)
+    _publish(plane, published.id, DATA, desired.map_layers, position=100)
+    _publish(plane, published.id, INDICATORS, desired.indicators, position=200)
+
+    failed = _workflow(plane, status="failed")
+    attempt = _phase(
+        plane,
+        failed.id,
+        DATA,
+        status="failed",
+        position=100,
+        desired_fingerprint=desired.map_layers,
+    )
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "current"
+    assert state.indicators.status == "current"
+    assert state.results.status == "current"
+    assert state.overall_status == "failed"
+    assert state.last_failed_phase_run_id == attempt.id
+    assert state.last_failed_phase == DATA
 
 
 def test_an_invalid_draft_reports_incomplete_everywhere(plane: Any) -> None:

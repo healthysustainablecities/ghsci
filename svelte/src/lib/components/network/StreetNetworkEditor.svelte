@@ -3,8 +3,7 @@
 		projectStore,
 		defaultStreetNetwork,
 		defaultOriginThreshold,
-		DEFAULT_INTERSECTION_TOLERANCE_M,
-		DEFAULT_OVERPASS_MAX_AGE_DAYS
+		DEFAULT_INTERSECTION_TOLERANCE_M
 	} from '$lib/stores/project.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -42,9 +41,6 @@
 		if (cfg.street_network && cfg.street_network.intersection_count_tolerance_m === undefined) {
 			cfg.street_network.intersection_count_tolerance_m = DEFAULT_INTERSECTION_TOLERANCE_M;
 		}
-		if (cfg.street_network && cfg.street_network.overpass_max_age_days === undefined) {
-			cfg.street_network.overpass_max_age_days = DEFAULT_OVERPASS_MAX_AGE_DAYS;
-		}
 	});
 	const sp = $derived(projectStore.config.sample_points);
 
@@ -58,16 +54,15 @@
 			<Label for="sn-profile" class="text-sm font-semibold tracking-wide">Travel mode</Label>
 			<Select id="sn-profile" bind:value={sn.profile}>
 				<option value="ghsci_pedestrian">GHSCI pedestrian (default — published methodology)</option>
-				<option value="walking">Walking (OSMnx built-in)</option>
-				<option value="cycling">Cycling (OSMnx built-in)</option>
-				<option value="driving">Driving (OSMnx built-in)</option>
+				<option value="walking">Walking (OSMnx profile)</option>
+				<option value="cycling">Cycling (OSMnx profile)</option>
+				<option value="driving">Driving (OSMnx profile)</option>
 			</Select>
 			<p class="text-xs text-muted-foreground">
 				The travel mode the routable network is built for — it selects which OpenStreetMap ways are
 				traversable. <strong>GHSCI pedestrian</strong> replicates the published GHSCI street-network definition
-				(Boeing &amp; Higgs 2022 custom OSM filter); the other modes use OSMnx's built-in filters. One
-				mode per apply; results are tagged with the mode, so applying the same project under two modes
-				produces side-by-side, comparable results.
+				(Boeing &amp; Higgs 2022 custom OSM filter); the other modes use versioned OSMnx filter definitions.
+				Changing the mode invalidates the prepared data and downstream results.
 			</p>
 		</div>
 
@@ -82,18 +77,6 @@
 				along the network every 30&nbsp;m (Liu et al. 2022). <strong>Grid centroids</strong> places one
 				origin at each population grid-cell centre (r5py / Conveyal style). Both feed the same indicators
 				— only the origin placement differs.
-			</p>
-		</div>
-
-		<div class="space-y-2">
-			<Label for="sn-reader" class="text-sm font-semibold tracking-wide">Reader</Label>
-			<Select id="sn-reader" bind:value={sn.reader}>
-				<option value="overpass">Overpass / OSMnx (default; needs internet)</option>
-				<option value="pyrosm">pyrosm (offline PBF; not OSMnx-exact)</option>
-			</Select>
-			<p class="text-xs text-muted-foreground">
-				<code>overpass</code> queries OSM through OSMnx directly. <code>pyrosm</code> reads the downloaded
-				OSM extract offline, but it can produce a different graph for the same area.
 			</p>
 		</div>
 	</div>
@@ -205,61 +188,9 @@
 		</div>
 	</div>
 
-	<!-- Advanced analysis knobs: OSM freshness (governs when the cached
-	     Overpass graph is re-fetched) + intersection counting (feeds the
-	     density/covariate indicators; never modifies the routing graph). -->
+	<!-- Advanced intersection-counting analysis knobs. -->
 	<AdvancedSection>
 		<div class="space-y-6">
-			<div class="space-y-4">
-				<div>
-					<h3 class="text-sm font-semibold tracking-wide">OSM data freshness</h3>
-					<p class="text-xs text-muted-foreground">
-						When the downloaded OpenStreetMap network is considered stale.
-					</p>
-				</div>
-
-				<div class="flex items-center justify-between gap-3">
-					<div>
-						<span class="text-sm font-medium">Auto-refresh stale OSM data</span>
-						<p class="text-xs text-muted-foreground">
-							Re-query Overpass when the cached network is older than the window below. Off: the
-							first build is reused until you run data preparation again from Analysis. Setting an
-							explicit
-							<code>overpass_date</code> in YAML pins a historical snapshot and disables this.
-						</p>
-					</div>
-					<Switch
-						checked={sn.overpass_max_age_days !== null}
-						onCheckedChange={(v) =>
-							(sn.overpass_max_age_days = v ? DEFAULT_OVERPASS_MAX_AGE_DAYS : null)}
-					/>
-				</div>
-
-				{#if sn.overpass_max_age_days !== null}
-					<div class="space-y-2">
-						<Label for="sn-osm-max-age" class="text-sm font-semibold tracking-wide"
-							>Maximum age (days)</Label
-						>
-						<Input
-							id="sn-osm-max-age"
-							type="number"
-							min="1"
-							step="1"
-							class={inputClass}
-							value={sn.overpass_max_age_days ?? ''}
-							oninput={(e) => {
-								const n = numberOrNull((e.target as HTMLInputElement).value);
-								if (n !== null && Number.isInteger(n) && n > 0) sn.overpass_max_age_days = n;
-							}}
-						/>
-						<p class="text-xs text-muted-foreground">
-							OSM changes slowly; {DEFAULT_OVERPASS_MAX_AGE_DAYS} days balances freshness against re-download
-							cost and Overpass API load.
-						</p>
-					</div>
-				{/if}
-			</div>
-
 			<div class="space-y-4">
 				<div>
 					<h3 class="text-sm font-semibold tracking-wide">Intersection counting</h3>

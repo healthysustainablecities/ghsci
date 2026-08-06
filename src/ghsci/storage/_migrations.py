@@ -7,15 +7,16 @@ the drift exception are shared: ``MigrationChecksumMismatch`` is caught by class
 identity in ``storage/duckdb/backend.py`` and in the contract tier, so two
 backends must raise the *same* type rather than two lookalikes.
 
-Posture is unchanged (``docs/architecture/02_DATABASE_ARCHITECTURE.md``): forward
-only, additive within a major version, tracked per database in ``_migration``,
-idempotent on re-run, and a checksum change on an already-applied file is drift
-rather than a new migration. Recovery is always a new file with a higher number.
+The clean-start baseline states final schema directly. Once applied, posture is
+forward-only: files are tracked in ``_migration``, reopening is a no-op, and a
+checksum change is drift rather than a migration. Recovery is a new numbered
+file, never a checksum exception.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +48,9 @@ class MigrationChecksumMismatch(MigrationError):
         self.file_checksum = file_checksum
 
 
+_MIGRATION_NAME = re.compile(r"^[0-9]{4}_[a-z0-9_]+\.sql$")
+
+
 @dataclass(frozen=True)
 class Migration:
     """One ``.sql`` file resolved from disk."""
@@ -64,14 +68,23 @@ def checksum(text: str) -> str:
 def discover_migrations(directory: Path) -> list[Migration]:
     """Return ``.sql`` files in lexical order, hashed for drift detection."""
 
-    if not directory.exists():
-        return []
+    if not directory.is_dir():
+        raise MigrationError(f"migration directory not found: {directory}")
     items: list[Migration] = []
     for path in sorted(directory.glob("*.sql")):
+        if _MIGRATION_NAME.fullmatch(path.name) is None:
+            raise MigrationError(
+                f"invalid migration filename {path.name!r}; expected "
+                "NNNN_lower_snake_case.sql"
+            )
         text = path.read_text(encoding="utf-8")
+        if not text.strip():
+            raise MigrationError(f"migration is empty: {path}")
         items.append(
             Migration(id=path.name, path=path, sql=text, checksum=checksum(text))
         )
+    if not items:
+        raise MigrationError(f"migration directory contains no SQL files: {directory}")
     return items
 
 

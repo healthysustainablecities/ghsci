@@ -20,7 +20,6 @@ meantime, and the workflow's own record of what it ran would be wrong.
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
@@ -108,7 +107,7 @@ def make_launcher(
             progress_backend=progress,
         )
         if orch is not None:
-            _dispatch_in_background(orch, request)
+            _dispatch_in_background(context.worker_supervisor, orch, request)
         _log.info(
             "launched phase %s for workflow %s (worker=%s)",
             request.phase.phase_key,
@@ -119,7 +118,7 @@ def make_launcher(
     return launch
 
 
-def _dispatch_in_background(orch: Any, request: LaunchRequest) -> None:
+def _dispatch_in_background(supervisor: Any, orch: Any, request: LaunchRequest) -> None:
     """Actually run an in-process phase.
 
     ``launch_run`` only *prepares* the orchestrator on this path — it builds the
@@ -134,9 +133,10 @@ def _dispatch_in_background(orch: Any, request: LaunchRequest) -> None:
     rows, status running, zero attempts, forever. Nothing failed, because
     nothing ran.
 
-    A thread rather than the event loop's executor, for the same reason — and
-    daemon, because a phase that outlives the process is the worker path's job,
-    not this one's.
+    The lifespan-owned execution supervisor tracks this compatibility path. In
+    production every implemented phase uses a subprocess, but small test apps
+    deliberately exercise the in-process adapter. Tracking it is load-bearing:
+    SQLite must not close while ``dispatch`` can still write.
     """
 
     def run() -> None:
@@ -153,11 +153,11 @@ def _dispatch_in_background(orch: Any, request: LaunchRequest) -> None:
                 request.workflow.id,
             )
 
-    threading.Thread(
-        target=run,
+    supervisor.submit_in_process(
+        request.phase.id,
+        run,
         name=f"phase-{request.phase.phase_key}-{request.phase.id}",
-        daemon=True,
-    ).start()
+    )
 
 
 __all__ = ["PhaseLaunchError", "ThunkFactory", "make_launcher"]

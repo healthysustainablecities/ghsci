@@ -14,7 +14,7 @@ changes, which is exactly the coupling being removed.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -37,6 +37,7 @@ from ghsci.api.errors import (
     WorkflowUnavailableError,
 )
 from ghsci.code_version import code_version
+from ghsci.domain import RecomputePolicy, SourceUpdateMode
 from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, RunId
@@ -82,11 +83,10 @@ class CreateWorkflowRequest(BaseModel):
     registered but unimplemented; naming it explicitly still works and falls
     back to the furthest available phase."""
 
-    force: bool = False
-    refresh: bool = False
-    """Re-fetch declared sources (bypass the download/artifact caches, pull the
-    latest OSM/GTFS/population snapshots). Execution-only; ``force`` is what
-    widens the phase selection. The "Refresh sources" button sends both."""
+    recompute_policy: RecomputePolicy = "if_changed"
+    """Reuse current outputs when unchanged, or explicitly regenerate them."""
+    source_update_mode: SourceUpdateMode = "use_available"
+    """Explicit source acquisition policy, independent of phase selection."""
     stop_after_phase: bool = False
     scenario_id: str | None = None
 
@@ -102,6 +102,39 @@ class CreateWorkflowRequest(BaseModel):
         if self.scope == "phase_only" and self.start_phase != self.target_phase:
             raise ValueError("phase_only requires target_phase to equal start_phase")
         return self
+
+
+def _remote_osm_source_changed(
+    *, project_id: str, plane: Any, deployment: Any
+) -> bool | None:
+    """Revalidate the project's pinned OSM identity without mutating its data.
+
+    ``None`` means no durable remote pin exists, so normal data preparation is
+    required. The pin is advanced only by a successful loader run.
+    """
+
+    pin = plane.cache_catalog.get_project_source(project_id, "osm")
+    if pin is None or pin.provider != "osm_extract":
+        return None
+    source = plane.cache_catalog.get_source(pin.provider, pin.source_key)
+    if source is None:
+        return None
+    aoi_bbox = source.metadata.get("aoi_bbox")
+    if not isinstance(aoi_bbox, list) or len(aoi_bbox) != 4:
+        return None
+
+    from ghsci.loaders.builtins.osm import OsmLoader
+
+    resolved = OsmLoader.resolve_source_with_context(
+        {
+            "aoi_bbox": aoi_bbox,
+            "osm_extract_source": source.metadata.get("extract_source", "any"),
+        },
+        cache_catalog_path=plane.path,
+        cache_enabled=bool(deployment is not None and deployment.cache.enabled),
+        source_update_mode="check_for_updates",
+    )
+    return bool(resolved.identity_sha256 != pin.identity_sha256)
 
 
 class TaskSummary(BaseModel):
@@ -410,19 +443,6 @@ def create_workflow_run(
         codename=identity.codename,
         config=draft,
     )
-    # Freeze once, before planning, and mirror the exact immutable identity into
-    # SQLite. Every phase now reads the same configuration even if the draft is
-    # edited while an earlier phase is running. The DuckDB copy remains the one
-    # analytical repositories reference; SQLite carries the workflow FK.
-    snapshot = backend.project_config.create_snapshot(
-        project_pid,
-        config,
-        source="api",
-        code_version=code_version(),
-        created_by="api",
-    )
-    plane.project_config.mirror_snapshot(snapshot)
-
     desired = analysis_state.compute_fingerprints(config)
     freshness_states = phase_states(
         registry=registry,
@@ -436,29 +456,107 @@ def create_workflow_run(
     # phase was planned against, which is what the next run compares to.
     fingerprints = desired_fingerprints(registry=registry, desired=desired)
 
-    try:
-        workflow, phases = create_workflow(
-            WorkflowRequest(
-                project_id=project_id,
+    source_changed = False
+    if (
+        body.source_update_mode == "check_for_updates"
+        and freshness.get("data_preparation") == "current"
+    ):
+        if plane.workflow.find_active_workflow(project_id, body.scenario_id or ""):
+            raise ActiveWorkflowConflictError(project_id)
+        changed = _remote_osm_source_changed(
+            project_id=project_id,
+            plane=plane,
+            deployment=getattr(request.app.state, "deployment", None),
+        )
+        if changed is False:
+            response.status_code = status.HTTP_200_OK
+            return CreateWorkflowResponse(
+                workflow_run_id="",
+                status="nothing_to_do",
                 scope=body.scope,
                 target_phase=body.target_phase,
-                start_phase=body.start_phase,
-                force=body.force,
-                refresh=body.refresh,
-                stop_after_phase=body.stop_after_phase,
-                scenario_id=body.scenario_id,
-                config_snapshot_id=str(snapshot.id),
-                idempotency_key=idempotency_key,
-                request_fingerprint=_fingerprint(body),
-                created_by="api",
-                trace_context=request.headers.get("traceparent"),
-            ),
-            workflows=plane.workflow,
-            registry=registry,
-            freshness=freshness,
-            code_version=code_version(),
-            fingerprints=fingerprints,
-        )
+            )
+        source_changed = changed is True
+
+    if source_changed:
+        # The upstream identity changed even though the previously published
+        # output still matches the project settings. Mark data preparation as
+        # needing work for this planning decision; publication invalidation is
+        # persisted immediately after the workflow row is created below.
+        freshness = {**freshness, "data_preparation": "stale"}
+
+    # Freeze only once the request is known to produce a workflow. An unchanged
+    # conditional source check is a read/revalidation command, not a new project
+    # version. Every actual phase still reads this exact immutable snapshot even
+    # if the draft changes while an earlier phase runs.
+    snapshot = backend.project_config.create_snapshot(
+        project_pid,
+        config,
+        source="api",
+        code_version=code_version(),
+        created_by="api",
+    )
+    plane.project_config.mirror_snapshot(snapshot)
+
+    try:
+        # Planning and admission-time invalidation are one control-plane
+        # transaction. Clients can therefore never observe an accepted rerun
+        # while still being allowed to serve results that depend on it.
+        with plane.unit_of_work():
+            workflow, phases = create_workflow(
+                WorkflowRequest(
+                    project_id=project_id,
+                    scope=body.scope,
+                    target_phase=body.target_phase,
+                    start_phase=body.start_phase,
+                    recompute_policy=body.recompute_policy,
+                    source_update_mode=body.source_update_mode,
+                    source_preflight_completed=source_changed,
+                    stop_after_phase=body.stop_after_phase,
+                    scenario_id=body.scenario_id,
+                    config_snapshot_id=str(snapshot.id),
+                    idempotency_key=idempotency_key,
+                    request_fingerprint=_fingerprint(body),
+                    created_by="api",
+                    trace_context=request.headers.get("traceparent"),
+                ),
+                workflows=plane.workflow,
+                registry=registry,
+                freshness=freshness,
+                code_version=code_version(),
+                fingerprints=fingerprints,
+            )
+
+            first = phases[0]
+            serving = plane.phase_output.get_current(
+                project_id, body.scenario_id or "", first.phase_key
+            )
+            same_inputs = (
+                serving is not None
+                and serving.stale_since is None
+                and first.desired_input_fingerprint is not None
+                and serving.input_fingerprint == first.desired_input_fingerprint
+                and not source_changed
+            )
+            invalidation_reason = (
+                "upstream_refresh_pending"
+                if same_inputs
+                else (
+                    "upstream_source_changed"
+                    if source_changed
+                    else "upstream_inputs_changed"
+                )
+            )
+            invalidated_at = datetime.now(UTC)
+            for phase_key in registry.descendants(first.phase_key):
+                plane.phase_output.invalidate_current(
+                    project_id,
+                    body.scenario_id or "",
+                    phase_key,
+                    now=invalidated_at,
+                    reason=invalidation_reason,
+                    workflow_run_id=workflow.id if same_inputs else None,
+                )
     except PrerequisiteStaleError as exc:
         # Translated at the boundary: the domain error knows the phase graph,
         # the HTTP error knows RFC 9457. Neither should know both.

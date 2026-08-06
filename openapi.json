@@ -1810,6 +1810,23 @@
               ],
               "title": "Limit"
             }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
           }
         ],
         "responses": {
@@ -2299,6 +2316,28 @@
               }
             ],
             "title": "Active Run Id"
+          },
+          "last_failed_phase_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failed Phase Run Id"
+          },
+          "last_failed_phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failed Phase"
           }
         },
         "additionalProperties": false,
@@ -2956,15 +2995,24 @@
             "title": "Target Phase",
             "default": "indicator_computation"
           },
-          "force": {
-            "type": "boolean",
-            "title": "Force",
-            "default": false
+          "recompute_policy": {
+            "type": "string",
+            "enum": [
+              "if_changed",
+              "always"
+            ],
+            "title": "Recompute Policy",
+            "default": "if_changed"
           },
-          "refresh": {
-            "type": "boolean",
-            "title": "Refresh",
-            "default": false
+          "source_update_mode": {
+            "type": "string",
+            "enum": [
+              "use_available",
+              "check_for_updates",
+              "force_redownload"
+            ],
+            "title": "Source Update Mode",
+            "default": "use_available"
           },
           "stop_after_phase": {
             "type": "boolean",

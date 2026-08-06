@@ -9,7 +9,7 @@
 <div class="mx-auto flex max-w-6xl gap-8 px-6 py-10">
 	<nav class="hidden w-52 shrink-0 lg:block" aria-label="Preference sections">
 		<h3 class="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
-			Preference Sections
+			Preferences
 		</h3>
 		<ul class="space-y-1">
 			{#each PREFERENCE_GROUPS as group (group.id)}
