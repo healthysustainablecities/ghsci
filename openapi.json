@@ -1068,14 +1068,16 @@
           "catalog"
         ],
         "summary": "List Metrics",
-        "description": "Indicator catalog projected as **metric families** \u2014 one conceptual\nindicator across its spatial grains (e.g. access to open space at\nsample_point / grid_cell / region), with the preferred display grain. The\nconsumption view of the rollup model; backs the results explorer's grain\nselector. Execution still runs per-slug.",
+        "description": "The **portal metric catalog** \u2014 one entry per conceptual indicator, carrying\nthe copy a reader needs (label, one-line summary, unit phrase, topic) and the\ngrains it is published at.\n\nDeliberately narrower than the registry. Each entry is a metric *family* reduced\nto the grains the portal exposes: ``grid_cell`` paints the choropleth,\n``region`` is the city figure. ``sample_point`` is a compute intermediate and is\nabsent, as are the families that exist only at that grain \u2014 the distance\nproducers. Every indicator still runs; this is what the portal *indexes*, not\nwhat the pipeline computes.\n\nOrdered by topic then label, so a client renders in array order and owns no\nranking table of its own.",
         "operationId": "list_metrics_api_v1_catalog_metrics_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedMetricsResponse"
+                }
               }
             }
           }
@@ -4641,6 +4643,94 @@
         ],
         "title": "ProjectSummary",
         "description": "A project's identity row: both the ``GET /api/v1/projects`` list item\n(web selector) and the ``save_draft`` response \u2014 the same four identity\nfields."
+      },
+      "PublishedGrain": {
+        "properties": {
+          "grain": {
+            "type": "string",
+            "title": "Grain"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "basis_note": {
+            "type": "string",
+            "title": "Basis Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "grain",
+          "slug",
+          "label",
+          "basis_note"
+        ],
+        "title": "PublishedGrain",
+        "description": "One grain of a published metric, named for a reader."
+      },
+      "PublishedMetric": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "unit_label": {
+            "type": "string",
+            "title": "Unit Label"
+          },
+          "topic_label": {
+            "type": "string",
+            "title": "Topic Label"
+          },
+          "grains": {
+            "items": {
+              "$ref": "#/components/schemas/PublishedGrain"
+            },
+            "type": "array",
+            "title": "Grains"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "summary",
+          "unit_label",
+          "topic_label",
+          "grains"
+        ],
+        "title": "PublishedMetric",
+        "description": "One portal metric: a family narrowed to its portal grains, plus its copy."
+      },
+      "PublishedMetricsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublishedMetric"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "PublishedMetricsResponse",
+        "description": "Body of ``GET /api/v1/catalog/metrics``."
       },
       "RegionSummary": {
         "properties": {

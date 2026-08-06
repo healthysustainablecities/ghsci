@@ -1,10 +1,16 @@
-// Display model for the /indicators page. The catalog is a single unified set —
-// one slug per metric, with the legacy/modern method choice expressed as a
-// *parameter*. So a "row" is just a catalog item; this module only groups items
-// into ordered family cards and resolves per-item display state.
+// Display model for the per-SLUG surfaces: indicator settings and status badges.
+// The catalog is a single unified set — one slug per metric, with the legacy/modern
+// method choice expressed as a *parameter* — so a "row" here is just a catalog item,
+// and this module only groups items into ordered family cards and resolves per-item
+// display state.
+//
+// The Analysis view does NOT use this. It is metric-oriented, not slug-oriented:
+// see `components/analysis/indicatorModel.ts`, which joins the published catalog
+// into one row per concept. Settings genuinely needs the slug list, because
+// parameters live on individual slugs (a walk threshold on the score, a snapping
+// rule on the distance producer, percent-vs-fraction on the grid rollup).
 import type { Component } from 'svelte';
 import type { IndicatorListItem } from '$lib/api/indicators';
-import type { MetricFamily } from '$lib/api/metrics';
 import { familyKey, familyLabel, familyIcon, familyRank } from './families';
 
 export type FamilyGroup = {
@@ -12,28 +18,6 @@ export type FamilyGroup = {
 	label: string;
 	icon: Component;
 	rows: IndicatorListItem[];
-};
-
-/** One conceptual metric across its spatial grains — the catalog `MetricFamily`
- *  joined to this project's per-slug status. `members` are the real catalog rows
- *  (one per grain, finest → coarsest), each carrying its own computed/status. */
-export type MetricRow = {
-	key: string;
-	name: string;
-	category: string | null;
-	/** Natural-language description for the metric, taken from its finest-grain
-	 *  member (the family name derives from the same member). Null when the
-	 *  catalog carries none. */
-	description: string | null;
-	members: IndicatorListItem[];
-};
-
-/** A category card holding one expandable row per metric. */
-export type MetricCardGroup = {
-	key: string;
-	label: string;
-	icon: Component;
-	metrics: MetricRow[];
 };
 
 export type IndicatorState = 'computed' | 'running' | 'pending' | 'failed' | 'idle';
@@ -66,53 +50,4 @@ export function groupByFamily(items: IndicatorListItem[]): FamilyGroup[] {
 			return { key, label: familyLabel(key), icon: familyIcon(key), rows };
 		})
 		.sort((a, b) => familyRank(a.key) - familyRank(b.key) || a.label.localeCompare(b.label));
-}
-
-/** Join the catalog metric families to this project's per-slug listing and bucket
- *  them into ordered category cards — one expandable row per metric (its grains as
- *  children) instead of one flat row per slug. Families inherit their finest
- *  member's category (the backend projection), so grid/city rollups rejoin their
- *  base metric rather than scattering into a separate "aggregation" card. */
-export function groupByMetricFamily(
-	families: MetricFamily[],
-	items: IndicatorListItem[]
-): MetricCardGroup[] {
-	const itemBySlug = new Map(items.map((it) => [it.slug, it]));
-	const groups = new Map<string, MetricRow[]>();
-
-	for (const fam of families) {
-		// Resolve grains (finest → coarsest) to real catalog rows; skip any the
-		// listing doesn't carry (defensive — the listing is the full catalog).
-		const members = fam.grains
-			.map((g) => itemBySlug.get(g.slug))
-			.filter((it): it is IndicatorListItem => it != null);
-		if (members.length === 0) continue;
-		const fk = familyKey(fam.category);
-		const row: MetricRow = {
-			key: fam.key,
-			name: fam.name,
-			category: fam.category,
-			description: members[0]?.description ?? null,
-			members
-		};
-		const arr = groups.get(fk);
-		if (arr) arr.push(row);
-		else groups.set(fk, [row]);
-	}
-
-	return [...groups.entries()]
-		.map(([key, metrics]) => {
-			// Run order: a metric's position is when its earliest grain runs (min
-			// member `execution_order`), so producers sort before their rollups.
-			metrics.sort(
-				(a, b) => execOrder(a.members) - execOrder(b.members) || a.name.localeCompare(b.name)
-			);
-			return { key, label: familyLabel(key), icon: familyIcon(key), metrics };
-		})
-		.sort((a, b) => familyRank(a.key) - familyRank(b.key) || a.label.localeCompare(b.label));
-}
-
-/** A metric family's run position — the earliest execution order among its grains. */
-function execOrder(members: IndicatorListItem[]): number {
-	return Math.min(...members.map((m) => m.execution_order));
 }

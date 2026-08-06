@@ -42,8 +42,10 @@ class IndicatorSettings(BaseModel):
     param, or bad value fails there). Example — opt into the modern soft-threshold
     score and nearest-node snap: ``{"sp_access_fresh_food_market_score":
     {"scoring": "soft_threshold"}, "sp_distance_fresh_food_market_m":
-    {"sample_point_snap": "nearest_node"}}``. See the indicator catalog
-    (``GET /catalog/indicators``) for each slug's schema + options."""
+    {"sample_point_snap": "nearest_node"}}``. Each item of
+    ``GET /api/v1/projects/{project_id}/indicators`` carries that slug's
+    ``parameters_schema`` (JSON Schema 2020-12) — the options and their defaults.
+    (``/api/v1/catalog/indicators`` is a *planned* surface, not routed in v1.)"""
 
     disabled: list[str] = Field(default_factory=list)
     """Indicator slugs to NOT compute. A disabled slug never schedules, and its

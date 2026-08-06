@@ -555,11 +555,19 @@ export interface paths {
         };
         /**
          * List Metrics
-         * @description Indicator catalog projected as **metric families** — one conceptual
-         *     indicator across its spatial grains (e.g. access to open space at
-         *     sample_point / grid_cell / region), with the preferred display grain. The
-         *     consumption view of the rollup model; backs the results explorer's grain
-         *     selector. Execution still runs per-slug.
+         * @description The **portal metric catalog** — one entry per conceptual indicator, carrying
+         *     the copy a reader needs (label, one-line summary, unit phrase, topic) and the
+         *     grains it is published at.
+         *
+         *     Deliberately narrower than the registry. Each entry is a metric *family* reduced
+         *     to the grains the portal exposes: ``grid_cell`` paints the choropleth,
+         *     ``region`` is the city figure. ``sample_point`` is a compute intermediate and is
+         *     absent, as are the families that exist only at that grain — the distance
+         *     producers. Every indicator still runs; this is what the portal *indexes*, not
+         *     what the pipeline computes.
+         *
+         *     Ordered by topic then label, so a client renders in array order and owns no
+         *     ranking table of its own.
          */
         get: operations["list_metrics_api_v1_catalog_metrics_get"];
         put?: never;
@@ -2028,6 +2036,46 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * PublishedGrain
+         * @description One grain of a published metric, named for a reader.
+         */
+        PublishedGrain: {
+            /** Grain */
+            grain: string;
+            /** Slug */
+            slug: string;
+            /** Label */
+            label: string;
+            /** Basis Note */
+            basis_note: string;
+        };
+        /**
+         * PublishedMetric
+         * @description One portal metric: a family narrowed to its portal grains, plus its copy.
+         */
+        PublishedMetric: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Summary */
+            summary: string;
+            /** Unit Label */
+            unit_label: string;
+            /** Topic Label */
+            topic_label: string;
+            /** Grains */
+            grains: components["schemas"]["PublishedGrain"][];
+        };
+        /**
+         * PublishedMetricsResponse
+         * @description Body of ``GET /api/v1/catalog/metrics``.
+         */
+        PublishedMetricsResponse: {
+            /** Items */
+            items: components["schemas"]["PublishedMetric"][];
+        };
         /** RegionSummary */
         RegionSummary: {
             /** Kind */
@@ -3017,7 +3065,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PublishedMetricsResponse"];
                 };
             };
         };

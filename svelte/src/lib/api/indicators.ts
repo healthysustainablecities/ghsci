@@ -12,31 +12,26 @@ import type { components } from '$lib/api/schema';
 export type IndicatorListItem = components['schemas']['IndicatorListItem'];
 export type IndicatorList = components['schemas']['IndicatorListResponse'];
 
-/** A computed indicator the Results view can paint on the map: numeric and
- *  per-feature (grid_cell or sample_point). Region-grain means / non-numeric
- *  indicators aren't map-renderable yet. Single source of truth shared by the
- *  Results page's picker list and the top-bar nav gate, so "Results is available"
- *  can never disagree with "Results has something to show". */
+/** A computed indicator the Results view can paint on the map: numeric, at the one
+ *  map grain. Backs the nav gate via {@link hasViewableResults}, so "Results is
+ *  available" can never disagree with "Results has something to paint".
+ *
+ *  `sample_point` was admitted here while points were paintable. It is not a portal
+ *  grain any more — sample-point results are compute intermediates — and leaving it
+ *  would enable the view for a project whose only results cannot be shown. */
 export function isRenderableResultItem(it: IndicatorListItem): boolean {
-	return (
-		it.computed &&
-		it.value_type === 'numeric' &&
-		(it.result_grain === 'grid_cell' || it.result_grain === 'sample_point')
-	);
+	return it.computed && it.value_type === 'numeric' && it.result_grain === 'grid_cell';
 }
 
-/** A computed numeric indicator the Results view can SHOW at some grain — the
- *  map-renderable grains plus `region` (a city value shown as a KPI, not a
- *  choropleth). Broader than {@link isRenderableResultItem} (map-only); used to
- *  build the metric families' grain options so a family's region grain is offered
- *  in the grain selector. */
+/** A computed numeric indicator the Results view can SHOW at a portal grain: the
+ *  map surface plus `region`, which is a city figure in the City summary rather than
+ *  a choropleth. Broader than {@link isRenderableResultItem} (map only) — that is the
+ *  nav gate, this resolves both slots of a metric. */
 export function isViewableResultItem(it: IndicatorListItem): boolean {
 	return (
 		it.computed &&
 		it.value_type === 'numeric' &&
-		(it.result_grain === 'grid_cell' ||
-			it.result_grain === 'sample_point' ||
-			it.result_grain === 'region')
+		(it.result_grain === 'grid_cell' || it.result_grain === 'region')
 	);
 }
 

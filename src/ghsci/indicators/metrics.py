@@ -9,8 +9,15 @@ several *direct* grains and no aggregate edge between them (population density: 
 direct grid indicator + a direct region indicator that is not a rollup of it) are
 grouped by an explicit ``IndicatorSpec.metric_family`` tag.
 
-This is a pure read projection; execution stays per-slug. Backs
-``GET /api/v1/catalog/metrics`` (consumed by the results explorer's grain selector).
+``metric_families()`` is structural and complete: every registered slug lands in
+exactly one family, which is what makes the published subset below a principled
+narrowing rather than an arbitrary list.
+
+``published_metrics()`` is the portal projection — the families narrowed to
+:data:`PORTAL_GRAINS` and dressed in the editorial copy from ``_metric_labels``.
+It backs ``GET /api/v1/catalog/metrics``. Both are pure read projections;
+execution stays per-slug, and every indicator keeps running regardless of whether
+the portal indexes it.
 """
 
 from __future__ import annotations
@@ -19,12 +26,31 @@ from collections import defaultdict
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.indicators._metric_labels import (
+    BASIS_NOTES,
+    GRAIN_LABELS,
+    METRIC_LABELS,
+    TOPICS,
+)
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorResultInput
 from ghsci.indicators.registry import indicator_registry
 
 # Finest → coarsest. ``sample_point`` ⊂ ``grid_cell`` ⊂ ``region``.
 _GRAIN_ORDER = {"sample_point": 0, "grid_cell": 1, "region": 2}
+
+PORTAL_GRAINS: tuple[str, ...] = ("grid_cell", "region")
+"""The grains the portal exposes, and the whole of the publication rule.
+
+``grid_cell`` paints the choropleth; ``region`` is the city figure. They are
+different *roles*, not competing options — which is why nothing here picks a
+"preferred" grain. ``sample_point`` is a compute intermediate: the reference
+tool's published data dictionary reports at city and grid scale only, and never
+reports a distance at all.
+
+A family with no member at either grain is not a portal object. That single
+predicate is what drops the distance producers — there is no slug list anywhere.
+"""
 
 
 class MetricGrainMember(BaseModel):
@@ -37,18 +63,19 @@ class MetricGrainMember(BaseModel):
 
 
 class MetricFamily(BaseModel):
-    """One conceptual indicator across its available spatial grains."""
+    """One conceptual indicator across its available spatial grains.
+
+    Purely structural — grouping, not presentation. It carried a derived ``name``,
+    a ``category`` and a ``default_grain`` until the copy became editorial: a name
+    derived by stripping a grain prefix off the finest member was wrong for most
+    families, and "preferred grain" stopped meaning anything once the two portal
+    grains were understood as different roles rather than alternatives. Reader-facing
+    fields live on :class:`PublishedMetric`."""
 
     model_config = ConfigDict(frozen=True)
 
     key: str
     """Stable family id: the explicit ``metric_family`` tag, or the base slug."""
-    name: str
-    category: str | None
-    default_grain: str
-    """Preferred display grain: ``grid_cell`` (the choropleth) when present, else
-    the coarsest available (``region`` KPI, or ``sample_point`` for point-only
-    metrics)."""
     grains: list[MetricGrainMember]
     """Members ordered finest → coarsest."""
 
@@ -66,23 +93,19 @@ def _aggregate_parent(spec: IndicatorSpec) -> str | None:
     return None
 
 
-def _default_grain(grains: list[str]) -> str:
-    if "grid_cell" in grains:
-        return "grid_cell"
-    return max(grains, key=lambda g: _GRAIN_ORDER.get(g, -1))
+def _basis(spec: IndicatorSpec) -> str:
+    """How this slug's figure was formed — the key into ``BASIS_NOTES``.
 
-
-def _family_name(base_name: str) -> str:
-    """A grain-neutral family name from the finest member's name. The base of a
-    rollup chain is a sample_point indicator whose name is prefixed "Sample-point "
-    (e.g. "Sample-point access to fresh food market"); strip it so the family reads
-    as the concept ("Access to fresh food market"). Names without the prefix
-    (distances, population density) pass through unchanged."""
-    prefix = "sample-point "
-    if base_name.lower().startswith(prefix):
-        stripped = base_name[len(prefix) :]
-        return stripped[:1].upper() + stripped[1:] if stripped else base_name
-    return base_name
+    Derived, not declared: a weighted aggregate edge means people were the weight,
+    a plain grouped edge means the finer features were averaged evenly, and neither
+    means the quantity was measured over the feature itself. Three outcomes behind
+    a closed enum, so the wording table does not grow when the catalog does."""
+    edges = [i for i in spec.inputs.values() if isinstance(i, IndicatorResultInput)]
+    if any(e.aggregation == "weighted_mean" for e in edges):
+        return "per_person"
+    if any(e.grouped_by is not None for e in edges):
+        return "per_cell"
+    return "direct"
 
 
 def metric_families() -> list[MetricFamily]:
@@ -99,8 +122,13 @@ def metric_families() -> list[MetricFamily]:
             seen.add(cur)
             cur = parent
 
+    # A rollup inherits the tag of its ROOT, not its own (it has none) and not the
+    # root's slug. Reading ``spec.metric_family or root(slug)`` filed a tagged base
+    # under its tag while its untagged rollups fell back to the root slug — one
+    # concept, two families, and the coarser one keyed by a slug that was not a
+    # member of it. ``accessibility.py`` already documented the intended behaviour.
     family_of = {
-        slug: (spec.metric_family or root(slug)) for slug, spec in specs.items()
+        slug: (specs[root(slug)].metric_family or root(slug)) for slug in specs
     }
     groups: dict[str, list[str]] = defaultdict(list)
     for slug, family in family_of.items():
@@ -111,13 +139,9 @@ def metric_families() -> list[MetricFamily]:
         ordered = sorted(
             slugs, key=lambda s: _GRAIN_ORDER.get(specs[s].result_grain, 99)
         )
-        base = specs[ordered[0]]  # the finest member carries the family name
         families.append(
             MetricFamily(
                 key=key,
-                name=_family_name(base.name),
-                category=base.category,
-                default_grain=_default_grain([specs[s].result_grain for s in ordered]),
                 grains=[
                     MetricGrainMember(grain=specs[s].result_grain, slug=s)
                     for s in ordered
@@ -127,4 +151,96 @@ def metric_families() -> list[MetricFamily]:
     return sorted(families, key=lambda f: f.key)
 
 
-__all__ = ["MetricFamily", "MetricGrainMember", "metric_families"]
+class PublishedGrain(BaseModel):
+    """One grain of a published metric, named for a reader."""
+
+    model_config = ConfigDict(frozen=True)
+
+    grain: str
+    """``grid_cell`` (paints the map) or ``region`` (the city figure)."""
+    slug: str
+    """The indicator holding this grain's results — the join key to the project's
+    indicator listing and to a result set."""
+    label: str
+    basis_note: str
+    """How this grain's figure was formed, in words."""
+
+
+class PublishedMetric(BaseModel):
+    """One portal metric: a family narrowed to its portal grains, plus its copy."""
+
+    model_config = ConfigDict(frozen=True)
+
+    key: str
+    label: str
+    summary: str
+    unit_label: str
+    topic_label: str
+    """The reading group's heading. The raw topic key is deliberately not shipped:
+    the backend has already sorted, so a client groups consecutive items by the
+    label it renders and never needs the key."""
+    grains: list[PublishedGrain]
+    """``grid_cell`` before ``region``; at least one is always present."""
+
+
+class PublishedMetricsResponse(BaseModel):
+    """Body of ``GET /api/v1/catalog/metrics``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[PublishedMetric]
+
+
+def published_metrics() -> list[PublishedMetric]:
+    """The portal projection: metric families narrowed to :data:`PORTAL_GRAINS` and
+    dressed in editorial copy.
+
+    A family with no portal grain is dropped — which is exactly, and only, the
+    sample-point distance producers. Their results are still computed, stored and
+    exportable; they simply are not something the portal indexes.
+
+    ``METRIC_LABELS`` is subscripted directly: a published family without copy is a
+    loud ``KeyError`` here and a failing completeness test long before that, so a
+    ``.get()`` fallback would be an unreachable branch."""
+    specs = {s.slug: s for s in indicator_registry.all_specs()}
+    topic_label = dict(TOPICS)
+    topic_rank = {key: i for i, (key, _) in enumerate(TOPICS)}
+
+    published: list[PublishedMetric] = []
+    for family in metric_families():
+        grains = [g for g in family.grains if g.grain in PORTAL_GRAINS]
+        if not grains:
+            continue
+        copy = METRIC_LABELS[family.key]
+        published.append(
+            PublishedMetric(
+                key=family.key,
+                label=copy.label,
+                summary=copy.summary,
+                unit_label=copy.unit_label,
+                topic_label=topic_label[copy.topic],
+                grains=[
+                    PublishedGrain(
+                        grain=g.grain,
+                        slug=g.slug,
+                        label=GRAIN_LABELS[g.grain],
+                        basis_note=BASIS_NOTES[_basis(specs[g.slug])],
+                    )
+                    for g in grains
+                ],
+            )
+        )
+    # Display order is the backend's to own, so no client ranking table has to
+    # agree with TOPICS.
+    return sorted(
+        published, key=lambda m: (topic_rank[METRIC_LABELS[m.key].topic], m.label)
+    )
+
+
+__all__ = [
+    "PORTAL_GRAINS",
+    "PublishedGrain",
+    "PublishedMetric",
+    "PublishedMetricsResponse",
+    "published_metrics",
+]

@@ -2,9 +2,9 @@
 	// The Results map: paints the selected metric's per-feature values as a
 	// choropleth that participates in the map↔chart link. The values are JOINED
 	// onto the layer geometry client-side (injected as a `__value` property), so the
-	// same component renders any indicator — grid_cell grain as graduated polygons
-	// (FillLayer), sample_point grain as graduated dots (CircleLayer) — sharing the
-	// ONE ChoroplethScale the legend + histogram use. Reuses the shared basemap, the
+	// same component renders any indicator as graduated polygons (FillLayer) over the
+	// grid — the portal's one map grain — sharing the ONE ChoroplethScale the legend
+	// + histogram use. Reuses the shared basemap, the
 	// AOI region depiction, and the choropleth colour expressions from paint.ts.
 	import type * as GeoJSON from 'geojson';
 	import type {
@@ -13,22 +13,14 @@
 		VectorTileSource as MlVectorTileSource,
 		LngLatLike,
 		FillLayerSpecification,
-		LineLayerSpecification,
-		CircleLayerSpecification
+		LineLayerSpecification
 	} from 'maplibre-gl';
 	import { browser } from '$app/environment';
-	import {
-		VectorTileSource,
-		FillLayer,
-		LineLayer,
-		CircleLayer,
-		FeatureState,
-		Popup
-	} from 'svelte-maplibre-gl';
+	import { VectorTileSource, FillLayer, LineLayer, FeatureState, Popup } from 'svelte-maplibre-gl';
 	import BaseMap from '$lib/components/map/BaseMap.svelte';
 	import type { MapBbox } from '$lib/components/map/mapCamera';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
-	import { choroplethFillPaint, choroplethCirclePaint } from '$lib/components/explore/paint';
+	import { choroplethFillPaint } from '$lib/components/explore/paint';
 	import {
 		tileSourceUrls,
 		sourceZoomRange,
@@ -72,7 +64,7 @@
 		grainLayer: LayerManifestEntry | null;
 		valueById: Record<string, number>;
 		scale: ChoroplethScale;
-		grain: 'grid_cell' | 'sample_point';
+		grain: 'grid_cell';
 		/** Hide zero-value cells (e.g. the population-density map hides empty cells:
 		 *  0 density ⟺ 0 population). Display-only; the data keeps every cell. */
 		/** Floor below which a cell counts as empty, in the metric's units. */
@@ -290,11 +282,6 @@
 		'line-opacity': outlineOpacity,
 		'line-opacity-transition': NO_PAINT_TRANSITION
 	});
-	const circlePaint = $derived<CircleLayerSpecification['paint']>({
-		...choroplethCirclePaint(VALUE_REF, scale, grainStyle.opacity, grainStyle.size, zoomScaling),
-		'circle-opacity': fillOpacity,
-		'circle-opacity-transition': NO_PAINT_TRANSITION
-	});
 	// Hiding the surface hides its LAYERS; the source stays mounted. Unmounting the source
 	// was the obvious reading of "off", and it does not work: MapLibre never re-requests
 	// tiles for the re-added source (`isSourceLoaded` false, zero source features), so the
@@ -406,31 +393,24 @@
 				maxzoom={zoom.maxzoom}
 				promoteId={{ [grain]: 'id' }}
 			>
-				{#if grain === 'sample_point'}
-					<CircleLayer
-						id={`${SRC}:circle`}
-						sourceLayer={grain}
-						layout={hiddenWhenOff}
-						paint={circlePaint}
-						onmousemove={onMove}
-						onmouseleave={onLeave}
-					/>
-				{:else}
-					<FillLayer
-						id={`${SRC}:fill`}
-						sourceLayer={grain}
-						layout={hiddenWhenOff}
-						paint={fillPaint}
-						onmousemove={onMove}
-						onmouseleave={onLeave}
-					/>
-					<LineLayer
-						id={`${SRC}:outline`}
-						sourceLayer={grain}
-						layout={hiddenWhenOff}
-						paint={outlinePaint}
-					/>
-				{/if}
+				<!-- One surface. A CircleLayer branch for `sample_point` lived here while
+					 points were paintable; that grain is a compute intermediate now, so the
+					 fork had no reachable second arm. The Explore view still renders points —
+					 that is a different surface with its own generic circle path. -->
+				<FillLayer
+					id={`${SRC}:fill`}
+					sourceLayer={grain}
+					layout={hiddenWhenOff}
+					paint={fillPaint}
+					onmousemove={onMove}
+					onmouseleave={onLeave}
+				/>
+				<LineLayer
+					id={`${SRC}:outline`}
+					sourceLayer={grain}
+					layout={hiddenWhenOff}
+					paint={outlinePaint}
+				/>
 			</VectorTileSource>
 		{/if}
 

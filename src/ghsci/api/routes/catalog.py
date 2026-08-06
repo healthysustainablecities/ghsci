@@ -26,6 +26,11 @@ from ghsci.catalog import (
     preset_registry,
 )
 
+# Module level, unlike the registry reads below: the response model is referenced in
+# a route decorator, which evaluates at import time. Cheap — ``metrics`` imports the
+# registry object, not the builtins that populate it.
+from ghsci.indicators.metrics import PublishedMetricsResponse
+
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 
 _CACHE_CONTROL = "public, max-age=300, must-revalidate"
@@ -58,17 +63,25 @@ def get_enums(request: Request) -> Response:
     return _etagged(payload.model_dump(mode="json"), request)
 
 
-@router.get("/metrics")
+@router.get("/metrics", responses={200: {"model": PublishedMetricsResponse}})
 def list_metrics(request: Request) -> Response:
-    """Indicator catalog projected as **metric families** — one conceptual
-    indicator across its spatial grains (e.g. access to open space at
-    sample_point / grid_cell / region), with the preferred display grain. The
-    consumption view of the rollup model; backs the results explorer's grain
-    selector. Execution still runs per-slug."""
-    from ghsci.indicators.metrics import metric_families
+    """The **portal metric catalog** — one entry per conceptual indicator, carrying
+    the copy a reader needs (label, one-line summary, unit phrase, topic) and the
+    grains it is published at.
 
-    payload = {"items": [f.model_dump(mode="json") for f in metric_families()]}
-    return _etagged(payload, request)
+    Deliberately narrower than the registry. Each entry is a metric *family* reduced
+    to the grains the portal exposes: ``grid_cell`` paints the choropleth,
+    ``region`` is the city figure. ``sample_point`` is a compute intermediate and is
+    absent, as are the families that exist only at that grain — the distance
+    producers. Every indicator still runs; this is what the portal *indexes*, not
+    what the pipeline computes.
+
+    Ordered by topic then label, so a client renders in array order and owns no
+    ranking table of its own."""
+    from ghsci.indicators.metrics import published_metrics
+
+    payload = PublishedMetricsResponse(items=published_metrics())
+    return _etagged(payload.model_dump(mode="json"), request)
 
 
 @router.get("/gtfs-feeds")

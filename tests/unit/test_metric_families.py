@@ -3,7 +3,12 @@
 Verifies that grain rollups group into one family via their aggregate edges, that
 the edge-less population-density concept groups via its explicit ``metric_family``
 tag, and that the projection partitions the catalog (every slug in exactly one
-family)."""
+family).
+
+Grouping only. ``MetricFamily`` is structural — reader-facing copy and the portal
+narrowing are ``published_metrics()``, covered by ``test_published_metrics.py``.
+The partition asserted here is what makes that narrowing principled: the published
+set is a subset of a known-complete cover, not an arbitrary list."""
 
 from __future__ import annotations
 
@@ -23,8 +28,6 @@ def test_access_family_spans_three_grains_finest_to_coarsest() -> None:
         ("grid_cell", "pct_access_500m_fresh_food_market_score"),
         ("region", "pop_pct_access_500m_fresh_food_market_score"),
     ]
-    # The choropleth grain is the default display grain when present.
-    assert fam.default_grain == "grid_cell"
 
 
 def test_population_density_groups_two_direct_grains_via_explicit_tag() -> None:
@@ -35,7 +38,6 @@ def test_population_density_groups_two_direct_grains_via_explicit_tag() -> None:
         ("grid_cell", "population_per_sqkm"),
         ("region", "pop_per_sqkm"),
     ]
-    assert fam.default_grain == "grid_cell"
 
 
 def test_sample_point_count_groups_grid_and_region_via_explicit_tag() -> None:
@@ -47,7 +49,6 @@ def test_sample_point_count_groups_grid_and_region_via_explicit_tag() -> None:
         ("grid_cell", "grid_sample_point_count"),
         ("region", "urban_sample_point_count"),
     ]
-    assert fam.default_grain == "grid_cell"
 
 
 def test_distance_producer_is_a_sample_point_singleton() -> None:
@@ -55,13 +56,31 @@ def test_distance_producer_is_a_sample_point_singleton() -> None:
     assert [(m.grain, m.slug) for m in fam.grains] == [
         ("sample_point", "sp_distance_fresh_food_market_m")
     ]
-    assert fam.default_grain == "sample_point"
 
 
-def test_region_only_covariate_defaults_to_region() -> None:
+def test_tagged_base_and_untagged_rollups_are_one_family() -> None:
+    """A rollup inherits its ROOT's tag, not the root's slug.
+
+    ``sp_local_nh_avg_pop_density`` carries a ``metric_family`` tag; its grid and
+    region rollups carry none. Falling back to the root *slug* filed the base under
+    its tag and the rollups under ``sp_local_nh_avg_pop_density`` — one concept
+    split across two families, the coarser one keyed by a slug that was not a member
+    of it, and each rendered as a near-duplicate row in the portal."""
+    families = _by_key()
+    fam = families["neighbourhood_population_density"]
+    assert [(m.grain, m.slug) for m in fam.grains] == [
+        ("sample_point", "sp_local_nh_avg_pop_density"),
+        ("grid_cell", "local_nh_population_density"),
+        ("region", "pop_nh_pop_density"),
+    ]
+    # The producer's slug must not survive as a family key of its own.
+    assert "sp_local_nh_avg_pop_density" not in families
+    assert "sp_local_nh_avg_intersection_density" not in families
+
+
+def test_region_only_covariate_is_a_singleton_family() -> None:
     fam = _by_key()["intersection_count"]
     assert [m.grain for m in fam.grains] == ["region"]
-    assert fam.default_grain == "region"
 
 
 def test_families_partition_the_catalog() -> None:

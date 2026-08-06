@@ -11,26 +11,26 @@
 	let open = $state(false);
 	let search = $state('');
 
-	type Option = { key: string; name: string; group: string };
-	const options = $derived(
-		workspace.catalogGroups.flatMap((group) =>
-			group.metrics
-				.filter((metric) =>
-					metric.members.some(
-						(item) =>
-							item.computed &&
-							(item.result_grain === 'grid_cell' || item.result_grain === 'sample_point')
-					)
-				)
-				.map((metric): Option => ({ key: metric.key, name: metric.name, group: group.label }))
-		)
-	);
+	// Only metrics the map can paint. A city-only metric (city population, street
+	// intersections) is a real catalog entry but not a map layer, so it is not offered
+	// here — the City summary tab is where those are read.
+	const options = $derived(workspace.metrics.filter((metric) => metric.paint));
+	// Search the summary as well as the label, so "supermarket", "500 m" or "timetable"
+	// find the right row — the words a reader knows are rarely the ones in the title.
 	const filtered = $derived.by(() => {
 		const query = search.trim().toLowerCase();
-		return query ? options.filter((option) => option.name.toLowerCase().includes(query)) : options;
+		if (!query) return options;
+		return options.filter(
+			(option) =>
+				option.label.toLowerCase().includes(query) || option.summary.toLowerCase().includes(query)
+		);
 	});
+	// Group runs are contiguous because the backend already sorted by topic, so the
+	// heading is emitted when the topic changes rather than by re-bucketing here.
+	const isFirstOfTopic = (index: number): boolean =>
+		index === 0 || filtered[index - 1].topicLabel !== filtered[index].topicLabel;
 	const selectedName = $derived(
-		options.find((option) => option.key === workspace.selectedFamilyKey)?.name ?? null
+		options.find((option) => option.key === workspace.selectedFamilyKey)?.label ?? null
 	);
 	const disabled = $derived(workspace.recomputing || options.length === 0);
 
@@ -102,16 +102,27 @@
 								No indicator matches.
 							</p>
 						{:else}
-							{#each filtered as option (option.key)}
+							{#each filtered as option, index (option.key)}
+								{#if isFirstOfTopic(index)}
+									<p
+										class="text-muted-foreground px-2 pt-2 pb-1 text-[10px] font-semibold tracking-wide uppercase"
+									>
+										{option.topicLabel}
+									</p>
+								{/if}
 								<Command.Item
-									value={`${option.name} ${option.group}`}
+									value={`${option.label} ${option.summary}`}
 									onSelect={() => choose(option.key)}
-									class="data-selected:bg-accent data-selected:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+									class="data-selected:bg-accent data-selected:text-accent-foreground flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm"
 								>
 									<span class="min-w-0 flex-1">
-										<span class="block truncate">{option.name}</span>
-										<span class="text-muted-foreground block truncate text-[11px]">
-											{option.group}
+										<span class="block truncate">{option.label}</span>
+										<!-- Wraps rather than truncating: the summary is what tells a
+											 reader which metric this is, and an ellipsis cuts it exactly
+											 where the distinguishing detail sits (the threshold, the
+											 source, the service frequency). -->
+										<span class="text-muted-foreground block text-[11px] leading-snug text-balance">
+											{option.summary}
 										</span>
 									</span>
 									{#if option.key === workspace.selectedFamilyKey}
