@@ -122,13 +122,26 @@ async def save_draft(
     draft: DraftBody,
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
+    create_if_absent: bool = False,
 ) -> ProjectSummary:
     """Persist the project's work-in-progress draft config.
 
     Unlike apply (a complete, validated ``ProjectConfig``), this accepts
     a **partial** config object and stores it verbatim. Only ``name`` /
     ``codename`` are required (for the ``projects`` identity row); every
-    other section is optional. Completeness is validated only at apply."""
+    other section is optional. Completeness is validated only at apply.
+
+    Update-only by default: an unknown ``project_id`` is ``404``. Pass
+    ``create_if_absent=true`` to create, which is the one call the client
+    makes when the user actually asks for a new project. This used to
+    upsert unconditionally, so any writer could conjure a project from any
+    id — a save against a deleted project brought it back under the blank
+    default name, which is what a stale resume pointer and a tab left open
+    across a delete both did.
+
+    A **query parameter**, deliberately not a body field: ``DraftBody`` is
+    ``extra="allow"`` and the whole body is stored verbatim as the draft
+    config, so a flag in the body would be persisted as project config."""
 
     def _save() -> ProjectSummary:
         record = repo.save_draft(
@@ -136,6 +149,7 @@ async def save_draft(
             name=draft.name,
             codename=draft.codename,
             config=draft.model_dump(),
+            create_if_absent=create_if_absent,
         )
         return ProjectSummary.from_record(record)
 

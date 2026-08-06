@@ -51,7 +51,9 @@ def _seed(backend: Any, project_id: str, *years: int) -> list[str]:
     """
     codename = f"snap-{project_id[:8]}"
     pid = ProjectId(UUID(project_id))
-    backend.project_config.save_draft(pid, name=codename, codename=codename, config={})
+    backend.project_config.save_draft(
+        pid, name=codename, codename=codename, config={}, create_if_absent=True
+    )
     snapshot_ids: list[str] = []
     for year in years:
         config = ProjectConfig.model_validate(_payload(year=year, codename=codename))

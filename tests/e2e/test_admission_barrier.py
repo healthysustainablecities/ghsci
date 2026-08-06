@@ -32,7 +32,7 @@ def test_marker_blocks_mutations_but_reads_keep_serving(tmp_path: Path) -> None:
         # Baseline: mutations work and admission reports clear.
         pid = str(uuid4())
         assert client.put(
-            f"/api/v1/projects/{pid}/draft",
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
             json={"name": "Turin", "codename": "turin"},
         ).status_code in (200, 201)
         state = client.get("/api/v1/system/admission").json()
@@ -46,7 +46,7 @@ def test_marker_blocks_mutations_but_reads_keep_serving(tmp_path: Path) -> None:
         marker.touch()
 
         blocked = client.put(
-            f"/api/v1/projects/{uuid4()}/draft",
+            f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
             json={"name": "Late", "codename": "late"},
         )
         assert blocked.status_code == 503, blocked.text
@@ -60,7 +60,7 @@ def test_marker_blocks_mutations_but_reads_keep_serving(tmp_path: Path) -> None:
         marker.unlink()
 
         resumed = client.put(
-            f"/api/v1/projects/{uuid4()}/draft",
+            f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
             json={"name": "After", "codename": "after"},
         )
         assert resumed.status_code in (200, 201), resumed.text
@@ -77,6 +77,6 @@ def test_no_marker_configured_never_blocks(tmp_path: Path) -> None:
         assert state["blocked"] is False
         assert state["marker_path"] is None
         assert client.put(
-            f"/api/v1/projects/{uuid4()}/draft",
+            f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
             json={"name": "X", "codename": "x"},
         ).status_code in (200, 201)

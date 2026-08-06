@@ -35,6 +35,7 @@ def _seed_project(backend: GlobalBackend, pid: str) -> None:
         name="Mini",
         codename="mini",
         config={"name": "Mini", "codename": "mini"},
+        create_if_absent=True,
     )
 
 

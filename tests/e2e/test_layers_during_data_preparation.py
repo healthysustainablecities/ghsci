@@ -73,7 +73,9 @@ def _publish_prior_build(
     # has real FKs onto both — unlike the DuckDB tier, which had to drop its FKs.
     # The generation resolver still reads the snapshot's config hash from the
     # DuckDB backend, so it has to exist in BOTH stores under one id.
-    plane.project_config.save_draft(pid, name="x", codename="x", config={})
+    plane.project_config.save_draft(
+        pid, name="x", codename="x", config={}, create_if_absent=True
+    )
     snapshot = backend.project_config.create_snapshot(
         pid, make_project_config(), source="api", code_version="t"
     )

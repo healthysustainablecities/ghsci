@@ -25,7 +25,7 @@ from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import normalize_draft
 from ghsci.storage.codenames import free_codename
 from ghsci.storage.duckdb.transactions import atomic
-from ghsci.storage.errors import codename_conflict
+from ghsci.storage.errors import NotFoundError, codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
@@ -222,17 +222,26 @@ class DuckdbProjectConfigRepository:
         name: str,
         codename: str,
         config: dict[str, object],
+        create_if_absent: bool = False,
     ) -> ProjectRecord:
         existing = self._get_project_record(project_id)
         payload = json.dumps(config)
         now = datetime.now(UTC)
+        if existing is None and not create_if_absent:
+            # Update-only unless the caller is explicitly creating. Absent this
+            # gate the save is an upsert for every writer, so a draft written
+            # against a deleted project recreates it from whatever the client
+            # happened to hold — which is how a stale resume pointer resurrected
+            # itself as a blank "Untitled project", and how an autosave in a tab
+            # left open across a delete undid that delete.
+            raise NotFoundError(str(project_id))
         if existing is None:
             # A brand-new project: the codename column is UNIQUE, so a default
             # codename shared by several blank projects (``untitled-project``)
-            # would 500 here. Uniquify instead — the autosave must never fail.
-            # ``atomic()`` serializes the check-then-insert across the FastAPI
-            # threadpool (its process-wide lock) so two concurrent first
-            # autosaves can't both claim the same free candidate.
+            # would 500 here. Uniquify instead — creation must not fail on a
+            # name clash. ``atomic()`` serializes the check-then-insert across
+            # the FastAPI threadpool (its process-wide lock) so two concurrent
+            # creates can't both claim the same free candidate.
             with atomic(self._con):
                 codename = free_codename(
                     codename,

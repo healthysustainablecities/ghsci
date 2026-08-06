@@ -188,6 +188,18 @@ export interface paths {
          *     a **partial** config object and stores it verbatim. Only ``name`` /
          *     ``codename`` are required (for the ``projects`` identity row); every
          *     other section is optional. Completeness is validated only at apply.
+         *
+         *     Update-only by default: an unknown ``project_id`` is ``404``. Pass
+         *     ``create_if_absent=true`` to create, which is the one call the client
+         *     makes when the user actually asks for a new project. This used to
+         *     upsert unconditionally, so any writer could conjure a project from any
+         *     id — a save against a deleted project brought it back under the blank
+         *     default name, which is what a stale resume pointer and a tab left open
+         *     across a delete both did.
+         *
+         *     A **query parameter**, deliberately not a body field: ``DraftBody`` is
+         *     ``extra="allow"`` and the whole body is stored verbatim as the draft
+         *     config, so a flag in the body would be persisted as project config.
          */
         put: operations["save_draft_api_v1_projects__project_id__draft_put"];
         post?: never;
@@ -2498,7 +2510,9 @@ export interface operations {
     };
     save_draft_api_v1_projects__project_id__draft_put: {
         parameters: {
-            query?: never;
+            query?: {
+                create_if_absent?: boolean;
+            };
             header?: never;
             path: {
                 project_id: string;

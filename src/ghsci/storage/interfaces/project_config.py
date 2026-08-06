@@ -135,8 +135,9 @@ class ProjectConfigRepository(Protocol):
         name: str,
         codename: str,
         config: dict[str, object],
+        create_if_absent: bool = False,
     ) -> ProjectRecord:
-        """Upsert the project's **work-in-progress draft** config.
+        """Save the project's **work-in-progress draft** config.
 
         Unlike ``save_intent`` (which takes a fully-validated
         ``ProjectConfig``), the draft is **permissive**: ``config`` is
@@ -145,7 +146,18 @@ class ProjectConfigRepository(Protocol):
         authoring path — sections are filled over time and the config
         only needs to be complete at apply. ``name``/``codename`` keep
         the ``projects`` identity row in sync so the selector lists a
-        live label. Creates the project row on first save."""
+        live label.
+
+        ``create_if_absent`` gates the INSERT, and defaults to **False**
+        so that saving is update-only unless the caller is explicitly
+        creating. This was an unconditional upsert, which made every
+        writer able to conjure a project from any id: a draft save
+        against a deleted project silently RESURRECTED it under the
+        blank default name, so a stale resume pointer or an autosave in
+        a tab left open across a delete brought back an "Untitled
+        project". Creation is an intent, not a fallback — only the
+        create path passes True; autosave and adopt-existing must not,
+        and get ``NotFoundError`` when the row is gone."""
         ...
 
     def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:

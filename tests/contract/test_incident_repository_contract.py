@@ -38,7 +38,11 @@ def backend(request: Any, tmp_path: Any) -> Iterator[Any]:
 def project(backend: Any) -> ProjectId:
     pid = ProjectId(uuid4())
     backend.project_config.save_draft(
-        pid, name="Incident Host", codename="incident-host", config={}
+        pid,
+        name="Incident Host",
+        codename="incident-host",
+        config={},
+        create_if_absent=True,
     )
     return pid
 
@@ -208,7 +212,11 @@ def test_root_for_run_none_when_run_has_no_incidents(backend: Any) -> None:
 def test_delete_for_project_is_scoped(backend: Any, project: ProjectId) -> None:
     other = ProjectId(uuid4())
     backend.project_config.save_draft(
-        other, name="Other", codename="other-host", config={}
+        other,
+        name="Other",
+        codename="other-host",
+        config={},
+        create_if_absent=True,
     )
     backend.incident.record(_incident(project))
     backend.incident.record(_incident(other))

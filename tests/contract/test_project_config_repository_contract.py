@@ -24,7 +24,7 @@ from ghsci.settings import (
     ProjectConfig,
     RegionFromPlace,
 )
-from ghsci.storage.errors import PreconditionFailedError
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
@@ -169,7 +169,9 @@ def _partial_draft(codename: str = "atlas") -> dict[str, Any]:
 def test_save_draft_round_trips_partial_config(repo: Any) -> None:
     pid = uuid4()
     draft = _partial_draft()
-    record = repo.save_draft(pid, name="Atlas", codename="atlas", config=draft)
+    record = repo.save_draft(
+        pid, name="Atlas", codename="atlas", config=draft, create_if_absent=True
+    )
     assert record.id == pid
     assert record.codename == "atlas"
     # A partial config (no metric_crs / sources) persists verbatim — the
@@ -180,9 +182,17 @@ def test_save_draft_round_trips_partial_config(repo: Any) -> None:
 @pytest.mark.contract
 def test_save_draft_overwrites_and_syncs_identity(repo: Any) -> None:
     pid = uuid4()
-    repo.save_draft(pid, name="Atlas", codename="atlas", config=_partial_draft())
+    repo.save_draft(
+        pid,
+        name="Atlas",
+        codename="atlas",
+        config=_partial_draft(),
+        create_if_absent=True,
+    )
     updated = {"name": "Atlas 2", "codename": "atlas2", "target_year": 2030}
-    repo.save_draft(pid, name="Atlas 2", codename="atlas2", config=updated)
+    repo.save_draft(
+        pid, name="Atlas 2", codename="atlas2", config=updated, create_if_absent=True
+    )
     assert repo.get_draft(pid) == updated
     record = repo.get_project(pid)
     assert record.name == "Atlas 2"
@@ -196,12 +206,26 @@ def test_save_draft_keeps_codename_on_clash_instead_of_erroring(repo: Any) -> No
     and still saves the config — the intended codename rides in the draft and is
     resolved at apply."""
     p1, p2 = uuid4(), uuid4()
-    repo.save_draft(p1, name="One", codename="shared", config=_partial_draft("a"))
-    repo.save_draft(p2, name="Two", codename="two", config=_partial_draft("b"))
+    repo.save_draft(
+        p1,
+        name="One",
+        codename="shared",
+        config=_partial_draft("a"),
+        create_if_absent=True,
+    )
+    repo.save_draft(
+        p2,
+        name="Two",
+        codename="two",
+        config=_partial_draft("b"),
+        create_if_absent=True,
+    )
 
     # p2's draft tries to take p1's codename — must not raise.
     updated = {"name": "Two", "codename": "shared", "target_year": 2031}
-    record = repo.save_draft(p2, name="Two", codename="shared", config=updated)
+    record = repo.save_draft(
+        p2, name="Two", codename="shared", config=updated, create_if_absent=True
+    )
 
     # p2 keeps its own codename...
     assert record.codename == "two"
@@ -219,9 +243,15 @@ def test_save_draft_uniquifies_default_codename_on_insert(repo: Any) -> None:
     otherwise 500 the second one's first autosave, so the project row is never
     created and it reverts to defaults on reload. The insert uniquifies."""
     p1, p2, p3 = uuid4(), uuid4(), uuid4()
-    r1 = repo.save_draft(p1, name="A", codename="untitled-project", config={})
-    r2 = repo.save_draft(p2, name="B", codename="untitled-project", config={})
-    r3 = repo.save_draft(p3, name="C", codename="untitled-project", config={})
+    r1 = repo.save_draft(
+        p1, name="A", codename="untitled-project", config={}, create_if_absent=True
+    )
+    r2 = repo.save_draft(
+        p2, name="B", codename="untitled-project", config={}, create_if_absent=True
+    )
+    r3 = repo.save_draft(
+        p3, name="C", codename="untitled-project", config={}, create_if_absent=True
+    )
 
     assert r1.codename == "untitled-project"
     assert r2.codename == "untitled-project_2"
@@ -262,8 +292,12 @@ def test_get_draft_unknown_returns_none(repo: Any) -> None:
 @pytest.mark.contract
 def test_list_projects_includes_drafted_projects(repo: Any) -> None:
     p1, p2 = uuid4(), uuid4()
-    repo.save_draft(p1, name="A", codename="a", config=_partial_draft("a"))
-    repo.save_draft(p2, name="B", codename="b", config=_partial_draft("b"))
+    repo.save_draft(
+        p1, name="A", codename="a", config=_partial_draft("a"), create_if_absent=True
+    )
+    repo.save_draft(
+        p2, name="B", codename="b", config=_partial_draft("b"), create_if_absent=True
+    )
     ids = {r.id for r in repo.list_projects()}
     assert ids == {p1, p2}
 
@@ -307,12 +341,79 @@ def test_delete_project_frees_codename_for_reuse(repo: Any) -> None:
     claim it (the UNIQUE constraint / uniquifier sees it as free)."""
     p1 = uuid4()
     repo.save_draft(
-        p1, name="A", codename="reuse-me", config=_partial_draft("reuse-me")
+        p1,
+        name="A",
+        codename="reuse-me",
+        config=_partial_draft("reuse-me"),
+        create_if_absent=True,
     )
     repo.delete_project(p1)
 
     p2 = uuid4()
     rec = repo.save_draft(
-        p2, name="A2", codename="reuse-me", config=_partial_draft("reuse-me")
+        p2,
+        name="A2",
+        codename="reuse-me",
+        config=_partial_draft("reuse-me"),
+        create_if_absent=True,
     )
     assert rec.codename == "reuse-me"
+
+
+@pytest.mark.contract
+def test_save_draft_refuses_to_create_without_explicit_intent(repo: Any) -> None:
+    """Creation is an intent, not a fallback.
+
+    This was an unconditional upsert, so a draft save against an id with no row
+    conjured the project into existence. Every writer inherited that: a stale
+    resume pointer, or an autosave in a tab left open across a delete, brought
+    the project back under whatever blank defaults the client happened to hold —
+    which is how a deleted project reappeared named "Untitled project".
+    """
+    pid = uuid4()
+    with pytest.raises(NotFoundError):
+        repo.save_draft(pid, name="Ghost", codename="ghost", config={"a": 1})
+    # And nothing was left behind by the refusal.
+    assert repo.get_draft(pid) is None
+    assert all(p.id != pid for p in repo.list_projects())
+
+
+@pytest.mark.contract
+def test_save_draft_updates_an_existing_project_without_create_intent(
+    repo: Any,
+) -> None:
+    """The autosave path: no create intent, and it must keep working. Refusing
+    unknown ids must not start refusing ordinary edits."""
+    pid = uuid4()
+    repo.save_draft(
+        pid,
+        name="Atlas",
+        codename="atlas",
+        config=_partial_draft(),
+        create_if_absent=True,
+    )
+    updated = {"name": "Atlas", "codename": "atlas", "target_year": 2031}
+    record = repo.save_draft(pid, name="Atlas", codename="atlas", config=updated)
+    assert record.id == pid
+    assert repo.get_draft(pid) == updated
+
+
+@pytest.mark.contract
+def test_save_draft_refuses_again_after_the_project_is_deleted(repo: Any) -> None:
+    """The delete-then-autosave race, end to end: once deleted, a save that does
+    not carry create intent must not resurrect the row."""
+    pid = uuid4()
+    repo.save_draft(
+        pid,
+        name="Atlas",
+        codename="atlas",
+        config=_partial_draft(),
+        create_if_absent=True,
+    )
+    repo.delete_project(pid)
+
+    with pytest.raises(NotFoundError):
+        repo.save_draft(
+            pid, name="Atlas", codename="atlas", config={"target_year": 2032}
+        )
+    assert all(p.id != pid for p in repo.list_projects())

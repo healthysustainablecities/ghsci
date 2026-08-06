@@ -57,7 +57,11 @@ def _project(backend: Any) -> ProjectId:
     """
     pid = ProjectId(uuid4())
     backend.project_config.save_draft(
-        pid, name="Manifest Host", codename="manifest-host", config={}
+        pid,
+        name="Manifest Host",
+        codename="manifest-host",
+        config={},
+        create_if_absent=True,
     )
     return pid
 

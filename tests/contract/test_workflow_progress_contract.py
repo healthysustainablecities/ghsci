@@ -45,7 +45,9 @@ def plane(tmp_path: Path) -> Iterator[SqliteControlPlane]:
 @pytest.fixture
 def project(plane: SqliteControlPlane) -> str:
     pid = str(uuid4())
-    plane.project_config.save_draft(pid, name="LP", codename="lp", config={})
+    plane.project_config.save_draft(
+        pid, name="LP", codename="lp", config={}, create_if_absent=True
+    )
     return pid
 
 
