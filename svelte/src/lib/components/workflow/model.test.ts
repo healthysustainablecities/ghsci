@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatElapsed, phaseState, runDuration, runTimes } from './model';
+import { formatElapsed, phaseState, runDuration, runTimes, showsDuration } from './model';
 
 // `phaseState` picks WHICH axis a row shows — the run status of an execution, or
 // the freshness of an output — and then has to label from that same axis. Getting
@@ -81,5 +81,33 @@ describe('run timing', () => {
 		expect(runTimes({ startedAt, completedAt })).toMatch(/^Started .+ · Finished .+$/);
 		expect(runTimes({ startedAt })).toMatch(/^Started /);
 		expect(runTimes({})).toBeUndefined();
+	});
+});
+
+// A phase keeps the timestamps of whatever ran last even after its output is
+// invalidated, so the status bar was printing "Not available 2:08" — a runtime
+// for a build that is no longer on disk.
+describe('showsDuration suppresses a clock with nothing to have timed', () => {
+	it('hides it when the row reports there is no output', () => {
+		expect(showsDuration({ status: 'succeeded', freshness: 'unavailable' })).toBe(false);
+		expect(showsDuration({ status: 'not_started', freshness: 'missing' })).toBe(false);
+	});
+
+	it('keeps it when the output exists, however stale', () => {
+		expect(showsDuration({ status: 'succeeded', freshness: 'current' })).toBe(true);
+		expect(showsDuration({ status: 'succeeded', freshness: 'stale' })).toBe(true);
+		expect(showsDuration({ status: 'succeeded', freshness: 'incomplete' })).toBe(true);
+	});
+
+	// Both are facts about the run, not claims about an artefact: the live timer
+	// while it works, and how long it got before it stopped.
+	it('keeps it while executing, and after a run that failed or was cancelled', () => {
+		expect(showsDuration({ status: 'running', freshness: 'unavailable' })).toBe(true);
+		expect(showsDuration({ status: 'failed', freshness: 'unavailable' })).toBe(true);
+		expect(showsDuration({ status: 'cancelled', freshness: 'missing' })).toBe(true);
+	});
+
+	it('keeps it for a row with no freshness at all', () => {
+		expect(showsDuration({ status: 'succeeded' })).toBe(true);
 	});
 });
