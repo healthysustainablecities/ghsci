@@ -161,7 +161,13 @@ class IndicatorWorker:
             kernel_inputs = {
                 alias: resolved.data for alias, resolved in resolved_inputs.items()
             }
-            kernel_rows = kernel(ctx, kernel_inputs, params)
+            # Drain the kernel BEFORE the write transaction opens. Leaving it
+            # lazy pushes the kernel body inside write_results_and_complete's
+            # transaction, so one producer holds a write transaction for its
+            # whole runtime and independent producers stop overlapping —
+            # test_parallel_dispatch_runs_independent_producers_concurrently
+            # deadlocks on exactly that. Only the row *mapping* streams.
+            kernel_rows = list(kernel(ctx, kernel_inputs, params))
             phase = "persist_results"
             persisted_rows = iter_persisted_rows(spec, rs.id, kernel_rows)
             return self._backend.indicator_result.write_results_and_complete(
