@@ -407,7 +407,7 @@ def test_write_indicator_results_rejects_duplicate_feature_ids(
     feat_id, _, _, _ = _seed_feature(project_backend)
     rs = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -447,7 +447,7 @@ def test_write_results_and_complete_streams_chunks(
     )
     rs = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -489,7 +489,7 @@ def test_write_results_and_complete_rejects_duplicate_feature_ids_across_chunks(
     feat_id, _, _, _ = _seed_feature(project_backend)
     rs = project_backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -775,7 +775,7 @@ def test_serving_indicator_results_are_filtered_by_network_mode(
     for mode, value in (("walking", 10.0), ("cycling", 20.0)):
         rs = repo.open_result_set(
             indicator_slug="pop_per_sqkm",
-            task_id=TaskId(uuid4()),
+            task_run_id=TaskId(uuid4()),
             scenario_id=None,
             network_mode=mode,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
@@ -909,7 +909,7 @@ def test_serving_indicator_compare_is_filtered_by_network_mode(
     ):
         rs_b = repo.open_result_set(
             indicator_slug="pop_per_sqkm",
-            task_id=TaskId(uuid4()),
+            task_run_id=TaskId(uuid4()),
             scenario_id=None,
             network_mode=mode,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
@@ -936,7 +936,7 @@ def test_serving_indicator_compare_is_filtered_by_network_mode(
 
         rs_s = repo.open_result_set(
             indicator_slug="pop_per_sqkm",
-            task_id=TaskId(uuid4()),
+            task_run_id=TaskId(uuid4()),
             scenario_id=sid,
             network_mode=mode,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
