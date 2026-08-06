@@ -1,0 +1,85 @@
+name: Beta report
+description: Report a bug, a confusing moment, or something missing during the closed beta
+title: '[beta] '
+labels: ['beta']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing GHSCI. Blunt is useful — "I had no idea what this
+        screen wanted" is a real finding, not a complaint.
+
+        The diagnostics box below is filled in for you when you arrive here from
+        the app's **Help → Report a problem** or **Report this failure** button.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of report is this?
+      description: These route to different people, so the distinction matters more than it looks.
+      options:
+        - Bug — it did something wrong or broke
+        - Confusion — it worked, but I could not tell what to do
+        - Missing — I expected something that is not there
+        - Methodology — a number or a formula looks wrong to me
+        - Idea — a suggestion, no problem attached
+    validations:
+      required: true
+
+  - type: textarea
+    id: doing
+    attributes:
+      label: What were you trying to do?
+      description: In your own words, the goal — not the clicks.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: reproducible
+    attributes:
+      label: Does it happen again when you retry?
+      description: '"Once, and never since" is still worth reporting, as long as you say so.'
+      options:
+        - Yes, every time
+        - No, it happened once
+        - I did not try
+    validations:
+      required: true
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: How bad was it, for you, this time?
+      description: Severity only. How often it happens is a separate question we track ourselves.
+      options:
+        - Blocked me — I could not continue
+        - Slowed me down — I got there eventually
+        - Annoyed me — no real cost
+        - Not a problem — just reporting it
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: >-
+        Filled in automatically from the app. Version, page, and incident ids only —
+        no logs, no data. Leave it as it is.
+      render: text
+    validations:
+      required: false

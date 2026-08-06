@@ -57,7 +57,18 @@ class ProjectLifecycle:
     # --- Removal ----------------------------------------------------
 
     def remove_all(self, project_id: ProjectId) -> None:
-        """Remove the project's database directory and every artifact.
+        """Remove the project's database contents and every artifact.
+
+        The ``flock`` sidecars survive, for the same reason the reset path keeps
+        them (:meth:`remove_data_keeping_diagnostics`) and even though this
+        project is going away: the caller is *holding* those locks across this
+        wipe, an ``flock`` lives on an inode, and unlinking the file leaves the
+        holder locking an unnamed inode while the next acquirer creates a fresh
+        one and excludes nobody. Both openers here re-create what they need
+        (``LifecycleLock`` does ``mkdir(parents=True)`` + ``O_CREAT``), so a read
+        arriving mid-wipe would take a lock on a brand-new inode while artifacts
+        are still being deleted. :meth:`remove_project_dir` finishes the job once
+        the caller has let go.
 
         ``ignore_errors`` throughout: the caller has already committed the
         deletion of the logical project, and per ADR 0003 D19 a filesystem
@@ -65,8 +76,34 @@ class ProjectLifecycle:
         cleanup incident and retried, never rolled back into an existing project.
         """
 
-        shutil.rmtree(self.project_dir(project_id), ignore_errors=True)
+        self._remove_dir_contents_keeping_locks(self.project_dir(project_id))
         shutil.rmtree(self.artifacts_dir(project_id), ignore_errors=True)
+
+    def remove_project_dir(self, project_id: ProjectId) -> None:
+        """Drop the now lock-only project directory.
+
+        Safe only once the caller has released its claims — which is also the
+        proof that nobody else held them."""
+
+        shutil.rmtree(self.project_dir(project_id), ignore_errors=True)
+
+    @staticmethod
+    def _remove_dir_contents_keeping_locks(directory: Path) -> None:
+        """Empty ``directory`` but leave this project's ``flock`` sidecars in place.
+
+        See :meth:`remove_data_keeping_diagnostics` for why deleting a locked file
+        is worse than leaving it: the lock survives on an unnamed inode and stops
+        excluding anyone. The files are a few bytes of coordination metadata.
+        """
+        from ghsci.storage.project_lease import is_lease_sidecar
+
+        if not directory.exists():
+            return
+        for child in directory.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            elif not is_lease_sidecar(child):
+                child.unlink(missing_ok=True)
 
     def remove_data_keeping_diagnostics(self, project_id: ProjectId) -> None:
         """Remove the project's data but keep per-run diagnostics.
@@ -74,9 +111,16 @@ class ProjectLifecycle:
         The project survives this, so its failure evidence has to as well. Loader
         artifacts live in sibling per-integration-role directories, so nothing
         besides ``runs/`` is preserved.
+
+        The ownership lock files survive too, and that is load-bearing rather than
+        tidy: an ``flock`` is held on an *inode*, so unlinking a locked file leaves
+        the holder locking an unnamed inode while the next acquirer creates a fresh
+        one and takes a lock that excludes nobody. Two owners, no error, and the
+        first symptom is corruption. The project keeps its identity across a reset,
+        so its locks must keep theirs.
         """
 
-        shutil.rmtree(self.project_dir(project_id), ignore_errors=True)
+        self._remove_dir_contents_keeping_locks(self.project_dir(project_id))
 
         artifacts = self.artifacts_dir(project_id)
         if not artifacts.exists():

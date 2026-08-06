@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
@@ -13,6 +14,7 @@
 	import { formatBytes } from '$lib/utils';
 	import { Database, RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
 	import { Spinner } from '$lib/components/ui/spinner';
+	import { toast } from 'svelte-sonner';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { onMount } from 'svelte';
 
@@ -203,7 +205,13 @@
 			requireText: name,
 			run: async () => {
 				await deleteProjectAndReconcile(id, name, queryClient);
-				notice = `Project “${name}” deleted.`;
+				// This route is scoped to a project that no longer exists. close() only
+				// clears the store; the address has to move too, or the project layout
+				// re-opens this id and open()'s 404 path seeds AND SAVES a draft —
+				// resurrecting the row we just deleted. Toast, not `notice`: the page
+				// unmounts.
+				toast.success(`Project “${name}” deleted.`);
+				await goto('/');
 			}
 		});
 	}
@@ -223,9 +231,13 @@
 				if (error) throw new Error(problemMessage(error, 'Could not complete the factory reset.'));
 				if (projectStore.id) projectStore.close();
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
-				notice = reseedExamples
-					? 'System reset to first-run state (built-in example recreated).'
-					: 'System reset to an empty state.';
+				// Same dead address as delete above — every project is gone now.
+				toast.success(
+					reseedExamples
+						? 'System reset to first-run state (built-in example recreated).'
+						: 'System reset to an empty state.'
+				);
+				await goto('/');
 			}
 		});
 	}

@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations
+.PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
 .PHONY: lint type-check install-dev py shell reseed-examples reset-data
 .PHONY: build dev run stop dump-openapi generate-api test-web-e2e
 
@@ -85,6 +85,14 @@ test-perf:
 	  --benchmark-sort=mean \
 	  --benchmark-json=reports/benchmarks/$(shell date +%Y%m%d_%H%M%S).json
 
+# Peak-memory pass. tracemalloc costs ~4x wall-clock and reorders the ranking,
+# so it is opt-in and IGNORE THE TIMINGS from this run — use test-perf for those.
+test-perf-memory:
+	@mkdir -p reports/benchmarks
+	GHSCI_BENCH_MEMORY=1 $(PY) -m pytest -q -m performance tests/perf \
+	  --benchmark-only \
+	  --benchmark-json=reports/benchmarks/mem_$(shell date +%Y%m%d_%H%M%S).json
+
 # Compare any two committed benchmark JSON files. Usage:
 #   make test-perf-compare A=reports/benchmarks/20260101.json B=reports/benchmarks/20260201.json
 test-perf-compare:
@@ -138,6 +146,12 @@ shell:
 # against the same data_dir first (DuckDB is single-writer per file).
 reseed-examples:
 	@$(PY) scripts/reseed_examples.py
+
+# Weekly closed-beta report over the SQLite control plane (see FEEDBACK.md).
+# Read-only and WAL-safe, so it runs against a live instance:
+#   make beta-report BETA_ARGS="--data-dir /opt/ghsci/data"
+beta-report:
+	@$(PY) -m scripts.beta_report $(BETA_ARGS)
 
 # Offline PHYSICAL reset — delete ALL persisted storage (global DB file, project
 # DBs, artifacts, downloads, scratch, staging, uploads, lineage) while the API +

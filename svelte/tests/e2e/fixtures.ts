@@ -37,7 +37,43 @@ async function findAnalysedProject(): Promise<AnalysedProject | null> {
 	return null;
 }
 
-export const test = base.extend<{ project: AnalysedProject }>({
+export const test = base.extend<{ project: AnalysedProject; cspGuard: void }>({
+	/** Fail ANY test whose page trips the app's own Content-Security-Policy.
+	 *
+	 *  Auto-applied, and that is the point. The YAML editor shipped broken because
+	 *  ajv's `new Function` codegen is blocked by `script-src 'self'`: it threw on
+	 *  every real page load, took the editor's `onMount` down with it, and still
+	 *  passed CI — vitest browser mode applies no CSP at all. A per-test opt-in would
+	 *  have missed it for the same reason the old suite did (no test opened that
+	 *  page). Only a policy that every page inherits closes the class.
+	 *
+	 *  Listens via `addInitScript` so the handler is installed before any app code
+	 *  runs — a violation fires during the first evaluation, well before `goto`
+	 *  resolves. */
+	cspGuard: [
+		async ({ page }, use) => {
+			await page.addInitScript(() => {
+				const seen: string[] = ((
+					window as unknown as { __cspViolations: string[] }
+				).__cspViolations = []);
+				document.addEventListener('securitypolicyviolation', (e) => {
+					seen.push(`${e.violatedDirective} blocked ${e.blockedURI || e.sourceFile || '(inline)'}`);
+				});
+			});
+			await use();
+			let violations: string[] = [];
+			try {
+				violations = await page.evaluate(
+					() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []
+				);
+			} catch {
+				/* page already closed — nothing to report */
+			}
+			expect(violations, 'Content-Security-Policy violations during this test').toEqual([]);
+		},
+		{ auto: true }
+	],
+
 	project: async ({ page }, use, testInfo) => {
 		await suppressOnboarding(page);
 		const project = await findAnalysedProject();

@@ -314,15 +314,21 @@ export class ProjectStore {
 		// far before `setupAutosave()` registers the effect, so its first pass
 		// already sees `hydrating === true`.
 		this.hydrating = true;
+		// The id this resume is FOR. A URL-driven open() can land while this fetch is
+		// in flight; re-reading `this.id` after the await then applied the POINTER
+		// project's draft under the NEW project's id, which autosave duly PUT to the
+		// wrong draft.
+		const pointerId = this.id;
 		try {
 			const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
-				params: { path: { project_id: this.id } }
+				params: { path: { project_id: pointerId } }
 			});
+			if (this.id !== pointerId) return; // superseded by an open() — leave it alone
 			if (response?.status === 404) {
 				// No draft. Try the latest snapshot (a project applied via API has a
 				// snapshot but no draft — don't forget it on resume); only when there's
 				// neither do we drop the dangling pointer and return to the selector.
-				if (!(await this.adoptFromSnapshotOr(this.id, null))) this.close();
+				if (!(await this.adoptFromSnapshotOr(pointerId, null))) this.close();
 				return;
 			}
 			if (error || !data) return; // transient → keep cache/defaults

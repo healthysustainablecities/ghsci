@@ -16,21 +16,31 @@ connection.
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.errors import DatabaseInvalidatedError, DbLockedError
+from ghsci.storage.errors import (
+    DatabaseInvalidatedError,
+    DbConnectionClosedError,
+    DbLockedError,
+)
+from ghsci.storage.project_lease import ProjectDbBusy, ProjectDbLease, probe
+
+_log = logging.getLogger("ghsci.storage.duckdb.connection")
 
 __all__ = [
     "classify_duckdb_error",
-    "database_has_lock_conflict",
     "fatal_subtype",
     "open_connection",
     "open_in_memory",
+    "open_project_connection",
+    "preinstall_spatial",
 ]
 
 # Substrings DuckDB uses once an instance is fatally invalidated. Matched
@@ -81,13 +91,17 @@ def classify_duckdb_error(
     *,
     transaction_state_uncertain: bool = False,
     follow_chain: bool = True,
-) -> Literal["invalidated", "locked", "ordinary"]:
+) -> Literal["invalidated", "locked", "closed", "ordinary"]:
     """Triage a failure from any DuckDB statement.
 
     ``"invalidated"`` — the instance is dead and the connection must be poisoned.
     ``"locked"`` — the transient single-writer conflict; safe to retry on a fresh
-    connection. ``"ordinary"`` — constraint violation, bad SQL, a Python bug: the
-    transaction rolls back and the connection stays usable.
+    connection. ``"closed"`` — the database was closed out from under this
+    statement, which here means ownership was handed to an apply worker while the
+    read was in flight; transient in exactly the same way as ``"locked"`` and
+    explicitly NOT a reason to poison anything, because the close was deliberate.
+    ``"ordinary"`` — constraint violation, bad SQL, a Python bug: the transaction
+    rolls back and the connection stays usable.
 
     ``transaction_state_uncertain`` is passed by the caller (only ``atomic()``
     knows a ROLLBACK failed) rather than sniffed from a message: a connection
@@ -121,6 +135,20 @@ def classify_duckdb_error(
             return "locked"
         if isinstance(current, duckdb.IOException) and "lock" in str(current).lower():
             return "locked"
+    # Below "locked" and above "ordinary". A handover closes the instance while
+    # reads may still be executing on per-thread cursors; verified on 1.5.5, those
+    # raise ConnectionException("Connection already closed!"), which matched none
+    # of the above and so escaped as an unclassified 500 to whoever was looking at
+    # the map at that instant. It is the most transient failure we have — the
+    # right answer arrives on the next request — so it must never be a 500 and
+    # must never poison the instance.
+    for current in chain:
+        if isinstance(current, DbConnectionClosedError):
+            return "closed"
+        if isinstance(current, duckdb.ConnectionException) or (
+            "connection already closed" in str(current).lower()
+        ):
+            return "closed"
     return "ordinary"
 
 
@@ -138,22 +166,69 @@ def fatal_subtype(exc: BaseException) -> str | None:
     return None
 
 
-def database_has_lock_conflict(path: Path) -> bool:
-    """Return whether another process holds a conflicting DuckDB lock.
+# DuckDB names the process holding a file it refused us, which turns "locked by
+# another process" into something an operator can act on. Verified against 1.5.5:
+#
+#   Could not set lock on file "<path>": Conflicting lock is held in
+#   <process path> (PID <n>) by user <u>. See also https://duckdb.org/...
+#
+# The older form omitted the parentheses, and a future one may change again, so
+# both patterns are optional and the whole thing is best-effort.
+_LOCK_PID_RE = re.compile(r"\(PID\s+(\d+)\)|PID\s+(\d+)", re.IGNORECASE)
+_LOCK_PROCESS_RE = re.compile(r"held in\s+(.+?)\s*(?:\(PID|$)", re.IGNORECASE)
 
-    This deliberately performs only a raw open/close probe: maintenance tooling uses it
-    before deleting storage and must not create directories, install extensions, apply
-    migrations, or otherwise mutate the database it is checking. Non-lock I/O errors
-    are not reported as lock conflicts; the subsequent validated reset operation will
-    surface any filesystem failure explicitly.
+
+def _parse_lock_holder(message: str) -> dict[str, Any]:
+    """Pull the holder out of a DuckDB lock message. Never raises.
+
+    Diagnostics only, and unrecognised text yields ``{}`` rather than a guess: a
+    message we cannot parse must degrade to the behaviour we had before we tried,
+    never to a wrong PID in an incident record.
     """
-    if not path.exists():
-        return False
     try:
-        duckdb.connect(str(path)).close()
-    except duckdb.IOException as exc:
-        return "lock" in str(exc).lower()
-    return False
+        found: dict[str, Any] = {}
+        pid_match = _LOCK_PID_RE.search(message)
+        if pid_match:
+            digits = pid_match.group(1) or pid_match.group(2)
+            if digits:
+                found["holder_pid"] = int(digits)
+        process_match = _LOCK_PROCESS_RE.search(message)
+        if process_match:
+            found["holder_process"] = process_match.group(1).strip()
+    except Exception:  # noqa: BLE001 - a diagnostic must never break the error path
+        return {}
+    return found
+
+
+def preinstall_spatial() -> None:
+    """Fetch the spatial extension once, before any database is held.
+
+    ``_load_spatial`` runs ``INSTALL spatial`` on every open. Locally cached that
+    costs nothing, but the FIRST install is an HTTP download bounded by DuckDB's
+    ``http_timeout`` (30s by default) — and it happens *inside* the ownership
+    lease, since the extension is loaded on the connection we just opened. Thirty
+    seconds of holding a project database while waiting on a network fetch would
+    blow through every other actor's retry budget and look exactly like a stuck
+    worker.
+
+    Doing it here, against an in-memory database at startup, moves that cost to a
+    moment when nothing is held. Best-effort: if it fails (offline, and the
+    extension genuinely missing) the per-connection install will raise later with
+    the real error, in context. Nothing is worth failing startup over that a
+    working cache makes a no-op.
+    """
+    try:
+        con = duckdb.connect(":memory:")
+        try:
+            con.execute("INSTALL spatial;")
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001 - a warm cache is an optimisation, not a gate
+        _log.warning(
+            "could not pre-install the DuckDB spatial extension; the first "
+            "database open will fetch it while holding its lease",
+            exc_info=True,
+        )
 
 
 def _apply_pragmas(
@@ -191,33 +266,92 @@ def open_connection(
     path: Path,
     *,
     deployment: DeploymentConfig,
-    read_only: bool = False,
 ) -> duckdb.DuckDBPyConnection:
     """Open the DuckDB file at ``path`` and prepare it.
 
     Creates parent directories if missing. The deployment config
     drives pragma defaults; the spatial extension is loaded
     unconditionally because every per-project DB stores GEOMETRY.
+
+    This is the global database's opener. **Per-project databases must go through
+    :func:`open_project_connection`**, which additionally takes the ownership lease
+    that keeps the API and the apply worker off each other's file.
+
+    There is deliberately no ``read_only`` parameter. It reads like an escape hatch
+    and is not one: DuckDB refuses a read-only open just as firmly while another
+    process holds the file read-write (verified on 1.5.5), so it cannot buy
+    concurrent access and would only invite a future "fix" that does nothing.
     """
 
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        con = duckdb.connect(str(path), read_only=read_only)
+        con = duckdb.connect(str(path))
     except duckdb.IOException as exc:
         # A conflicting single-writer lock (another — or an orphaned — process
-        # holds the DB). Surface as a typed, retryable 409 instead of a raw 500;
-        # the startup reaper clears orphans, so this is normally a sub-second
-        # transient. Re-raise any other IOException unchanged.
-        if "lock" in str(exc).lower():
+        # holds the DB). Surface as a typed, retryable 409 instead of a raw 500,
+        # naming the holder so this is diagnosable rather than merely reported.
+        # Re-raise any other IOException unchanged.
+        message = str(exc)
+        if "lock" in message.lower():
+            holder = _parse_lock_holder(message)
+            described = (
+                f" (PID {holder['holder_pid']})" if "holder_pid" in holder else ""
+            )
             raise DbLockedError(
-                f"project database at {path} is locked by another process "
-                "(an apply is in progress or just finished); retry shortly.",
-                context={"path": str(path)},
+                f"database at {path} is locked by another process{described}; "
+                "retry shortly.",
+                context={"path": str(path), **holder},
             ) from exc
         raise
     _load_spatial(con)
     _apply_pragmas(con, deployment=deployment)
     return con
+
+
+def open_project_connection(
+    path: Path,
+    *,
+    deployment: DeploymentConfig,
+    role: Literal["api", "worker", "maintenance"],
+) -> tuple[duckdb.DuckDBPyConnection, ProjectDbLease]:
+    """The only sanctioned way to open a per-project DuckDB file.
+
+    Returns the connection **and** the lease guarding it, so a caller cannot end up
+    holding one without the other — the reason this returns a pair rather than
+    taking the lease invisibly. Whoever gets the connection owns the release.
+
+    The ordering is the part callers must not be trusted to reproduce:
+
+    1. respect the launcher's handoff claim, so a read arriving in the moment
+       between "the API let go" and "the worker opened it" waits its turn instead
+       of taking the file and killing the ingest. Skipped for ``role="worker"``:
+       the launcher holds that claim *on behalf of* this worker and passed it down
+       by descriptor inheritance, so the worker would otherwise block on itself;
+    2. take the owner lease, non-blocking;
+    3. only then ``duckdb.connect``;
+    4. on any failure after (2), release the lease before propagating — a lease
+       leaked here would wedge the project until the process exits.
+
+    Raises ``ProjectDbBusy`` before touching DuckDB when the project is claimed,
+    and ``DbLockedError`` if DuckDB itself refuses (a pre-existing orphan that
+    holds the file but no lease of ours).
+    """
+    if role != "worker":
+        claimed = probe(path)
+        if claimed is not None:
+            raise ProjectDbBusy(
+                f"project database at {path} is {claimed.describe()}",
+                holder=claimed,
+            )
+
+    lease = ProjectDbLease(path, role=role)
+    lease.acquire()
+    try:
+        con = open_connection(path, deployment=deployment)
+    except BaseException:
+        lease.release()
+        raise
+    return con, lease
 
 
 def open_in_memory(*, deployment: DeploymentConfig) -> duckdb.DuckDBPyConnection:

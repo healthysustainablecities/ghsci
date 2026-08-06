@@ -10,7 +10,7 @@
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '$lib/api/workflow';
 	import HelpMenu from '$lib/components/nav/HelpMenu.svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
-	import { projectPath } from '$lib/nav/paths';
+	import { projectPath, projectRouteOf } from '$lib/nav/paths';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
 	import { workflowActivity } from '$lib/workflow/activity.svelte';
@@ -23,12 +23,19 @@
 	const projects = projectsQuery();
 	const rows = $derived((projects.data ?? []) as ProjectRow[]);
 
-	async function switchTo(p: ProjectRow): Promise<void> {
-		if (p.project_id === projectStore.id) return;
-		// open() fetch-before-mutates and stays on the current route (no goto); pages
-		// re-fetch via their own lastProjectId reset effects. On failure the previous
-		// project stays intact, so the result is ignored.
-		await projectStore.open(p.project_id, { name: p.name, codename: p.codename });
+	// Where we are, read from the ADDRESS. The project layout treats the URL as its
+	// only input and the store TRAILS it, so mid-switch the store still holds the
+	// previous project — comparing against it here would swallow a click on the
+	// project you came from.
+	const route = $derived(projectRouteOf(page.url.pathname));
+
+	function switchTo(projectId: string): void {
+		if (projectId === route.projectId) return;
+		// Navigating IS the switch. This used to call projectStore.open() and stay
+		// put; the layout's URL→store effect then saw the address still naming the
+		// OLD project and re-opened it, so the switch silently undid itself. Same
+		// section, new project: Overview stays Overview, Analysis stays Analysis.
+		void goto(projectPath(projectId, route.section));
 	}
 
 	// The ONE workflow poll that survives navigation (same cache key as the
@@ -103,7 +110,7 @@
 				>
 					{#each rows as p (p.project_id)}
 						<DropdownMenu.Item
-							onSelect={() => switchTo(p)}
+							onSelect={() => switchTo(p.project_id)}
 							class={cn(
 								'data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col rounded-md px-2 py-1.5 text-sm',
 								p.project_id === projectStore.id && 'font-semibold'
@@ -178,8 +185,6 @@
 			>
 				<Settings class="size-4" />
 			</a>
-			<!-- TEMP legacy parity route (/parity-check) intentionally remains available
-				 by direct URL, but is not exposed in application navigation. -->
 			<a
 				href="/preferences"
 				aria-label="Preferences"

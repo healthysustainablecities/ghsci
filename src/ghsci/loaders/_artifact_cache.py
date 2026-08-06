@@ -29,10 +29,12 @@ per-run scratch dir instead — the loader recomputes each run rather than faili
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
 from ghsci._hashing import canonical_digest
 
@@ -97,15 +99,27 @@ def get_or_build(
     ``force`` (the per-apply ``ctx.force_refresh``) forces a rebuild even on a warm cache:
     the stale landing is removed first so the fresh artifact replaces it.
 
-    Concurrency note: v1 is single-writer per project DB, so no inter-process lock is
-    needed; the staging-then-rename keeps a crash mid-build from leaving a half-written
-    landing that a later run would treat as a hit.
+    Concurrency note: the staging-then-rename keeps a crash mid-build from leaving a
+    half-written landing that a later run would treat as a hit. No inter-process lock
+    is needed, but "single-writer per project DB" is not the reason — a Tier-1 landing
+    is shared across projects, and two projects can apply at once. What makes that safe
+    is that each build stages privately and a lost promote is accepted rather than
+    raised (see below); the same key means the same bytes, so whichever copy lands wins.
     """
     landing_dir = Path(landing_dir)
     if not force and all((landing_dir / m).exists() for m in members):
         return landing_dir
 
-    staging = landing_dir.parent / f".staging_{landing_dir.name}"
+    # Staging is private to THIS build. A shared name is safe for Tier 2 (per
+    # project, single writer) but not for Tier 1, whose landing is shared by
+    # every project in a region — and two projects can apply at once, since an
+    # active workflow is scoped per project. Two builders on one shared name
+    # meant the second one's rmtree deleted the first's half-built artifact,
+    # failing that apply on a file it had just written.
+    staging = (
+        landing_dir.parent
+        / f".staging_{landing_dir.name}.{os.getpid()}.{uuid4().hex[:8]}"
+    )
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True, exist_ok=True)
     try:
@@ -121,7 +135,16 @@ def get_or_build(
         landing_dir.parent.mkdir(parents=True, exist_ok=True)
         if landing_dir.exists():
             shutil.rmtree(landing_dir, ignore_errors=True)
-        staging.rename(landing_dir)
+        try:
+            staging.rename(landing_dir)
+        except OSError:
+            # Someone promoted the same key between the rmtree above and this
+            # rename. Promotion is the last step of a build, so their landing is
+            # complete and identical by construction (same key = same inputs) —
+            # take theirs rather than failing an apply over a cache.
+            if not all((landing_dir / m).exists() for m in members):
+                raise
+            shutil.rmtree(staging, ignore_errors=True)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise

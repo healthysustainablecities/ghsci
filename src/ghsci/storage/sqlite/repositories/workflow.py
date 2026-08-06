@@ -277,13 +277,21 @@ class SqliteWorkflowRepository:
         )
 
     def clear_stale_advance_claims(self, *, current_boot_id: str) -> int:
-        """A claim held by a dead process would block its workflow forever."""
+        """A claim held by a dead process would block its workflow forever.
+
+        The NULL arm is not redundant: ``advance_boot_id`` is nullable, and in
+        SQL ``NULL <> 'boot'`` is NULL, not true — so a claim with no boot id
+        would match nothing here and wedge its workflow permanently. Today only
+        ``claim_advance`` writes ``advance_token`` and it always writes both, so
+        this covers a state the schema allows rather than one that occurs.
+        """
 
         return execute(
             self._con,
             "UPDATE workflow_runs SET advance_token = NULL, advance_boot_id = NULL, "
             "advance_claimed_at = NULL "
-            "WHERE advance_token IS NOT NULL AND advance_boot_id <> ?",
+            "WHERE advance_token IS NOT NULL "
+            "AND (advance_boot_id IS NULL OR advance_boot_id <> ?)",
             (current_boot_id,),
         )
 
@@ -535,6 +543,14 @@ class SqliteWorkflowRepository:
         )
         return [_to_task(r) for r in rows]
 
+    def get_task(self, task_run_id: str) -> TaskRunRow | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_TASK_COLUMNS} FROM task_runs WHERE id = ?",
+            (to_uuid_text(task_run_id),),
+        )
+        return None if row is None else _to_task(row)
+
     def list_dependencies(self, phase_run_id: str) -> list[tuple[str, str]]:
         rows = fetch_all(
             self._con,
@@ -700,6 +716,23 @@ class SqliteWorkflowRepository:
                 ),
             )
             return True
+
+    def settle_unstarted_task(
+        self, task_run_id: str, *, status: TaskStatus, now: datetime, error: str | None
+    ) -> bool:
+        # `current_attempt_number = 0` is the whole safety property: a task that
+        # has ever been claimed is untouchable here and still settles only
+        # through its attempt token.
+        return (
+            execute(
+                self._con,
+                "UPDATE task_runs SET status = ?, error = ?, completed_at = ? "
+                "WHERE id = ? AND current_attempt_number = 0 "
+                "AND status IN ('pending', 'blocked', 'ready')",
+                (status, error, to_timestamp_text(now), to_uuid_text(task_run_id)),
+            )
+            == 1
+        )
 
     def get_current_attempt(self, task_run_id: str) -> TaskAttemptRow | None:
         row = fetch_one(

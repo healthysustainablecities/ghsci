@@ -207,6 +207,26 @@ class DbLockedError(StorageError):
     status = 409
 
 
+class DbConnectionClosedError(StorageError):
+    """The database was closed out from under an in-flight statement.
+
+    One cause in practice: a phase launch hands the project database to an apply
+    worker, and ``close_project_backend`` closes the instance while a read is still
+    executing on a per-thread cursor. DuckDB raises ``ConnectionException`` there,
+    which is neither a fatal nor a lock, so it used to escape as an unclassified
+    500 to whoever happened to be looking at the map at that instant.
+
+    It is the most transient failure in this taxonomy — by the time the client
+    asks again, the honest answer is available (``pipeline_running`` while the
+    worker holds the file, or the data once it lets go). So: 409, retryable, and
+    emphatically **not** a reason to poison the connection, unlike
+    ``DatabaseInvalidatedError`` — the close was deliberate, not damage.
+    """
+
+    code = "db_connection_closed"
+    status = 409
+
+
 class DatabaseInvalidatedError(StorageError):
     """A DuckDB FATAL error invalidated the database instance.
 
@@ -280,6 +300,7 @@ __all__ = [
     "CatalogSyncError",
     "CycleDetectedError",
     "DatabaseInvalidatedError",
+    "DbConnectionClosedError",
     "DbLockedError",
     "DuplicateIngestionError",
     "DuplicateRunError",

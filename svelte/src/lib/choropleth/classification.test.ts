@@ -72,6 +72,34 @@ describe('classify — method-specific behaviour', () => {
 		expect(breaks).toEqual([100]);
 	});
 
+	// Why the Results map classifies only the values it PAINTS. A mass of empty
+	// cells (Turin: 13% of the grid at 0 people/km², which the density map hides)
+	// drags the low breaks down onto itself, so the bottom class covers ground the
+	// map never draws and the populated range is squeezed into the classes above.
+	// The class COUNT is unaffected — what is lost is a usable class.
+	const EMPTIES = Array(13).fill(0);
+	const POPULATED = Array.from({ length: 87 }, (_, i) => Number((1.15 ** i).toFixed(2)));
+	const SEVEN = { method: 'quantile' as const, classes: 7 };
+
+	it('spends a class on the empty mass when empties are classified too', () => {
+		const withEmpties = classify([...EMPTIES, ...POPULATED], SEVEN);
+		// Same number of classes either way — the defect is not a dropped break.
+		expect(withEmpties).toHaveLength(classify(POPULATED, SEVEN).length);
+		// ...but the first break sits essentially at the empty mass, so class 1 is
+		// the hidden cells and the populated range gets six classes, not seven.
+		expect(withEmpties[0]).toBeLessThan(2 * POPULATED[0]);
+	});
+
+	it('separates the low end once the empty mass is excluded', () => {
+		const withEmpties = classify([...EMPTIES, ...POPULATED], SEVEN);
+		const painted = classify(POPULATED, SEVEN);
+		// Every break moves up into the populated range, so the cells people live in
+		// are spread across all seven classes instead of six.
+		for (let i = 0; i < painted.length; i++) {
+			expect(painted[i]).toBeGreaterThan(withEmpties[i]);
+		}
+	});
+
 	it('natural clamps k to the distinct-value count (never throws)', () => {
 		// Only 3 distinct values but 7 classes requested.
 		const breaks = classify([1, 1, 2, 2, 3, 3], { method: 'natural', classes: 7 });

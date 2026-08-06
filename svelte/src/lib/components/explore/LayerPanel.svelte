@@ -41,8 +41,14 @@
 	// Reference layers stay LAST but carry no heading: with one boundary row under
 	// it, a "Reference / Boundaries and context." header was two lines of chrome
 	// explaining one checkbox. Order alone separates them.
+	//
+	// The input heading is phrased as the action, matching "Select an indicator"
+	// over the other panel's picker: the rail tooltip already names the panel, so a
+	// second "Input layers" would only repeat it — what the bare checkbox list was
+	// missing is that they are there to be turned on.
 	const ROLE_LABELS: Partial<Record<(typeof ROLE_ORDER)[number], string>> = {
-		result: 'Results'
+		result: 'Results',
+		input: 'Select an input layer'
 	};
 	const groups = $derived(
 		ROLE_ORDER.map((role) => ({

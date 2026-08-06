@@ -9,6 +9,7 @@ see ``02_DATABASE_ARCHITECTURE.md``).
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
@@ -199,6 +200,22 @@ class DuckdbIngestionRunRepository:
                     [str(source_id), status],
                 )
             )
+        return [_row_from_dict(r) for r in rows]
+
+    def list_by_ids(self, run_ids: Sequence[IngestionRunId]) -> list[IngestionRunRow]:
+        ids = [str(r) for r in run_ids]
+        if not ids:
+            return []
+        # Placeholder count derives from len(ids) only — no caller data is
+        # interpolated into the SQL text.
+        placeholders = ", ".join("?" * len(ids))
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.ingestion_run "
+                f"WHERE id IN ({placeholders}) ORDER BY started_at DESC",
+                ids,
+            )
+        )
         return [_row_from_dict(r) for r in rows]
 
     def reconcile_orphaned(self) -> int:

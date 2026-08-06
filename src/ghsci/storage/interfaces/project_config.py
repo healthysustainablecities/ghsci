@@ -67,11 +67,21 @@ class UnknownSnapshotError(LookupError):
 
 
 class ProjectInUseError(RuntimeError):
-    """A project cannot be deleted while it has an in-flight run — deleting
+    """A project cannot be deleted while something is working on it — wiping
     its per-project DB out from under a running worker would corrupt state.
-    Maps to HTTP 409 Conflict."""
+    Maps to HTTP 409 Conflict.
+
+    ``reason`` says *what* is working on it (a named workflow and phase, or the
+    lease holder's PID). It is optional and additive: ``str(exc)`` is still the
+    project id, which is what every existing raise site passes and what the HTTP
+    handler reads, so carrying a reason costs no call-site churn.
+    """
 
     code = "project_in_use"
+
+    def __init__(self, project_id: str, reason: str = "") -> None:
+        super().__init__(project_id)
+        self.reason = reason
 
 
 # --- Protocol --------------------------------------------------------

@@ -76,6 +76,7 @@ class WorkflowReconciler:
         publisher: PhasePublisher | None = None,
         boot_id: str,
         policy: RetryPolicy = DEFAULT_POLICY,
+        is_project_busy: Callable[[str], bool] = lambda _project_id: False,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._workflows = workflows
@@ -83,6 +84,11 @@ class WorkflowReconciler:
         self._publisher = publisher
         self._boot_id = boot_id
         self._policy = policy
+        # Whether some other process owns a project's database. Injected because
+        # this module knows about the control plane, not about files or DuckDB.
+        # Defaults to "never busy", which is the pre-lease behaviour and keeps
+        # every test app that builds a reconciler directly working unchanged.
+        self._is_project_busy = is_project_busy
         self._now = now
 
     def on_startup(self) -> ReconciliationReport:
@@ -227,6 +233,14 @@ class WorkflowReconciler:
 
         for workflow in self._workflows.list_non_terminal_workflows():
             if workflow.status == "cancelling":
+                continue
+            # A project whose database is owned by somebody else has an executor,
+            # or is a second away from having one — it is not abandoned. Relaunching
+            # into that would fail on the lock AND consume one of the three durable
+            # relaunch attempts, so a worker that merely outlived an API restart
+            # could burn the allowance and fail the phase outright. Skipping costs
+            # nothing: the next sweep is two seconds away.
+            if self._is_project_busy(workflow.project_id):
                 continue
             for phase in self._workflows.list_phases(workflow.id):
                 if phase.status != "ready" or self._engine.has_launched(phase.id):

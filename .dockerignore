@@ -1,0 +1,27 @@
+# Build context hygiene. The repo working tree carries multi-GB analysis output
+# (data/, cache/, data_parity/) and two virtualenvs; without this file `docker
+# build` uploads all of it before the first instruction runs.
+#
+# Deny-by-default: nothing is sent except the paths re-allowed at the bottom.
+*
+
+# --- what the image actually needs ------------------------------------------
+!pyproject.toml
+!requirements.lock.txt
+!README.md
+!LICENSE
+!src/
+!svelte/
+
+# --- carve-outs inside the allowed trees ------------------------------------
+# Build inputs only; the image builds the SPA itself.
+svelte/node_modules/
+svelte/build/
+svelte/.svelte-kit/
+svelte/test-results/
+svelte/playwright-report/
+svelte/src/lib/paraglide/
+**/__pycache__/
+**/*.py[cod]
+**/.DS_Store
+src/*.egg-info/

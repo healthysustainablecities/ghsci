@@ -265,13 +265,11 @@ beforeEach(() => {
 	analysisPanels.setActivePanel('distribution');
 });
 
-test('no project open → redirects to the selector', async () => {
-	projectStore.id = '';
-	wireGet(manifest({}));
-	render(Harness, { client: new QueryClient() });
-	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
-	expect(goto.mock.calls[0][0]).toBe('/');
-});
+// The "no project open → bounce to the selector" case is NOT tested here any more:
+// the guard moved to routes/projects/[project_id]/+layout.svelte, which owns opening
+// the project and renders its own dead-end state. A copy on this page could only
+// re-assert the layout's behaviour, and the leftover copy it replaced was dead code —
+// the layout never renders this page without a project.
 
 test('manifest error → shows a load-failure message', async () => {
 	wireGet(manifest({}), { layersError: true });
@@ -701,6 +699,29 @@ test('the rail uses a compact selector rather than an always-on catalog', async 
 	expect(screen.getByText(/distance to fresh food/i).query()).toBeNull();
 	await screen.getByRole('button', { name: 'Select indicator' }).click();
 	await expect.element(screen.getByText(/distance to fresh food/i)).toBeInTheDocument();
+});
+
+// Reading the inputs an indicator was computed from means getting the indicator
+// off the top of them — without losing the selection, which is what re-picking it
+// afterwards would cost.
+test('the indicator surface can be hidden without clearing the selection', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
+
+	await screen.getByRole('button', { name: 'Hide indicator layer' }).click();
+	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	await expect
+		.element(screen.getByRole('button', { name: 'Select indicator' }))
+		.toHaveTextContent('Population density');
+
+	await screen.getByRole('button', { name: 'Show indicator layer' }).click();
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
 });
 
 test('default metric follows the first visible picker option, not raw API order', async () => {

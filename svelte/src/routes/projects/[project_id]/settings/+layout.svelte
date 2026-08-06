@@ -29,15 +29,6 @@
 				: 'Sync error'
 	);
 
-	// Settings edit the current project's draft — there must be one. With no
-	// project open (e.g. a deep-link before selecting), bounce to the root
-	// route, which renders the ProjectSelector. Wait for the reload-resume to
-	// settle first (`resuming`) — otherwise a hard reload bounces home while the
-	// store is still restoring the project's id from localStorage.
-	$effect(() => {
-		// The project layout above owns opening/guarding the project now.
-	});
-
 	// Settings actions are inline in each section body — no top-bar action here.
 
 	const readiness = $derived(getProjectReadiness(projectStore.config));

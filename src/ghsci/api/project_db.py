@@ -15,10 +15,26 @@ Therefore project-DB **readers guard on** :func:`project_db_locked` (a *subproce
 holds the file), NOT on :func:`executing_phase` (any-kind) — an in-process compute
 must not block reads. Centralised here so no reader forgets the rule.
 
+**This module is no longer the enforcement.** Readers did forget the rule — three
+paths opened the database with no guard at all, and one of them was the analysis
+poll the SPA runs continuously during exactly the phase that uses a subprocess.
+The hard boundary now lives underneath every caller, in
+``storage.duckdb.connection.open_project_connection``, which takes a cross-process
+lease before it will hand out a connection at all (see the "Per-project ownership"
+section of ``docs/architecture/02_DATABASE_ARCHITECTURE.md``).
+
+What remains here is the *polite* layer, and still worth using: it lets a route
+answer ``pipeline_running`` — a specific, honest 409 the UI already understands —
+instead of letting the storage layer refuse with a generic one. Skipping it is now
+a worse error message rather than a corrupted ingest.
+
 Activity is read from the workflow control plane: the active workflow's
 currently executing phase. Workflow phases never create legacy run rows, so the
 old ``backend.run.find_in_flight`` probe was blind to exactly the work this
-module exists to describe.
+module exists to describe — and, being a ledger nothing writes any more, the
+only thing it could still report was a pre-cutover row that refused every
+delete until the next restart. It is gone; :func:`assert_not_busy` is the one
+question destructive routes ask.
 """
 
 from __future__ import annotations
@@ -82,17 +98,48 @@ def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:
     return backend.open_project_backend(pid)
 
 
-def assert_no_active_workflow(request: Request, project_id: UUID) -> None:
-    """``ProjectInUseError`` (→ 409) when a workflow is active for the project.
+def assert_not_busy(request: Request, project_id: UUID | None = None) -> None:
+    """``ProjectInUseError`` (→ 409) unless nothing is running.
 
-    The check the frozen legacy ledger cannot make: workflow phases never
-    create legacy run rows, so destructive operations guarded only by
-    ``find_in_flight`` would happily wipe a project mid-build.
+    ``project_id=None`` asks the system-wide question — the cross-project
+    cleanups (download cache, scratch, all indicator results, factory reset)
+    must refuse while *any* workflow is live, not just one project's.
+
+    ONE signal, not four. The control plane is the ledger production actually
+    writes; the legacy DuckDB ``runs`` table has had no INSERT path since the
+    workflow cutover, so consulting it could only ever produce a false positive
+    from a pre-cutover row. The cross-process lease is the other half of the
+    answer, but it is checked where it cannot be forgotten — underneath
+    ``open_project_connection`` and inside ``_exclusive_project_files`` — rather
+    than duplicated here, where it would be stale by the time we acted on it.
+    This is the polite half: a specific, honest 409 naming the workflow, so the
+    UI can say what to wait for instead of "something is running".
+
+    Filtering ``list_non_terminal_workflows`` rather than calling
+    ``find_active_workflow(project_id, "")`` also answers for scenario-scoped
+    workflows, which the baseline-only ``scenario_key=""`` lookup could not see.
     """
     from ghsci.storage.interfaces.project_config import ProjectInUseError
 
     plane = getattr(request.app.state, "control_plane", None)
     if plane is None:
         return
-    if plane.workflow.find_active_workflow(str(project_id), "") is not None:
-        raise ProjectInUseError(str(project_id))
+    active = plane.workflow.list_non_terminal_workflows()
+    if project_id is not None:
+        active = [w for w in active if w.project_id == str(project_id)]
+    if not active:
+        return
+    workflow = active[0]
+    phase = next(
+        (
+            p
+            for p in plane.workflow.list_phases(workflow.id)
+            if p.status in ("ready", "running", "cancelling")
+        ),
+        None,
+    )
+    raise ProjectInUseError(
+        workflow.project_id,
+        reason=f"workflow {workflow.id} is {workflow.status}"
+        + (f" (phase {phase.phase_key} {phase.status})" if phase else ""),
+    )

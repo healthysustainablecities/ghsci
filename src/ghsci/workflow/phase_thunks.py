@@ -19,10 +19,11 @@ from typing import Any
 from ghsci.api.run_launcher import LaunchContext
 from ghsci.code_version import code_version
 from ghsci.indicators import indicator_registry
+from ghsci.orchestration.lineage import LineageEmitter
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.settings import ProjectConfig
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRepository
 from ghsci.workflow.progress import WorkflowProgressBackend
 
@@ -134,11 +135,12 @@ def indicator_thunks(
                 created_by="workflow",
                 trace_context=workflow.trace_context,
                 event_bus=context.event_bus,
+                lineage_emitter=_lineage_emitter(context),
                 completed_task_keys=_completed_keys(workflows, phase),
             )
             # The phase run IS the execution record, so prepare() is given the
             # row the adapter projects rather than one opened here.
-            return orch, orch.prepare(run_row=progress.run.get(phase.id))
+            return orch, orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
 
         return build_job, build_orch
 
@@ -174,6 +176,22 @@ def _uuid(value: Any) -> Any:
     from uuid import UUID
 
     return value if isinstance(value, UUID) else UUID(str(value))
+
+
+def _lineage_emitter(context: LaunchContext) -> LineageEmitter | None:
+    """The process's run-lineage emitter, or ``None`` on an app without one.
+
+    Without this a phase emitted nothing. Only the subprocess worker built an
+    emitter, so a phase's lineage depended on which executor it happened to run
+    on — and indicator computation, which always runs in process by design so
+    the project database stays readable, produced none at all. That is not
+    something a consumer of the events can be expected to reason about.
+
+    The one the composition root already built, not a new one: a second
+    ``FileLineageEmitter`` would be a second appender on the same stream. The
+    worker builds its own only because it cannot reach this object.
+    """
+    return context.lineage_emitter
 
 
 def data_preparation_thunks(
@@ -309,13 +327,14 @@ def data_preparation_thunks(
                 created_by="workflow",
                 trace_context=workflow.trace_context,
                 event_bus=context.event_bus,
+                lineage_emitter=_lineage_emitter(context),
                 # The orchestrator owns the staged file from here and unlinks it
                 # on terminal status.
                 cleanup_paths_on_terminal=[Path(p) for p in prepared.staged_paths],
                 completed_task_keys=_completed_keys(workflows, phase),
                 force_refresh=workflow.force_refresh,
             )
-            return orch, orch.prepare(run_row=progress.run.get(phase.id))
+            return orch, orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
 
         return build_job, build_orch
 

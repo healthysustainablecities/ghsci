@@ -301,6 +301,12 @@ _OTHER: tuple[Rollup, ...] = (
         slug="local_walkability",
         name="Grid-cell mean walkability index",
         unit="index",
+        # A mean of z-scores is negative for anywhere below the city mean, so it
+        # has no lower bound. This inherited the ``valid_min=0.0`` default while
+        # its own input (``sp_walkability_index``, "z-score sum", unbounded) and
+        # its own region-grain rollup (``pop_walkability``, valid_min=None) both
+        # declare none. Real Monaco grid cells reach -10.6.
+        valid_min=None,
     ),
     Rollup(
         base_slug="local_walkability",

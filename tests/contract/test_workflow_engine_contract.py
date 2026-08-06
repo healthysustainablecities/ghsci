@@ -12,6 +12,7 @@ not involved anywhere in it.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,9 +20,15 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci.storage.errors import DbLockedError
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
+from ghsci.storage.project_lease import ProjectDbBusy
 from ghsci.storage.sqlite.backend import SqliteControlPlane
-from ghsci.workflow.engine import LaunchRequest, WorkflowExecutionEngine
+from ghsci.workflow.engine import (
+    PUBLISH_LOCK_POLICY,
+    LaunchRequest,
+    WorkflowExecutionEngine,
+)
 from ghsci.workflow.registry import build_default_registry
 
 pytestmark = pytest.mark.contract
@@ -447,8 +454,17 @@ class _Publisher:
     def __init__(self) -> None:
         self.published: list[str] = []
         self.explode = False
+        self.lock_failures = 0
+        """Consecutive transient "project is busy" failures to raise before
+        succeeding — the apply subprocess still owning the project database."""
+        self.lock_exc: type[Exception] = DbLockedError
+        self.attempts = 0
 
     def __call__(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
+        self.attempts += 1
+        if self.lock_failures > 0:
+            self.lock_failures -= 1
+            raise self.lock_exc("project database is busy")
         if self.explode:
             raise RuntimeError("marker write failed")
         self.published.append(phase.phase_key)
@@ -676,3 +692,98 @@ def test_a_phase_succeeding_as_cancel_lands_still_publishes(
 
     assert publisher.published == [DATA], "the finished output is published"
     assert _status(plane, workflow.id) == "cancelled"
+
+
+# --- Publication vs the project database's writer lock -------------------
+#
+# `advance_on_terminal=not use_worker` already defers publication until the
+# supervisor sees the apply subprocess exit, but `advance` has five callers and
+# one can arrive in the gap between the worker reporting terminal and the OS
+# releasing the file. A real Reykjavik run lost 36 minutes of SUCCESSFUL data
+# preparation to that gap: the phase succeeded, publication hit the lock, and
+# the engine's fail-fast branch — correct for deterministic failures — turned a
+# transient race into a failed workflow.
+
+
+@pytest.fixture(autouse=True)
+def _no_publish_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the retry logic, drop the wall clock.
+
+    A zero initial delay makes every computed delay zero, and the jitter draw is
+    skipped for a zero delay — so the attempt sequence is exercised exactly as in
+    production while the suite never sleeps.
+    """
+    monkeypatch.setattr(
+        "ghsci.workflow.engine.PUBLISH_LOCK_POLICY",
+        replace(PUBLISH_LOCK_POLICY, initial_delay_seconds=0.0),
+    )
+
+
+@pytest.mark.parametrize("busy_exc", [DbLockedError, ProjectDbBusy])
+def test_a_transient_project_lock_does_not_lose_a_succeeded_phase(
+    busy_exc: type[Exception],
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """The Reykjavik and Ljubljana regressions. The same transient condition
+    surfaces as ``DbLockedError`` from DuckDB's file lock and as ``ProjectDbBusy``
+    from the lease gate that fires before DuckDB is opened — publication waits out
+    both. Catching only the first is what let Ljubljana fail after a successful
+    119 s data preparation."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA,))
+    publisher.lock_exc = busy_exc
+    publisher.lock_failures = 2
+
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    publishing_engine.advance(workflow.id)
+
+    assert publisher.published == [DATA]
+    assert publisher.attempts == 3
+    assert plane.workflow.get_workflow(workflow.id).status == "succeeded"
+
+
+def test_a_lock_that_never_clears_still_fails(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """Bounded on purpose: a lock outliving the retries is an orphaned worker,
+    which is a real failure and must be reported as one rather than spun on."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA,))
+    publisher.lock_failures = 999
+
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    publishing_engine.advance(workflow.id)
+
+    assert publisher.published == []
+    assert publisher.attempts == PUBLISH_LOCK_POLICY.max_attempts
+    assert plane.workflow.get_workflow(workflow.id).status == "failed"
+
+
+def test_a_non_lock_publication_failure_is_not_retried(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    publisher: _Publisher,
+    project: str,
+) -> None:
+    """The narrowness is the point. Every other exception keeps the original
+    fail-fast behaviour, because for those the caller's deterministic-failure
+    assumption still holds."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA,))
+    publisher.explode = True
+
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    publishing_engine.advance(workflow.id)
+
+    assert publisher.attempts == 1
+    assert plane.workflow.get_workflow(workflow.id).status == "failed"

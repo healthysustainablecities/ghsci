@@ -13,6 +13,8 @@ changes, which is exactly the coupling being removed.
 
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -29,6 +31,7 @@ from ghsci.api.dependencies import (
 from ghsci.api.errors import (
     ActiveWorkflowConflictError,
     IdempotencyKeyConflictError,
+    InvalidIdempotencyKeyError,
     PhasePrerequisiteStaleError,
     WorkflowRequestInvalidError,
     WorkflowUnavailableError,
@@ -113,6 +116,11 @@ class TaskSummary(BaseModel):
     required: bool
     status: str
     current_attempt_number: int = 0
+    # What the inspector reports per row. The attempt number is a retry detail
+    # that reads as noise at "Attempt 1" — how long the step took is the thing
+    # a user watching a half-hour data preparation actually wants.
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
     error: str | None = None
 
 
@@ -127,6 +135,12 @@ class PhaseSummary(BaseModel):
     tasks_succeeded: int = 0
     warning_count: int = 0
     error: str | None = None
+    # The wall clock the bar counts from, and the instant it stops. Sent by the
+    # server rather than stamped when the client first sees `running`, so a
+    # reload mid-run reports how long the phase has actually been going instead
+    # of restarting at zero — and a settled phase can still report its total.
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
     # Execution and freshness are separate answers and the UI shows them
     # separately: a phase can be succeeded and stale at the same time.
     freshness: str
@@ -167,6 +181,34 @@ class CancelWorkflowResponse(BaseModel):
 
     workflow_run_id: str
     status: Literal["cancellation_requested", "already_terminal"]
+
+
+# UUIDv4 or v7, per the recommendation in
+# draft-ietf-httpapi-idempotency-key-header. Deliberately narrower than "any
+# UUID": the point of the header is a value a client cannot accidentally
+# collide on, and v1/v3/v5 are derived from inputs a caller may well repeat.
+_IDEMPOTENCY_KEY_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+
+
+def _validate_idempotency_key(value: str | None) -> None:
+    """Refuse a key that cannot carry the guarantee the header promises.
+
+    An absent header is fine — idempotency is opt-in. What is refused is a
+    present but unusable one, because every way that goes wrong is quiet: an
+    empty header is a *key* rather than the absence of one, so a client whose
+    templated value came out blank gets its second run silently answered with
+    the first workflow.
+    """
+    if value is None:
+        return
+    if not _IDEMPOTENCY_KEY_RE.fullmatch(value):
+        raise InvalidIdempotencyKeyError(
+            "Idempotency-Key must be a UUIDv4 or v7 (per RFC 9562); "
+            f"received {value[:64]!r}"
+        )
 
 
 def _control_plane(request: Request) -> Any:
@@ -227,6 +269,8 @@ def _workflow_state_response(
                 tasks_succeeded=succeeded,
                 warning_count=phase.warning_count,
                 error=phase.error,
+                started_at=phase.started_at,
+                completed_at=phase.completed_at,
                 freshness=freshness.get(phase.phase_key, "unavailable"),
                 tasks=[
                     TaskSummary(
@@ -237,6 +281,8 @@ def _workflow_state_response(
                         required=task.required,
                         status=task.status,
                         current_attempt_number=task.current_attempt_number,
+                        started_at=task.started_at,
+                        completed_at=task.completed_at,
                         error=task.error,
                     )
                     for task in tasks
@@ -310,6 +356,10 @@ def create_workflow_run(
     work it describes has barely begun. A 201 would imply the thing the client
     asked for exists, and what exists is the intention to produce it.
     """
+
+    # Before anything is read, mirrored or frozen: a malformed key is the
+    # client's mistake, and it should cost nothing to tell them so.
+    _validate_idempotency_key(idempotency_key)
 
     plane = _control_plane(request)
     registry = request.app.state.phase_registry

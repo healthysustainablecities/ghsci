@@ -14,10 +14,12 @@ const KEY = 'ghsci_onboarding';
 
 type Flags = {
 	welcomeSeen: boolean;
+	analysisTourSeen: boolean;
 };
 
 const DEFAULTS: Flags = {
-	welcomeSeen: false
+	welcomeSeen: false,
+	analysisTourSeen: false
 };
 
 export class OnboardingStore {
@@ -33,6 +35,18 @@ export class OnboardingStore {
 	}
 	set welcomeSeen(v: boolean) {
 		this.flags.welcomeSeen = v;
+		this.persist();
+	}
+
+	/** The Analysis page tour has been opened at least once. Set when the tour is
+	 *  torn down, by Done or by Esc alike — opening it is what "seen" means, and
+	 *  a tour you abandoned halfway is not one you need offered as new. Only the
+	 *  Help menu's label reads this; the tour stays replayable either way. */
+	get analysisTourSeen(): boolean {
+		return this.flags.analysisTourSeen;
+	}
+	set analysisTourSeen(v: boolean) {
+		this.flags.analysisTourSeen = v;
 		this.persist();
 	}
 

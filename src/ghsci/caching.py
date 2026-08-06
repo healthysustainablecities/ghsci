@@ -24,6 +24,7 @@ LRU-pruned at `threshold`.
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -70,14 +71,36 @@ class _FailOpen:
             return False
 
 
+@lru_cache(maxsize=32)
+def _file_backend(directory: str, threshold: int, ttl_s: int) -> Cache:
+    """One `FileSystemCache` per configured directory, for the process's life.
+
+    Constructing one is NOT cheap: `cachelib` seeds its file count with
+    `len(list(self._list_dir()))` — an `os.listdir` of the whole cache
+    directory, whose own source comments that it "can slow initialisation
+    massively". `region_preview` resolves its cache per request against a
+    namespace bounded at 2048 entries, so rebuilding meant re-enumerating the
+    directory on every preview, at a cost that grew as the cache filled.
+
+    Keyed on the values that determine the backend rather than on the
+    `DeploymentConfig` object, which is a Pydantic model and unhashable.
+
+    After a `clear_downloads` or factory reset empties the directory the cached
+    instance holds a stale file count. That is self-correcting: an over-count
+    trips `_over_threshold`, and `_prune` re-syncs the count.
+    """
+    Path(directory).mkdir(parents=True, exist_ok=True)
+    return FileSystemCache(directory, threshold=threshold, default_timeout=ttl_s)
+
+
 def _backend_for(policy: CacheNamespacePolicy, directory: Path) -> Cache:
     if policy.backend == "file":
-        directory.mkdir(parents=True, exist_ok=True)
-        return FileSystemCache(
-            str(directory),
-            threshold=policy.threshold,
-            default_timeout=policy.ttl_s,
-        )
+        return _file_backend(str(directory), policy.threshold, policy.ttl_s)
+    # Memory backends are deliberately NOT memoized. A `SimpleCache` holds its
+    # entries in the instance, so sharing one would make an unconfigured
+    # namespace start persisting across calls — a real semantic change, pinned
+    # by `test_memory_namespace_does_not_touch_disk`. They are also free to
+    # build, so there is nothing to win.
     return SimpleCache(threshold=policy.threshold, default_timeout=policy.ttl_s)
 
 

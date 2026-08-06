@@ -55,7 +55,8 @@
 	},
 	"overrides": {
 		"@vitest/browser": "$vitest",
-		"@vitest/mocker": "$vitest"
+		"@vitest/mocker": "$vitest",
+		"cookie": "^0.7.2"
 	},
 	"pnpm": {
 		"onlyBuiltDependencies": [
@@ -63,6 +64,7 @@
 		]
 	},
 	"dependencies": {
+		"@cfworker/json-schema": "^4.1.1",
 		"@codemirror/autocomplete": "^6.20.3",
 		"@codemirror/commands": "^6.10.4",
 		"@codemirror/lang-javascript": "^6.2.5",
@@ -74,14 +76,13 @@
 		"@inlang/paraglide-js": "^2.23.0",
 		"@internationalized/date": "^3.12.2",
 		"@lucide/svelte": "^1.27.0",
-		"@sjsf/ajv8-validator": "3.8.0",
+		"@sjsf/cfworker-validator": "^3.8.0",
 		"@sjsf/form": "3.8.0",
 		"@sjsf/shadcn4-theme": "3.8.0",
 		"@tanstack/svelte-query": "^6.1.38",
 		"@types/d3-brush": "^3.0.6",
 		"@types/d3-selection": "^3.0.11",
 		"@types/js-yaml": "^4.0.9",
-		"ajv": "^8.17.1",
 		"bits-ui": "^2.18.1",
 		"clsx": "^2.1.1",
 		"codemirror": "^6.0.2",

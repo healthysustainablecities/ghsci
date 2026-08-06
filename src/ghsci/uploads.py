@@ -208,6 +208,17 @@ def stage_source_file(
             flags = os.O_RDONLY | nofollow
             if not is_leaf:
                 flags |= os.O_DIRECTORY
+            else:
+                # O_NONBLOCK on the leaf, or a FIFO under uploads_dir hangs the
+                # apply forever. The regular-file check below is what refuses a
+                # FIFO, and it cannot run until the open returns — but a
+                # read-only open on a FIFO blocks until somebody opens the write
+                # end, which nobody ever does. Verified: it hangs.
+                #
+                # No effect on a regular file, which is the only thing that gets
+                # past the fstat: regular files are always ready, so reads
+                # behave identically with the flag set.
+                flags |= getattr(os, "O_NONBLOCK", 0)
             try:
                 next_fd = os.open(part, flags, dir_fd=cur_fd)
             except FileNotFoundError as exc:

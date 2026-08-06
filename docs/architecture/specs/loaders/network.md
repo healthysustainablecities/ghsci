@@ -14,7 +14,7 @@ parameters_fields:
   [apply_osmnx_simplify, connection_threshold, edge_filter_overrides, feature_type_id, overpass_cache_window, overpass_date, overpass_filter_override, pbf_reader, profile, region_record_ref, retain_all, target_crs]
 expectation_set: NetworkExpectations
 expectation_fields:
-  [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships, suite_failure_threshold]
+  [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships]
 ---
 
 # NetworkLoader specification
@@ -146,7 +146,6 @@ floors on top of the four inherited fields:
   emits no observations.
 - `expected_min_relationships` — `0` (inherited default); it emits no
   relationships.
-- `suite_failure_threshold` — `0.2` (inherited default).
 
 The node/edge minimums are not enforced via `expected_min_features`
 (which is always `1` here, since the routability lives in the sentinel's
