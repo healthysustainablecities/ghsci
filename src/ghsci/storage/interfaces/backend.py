@@ -53,7 +53,6 @@ from ghsci.storage.interfaces.phase_output_marker import (
     PhaseOutputMarkerRepository,
 )
 from ghsci.storage.interfaces.project_config import (
-    ConfigSnapshot,
     ProjectConfigRepository,
 )
 from ghsci.storage.interfaces.project_layers_manifest import (
@@ -237,10 +236,9 @@ class GlobalBackend(OrchestrationProgressBackend, ProjectIncidentRecorder, Proto
     while the orchestrator and the worker's stand-in each depend on only the
     slice they can actually satisfy.
 
-    ``open_apply_atomic`` is the ownership gate (find-in-flight else
-    create-snapshot-and-run) folded into one transaction; ``close_project_backend``
-    releases a cached per-project handle so the apply subprocess can open the
-    project DB exclusively (DuckDB is single-writer-per-file).
+    ``close_project_backend`` releases a cached per-project handle so the apply
+    subprocess can open the project DB exclusively (DuckDB is
+    single-writer-per-file).
     """
 
     project_config: ProjectConfigRepository
@@ -258,33 +256,15 @@ class GlobalBackend(OrchestrationProgressBackend, ProjectIncidentRecorder, Proto
         ``True`` if one was closed; idempotent no-op otherwise."""
         ...
 
-    def open_apply_atomic(
-        self,
-        project_id: ProjectId,
-        config: Any,
-        *,
-        kind: Any = "data_preparation",
-        intent_json: dict[str, Any],
-        scenario_id: Any,
-        created_by: str,
-        code_version: str,
-        trace_context: str | None,
-    ) -> tuple[RunRow, ConfigSnapshot, bool]:
-        """Atomic find-or-(create-snapshot-and-open-run). Returns
-        ``(run_row, snapshot, was_opened)``; a 409 in-flight path writes nothing."""
-        ...
-
     def delete_project(self, project_id: ProjectId) -> None: ...
     def reset_project(self, project_id: ProjectId) -> None: ...
-    def delete_all_projects(self) -> None: ...
     def delete_indicator_results(self, project_id: ProjectId) -> int: ...
     def delete_all_indicator_results(self) -> int: ...
 
     def purge_global_state(self) -> None:
         """Delete every global application row (preserving schema + migrations) — the
-        online factory reset's logical wipe. Refuses (``ProjectInUseError`` → 409) if a
-        run is in flight; closes cached project backends first. Retryable on partial
-        failure. See ``DuckdbBackend.purge_global_state``."""
+        online factory reset's logical wipe. Closes cached project backends first.
+        Retryable on partial failure. See ``DuckdbBackend.purge_global_state``."""
         ...
 
     def close_all_project_backends(self) -> None:

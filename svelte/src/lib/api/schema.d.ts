@@ -212,14 +212,15 @@ export interface paths {
          * @description Delete a project and ALL its state — global rows (snapshots/runs/tasks),
          *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-         *     in flight, ``403`` if it is a built-in example fixture (those are seeded +
-         *     reconciled by the server and can't be removed). The backend orchestrates the
-         *     cross-tier + filesystem cleanup.
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+         *     is running or another process owns the project's database, ``403`` if it is a
+         *     built-in example fixture (those are seeded + reconciled by the server and
+         *     can't be removed). The backend orchestrates the cross-tier + filesystem
+         *     cleanup.
          *
-         *     The fixture guard lives HERE, not in ``backend.delete_project`` — factory
-         *     reset (``delete_all_projects``) and the startup reconcile's dedupe both call
-         *     the backend method directly and MUST still be able to remove the example.
+         *     The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
+         *     reconcile's dedupe calls the backend method directly and MUST still be able
+         *     to remove the example.
          */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
@@ -243,8 +244,9 @@ export interface paths {
          *     the project identity, draft, and config snapshots so a re-apply rebuilds it
          *     from scratch. The data-only counterpart to ``DELETE /{id}``.
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-         *     in flight. The backend orchestrates the cross-tier + filesystem wipe.
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+         *     is running or another process owns the project's database. The backend
+         *     orchestrates the cross-tier + filesystem wipe.
          */
         post: operations["reset_project_api_v1_projects__project_id__reset_post"];
         delete?: never;
@@ -792,8 +794,8 @@ export interface paths {
          *     ingested features/observations and config. Lets you recompute indicators
          *     without a full re-ingest (Settings → Maintenance).
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in
-         *     flight. No-op (still ``204``) when the project has no results.
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+         *     is running. No-op (still ``204``) when the project has no results.
          */
         delete: operations["delete_indicator_results_api_v1_projects__project_id__indicator_results_delete"];
         options?: never;
@@ -1040,7 +1042,7 @@ export interface paths {
          * Clear Download Cache
          * @description Clear the cross-project Tier-1 download cache (OSM extracts, population
          *     rasters, GTFS, geocoding). Forces a fresh re-download on the next apply.
-         *     ``204`` on success, ``409`` if any run is in flight. Irreversible.
+         *     ``204`` on success, ``409`` if any workflow is live. Irreversible.
          */
         delete: operations["clear_download_cache_api_v1_system_cache_delete"];
         options?: never;
@@ -1061,7 +1063,7 @@ export interface paths {
         /**
          * Clear Scratch
          * @description Clear temporary/scratch files (orphaned run staging + worker logs). No
-         *     canonical data lost. ``204`` on success, ``409`` if any run is in flight.
+         *     canonical data lost. ``204`` on success, ``409`` if any workflow is live.
          */
         delete: operations["clear_scratch_api_v1_system_scratch_delete"];
         options?: never;
@@ -1083,7 +1085,7 @@ export interface paths {
          * Clear All Indicator Results
          * @description Delete ALL indicator results across every project (features + config kept).
          *     Lets you recompute indicators system-wide without re-ingesting. ``204`` on
-         *     success, ``409`` if any run is in flight.
+         *     success, ``409`` if any workflow is live.
          */
         delete: operations["clear_all_indicator_results_api_v1_system_indicator_results_delete"];
         options?: never;
@@ -1108,7 +1110,7 @@ export interface paths {
          *     DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
          *     Physical deletion of the global DB file is the separate offline command.
          *
-         *     ``204`` on success; ``409`` if a run is in flight; ``409``
+         *     ``204`` on success; ``409`` if any workflow is live; ``409``
          *     ``maintenance_unsafe_configuration`` if a target fails path validation (no state
          *     changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
          *     (partially complete, safe to retry). Idempotent.

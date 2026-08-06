@@ -56,6 +56,7 @@ from types import TracebackType
 from typing import Self
 
 from ghsci.retrying import RetryPolicy
+from ghsci.storage.errors import StorageError
 from ghsci.storage.lifecycle_lock import (
     LifecycleLock,
     LifecycleLockError,
@@ -180,26 +181,42 @@ class LeaseHolder:
         """One human-readable clause for an error message."""
         if self.pid is None:
             return "held by another process"
-        parts = [f"held by PID {self.pid}"]
+        detail = []
         if self.role:
-            parts.append(f"role={self.role}")
+            detail.append(f"role={self.role}")
         if self.argv0:
-            parts.append(self.argv0)
+            detail.append(self.argv0)
+        if self.acquired_at:
+            # How long it has been held is what tells an operator whether this is
+            # a handover they should wait out or a wedge they should go look at.
+            detail.append(f"since {self.acquired_at}")
         if not self.alive:
-            parts.append("no longer running")
-        return " ".join(parts[:1]) + " (" + ", ".join(parts[1:]) + ")"
+            detail.append("no longer running")
+        head = f"held by PID {self.pid}"
+        # Guard the parenthetical: with no metadata sidecar the old unconditional
+        # form rendered the bare "held by PID 1234 ()".
+        return f"{head} ({', '.join(detail)})" if detail else head
 
 
-class ProjectDbBusy(RuntimeError):
+class ProjectDbBusy(StorageError):
     """Another process owns this project's database, or is about to.
 
     Distinct from ``DbLockedError`` on purpose: this one is raised *before* DuckDB
-    is touched, which is the whole point of the gate. Callers translate it at the
-    boundary.
+    is touched, which is the whole point of the gate. Callers that can say
+    something better translate it at the boundary (``_exclusive_project_files``
+    turns it into ``ProjectInUseError`` with the holder named); the rest let it
+    travel, which is why it is a ``StorageError`` — it reaches the generic
+    handler as a retryable 409 instead of the 500 catch-all that a bare
+    ``RuntimeError`` fell through to.
     """
 
+    code = "project_db_busy"
+    status = 409
+
     def __init__(self, message: str, *, holder: LeaseHolder | None = None) -> None:
-        super().__init__(message)
+        super().__init__(
+            message, context={"holder": holder.describe()} if holder else None
+        )
         self.holder = holder
 
 

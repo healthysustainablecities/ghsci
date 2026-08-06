@@ -523,17 +523,30 @@ async def unknown_project_handler(request: Request, exc: Exception) -> JSONRespo
 
 
 async def project_in_use_handler(request: Request, exc: Exception) -> JSONResponse:
+    """409 for a project that is busy — naming *what* is busy.
+
+    The detail used to be a fixed sentence about "a run in progress", whichever
+    of the guards had fired. That was actively misleading when the thing holding
+    the project was an apply worker's file lease, or a stale row, and left the
+    operator nothing to act on. ``reason`` carries the specific answer (a named
+    workflow and phase, or the lease holder's PID and age); the sentence falls
+    back to the generic phrasing only when nothing more specific is known.
+
+    ``code`` stays ``conflict``: it is the stable machine-readable contract the
+    SPA and the e2e tests already read, and this change is about the human half.
+    """
     assert isinstance(exc, ProjectInUseError)
+    reason = exc.reason or "the project is in use"
     return _problem(
         request,
         status=409,
         code="conflict",
-        title="Run in progress",
+        title="Project busy",
         detail=(
-            "A run is in progress, so this operation (delete, reset, or "
-            "cleanup) cannot proceed; wait for it to finish or cancel it first."
+            f"This operation (delete, reset, or cleanup) cannot proceed: "
+            f"{reason}. Wait for it to finish, or cancel it first."
         ),
-        context={"project_id": str(exc)},
+        context={"project_id": str(exc), "reason": exc.reason or None},
     )
 
 

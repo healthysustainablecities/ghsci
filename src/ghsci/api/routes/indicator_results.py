@@ -27,7 +27,11 @@ from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.map_generation import resolve_current_map_generation
-from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
+from ghsci.api.project_db import (
+    assert_not_busy,
+    open_project_backend_or_404,
+    project_db_locked,
+)
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
@@ -54,12 +58,13 @@ async def delete_indicator_results(project_id: UUID, request: Request) -> Respon
     ingested features/observations and config. Lets you recompute indicators
     without a full re-ingest (Settings → Maintenance).
 
-    ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in
-    flight. No-op (still ``204``) when the project has no results."""
+    ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+    is running. No-op (still ``204``) when the project has no results."""
     backend = request.app.state.backend
     plane = getattr(request.app.state, "control_plane", None)
 
     def _delete() -> None:
+        assert_not_busy(request, project_id)
         backend.delete_indicator_results(ProjectId(project_id))
         # The projection must not keep promising results the storage no longer
         # holds — freshness flips to stale so the next workflow recomputes.

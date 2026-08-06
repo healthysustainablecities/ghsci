@@ -21,23 +21,29 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    open_running_data_preparation,
+)
 
 
-def _open_in_flight_run(backend: Any, pid: ProjectId) -> None:
+def _busy_app(backend: Any, pid: ProjectId, tmp_path: Path) -> Any:
+    """An app whose control plane has a live workflow on ``pid``.
+
+    This replaces a helper that inserted a ``pending`` row into the legacy
+    DuckDB ``runs`` table. That table has had no writer since the workflow
+    cutover, so every 409 it produced in production came from a stale
+    pre-cutover row — which is what made project deletion impossible until a
+    restart. The guards read the control plane now, so the tests build the
+    state the control plane actually holds.
+    """
     cfg = make_project_config()
     backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
-    backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
+    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    app = create_app(backend)
+    attach_workflow_plane(app, tmp_path)
+    open_running_data_preparation(app.state.control_plane, pid)
+    return app
 
 
 def _seed_stale_population_observation(backend: Any, pid: ProjectId) -> None:
@@ -151,12 +157,13 @@ def test_reset_unknown_project_returns_404(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_reset_in_flight_project_returns_409(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
         pid = ProjectId(uuid4())
-        _open_in_flight_run(backend, pid)
+        client = TestClient(_busy_app(backend, pid, tmp_path))
         resp = client.post(f"/api/v1/projects/{pid}/reset")
         assert resp.status_code == 409
         assert resp.json()["code"] == "conflict"
+        # The detail names the workflow, not a generic "a run is in progress".
+        assert "workflow" in resp.json()["detail"]
 
 
 @pytest.mark.e2e
@@ -202,9 +209,8 @@ def test_curated_integrity_repair_in_flight_project_returns_409(
     tmp_path: Path,
 ) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
         pid = ProjectId(uuid4())
-        _open_in_flight_run(backend, pid)
+        client = TestClient(_busy_app(backend, pid, tmp_path))
         resp = client.post(f"/api/v1/projects/{pid}/curated-integrity/repair")
         assert resp.status_code == 409
 
@@ -257,9 +263,8 @@ def test_factory_reset_rejects_unknown_body_field(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_system_mutations_blocked_by_in_flight_run(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
-        _open_in_flight_run(backend, ProjectId(uuid4()))
-        # Every system-wide mutation must refuse while a run is in flight.
+        client = TestClient(_busy_app(backend, ProjectId(uuid4()), tmp_path))
+        # Every system-wide mutation must refuse while a workflow is live.
         assert client.delete("/api/v1/system/cache").status_code == 409
         assert client.delete("/api/v1/system/scratch").status_code == 409
         assert client.delete("/api/v1/system/indicator-results").status_code == 409
@@ -326,9 +331,8 @@ def test_delete_project_indicator_results_status_codes(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_delete_project_indicator_results_in_flight_409(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
         pid = ProjectId(uuid4())
-        _open_in_flight_run(backend, pid)
+        client = TestClient(_busy_app(backend, pid, tmp_path))
         assert (
             client.delete(f"/api/v1/projects/{pid}/indicator-results").status_code
             == 409

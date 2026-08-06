@@ -14,6 +14,7 @@ These pin the two halves: the worker emits, and the handle records.
 from __future__ import annotations
 
 import io
+import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -116,3 +117,88 @@ class _FakeProc:
 
     def poll(self) -> int | None:
         return None
+
+
+def test_a_worker_that_ignores_sigterm_is_killed_after_the_grace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ceiling has to be enforceable, not advisory.
+
+    ``_on_timeout`` sent SIGTERM and stopped there, on the docstring's claim
+    that ``_finish`` escalates. It cannot: the worker's SIGTERM handler
+    deliberately does not exit — it flips a cancel flag the orchestrator polls
+    *between* tasks — so a process wedged inside one never sees the signal,
+    never closes its IPC pipe, and never reaches ``_finish`` at all. The run
+    then holds the project's ownership lease until the API restarts, which is
+    exactly the "a run is in progress" that no longer has a run behind it.
+    """
+
+    class IgnoresSigterm:
+        """Alive forever, and deaf to terminate() — the wedge, minimally."""
+
+        pid = 4711
+        returncode = None
+
+        def poll(self) -> None:
+            return None
+
+    handle = worker_runner.WorkerHandle.__new__(worker_runner.WorkerHandle)
+    handle.run_id = RunId(uuid4())
+    handle._timeout_s = 0.01  # noqa: SLF001
+    handle._proc = IgnoresSigterm()  # type: ignore[assignment]  # noqa: SLF001
+    handle.completed = threading.Event()
+
+    signals: list[str] = []
+    monkeypatch.setattr(
+        worker_runner.WorkerHandle,
+        "terminate",
+        lambda self: signals.append("TERM"),
+    )
+    monkeypatch.setattr(
+        worker_runner.WorkerHandle, "kill", lambda self: signals.append("KILL")
+    )
+    # Seconds, not the production 30 — the assertion is the escalation, not the
+    # wait.
+    monkeypatch.setattr(worker_runner, "_TIMEOUT_KILL_GRACE_S", 0.05)
+
+    handle._on_timeout()  # noqa: SLF001
+
+    assert signals == ["TERM", "KILL"]
+
+
+def test_a_worker_that_honours_sigterm_is_not_killed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other half: cooperative shutdown must still win.
+
+    ``completed`` is set by ``_finish``, so a worker that stops on SIGTERM
+    records truthful task outcomes and is never signalled again.
+    """
+
+    class Cooperative:
+        pid = 4712
+        returncode = None
+
+        def poll(self) -> None:
+            return None
+
+    handle = worker_runner.WorkerHandle.__new__(worker_runner.WorkerHandle)
+    handle.run_id = RunId(uuid4())
+    handle._timeout_s = 0.01  # noqa: SLF001
+    handle._proc = Cooperative()  # type: ignore[assignment]  # noqa: SLF001
+    handle.completed = threading.Event()
+
+    signals: list[str] = []
+    monkeypatch.setattr(
+        worker_runner.WorkerHandle,
+        "terminate",
+        lambda self: (signals.append("TERM"), handle.completed.set()) and None,
+    )
+    monkeypatch.setattr(
+        worker_runner.WorkerHandle, "kill", lambda self: signals.append("KILL")
+    )
+    monkeypatch.setattr(worker_runner, "_TIMEOUT_KILL_GRACE_S", 5.0)
+
+    handle._on_timeout()  # noqa: SLF001
+
+    assert signals == ["TERM"]

@@ -49,6 +49,11 @@ from ghsci.storage.errors import DatabaseInvalidatedError, DbConnectionClosedErr
 
 _T = TypeVar("_T")
 
+# How long ``close`` waits for in-flight native work before closing anyway. Long
+# enough to outlast any single statement and most transactions; short enough that
+# a close on a dying interpreter cannot wedge it. See ``ThreadSafeConnection.close``.
+_CLOSE_LOCK_TIMEOUT_S = 30.0
+
 
 class _EagerResult:
     """A fully-fetched query result.
@@ -173,6 +178,11 @@ class ThreadSafeConnection:
         # Serializes ``root.cursor()`` so two first-touch threads can't race
         # on the root's internal connection manager during cursor creation.
         self._create_lock = threading.Lock()
+        # Every cursor handed out, so ``close`` can close them. A thread-local
+        # alone is write-only from any other thread: the cursors of threads that
+        # have moved on are unreachable, and closing only the root leaves them
+        # alive. See ``close``.
+        self._cursors: list[duckdb.DuckDBPyConnection] = []
         # Poison state. Real instance attributes, set here rather than lazily,
         # so ``__getattr__`` is NEVER involved in reading them — an unset
         # attribute would fall through to the native cursor and, on a dead
@@ -185,6 +195,7 @@ class ThreadSafeConnection:
         if con is None:
             with self._create_lock:
                 con = self._root.cursor()
+                self._cursors.append(con)
             self._local.con = con
         return con
 
@@ -303,13 +314,45 @@ class ThreadSafeConnection:
         return _CursorHandle(self)
 
     def close(self) -> None:
-        """Close the underlying database (invalidates all per-thread cursors).
+        """Close every cursor this instance handed out, then the database.
 
-        Deliberately NOT guarded: closing a dead instance is exactly what must
-        still work, so the single-writer file lock is released.
+        Guarded by the serialization lock, like every other native operation
+        here. It used to be the one exception, on the reasoning that closing a
+        dead instance must always work — but the module exists because
+        concurrent native access to one DuckDB instance corrupts the heap (see
+        the module docstring), and closing the root while another thread is
+        inside ``fetchall`` on a child cursor is exactly that. Taking the lock
+        makes close wait for the statement — or, since ``atomic()`` holds the
+        same lock, for the whole transaction — instead of racing it.
+
+        Closing the registered cursors is the other half. ``close()`` on the
+        root does not reach the child cursor *objects*, which stay alive in the
+        thread-locals of every thread that ever touched this project, and
+        ``DuckdbProjectBackend.close`` releases the ownership lease straight
+        afterwards on the contract that DuckDB has let the file go. A surviving
+        cursor makes that contract false: the lease reads free while the file is
+        still held, and the worker we are handing over to fails its own open.
         """
-        with self._create_lock:
-            self._root.close()
+        # ponytail: bounded wait, not an unbounded one. Serializing close against
+        # in-flight statements is the point, but ``DuckdbBackend.__del__`` calls
+        # this, so it can run on a GC thread or during interpreter shutdown —
+        # where waiting forever on a process-wide lock hangs the process, which
+        # is worse than the race being avoided. Upgrade path if this is ever
+        # observed to expire: an explicit quiesce before close, not a longer wait.
+        lock = serialization_lock(self)
+        acquired = lock.acquire(timeout=_CLOSE_LOCK_TIMEOUT_S)
+        try:
+            with self._create_lock:
+                for cursor in self._cursors:
+                    try:
+                        cursor.close()
+                    except Exception:  # noqa: BLE001 - best-effort; the root is next
+                        pass
+                self._cursors.clear()
+                self._root.close()
+        finally:
+            if acquired:
+                lock.release()
 
     def __getattr__(self, name: str) -> Any:
         # Delegate anything else to the calling thread's private cursor. Note
