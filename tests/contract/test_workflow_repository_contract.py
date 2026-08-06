@@ -51,7 +51,11 @@ def plane(tmp_path: Path) -> Iterator[SqliteControlPlane]:
 def project(plane: SqliteControlPlane) -> str:
     pid = str(uuid4())
     plane.project_config.save_draft(
-        pid, name="Las Palmas", codename="las-palmas", config={}
+        pid,
+        name="Las Palmas",
+        codename="las-palmas",
+        config={},
+        create_if_absent=True,
     )
     return pid
 

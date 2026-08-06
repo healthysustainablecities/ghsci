@@ -27,7 +27,7 @@ from ghsci.catalog.resolution import hash_project_config, resolve_project_source
 from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import normalize_draft
 from ghsci.storage.codenames import free_codename
-from ghsci.storage.errors import codename_conflict
+from ghsci.storage.errors import NotFoundError, codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
@@ -273,6 +273,7 @@ class SqliteProjectConfigRepository:
         name: str,
         codename: str,
         config: dict[str, object],
+        create_if_absent: bool = False,
     ) -> ProjectRecord:
         # ``json.dumps`` rather than the canonical form: the draft is stored
         # verbatim as the user authored it, and canonicalising would reorder
@@ -281,11 +282,17 @@ class SqliteProjectConfigRepository:
         now = datetime.now(UTC)
         with atomic(self._con):
             existing = self._project_record(project_id)
+            if existing is None and not create_if_absent:
+                # Update-only unless the caller is explicitly creating. As an
+                # unconditional upsert this let any writer conjure a project
+                # from any id: a save against a deleted project resurrected it
+                # under the blank default name.
+                raise NotFoundError(str(project_id))
             if existing is None:
                 # ``codename`` is UNIQUE, so several blank projects defaulting
-                # to the same candidate would collide. Uniquify instead — an
-                # autosave must never fail. The transaction serializes
-                # check-then-insert so two concurrent first autosaves cannot
+                # to the same candidate would collide. Uniquify instead —
+                # creation must not fail on a name clash. The transaction
+                # serializes check-then-insert so two concurrent creates cannot
                 # both claim the same free candidate.
                 codename = free_codename(
                     codename,

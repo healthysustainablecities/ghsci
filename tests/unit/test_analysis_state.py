@@ -102,7 +102,9 @@ class _Backend:
 @pytest.fixture
 def plane(tmp_path: Path) -> Any:
     instance = SqliteControlPlane(tmp_path / "global.sqlite")
-    instance.project_config.save_draft(PROJECT_ID, name="LP", codename="lp", config={})
+    instance.project_config.save_draft(
+        PROJECT_ID, name="LP", codename="lp", config={}, create_if_absent=True
+    )
     yield instance
     instance.close()
 

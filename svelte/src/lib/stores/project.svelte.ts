@@ -239,7 +239,7 @@ export class ProjectStore {
 				region: { kind: 'place', country_code: countryCode }
 			};
 		}
-		const result = await this.saveInitialDraft(id, draft);
+		const result = await this.saveInitialDraft(id, draft, true); // the user asked for a new project
 		if (!result.ok) return result;
 		this.commitSavedDraft(id, draft);
 		return { ok: true };
@@ -268,7 +268,9 @@ export class ProjectStore {
 			const draft = await fetchExampleDraft();
 			if (!draft) return { ok: false, message: 'Could not load the example project.' };
 			const id = existing?.id ?? crypto.randomUUID();
-			const result = await this.saveInitialDraft(id, draft); // PUT = upsert (create or heal)
+			// Create-or-heal: the example is minted when its row is absent and
+			// re-seeded when it exists, so this one genuinely carries create intent.
+			const result = await this.saveInitialDraft(id, draft, true);
 			if (!result.ok) return result;
 			this.commitSavedDraft(id, draft);
 			return { ok: true };
@@ -383,13 +385,21 @@ export class ProjectStore {
 		writeCachedConfig(this.lastSavedJson);
 	}
 
+	/** `createIfAbsent` is the CREATE intent, and only the two paths where the
+	 *  user actually asked for a new project pass it. The endpoint is update-only
+	 *  without it: absent that gate every draft write was an upsert, so a save
+	 *  against a deleted project recreated it under the blank default name. */
 	private async saveInitialDraft(
 		id: string,
-		config: ProjectDraftConfig
+		config: ProjectDraftConfig,
+		createIfAbsent = false
 	): Promise<ProjectOpenResult> {
 		try {
 			const { error } = await api.PUT('/api/v1/projects/{project_id}/draft', {
-				params: { path: { project_id: id } },
+				params: {
+					path: { project_id: id },
+					query: createIfAbsent ? { create_if_absent: true } : undefined
+				},
 				body: config
 			});
 			if (!error) return { ok: true };
@@ -437,6 +447,10 @@ export class ProjectStore {
 				return;
 			}
 			const statusCode = response?.status ?? 0;
+			// 404 is now reachable and is NOT transient: the draft endpoint is
+			// update-only, so it means this project was deleted (another tab, another
+			// user) while it was open here. Retrying cannot help, and the old upsert
+			// would have silently undone that delete. Surface the error and stop.
 			transient = statusCode === 0 || statusCode >= 500;
 			console.error('Failed to autosave draft to API:', error);
 		} catch (err) {

@@ -43,7 +43,9 @@ def open_running_data_preparation(plane: Any, project_id: Any) -> Any:
     from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
 
     now = datetime.now(UTC)
-    plane.project_config.save_draft(project_id, name="x", codename="x", config={})
+    plane.project_config.save_draft(
+        project_id, name="x", codename="x", config={}, create_if_absent=True
+    )
     workflow = plane.workflow.create_workflow(
         WorkflowRunRow(
             id=str(uuid4()),

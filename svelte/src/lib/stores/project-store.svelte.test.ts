@@ -440,3 +440,76 @@ describe('ProjectStore autosave resilience', () => {
 		expect(localStorage.getItem('ghsci_current_project')).toBeNull();
 	});
 });
+
+// The draft endpoint is update-only unless asked to create, because it used to
+// upsert: a PUT to any id conjured that project. Creation is an intent, so only
+// the paths where the user actually asked for a new project may carry the flag —
+// autosave must never send it, or a project deleted in another tab comes back
+// under whatever this tab still holds.
+describe('create intent is explicit on the draft PUT', () => {
+	beforeEach(() => {
+		localStorage.clear();
+		put.mockReset();
+		get.mockReset();
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+		projectStore.close();
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	/** The `create_if_absent` query value of each recorded PUT, in order. */
+	function putCreateFlags(): (boolean | undefined)[] {
+		return put.mock.calls.map(
+			(c: unknown[]) =>
+				(c[1] as { params?: { query?: { create_if_absent?: boolean } } }).params?.query
+					?.create_if_absent
+		);
+	}
+
+	it('creating a project asks to create', async () => {
+		const res = await projectStore.create({
+			name: 'Turin',
+			countryCode: 'IT',
+			targetYear: '2026'
+		});
+
+		expect(res.ok).toBe(true);
+		expect(putCreateFlags()).toEqual([true]);
+	});
+
+	it('autosaving an open project does NOT ask to create', async () => {
+		await projectStore.create({ name: 'Turin', countryCode: 'IT', targetYear: '2026' });
+		put.mockClear();
+
+		projectStore.config = { ...projectStore.config, target_year: 2031 };
+		flushSync();
+		await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS + 100);
+
+		expect(put).toHaveBeenCalled();
+		// Undefined, not false: the flag is omitted entirely rather than sent off.
+		expect(putCreateFlags().every((f) => f === undefined)).toBe(true);
+	});
+
+	it('adopting an existing project with no draft does NOT ask to create', async () => {
+		// A real project whose draft 404s: adopt it, but never create it. If the
+		// row is gone the save fails, which is the point — it must not reappear.
+		get.mockImplementation((path: string) =>
+			Promise.resolve(
+				path.includes('/draft')
+					? { data: undefined, error: {}, response: { status: 404 } }
+					: { data: { items: [] }, error: undefined, response: { status: 200 } }
+			)
+		);
+
+		await projectStore.open('11111111-1111-1111-1111-111111111111', {
+			name: 'Fresh City',
+			codename: 'fresh-city'
+		});
+
+		expect(put).toHaveBeenCalled();
+		expect(putCreateFlags().every((f) => f === undefined)).toBe(true);
+	});
+});

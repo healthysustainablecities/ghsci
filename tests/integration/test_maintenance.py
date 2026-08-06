@@ -337,7 +337,11 @@ def _seed_computable_project(
     pid = _seed_applied_project(backend, tmp_path, codename=codename)
     # State reads the draft; make it the applied config so fingerprints match.
     backend.project_config.save_draft(
-        pid, name=cfg.name, codename=cfg.codename, config=cfg.model_dump(mode="json")
+        pid,
+        name=cfg.name,
+        codename=cfg.codename,
+        config=cfg.model_dump(mode="json"),
+        create_if_absent=True,
     )
     pb = backend.open_project_backend(pid)
     pb.indicator_catalog.sync(indicator_registry.to_manifest())
@@ -460,7 +464,9 @@ def test_deleting_results_invalidates_the_projection(
         )
         draft = backend.project_config.get_draft(pid)
         desired = service.compute_fingerprints(ProjectConfig.model_validate(draft))
-        plane.project_config.save_draft(pid, name="x", codename="x", config={})
+        plane.project_config.save_draft(
+            pid, name="x", codename="x", config={}, create_if_absent=True
+        )
         now = datetime.now(UTC)
         workflow = plane.workflow.create_workflow(
             WorkflowRunRow(

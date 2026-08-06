@@ -442,6 +442,10 @@ def create_workflow_run(
         name=identity.name,
         codename=identity.codename,
         config=draft,
+        # Ensure-exists is the whole point of the bridge: the control plane has
+        # never seen this project until its first workflow. DuckDB above is the
+        # authority for identity — get_project already 404'd if it wasn't real.
+        create_if_absent=True,
     )
     desired = analysis_state.compute_fingerprints(config)
     freshness_states = phase_states(

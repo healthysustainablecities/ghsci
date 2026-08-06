@@ -25,7 +25,8 @@ def test_delete_project_returns_204_and_removes_it(tmp_path: Path) -> None:
         client = TestClient(create_app(backend))
         pid = str(uuid4())
         client.put(
-            f"/api/v1/projects/{pid}/draft", json={"name": "Atlas", "codename": "atlas"}
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json={"name": "Atlas", "codename": "atlas"},
         )
         assert pid in {p["project_id"] for p in client.get("/api/v1/projects").json()}
 

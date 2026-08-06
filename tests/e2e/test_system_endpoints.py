@@ -137,7 +137,8 @@ def test_reset_project_returns_204_and_keeps_project(tmp_path: Path) -> None:
         client = TestClient(create_app(backend))
         pid = str(uuid4())
         client.put(
-            f"/api/v1/projects/{pid}/draft", json={"name": "Turin", "codename": "turin"}
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json={"name": "Turin", "codename": "turin"},
         )
         resp = client.post(f"/api/v1/projects/{pid}/reset")
         assert resp.status_code == 204, resp.text
@@ -174,7 +175,7 @@ def test_curated_integrity_repair_retires_bad_rows_and_invalidates_manifest(
         client = TestClient(create_app(backend))
         pid = ProjectId(uuid4())
         client.put(
-            f"/api/v1/projects/{pid}/draft",
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
             json={"name": "Las Palmas", "codename": "las-palmas"},
         )
         _seed_stale_population_observation(backend, pid)
@@ -221,7 +222,7 @@ def test_factory_reset_without_reseed_removes_all_projects(tmp_path: Path) -> No
         client = TestClient(create_app(backend))
         for codename in ("turin", "lisbon"):
             client.put(
-                f"/api/v1/projects/{uuid4()}/draft",
+                f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
                 json={"name": codename.title(), "codename": codename},
             )
         assert len(client.get("/api/v1/projects").json()) == 2
@@ -239,7 +240,7 @@ def test_factory_reset_default_reseeds_builtin_example(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(create_app(backend))
         client.put(
-            f"/api/v1/projects/{uuid4()}/draft",
+            f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
             json={"name": "Turin", "codename": "turin"},
         )
         # Omitted body ⇒ reseed defaults true → the built-in example is recreated.
@@ -290,7 +291,7 @@ async def test_mutation_gets_503_during_reset_while_reads_stay_up(
         ) as client:
             async with coordinator.exclusive():
                 mutation = await client.put(
-                    f"/api/v1/projects/{uuid4()}/draft",
+                    f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
                     json={"name": "X", "codename": "x"},
                 )
                 assert mutation.status_code == 503, mutation.text
@@ -302,7 +303,7 @@ async def test_mutation_gets_503_during_reset_while_reads_stay_up(
 
         # Lease released → mutations flow again.
         after = await httpx.AsyncClient(transport=transport, base_url="http://t").put(
-            f"/api/v1/projects/{uuid4()}/draft",
+            f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
             json={"name": "Y", "codename": "y"},
         )
         assert after.status_code in (200, 201), after.text
@@ -314,7 +315,8 @@ def test_delete_project_indicator_results_status_codes(tmp_path: Path) -> None:
         client = TestClient(create_app(backend))
         pid = str(uuid4())
         client.put(
-            f"/api/v1/projects/{pid}/draft", json={"name": "Turin", "codename": "turin"}
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json={"name": "Turin", "codename": "turin"},
         )
         # No results yet → still a successful no-op.
         assert (

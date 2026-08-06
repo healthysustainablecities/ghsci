@@ -293,7 +293,7 @@
           "projects"
         ],
         "summary": "Save Draft",
-        "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.",
+        "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.\n\nUpdate-only by default: an unknown ``project_id`` is ``404``. Pass\n``create_if_absent=true`` to create, which is the one call the client\nmakes when the user actually asks for a new project. This used to\nupsert unconditionally, so any writer could conjure a project from any\nid \u2014 a save against a deleted project brought it back under the blank\ndefault name, which is what a stale resume pointer and a tab left open\nacross a delete both did.\n\nA **query parameter**, deliberately not a body field: ``DraftBody`` is\n``extra=\"allow\"`` and the whole body is stored verbatim as the draft\nconfig, so a flag in the body would be persisted as project config.",
         "operationId": "save_draft_api_v1_projects__project_id__draft_put",
         "parameters": [
           {
@@ -304,6 +304,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "create_if_absent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Create If Absent"
             }
           }
         ],

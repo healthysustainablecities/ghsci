@@ -86,7 +86,9 @@ def _build_generation(backend: Any, plane: Any, project_id: ProjectId) -> MapGen
     snapshot = backend.project_config.create_snapshot(
         project_id, _config(), source="api", code_version="t"
     )
-    plane.project_config.save_draft(project_id, name="x", codename="x", config={})
+    plane.project_config.save_draft(
+        project_id, name="x", codename="x", config={}, create_if_absent=True
+    )
     plane.project_config.mirror_snapshot(snapshot)
     now = datetime.now(UTC)
     workflow = plane.workflow.create_workflow(

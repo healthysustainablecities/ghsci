@@ -138,6 +138,7 @@ def project(app: FastAPI) -> str:
         name="Las Palmas",
         codename="las-palmas",
         config=config.model_dump(mode="json"),
+        create_if_absent=True,
     )
     return str(pid)
 
@@ -454,6 +455,7 @@ def test_an_incomplete_draft_does_not_break_the_workflow_polls(
         name="Las Palmas",
         codename="las-palmas",
         config={"name": "no longer a valid ProjectConfig"},
+        create_if_absent=True,
     )
 
     summary = client.get(f"/api/v1/projects/{project}/workflow-state")

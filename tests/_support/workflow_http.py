@@ -28,7 +28,9 @@ def seed_draft(client: httpx.Client, project_id: str, config: dict[str, Any]) ->
     body the way the retired apply endpoint did, and 404s when there is none —
     so this is the first half of every workflow-driving test.
     """
-    response = client.put(f"/api/v1/projects/{project_id}/draft", json=config)
+    response = client.put(
+        f"/api/v1/projects/{project_id}/draft?create_if_absent=true", json=config
+    )
     assert response.status_code == 200, response.text
 
 

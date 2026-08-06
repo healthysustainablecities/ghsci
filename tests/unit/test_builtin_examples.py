@@ -114,7 +114,9 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
         )
         plane = SqliteControlPlane(tmp_path / "control.sqlite")
         try:
-            plane.project_config.save_draft(pid, name="x", codename="x", config={})
+            plane.project_config.save_draft(
+                pid, name="x", codename="x", config={}, create_if_absent=True
+            )
             plane.project_config.mirror_snapshot(snap)
             now = datetime.now(UTC)
             workflow = plane.workflow.create_workflow(

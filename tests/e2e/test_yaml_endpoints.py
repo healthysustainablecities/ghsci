@@ -40,7 +40,9 @@ def _seed_snapshot(backend: Any, project_id: str) -> str:
     test is the export's content negotiation, and running an ingest to obtain a
     row would test the ingest."""
     pid = ProjectId(UUID(project_id))
-    backend.project_config.save_draft(pid, name="test", codename="test", config={})
+    backend.project_config.save_draft(
+        pid, name="test", codename="test", config={}, create_if_absent=True
+    )
     snapshot = backend.project_config.create_snapshot(
         pid,
         ProjectConfig.model_validate(_payload()),

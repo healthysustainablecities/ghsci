@@ -63,7 +63,9 @@ def markers(tmp_path: Path) -> Iterator[Any]:
 @pytest.fixture
 def project(plane: SqliteControlPlane) -> str:
     pid = str(uuid4())
-    plane.project_config.save_draft(pid, name="LP", codename="lp", config={})
+    plane.project_config.save_draft(
+        pid, name="LP", codename="lp", config={}, create_if_absent=True
+    )
     return pid
 
 
@@ -425,7 +427,9 @@ def test_one_unreconcilable_project_does_not_abort_the_sweep(
     not stop every other project's publication from resolving — and on the
     startup path an uncaught raise here would keep the API from booting."""
     poisoned = str(uuid4())
-    plane.project_config.save_draft(poisoned, name="X", codename="x", config={})
+    plane.project_config.save_draft(
+        poisoned, name="X", codename="x", config={}, create_if_absent=True
+    )
 
     def markers_for(project_id: str) -> Any:
         if project_id == poisoned:

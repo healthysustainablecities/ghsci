@@ -118,6 +118,7 @@ def _reconcile_one(
             name=desired.name,
             codename=desired.codename,
             config=dump,
+            create_if_absent=True,  # seeding the example IS the create
         )
         _log.info("seeded built-in example %r", desired.codename)
         return

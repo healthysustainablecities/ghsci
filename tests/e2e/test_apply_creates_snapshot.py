@@ -50,7 +50,9 @@ def test_two_projects_never_share_a_codename(
     first, second = str(uuid4()), str(uuid4())
 
     seed_draft(workflow_client, first, config)
-    clash = workflow_client.put(f"/api/v1/projects/{second}/draft", json=config)
+    clash = workflow_client.put(
+        f"/api/v1/projects/{second}/draft?create_if_absent=true", json=config
+    )
 
     assert clash.status_code == 200, clash.text
     assert clash.json()["codename"] != "sydney-1000"
