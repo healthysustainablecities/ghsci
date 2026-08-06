@@ -15,6 +15,7 @@ per ``project_id`` to enforce DuckDB's single-writer semantics.
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -807,6 +808,16 @@ class DuckdbBackend:
         self.close()
 
     def __del__(self) -> None:
+        if sys.is_finalizing():
+            # Closing now would take the process-wide serialization lock, and at
+            # this point the thread holding it may already have been stopped by
+            # the interpreter — an unbounded wait that nothing will ever satisfy,
+            # hanging exit. There is nothing to protect anyway: the process is
+            # going, and the OS reclaims the file handles while the kernel drops
+            # every flock. This is the one place the blocking close is unsafe,
+            # which is why ``ThreadSafeConnection.close`` no longer weakens
+            # itself with a timeout to cover it.
+            return
         try:
             self.close()
         except Exception:
