@@ -51,6 +51,12 @@ _log = logging.getLogger("ghsci.orchestration.worker_runner")
 
 _NON_TERMINAL_TASK = ("pending", "ready", "running")
 
+# How long a timed-out worker gets to honour SIGTERM before SIGKILL. Generous
+# enough for a cooperative shutdown to finish the task it is on and write its
+# outcomes; anything longer just extends how long the project stays locked by a
+# process that has already blown its ceiling.
+_TIMEOUT_KILL_GRACE_S = 30.0
+
 
 def apply_event(
     event: WorkerEvent, *, backend: OrchestrationProgressBackend, bus: Any | None
@@ -211,8 +217,9 @@ class WorkerHandle:
         if self._timeout_s:
             # Cooperative first: SIGTERM the process group so the worker's
             # handler flips the cancel flag and its tasks record truthful
-            # outcomes. The EOF-driven _finish then reaps it, and escalates
-            # to SIGKILL on the existing shutdown path if it ignores that.
+            # outcomes. ``_on_timeout`` escalates to SIGKILL itself if that is
+            # ignored — it cannot be left to the EOF-driven ``_finish``, which a
+            # worker wedged in a syscall never reaches.
             self._timer = threading.Timer(self._timeout_s, self._on_timeout)
             self._timer.daemon = True
             self._timer.start()
@@ -232,6 +239,21 @@ class WorkerHandle:
             self._timeout_s,
         )
         self.terminate()
+        # SIGTERM only flips a cancel flag the orchestrator polls BETWEEN tasks —
+        # the worker's handler deliberately does not exit — so a process wedged
+        # inside one never sees it, never closes its IPC pipe, and never reaches
+        # ``_finish``. Without escalating here the ceiling is advisory, and the
+        # project's ownership lease stays held until the API restarts. Blocking
+        # is free: this is the timer's own daemon thread. ``completed`` is set by
+        # ``_finish``, so a worker that does shut down cooperatively still wins.
+        if not self.completed.wait(_TIMEOUT_KILL_GRACE_S):
+            _log.error(
+                "data-preparation run %s ignored SIGTERM after %ss; killing its "
+                "process group",
+                self.run_id,
+                _TIMEOUT_KILL_GRACE_S,
+            )
+            self.kill()
 
     def _disarm_timeout(self) -> None:
         if self._timer is not None:
@@ -339,6 +361,16 @@ class WorkerHandle:
         try:
             rc: int | None = self._proc.wait(timeout=30)
         except Exception:  # noqa: BLE001
+            # EOF on the IPC pipe but the process is still there: the same wedge
+            # ``_on_timeout`` handles, one step later. Reaping is what releases
+            # the project's ownership lease, so leaving it alive holds the
+            # project until the API restarts.
+            _log.error(
+                "data-preparation run %s did not exit after its IPC pipe closed; "
+                "killing its process group",
+                self.run_id,
+            )
+            self.kill()
             rc = None
         # Join the pump AFTER the process is reaped, so the tail of a crash —
         # the faulthandler stack dump — is not lost to a race with teardown.

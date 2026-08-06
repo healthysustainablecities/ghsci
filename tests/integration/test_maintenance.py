@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
+from ghsci.storage.duckdb.backend import _resolve_project_path
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -27,7 +28,12 @@ from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
 )
 from ghsci.storage.interfaces.task import TaskWrite
+from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.testing import make_project_config
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    open_running_data_preparation,
+)
 from tests.contract.test_indicator_report_serving_contract import (
     _seed_feature,
     _seed_indicator,
@@ -138,25 +144,33 @@ def test_reset_unknown_project_raises(backend: DuckdbBackend) -> None:
 
 
 @pytest.mark.integration
-def test_reset_blocked_by_in_flight_run(backend: DuckdbBackend) -> None:
+def test_reset_refused_while_another_process_owns_the_project_db(
+    backend: DuckdbBackend, deployment: DeploymentConfig
+) -> None:
+    """The ownership lease refuses the wipe, and refuses it before mutating.
+
+    Replaces a test that blocked reset with a hand-written ``runs`` row — a
+    state nothing has produced since the workflow cutover. See
+    ``test_project_deletion`` for the same substitution on the delete path.
+    """
     pid = ProjectId(uuid4())
     cfg = make_project_config()
     backend.project_config.save_intent(pid, cfg)
     snap = backend.project_config.create_snapshot(
         pid, cfg, source="api", code_version="t"
     )
-    backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    with pytest.raises(ProjectInUseError):
-        backend.reset_project(pid)
+
+    held = ProjectDbLease(_resolve_project_path(deployment, pid), role="worker")
+    held.acquire()
+    try:
+        with pytest.raises(ProjectInUseError):
+            backend.reset_project(pid)
+    finally:
+        held.release()
+    # Identity AND the global rows survive: the claim is taken before the wipe,
+    # so a refusal costs nothing.
     assert backend.project_config.get_project(pid).id == pid
+    assert backend.project_config.get_snapshot(snap.id).id == snap.id
 
 
 @pytest.mark.integration
@@ -220,32 +234,32 @@ def test_factory_reset_reseeds_builtin_example_when_enabled(tmp_path: Path) -> N
 
 
 @pytest.mark.integration
-def test_factory_reset_blocked_by_in_flight_run(
+def test_factory_reset_blocked_by_live_workflow(
     backend: DuckdbBackend, deployment: DeploymentConfig, tmp_path: Path
 ) -> None:
+    """A live workflow in the control plane refuses the system-wide wipe.
+
+    The blocking state is now built the way production builds it — a workflow
+    run plus a running phase — rather than by inserting into the legacy ``runs``
+    table, which no longer has a writer and which this guard no longer reads.
+    """
     pid = ProjectId(uuid4())
     cfg = make_project_config()
     backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
-    backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
+    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     dl = Path(deployment.cache.dir) / "osm" / "extract.bin"
     dl.parent.mkdir(parents=True, exist_ok=True)
     dl.write_bytes(b"osm")
 
     app = create_app(backend, reconcile_at_startup=False)
     app.state.deployment = deployment
+    attach_workflow_plane(app, tmp_path)
+    open_running_data_preparation(app.state.control_plane, pid)
+
     response = TestClient(app).post("/api/v1/system/reset")
     assert response.status_code == 409, response.text
+    # The 409 names the workflow rather than claiming "a run is in progress".
+    assert "workflow" in response.json()["detail"]
     # Guard fired BEFORE any deletion or fs clear.
     assert backend.project_config.get_project(pid).id == pid
     assert dl.exists()
@@ -565,27 +579,28 @@ def test_delete_all_indicator_results_clears_every_project(
 
 
 @pytest.mark.integration
-def test_delete_all_indicator_results_blocked_by_in_flight(
-    backend: DuckdbBackend, tmp_path: Path
+def test_delete_all_indicator_results_blocked_by_live_workflow(
+    backend: DuckdbBackend, deployment: DeploymentConfig, tmp_path: Path
 ) -> None:
+    """A workflow on ANY project refuses the cross-project results wipe.
+
+    Exercised through the route, because that is where the guard lives now: the
+    question "is anything running?" is answered from the control plane, which
+    the storage backend deliberately cannot see (ADR 0003 D4).
+    """
     pid = _seed_project_with_results(backend, tmp_path, codename="rc")
     other = ProjectId(uuid4())
     cfg = make_project_config(codename="busy")
     backend.project_config.save_intent(other, cfg)
-    snap = backend.project_config.create_snapshot(
-        other, cfg, source="api", code_version="t"
-    )
-    backend.run.open_run(
-        project_id=other,
-        config_snapshot_id=snap.id,
-        kind="indicator_computation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    with pytest.raises(ProjectInUseError):
-        backend.delete_all_indicator_results()
+    backend.project_config.create_snapshot(other, cfg, source="api", code_version="t")
+
+    app = create_app(backend, reconcile_at_startup=False)
+    app.state.deployment = deployment
+    attach_workflow_plane(app, tmp_path)
+    open_running_data_preparation(app.state.control_plane, other)
+
+    response = TestClient(app).delete("/api/v1/system/indicator-results")
+    assert response.status_code == 409, response.text
     # Results untouched — guard fired first.
     pb = backend.open_project_backend(pid)
     assert pb.indicator_result.find_current_succeeded_result_set(

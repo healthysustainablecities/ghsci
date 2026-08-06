@@ -391,7 +391,7 @@
           "projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight, ``403`` if it is a built-in example fixture (those are seeded +\nreconciled by the server and can't be removed). The backend orchestrates the\ncross-tier + filesystem cleanup.\n\nThe fixture guard lives HERE, not in ``backend.delete_project`` \u2014 factory\nreset (``delete_all_projects``) and the startup reconcile's dedupe both call\nthe backend method directly and MUST still be able to remove the example.",
+        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database, ``403`` if it is a\nbuilt-in example fixture (those are seeded + reconciled by the server and\ncan't be removed). The backend orchestrates the cross-tier + filesystem\ncleanup.\n\nThe fixture guard lives HERE, not in ``backend.delete_project`` \u2014 the startup\nreconcile's dedupe calls the backend method directly and MUST still be able\nto remove the example.",
         "operationId": "delete_project_api_v1_projects__project_id__delete",
         "parameters": [
           {
@@ -428,7 +428,7 @@
           "projects"
         ],
         "summary": "Reset Project",
-        "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts and the project's runs/tasks, leaving\nthe project identity, draft, and config snapshots so a re-apply rebuilds it\nfrom scratch. The data-only counterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight. The backend orchestrates the cross-tier + filesystem wipe.",
+        "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts and the project's runs/tasks, leaving\nthe project identity, draft, and config snapshots so a re-apply rebuilds it\nfrom scratch. The data-only counterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database. The backend\norchestrates the cross-tier + filesystem wipe.",
         "operationId": "reset_project_api_v1_projects__project_id__reset_post",
         "parameters": [
           {
@@ -1419,7 +1419,7 @@
           "indicator-results"
         ],
         "summary": "Delete Indicator Results",
-        "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u2192 Maintenance).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in\nflight. No-op (still ``204``) when the project has no results.",
+        "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u2192 Maintenance).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running. No-op (still ``204``) when the project has no results.",
         "operationId": "delete_indicator_results_api_v1_projects__project_id__indicator_results_delete",
         "parameters": [
           {
@@ -2060,7 +2060,7 @@
           "system"
         ],
         "summary": "Clear Download Cache",
-        "description": "Clear the cross-project Tier-1 download cache (OSM extracts, population\nrasters, GTFS, geocoding). Forces a fresh re-download on the next apply.\n``204`` on success, ``409`` if any run is in flight. Irreversible.",
+        "description": "Clear the cross-project Tier-1 download cache (OSM extracts, population\nrasters, GTFS, geocoding). Forces a fresh re-download on the next apply.\n``204`` on success, ``409`` if any workflow is live. Irreversible.",
         "operationId": "clear_download_cache_api_v1_system_cache_delete",
         "responses": {
           "204": {
@@ -2075,7 +2075,7 @@
           "system"
         ],
         "summary": "Clear Scratch",
-        "description": "Clear temporary/scratch files (orphaned run staging + worker logs). No\ncanonical data lost. ``204`` on success, ``409`` if any run is in flight.",
+        "description": "Clear temporary/scratch files (orphaned run staging + worker logs). No\ncanonical data lost. ``204`` on success, ``409`` if any workflow is live.",
         "operationId": "clear_scratch_api_v1_system_scratch_delete",
         "responses": {
           "204": {
@@ -2090,7 +2090,7 @@
           "system"
         ],
         "summary": "Clear All Indicator Results",
-        "description": "Delete ALL indicator results across every project (features + config kept).\nLets you recompute indicators system-wide without re-ingesting. ``204`` on\nsuccess, ``409`` if any run is in flight.",
+        "description": "Delete ALL indicator results across every project (features + config kept).\nLets you recompute indicators system-wide without re-ingesting. ``204`` on\nsuccess, ``409`` if any workflow is live.",
         "operationId": "clear_all_indicator_results_api_v1_system_indicator_results_delete",
         "responses": {
           "204": {
@@ -2105,7 +2105,7 @@
           "system"
         ],
         "summary": "Factory Reset",
-        "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage), and re-seed built-in examples unless the body opts out.\nPhysical deletion of the global DB file is the separate offline command.\n\n``204`` on success; ``409`` if a run is in flight; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).",
+        "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage), and re-seed built-in examples unless the body opts out.\nPhysical deletion of the global DB file is the separate offline command.\n\n``204`` on success; ``409`` if any workflow is live; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).",
         "operationId": "factory_reset_api_v1_system_reset_post",
         "requestBody": {
           "content": {

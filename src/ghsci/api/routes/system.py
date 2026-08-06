@@ -4,10 +4,10 @@ Settings → Maintenance back-end. Routes stay thin: they resolve the backend +
 (optional) deployment off ``app.state`` and delegate to ``maintenance_service``.
 
 Every mutation refuses with **409** (``ProjectInUseError`` → ``project_in_use_handler``)
-while *any* run is in flight — clearing the shared download cache or scratch out from
+while *any* workflow is live — clearing the shared download cache or scratch out from
 under a running apply, or factory-resetting mid-run, would corrupt state. The guard is
-``RunRepository.find_any_in_flight``; ``factory_reset`` re-checks it inside the backend
-for defence-in-depth.
+``api.project_db.assert_not_busy`` with no project id, i.e. the system-wide question
+asked of the control plane.
 
 Per-project "reset data" is **not** here — it lives next to ``delete_project`` in
 ``routes/projects.py`` (it is project-scoped, ``POST /projects/{id}/reset``).
@@ -26,8 +26,8 @@ from ghsci.api import maintenance_service
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import MaintenanceCleanupError
 from ghsci.api.maintenance_service import StorageUsage
+from ghsci.api.project_db import assert_not_busy
 from ghsci.storage.interfaces.backend import GlobalBackend
-from ghsci.storage.interfaces.project_config import ProjectInUseError
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
@@ -40,20 +40,6 @@ def _deployment(request: Request) -> Any:
 
 def _plane(request: Request) -> Any | None:
     return getattr(request.app.state, "control_plane", None)
-
-
-def _guard_no_runs_in_flight(backend: GlobalBackend, plane: Any | None = None) -> None:
-    """Raise ``ProjectInUseError`` (→ 409) if any run is in flight, so a
-    system-wide cleanup never runs concurrently with live work. Checks both
-    the frozen legacy ledger and the workflow control plane — workflow phases
-    never create legacy run rows, so the ledger alone is blind to them."""
-    inflight = backend.run.find_any_in_flight()
-    if inflight is not None:
-        raise ProjectInUseError(str(inflight.project_id))
-    if plane is not None:
-        active = plane.workflow.list_non_terminal_workflows()
-        if active:
-            raise ProjectInUseError(str(active[0].project_id))
 
 
 class AdmissionState(BaseModel):
@@ -115,13 +101,12 @@ def get_storage_usage(request: Request) -> StorageUsage:
 async def clear_download_cache(request: Request) -> Response:
     """Clear the cross-project Tier-1 download cache (OSM extracts, population
     rasters, GTFS, geocoding). Forces a fresh re-download on the next apply.
-    ``204`` on success, ``409`` if any run is in flight. Irreversible."""
-    backend = request.app.state.backend
-    # Gate the DB in-flight guard only; the filesystem clear is not DB work and
-    # must not hold a DB execution slot.
-    await get_db_gate(request).run(
-        lambda: _guard_no_runs_in_flight(backend, _plane(request)), label="system:guard"
-    )
+    ``204`` on success, ``409`` if any workflow is live. Irreversible."""
+    # No DB gate: neither half of this touches DuckDB any more. The guard reads
+    # the SQLite control plane and the clear is filesystem work, so spending a
+    # DuckDB execution slot on it would only let a wedged DuckDB block a cleanup
+    # that never opens it.
+    assert_not_busy(request)
     maintenance_service.clear_downloads(_deployment(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -129,11 +114,8 @@ async def clear_download_cache(request: Request) -> Response:
 @router.delete("/scratch", status_code=status.HTTP_204_NO_CONTENT)
 async def clear_scratch(request: Request) -> Response:
     """Clear temporary/scratch files (orphaned run staging + worker logs). No
-    canonical data lost. ``204`` on success, ``409`` if any run is in flight."""
-    backend = request.app.state.backend
-    await get_db_gate(request).run(
-        lambda: _guard_no_runs_in_flight(backend, _plane(request)), label="system:guard"
-    )
+    canonical data lost. ``204`` on success, ``409`` if any workflow is live."""
+    assert_not_busy(request)  # SQLite-only; no DB gate (see clear_download_cache)
     maintenance_service.clear_scratch(_deployment(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -142,11 +124,11 @@ async def clear_scratch(request: Request) -> Response:
 async def clear_all_indicator_results(request: Request) -> Response:
     """Delete ALL indicator results across every project (features + config kept).
     Lets you recompute indicators system-wide without re-ingesting. ``204`` on
-    success, ``409`` if any run is in flight."""
+    success, ``409`` if any workflow is live."""
     backend = request.app.state.backend
 
     def _clear() -> None:
-        _guard_no_runs_in_flight(backend, _plane(request))  # under the slot
+        assert_not_busy(request)  # under the slot
         backend.delete_all_indicator_results()
         plane = _plane(request)
         if plane is not None:
@@ -184,7 +166,7 @@ async def factory_reset(
     DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
     Physical deletion of the global DB file is the separate offline command.
 
-    ``204`` on success; ``409`` if a run is in flight; ``409``
+    ``204`` on success; ``409`` if any workflow is live; ``409``
     ``maintenance_unsafe_configuration`` if a target fails path validation (no state
     changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
     (partially complete, safe to retry). Idempotent.
@@ -211,7 +193,7 @@ async def factory_reset(
     async with coordinator.exclusive():
         # Phase 1 — DB gate: in-flight guard + logical purge, then release the gate.
         def _guarded_purge() -> None:
-            _guard_no_runs_in_flight(backend, _plane(request))  # under the slot
+            assert_not_busy(request)  # under the slot
             backend.purge_global_state()
 
         await gate.run(_guarded_purge, label="system:purge-global-state")

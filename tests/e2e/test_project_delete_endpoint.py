@@ -13,6 +13,10 @@ from ghsci.settings.examples import LAS_PALMAS_EXAMPLE_CODENAME
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    open_running_data_preparation,
+)
 
 
 @pytest.mark.e2e
@@ -67,23 +71,25 @@ def test_delete_unknown_project_returns_404(tmp_path: Path) -> None:
 
 @pytest.mark.e2e
 def test_delete_in_flight_project_returns_409(tmp_path: Path) -> None:
+    """A live workflow refuses the delete — and the project survives it.
+
+    The blocking state used to be a hand-written ``pending`` row in the legacy
+    ``runs`` table; nothing has written that table since the workflow cutover,
+    so it tested a refusal production could no longer produce on purpose (only
+    by accident, from a stale row, which is the bug this replaced).
+    """
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
         pid = ProjectId(uuid4())
         cfg = make_project_config()
         backend.project_config.save_intent(pid, cfg)
-        snap = backend.project_config.create_snapshot(
-            pid, cfg, source="api", code_version="t"
-        )
-        backend.run.open_run(
-            project_id=pid,
-            config_snapshot_id=snap.id,
-            kind="data_preparation",
-            intent_json={},
-            scenario_id=None,
-            created_by="t",
-            code_version="t",
-        )
-        resp = client.delete(f"/api/v1/projects/{pid}")
+        backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+        app = create_app(backend)
+        attach_workflow_plane(app, tmp_path)
+        open_running_data_preparation(app.state.control_plane, pid)
+
+        resp = TestClient(app).delete(f"/api/v1/projects/{pid}")
         assert resp.status_code == 409
         assert resp.json()["code"] == "conflict"
+        assert "workflow" in resp.json()["detail"]
+        # Refused before anything was mutated, so the retry is a retry.
+        assert backend.project_config.get_project(pid).id == pid
