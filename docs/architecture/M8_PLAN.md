@@ -3,7 +3,6 @@
 **Goal.** Ship the OSM data family: a single multi-step `OsmLoader` that lands raw PBF in Standardized GeoParquet, plus three downstream loaders (`PoiLoader`, `NetworkLoader`, `OpenSpaceLoader`) that derive curated features from the Standardized data. Closes the operator workflow gap city2graph leaves open: AOI in, ingested out — operator can supply a PBF or let M8 fetch the smallest containing Geofabrik extract.
 
 **Inputs.**
-- Concept inventory: `M8_LEGACY_AUDIT.md`.
 - Architecture contracts: `05_DATA_PIPELINE.md` (Standardized contract, the "exactly one reprojection step" invariant), `12_ORCHESTRATION.md` (loader DAG topology), `M7_PLAN.md` + M7 review-loop fixes (the loader contract pattern this plan follows).
 - Library research: QuackOSM 0.17.1 (DuckDB-native PBF→GeoParquet, AOI auto-region, multithreaded), `openstreetmap/id-tagging-schema` (ISC, ~1,000+ presets, weekly updates), OSMnx 2.x (already pinned).
 
@@ -50,7 +49,7 @@ Industry-aligned design (Pelias categories, OpenPOIService `categories.yml`, Ope
 
 ## Two-mode fetch
 
-**Mode A — operator-supplied PBF** (M7 parity). `params.source_path` points at a local PBF; `fetch_raw` copies to `raw_dir`, sha256-fingerprints, returns RawAsset. Mirrors `GhsPopLoader.fetch_raw` exactly.
+**Mode A — operator-supplied PBF.** `params.source_path` points at a local PBF; `fetch_raw` copies to `raw_dir`, sha256-fingerprints, returns RawAsset. Mirrors `GhsPopLoader.fetch_raw` exactly.
 
 **Mode B — AOI auto-fetch.** `params.source_path` is None; the loader reads the project AOI (from upstream `RegionLoader` result), calls QuackOSM's auto-region API to identify the smallest containing Geofabrik region, downloads the PBF over HTTPS with MD5 verification against the upstream `.md5` file, stages under `raw_dir/<sha256_prefix>/<region-snapshot>.osm.pbf`. Source URL + upstream MD5 + capture timestamp captured in `metadata_json`.
 
@@ -134,7 +133,7 @@ Each slice ships with tier 1+2+3 tests in the same PR per `15_TESTING.md`. Tier 
 
 - Create `NetworkLoader` upstream-of `["region", "osm"]`. Reads Standardized parquet (or re-reads the raw PBF — TBD per perf budget).
 - Use OSMnx `graph_from_polygon(..., network_type='walk', custom_filter=<pedestrian filter>)`.
-- Apply `consolidate_intersections(tolerance=...)` per legacy parity.
+- Apply `consolidate_intersections(tolerance=...)`.
 - Optional `connection_threshold` pruning (drop islands < N meters).
 - Multi-polygon iteration via `nx.compose` for AOIs with islands.
 - Persist as a serialized graph artifact (pickle/GraphML) referenced in lineage_json. NO pgRouting.

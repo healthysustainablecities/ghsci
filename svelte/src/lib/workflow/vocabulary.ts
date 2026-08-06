@@ -1,0 +1,161 @@
+// The one place any workflow enum meets a user.
+//
+// Three tables had grown over TWO axes that were being crushed into one:
+//
+//   run status  — what an execution did:  not_started · pending · blocked · ready ·
+//                 running · cancelling · succeeded · failed · cancelled · skipped
+//   freshness   — whether an OUTPUT is usable: unavailable · missing · current ·
+//                 stale · blocked, plus the component-level running · failed ·
+//                 incomplete carried by AnalysisComponentState
+//
+// Because both were labelled from one table, `current` had to be laundered into
+// the run-status space to get a word at all — that was `settledPhaseStatus`, a
+// third table whose only job was translation, and it is gone. Each caller now
+// labels the axis it actually holds. The axes deliberately keep different words
+// where they mean different things: a task that `succeeded` is "Complete" (an
+// event finished), while an output that is `current` is "Up to date" (a property
+// that can later stop being true).
+import type { components } from '$lib/api/schema';
+
+export type Condition = 'none' | 'ok' | 'busy' | 'attention' | 'error';
+
+/** Phase keys as users hear them. The noun and the gerund derive from ONE record
+ *  so they cannot drift — three spellings of "compute indicators" is how the
+ *  vocabularies multiplied in the first place. */
+export const PHASES = {
+	data_preparation: { name: 'Prepare data', active: 'Preparing data' },
+	indicator_computation: { name: 'Compute indicators', active: 'Computing indicators' },
+	report_generation: { name: 'Generate report', active: 'Generating report' }
+} as const;
+
+export function phaseName(phaseKey: string | null | undefined): string {
+	return PHASES[phaseKey as keyof typeof PHASES]?.name ?? '';
+}
+
+/** What a phase is doing right now. '' when nothing maps — callers that need a
+ *  fallback use `|| '…'` (NOT `??`: '' is not nullish, and that bug once rendered
+ *  a blank detail line under "Running…"). */
+export function phaseActivity(phaseKey: string | null | undefined): string {
+	return PHASES[phaseKey as keyof typeof PHASES]?.active ?? '';
+}
+
+/** What a data-preparation task builds, keyed by the loader's integration role —
+ *  the middle segment of a `provider.role.step|step` node_ref.
+ *
+ *  The inspector used to print the whole node_ref with its underscores swapped
+ *  for spaces, so the panel read "OpenStreetMap.Osm.Raw Fetch|Standardize To Ge…"
+ *  — the pipeline's addressing scheme, truncated. Provider and transformation
+ *  steps are how the orchestrator finds the loader; the role is the only part
+ *  that names the dataset the user is waiting for. */
+const DATASETS: Record<string, string> = {
+	gtfs: 'Transit schedules',
+	network: 'Street network',
+	open_space: 'Open space',
+	osm: 'OpenStreetMap extract',
+	poi: 'Points of interest',
+	population: 'Population',
+	raster_grid: 'Population grid',
+	region: 'Study region',
+	sample_points: 'Sample points'
+};
+
+/** The dataset a `loader_step` task produces. Unknown roles — a loader added
+ *  after this table, or the `custom` role provisioning uses — fall back to the
+ *  role itself, unpicked from snake_case: worse than a curated name, still a
+ *  readable one, and it never leaks the provider or the step chain. */
+export function datasetName(nodeRef: string): string {
+	const role = nodeRef.split('.')[1] ?? nodeRef;
+	return DATASETS[role] ?? sentenceCase(role);
+}
+
+/** `raster_grid` → `Raster grid`. Sentence case, not the CSS `capitalize` the
+ *  inspector used: that title-cases every word AND cannot restore a lost
+ *  capital, which is how "OpenStreetMap" would come back as "Openstreetmap". */
+export function sentenceCase(value: string): string {
+	const words = value.replaceAll('_', ' ').replaceAll('-', ' ').trim();
+	return words ? words[0].toUpperCase() + words.slice(1) : value;
+}
+
+const RUN_LABELS: Record<string, string> = {
+	not_started: 'Not started',
+	pending: 'Planned',
+	blocked: 'Waiting',
+	ready: 'Starting',
+	running: 'Running',
+	cancelling: 'Cancelling',
+	succeeded: 'Complete',
+	// "Stopped", not "Failed" — the toast and the failure banner on Analysis have
+	// always said stopped, while the table beside them said failed.
+	failed: 'Stopped',
+	cancelled: 'Cancelled',
+	skipped: 'Skipped'
+};
+
+const FRESHNESS_LABELS: Record<string, string> = {
+	unavailable: 'Not available',
+	missing: 'Not run',
+	current: 'Up to date',
+	stale: 'Out of date',
+	// Partially produced is not usable, and the user's question is the same one.
+	incomplete: 'Out of date',
+	blocked: 'Waiting',
+	running: 'Running',
+	failed: 'Stopped'
+};
+
+/** A run's or task's own status. */
+export function runLabel(status: string | null | undefined): string {
+	if (!status) return '';
+	return RUN_LABELS[status] ?? status;
+}
+
+/** Whether an output is usable — `PhaseSummary.freshness` and every
+ *  `AnalysisComponentState.status`, including `overall_status`. */
+export function freshnessLabel(status: string | null | undefined): string {
+	if (!status) return '';
+	return FRESHNESS_LABELS[status] ?? status;
+}
+
+const CONDITIONS: Record<string, Condition> = {
+	current: 'ok',
+	succeeded: 'ok',
+	running: 'busy',
+	ready: 'busy',
+	cancelling: 'busy',
+	failed: 'error',
+	stale: 'attention',
+	incomplete: 'attention',
+	blocked: 'attention',
+	cancelled: 'attention',
+	missing: 'none',
+	not_started: 'none',
+	pending: 'none',
+	skipped: 'none',
+	unavailable: 'none'
+};
+
+/** The semantic colour bucket for any member of either axis. The one replacement
+ *  for the three hand-rolled status-dot implementations. */
+export function statusCondition(status: string | null | undefined): Condition {
+	if (!status) return 'none';
+	return CONDITIONS[status] ?? 'none';
+}
+
+export type ReasonCode = components['schemas']['AnalysisComponentState']['reason_codes'][number];
+
+/** Why an output stopped being up to date. The API has always sent these; nothing
+ *  rendered them, so "Out of date" was a verdict with no cause attached. */
+export const REASONS: Record<ReasonCode, string> = {
+	missing_map_layers: 'The input layers have not been built yet',
+	missing_indicator_results: 'No indicator results have been computed yet',
+	settings_changed: 'A project setting changed',
+	region_changed: 'The study area changed',
+	population_source_changed: 'The population source changed',
+	indicator_settings_changed: 'The indicator settings changed',
+	upstream_output_changed: 'An earlier step produced new output',
+	previous_run_failed: 'The previous run stopped before finishing'
+};
+
+export function reasonText(code: string): string {
+	return REASONS[code as ReasonCode] ?? code;
+}

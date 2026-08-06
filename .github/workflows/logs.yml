@@ -1,0 +1,50 @@
+name: Collect logs
+# Dump the ghsci-api / ghsci-watchdog / ghsci-frontend-monitor journals as a downloadable
+# artifact. Runs on the self-hosted runner (which lives ON the server), so logs can be
+# pulled WITHOUT SSH. Trigger: Actions tab -> "Collect logs" -> Run workflow, or
+# `gh workflow run logs.yml -f since='2 hours ago'`. Download with `gh run download`.
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "journalctl --since (e.g. '2 hours ago' or '2026-07-13 21:00')"
+        default: "2 hours ago"
+      lines:
+        description: "max lines per unit"
+        default: "5000"
+
+jobs:
+  collect:
+    runs-on: [self-hosted, ghsci]
+    steps:
+      - name: Dump journals + service status
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/ghsci-logs"
+          mkdir -p "$out"
+          { echo "runner user: $(whoami)"; id; } > "$out/_runner.txt"
+          # ghsci-frontend-monitor logs the public synthetic check.
+          for u in ghsci-api ghsci-watchdog ghsci-frontend-monitor; do
+            # Try WITHOUT sudo first (works if the runner is in the systemd-journal/adm
+            # group), then non-interactive sudo (-n, never prompts). Note in the file if
+            # neither works so the fix is obvious.
+            if journalctl -u "$u" --since "${{ inputs.since }}" -n "${{ inputs.lines }}" --no-pager \
+                 > "$out/$u.log" 2>/dev/null && [ -s "$out/$u.log" ]; then
+              :
+            elif sudo -n journalctl -u "$u" --since "${{ inputs.since }}" -n "${{ inputs.lines }}" --no-pager \
+                 > "$out/$u.log" 2>>"$out/$u.log"; then
+              :
+            else
+              echo "Could not read $u journal. Fix: add the runner user to the systemd-journal" \
+                   "group (sudo usermod -aG systemd-journal $(whoami)) OR grant NOPASSWD journalctl." \
+                   > "$out/$u.log"
+            fi
+            systemctl status "$u" --no-pager -l -n 50 > "$out/$u.status.txt" 2>&1 || true
+          done
+          ls -la "$out"
+      - name: Upload logs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghsci-logs
+          path: ${{ runner.temp }}/ghsci-logs/
+          retention-days: 7

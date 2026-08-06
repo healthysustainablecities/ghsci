@@ -147,7 +147,11 @@ def make_run_event(
         eventTime=datetime.now(UTC).isoformat(),
         # ``Run`` validates runId is a UUID — ``RunId`` is one, so ``str()`` is safe.
         run=Run(runId=str(run_id), facets=facets),
-        job=Job(namespace=_NAMESPACE, name=f"apply.{project_id}", facets={}),
+        job=Job(
+            namespace=_NAMESPACE,
+            name=f"data_preparation.{project_id}",
+            facets={},
+        ),
         producer=producer,
     )
 
@@ -175,8 +179,8 @@ def build_lineage_emitter(
     can't honor raises rather than silently swapping in a buffer that loses events
     on process exit.
 
-    ``strict=False`` (apply worker subprocess): best-effort — lineage is
-    observability and a misconfig must NOT stop the apply, so any problem falls
+    ``strict=False`` (data-preparation worker subprocess): best-effort — lineage is
+    observability and a misconfig must NOT stop data preparation, so any problem falls
     back to a no-op emitter.
 
     The two callers deliberately differ on exactly this axis; the transport

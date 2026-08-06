@@ -11,13 +11,14 @@ export const settingsSections: SettingsSection[] = [
 	{ slug: 'population', label: 'Population' },
 	{ slug: 'osm', label: 'OSM Data' },
 	{ slug: 'network', label: 'Street Network' },
+	{ slug: 'open-space', label: 'Open space' },
 	{ slug: 'gtfs', label: 'Public transport' },
 	{ slug: 'indicators', label: 'Indicators' },
 	{ slug: 'config', label: 'Config (YAML)' },
 	{ slug: 'maintenance', label: 'Maintenance' }
 ];
 
-/** The route for a settings section. Every settings page lives at this path, so
- *  this is the single place the URL shape is encoded (used by the sidebar and by
- *  the readiness guidance that deep-links to a section). */
-export const settingsHref = (slug: string): string => `/settings/${slug}`;
+// The URL shape now lives in `lib/nav/paths.ts` (routes are project-scoped, so a
+// section path needs the project id). Re-exported here so existing importers of
+// `settingsHref` keep one import site.
+export { settingsHref } from '$lib/nav/paths';

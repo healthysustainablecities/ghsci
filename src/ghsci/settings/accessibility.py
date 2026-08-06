@@ -14,7 +14,7 @@ They configure the accessibility computation end-to-end:
   (taxonomy overlays). (Open space has a fixed legacy definition and takes no
   per-project taxonomy config — see ``loaders/builtins/open_space.py``.)
 
-The accessibility *indicator* knobs (routing radius, density buffer/formula,
+The accessibility *indicator* knobs (routing radius, density buffer,
 sample-point snap, access-score thresholds) are NOT here — they are per-indicator
 and live in ``ghsci.settings.indicators.IndicatorSettings`` (the
 ``project_config.indicators`` surface), validated against each indicator's
@@ -29,7 +29,11 @@ here.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, PositiveFloat
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat
+
+from ghsci.settings.threshold import Threshold
 
 _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
@@ -37,9 +41,12 @@ _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 class SamplePointsConfig(BaseModel):
     """Origin sampling along the street network (Layer-B intent).
 
-    Only applies under ``street_network.origin_model="street_sample_points"``;
-    the ``grid`` origin model places one origin per grid-cell centroid and
-    ignores these knobs."""
+    The per-edge knobs (``interval_m``, ``clip_to_grid_cells``,
+    ``dedup_coincident``, ``exclude_open_space``) apply only under
+    ``street_network.origin_model="street_sample_points"``; the ``grid`` origin
+    model places one origin per grid-cell centroid and ignores them.
+    ``origin_pop_threshold`` is NOT an edge knob — it filters origins by their
+    cell's population and applies under **both** origin models."""
 
     model_config = _CONFIG
 
@@ -51,15 +58,51 @@ class SamplePointsConfig(BaseModel):
 
     clip_to_grid_cells: bool = False
     """When ``True``, drop sample points that fall outside every grid cell.
-    Required for legacy parity when paired with ``region.buffer_m``: the
-    buffered network extends outside the urban polygon, and unclipped suburban
-    sample points corrupt within-city z-scores."""
+    Pair with ``region.buffer_m``: the buffered network extends outside the
+    urban polygon, and unclipped suburban sample points corrupt within-city
+    z-scores."""
 
     dedup_coincident: bool = False
     """When ``True``, drop geometrically-coincident sample points (the duplicate
     points emitted where several edges share a start node). Legacy GHSCI v0
     parity (``_07``'s ``DELETE … st_equals``); opt-in so the modern default
     keeps every interpolated point."""
+
+    exclude_open_space: bool = False
+    """When ``True``, drop sample points inside areas of open space (points on
+    paths *through* parks are not residential origins). Legacy GHSCI v0 parity
+    (``_07``'s ``DELETE … USING open_space_areas``), evaluated against v2's
+    public open-space features; opt-in like the other legacy filters."""
+
+    origin_pop_threshold: Threshold = Field(
+        default=Threshold(enabled=True, value=1.0, on_missing="drop"),
+        json_schema_extra={"x-ui": {"advanced": True}},
+    )
+    """Drop accessibility origins whose containing grid cell holds fewer than
+    ``value`` people — don't sample walkability where it is uncertain anyone
+    lives. Enabled at 1 person by default (the standard accessibility contract);
+    disable or retune for expert analyses. ``on_missing`` controls origins with no
+    population data (outside the grid / a cell with no population): defaults to
+    ``"drop"``, set ``"keep"`` to include them. Advanced setting."""
+
+
+class OpenSpaceConfig(BaseModel):
+    """Operator-facing open-space knobs. NOTE: the open-space *definition*
+    (which OSM features count, the public-access cascade) is fixed legacy and is
+    deliberately NOT configurable — the former ``open_space_overrides`` taxonomy
+    section was dropped for that reason. This section carries only the area
+    *filter*, not the definition."""
+
+    model_config = _CONFIG
+
+    threshold: Threshold = Field(
+        default=Threshold(),
+        title="Minimum public area",
+        json_schema_extra={"x-ui": {"advanced": True}},
+    )
+    """Drop open spaces whose public area (hectares) is below ``value``. Applied in
+    the ingestion Filter phase; off by default (keep every detected open space).
+    Advanced setting."""
 
 
 class PoiConfig(BaseModel):
@@ -81,3 +124,14 @@ class PoiConfig(BaseModel):
     id_presets_dir: str | None = None
     """Directory of vendored ``openstreetmap/id-tagging-schema`` presets for
     ``select_preset`` rules. ``None`` if no preset rules are used."""
+
+    conflation: Literal["evidence", "none"] = Field(
+        default="evidence",
+        json_schema_extra={"x-ui": {"advanced": True}},
+    )
+    """Duplicate handling for OSM destinations. ``evidence`` (default) merges
+    only provable same-venue twins (node-inside-polygon with compatible
+    names, exact name + identity signal, PTv2 platform↔stop_position pairs)
+    and flags unproven suspects — spatial proximity alone never deletes a
+    destination. ``none`` counts every matched OSM element raw (the legacy
+    v0 behaviour; useful for elementwise comparisons). Advanced setting."""

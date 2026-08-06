@@ -8,37 +8,111 @@ frontend-only ``lasPalmasExampleDraft()`` TypeScript copy suffered — it
 duplicated the Pydantic schema in TS and went stale, leaving an ``open_space``
 key in persisted drafts after the field was removed.)
 
-This is deliberately NOT the legacy-parity config in
-``scripts/run_las_palmas_apply.py`` — that is a different artifact (bundled
-local inputs + legacy-tuned knobs for v0 parity validation). The example here is
-the zero-setup web demo: a bbox region + auto-fetched population + modern
-defaults.
+The example is a **frozen, reproducible 2023-02-21 snapshot** of the published
+GHSCI Las Palmas study: the exact legacy analysis boundary and the exact dated
+OSM data ship as package data (``ghsci.bundled_data``), so "Open example →
+Explore" reproduces the published outputs rather than drifting with the map.
 """
 
 from __future__ import annotations
 
-from ghsci.settings.metadata import OSM_DATASET_METADATA
-from ghsci.settings.project_config import CountryReference, ProjectConfig
-from ghsci.settings.region import RegionFromBounds
+from ghsci.bundled_data import (
+    LAS_PALMAS_GTFS_ZIP,
+    LAS_PALMAS_OSM_PBF,
+    LAS_PALMAS_POP_TIF,
+    LAS_PALMAS_REGION_GEOJSON,
+    bundled_data_path,
+)
+from ghsci.settings.accessibility import SamplePointsConfig
+from ghsci.settings.metadata import (
+    GHS_POP_R2022A_DATASET_METADATA,
+    GTFS_GUAGUAS_2023_DATASET_METADATA,
+    OSM_LAS_PALMAS_20230221_DATASET_METADATA,
+)
+from ghsci.settings.project_config import (
+    CountryReference,
+    CRSReference,
+    ProjectConfig,
+)
+from ghsci.settings.region import RegionFromFile
 from ghsci.settings.sources import ProjectSources, SourceSelection
+from ghsci.settings.street_network import StreetNetworkConfig
 
 LAS_PALMAS_EXAMPLE_CODENAME = "las-palmas-example"
+
+#: The OSM snapshot date the whole example is frozen to: the bundled PBF is the
+#: legacy project's published 2023-02-21 extract, and the street network pins
+#: its Overpass query to the same instant (attic query), so network,
+#: destinations, and open space all describe the same map.
+LAS_PALMAS_SNAPSHOT_OVERPASS_DATE = "2023-02-21T00:00:00Z"
 
 
 def las_palmas_example_config(
     *, codename: str = LAS_PALMAS_EXAMPLE_CODENAME
 ) -> ProjectConfig:
-    """The bundled, apply-ready Las Palmas web example.
+    """The bundled, apply-ready Las Palmas web example — a frozen snapshot.
 
-    Region is an explicit lon/lat bbox (no geocode round-trip) and population
-    AUTO-FETCHES (GHSL GHS-POP, global coverage), so "Open example → Explore"
-    builds with zero setup. ``metric_crs`` is intentionally unset so the backend
-    auto-picks the region's local UTM zone (Las Palmas → EPSG:32628);
-    hardcoding it would carry over to a changed region and project into the
-    wrong zone. ``street_network`` / ``sample_points`` / ``accessibility`` /
-    ``poi`` all use their backend defaults (walking, simplify,
-    ``network_buffer_sum``, …) — identical to the values the old TS factory set
-    explicitly.
+    Reproducibility pins (all deliberate, all matching the published legacy
+    Las Palmas study):
+
+    - **Region** = the exact legacy ``urban_study_region`` polygon (municipal
+      boundary ∩ GHS urban centre, 62.99 km²), bundled as package data — not a
+      bbox. ``buffer_m=5000`` matches the buffered analysis extent of the
+      legacy run this example reproduces. It is an *edge-effect* buffer only:
+      origins are clipped back to the unbuffered region
+      (``SamplePointLoader.analysis_region_record_ref``), and the in-region
+      network is provably buffer-invariant (re-derived at 1600 m and 5000 m —
+      identical node set, edge set, and total length to 2 dp). A wider buffer
+      costs ingest time and buys edge fairness; it does not move the numbers.
+    - **OSM** = the legacy project's dated 2023-02-21 extract (bundled, Mode A
+      ``source_path``) — destinations/open space come from the same map the
+      published outputs used.
+    - **Street network** pins ``overpass_date`` to the same instant, so the
+      Overpass-built pedestrian graph matches the snapshot too (network parity
+      vs the published outputs is exact — verified 2026-07-06).
+    - **metric_crs = EPSG:5635** (the legacy analysis CRS) so buffers and areas
+      match the published geometry to the metre. A *new* project should leave
+      ``metric_crs`` unset (backend auto-picks the local UTM zone); this pin is
+      Las-Palmas-specific.
+
+    - **Population** = the same GHS-POP R2022A E2020 tile the published study
+      used (bundled, Mode A ``source_path``; SHA256-identical to the study's own
+      copy) — so the ~+7 % v2-vs-published gap is **not** a product difference.
+
+      It is a **cell-size mismatch with unrescaled counts** in the legacy chain.
+      Legacy warps the raster to the project CRS via
+      ``rasterio.warp.calculate_default_transform(...)`` with **no ``resolution=``
+      argument**, so GDAL picks its own output lattice: **104.63 m**, not the
+      source's 100 m. ``Resampling.nearest`` then hands each 104.63 m cell the
+      person-count of ONE 100 m pixel and never rescales it — every cell carries
+      the people of 10 000 m² while covering 10 948 m²::
+
+          10000 / 10947.58 = 0.9134   →   ~8.7 % of the population evaporates
+
+      v2 reads the raster natively (no warp) and carries each count intact, so it
+      keeps that population. **v2 is the more accurate side.**
+
+      Measured, not asserted: replaying legacy's own warp chain on the lattice
+      GDAL picks for it reproduces **98 %** of its published population grid
+      cell-for-cell (same cell, same integer count). The CRS change itself
+      cannot lose mass (Mollweide and EPSG:5635 are both equal-area; the warp
+      costs ~0.4 %).
+
+      The v2-side boundary artifact noted here previously (~+0.7 % above a true
+      zonal sum, because a pixel ≥10 % inside the region contributed fully) is
+      **fixed**: boundary cells are now weighted by a geodesic
+      ``analysis_region_overlap_fraction`` rather than admitted or rejected whole.
+      Regional population is a coverage-weighted estimate under a uniform-within-cell
+      allocation assumption.
+
+    - **Sample points** carry the published methodology's full filter set
+      (grid clip + coincident dedup + open-space exclusion; the population
+      threshold is already the backend default) — without them the origin
+      set runs ~27 % over the published 33.6k and every within-city z-score
+      (walkability) shifts. New projects keep the looser backend defaults;
+      these switches are part of the frozen-study reproduction.
+
+    ``accessibility`` / ``poi`` keep backend defaults.
     """
     return ProjectConfig(
         name="Las Palmas (example)",
@@ -46,23 +120,89 @@ def las_palmas_example_config(
         description="Example project — Las Palmas de Gran Canaria, Spain.",
         target_year=2026,
         country=CountryReference(code="ES"),
-        region=RegionFromBounds(bbox=(-15.47, 28.06, -15.33, 28.18)),
+        region=RegionFromFile(
+            path=bundled_data_path(LAS_PALMAS_REGION_GEOJSON),
+            buffer_m=5000.0,
+        ),
+        metric_crs=CRSReference(id="EPSG:5635"),
+        street_network=StreetNetworkConfig(
+            overpass_date=LAS_PALMAS_SNAPSHOT_OVERPASS_DATE,
+        ),
+        sample_points=SamplePointsConfig(
+            clip_to_grid_cells=True,
+            dedup_coincident=True,
+            exclude_open_space=True,
+        ),
         sources=ProjectSources(
-            # Auto-fetch population: GHSL is global, so the example applies with
-            # no upload and no country gate.
+            # Population: Mode A on the bundled GHS-POP R2022A tile — the
+            # published study's own product (see docstring for the
+            # resampling-loss note). Preset-less; explicit R2022A metadata.
             population=SourceSelection(
                 loader="raster_grid_loader",
-                preset="ghsl_ghs_pop_r2023a",
-                params={"fetch": {"provider": "ghsl"}},
+                preset=None,
+                params={
+                    "source_path": str(bundled_data_path(LAS_PALMAS_POP_TIF)),
+                    # Las Palmas is an island: the tile's NoData is ocean. GHS-POP is
+                    # a modelled population *count* surface whose NoData marks area
+                    # outside the modelled land grid — no residents, not unknown
+                    # residents — so it is sound to count it as zero. Preset-less
+                    # sources must say this themselves; the loader's default is
+                    # ``"error"`` precisely so nobody inherits the assumption by
+                    # accident. Cited: JRC GHSL Data Package 2023.
+                    "nodata_policy": "zero",
+                },
+                metadata=GHS_POP_R2022A_DATASET_METADATA,
             ),
-            # OSM is mandatory; download mode (``aoi_bbox`` is derived from the
-            # region at apply). ``osm_extract_source`` pins the provider for
-            # reproducibility; a preset-less source carries explicit metadata.
+            # OSM is mandatory; Mode A on the bundled dated extract — the
+            # uploads sandbox trusts exactly this file via
+            # ``bundled_data.example_asset_paths``. A preset-less source carries
+            # explicit metadata — the dated-snapshot record, not the generic OSM
+            # one, so the inventory dates and bounds THIS extract.
             osm=SourceSelection(
                 loader="osm_loader",
                 preset=None,
-                params={"osm_extract_source": "Geofabrik"},
-                metadata=OSM_DATASET_METADATA,
+                params={"source_path": str(bundled_data_path(LAS_PALMAS_OSM_PBF))},
+                metadata=OSM_LAS_PALMAS_20230221_DATASET_METADATA,
             ),
+            # GTFS: the published study's own Guaguas feed (bundled, retrieved
+            # 2023-02-22), reduced over the SAME temporal window as the legacy
+            # run — ``date_range`` = the legacy config's 20230405-20230605
+            # (end-exclusive), averaged over its weekday service dates, measured
+            # across legacy's 07:00-19:00 ``analysis_period``.
+            #
+            # The band is stated EXPLICITLY rather than hidden behind a named
+            # vocabulary member. 07:00-19:00 is one project's number, not a
+            # published standard (the TCQSM buckets are), so it belongs in this
+            # project's config, not in the shared ``gtfs_vocab`` taxonomy — and a
+            # reader sees the hours here instead of having to go look a name up.
+            # ``service_days`` is omitted: an explicit band defaults to Mon-Fri,
+            # which is exactly legacy's ``dow``.
+            #
+            # Two axes still differ from legacy and are NOT temporal, so they are
+            # deliberately left alone: the across-direction reduction (we take MIN
+            # per R5/OTP; legacy takes the mean — see ``legacy_no_direction_split``)
+            # and the single-date headway formula (gtfs-kit's mean gap between
+            # departures vs legacy's ``round(window_minutes / departures)``).
+            gtfs=[
+                SourceSelection(
+                    loader="gtfs_loader",
+                    preset=None,
+                    params={
+                        "source_path": str(bundled_data_path(LAS_PALMAS_GTFS_ZIP)),
+                        # A midweek Wednesday inside the window — the date the
+                        # preflight liveness checks run against. (The direction-split
+                        # probe is NOT single-date: it spans every analysis date.)
+                        "representative_date": "20230419",
+                        # LISTS, not tuples: ``SourceSelection.params`` is a JSON
+                        # blob (it round-trips through the immutable config
+                        # snapshot), and a tuple comes back as a list. Pydantic
+                        # coerces both into their declared tuple types at
+                        # loader-param validation.
+                        "date_range": ["20230405", "20230605"],
+                        "time_window": {"start": "07:00:00", "end": "19:00:00"},
+                    },
+                    metadata=GTFS_GUAGUAS_2023_DATASET_METADATA,
+                )
+            ],
         ),
     )

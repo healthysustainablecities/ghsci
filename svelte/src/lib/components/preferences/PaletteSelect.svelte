@@ -4,6 +4,11 @@
 	import { PALETTES, paletteRamp } from '$lib/components/explore/palettes';
 	import PaletteSwatches from '$lib/components/explore/PaletteSwatches.svelte';
 
+	// `class` overrides the grid so a narrow host — the layer panel's styling
+	// popover — can force a single column. The viewport breakpoints below are
+	// meaningless inside a 256px popover.
+	let { class: className }: { class?: string } = $props();
+
 	const selected = $derived(prefsStore.prefs.palette);
 	const classes = $derived(prefsStore.prefs.classification.classes);
 </script>
@@ -11,7 +16,7 @@
 <div
 	role="radiogroup"
 	aria-label="Choropleth palette"
-	class="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3"
+	class={className ?? 'grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3'}
 >
 	{#each PALETTES as p (p.id)}
 		{@const active = selected === p.id}

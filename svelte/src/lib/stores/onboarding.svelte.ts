@@ -3,18 +3,23 @@
 // effects. These are one-shot UI flags only; the getting-started CHECKLIST
 // PROGRESS is never stored here — it is derived from real project state every
 // render (see onboarding/signals.ts) so it can't drift.
+//
+// `checklistDismissed` is gone with the standalone checklist. The remaining setup
+// steps ARE the dashboard's state while setup is incomplete, and a message that
+// is the state of the surface must not be dismissible (see InlineMessage) —
+// dismissing the only path to a first result was a dead end.
 import { readJson, writeJson } from './_localStore';
 
 const KEY = 'ghsci_onboarding';
 
 type Flags = {
 	welcomeSeen: boolean;
-	checklistDismissed: boolean;
+	analysisTourSeen: boolean;
 };
 
 const DEFAULTS: Flags = {
 	welcomeSeen: false,
-	checklistDismissed: false
+	analysisTourSeen: false
 };
 
 export class OnboardingStore {
@@ -33,19 +38,21 @@ export class OnboardingStore {
 		this.persist();
 	}
 
-	/** The dashboard getting-started checklist has been collapsed by the user. */
-	get checklistDismissed(): boolean {
-		return this.flags.checklistDismissed;
+	/** The Analysis page tour has been opened at least once. Set when the tour is
+	 *  torn down, by Done or by Esc alike — opening it is what "seen" means, and
+	 *  a tour you abandoned halfway is not one you need offered as new. Only the
+	 *  Help menu's label reads this; the tour stays replayable either way. */
+	get analysisTourSeen(): boolean {
+		return this.flags.analysisTourSeen;
 	}
-	set checklistDismissed(v: boolean) {
-		this.flags.checklistDismissed = v;
+	set analysisTourSeen(v: boolean) {
+		this.flags.analysisTourSeen = v;
 		this.persist();
 	}
 
 	/** Re-open the onboarding surfaces (Help menu → "Getting started"). */
 	replay(): void {
 		this.flags.welcomeSeen = false;
-		this.flags.checklistDismissed = false;
 		this.persist();
 	}
 

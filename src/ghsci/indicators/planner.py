@@ -28,7 +28,7 @@ _log = logging.getLogger("ghsci.indicators.planner")
 
 
 class IndicatorRunArgs(BaseModel):
-    """Output of ``resolve_indicator_run_args`` (an ``indicator_only`` run)."""
+    """Output of ``resolve_indicator_run_args`` (an ``indicator_computation`` run)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -42,6 +42,47 @@ class IndicatorRunArgs(BaseModel):
     ``parameters_json``. Populated from ``project_config.indicators.overrides``
     (validated + merged over each indicator's parameter-model defaults). Empty
     for indicators that take only spec defaults."""
+    disabled_slugs: list[str] = Field(default_factory=list)
+    """Validated ``indicators.disabled`` (sorted). Threaded into the
+    orchestrator → resolver ``unavailable_upstreams`` invariant so a disabled
+    producer's frozen prior result_set is never consumed by a scheduled
+    consumer (optional inputs fall back to the absent container instead)."""
+
+
+def catalog_execution_order() -> tuple[str, ...]:
+    """Every registered indicator slug in execution (run) order.
+
+    Topological over ``IndicatorResultInput`` edges — a producer sorts before the
+    composites/rollups that consume it — via ``graphlib.TopologicalSorter``, which
+    yields predecessors before dependents (consistent with ``loaders/dag.py``). This
+    is the order the worker runs indicators in, and the order the UI displays them in.
+
+    Deliberately NOT memoised: tests register indicators dynamically and the topo
+    sort of the (small) catalog is sub-millisecond, so a cache would only risk
+    silently dropping a late-registered slug.
+    """
+    from ghsci.indicators.idl import IndicatorResultInput
+
+    specs_by_slug = {s.slug: s for s in indicator_registry.all_specs()}
+
+    def _deps(slug: str) -> set[str]:
+        # Only edges to registered indicators participate in the ordering; an input
+        # pointing at an unregistered slug can never be schedulable anyway.
+        return {
+            inp.dependency_indicator_slug
+            for inp in specs_by_slug[slug].inputs.values()
+            if isinstance(inp, IndicatorResultInput)
+            and inp.dependency_indicator_slug in specs_by_slug
+        }
+
+    sorter = graphlib.TopologicalSorter({slug: _deps(slug) for slug in specs_by_slug})
+    try:
+        return tuple(sorter.static_order())
+    except graphlib.CycleError as exc:
+        cycle = exc.args[1] if len(exc.args) > 1 else exc.args
+        raise UnresolvableConfigError(
+            f"indicator dependency cycle detected: {cycle}"
+        ) from exc
 
 
 def _resolve_schedulable_indicator_slugs(
@@ -50,6 +91,7 @@ def _resolve_schedulable_indicator_slugs(
     project_backend: Any,
     params_by_role: dict[str, dict[str, Any]] | None = None,
     network_mode: str | None = None,
+    disabled_slugs: set[str] | None = None,
 ) -> list[str]:
     """Filter the registered indicator catalog to those whose declared inputs
     are satisfiable in this run (see module docstring).
@@ -58,9 +100,18 @@ def _resolve_schedulable_indicator_slugs(
     composites strictly after their dependencies. Indicators whose inputs
     cannot be satisfied are omitted (not failed): scheduling an unrunnable
     indicator is a planner error to avoid, not a worker error to report.
+
+    ``disabled_slugs`` (``indicators.disabled``) are treated as unschedulable
+    *inside* the feasibility pass, so the cascade the config promises falls out
+    of the existing clause-c logic: a composite whose required dependency is
+    disabled (and has no other satisfaction path) drops out of the run instead
+    of failing at compute — and a disabled producer's *prior* result_set is not
+    a valid dependency target either (a composite must not keep consuming a
+    frozen result the project explicitly turned off).
     """
     from ghsci.indicators.idl import (
         AssetInput,
+        FeatureAttributeInput,
         FeatureInput,
         IndicatorResultInput,
         ObservationInput,
@@ -89,52 +140,40 @@ def _resolve_schedulable_indicator_slugs(
             if isinstance(instance_attr_key, str):
                 produced_observation_keys.add(instance_attr_key)
 
-    # Project state from prior applies. Reads are best-effort — missing
-    # list/list_attribute_keys methods are treated as "nothing prior".
-    available_feature_types: set[str] = set()
-    try:
-        for ft in project_backend.feature_type.list():
-            available_feature_types.add(ft.type_slug)
-    except (AttributeError, NotImplementedError):
-        pass
+    # Per-input lookups against prior project state are issued lazily inside
+    # the feasibility loop below — one short query per declared input via the
+    # protocol's existing read methods.
 
-    # Per-ObservationInput / per-IndicatorResultInput lookups against prior
-    # project state are issued lazily inside the feasibility loop below — one
-    # short query per declared input via the protocol's existing read methods.
+    disabled = disabled_slugs or set()
 
-    # ---- 2. Topo-sort indicator specs by IndicatorResultInput edges -
+    # ---- 2. Execution (topological) order over IndicatorResultInput edges -
 
     specs_by_slug = {s.slug: s for s in indicator_registry.all_specs()}
-
-    def _deps(slug: str) -> set[str]:
-        spec = specs_by_slug[slug]
-        # Only edges to registered indicators participate in the ordering; an
-        # input pointing at an unregistered slug fails the feasibility pass
-        # below (it can never be ``schedulable``).
-        return {
-            inp.dependency_indicator_slug
-            for inp in spec.inputs.values()
-            if isinstance(inp, IndicatorResultInput)
-            and inp.dependency_indicator_slug in specs_by_slug
-        }
-
-    # ``graphlib.TopologicalSorter({node: predecessors})`` yields nodes with
-    # predecessors before dependents — i.e. deps before the indicators that
-    # consume them — and raises ``CycleError`` on a dependency cycle (sync-time
-    # validation should already reject those; defend in depth). Consistent with
-    # ``loaders/dag.py``, which also uses stdlib ``graphlib``.
-    sorter = graphlib.TopologicalSorter({slug: _deps(slug) for slug in specs_by_slug})
-    try:
-        ordered: list[str] = list(sorter.static_order())
-    except graphlib.CycleError as exc:
-        cycle = exc.args[1] if len(exc.args) > 1 else exc.args
-        raise UnresolvableConfigError(
-            f"indicator dependency cycle detected: {cycle}"
-        ) from exc
+    ordered = list(catalog_execution_order())
 
     # ---- 3. Feasibility pass (in topo order) ----------------------
 
     schedulable: set[str] = set()
+
+    # Prior-state feature probe, cached per type (many slugs share the same
+    # feature inputs — network / sample_point / grid_cell). Probes actual
+    # current features, NOT ``feature_type`` rows: apply provisioning upserts
+    # every type row on each apply (including e.g. ``pt_stop`` in a no-GTFS
+    # project), so type presence says nothing about data presence.
+    _feature_presence: dict[str, bool] = {}
+
+    def _features_present_in_prior_state(feature_type_slug: str) -> bool:
+        cached = _feature_presence.get(feature_type_slug)
+        if cached is not None:
+            return cached
+        try:
+            present = bool(
+                project_backend.feature.exists_current_feature_type(feature_type_slug)
+            )
+        except (AttributeError, NotImplementedError):
+            present = False
+        _feature_presence[feature_type_slug] = present
+        return present
 
     def _feature_input_ok(inp: FeatureInput) -> bool:
         # An optional input (``required=False``) never blocks scheduling — its
@@ -142,9 +181,24 @@ def _resolve_schedulable_indicator_slugs(
         # ``pt_stop`` features); the kernel handles the empty set.
         if not inp.required:
             return True
-        return (
-            inp.feature_type_slug in produced_feature_types
-            or inp.feature_type_slug in available_feature_types
+        return inp.feature_type_slug in produced_feature_types or (
+            _features_present_in_prior_state(inp.feature_type_slug)
+        )
+
+    def _feature_attribute_input_ok(inp: FeatureAttributeInput) -> bool:
+        """Feasible exactly when its feature type is.
+
+        The attribute itself is not probed: an attribute like
+        ``analysis_region_overlap_fraction`` is stamped on *every* cell the loader
+        emits, so "grid_cell features exist" and "they carry the fraction" are the
+        same fact. If they somehow are not, the aggregation's own guard raises with a
+        precise message — far better than the planner silently dropping the indicator
+        from the run and leaving the operator to wonder why the city has no
+        population density."""
+        if not inp.required:
+            return True
+        return inp.feature_type_slug in produced_feature_types or (
+            _features_present_in_prior_state(inp.feature_type_slug)
         )
 
     def _observation_present_in_prior_state(
@@ -154,16 +208,14 @@ def _resolve_schedulable_indicator_slugs(
         (attribute_key, feature_type_slug). Treats repository errors as "not
         present" — better to under-schedule than crash the planner."""
         try:
-            rows = project_backend.observation.list_current_observations(
-                attribute_key=attribute_key,
-                feature_type_slug=feature_type_slug,
-                scenario_id=None,
-                # Presence probe only — fetch one row, not the whole table.
-                limit=1,
+            return bool(
+                project_backend.observation.exists_current_observation(
+                    attribute_key=attribute_key,
+                    feature_type_slug=feature_type_slug,
+                )
             )
         except (AttributeError, NotImplementedError):
             return False
-        return bool(rows)
 
     def _observation_input_ok(inp: ObservationInput) -> bool:
         if not inp.required:
@@ -195,6 +247,12 @@ def _resolve_schedulable_indicator_slugs(
     def _result_input_ok(inp: IndicatorResultInput) -> bool:
         if not inp.required:
             return True
+        # A disabled dependency is never a satisfaction path — not via this
+        # run (it won't be scheduled) and not via a prior result_set (the
+        # project turned the producer off; consuming its frozen output would
+        # silently mix a live composite with dead upstream data).
+        if inp.dependency_indicator_slug in disabled:
+            return False
         # Either the upstream is scheduled to run in this apply (clause c —
         # transitive feasibility), OR a current succeeded result_set already
         # exists from a prior apply (clause b — prior project state).
@@ -203,11 +261,15 @@ def _resolve_schedulable_indicator_slugs(
         return _upstream_result_present_in_prior_state(inp.dependency_indicator_slug)
 
     for slug in ordered:
+        if slug in disabled:
+            continue
         spec = specs_by_slug[slug]
         ok = True
         for alias, inp in spec.inputs.items():
             if isinstance(inp, FeatureInput):
                 ok = _feature_input_ok(inp)
+            elif isinstance(inp, FeatureAttributeInput):
+                ok = _feature_attribute_input_ok(inp)
             elif isinstance(inp, ObservationInput):
                 ok = _observation_input_ok(inp)
             elif isinstance(inp, IndicatorResultInput):
@@ -240,7 +302,7 @@ def resolve_indicator_run_args(
     project_config: Any,
     project_backend: Any,
 ) -> IndicatorRunArgs:
-    """Resolve the schedulable indicator set for an ``indicator_only`` run.
+    """Resolve the schedulable indicator set for an ``indicator_computation`` run.
 
     Pure read-only planning against **prior project state**: with no loaders in
     the run, ``_resolve_schedulable_indicator_slugs`` probes the project's
@@ -249,16 +311,18 @@ def resolve_indicator_run_args(
     produced. Callers must have verified an ingest succeeded (else the result
     is ``[]``).
     """
-    from ghsci.indicators.config import filter_disabled, indicator_params_by_slug
+    from ghsci.indicators.config import disabled_slugs, indicator_params_by_slug
 
+    disabled = disabled_slugs(project_config)
     slugs = _resolve_schedulable_indicator_slugs(
         loader_classes=[],
         project_backend=project_backend,
         params_by_role=None,
         network_mode=project_config.street_network.profile,
+        # ``indicators.disabled`` participates in feasibility (not a
+        # post-filter) so disabling a producer cascades to its dependents.
+        disabled_slugs=disabled,
     )
-    # Drop slugs the project turned off via ``indicators.disabled``.
-    slugs = filter_disabled(slugs, project_config)
     # Per-indicator parameter overrides (the indicator analogue of the loaders'
     # ``params_by_role``): each ``indicators.overrides[slug]`` is validated
     # against that indicator's parameter schema and merged over the model
@@ -268,10 +332,12 @@ def resolve_indicator_run_args(
         indicator_slugs=slugs,
         network_mode=project_config.street_network.profile,
         params_by_slug=params_by_slug,
+        disabled_slugs=sorted(disabled),
     )
 
 
 __all__ = [
     "IndicatorRunArgs",
+    "catalog_execution_order",
     "resolve_indicator_run_args",
 ]

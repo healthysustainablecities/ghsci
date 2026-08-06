@@ -57,7 +57,7 @@ def _open_run(backend: Any, pid: ProjectId) -> Any:
     return backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="api",

@@ -1,48 +1,39 @@
-"""``RasterGridLoader`` — general-purpose raster → grid_cell features.
+"""``RasterGridLoader`` — raster values → analysis-grid cells.
 
-Per-pixel vectorization of any raster (population, DEM, NDVI, LST,
-urban density, etc.) into ``grid_cell`` features whose geometry IS
-the raster pixel polygon, plus per-cell observations carrying the
-pixel's value.
-
-**Single responsibility**: turn raster pixels into spatially-aligned
-analytical cells. No artificial grid construction, no centroid
-sampling, no CRS-distortion alignment gap. Cells = pixels — the
-state-of-the-art pattern for raster-vector workflows in modern geo
-stacks (rasterstats, exactextract, rioxarray, gdal_polygonize).
+The loader supports raster-native pixels, an origin-anchored regular metric
+fishnet, and a registered content-addressed canonical lattice. All modes share
+the same source validation, decoded-value rules, NoData policy, and cell-write
+contract; metric and off-frame canonical redistribution share one
+coverage-fraction allocator.
 
 **What this loader does NOT do**:
 
 - Multi-tile mosaicking → out of scope; use a future utility that
   builds a single COG from tiles before passing to this loader.
-- Aggregation across pixels (zonal stats into upstream polygons that
-  AREN'T raster pixels) → out of scope; use a future
+- Aggregation directly into upstream administrative polygons → out of scope; use a future
   ``RasterZonalLoader`` (deferred) or call ``exactextract``
   directly.
-- Tessellate a region into synthetic cells unrelated to a raster (admin
-  grids, sample-point bins, visualization grids) → out of scope; this
-  loader's cells ARE raster pixels.
-
-The loader emits ``grid_cell`` features keyed by the raster's
-``(row, col)`` pixel coordinates, so re-applies retire-and-replace
-cleanly across runs.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from ghsci.loaders.builtins import _upstreams
-from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
-from ghsci.loaders.builtins._raster_grid_core import iterate_pixels
-from ghsci.loaders.builtins._raster_grid_legacy import (
-    emit_metric_regular_grid,
-    emit_reprojected_pixel_grid,
+from ghsci.loaders.builtins._grid_registry import get_grid, registered_grids
+from ghsci.loaders.builtins._population_dataset_registry import (
+    get_population_dataset,
 )
+from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
+from ghsci.loaders.builtins._raster_grid_canonical import emit_canonical_grid
+from ghsci.loaders.builtins._raster_grid_core import iterate_pixels_vectorized
+from ghsci.loaders.builtins._raster_grid_strategies import emit_metric_regular_grid
 from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -50,22 +41,19 @@ from ghsci.loaders.types import (
     ExternalFileReport,
     LoaderContext,
 )
+from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import FeatureId, FeatureTypeId
+from ghsci.storage.interfaces.feature import FeatureWrite
+
+_LOG = logging.getLogger("ghsci.loaders.raster_grid")
 
 
 class RasterGridLoaderParams(BaseModel):
     """Validated input for ``RasterGridLoader``.
 
-    Three-step pipeline driven by the parameters:
-
-      1. **Read raster** at ``source_path``, selecting ``band``.
-      2. **Clip to upstream region** — only pixels whose intersection
-         with the region polygon meets ``min_intersection_pct``
-         survive (or all that intersect, if filter is None).
-      3. **Emit cells + observations** — each pixel becomes one
-         ``grid_cell`` feature (geometry = pixel polygon, reprojected
-         to EPSG:4326 for storage) plus one observation row carrying
-         the pixel value with the configured ``attribute_key``.
+    The selected ``grid_method`` defines cell geometry and identity. Every mode
+    emits EPSG:4326 ``grid_cell`` features plus numeric observations, with
+    analysis-boundary weighting stored separately from the full-cell value.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -102,12 +90,16 @@ class RasterGridLoaderParams(BaseModel):
     """``source_record_ref`` of the upstream region feature whose
     polygon clips the raster."""
 
-    relationship_region_record_ref: str | None = None
-    """Optional ``source_record_ref`` for the region relationship written for
-    emitted cells. When ``region_record_ref`` points at a buffered acquisition
-    polygon, this stays on ``project_region`` so downstream reporting can filter
-    results back to the unbuffered analysis region. ``None`` means "same as
-    ``region_record_ref``"."""
+    analysis_region_record_ref: str | None = None
+    """``source_record_ref`` of the **unbuffered analysis region** — the polygon that
+    defines what is analytically inside the study area.
+
+    Everything analytical is measured against it: each cell's
+    ``analysis_region_overlap_fraction``, the ``spatial_containment`` edge, and
+    therefore all regional grouping and population weighting. When
+    ``region_record_ref`` points at a buffered *acquisition* polygon (the normal
+    case), this stays on ``project_region``. ``None`` means "same as
+    ``region_record_ref``" — an unbuffered project."""
 
     band: int = 1
     """1-indexed raster band carrying the value to attribute. Most
@@ -127,8 +119,29 @@ class RasterGridLoaderParams(BaseModel):
 
     nodata: float | None = None
     """Override the raster's embedded NoData value. ``None``
-    (default) honours the raster's own metadata. Pixels at the
-    NoData value emit no observation row (no cell either)."""
+    (default) honours the raster's own metadata. What happens to a NoData pixel is
+    ``nodata_policy``'s decision, not this field's."""
+
+    nodata_policy: Literal["zero", "error", "missing"] = "error"
+    """What a NoData pixel *means* — a property of the **source product**, not a
+    universal rule. NoData can mark ocean or outside-model-coverage (no people there),
+    but it can equally mark missing or corrupted data (unknown people there), and those
+    are not the same claim.
+
+    - ``"error"`` (default, safe): a NoData pixel contributing to a cell with positive
+      analysis-region overlap fails ingestion. Forces the operator to state what their
+      raster's NoData means instead of inheriting a guess.
+    - ``"zero"``: NoData means zero population. Valid **only** where the product's
+      documentation says so — cite it in the preset. The shipped population presets
+      set this.
+    - ``"missing"``: NoData means unknown. The cell is emitted with a *null* population
+      observation, which makes the regional aggregate raise rather than quietly
+      understate itself.
+
+    Under ``"zero"`` and ``"missing"`` the cell is still **emitted**, with its
+    containment edge. Silently dropping it is not equivalent to a zero-population cell:
+    a dropped cell also vanishes from the choropleth, from the region's containment
+    descendants, and from the grid-grain density results."""
 
     pixel_inclusion: Literal["intersect", "centroid"] = "intersect"
     """How to decide which pixels are "in" the region.
@@ -145,128 +158,94 @@ class RasterGridLoaderParams(BaseModel):
     """
 
     min_intersection_pct: float | None = None
-    """When set (0.0–1.0), drop pixels whose region-intersection
-    covers less than this fraction of the pixel's area. Reproduces
-    the legacy ``ST_Area(intersection)/ST_Area(pixel) >= 0.1``
-    filter. Only meaningful when ``pixel_inclusion="intersect"``.
-    Each emitted cell carries
-    ``attributes_json["area_intersection_pct"]`` regardless of
-    whether the filter is active."""
+    """When set (0.0–1.0), drop pixels whose **acquisition**-region intersection covers
+    less than this fraction of the pixel's area. Only meaningful when
+    ``pixel_inclusion="intersect"``.
 
-    min_value_threshold: float | None = None
-    """When set, drop pixels whose value (after optional rounding,
-    see ``round_value``) is below the threshold. Default ``None``
-    keeps every valid pixel.
+    This is an *acquisition-side* filter — it decides which pixels are worth
+    vectorising at all — and it is **not** a boundary-weighting rule. Analytical
+    boundary treatment is fractional and automatic: every emitted cell carries
+    ``attributes_json["analysis_region_overlap_fraction"]`` and contributes its
+    population in proportion to it. Do not reach for this field expecting the old
+    all-or-nothing 10% membership test; that test is gone."""
 
-    Legacy GHS-POP parity: ``min_value_threshold=1.0`` (matches
-    ``pop_min_threshold: 1`` in legacy YAML — drops pixels with
-    population < 1 person)."""
+    threshold: Threshold = Threshold()
+    """Minimum-value filter on the cell's stamped value (the
+    ``attribute_key`` observation, e.g. ``population_total``). Applied in
+    the ingestion Filter phase (``loaders/filters.py``), NOT during the
+    pixel read — the grid is built complete, then sub-threshold cells are
+    dropped. ``enabled=False`` (default) keeps every cell."""
 
     round_value: bool = False
-    """When ``True``, emit ``round(raw)`` as the observation value
-    (and as the value compared against ``min_value_threshold``).
-    Default ``False`` (modern: emit raw float).
+    """Raster-pixel compatibility option. When ``True``, emit ``round(raw)``.
+    Other grid methods reject it because rounding before or after fractional
+    allocation changes conservation."""
 
-    Legacy GHS-POP parity: set ``True`` (matches legacy's
-    ``pop_est = round(raw_pixel_value)`` convention before the
-    threshold filter)."""
+    grid_method: Literal["raster_pixels", "metric_regular", "canonical"] = (
+        "raster_pixels"
+    )
+    """Grid construction strategy — how ``grid_cell`` features are derived from the
+    raster.
 
-    grid_method: Literal[
-        "raster_pixels", "metric_regular", "raster_pixels_in_target_crs"
-    ] = "raster_pixels"
-    """Grid construction strategy. Selects how grid_cell features are
-    derived from the raster.
+    ``"raster_pixels"`` (default): each raster pixel is one ``grid_cell``. Cells
+    inherit the raster's native tessellation (~100 m × ~88 m at 28° latitude for
+    GHS-POP in EPSG:54009 World Mollweide). One read pass, no separate grid
+    construction, exact pixel values — fast and lossless.
 
-    ``"raster_pixels"`` (default, modern v2): each raster pixel is one
-    ``grid_cell``. Cells inherit the raster's native tessellation —
-    typically ~100 m × ~88 m at 28° latitude for GHS-POP in
-    EPSG:54009 (World Mollweide). Architecturally simpler: one read
-    pass over the raster, no separate grid construction. Documented
-    in CLAUDE.md as the canonical v2 choice.
+    ``"metric_regular"``: build a regular ``grid_size_m × grid_size_m`` fishnet over
+    the region in a metric CRS, then assign each cell the **area-weighted** sum of
+    the raster pixels it covers. A uniform, mass-conserving analysis grid decoupled
+    from the raster's resolution — useful when you want square metric cells of a
+    fixed size, comparable across regions and rasters. Requires ``grid_size_m`` +
+    ``grid_crs``.
 
-    ``"metric_regular"`` (legacy GHSCI v0 parity): build a regular
-    ``grid_size_m × grid_size_m`` fishnet over the urban polygon in
-    the project's metric CRS, then assign population to each cell by
-    **area-weighted** sum of intersecting raster pixels. Reproduces
-    legacy ``_01_create_study_region.py``'s 100 m grid + legacy
-    ``_05_compile_grid.py``'s area-weighted population assignment.
+    NOTE: this does **not** reproduce the legacy GHSCI v0 grid, and an earlier version
+    of this docstring wrongly claimed it did. Legacy has **no area weighting anywhere**:
+    it warps the raster with ``Resampling.nearest`` onto a lattice GDAL chooses for it
+    (**104.63 m**, not 100 m — ``calculate_default_transform`` is called with no
+    ``resolution=``), so each cell inherits one source pixel's raw person-count and
+    ~8.7 % of the population is lost. Mass-conserving assignment is precisely how we
+    *differ* from legacy — see ``settings/examples.py``.
 
-    When to pick which:
-
-    - ``"raster_pixels"`` — modern, faster, fewer moving parts;
-      density indicators land ~6–17 % over legacy due to the tighter
-      pop × density correlation that legacy's metric grid produces.
-    - ``"metric_regular"`` — legacy-leaning parity for population-
-      weighted indicators (``pop_nh_*``, ``pop_walkability``).
-      Requires ``grid_size_m`` and ``grid_crs`` to be set. v2-side
-      fishnet origin (snap-to-grid_size_m), may diverge from
-      legacy's exact origin.
-
-    - ``"raster_pixels_in_target_crs"`` — TRUE legacy GHSCI v0
-      mode. Reproject the raster to ``grid_crs`` via
-      ``rasterio.warp.reproject`` (nearest-neighbor) BEFORE
-      vectorizing pixels. This is exactly what
-      legacy ``_04_create_population_grid.py`` does via
-      ``gdal.Translate`` + ``raster2pgsql -t 1x1`` +
-      ``ST_ConvexHull(rast)``. Pixel origins are determined by the
-      raster reprojection grid (matches legacy exactly).
-      Requires ``grid_crs``; ``grid_size_m`` is ignored (the
-      reprojected raster's resolution is set by the reprojection
-      algorithm, not by an explicit cell size).
+    ``"canonical"``: allocate onto the registered, content-addressed lattice named by
+    ``active_grid_name`` (ADR 0002 — World Mollweide, 100 m for ``g1``). Unlike the other
+    two, cell identity is a property of the **earth**: ``cell_key`` survives a product
+    swap, a vintage bump and a CRS change, where ``px_{row}_{col}`` re-keys on all three.
+    Congruent sources take the exact integer block-sum path; other north-up sources take
+    the coverage-fraction path, with conservation and per-cell placement audits.
     """
+
+    active_grid_name: str | None = None
+    """Registry NAME of the canonical lattice (e.g. ``"g1_mollweide_100m"``). Required
+    by — and only valid for — ``grid_method="canonical"``.
+
+    Transport field: the value is owned by ``PopulationConfig`` and threaded here by the
+    resolver's ``model_dump()`` spread. It has to be declared even though the loader
+    could look it up itself, because ``RasterGridLoaderParams`` is ``extra="forbid"`` and
+    the spread would otherwise fail validation.
+
+    The name resolves to a ``GridDefinition`` whose ``grid_id`` digest is stamped on
+    every emitted cell, so the identity lives in the data rather than in a hash an
+    operator had to paste correctly."""
+
+    dataset_id: str | None = None
+    """Certified population product identity. Required for canonical mode."""
+
+    value_semantics: Literal["count", "density"] | None = None
+    """Meaning of the raster values. Allocated grids accept extensive counts only."""
 
     grid_size_m: float | None = None
-    """Cell size in metres, used only when
-    ``grid_method="metric_regular"``. Legacy GHSCI v0 default is
-    100 m. Reducing increases cell count (and runtime); 100 m matches
-    the legacy 25-city study's reported counts."""
+    """Cell size in metres for ``grid_method="metric_regular"`` (ignored otherwise).
+    Smaller = more cells (and runtime). 100 m is the common analysis default
+    (and the legacy GHSCI v0 default)."""
 
     grid_crs: str | None = None
-    """Metric CRS the fishnet grid is constructed in, used only when
-    ``grid_method="metric_regular"``. Should be an equal-area or
-    near-equal-area projection appropriate for the project's region.
-    Legacy GHSCI v0 picks per-region (e.g. EPSG:5635 for European
-    cities). When unset in ``"metric_regular"`` mode, the loader
-    falls back to the project's ``ProjectConfig.metric_crs``."""
-
-    resampling_method: Literal[
-        "nearest", "average", "bilinear", "cubic", "sum", "med", "mode"
-    ] = "nearest"
-    """``rasterio.warp.Resampling`` algorithm used when
-    ``grid_method="raster_pixels_in_target_crs"`` reprojects the
-    raster into ``grid_crs``. Ignored for the other ``grid_method``
-    values (which don't reproject the raster itself).
-
-    - ``"nearest"`` (default): each output pixel snaps to the closest
-      input pixel's value. Fast; preserves discrete classifications
-      (land-cover, categorical rasters). For continuous-value rasters
-      like population, can concentrate / de-concentrate dense pixels
-      depending on alignment — observed +8.9% on max cell-density vs
-      legacy on Las Palmas.
-
-    - ``"average"`` (smoother): each output pixel is the area-weighted
-      mean of overlapping input pixels. Smooths the dense tail —
-      reduces the high-density-cell over-count that drives
-      pop_nh_pop_density divergence. Closer to legacy's PostGIS
-      ``ST_SummaryStats(rast).sum`` behaviour when paired with
-      density-per-area normalisation.
-
-    - ``"sum"`` (raster sum): per-output-pixel sum of overlapping
-      inputs. Use for raw counts (pop totals) when target resolution
-      is COARSER than source.
-
-    - ``"bilinear"`` / ``"cubic"``: spatial interpolation for
-      smooth-surface rasters (elevation, NDVI).
-
-    - ``"med"`` / ``"mode"``: robust to outliers (medians / most-
-      common values).
-
-    For population (GHS-POP, WorldPop), ``"average"`` is closest to
-    legacy on Las Palmas (eliminates the +9% dense-tail bias).
-    Default kept at ``"nearest"`` for backward-compat and because
-    population at same source-to-target resolution rarely needs
-    smoothing.
-    """
+    """Metric CRS the ``metric_regular`` fishnet is built in (ignored otherwise).
+    Optional: when unset, the region's auto-picked local UTM zone is used
+    (``resolve_metric_crs`` — the same fallback every other derived layer uses).
+    Set an equal-area / near-equal-area projection to override. (Distinct from
+    ``SamplePointLoaderParams.grid_crs``, which is the CRS the cells are *stored*
+    in.)"""
 
     validate_as_cog: bool = True
     """When ``True`` (default), validate the source raster is a
@@ -285,6 +264,11 @@ class RasterGridLoaderParams(BaseModel):
     by default — issues warnings rather than rejecting older COG
     profiles)."""
 
+    stac_metadata: dict[str, Any] | None = None
+    """Optional authoritative STAC asset metadata. Canonical mode validates
+    its ``proj:`` and ``raster:`` extension fields against the opened raster.
+    Absence remains valid and is recorded as a provenance-completeness warning."""
+
     @model_validator(mode="after")
     def _validate_source_or_fetch(self) -> RasterGridLoaderParams:
         # At least one source must be present. (Post-fetch BOTH are set — the
@@ -299,7 +283,7 @@ class RasterGridLoaderParams(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _validate_band_and_threshold(self) -> RasterGridLoaderParams:
+    def _validate_band_and_grid(self) -> RasterGridLoaderParams:
         if self.band < 1:
             raise ValueError(f"band must be >= 1; got {self.band!r}")
         if self.min_intersection_pct is not None and not (
@@ -320,31 +304,175 @@ class RasterGridLoaderParams(BaseModel):
                 raise ValueError(
                     "grid_method='metric_regular' requires grid_size_m "
                     f"to be a positive float; got {self.grid_size_m!r}. "
-                    "Legacy GHSCI v0 default is 100 m."
+                    "A common default is 100 m."
                 )
-            if self.grid_crs is None:
+            if self.value_semantics != "count":
                 raise ValueError(
-                    "grid_method='metric_regular' requires grid_crs "
-                    "to be set explicitly (an equal-area metric CRS "
-                    "appropriate for the project region; e.g. "
-                    "'EPSG:5635' for European cities)."
+                    "grid_method='metric_regular' requires value_semantics='count'; "
+                    "fractional sum is valid for extensive counts, not densities, "
+                    "continuous fields, or categories."
                 )
-        if self.grid_method == "raster_pixels_in_target_crs":
-            if self.grid_crs is None:
+            # grid_crs is optional: unset → the region's auto-picked local UTM
+            # zone (resolve_metric_crs), matching every other derived layer.
+            if self.round_value:
                 raise ValueError(
-                    "grid_method='raster_pixels_in_target_crs' requires "
-                    "grid_crs to be set explicitly. "
-                    "Legacy GHSCI v0 uses an equal-area metric CRS "
-                    "(e.g. 'EPSG:5635' for European cities)."
+                    "grid_method='metric_regular' does not support round_value=True: "
+                    "rounding source pixels before fractional allocation changes the "
+                    "conserved total."
                 )
+            if (
+                self.pixel_inclusion != "intersect"
+                or self.min_intersection_pct is not None
+            ):
+                raise ValueError(
+                    "pixel_inclusion/min_intersection_pct apply only to "
+                    "grid_method='raster_pixels'; metric_regular fishnet membership is "
+                    "defined by its complete lattice."
+                )
+        if self.grid_method == "canonical":
+            if self.active_grid_name is None:
+                raise ValueError(
+                    "grid_method='canonical' requires active_grid_name — the name of the "
+                    f"lattice to allocate onto. Registered: {sorted(registered_grids())}."
+                )
+            # Fail at config time, not after the raster read: an unknown name is a typo
+            # or a rolled-back registry, and either way there is nothing to allocate to.
+            # KeyError would escape pydantic uncaught — it only wraps ValueError.
+            try:
+                get_grid(self.active_grid_name)
+            except KeyError as exc:
+                raise ValueError(str(exc.args[0])) from None
+            if self.threshold.enabled:
+                raise ValueError(
+                    "grid_method='canonical' does not support an ingestion threshold. "
+                    "Canonical feature content is required to be dataset-independent, so "
+                    "the cell value is not stamped into attributes_json — the Filter "
+                    "phase would find nothing to compare and silently fall back to its "
+                    "on_missing policy instead of thresholding. Curated canonical grids "
+                    "are complete by contract; filter for VISUALISATION downstream "
+                    "(settings.population.threshold)."
+                )
+            if self.dataset_id is None:
+                raise ValueError(
+                    "grid_method='canonical' requires dataset_id from a certified preset "
+                    "or an explicit 'custom:<content-digest>' operator declaration."
+                )
+            try:
+                certification = get_population_dataset(self.dataset_id)
+            except KeyError as exc:
+                raise ValueError(str(exc.args[0])) from None
+            if self.value_semantics != "count":
+                raise ValueError(
+                    "grid_method='canonical' Phase 2 requires "
+                    f"value_semantics='count'; got {self.value_semantics!r}. Density "
+                    "requires a governed denominator surface and is deferred."
+                )
+            if certification.value_semantics != self.value_semantics:
+                raise ValueError(
+                    f"dataset {self.dataset_id!r} is certified as "
+                    f"{certification.value_semantics!r}, not {self.value_semantics!r}."
+                )
+            if certification.certification_kind == "builtin":
+                if self.band not in certification.allowed_bands:
+                    raise ValueError(
+                        f"dataset {self.dataset_id!r} permits bands "
+                        f"{certification.allowed_bands}, got band={self.band}."
+                    )
+                if self.nodata_policy != certification.nodata_policy:
+                    raise ValueError(
+                        f"dataset {self.dataset_id!r} certifies "
+                        f"nodata_policy={certification.nodata_policy!r}; got "
+                        f"{self.nodata_policy!r}."
+                    )
+            if self.round_value:
+                raise ValueError(
+                    "grid_method='canonical' does not support round_value=True: "
+                    "post-allocation rounding breaks population conservation."
+                )
+            if (
+                self.pixel_inclusion != "intersect"
+                or self.min_intersection_pct is not None
+            ):
+                raise ValueError(
+                    "grid_method='canonical' requires pixel_inclusion='intersect' and "
+                    "min_intersection_pct=None; canonical lattice membership is complete."
+                )
+            if self.grid_size_m is not None or self.grid_crs is not None:
+                raise ValueError(
+                    "grid_size_m/grid_crs are not valid for grid_method='canonical'; "
+                    "the registered grid owns its CRS and grain."
+                )
+        elif self.active_grid_name is not None:
+            raise ValueError(
+                f"active_grid_name={self.active_grid_name!r} is set but "
+                f"grid_method={self.grid_method!r} ignores it. Set "
+                "grid_method='canonical' to allocate onto that lattice, or drop "
+                "active_grid_name — a silently ignored grid name is how a project ends up "
+                "believing it is on the canonical grid when it is not."
+            )
+        elif self.stac_metadata is not None:
+            raise ValueError(
+                "stac_metadata is currently validated and persisted only by "
+                "grid_method='canonical'; providing it to another mode would silently "
+                "discard authoritative provenance."
+            )
         return self
+
+
+def _raster_spatial_metadata(source_path: str) -> dict[str, Any]:
+    """STAC-shaped footprint keys for the raw-zone inventory row.
+
+    Per ``05_DATA_PIPELINE.md`` "Per-asset metadata (STAC alignment)", the
+    ``crs`` / ``bbox`` / ``gsd`` / ``resolution`` template lives on
+    ``file_asset.metadata_json`` — so recording it here is a data change, not
+    a schema change, and the Data page can show the raster's footprint
+    without re-opening the file.
+
+    ``bbox`` is emitted in EPSG:4326 because that is both the STAC contract
+    and what MapLibre can draw; a footprint in native metres would be
+    unusable. Best-effort throughout: an unreadable or headerless raster must
+    still get an inventory row, so every failure yields ``{}``.
+    """
+    import math
+
+    try:
+        import rasterio
+        from rasterio.warp import transform_bounds
+
+        with rasterio.open(source_path) as ds:
+            res_x, res_y = (abs(float(v)) for v in ds.res)
+            meta: dict[str, Any] = {}
+            if ds.crs is None:
+                meta["resolution"] = f"{res_x:g} × {res_y:g}"
+                return meta
+            west, south, east, north = ds.bounds
+            meta["crs"] = str(ds.crs)
+            meta["bbox"] = [
+                round(float(v), 6)
+                for v in transform_bounds(ds.crs, "EPSG:4326", west, south, east, north)
+            ]
+            if ds.crs.is_geographic:
+                # ponytail: nominal GSD from 1° ≈ 111320 m at the equator, scaled
+                # by the footprint's centre latitude. STAC defines gsd as
+                # *nominal*, so the approximation is in spec; swap in a geodesic
+                # computation if a caller ever needs metre-accurate values.
+                centre_lat = math.radians((float(south) + float(north)) / 2)
+                meta["gsd"] = round(res_x * 111_320 * math.cos(centre_lat), 2)
+                meta["resolution"] = f"{res_x:g}° × {res_y:g}°"
+            else:
+                meta["gsd"] = round(res_x, 4)
+                meta["resolution"] = f"{res_x:g} × {res_y:g} {ds.crs.linear_units}"
+            return meta
+    except Exception:  # noqa: BLE001 — provenance is best-effort, never a gate
+        _LOG.warning("could not read spatial metadata from %s", source_path)
+        return {}
 
 
 class RasterGridExpectations(ExpectationSet):
     """At least one cell + one observation, else the run is empty
     (region doesn't intersect raster, or filter is too strict).
-    Containment edges are 1-per-cell so checking ``min_relationships``
-    is redundant."""
+    The relationship floor is independent: buffered acquisition cells outside the
+    analysis region intentionally have no containment edge."""
 
     expected_min_features: int = 1
     expected_min_observations: int = 1
@@ -363,13 +491,26 @@ class RasterGridExpectations(ExpectationSet):
     expectation_set=RasterGridExpectations,
 )
 class RasterGridLoader:
-    """Vectorize raster pixels intersecting an upstream region into
-    ``grid_cell`` features + per-pixel observations. Modern raster-
-    native pattern: cells ARE pixels."""
+    """Allocate a raster onto the configured analysis grid and emit cells,
+    observations, and analysis-region containment edges."""
 
-    @classmethod
+    @staticmethod
+    def build_filters(params: dict[str, Any]) -> list[FeatureFilter]:
+        """Filter phase: drop cells whose value (stamped under ``attribute_key``,
+        e.g. ``population_total``) is below the configured threshold. Off by
+        default — the grid is complete unless an operator enables it."""
+        p = RasterGridLoaderParams.model_validate(params)
+        if not p.threshold.enabled:
+            return []
+        # Raster-pixel compatibility mode compares the same rounded value that was
+        # stamped. Other allocation modes reject round_value because it breaks
+        # conservation.
+        return [
+            ThresholdFilter(p.attribute_key, p.threshold, round_value=p.round_value)
+        ]
+
+    @staticmethod
     def resolve_runtime_params(
-        cls,
         params: dict[str, Any],
         upstreams: dict[str, Any],
         *,
@@ -452,8 +593,8 @@ class RasterGridLoader:
             "validate_as_cog": False,
         }
 
-    @classmethod
-    def source_fingerprint(cls, params: dict[str, Any]) -> str:
+    @staticmethod
+    def source_fingerprint(params: dict[str, Any]) -> str:
         """SHA-256 fingerprint of the raster bytes — extends the
         ingestion idempotency key with content identity so that
         re-applies cannot reuse a stale ingestion_run when the
@@ -462,13 +603,10 @@ class RasterGridLoader:
         **Contract**: external-content loaders MUST return a non-
         ``None`` hash; missing files raise ``FileNotFoundError``
         so the apply fails loud rather than silently rewriting
-        canonical rows under the prior run's lineage. Mirrors the
-        contract enforced for RasterGridLoader (Codex M6 review #3 +
-        M10.6.4 review finding #2).
+        canonical rows under the prior run's lineage.
 
-        Single-file only — multi-tile mosaicking is RasterGridLoader's
-        territory; a future RasterGridLoader extension can add
-        tile-set fingerprinting if needed.
+        Single-file only. A future extension can add deterministic tile-set
+        fingerprinting for mosaics.
         """
         import hashlib
         from pathlib import Path as _Path
@@ -499,9 +637,9 @@ class RasterGridLoader:
         if not src.is_file():
             raise ValueError(
                 f"RasterGridLoader.source_fingerprint: source_path {src!s} "
-                "is not a file. Multi-tile rasters are not yet supported "
-                "by RasterGridLoader; use a single GeoTIFF (consider "
-                "RasterGridLoader's mosaic feature for multi-tile inputs)."
+                "is not a file; multi-tile rasters are not yet supported "
+                "by RasterGridLoader; provide a single GeoTIFF or build a "
+                "mosaic/VRT before ingestion."
             )
         # Stream-hash (shared helper) to support large rasters without
         # loading the whole file into memory.
@@ -509,8 +647,8 @@ class RasterGridLoader:
         stream_file_into(h, src)
         return h.hexdigest()
 
-    @classmethod
-    def external_file_reports(cls, params: dict[str, Any]) -> list[ExternalFileReport]:
+    @staticmethod
+    def external_file_reports(params: dict[str, Any]) -> list[ExternalFileReport]:
         """Raw-zone inventory entry for the raster the loader reads.
 
         Called by the runner with the post-``resolve_runtime_params`` params,
@@ -523,7 +661,9 @@ class RasterGridLoader:
         source_path = params.get("source_path")
         if not source_path:
             return []
-        metadata: dict[str, Any] = {}
+        # Footprint/CRS/GSD read from the raster itself, so the inventory can
+        # answer "where does this cover, in what CRS" without a second open.
+        metadata: dict[str, Any] = _raster_spatial_metadata(str(source_path))
         fetch = params.get("fetch")
         if fetch is not None:
             spec = PopulationFetchSpec.model_validate(fetch)
@@ -540,6 +680,19 @@ class RasterGridLoader:
         params = RasterGridLoaderParams.model_validate(ctx.params)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
+        if (
+            params.grid_method == "canonical"
+            and params.dataset_id is not None
+            and params.dataset_id.startswith("custom:")
+            and ctx.source_content_sha256 is not None
+            and params.dataset_id.removeprefix("custom:") != ctx.source_content_sha256
+        ):
+            raise ValueError(
+                "RasterGridLoader: custom dataset_id is not bound to the raster "
+                "being ingested; its declared SHA-256 does not match the runner's "
+                "source-content fingerprint."
+            )
+
         if params.validate_as_cog:
             if params.source_path is None:
                 raise ValueError(
@@ -555,60 +708,92 @@ class RasterGridLoader:
         )
         region_polygon_4326 = _upstreams.decode_wkb_hex(region_feat.geometry_wkb_hex)
         region_id: FeatureId = region_feat.id
-        relationship_region_record_ref = (
-            params.relationship_region_record_ref or params.region_record_ref
+        analysis_region_record_ref = (
+            params.analysis_region_record_ref or params.region_record_ref
         )
-        relationship_region_feat = (
+        analysis_region_feat = (
             region_feat
-            if relationship_region_record_ref == params.region_record_ref
+            if analysis_region_record_ref == params.region_record_ref
             else _upstreams.region_feature(
                 region_result,
-                relationship_region_record_ref,
+                analysis_region_record_ref,
                 loader_name="RasterGridLoader",
             )
         )
-        relationship_region_polygon_4326 = (
+        analysis_region_polygon_4326 = (
             region_polygon_4326
-            if relationship_region_feat.id == region_feat.id
-            else _upstreams.decode_wkb_hex(relationship_region_feat.geometry_wkb_hex)
+            if analysis_region_feat.id == region_feat.id
+            else _upstreams.decode_wkb_hex(analysis_region_feat.geometry_wkb_hex)
         )
-        relationship_region_id: FeatureId = relationship_region_feat.id
+        analysis_region_id: FeatureId = analysis_region_feat.id
+        details_json: dict[str, Any] = {}
 
-        if params.grid_method == "metric_regular":
+        if params.grid_method == "canonical":
+            cells, observations, relationships = emit_canonical_grid(
+                ctx,
+                params,
+                region_polygon_4326,
+                feature_type_id,
+                region_id,
+                analysis_region_polygon_4326=analysis_region_polygon_4326,
+                analysis_region_id=analysis_region_id,
+                details_out=details_json,
+            )
+            self._assert_one_active_grid(params, cells)
+        elif params.grid_method == "metric_regular":
             cells, observations, relationships = emit_metric_regular_grid(
                 ctx,
                 params,
                 region_polygon_4326,
                 feature_type_id,
                 region_id,
-                relationship_region_polygon_4326=relationship_region_polygon_4326,
-                relationship_region_id=relationship_region_id,
-            )
-        elif params.grid_method == "raster_pixels_in_target_crs":
-            cells, observations, relationships = emit_reprojected_pixel_grid(
-                ctx,
-                params,
-                region_polygon_4326,
-                feature_type_id,
-                region_id,
-                relationship_region_polygon_4326=relationship_region_polygon_4326,
-                relationship_region_id=relationship_region_id,
+                analysis_region_polygon_4326=analysis_region_polygon_4326,
+                analysis_region_id=analysis_region_id,
             )
         else:
-            cells, observations, relationships = iterate_pixels(
+            cells, observations, relationships = iterate_pixels_vectorized(
                 ctx,
                 params,
                 region_polygon_4326,
                 feature_type_id,
                 region_id,
-                relationship_region_polygon_4326=relationship_region_polygon_4326,
-                relationship_region_id=relationship_region_id,
+                analysis_region_polygon_4326=analysis_region_polygon_4326,
+                analysis_region_id=analysis_region_id,
             )
         return CuratedWriteBatch(
             features=cells,
             observations=observations,
             relationships=relationships,
+            details_json=details_json,
         )
+
+    @staticmethod
+    def _assert_one_active_grid(
+        params: RasterGridLoaderParams, cells: list[FeatureWrite]
+    ) -> None:
+        """Every canonical cell must carry the requested lattice's ``grid_id``.
+
+        This lives here rather than in ``RasterGridExpectations`` because the generic
+        expectation machinery is handed only ``(spec, batch, run_id)`` and holds count
+        floors — it has no way to know which grid was asked for. ``derive`` does, so
+        ``derive`` checks, before anything reaches storage.
+
+        The failure it guards against is not hypothetical: mixed ``grid_id`` values in
+        one batch means two lattices are current for one project, and the source-scoped
+        orphan sweep retires neither. Every population rollup then double-counts."""
+        expected = get_grid(str(params.active_grid_name)).grid_id
+        wrong = {
+            str(cell.attributes_json.get("grid_id"))
+            for cell in cells
+            if cell.attributes_json.get("grid_id") != expected
+        }
+        if wrong:
+            raise ValueError(
+                f"RasterGridLoader: {len(wrong)} distinct grid_id value(s) other than "
+                f"the requested {params.active_grid_name!r} ({expected}) were stamped on "
+                f"emitted cells: {sorted(wrong)}. A batch mixing lattices would leave "
+                "two grids current for the project and double-count every rollup."
+            )
 
     @staticmethod
     def _validate_cog(source_path: str) -> None:

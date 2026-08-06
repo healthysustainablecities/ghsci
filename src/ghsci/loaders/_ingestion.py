@@ -66,7 +66,7 @@ def ingestion_idempotency_key(
     reusing the prior grid ingestion_run for a different
     tessellation. (Also caught by the M6 Codex review.)
 
-    ``orchestrator_run_id`` is intentionally NOT part of the
+    ``phase_run_id`` is intentionally NOT part of the
     key — different orchestrator runs with the same logical
     inputs should collide so the second one short-circuits on
     the first's succeeded row.
@@ -122,13 +122,13 @@ class IngestionRunLifecycle:
         backend: Any,
         project_id: ProjectId,
         code_version: str,
-        orchestrator_run_id: RunId,
+        phase_run_id: RunId,
         config_snapshot_id: ConfigSnapshotId,
     ) -> None:
         self._backend = backend
         self._project_id = project_id
         self._code_version = code_version
-        self._orchestrator_run_id = orchestrator_run_id
+        self._phase_run_id = phase_run_id
         self._config_snapshot_id = config_snapshot_id
 
     def open_or_reuse(
@@ -156,15 +156,15 @@ class IngestionRunLifecycle:
         therefore reflect that input's history over time.
 
         **Known stale cross-link**: the reused row's
-        ``orchestrator_run_id`` still points at the *first*
+        ``phase_run_id`` still points at the *first*
         orchestrator run that created it. Tasks across subsequent
         runs share the same ``ingestion_run_id`` (correct) but that
-        ingestion_run's back-reference to ``orchestrator_run_id`` is
+        ingestion_run's back-reference to ``phase_run_id`` is
         not updated (consistent with the latest-state-of-a-logical-
         input model: the row pre-dates the new run). Consumers that
-        traverse ``ingestion_run.orchestrator_run_id`` for lineage
+        traverse ``ingestion_run.phase_run_id`` for lineage
         should resolve via ``tasks.ingestion_run_id`` from a known
-        run instead. Issuing an ``UPDATE orchestrator_run_id`` on
+        run instead. Issuing an ``UPDATE phase_run_id`` on
         reuse would lose the original lineage; resolving this for
         real needs a separate ``ingestion_run_attempt`` table, which
         is a v1.x slice.
@@ -185,7 +185,7 @@ class IngestionRunLifecycle:
         same key)."""
         from ghsci.storage.errors import DuplicateIngestionError
 
-        salt = str(self._orchestrator_run_id) if force_fresh else None
+        salt = str(self._phase_run_id) if force_fresh else None
         try:
             return (
                 self._open(
@@ -247,7 +247,7 @@ class IngestionRunLifecycle:
         return self._backend.ingestion_run.start_ingestion_run(
             source_id=source_id,
             orchestrator="loader_runner",
-            orchestrator_run_id=self._orchestrator_run_id,
+            phase_run_id=self._phase_run_id,
             transformation_step="|".join(spec.transformation_steps),
             code_version=self._code_version,
             idempotency_key=idempotency_key,
@@ -259,11 +259,20 @@ class IngestionRunLifecycle:
             config_snapshot_id=self._config_snapshot_id,
         )
 
-    def complete(self, run_id: IngestionRunId, *, status: str) -> None:
+    def complete(
+        self,
+        run_id: IngestionRunId,
+        *,
+        status: str,
+        details_json: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
         self._backend.ingestion_run.complete_ingestion_run(
             run_id,
             status=status,
             completed_at=datetime.now(UTC),
+            details_json=details_json,
+            error=error,
         )
 
 

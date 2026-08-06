@@ -13,7 +13,8 @@ Consolidates two things every adapter previously hand-copied:
 from __future__ import annotations
 
 import json
-from datetime import UTC
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
@@ -65,6 +66,43 @@ def placeholders(n: int) -> str:
     return ",".join(["?"] * n)
 
 
+def retire_current_by_ids(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    table: str,
+    id_column: str,
+    ids: Sequence[str],
+    now: datetime,
+    extra_predicate: str = "",
+    extra_params: Sequence[Any] = (),
+    chunk_size: int = 5000,
+) -> None:
+    """SCD-2 *retire*: close the current rows of ``table`` whose ``id_column`` is in
+    ``ids`` (``valid_to = now``, ``is_current = FALSE``), chunking the ``IN`` list to
+    dodge DuckDB's row-value-``IN`` binder blow-up on large batches.
+
+    ``extra_predicate`` adds caller-owned ``AND`` conditions (e.g.
+    ``"AND scenario_id IS NULL AND relationship_kind = ?"``); its bind params go in
+    ``extra_params``, bound before each id chunk. ``table`` / ``id_column`` /
+    ``extra_predicate`` are trusted adapter literals (never user input), so the
+    f-string interpolation is injection-safe — the ids themselves are always bound.
+
+    Centralised because the ``UPDATE … SET valid_to=?, is_current=FALSE WHERE
+    is_current=TRUE …`` retire — the current-row-cardinality invariant of the SCD-2
+    temporal model — was copy-pasted across the feature / observation / relationship
+    adapters."""
+    id_list = list(ids)
+    for start in range(0, len(id_list), chunk_size):
+        chunk = id_list[start : start + chunk_size]
+        ph = placeholders(len(chunk))
+        con.execute(
+            f"UPDATE {table} SET valid_to = ?, is_current = FALSE "
+            f"WHERE is_current = TRUE {extra_predicate} "
+            f"AND {id_column} IN ({ph})",
+            [now, *extra_params, *chunk],
+        )
+
+
 def bulk_insert_arrow(
     con: duckdb.DuckDBPyConnection,
     *,
@@ -92,6 +130,11 @@ def bulk_insert_arrow(
         con.unregister(relation)
 
 
+# Below this many ids the parameterized IN(...) form wins: registering an Arrow
+# relation costs a fixed ~0.1ms that a handful of binds beat outright.
+_ANTIJOIN_MIN_IDS = 512
+
+
 def validate_feature_ids_exist(
     con: duckdb.DuckDBPyConnection,
     ids: set[str],
@@ -102,21 +145,45 @@ def validate_feature_ids_exist(
     ``curated.feature``.
 
     ``ids`` is the set of distinct feature_id strings to check; an empty set
-    is a no-op. Runs a single ``SELECT ... WHERE id IN (...)`` so the cost is
-    O(unique features) regardless of batch size. Call inside the same
-    ``atomic()`` block as the write it guards.
+    is a no-op. Call inside the same ``atomic()`` block as the write it guards.
+
+    Asks for the MISSING ids via an anti-join against a registered relation
+    rather than selecting every matching row and differencing in Python. The
+    old ``IN (?, ?, ...)`` form bound one parameter per id and returned one row
+    per id — on a Las-Palmas-scale sample-point write that is 29 400 bind
+    parameters and 29 400 UUID->str conversions to answer a yes/no question.
+    The happy path here returns zero rows.
+
+    Small batches keep the parameterized form: registering an Arrow relation
+    has fixed setup cost that dominates when there are only a handful of ids.
     """
     if not ids:
         return
-    ph = placeholders(len(ids))
-    found_rows = con.execute(
-        f"SELECT id FROM curated.feature WHERE id IN ({ph})",
-        list(ids),
-    ).fetchall()
-    found = {str(r[0]) for r in found_rows}
-    missing = ids - found
-    if missing:
-        raise unknown_feature_ids_error(entity, missing)
+    if len(ids) < _ANTIJOIN_MIN_IDS:
+        ph = placeholders(len(ids))
+        found_rows = con.execute(
+            f"SELECT id FROM curated.feature WHERE id IN ({ph})",
+            list(ids),
+        ).fetchall()
+        missing = ids - {str(r[0]) for r in found_rows}
+        if missing:
+            raise unknown_feature_ids_error(entity, missing)
+        return
+
+    import pyarrow as pa
+
+    relation = "_feature_id_check"
+    con.register(relation, pa.table({"id": list(ids)}))
+    try:
+        missing_rows = con.execute(
+            f"SELECT c.id FROM {relation} c "
+            "LEFT JOIN curated.feature f ON f.id = CAST(c.id AS UUID) "
+            "WHERE f.id IS NULL"
+        ).fetchall()
+    finally:
+        con.unregister(relation)
+    if missing_rows:
+        raise unknown_feature_ids_error(entity, {str(r[0]) for r in missing_rows})
 
 
 def validate_feature_ids_current(

@@ -104,7 +104,7 @@ def test_osm_loader_runs_end_to_end_on_both_backends(
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=snapshot_id,
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -159,7 +159,7 @@ def test_osm_loader_repeat_ingest_reuses_prior_run(
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=snapshot_id,
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )

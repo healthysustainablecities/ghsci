@@ -4,15 +4,29 @@ import {
 	CATALOG_BY_SLUG,
 	LAYER_CATALOG,
 	attrLabel,
+	buildChoroplethScale,
+	displayedValues,
+	layerFilter,
 	layerPaint,
 	paintLayerIds,
+	resolveDisplayCutoff,
 	resolveLayerStyle,
+	sourceZoomRange,
+	tileSourceUrls,
 	tooltipFor
 } from './layerCatalog';
 import { fieldRow } from '$lib/components/map/tooltip';
 import type { LayerManifestEntry } from '$lib/api/layers';
+import { defaultProjectDraft } from '$lib/stores/project/defaults';
+import type { ThresholdCfg } from '$lib/stores/project/types';
 
 const prefs = (layers: MapPrefs['layers'] = {}): MapPrefs => ({ ...DEFAULT_PREFS, layers });
+
+/** A full valid draft config with an optional population threshold set. */
+const cfg = (threshold?: ThresholdCfg) => ({
+	...defaultProjectDraft(),
+	population: threshold ? { threshold } : undefined
+});
 
 /** Minimal manifest entry for tooltipFor tests (only slug + choropleth_attribute
  *  matter). Classification is client-side now, so the entry just flags the attribute. */
@@ -22,6 +36,7 @@ const manifestLayer = (
 ): LayerManifestEntry => ({
 	type_slug: slug,
 	name: slug,
+	role: 'input',
 	transport: 'geojson',
 	count: 1,
 	render_as: 'fill',
@@ -189,8 +204,164 @@ describe('layerPaint choropleth (from a transport-agnostic value summary)', () =
 		expect(layerPaint(manifestLayer('region'), DEFAULT_PREFS, []).choropleth).toBeNull();
 	});
 
-	it('an empty summary degenerates to a single flat colour (no step), not multi-class', () => {
-		const color = layerPaint(grid, DEFAULT_PREFS, []).choropleth!.fill!['fill-color'] as unknown[];
-		expect(typeof color[2]).toBe('string'); // single colour, not a step expression
+	it('an empty displayed domain yields no choropleth paint (legend hides, flat fill)', () => {
+		expect(layerPaint(grid, DEFAULT_PREFS, []).choropleth).toBeNull();
+	});
+});
+
+// FILTER FIRST, THEN CLASSIFY. The display cutoff is resolved per-layer from a policy
+// registry + the live config, and drives BOTH the data twin (`displayedValues`) and the
+// render twin (`layerFilter`). The classifier (`buildChoroplethScale`) is filter-blind.
+describe('resolveDisplayCutoff (per-layer policy → cutoff)', () => {
+	const grid = manifestLayer('grid_cell', 'population_total');
+
+	it('population default hides empty (0) cells', () => {
+		expect(resolveDisplayCutoff(grid, cfg())).toEqual({ min: 0, inclusive: false });
+	});
+
+	it('an enabled threshold > 0 becomes an inclusive floor', () => {
+		const c = cfg({ enabled: true, value: 50 } as ThresholdCfg);
+		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 50, inclusive: true });
+	});
+
+	it('a threshold of 0 collapses to hide-empty (never re-admits zeros)', () => {
+		const c = cfg({ enabled: true, value: 0 } as ThresholdCfg);
+		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 0, inclusive: false });
+	});
+
+	it('a choropleth attribute with no registered policy → null (unfiltered)', () => {
+		expect(resolveDisplayCutoff(manifestLayer('grid_cell', 'some_other_metric'), cfg())).toBeNull();
+	});
+
+	it('a non-choropleth layer → null', () => {
+		expect(resolveDisplayCutoff(manifestLayer('region'), cfg())).toBeNull();
+	});
+});
+
+describe('displayedValues (generic filter stage — layer/config-blind)', () => {
+	it('null cutoff passes every value through (unregistered layers unchanged)', () => {
+		expect(displayedValues([0, 1, 2, 3], null)).toEqual([0, 1, 2, 3]);
+	});
+
+	it('an exclusive cutoff drops values at the floor', () => {
+		expect(displayedValues([0, 0, 5, 10], { min: 0, inclusive: false })).toEqual([5, 10]);
+	});
+
+	it('an inclusive cutoff keeps the floor and drops below it', () => {
+		expect(displayedValues([10, 50, 120], { min: 50, inclusive: true })).toEqual([50, 120]);
+	});
+});
+
+describe('filter-first classification (the bug + its fix)', () => {
+	const grid = manifestLayer('grid_cell', 'population_total');
+	const zerosThenPopulated = [0, 0, 0, 0, 0, 0, 10, 50, 120, 300, 554];
+
+	it('classifying the FILTERED domain yields more classes than the zero-dominated raw', () => {
+		const cutoff = resolveDisplayCutoff(grid, cfg());
+		const filtered = buildChoroplethScale(
+			grid,
+			DEFAULT_PREFS,
+			displayedValues(zerosThenPopulated, cutoff)
+		)!;
+		const unfiltered = buildChoroplethScale(grid, DEFAULT_PREFS, zerosThenPopulated)!;
+		expect(filtered.breaks.length).toBeGreaterThan(unfiltered.breaks.length);
+		expect(filtered.min).toBeGreaterThan(0); // only populated cells set the breaks
+	});
+
+	it('buildChoroplethScale is filter-BLIND — an empty displayed domain → null', () => {
+		expect(buildChoroplethScale(grid, DEFAULT_PREFS, [])).toBeNull();
+	});
+});
+
+describe('layerFilter + displayedValues agree (one cutoff, two representations)', () => {
+	const grid = manifestLayer('grid_cell', 'population_total');
+
+	it('exclusive cutoff → `>` expression, matching the data-side drop', () => {
+		expect(layerFilter(grid, { min: 0, inclusive: false })).toEqual([
+			'>',
+			['get', 'population_total'],
+			0
+		]);
+	});
+
+	it('inclusive cutoff → `>=` expression, matching the data-side floor', () => {
+		expect(layerFilter(grid, { min: 50, inclusive: true })).toEqual([
+			'>=',
+			['get', 'population_total'],
+			50
+		]);
+	});
+
+	it('null cutoff or non-choropleth layer → no filter (show all)', () => {
+		expect(layerFilter(grid, null)).toBeUndefined();
+		expect(layerFilter(manifestLayer('region'), { min: 0, inclusive: false })).toBeUndefined();
+	});
+});
+
+describe('sourceZoomRange', () => {
+	const tiled = (maxzoom: number | null): LayerManifestEntry => ({
+		...manifestLayer('network'),
+		transport: 'mvt',
+		minzoom: 0,
+		maxzoom,
+		tile_url_template: '/tiles/{z}/{x}/{y}.mvt'
+	});
+
+	it("uses the ARCHIVE's maximum, not a deeper constant", () => {
+		// A PMTiles archive built to z14: claiming 22 here is what made the layer
+		// disappear above z14 (MapLibre requests tiles the archive does not contain
+		// instead of overzooming z14).
+		expect(sourceZoomRange(tiled(14)).maxzoom).toBe(14);
+	});
+
+	it('passes the dynamic route maximum through unchanged', () => {
+		expect(sourceZoomRange(tiled(22)).maxzoom).toBe(22);
+	});
+
+	it('substitutes no ceiling when the server states none', () => {
+		expect(sourceZoomRange(tiled(null)).maxzoom).toBeUndefined();
+	});
+});
+
+describe('tileSourceUrls', () => {
+	const base = manifestLayer('network');
+	const V = 'abc:11111111-2222-3333-4444-555555555555.deadbeefcafe';
+
+	it('returns a PMTiles template, never an empty list beside a url', () => {
+		// MapLibre resolves `extend(tileJSON, options)` — explicit options WIN. A
+		// source given `url: pmtiles://…` plus `tiles: []` keeps the empty array,
+		// and `urls[(x + y) % 0]` is `urls[NaN]` → every tile load dies on
+		// `undefined.replace` before one request is made.
+		const layer = { ...base, transport: 'mvt', pmtiles_url: '/api/a.pmtiles?v=' + V };
+		const urls = tileSourceUrls(layer as LayerManifestEntry, 'http://h', V);
+		expect(urls).toEqual([`pmtiles://http://h/api/a.pmtiles?v=${V}/{z}/{x}/{y}`]);
+	});
+
+	it('the PMTiles template still splits into archive + z/x/y after a query string', () => {
+		const layer = { ...base, transport: 'mvt', pmtiles_url: '/api/a.pmtiles?v=' + V };
+		const [tpl] = tileSourceUrls(layer as LayerManifestEntry, 'http://h', V);
+		const m = tpl
+			.replace('{z}', '3')
+			.replace('{x}', '4')
+			.replace('{y}', '5')
+			.match(/pmtiles:\/\/(.+)\/(\d+)\/(\d+)\/(\d+)/);
+		expect(m?.[1]).toBe(`http://h/api/a.pmtiles?v=${V}`);
+		expect([m?.[2], m?.[3], m?.[4]]).toEqual(['3', '4', '5']);
+	});
+
+	it('falls back to the dynamic route, version-stamped, when no archive exists', () => {
+		const layer = { ...base, transport: 'mvt', tile_url_template: '/t/{z}/{x}/{y}.mvt' };
+		expect(tileSourceUrls(layer as LayerManifestEntry, 'http://h', V)).toEqual([
+			`http://h/t/{z}/{x}/{y}.mvt?v=${encodeURIComponent(V)}`
+		]);
+	});
+
+	it('never yields an empty list for a layer that has any transport', () => {
+		for (const l of [
+			{ ...base, pmtiles_url: '/a.pmtiles?v=1' },
+			{ ...base, tile_url_template: '/t/{z}/{x}/{y}.mvt' }
+		]) {
+			expect(tileSourceUrls(l as LayerManifestEntry, 'http://h', null).length).toBe(1);
+		}
 	});
 });

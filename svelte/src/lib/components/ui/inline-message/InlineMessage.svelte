@@ -42,12 +42,20 @@
 		description?: string;
 		actionHref?: string;
 		actionLabel?: string;
+		/** Alternative to `actionHref` when the action performs work rather than
+		 *  navigating (e.g. launching a run). Ignored if `actionHref` is set. */
+		onAction?: () => void;
+		actionDisabled?: boolean;
+		/** Render a close button. Only pass it where the message is genuinely
+		 *  optional to read — an overlay the user needs out of the way. A message
+		 *  that IS the state of the surface (empty, blocked) must not be dismissible. */
+		onDismiss?: () => void;
 		icon?: Component;
 	};
 </script>
 
 <script lang="ts">
-	import { AlertCircle, AlertTriangle, CheckCircle2, Info } from '@lucide/svelte';
+	import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from '@lucide/svelte';
 
 	let {
 		ref = $bindable(null),
@@ -56,6 +64,9 @@
 		description = '',
 		actionHref = '',
 		actionLabel = '',
+		onAction,
+		actionDisabled = false,
+		onDismiss,
 		icon,
 		class: className,
 		...restProps
@@ -82,7 +93,22 @@
 >
 	<IconComponent class={styles.icon()} />
 	<div class="min-w-0 flex-1">
-		<p class={cn(styles.title(), 'text-foreground')}>{title}</p>
+		<!-- The close button rides in the title row rather than as a third grid child:
+			 a third track keeps its column gap even when empty, padding every
+			 non-dismissible message on the right for nothing. -->
+		<div class="flex items-start gap-2">
+			<p class={cn(styles.title(), 'text-foreground min-w-0 flex-1')}>{title}</p>
+			{#if onDismiss}
+				<button
+					type="button"
+					onclick={onDismiss}
+					aria-label="Dismiss"
+					class="text-muted-foreground hover:text-foreground focus-visible:ring-ring -mt-1 -mr-1 shrink-0 rounded p-1 focus-visible:ring-2 focus-visible:outline-none"
+				>
+					<X class="size-4" />
+				</button>
+			{/if}
+		</div>
 		{#if description}
 			<p class={styles.description()}>{description}</p>
 		{/if}
@@ -91,5 +117,14 @@
 		<a href={actionHref} class={styles.action()}>
 			{actionLabel}
 		</a>
+	{:else if onAction && actionLabel}
+		<button
+			type="button"
+			class={cn(styles.action(), 'disabled:opacity-50')}
+			onclick={onAction}
+			disabled={actionDisabled}
+		>
+			{actionLabel}
+		</button>
 	{/if}
 </div>

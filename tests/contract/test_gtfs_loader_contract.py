@@ -268,11 +268,16 @@ def test_gtfs_loader_computes_15_minute_mean_headway(
 
 
 @pytest.mark.contract
-def test_gtfs_loader_passes_frequent_20_threshold_gate(
+def test_gtfs_loader_records_the_measured_headway_and_no_cutoff(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """15-min mean headway < 20 min → passes_threshold=True under
-    the v2 default (frequent_20)."""
+    """A 15-min mean headway lands in ``headway_min`` as the datum, and NO frequency
+    cutoff is recorded alongside it.
+
+    The loader used to stamp ``passes_threshold`` against a configured ``threshold_class``.
+    That drove no indicator — ``sp_distance_pt_stop_headway_le_{20,30}_m`` gate on
+    ``headway_min`` against their own slug-encoded cutoff — so it was a viz choice frozen
+    into the stored data. The keys are asserted ABSENT so it cannot creep back."""
     backend, project_id = project_backend
     feed_path = tmp_path / "test_feed.zip"
     _build_minimal_gtfs_zip(feed_path)
@@ -286,8 +291,11 @@ def test_gtfs_loader_passes_frequent_20_threshold_gate(
         feature_type_id=str(ftype.id),
     )
     batch = GtfsLoader().derive(ctx, {"region": region_upstream})
+    assert batch.features
     for feat in batch.features:
-        assert feat.attributes_json["passes_threshold"] is True
+        assert 14.0 <= feat.attributes_json["headway_min"] <= 16.0
+        for key in ("threshold_class", "threshold_min", "passes_threshold"):
+            assert key not in feat.attributes_json
 
 
 @pytest.mark.contract
@@ -317,13 +325,16 @@ def test_gtfs_loader_round_trips_features_through_backend(
 
 
 @pytest.mark.contract
-def test_gtfs_loader_legacy_v0_parity_via_two_param_overrides(
+def test_gtfs_loader_legacy_v0_parity_via_one_param_override(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
     """Honest legacy-replication contract: GHSCI v0 paper parity is
-    threshold_class=frequent_30 + legacy_no_direction_split=True.
-    No YAML overlay file. Verify the params land verbatim in
-    attributes_json."""
+    ``legacy_no_direction_split=True``. No YAML overlay file.
+
+    It used to read "two overrides", the other being ``threshold_class=frequent_30``. That
+    one was never load-bearing: v0's 30-minute class IS the
+    ``sp_distance_pt_stop_headway_le_30_m`` indicator, always computed, needing no loader
+    knob to exist."""
     backend, project_id = project_backend
     feed_path = tmp_path / "test_feed.zip"
     _build_minimal_gtfs_zip(feed_path)
@@ -335,13 +346,11 @@ def test_gtfs_loader_legacy_v0_parity_via_two_param_overrides(
         work_root=tmp_path,
         feed_path=feed_path,
         feature_type_id=str(ftype.id),
-        threshold_class="frequent_30",
         legacy_no_direction_split=True,
     )
     batch = GtfsLoader().derive(ctx, {"region": region_upstream})
+    assert batch.features
     for feat in batch.features:
-        assert feat.attributes_json["threshold_class"] == "frequent_30"
-        assert feat.attributes_json["threshold_min"] == 30
         assert feat.attributes_json["split_directions"] is False
 
 
@@ -628,9 +637,9 @@ def test_gtfs_loader_uses_arrival_time_fallback_when_departure_blank(
     # Codex M9 round-4 #1: the fallback must also populate
     # headway_min (gtfs-kit's compute_stop_stats only looks at
     # departure_time, so without normalization the stop would
-    # appear as num_trips=4 / headway_min=None / passes_threshold=
-    # False — frequent service silently mis-classified as not
-    # frequent).
+    # appear as num_trips=4 / headway_min=None — frequent service
+    # silently recorded as having no measurable headway, which the
+    # headway_le indicator gates then read as "not frequent").
     assert feat.attributes_json["headway_min"] is not None, (
         "arrival-only fixture produced num_trips=4 but "
         "headway_min=None; the spec fallback must be applied to "
@@ -639,8 +648,6 @@ def test_gtfs_loader_uses_arrival_time_fallback_when_departure_blank(
     )
     # 4 trips at 15-min spacing → ~15 min mean headway.
     assert 14.0 <= feat.attributes_json["headway_min"] <= 16.0
-    # Passes the default frequent_20 (≤20 min) threshold.
-    assert feat.attributes_json["passes_threshold"] is True
 
 
 @pytest.mark.contract

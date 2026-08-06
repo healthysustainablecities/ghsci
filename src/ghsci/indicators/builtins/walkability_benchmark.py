@@ -23,13 +23,10 @@ duplicate rows (the source-record-ref + per-kind invariants in
 the storage layer enforce this).
 
 Bootstrap is **not** a loader (no DAG, no orchestration). It runs
-on demand: by the orchestrator before scheduling indicator runs
-that depend on the benchmark, or directly by tests that exercise
-``sp_walkability_index`` against synthetic inputs.
-
-Operators may override the bundled values per project via
-``ProjectConfig.benchmark_overrides`` (handled in the orchestrator,
-not here).
+on demand: apply provisioning calls it on every ingest, and tests
+that exercise ``sp_walkability_index`` call it directly. Callers
+may pass ``components`` to override the bundled values (there is no
+per-project config field for this).
 """
 
 from __future__ import annotations

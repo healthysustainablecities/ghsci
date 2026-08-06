@@ -91,7 +91,7 @@ def test_orchestrator_runs_apply_end_to_end(
     assert final.status == "succeeded"
     assert final.completed_at is not None
     assert final.started_at is not None
-    assert final.kind == "apply"
+    assert final.kind == "data_preparation"
 
     # Tasks: 2 loaders (region + raster_grid) + 1 indicator, all
     # succeeded with proper cross-DB ids recorded. Reduced from the
@@ -313,6 +313,35 @@ def test_dag_builder_resolves_upstream_loaders_via_registry(
 
 
 @pytest.mark.integration
+def test_dag_task_identity_is_stable_for_restart_replanning(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """The same phase adopts its durable tasks after a process restart."""
+    from ghsci.orchestration import build_apply_dag
+    from ghsci.storage.ids import RunId
+
+    run_id = RunId(uuid4())
+    first = build_apply_dag(
+        run_id=run_id,
+        loader_classes=[RasterGridLoader],
+        indicator_slugs=["population_per_sqkm"],
+    )
+    replay = build_apply_dag(
+        run_id=run_id,
+        loader_classes=[RasterGridLoader],
+        indicator_slugs=["population_per_sqkm"],
+    )
+    another_run = build_apply_dag(
+        run_id=RunId(uuid4()),
+        loader_classes=[RasterGridLoader],
+        indicator_slugs=["population_per_sqkm"],
+    )
+
+    assert [task.id for task in replay.tasks] == [task.id for task in first.tasks]
+    assert [task.id for task in another_run.tasks] != [task.id for task in first.tasks]
+
+
+@pytest.mark.integration
 def test_bulk_insert_tasks_validates_run_id_exists(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
@@ -358,7 +387,7 @@ def test_mark_task_running_rejects_non_ready_state_transition(
     run = global_backend.run.open_run(
         project_id=project_id,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="test",
@@ -403,7 +432,7 @@ def test_list_for_run_preserves_insertion_order(
     run = global_backend.run.open_run(
         project_id=project_id,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="test",
@@ -532,16 +561,16 @@ def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
     )
 
 
-# ---- indicator_only runs (the ingest/indicator pipeline split) -----------
+# ---- indicator_computation runs (the ingest/indicator pipeline split) -----------
 
 
 @pytest.mark.integration
-def test_indicator_only_run_computes_against_prior_ingest(
+def test_indicator_computation_run_computes_against_prior_ingest(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
     """An ``Orchestrator`` with ``loader_classes=[]`` +
     ``indicator_slugs=[...]`` runs the indicator phase against the data a
-    prior ingest-only apply wrote: run kind ``indicator_only``, one
+    prior ingest-only apply wrote: run kind ``indicator_computation``, one
     ``indicator_compute`` task with NO dependencies, result rows landed."""
     global_backend, project_backend, project_id = backends
 
@@ -565,11 +594,11 @@ def test_indicator_only_run_computes_against_prior_ingest(
         with_indicator=False,
     ).run()
     assert ingest.status == "succeeded"
-    assert ingest.kind == "apply"
+    assert ingest.kind == "data_preparation"
     ingest_tasks = global_backend.task.list_for_run(ingest.id)
     assert all(t.kind == "loader_step" for t in ingest_tasks)
 
-    # Phase 2: indicator-only run over the ingested state.
+    # Phase 2: recompute indicators from the prepared project data.
     orch = Orchestrator(
         global_backend=global_backend,
         project_backend=project_backend,
@@ -585,7 +614,7 @@ def test_indicator_only_run_computes_against_prior_ingest(
     final = orch.run()
 
     assert final.status == "succeeded"
-    assert final.kind == "indicator_only"
+    assert final.kind == "indicator_computation"
     tasks = global_backend.task.list_for_run(final.id)
     assert len(tasks) == 1
     (task,) = tasks
@@ -598,11 +627,11 @@ def test_indicator_only_run_computes_against_prior_ingest(
 
 
 @pytest.mark.integration
-def test_indicator_only_run_with_all_indicators_failed_is_failed(
+def test_indicator_computation_run_with_all_indicators_failed_is_failed(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
     """``partial_success`` means "the loader chain completed but some
-    indicators failed" — an indicator-only run where EVERY indicator failed
+    indicators failed" — an indicator computation phase where EVERY indicator failed
     produced nothing and must aggregate to ``failed``."""
     from collections.abc import Iterator as _Iterator
 
@@ -660,8 +689,586 @@ def test_indicator_only_run_with_all_indicators_failed_is_failed(
         indicator_registry.unregister("orchtest_always_fails")
 
     assert final.status == "failed", (
-        "an indicator-only run with zero successful indicators must be "
+        "an indicator computation phase with zero successful indicators must be "
         f"'failed', not {final.status!r}"
     )
     tasks = global_backend.task.list_for_run(final.id)
     assert [t.status for t in tasks] == ["failed"]
+
+
+@pytest.mark.integration
+def test_parallel_dispatch_runs_independent_producers_concurrently_then_composite(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """T3: with ``indicator_max_workers=2`` two independent producers execute
+    CONCURRENTLY (each kernel blocks until the other has started — sequential
+    dispatch would deadlock into the timeout), and the composite that requires
+    both still runs strictly after them (ready-set ordering), consuming both
+    result sets."""
+    import threading
+    from collections.abc import Iterator as _Iterator
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        FeatureInput,
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+    )
+    from ghsci.storage.ids import IngestionRunId
+    from ghsci.storage.interfaces.feature import FeatureWrite
+
+    global_backend, project_backend, project_id = backends
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+
+    region_type = project_backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+    src = project_backend.source_catalog.register_or_get_source(
+        slot_name="seed",
+        provider="x",
+        storage_type="vector",
+        integration_role="region",
+        loader="x",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "x",
+            "attribution": "x",
+            "license": "CC0-1.0",
+            "citations": ["x"],
+        },
+    )
+    [region] = project_backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=region_type.id,
+                type_slug="region",
+                source_id=src.id,
+                ingestion_run_id=IngestionRunId(_uuid4()),
+                geometry_wkb_hex=(
+                    "0103000000010000000500000000000000000000000000000000000000"
+                    "00000000000000000000000000000040"
+                    "0000000000004000000000000000400000000000000040"
+                    "00000000000000000000000000000000"
+                    "00000000000000000000000000000000"
+                ),
+                source_record_ref="region-1",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+
+    started_a = threading.Event()
+    started_b = threading.Event()
+
+    def _producer_kernel(
+        my_event: threading.Event, other_event: threading.Event, value: float
+    ) -> Any:
+        def _k(
+            ctx: IndicatorContext, inputs: dict, params: Any
+        ) -> _Iterator[IndicatorResultRow]:
+            my_event.set()
+            # Concurrency proof: block until the sibling producer has ALSO
+            # started. Sequential dispatch never starts the sibling → timeout.
+            assert other_event.wait(timeout=20), (
+                "sibling producer never started — dispatch is not parallel"
+            )
+            yield IndicatorResultRow(feature_id=region.id, value=value)
+
+        return _k
+
+    indicator(
+        slug="orchpar_producer_a",
+        name="parallel producer A",
+        computation_kind="direct",
+        result_grain="region",
+        value_type="numeric",
+        aggregation_method="mean",
+        inputs={"region": FeatureInput(feature_type_slug="region")},
+    )(_producer_kernel(started_a, started_b, 1.0))
+    indicator(
+        slug="orchpar_producer_b",
+        name="parallel producer B",
+        computation_kind="direct",
+        result_grain="region",
+        value_type="numeric",
+        aggregation_method="mean",
+        inputs={"region": FeatureInput(feature_type_slug="region")},
+    )(_producer_kernel(started_b, started_a, 2.0))
+
+    @indicator(
+        slug="orchpar_composite",
+        name="composite over both producers",
+        computation_kind="composite",
+        result_grain="region",
+        value_type="numeric",
+        aggregation_method="mean",
+        inputs={
+            "a": IndicatorResultInput(dependency_indicator_slug="orchpar_producer_a"),
+            "b": IndicatorResultInput(dependency_indicator_slug="orchpar_producer_b"),
+        },
+    )
+    def _composite(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        total = sum(r.value_numeric for r in inputs["a"]) + sum(
+            r.value_numeric for r in inputs["b"]
+        )
+        yield IndicatorResultRow(feature_id=region.id, value=total)
+
+    try:
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[],
+            indicator_slugs=[
+                "orchpar_producer_a",
+                "orchpar_producer_b",
+                "orchpar_composite",
+            ],
+            sources={},
+            params_by_role={},
+            indicator_max_workers=2,
+        )
+        final = orch.run()
+    finally:
+        for slug in (
+            "orchpar_producer_a",
+            "orchpar_producer_b",
+            "orchpar_composite",
+        ):
+            indicator_registry.unregister(slug)
+
+    assert final.status == "succeeded"
+    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    assert all(t.status == "succeeded" for t in tasks.values())
+    comp_rs = tasks["orchpar_composite"].indicator_result_set_id
+    [row] = project_backend.indicator_result.list_results(comp_rs)
+    assert row.value_numeric == 3.0
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("workers", [1, 4])
+def test_failed_producer_skips_dependent_composite(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path, workers: int
+) -> None:
+    """A composite whose required ``IndicatorResultInput`` producer failed in
+    THIS run is skipped — it must not fall back to the producer's result_set
+    from a PREVIOUS run and land a "succeeded" composite mixing data epochs.
+    Also verifies the producer→composite task edge is persisted on the DAG.
+    Parametrized over sequential and parallel dispatch (the cascade must hold
+    under the thread-pool scheduler too)."""
+    from collections.abc import Iterator as _Iterator
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        FeatureInput,
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+    )
+    from ghsci.storage.ids import TaskId
+
+    global_backend, project_backend, project_id = backends
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    project_backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+
+    composite_ran = False
+
+    @indicator(
+        slug="orchtest_producer",
+        name="producer that raises",
+        computation_kind="direct",
+        result_grain="region",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={"region": FeatureInput(feature_type_slug="region")},
+    )
+    def _producer(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        raise RuntimeError("forced producer failure")
+
+    @indicator(
+        slug="orchtest_dependent",
+        name="composite on the failing producer",
+        computation_kind="composite",
+        result_grain="region",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={
+            "up": IndicatorResultInput(dependency_indicator_slug="orchtest_producer")
+        },
+    )
+    def _dependent(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        nonlocal composite_ran
+        composite_ran = True
+        return iter(())
+
+    try:
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        # Mixed-epoch bait: a prior succeeded producer result_set. Without the
+        # skip cascade, the composite's input resolution would find it and the
+        # composite would "succeed" against the stale epoch.
+        prior = project_backend.indicator_result.open_result_set(
+            indicator_slug="orchtest_producer",
+            task_run_id=TaskId(_uuid4()),
+            scenario_id=None,
+            config_snapshot_id=snap.id,
+            parameters_hash="prior",
+            parameters_json={},
+            input_fingerprint="prior",
+            code_version="test",
+        )
+        project_backend.indicator_result.complete_result_set(
+            prior.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[],
+            indicator_slugs=["orchtest_producer", "orchtest_dependent"],
+            sources={},
+            params_by_role={},
+            indicator_max_workers=workers,
+        )
+        final = orch.run()
+    finally:
+        indicator_registry.unregister("orchtest_producer")
+        indicator_registry.unregister("orchtest_dependent")
+
+    assert final.status == "failed"
+    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    assert tasks["orchtest_producer"].status == "failed"
+    dependent = tasks["orchtest_dependent"]
+    assert dependent.status == "skipped"
+    assert "upstream indicator failed" in (dependent.error or "")
+    assert dependent.indicator_result_set_id is None
+    # Producer→composite edge persisted on the task DAG.
+    assert tasks["orchtest_producer"].id in dependent.depends_on_task_ids
+    # The composite kernel never executed and no result_set was opened for it.
+    assert not composite_ran
+    assert (
+        project_backend.indicator_result.find_current_succeeded_result_set(
+            indicator_slug="orchtest_dependent", scenario_id=None
+        )
+        is None
+    )
+
+
+@pytest.mark.integration
+def test_failed_optional_producer_skips_dependent_consumer(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """The skip cascade covers OPTIONAL ``IndicatorResultInput`` deps too: a
+    scheduled-and-failed optional producer (the ``sp_access_pt_any_score.gtfs``
+    shape) skips its consumer instead of letting it consume the producer's
+    PREVIOUS-run result_set — the optional-path epoch-mixing residual. The
+    absent-fallback still applies only when the producer isn't scheduled."""
+    from collections.abc import Iterator as _Iterator
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        FeatureInput,
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+    )
+    from ghsci.storage.ids import TaskId
+
+    global_backend, project_backend, project_id = backends
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    project_backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+
+    consumer_ran = False
+
+    @indicator(
+        slug="orchtest_opt_producer",
+        name="optional producer that raises",
+        computation_kind="direct",
+        result_grain="region",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={"region": FeatureInput(feature_type_slug="region")},
+    )
+    def _opt_producer(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        raise RuntimeError("forced optional-producer failure")
+
+    @indicator(
+        slug="orchtest_opt_consumer",
+        name="consumer with an optional input on the failing producer",
+        computation_kind="composite",
+        result_grain="region",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={
+            "up": IndicatorResultInput(
+                dependency_indicator_slug="orchtest_opt_producer",
+                required=False,
+            )
+        },
+    )
+    def _opt_consumer(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        nonlocal consumer_ran
+        consumer_ran = True
+        return iter(())
+
+    try:
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        # Mixed-epoch bait: without the optional-dep cascade the consumer would
+        # resolve this prior result_set and "succeed" against the stale epoch.
+        prior = project_backend.indicator_result.open_result_set(
+            indicator_slug="orchtest_opt_producer",
+            task_run_id=TaskId(_uuid4()),
+            scenario_id=None,
+            config_snapshot_id=snap.id,
+            parameters_hash="prior",
+            parameters_json={},
+            input_fingerprint="prior",
+            code_version="test",
+        )
+        project_backend.indicator_result.complete_result_set(
+            prior.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[],
+            indicator_slugs=["orchtest_opt_producer", "orchtest_opt_consumer"],
+            sources={},
+            params_by_role={},
+        )
+        final = orch.run()
+    finally:
+        indicator_registry.unregister("orchtest_opt_producer")
+        indicator_registry.unregister("orchtest_opt_consumer")
+
+    assert final.status == "failed"
+    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    assert tasks["orchtest_opt_producer"].status == "failed"
+    consumer = tasks["orchtest_opt_consumer"]
+    assert consumer.status == "skipped"
+    assert "upstream indicator failed" in (consumer.error or "")
+    # The optional edge is persisted on the task DAG too.
+    assert tasks["orchtest_opt_producer"].id in consumer.depends_on_task_ids
+    assert not consumer_ran
+
+
+@pytest.mark.integration
+def test_orchestrator_fatal_db_invalidation_stops_the_loader_chain(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """The INVERSE of
+    ``test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling``
+    — read the two together, and do not "fix" one by breaking the other.
+
+    Dependency-aware continuation is right for an ordinary loader failure: an
+    independent sibling can still run and commit its rows. It is catastrophic
+    for a fatal, because the project database itself is dead — every remaining
+    loader would fail identically on the same poisoned connection, burying the
+    one root cause under N copies of its consequences.
+
+    So here the independent sibling that WOULD have run must be ``skipped``,
+    and the run's error must name the loader that actually died.
+
+    The throwaway loader raises ``DatabaseInvalidatedError`` directly, so no
+    database is harmed and the test stays Tier-4-cheap.
+    """
+    global_backend, project_backend, project_id = backends
+
+    from ghsci.loaders import loader_registry, source_loader
+    from ghsci.loaders.builtins.region import RegionLoader
+    from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+    from ghsci.storage.errors import DatabaseInvalidatedError
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    seeded = seed_real_chain_backend(project_backend)
+    raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
+
+    saved_loaders = dict(loader_registry._loaders)  # noqa: SLF001
+    role_name = "fatal_independent"
+    evicted: list[str] = []
+
+    @source_loader(
+        provider="derived",
+        integration_role=role_name,
+        upstream_loaders=["region"],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+    )
+    class _FatalSibling:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            raise DatabaseInvalidatedError(
+                "DuckDB database invalidated by a fatal error: FATAL Error: "
+                "Unsupported geometry type in legacy geometry"
+            )
+
+    try:
+        fatal_src = project_backend.source_catalog.register_or_get_source(
+            slot_name=role_name,
+            provider="custom",
+            storage_type="vector",
+            integration_role="custom",
+            loader="custom",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "x",
+                "attribution": "x",
+                "license": "CC0-1.0",
+                "citations": ["x"],
+            },
+        )
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[RegionLoader, _FatalSibling, RasterGridLoader],
+            indicator_slugs=["population_per_sqkm"],
+            on_project_database_invalidated=lambda: evicted.append("evicted"),
+            sources={
+                "region": seeded["region_src"],
+                role_name: fatal_src.id,
+                "raster_grid": seeded["raster_grid_src"],
+            },
+            params_by_role={
+                "region": {
+                    "bounds": {"bbox": _BBOX},
+                    "feature_type_id": str(seeded["region_ftype"]),
+                },
+                "raster_grid": {
+                    "feature_type_id": str(seeded["grid_ftype"]),
+                    "source_path": str(raster),
+                    "attribute_key": "population_total",
+                    "unit": "people",
+                    "validate_as_cog": False,
+                },
+            },
+        )
+        final = orch.run()
+    finally:
+        loader_registry._loaders.clear()  # noqa: SLF001
+        loader_registry._loaders.update(saved_loaders)  # noqa: SLF001
+
+    tasks = global_backend.task.list_for_run(final.id)
+    by_role = {
+        t.node_ref.split(".")[1] if "." in t.node_ref else t.node_ref: t for t in tasks
+    }
+    # Work committed BEFORE the fatal is still recorded — the fatal is not
+    # retroactive.
+    assert by_role["region"].status == "succeeded"
+    assert by_role[role_name].status == "failed"
+    # THE CRUX, and the exact inverse of the sibling test: the independent
+    # loader must NOT run.
+    assert by_role["raster_grid"].status == "skipped"
+    grid_feats = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    assert grid_feats == [], "a loader ran after the database was invalidated"
+    assert by_role["population_per_sqkm"].status == "skipped"
+    assert final.status == "failed"
+    # The run's error names the ROOT cause, not the cascade.
+    assert final.error is not None
+    assert role_name in final.error
+    # The poisoned cached handle is evicted, after finalization.
+    assert evicted == ["evicted"]
+
+
+@pytest.mark.integration
+def test_complete_refuses_a_failed_task_without_a_failure_envelope(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Guards against a NEW failure path being added that skips the envelope.
+
+    The envelope has to be built at the ``except`` site while the exception is
+    live — by the time a failure reaches ``_complete`` as ``str(exc)`` the type,
+    stable code, cause chain and traceback are gone. Raised rather than
+    asserted, because ``python -O`` strips assertions.
+    """
+    global_backend, project_backend, project_id = backends
+    from ghsci.storage.errors import OrchestrationInvariantError
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    orch = Orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        scratch_dir=tmp_path / "scratch",
+        code_version="test",
+        loader_classes=[],
+        indicator_slugs=[],
+        sources={},
+    )
+
+    with pytest.raises(OrchestrationInvariantError):
+        orch._complete(uuid4(), "failed", error="no envelope supplied")  # noqa: SLF001

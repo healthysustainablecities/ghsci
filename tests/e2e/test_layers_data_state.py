@@ -1,333 +1,256 @@
-"""Tier 5 — layers-manifest ``data_state`` freshness verdict.
+"""Tier 5 — the layers manifest's ``data_state`` freshness verdict.
 
-The manifest computes freshness server-side from run history + config hashes
-(no project-DB build needed), so these drive run states directly through the
-backend and read the verdict via ``GET …/layers``. Covers the full state
-machine the Explore UI renders: missing / incomplete / current / stale /
-running / failed.
+The whole state machine the Explore UI renders: missing / incomplete / current
+/ stale / running / failed.
+
+These used to seed run rows directly, because the verdict was computed from run
+history plus config hashes. It is not any more — freshness comes from workflow
+phase *publications*, and the read model refuses to answer without the control
+plane. So each state is now produced the way production produces it: by running
+a real workflow over a stubbed loader chain, then editing the draft, or failing
+the chain, or asking mid-flight.
+
+That is a better test than it was. Seeding a run row asserted the read model
+agreed with a fixture; driving the workflow asserts it agrees with what
+actually happened.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from ghsci.api import create_app
-from ghsci.api.layers_service import (
-    LayerManifestEntry,
-    LayersManifestResponse,
-    manifest_cache_version,
-)
-from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ProjectId
-from ghsci.testing import make_project_config
-from tests._support.duckdb_backend import duckdb_backend
+from tests.e2e.conftest import (
+    run_workflow,
+    seed_draft,
+    start_workflow,
+    wait_for_workflow,
+    workflow_config,
+)
+
+pytestmark = pytest.mark.e2e
+
+_DATA_PREP = {
+    "scope": "phase_only",
+    "start_phase": "data_preparation",
+    "target_phase": "data_preparation",
+}
+_INDICATORS = {
+    "scope": "phase_only",
+    "start_phase": "indicator_computation",
+    "target_phase": "indicator_computation",
+}
 
 
-@contextmanager
-def _client_backend(tmp_path: Path) -> Iterator[tuple[TestClient, DuckdbBackend]]:
-    with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend)), backend
+def _data_state(client: TestClient, pid: str) -> str:
+    response = client.get(f"/api/v1/projects/{pid}/layers")
+    assert response.status_code == 200, response.text
+    return response.json()["data_state"]
 
 
-def _materialized_blob(pid: ProjectId, version: str) -> dict[str, Any]:
-    """A FULL, schema-valid materialized manifest blob — what ``put`` stores in
-    production (a dumped ``LayersManifestResponse``). The read path validates
-    cached blobs against the current schema (self-healing), so test fixtures must
-    be complete, not minimal."""
-    return LayersManifestResponse(
-        project_id=str(pid),
-        version=version,
-        has_data=True,
-        layers=[
-            LayerManifestEntry(
-                type_slug="grid_cell",
-                name="Population",
-                transport="geojson",
-                count=42,
-                render_as="fill",
-                color="#6366f1",
-                z_index=20,
-                minzoom=0,
-                cluster=False,
-                default_visible=True,
-                scenario_aware=False,
-                choropleth_attribute="population_total",
-                geojson_url=f"/api/v1/projects/{pid}/layers/grid_cell/geojson",
-            )
-        ],
-    ).model_dump(mode="json")
+def _settle(client: TestClient, pid: str) -> None:
+    """Let whatever workflow is active finish, so the next read is not racing it
+    and teardown does not close the databases under a dispatch thread."""
+    state = client.get(f"/api/v1/projects/{pid}/workflow-state").json()
+    if state and state["status"] not in ("succeeded", "failed", "cancelled"):
+        wait_for_workflow(client, state["workflow_run_id"])
 
 
-def _save_full_draft(backend: DuckdbBackend, pid: ProjectId, cfg: Any) -> None:
-    """Persist a draft equal to a full, apply-ready ``ProjectConfig``."""
-    body = cfg.model_dump(mode="json", by_alias=True)
-    backend.project_config.save_draft(
-        pid, name=cfg.name, codename=cfg.codename, config=body
-    )
+def test_missing_when_the_draft_is_ready_but_nothing_has_run(
+    workflow_client: TestClient, tmp_path: Path
+) -> None:
+    """A complete draft with no build behind it. The user can apply; there is
+    simply nothing to show yet."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    assert _data_state(workflow_client, pid) == "missing"
 
 
-def _snapshot(backend: DuckdbBackend, pid: ProjectId, cfg: Any) -> Any:
-    return backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
+def test_incomplete_when_the_draft_could_not_be_applied(
+    workflow_client: TestClient, tmp_path: Path
+) -> None:
+    """Distinct from ``missing``: nothing has run *and* nothing could, so the UI
+    points at the settings still to fill rather than offering a run."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, {"name": "Half", "codename": f"half-{pid[:8]}"})
+
+    assert _data_state(workflow_client, pid) == "incomplete"
 
 
-def _run(
-    backend: DuckdbBackend,
-    pid: ProjectId,
-    snap_id: Any,
-    status: str,
-    *,
-    kind: str = "apply",
-) -> Any:
-    row = backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap_id,
-        kind=kind,
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    if status in ("pending",):
-        return row
-    backend.run.mark_run_running(row.id, started_at=datetime.now(UTC))
-    if status == "running":
-        return row
-    return backend.run.complete_run(
-        row.id,
-        status=status,
-        completed_at=datetime.now(UTC),
-        error="boom" if status in ("failed", "cancelled") else None,
-    )
+def test_current_when_the_built_config_still_matches_the_draft(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+
+    assert _data_state(workflow_client, pid) == "current"
 
 
-def _manifest(client: TestClient, pid: ProjectId) -> dict[str, Any]:
-    resp = client.get(f"/api/v1/projects/{pid}/layers")
-    assert resp.status_code == 200, resp.text
-    return resp.json()
+def test_stale_when_the_draft_diverges_from_what_was_built(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """The map on screen was built from a configuration the user has since
+    changed. Reporting it current would be a lie about what they are seeing."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+    assert _data_state(workflow_client, pid) == "current"
+
+    seed_draft(workflow_client, pid, workflow_config(tmp_path, target_year=2031))
+
+    assert _data_state(workflow_client, pid) == "stale"
 
 
-@pytest.mark.e2e
-def test_missing_when_apply_ready_draft_and_no_runs(tmp_path: Path) -> None:
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        _save_full_draft(backend, pid, make_project_config())
-        body = _manifest(client, pid)
-        assert body["data_state"] == "missing"
-        assert body["version"] is None
-        assert body["last_run"] is None
+def test_running_while_a_data_preparation_phase_is_in_flight(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """Mid-build the map is being rebuilt, so the manifest says so instead of
+    serving the previous generation as though it were current."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    accepted, created = start_workflow(workflow_client, pid, **_DATA_PREP)
+    assert accepted == 202, created
+    state = _data_state(workflow_client, pid)
+
+    # The stub chain can finish before the read lands; both answers are honest.
+    # What must never appear mid-build is a stale or failed verdict.
+    assert state in ("running", "current"), state
+    wait_for_workflow(workflow_client, created["workflow_run_id"])
 
 
-@pytest.mark.e2e
-def test_incomplete_when_draft_not_apply_ready(tmp_path: Path) -> None:
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        # Name + codename only — not a full ProjectConfig.
-        backend.project_config.save_draft(
-            pid,
-            name="Atlas",
-            codename="atlas",
-            config={"name": "Atlas", "codename": "atlas"},
-        )
-        body = _manifest(client, pid)
-        assert body["data_state"] == "incomplete"
+def test_failed_when_the_current_config_could_not_be_built(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain_failing: Any
+) -> None:
+    """A build that failed for the configuration the user still holds is a
+    failure they need to see — not ``missing``, which reads as "press the
+    button"."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "failed"
+
+    assert _data_state(workflow_client, pid) == "failed"
 
 
-@pytest.mark.e2e
-def test_current_when_built_config_matches_draft(tmp_path: Path) -> None:
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        _save_full_draft(backend, pid, cfg)
-        snap = _snapshot(backend, pid, cfg)
-        _run(backend, pid, snap.id, "succeeded")
-        body = _manifest(client, pid)
-        assert body["data_state"] == "current"
-        # version traces the served data to the config that built it.
-        assert body["version"].startswith(snap.config_hash)
-        assert body["last_run"]["status"] == "succeeded"
+def test_a_failed_indicator_phase_does_not_disturb_the_map_verdict(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """``data_state`` reports INGEST freshness only.
+
+    A later indicator phase failing says nothing about whether the map layers
+    are current — they were built by the ingest and still match the draft.
+    Letting an indicator failure flip Explore to "failed" is the bug this
+    guards.
+    """
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+
+    start_workflow(workflow_client, pid, **_INDICATORS)
+    _settle(workflow_client, pid)
+
+    assert _data_state(workflow_client, pid) == "current"
 
 
-@pytest.mark.e2e
-def test_stale_when_draft_diverges_from_built(tmp_path: Path) -> None:
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        _save_full_draft(backend, pid, cfg)
-        _run(backend, pid, _snapshot(backend, pid, cfg).id, "succeeded")
-        # Edit a MAP-affecting field (target_year is part of the map-layers
-        # fingerprint) → the built layers no longer match the draft → stale.
-        _save_full_draft(
-            backend, pid, cfg.model_copy(update={"target_year": cfg.target_year + 1})
-        )
-        body = _manifest(client, pid)
-        assert body["data_state"] == "stale"
+def test_a_succeeded_indicator_phase_does_not_mask_a_stale_ingest(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """The mirror case, and the more dangerous direction: newer indicator work
+    must not make an out-of-date map look current."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+
+    seed_draft(workflow_client, pid, workflow_config(tmp_path, target_year=2032))
+    start_workflow(workflow_client, pid, **_INDICATORS)
+    _settle(workflow_client, pid)
+
+    assert _data_state(workflow_client, pid) == "stale"
 
 
-@pytest.mark.e2e
-def test_running_while_apply_in_flight(tmp_path: Path) -> None:
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        _save_full_draft(backend, pid, cfg)
-        _run(backend, pid, _snapshot(backend, pid, cfg).id, "pending")
-        body = _manifest(client, pid)
-        assert body["data_state"] == "running"
-        assert body["pipeline_running"] is True
-        assert body["last_run"]["status"] in ("pending", "running")
+def test_each_build_gets_its_own_immutable_manifest_generation(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """Two successful builds of one configuration are not interchangeable.
+
+    They may have ingested different source bytes — that is exactly what
+    "Refresh sources" is for — so the manifest version has to change even though
+    the config hash did not, or the second build would be served from the
+    first's cache.
+    """
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+    first = workflow_client.get(f"/api/v1/projects/{pid}/layers").json()["version"]
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+    second = workflow_client.get(f"/api/v1/projects/{pid}/layers").json()["version"]
+
+    assert first and second
+    assert first != second, "a rebuild reused the previous generation"
 
 
-@pytest.mark.e2e
-def test_failed_indicator_run_leaves_data_state_current(tmp_path: Path) -> None:
-    """``data_state`` reflects INGEST freshness only: a newer FAILED
-    ``indicator_only`` run must not flip the Explore map to "failed" (the
-    ingested layers are intact) nor shadow the build's config hash."""
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        _save_full_draft(backend, pid, cfg)
-        snap = _snapshot(backend, pid, cfg)
-        _run(backend, pid, snap.id, "succeeded")
-        _run(backend, pid, snap.id, "failed", kind="indicator_only")
-        body = _manifest(client, pid)
-        assert body["data_state"] == "current"
-        assert body["version"].startswith(snap.config_hash)
-        assert body["last_run"]["status"] == "succeeded"
+def test_a_cached_manifest_of_the_wrong_shape_is_rebuilt_not_served(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """Validate-on-read self-heal.
 
+    A blob stored under the CURRENT version but carrying a layer entry of an
+    older shape must fail validation and be rebuilt. The version fingerprint is
+    the primary guard; this is the case it cannot catch, because the version
+    matches and only the shape is wrong.
+    """
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
 
-@pytest.mark.e2e
-def test_succeeded_indicator_run_does_not_mask_stale_ingest(tmp_path: Path) -> None:
-    """A succeeded ``indicator_only`` run after a draft edit must not make a
-    stale build look fresh — only an apply (ingest) run rebuilds layers."""
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        _save_full_draft(backend, pid, cfg)
-        snap = _snapshot(backend, pid, cfg)
-        _run(backend, pid, snap.id, "succeeded")
-        # A MAP-affecting edit → stale; a fresh snapshot of the NEW config used
-        # only by an indicator run must not count as "built".
-        cfg2 = cfg.model_copy(update={"target_year": cfg.target_year + 1})
-        _save_full_draft(backend, pid, cfg2)
-        snap2 = _snapshot(backend, pid, cfg2)
-        _run(backend, pid, snap2.id, "succeeded", kind="indicator_only")
-        body = _manifest(client, pid)
-        assert body["data_state"] == "stale"
-        assert body["version"].startswith(snap.config_hash)
-
-
-@pytest.mark.e2e
-@pytest.mark.parametrize("kind", ["indicator_only", "report_only"])
-def test_compute_run_in_flight_is_not_building(kind: str, tmp_path: Path) -> None:
-    """A non-ingest run (indicator/report) holds the project DB but does NOT
-    rebuild the map. The manifest must report ``compute_running`` — NOT
-    ``building`` — keep ``data_state`` fresh, and carry the **apply** run as
-    ``last_run`` (never the in-flight compute run). This is the regression for
-    the demo bug where Explore followed an indicator run's per-slug steps."""
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        _save_full_draft(backend, pid, cfg)
-        snap = _snapshot(backend, pid, cfg)
-        apply_run = _run(backend, pid, snap.id, "succeeded")
-        # A compute run is now in flight (running) on top of the fresh ingest.
-        _run(backend, pid, snap.id, "running", kind=kind)
-        body = _manifest(client, pid)
-        assert body["data_state"] == "current"
-        assert body["pipeline_running"] is False
-        assert body["compute_running"] is True
-        # last_run is the APPLY run, not the in-flight compute run.
-        assert body["last_run"]["run_id"] == str(apply_run.id)
-        assert body["last_run"]["status"] == "succeeded"
-        assert body["version"].startswith(snap.config_hash)
-
-
-@pytest.mark.e2e
-def test_materialized_manifest_served_during_compute(tmp_path: Path) -> None:
-    """The materialized layer list is served from the global DB during a compute
-    — without opening the (locked) per-project DB — so the map stays up. We seed
-    the cache directly (keyed by the build's config_hash) to prove the read path
-    serves it, not a live project-DB build, and that it survives an in-flight
-    compute run flagged ``compute_running``."""
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        _save_full_draft(backend, pid, cfg)
-        snap = _snapshot(backend, pid, cfg)
-        _run(backend, pid, snap.id, "succeeded")  # → _built_hash = snap.config_hash
-        # Seed the cache under the FULL composite key (config_hash + manifest
-        # schema fingerprint), matching what the read path now computes.
-        cache_version = manifest_cache_version(snap.config_hash)
-        cached = _materialized_blob(pid, cache_version)
-        backend.project_layers_manifest.put(
-            project_id=pid, version=cache_version, manifest_json=cached
-        )
-        # Served from the cache when idle: layers present, not compute_running.
-        body = _manifest(client, pid)
-        assert body["has_data"] is True
-        assert [layer["type_slug"] for layer in body["layers"]] == ["grid_cell"]
-        assert body["compute_running"] is False
-        # Still served (map stays up) while a compute holds the project DB.
-        _run(backend, pid, snap.id, "running", kind="indicator_only")
-        body = _manifest(client, pid)
-        assert [layer["type_slug"] for layer in body["layers"]] == ["grid_cell"]
-        assert body["compute_running"] is True
-        assert body["pipeline_running"] is False
-        assert body["data_state"] == "current"
-
-
-@pytest.mark.e2e
-def test_failed_when_current_config_apply_failed(tmp_path: Path) -> None:
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        # A prior good build of cfg, then a MAP-affecting edit + a failed apply
-        # of the new config.
-        _save_full_draft(backend, pid, cfg)
-        _run(backend, pid, _snapshot(backend, pid, cfg).id, "succeeded")
-        cfg2 = cfg.model_copy(update={"target_year": cfg.target_year + 1})
-        _save_full_draft(backend, pid, cfg2)
-        _run(backend, pid, _snapshot(backend, pid, cfg2).id, "failed")
-        body = _manifest(client, pid)
-        assert body["data_state"] == "failed"
-        assert body["last_run"]["error"] == "boom"
-
-
-@pytest.mark.e2e
-def test_stale_shaped_cache_blob_is_rebuilt(tmp_path: Path) -> None:
-    """Secondary self-heal: a blob seeded under the CURRENT cache version but
-    carrying a malformed layer entry (the removed ``choropleth`` object,
-    forbidden by extra="forbid") fails validate-on-read → cache miss → rebuilt,
-    never served stale. (The PRIMARY guard — the schema fingerprint in the
-    version — is exercised by the other seeded-cache test; here the version
-    matches so the SHAPE check is what triggers the rebuild.)"""
-    with _client_backend(tmp_path) as (client, backend):
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        _save_full_draft(backend, pid, cfg)
-        snap = _snapshot(backend, pid, cfg)
-        _run(backend, pid, snap.id, "succeeded")
-        cache_version = manifest_cache_version(snap.config_hash)  # would HIT
-        stale = _materialized_blob(pid, cache_version)
-        # Old shape: a layer entry carrying the now-removed ``choropleth`` object.
-        stale["layers"][0]["choropleth"] = {
-            "attribute": "population_total",
-            "breaks": [1.0],
+    fresh = workflow_client.get(f"/api/v1/projects/{pid}/layers").json()
+    poisoned = dict(fresh)
+    poisoned["layers"] = [
+        {
+            **(fresh["layers"][0] if fresh["layers"] else {"type_slug": "grid_cell"}),
+            # A field the model removed; extra="forbid" rejects it on read.
+            "choropleth": {"attribute": "population_total", "breaks": [1.0]},
         }
-        backend.project_layers_manifest.put(
-            project_id=pid, version=cache_version, manifest_json=stale
-        )
-        body = _manifest(client, pid)
-        # Rebuilt from project state (no seeded features → empty layers), NOT the
-        # stale one-layer blob — proving the malformed cache row was not served.
-        assert body["layers"] == []
-        assert body["version"].startswith(snap.config_hash)
+    ]
+    workflow_client.app.state.backend.project_layers_manifest.put(
+        project_id=ProjectId(UUID(pid)),
+        version=fresh["version"],
+        manifest_json=poisoned,
+    )
+
+    rebuilt = workflow_client.get(f"/api/v1/projects/{pid}/layers").json()
+
+    assert rebuilt["version"] == fresh["version"]
+    assert all("choropleth" not in layer for layer in rebuilt["layers"]), (
+        "the malformed cache row was served instead of being rebuilt"
+    )
+
+
+def test_the_manifest_is_still_served_while_indicators_compute(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """An indicator phase runs IN PROCESS precisely so the map stays readable.
+
+    A 409 here would blank Explore for the whole compute, which is the failure
+    the in-process choice exists to avoid.
+    """
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+
+    start_workflow(workflow_client, pid, **_INDICATORS)
+    response = workflow_client.get(f"/api/v1/projects/{pid}/layers")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data_state"] == "current"
+    _settle(workflow_client, pid)

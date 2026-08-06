@@ -1,0 +1,162 @@
+# Release-qualification sweep corpus.
+#
+# Each entry is a region the sweep drives end to end through the real workflow
+# API. Comments here are load-bearing — they record WHY a region earns its slot
+# and its wall clock — which is why scripts/pin_corpus.py writes this file back
+# with ruamel round-trip mode instead of PyYAML, which would strip every line
+# below.
+#
+# osm_type / osm_id are PINS. Apply refuses an unpinned `place` region, and
+# pinning is also what keeps the sweep from hammering Nominatim (rate-limited to
+# one call per second). They start null and are only ever written by
+# scripts/pin_corpus.py — never hand-write them. The driver refuses a region
+# whose pin is null rather than submit it and fail deep into a run.
+#
+# `expect` records FACTS about a region, not thresholds. It once carried
+# per-region minimum feature counts, baselined from each first green run; those
+# were removed. Detecting "this loader read nothing" belongs in the loader — and
+# already lives there, as the `loader_empty_batch` warning every loader emits on
+# an empty batch — not in a table of numbers somebody has to re-baseline every
+# time OpenStreetMap legitimately changes.
+#
+# SELECTION BIAS, DELIBERATE: every region here sits inside a SMALL dedicated
+# Geofabrik extract. The OSM loader resolves an AOI to the smallest containing
+# extract, so a city in a large country pulls that country's whole PBF — one
+# such region can cost more wall clock and disk than the other eight combined.
+# Diversity is bought through geography, latitude, boundary shape and data
+# density, not through city size. `make sweep-preflight` is what proves the
+# extract for a candidate is actually small before it joins the corpus.
+
+# --- Tier A: the per-release-candidate gate. Small, fast, cheap. -----------
+
+- key: monaco
+  # The anchor. Already the validated real-Geofabrik AOI in
+  # tests/integration/test_osm_auto_fetch.py, and its extract is ~1 MB — the
+  # cheapest possible real city, so it is where every new sweep feature is
+  # proved before the corpus grows.
+  query: Monaco
+  country_code: MC
+  tier: A
+  osm_type: relation
+  osm_id: 1124039
+  expect:
+    gtfs: false
+
+- key: vaduz
+  # Liechtenstein has its own ~2 MB Geofabrik extract and Vaduz is a real
+  # municipality inside it: a genuine small-town case rather than a country
+  # standing in for a city. Landlocked and alpine, so the terrain and the
+  # network are nothing like Monaco's.
+  query: Vaduz
+  country_code: LI
+  tier: A
+  osm_type: relation
+  osm_id: 1155956
+  expect:
+    gtfs: false
+
+- key: andorra-la-vella
+  # Andorra's extract is ~2 MB. Mountain capital: steep terrain, a street
+  # network that is heavily constrained by topography, and low mapped POI
+  # density compared with Monaco at a similar population.
+  query: Andorra la Vella
+  country_code: AD
+  tier: A
+  osm_type: relation
+  osm_id: 2804753
+  expect:
+    gtfs: false
+
+# --- Tier B: the weekly matrix. Diversity over size. ----------------------
+
+- key: valletta
+  # Malta's extract is small and the city is dense, coastal and on an island —
+  # so the region boundary meets water on most sides. Coastal clipping is where
+  # grid construction and area-weighted zonal statistics disagree if either is
+  # wrong.
+  query: Valletta
+  country_code: MT
+  tier: B
+  osm_type: relation
+  osm_id: 7510580
+  expect:
+    gtfs: false
+
+- key: reykjavik
+  # 64°N. The furthest north the corpus goes, which is the point: `metric_crs`
+  # defaults to null and each city auto-picks its own local UTM zone, so a
+  # high-latitude region exercises a projection nothing else here touches.
+  # Also coastal, also an island.
+  query: Reykjavík
+  country_code: IS
+  tier: B
+  osm_type: relation
+  osm_id: 2580605
+  expect:
+    gtfs: false
+
+- key: port-louis
+  # THE SOUTHERN HEMISPHERE. `metric_crs` defaults to null and every region
+  # auto-picks its own local UTM zone; south of the equator that means an
+  # EPSG:327xx zone instead of 326xx. Nothing else in this corpus would catch a
+  # hemisphere error in that picker, and every distance-based indicator depends
+  # on it. Also tropical, island and non-European, so OSM density and tagging
+  # conventions differ from the European majority here.
+  #
+  # This slot replaced a Luxembourg City entry. That one was dropped for two
+  # independent reasons, both worth remembering: "Luxembourg" resolves to the
+  # COUNTRY (3080 km2) and no phrasing tried reached the commune — "Luxembourg
+  # City" hits a cocktail bar, "Ville de Luxembourg" a single building — and
+  # its AOI has no dedicated Geofabrik extract, so the loader falls back to
+  # belgium-latest (~450 MB) while warning that the multi-candidate pick is not
+  # reproducible. Vaduz already covers the cross-border axis it was there for,
+  # inside a 2 MB extract.
+  query: Port Louis
+  country_code: MU
+  tier: B
+  osm_type: relation
+  osm_id: 3488099
+  expect:
+    gtfs: false
+
+- key: podgorica
+  # Sparse OSM. Mapping density in Montenegro is well below western Europe, so
+  # this is the region most likely to produce a legitimately thin POI or open
+  # space layer — the case that proves the sweep does not mistake "not much
+  # here" for "something broke".
+  query: Подгорица
+  country_code: ME
+  tier: B
+  osm_type: relation
+  osm_id: 8882104
+  expect:
+    gtfs: false
+
+- key: nicosia
+  # A divided city: the admin boundary is interrupted by the buffer zone, so
+  # the region geometry is unusual and the buffered AOI spans a de-facto
+  # border. Boundary shape is the axis here, not size.
+  #
+  # "Nicosia Municipality", not "Nicosia": the bare name resolves to Nicosia
+  # DISTRICT at 2396 km2, which is a province, not a city. Caught by
+  # preflight's area check.
+  query: Nicosia Municipality
+  country_code: CY
+  tier: B
+  osm_type: relation
+  osm_id: 2628521
+  expect:
+    gtfs: false
+
+- key: ljubljana
+  # The one "ordinary mid-size European city with public transport" — the shape
+  # most beta testers will actually analyse, and the corpus's best candidate
+  # for pinning a real GTFS feed once `scripts/pin_corpus.py` discovery is
+  # wired for the `gtfs` variant.
+  query: Ljubljana
+  country_code: SI
+  tier: B
+  osm_type: relation
+  osm_id: 1675898
+  expect:
+    gtfs: false

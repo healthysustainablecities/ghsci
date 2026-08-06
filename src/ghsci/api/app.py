@@ -14,18 +14,26 @@ Two entry points:
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, NoReturn
+from uuid import UUID, uuid4
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
+from starlette.middleware.gzip import GZipMiddleware
 
 from ghsci.api.body import JsonParseError
+from ghsci.api.db_gate import DbExecutionGate
+from ghsci.api.dependencies import require_shared_maintenance_lease
 from ghsci.api.errors import (
+    ApiRouteNotFoundError,
     ProblemError,
-    idempotency_error_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
     not_found_handler,
@@ -41,7 +49,7 @@ from ghsci.api.errors import (
     validation_handler,
     yaml_parse_error_handler,
 )
-from ghsci.api.idempotency import IdempotencyError, IdempotencyStore
+from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.middleware import (
     BodySizeLimitMiddleware,
     RequestContextMiddleware,
@@ -56,15 +64,24 @@ from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.gtfs import router as gtfs_router
+from ghsci.api.routes.health import router as health_router
+from ghsci.api.routes.incidents import (
+    incidents_router,
+    project_incidents_router,
+    run_incidents_router,
+)
 from ghsci.api.routes.indicator_results import router as indicator_results_router
 from ghsci.api.routes.indicators import router as indicators_router
 from ghsci.api.routes.layers import router as layers_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
-from ghsci.api.routes.runs import project_runs_router, runs_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
+from ghsci.api.routes.workflow import router as workflow_router
+from ghsci.api.routes.workflow import runs_router as workflow_runs_router
+from ghsci.caching import get_cache
+from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.observability import configure_logging
 from ghsci.orchestration import (
     InMemoryLineageEmitter,
@@ -73,16 +90,81 @@ from ghsci.orchestration import (
     build_lineage_emitter,
 )
 from ghsci.orchestration.worker_runner import WorkerSupervisor
+from ghsci.redaction import Redactor
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
+from ghsci.storage import project_lease
+from ghsci.storage.duckdb.backend import _resolve_project_path
 from ghsci.storage.errors import NotFoundError, StorageError
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.incident import IncidentWrite
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
     UnknownSnapshotError,
 )
 from ghsci.storage.manager import StorageManager
+
+_log = logging.getLogger("ghsci.api.app")
+
+
+def _warn_about_foreign_project_leases(
+    app: FastAPI, deployment: DeploymentConfig, control_plane: Any
+) -> None:
+    """Report, at boot, any project database owned by a process that is not us.
+
+    Normally there is none: a worker watches a liveness pipe and exits the moment
+    its parent dies, so a `uvicorn --reload` restart leaves nothing behind. But
+    "normally" is not "always" — a worker mid-syscall can outlive the restart by a
+    moment — and this is the one condition that makes a project inexplicably
+    refuse to open. Saying so at startup, with the PID, turns a mystery into a
+    one-line diagnosis.
+
+    Deliberately does NOT kill the holder. PIDs are recycled, so signalling one we
+    only inferred from a lock file risks killing something unrelated; and the
+    process either finishes its run (fine) or exits on its liveness pipe (fine).
+    Recorded on ``app.state`` so a health probe can surface it.
+    """
+    # Locks are the whole safety story here, so a filesystem that cannot hold one
+    # has to be said out loud. Loud rather than fatal: refusing to boot would strand
+    # an operator whose deployment has worked so far, and the risk only bites when
+    # two processes contend.
+    unsafe = project_lease.network_filesystem_warning(deployment.storage.data_dir)
+    if unsafe is not None:
+        _log.error(
+            "data_dir is on a %s filesystem; DuckDB and flock locking are "
+            "unreliable there, so two processes may write one project database. "
+            "Move storage to a local disk.",
+            unsafe,
+            extra={"event": "unsafe_storage_filesystem", "component": "api"},
+        )
+
+    foreign: dict[str, str] = {}
+    try:
+        projects = control_plane.project_config.list_projects()
+    except Exception:  # noqa: BLE001 - never block startup on a diagnostic
+        return
+    for record in projects:
+        try:
+            holder = project_lease.probe(_resolve_project_path(deployment, record.id))
+        except Exception:  # noqa: BLE001
+            continue
+        if holder is None:
+            continue
+        foreign[str(record.id)] = holder.describe()
+        _log.warning(
+            "project %s database is held by another process at startup: %s",
+            record.id,
+            holder.describe(),
+            extra={
+                "event": "foreign_project_lease_at_startup",
+                "component": "api",
+                "retryable": True,
+            },
+        )
+    app.state.foreign_project_leases = foreign
+
 
 _DEFAULT_CORS = CorsSettings()
 _ALLOW_HEADERS = [
@@ -120,7 +202,14 @@ def create_app(
     *,
     cors: CorsSettings | None = None,
     reconcile_at_startup: bool = True,
+    seed_builtin_examples: bool = False,
     max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
+    db_max_pending_requests: int = 16,
+    db_admission_timeout_s: float = 2.0,
+    db_max_concurrent_execution: int = 8,
+    admission_marker_path: Path | None = None,
+    frontend_dir: Path | None = None,
+    enable_docs: bool = True,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -138,26 +227,63 @@ def create_app(
     app = FastAPI(
         title="GHSCI API",
         version="0.1.0",
-        docs_url="/docs",
-        redoc_url="/redoc",
+        # Swagger UI's "Try it out" issues real mutating requests from the
+        # visitor's browser, and v1 ships no authentication — so on a reachable
+        # host the docs are a console, not a reference page. Off in production.
+        # `/openapi.json` stays either way (it is data); FastAPI drops
+        # `/docs/oauth2-redirect` along with `docs_url`.
+        docs_url="/docs" if enable_docs else None,
+        redoc_url="/redoc" if enable_docs else None,
+        # App-wide: every mutating request takes a shared maintenance lease so a
+        # factory reset's exclusive lease drains + blocks them (new mutations → 503).
+        # Reads and the factory-reset route itself are exempted inside the dependency.
+        dependencies=[Depends(require_shared_maintenance_lease)],
     )
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
+    # Shared/exclusive coordinator gating mutations against an in-flight factory reset
+    # (the DB gate does not serialize filesystem writers or the gate-free FS phase),
+    # and — via the marker — against a deploy about to swap the release underneath a
+    # running apply. The marker is re-``exists()``-checked per acquisition rather than
+    # read once at startup: the deploy creates it while this process is running, and a
+    # cached answer would make the barrier useless.
+    app.state.admission_marker_path = admission_marker_path
+    app.state.maintenance = MaintenanceCoordinator(
+        admission_blocked=lambda: (
+            admission_marker_path is not None and admission_marker_path.exists()
+        )
+    )
     # Live apply-worker subprocesses, owned by a WorkerSupervisor keyed by run_id
     # so cancel can signal the right process and lifespan shutdown can reap any
     # survivors. Unused on the in-process path (a test app with no bound
     # deployment / apply_in_subprocess off). Replaces the bare
     # ``app.state.workers`` dict + per-route drop closures.
     app.state.worker_supervisor = WorkerSupervisor()
+
     # Default emitter: in-memory (test-friendly, zero filesystem
     # I/O). create_app_from_deployment overwrites with a
     # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
     app.state.lineage_emitter = InMemoryLineageEmitter()
-    # Eagerly construct the idempotency store so concurrent first-use
-    # requests can't each lazily create a separate instance (the later
-    # write would clobber the first's in-flight reservation, defeating the
-    # duplicate-request guard). get_store() then only reads it.
-    app.state.idempotency_store = IdempotencyStore()
+    # Process-serialized DuckDB execution gate: bounds admitted+queued DB requests and
+    # keeps synchronous DB work off the event loop (ghsci.api.db_gate).
+    app.state.db_gate = DbExecutionGate(
+        max_pending=db_max_pending_requests,
+        admission_timeout_s=db_admission_timeout_s,
+        max_concurrent_execution=db_max_concurrent_execution,
+    )
+    # Baseline tile responses are keyed by the immutable build version carried
+    # in the manifest. Tests and explicitly-unbound apps get a NullCache;
+    # create_app_from_deployment replaces it with the configured bounded cache.
+    # Striped locks coalesce concurrent misses for the same tile without an
+    # unbounded per-key lock registry.
+    app.state.map_tile_cache = get_cache("map_tiles")
+    app.state.map_tile_locks = tuple(asyncio.Lock() for _ in range(64))
+    # (project_id, grain) -> (map generation version, publishable feature ids).
+    # The reporting scope costs a full transitive containment closure to derive but
+    # changes only when a build publishes, so it is memoized against the same
+    # generation identity the tile cache uses. One entry per (project, grain): a new
+    # generation replaces its predecessor, so this is bounded by project count.
+    app.state.reporting_scope_cache = {}
     # Reconciliation pass per 12_ORCHESTRATION.md "Failure
     # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
     # and transaction policy". Marks runs/tasks left in non-terminal
@@ -186,7 +312,21 @@ def create_app(
                 task_count,
             )
 
+    # Built-in example fixtures (Las Palmas) — seed if absent, heal the draft to
+    # the frozen definition, and wipe data built from a superseded config. Runs
+    # AFTER the orphan reconcile above so no stale in-flight row blocks a
+    # ``reset_project``. Off by default (see DeploymentConfig.executor
+    # .seed_builtin_examples); production turns it on.
+    if seed_builtin_examples:
+        from ghsci.api.builtin_examples import reconcile_builtin_examples
+
+        # No control plane exists yet at this point in assembly, so this pass
+        # seeds/heals drafts only; the from-deployment factory re-runs it with
+        # the plane so drifted fixtures also get their stale data wiped.
+        reconcile_builtin_examples(backend, None)
+
     # Starlette runs the *last-added* middleware outermost, so order is:
+    #   0. GZipMiddleware (compresses large JSON/MVT responses; skips SSE)
     #   1. RequestContextMiddleware (adds request_id / traceparent)
     #   2. SecurityHeadersMiddleware (adds HSTS, CSP, etc.)
     #   3. CORSMiddleware (handles preflight + emits CORS headers)
@@ -194,7 +334,7 @@ def create_app(
     # Outermost (added last): reject oversized bodies before any handler
     # reads them.
     app.add_middleware(RequestContextMiddleware)
-    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, docs_enabled=enable_docs)
     app.add_middleware(
         BodySizeLimitMiddleware,
         max_body_bytes=max_body_bytes,
@@ -211,6 +351,7 @@ def create_app(
         expose_headers=_EXPOSE_HEADERS,
         max_age=cors_settings.max_age_s,
     )
+    app.add_middleware(GZipMiddleware, minimum_size=1_024, compresslevel=5)
 
     app.add_exception_handler(UnknownProjectError, unknown_project_handler)
     app.add_exception_handler(ProjectInUseError, project_in_use_handler)
@@ -228,7 +369,6 @@ def create_app(
     app.add_exception_handler(
         UnsupportedCursorVersionError, unsupported_cursor_version_handler
     )
-    app.add_exception_handler(IdempotencyError, idempotency_error_handler)
     app.add_exception_handler(YamlParseError, yaml_parse_error_handler)
     app.add_exception_handler(JsonParseError, json_parse_error_handler)
     # Safety net: any typed StorageError subclass without a specific handler
@@ -238,11 +378,15 @@ def create_app(
     app.add_exception_handler(StorageError, storage_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
+    app.include_router(workflow_router)
+    app.include_router(workflow_runs_router)
+    app.include_router(health_router)
     app.include_router(projects_router)
     app.include_router(regions_router)
     app.include_router(project_regions_router)
-    app.include_router(runs_router)
-    app.include_router(project_runs_router)
+    app.include_router(run_incidents_router)
+    app.include_router(project_incidents_router)
+    app.include_router(incidents_router)
     app.include_router(catalog_router)
     app.include_router(config_router)
     app.include_router(gtfs_router)
@@ -253,6 +397,42 @@ def create_app(
     app.include_router(analysis_router)
     app.include_router(layers_router)
     app.include_router(system_router)
+
+    # KEEP LAST among normal routes. Any router included below this point would be
+    # shadowed by the catch-all, which matches every unclaimed /api path.
+    #
+    # It exists because the SPA is mounted at "/" (below): FastAPI's frontend
+    # fallback returns index.html for any request whose Accept admits HTML *or a
+    # bare */* — the default for curl and requests — so `GET /api/v1/typo` would
+    # answer HTML 200 instead of a problem document.
+    #
+    # GET/HEAD only, which is the entire method set the frontend mount serves, so
+    # every other method still reaches Starlette's own 405 handling untouched. The
+    # one behaviour this *could* change is a GET against a path that exists but has
+    # no GET handler — 404 here instead of 405. No such route exists today (every
+    # POST path also serves GET); test_api_fallback.py pins that, so adding one
+    # fails loudly rather than silently downgrading its 405.
+    # response_model=None: the handler only ever raises, and FastAPI would
+    # otherwise try to build a response field out of the NoReturn annotation.
+    @app.api_route(
+        "/api", methods=["GET", "HEAD"], include_in_schema=False, response_model=None
+    )
+    @app.api_route(
+        "/api/{rest:path}",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+        response_model=None,
+    )
+    async def _api_path_not_found(rest: str = "") -> NoReturn:
+        raise ApiRouteNotFoundError(f"no API route matches {rest!r}")
+
+    # Low-priority by contract: FastAPI checks every path operation above first and
+    # only falls back to the static build, so this cannot shadow the API. Mounted
+    # only when configured — `check_dir=True` would otherwise raise at construction
+    # for the many callers that build an app with no frontend present.
+    if frontend_dir is not None:
+        app.frontend("/", directory=frontend_dir, fallback="index.html")
+
     return app
 
 
@@ -291,13 +471,60 @@ def create_app_from_deployment(
             "DeploymentConfig.storage.allow_unrestricted_uploads=True "
             "to explicitly opt in to unsandboxed paths (dev only)."
         )
+    # Production safety: ``frontend_dir`` is optional so tests and API-only
+    # deployments can skip it, but that makes a dropped environment variable
+    # indistinguishable from a healthy API — /health passes either way and the
+    # UI is simply gone. ``serve_frontend`` turns that into a startup failure.
+    frontend_dir = deployment.server.frontend_dir
+    if deployment.server.serve_frontend:
+        if frontend_dir is None:
+            raise ValueError(
+                "DeploymentConfig.server.serve_frontend is True but "
+                "server.frontend_dir is unset. Point it at the built SPA "
+                "(adapter-static output), or set serve_frontend=False for an "
+                "API-only deployment."
+            )
+        if not (frontend_dir / "index.html").is_file():
+            raise ValueError(
+                f"DeploymentConfig.server.frontend_dir ({frontend_dir}) has no "
+                "readable index.html. Expected the adapter-static build output; "
+                "run `npm run build` in svelte/ or correct the path."
+            )
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        stop_reconciliation = asyncio.Event()
+
+        async def _reconcile_workflows() -> None:
+            """Periodic safety sweep; callbacks remain the fast path."""
+
+            while not stop_reconciliation.is_set():
+                try:
+                    await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
+                except TimeoutError:
+                    reconciler = getattr(_app.state, "workflow_reconciler", None)
+                    if reconciler is not None:
+                        try:
+                            await asyncio.to_thread(reconciler.periodically)
+                        except Exception:
+                            # Reconciliation is a safety sweep. A transient
+                            # failure is observable and retried on the next
+                            # interval; it must not tear down the API process.
+                            logging.getLogger("ghsci.workflow.recovery").exception(
+                                "periodic workflow reconciliation failed"
+                            )
+
         try:
-            yield
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(
+                    _reconcile_workflows(), name="workflow-reconciliation"
+                )
+                try:
+                    yield
+                finally:
+                    stop_reconciliation.set()
         finally:
             # Terminate — then kill — any live apply workers before releasing the
             # backend. A worker also self-exits when the API dies (it watches a
@@ -306,6 +533,9 @@ def create_app_from_deployment(
             # The worker treats SIGTERM as a cooperative-cancel request and may not
             # exit, so escalate to SIGKILL after a short grace.
             _app.state.worker_supervisor.shutdown()
+            control = getattr(_app.state, "control_plane", None)
+            if control is not None:
+                control.close()
             close = getattr(backend, "close", None)
             if callable(close):
                 close()
@@ -330,14 +560,268 @@ def create_app_from_deployment(
         backend,
         cors=cors_settings,
         reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
+        seed_builtin_examples=deployment.executor.seed_builtin_examples,
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
+        db_max_pending_requests=deployment.server.db_max_pending_requests,
+        db_admission_timeout_s=deployment.server.db_admission_timeout_s,
+        db_max_concurrent_execution=deployment.server.db_max_concurrent_execution,
+        admission_marker_path=deployment.executor.admission_marker_path,
+        frontend_dir=frontend_dir,
+        enable_docs=deployment.server.enable_docs,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
+    app.state.map_tile_cache = get_cache("map_tiles", deployment)
     app.state.storage_manager = manager
     # Production lineage emitter: strict — a transport the runtime can't honor
     # fails fast at startup (the apply worker, by contrast, builds it best-effort:
     # lineage must never stop an apply). Selection lives in
     # orchestration.lineage.build_lineage_emitter.
     app.state.lineage_emitter = build_lineage_emitter(deployment, strict=True)
+
+    # ---- Server-owned workflow (ADR 0003) -------------------------------
+    #
+    # The control plane is opened here rather than lazily, so that a schema or
+    # migration problem surfaces at startup instead of on the first user action
+    # — the same reason the DuckDB backend migrates on construction.
+    #
+    # Registered even when the analysis-state service is absent (a test app
+    # wired with a bare backend): the route reads it off app.state and would
+    # fail clearly, which beats a router that silently is not there.
+    from ghsci.api.run_launcher import LaunchContext
+    from ghsci.code_version import code_version
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+    from ghsci.workflow.engine import WorkflowExecutionEngine
+    from ghsci.workflow.launchers import make_launcher
+    from ghsci.workflow.phase_thunks import (
+        data_preparation_thunks,
+        indicator_thunks,
+    )
+    from ghsci.workflow.progress import WorkflowProgressBackend
+    from ghsci.workflow.publication import PhasePublisher, validate_required_tasks
+    from ghsci.workflow.recovery import WorkflowReconciler
+    from ghsci.workflow.registry import build_default_registry
+
+    control_plane = SqliteControlPlane.for_deployment(deployment)
+    app.state.control_plane = control_plane
+    if deployment.executor.seed_builtin_examples:
+        from ghsci.api.builtin_examples import reconcile_builtin_examples
+
+        # Second pass, with provenance: wipe a fixture's materialized data when
+        # its current build's pinned snapshot no longer matches the frozen
+        # definition. Idempotent over the draft-healing pass above.
+        reconcile_builtin_examples(backend, control_plane)
+    # One id per process, so recovery can tell attempts abandoned by a dead
+    # process from ones this process is still running.
+    app.state.process_boot_id = str(uuid4())
+
+    def _advance(phase_run_id: str) -> None:
+        """Advance the workflow that owns a phase which has just gone terminal."""
+        phase = control_plane.workflow.get_phase(phase_run_id)
+        if phase is not None:
+            app.state.workflow_engine.advance(phase.workflow_run_id)
+
+    # Both phases are wired, so a `required` workflow runs the whole chain
+    # server-side. The callables are placeholders for the registry's own
+    # validation — availability is what the engine reads, and the real work is
+    # in the thunks below.
+    def _validate_phase_output(*, phase: Any, **_: Any) -> dict[str, Any]:
+        # The gate itself lives beside the publisher so it is testable and
+        # reusable; this closure only binds the control plane.
+        return validate_required_tasks(control_plane.workflow, phase)
+
+    _wired = {
+        "planner": lambda **kwargs: None,
+        "launcher": lambda **kwargs: None,
+        "fingerprint": lambda **kwargs: "",
+        "output_validator": _validate_phase_output,
+    }
+    registry = build_default_registry(
+        data_preparation=dict(_wired), indicator_computation=dict(_wired)
+    )
+    app.state.phase_registry = registry
+
+    publisher = PhasePublisher(
+        workflows=control_plane.workflow,
+        outputs=control_plane.phase_output,
+        events=control_plane.workflow_event,
+        registry=registry,
+        unit_of_work=control_plane.unit_of_work,
+        # The marker lives in the project's own database, because that is where
+        # the analytical state it attests to lives. Resolved per call rather
+        # than cached: the data-preparation subprocess takes the project's
+        # exclusive writer lock, so a handle held across a phase would be the
+        # wrong one by the time publication needs it.
+        markers_for=lambda project_id: (
+            manager.open_global_backend()
+            .open_project_backend(ProjectId(UUID(project_id)))
+            .phase_output_marker
+        ),
+    )
+
+    publication_failures = FailureEnvelopeFactory(
+        redactor=Redactor(deployment.storage.data_dir),
+        runtime_manifest=dict,
+    )
+    """Publication failures need an incident like any other failure.
+
+    Task failures record one through ``WorkflowProgressBackend``; publication
+    ran outside that path and recorded nothing, so a workflow could fail with
+    ``incident_count: 0`` and the failure UI — ``GET /runs/{id}/diagnostics``,
+    the one surface built to explain a failure to a non-developer — had nothing
+    at all to show. Observed for real: a 36-minute run whose data preparation
+    succeeded reported only "failed", with the cause visible solely in the
+    server log.
+    """
+
+    def _publish_phase(workflow: Any, phase: Any) -> None:
+        """Publish one succeeded phase.
+
+        The fingerprint is the one stamped when the workflow was planned. A
+        phase that somehow has none publishes an empty string rather than
+        nothing — a published output with no fingerprint compares unequal to
+        every desired one, so the next run recomputes it, which is the safe
+        direction to be wrong in.
+        """
+
+        implementation = registry.get(phase.phase_key, version=phase.phase_version)
+        assert implementation.output_validator is not None
+        validation = implementation.output_validator(workflow=workflow, phase=phase)
+        try:
+            publisher.publish(
+                phase,
+                project_id=workflow.project_id,
+                scenario_id=workflow.scenario_id,
+                scenario_key=workflow.scenario_key,
+                input_fingerprint=phase.desired_input_fingerprint or "",
+                validation_result=validation,
+                invalidates=list(
+                    registry.pinned_descendants(
+                        workflow.workflow_definition_json, phase.phase_key
+                    )
+                ),
+            )
+        except Exception as exc:
+            # Recorded here rather than in the engine: this is where the project
+            # id lives, and the engine deliberately knows nothing about opening
+            # project databases. Re-raised unchanged — the engine still decides
+            # whether the failure is deferrable, retryable or terminal.
+            _record_publication_incident(workflow, phase, exc)
+            raise
+
+    def _record_publication_incident(workflow: Any, phase: Any, exc: Exception) -> None:
+        """Persist one incident for a failed publication. Never raises.
+
+        A failure while recording a failure must not replace the original, so
+        this swallows its own errors and leaves the real exception to propagate.
+        """
+        try:
+            envelope = publication_failures.from_exception(
+                exc,
+                component="workflow",
+                operation=f"publish:{phase.phase_key}",
+                diagnostic_context={
+                    "workflow_run_id": workflow.id,
+                    "phase_run_id": phase.id,
+                    "phase_key": phase.phase_key,
+                },
+            )
+            control_plane.incident.record(
+                IncidentWrite.from_envelope(
+                    envelope,
+                    project_id=workflow.project_id,
+                    code_version=code_version(),
+                    run_id=phase.id,
+                )
+            )
+        except Exception:
+            _log.exception("failed to record a publication incident")
+
+    app.state.workflow_engine = WorkflowExecutionEngine(
+        workflows=control_plane.workflow,
+        events=control_plane.workflow_event,
+        registry=registry,
+        launch=make_launcher(
+            context=LaunchContext.from_app_state(app.state),
+            backend=manager.open_global_backend(),
+            progress_for=lambda workflow, phase, use_worker: WorkflowProgressBackend(
+                workflows=control_plane.workflow,
+                phase=phase,
+                project_id=workflow.project_id,
+                config_snapshot_id=workflow.config_snapshot_id,
+                code_version=code_version(),
+                incidents=control_plane.incident,
+                on_phase_terminal=_advance,
+                # A subprocess still holds the project database when it reports
+                # terminal; the supervisor fires this once it has exited.
+                advance_on_terminal=not use_worker,
+            ),
+            thunks_for={
+                "data_preparation": data_preparation_thunks(
+                    workflows=control_plane.workflow,
+                    plane_incidents=control_plane.incident,
+                    on_phase_terminal=_advance,
+                ),
+                "indicator_computation": indicator_thunks(
+                    workflows=control_plane.workflow,
+                    plane_incidents=control_plane.incident,
+                    on_phase_terminal=_advance,
+                ),
+            },
+        ),
+        boot_id=app.state.process_boot_id,
+        publish=_publish_phase,
+    )
+
+    def _project_db_owned_elsewhere(project_id: str) -> bool:
+        """Whether some other process owns this project's database right now.
+
+        Read from the advisory lease, so it sees an apply worker that outlived a
+        previous API process — which the in-memory supervisor cannot, and which is
+        exactly the case that used to burn relaunch attempts against a project
+        that was busy rather than abandoned.
+        """
+        try:
+            return (
+                project_lease.probe(
+                    _resolve_project_path(deployment, ProjectId(UUID(project_id)))
+                )
+                is not None
+            )
+        except Exception:  # noqa: BLE001 - a probe must never break the sweep
+            return False
+
+    app.state.workflow_reconciler = WorkflowReconciler(
+        workflows=control_plane.workflow,
+        engine=app.state.workflow_engine,
+        publisher=publisher,
+        boot_id=app.state.process_boot_id,
+        is_project_busy=_project_db_owned_elsewhere,
+    )
+    _warn_about_foreign_project_leases(app, deployment, control_plane)
+    # Deployment preflight: never resume a pinned workflow with a different
+    # implementation. Keeping the service unready is safer than silently
+    # changing semantics halfway through a durable request.
+    for active in control_plane.workflow.list_non_terminal_workflows():
+        registry.assert_can_resume(active.workflow_definition_json)
+    # Recover work a previous process abandoned, before serving anything. An
+    # interrupted phase whose attempts remain is requeued, not failed — the
+    # blanket sweep this replaces destroyed in-flight work on every restart.
+    #
+    # Gated by the same flag as the legacy sweep above, and for the same
+    # reason (ADR D20): startup recovery assumes everything non-terminal
+    # belongs to a dead process, which is only true with one API process.
+    # A second worker booting would reset a phase the first is executing and
+    # spawn a second writer against the same project database.
+    if deployment.executor.reconcile_orphaned_at_startup:
+        app.state.workflow_reconciler.on_startup()
+    else:
+        unresolved = control_plane.workflow.list_non_terminal_workflows()
+        if unresolved:
+            logging.getLogger("ghsci.workflow.recovery").warning(
+                "startup reconciliation disabled; %d non-terminal workflows "
+                "await the periodic sweep or a reconciling process",
+                len(unresolved),
+            )
+
     return app

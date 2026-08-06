@@ -44,8 +44,8 @@ the deletion itself.
 - **(b) Per-test temp-file DuckDB under `tmp_path`.** Function-scoped fresh
   `DuckdbBackend(deployment)` pointed at `tmp_path`, closed in `finally`. **Already in
   use** — every contract + integration test's `duckdb` param does exactly this today.
-- **(c) Keep both adapters** behind extracted pure helpers + a byte-equal parity net
-  (the NO-GO fallback).
+- **(c) Keep both adapters** behind extracted pure helpers + a cross-adapter
+  byte-equality regression test (the NO-GO fallback).
 
 ## Spike: measurements
 
@@ -63,7 +63,8 @@ installed** → everything runs serially.
 `MemoryBackend` references by tier: decorator **0**, unit **5** (memory-only,
 non-parameterized), contract **24** (parameterized `[memory, duckdb]`), integration
 **14** (parameterized), e2e **23** (real DuckDB app; memory only as the seeded
-`project_backend` in the stub resolver), perf **1** (duckdb-only), parity **0**.
+`project_backend` in the stub resolver), perf **1** (duckdb-only), cross-adapter
+equality test **0**.
 
 ### Wall-clock
 
@@ -146,8 +147,8 @@ pure domain logic regardless.
    `storage/__init__.py`. The 5 documented skips now run under real DuckDB.
 7. **Keep the shared pure helpers** (`_closure_read`, `_batch_resolver`, `_fk`,
    `_relationship_validation`, `scenario_overlay`); confirm the identity-collision
-   guard stays in duckdb (`feature.py`). With one adapter, the cross-adapter parity net
-   is unnecessary.
+   guard stays in duckdb (`feature.py`). With one adapter, the cross-adapter
+   byte-equality regression test is unnecessary.
 8. **Update docs** (`15_TESTING.md` tier→backend mapping, `03_STORAGE_ABSTRACTION.md`,
    `02_DATABASE_ARCHITECTURE.md`, `CLAUDE.md`) and finalize this ADR with post-migration
    wall-clock.
@@ -182,7 +183,7 @@ Executed in order, green at each tier:
 2. Added `tests/_support/duckdb_backend.py` (function-scoped temp-file factory) and
    migrated every tier to it — contract (24 files; dropped the `memory` param),
    integration (14), e2e (23), unit (5) — plus deleted the now-moot cross-adapter
-   parity net `tests/contract/test_adapter_parity.py` and simplified the port
+   byte-equality regression test and simplified the port
    canaries (1A's Protocols supersede them).
 3. Deleted `src/ghsci/storage/memory/**` (19 files, **3,486 deletions**); made
    `StorageManager` DuckDB-only; swept stale prose across src/docs.

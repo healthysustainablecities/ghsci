@@ -38,6 +38,18 @@ def test_population_density_groups_two_direct_grains_via_explicit_tag() -> None:
     assert fam.default_grain == "grid_cell"
 
 
+def test_sample_point_count_groups_grid_and_region_via_explicit_tag() -> None:
+    """``grid_sample_point_count`` (grid) + ``urban_sample_point_count`` (region) are one
+    concept at two grains with no aggregate edge, so they group via the metric_family
+    tag — same shape as population density."""
+    fam = _by_key()["sample_point_count"]
+    assert [(m.grain, m.slug) for m in fam.grains] == [
+        ("grid_cell", "grid_sample_point_count"),
+        ("region", "urban_sample_point_count"),
+    ]
+    assert fam.default_grain == "grid_cell"
+
+
 def test_distance_producer_is_a_sample_point_singleton() -> None:
     fam = _by_key()["sp_distance_fresh_food_market_m"]
     assert [(m.grain, m.slug) for m in fam.grains] == [

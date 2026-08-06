@@ -155,8 +155,8 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 
 ### Orchestration claims tested
 
-- **End-to-end apply** — `POST /api/v1/projects/{id}/apply` returns a run_id; SSE stream emits `task_status` and `run_status` events; run reaches `succeeded`.
-- **Task DAG construction** — verified via `GET /runs/{id}/tasks`. Apply is **ingest-only** (the loader chain `RegionLoader → RasterGridLoader → …`, zero indicator tasks); `population_per_sqkm` runs in a separate `kind="indicator_only"` run (`POST /api/v1/projects/{id}/indicators/run`) over the last ingest's snapshot, with the accessibility distance/density producers scheduled there too (they are `direct`/`composite` indicators, not loaders).
+- **End-to-end apply** — `POST /api/v1/projects/{id}/data-preparation/run` returns a run_id; SSE stream emits `task_status` and `run_status` events; run reaches `succeeded`.
+- **Task DAG construction** — verified via `GET /runs/{id}/tasks`. Apply is **ingest-only** (the loader chain `RegionLoader → RasterGridLoader → …`, zero indicator tasks); `population_per_sqkm` runs in a separate `kind="indicator_computation"` run (`POST /api/v1/projects/{id}/indicators/run`) over the last ingest's snapshot, with the accessibility distance/density producers scheduled there too (they are `direct`/`composite` indicators, not loaders).
 - **Resume after partial failure** — kill the process mid-apply; re-issue apply; verify `succeeded` tasks reuse and only `running` / `pending` tasks re-execute.
 - **Cancellation** — `POST /runs/{id}/cancel` during a long-running task transitions tasks to `cancelled` within one cooperative checkpoint.
 - **OpenLineage emission** — events emitted at run + task level with parent/child facets; `ghsci.scenarioId` facet present.

@@ -9,7 +9,7 @@ Decomposed into cohesive modules (was one 1400-line file):
 - ``apply_resolution`` — pure: shape the loader ``params_by_role`` from the
   provisioned ids + canonical params into ``ResolvedApplyArgs``.
 
-The indicator planner (``resolve_indicator_run_args`` for ``indicator_only``
+The indicator planner (``resolve_indicator_run_args`` for ``indicator_computation``
 runs) lives in ``ghsci.indicators.planner`` (it serves the indicator catalog,
 not the apply chain); it is re-exported here for back-compat.
 

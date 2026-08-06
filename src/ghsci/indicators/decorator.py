@@ -17,6 +17,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from ghsci.indicators.idl import (
+    FeatureAttributeInput,
     IndicatorContext,
     IndicatorResultInput,
     IndicatorResultRow,
@@ -187,7 +188,60 @@ class IndicatorSpec(BaseModel):
                     f"weight_input={weight_alias!r} must be an ObservationInput, "
                     f"got {type(sibling).__name__}"
                 )
+            if sibling.feature_type_slug is None:
+                raise IndicatorDefinitionError(
+                    f"slug={self.slug!r}, input {alias!r}: "
+                    f"weight_input={weight_alias!r} must declare "
+                    "feature_type_slug (the weighted-mean join needs the weight "
+                    "observations' feature type)"
+                )
+            self._validate_weight_multiplier(alias, inp, sibling)
         return self
+
+    def _validate_weight_multiplier(
+        self,
+        alias: str,
+        inp: IndicatorResultInput,
+        weight: ObservationInput,
+    ) -> None:
+        """A ``weight_multiplier_input`` must name a sibling ``FeatureAttributeInput``
+        on the *same* feature type as the weight it scales.
+
+        The feature-type check is the one that matters: the aggregation joins the
+        multiplier to the weighted child by feature id, so a multiplier declared on a
+        different feature type would silently match nothing and every weight would
+        come back missing. Failing at import beats failing per-region at compute."""
+        multiplier_alias = inp.weight_multiplier_input
+        if multiplier_alias is None:
+            return
+        if multiplier_alias == alias:
+            raise IndicatorDefinitionError(
+                f"slug={self.slug!r}, input {alias!r}: weight_multiplier_input must "
+                "not reference itself"
+            )
+        multiplier = self.inputs.get(multiplier_alias)
+        if multiplier is None:
+            raise IndicatorDefinitionError(
+                f"slug={self.slug!r}, input {alias!r}: "
+                f"weight_multiplier_input={multiplier_alias!r} is not a declared "
+                "input alias"
+            )
+        if not isinstance(multiplier, FeatureAttributeInput):
+            raise IndicatorDefinitionError(
+                f"slug={self.slug!r}, input {alias!r}: "
+                f"weight_multiplier_input={multiplier_alias!r} must be a "
+                f"FeatureAttributeInput, got {type(multiplier).__name__}"
+            )
+        if multiplier.feature_type_slug != weight.feature_type_slug:
+            raise IndicatorDefinitionError(
+                f"slug={self.slug!r}, input {alias!r}: "
+                f"weight_multiplier_input={multiplier_alias!r} is declared on "
+                f"feature_type_slug={multiplier.feature_type_slug!r} but the weight "
+                f"input {inp.weight_input!r} is on "
+                f"{weight.feature_type_slug!r}. The multiplier is joined to the "
+                "weighted child by feature id, so the two must be the same feature "
+                "type or every weight would resolve to nothing."
+            )
 
 
 KernelFn = Callable[[IndicatorContext, Any, Any], Iterable[IndicatorResultRow]]

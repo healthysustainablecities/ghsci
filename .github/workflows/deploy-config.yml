@@ -1,0 +1,100 @@
+name: Deploy config
+
+# The deployment surface has no gate of its own. ci.yml is a documented
+# "Python-only stack" and frontend.yml is path-scoped to svelte/**, so an edit to
+# an nginx vhost, a systemd unit or release.sh reaches production having been
+# checked by nobody. That is exactly the surface where a mistake is an outage
+# rather than a failed test.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "deploy/**"
+      - "src/ghsci/tools/frontend_assets.py"
+      - "src/ghsci/api/middleware/security.py"
+      - ".github/workflows/deploy-config.yml"
+  pull_request:
+    branches: [main]
+    paths: *paths
+
+jobs:
+  shell:
+    name: shell scripts parse and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse every script
+        run: |
+          for f in deploy/*.sh deploy/systemd/*.sh; do
+            bash -n "$f" || exit 1
+            echo "ok  $f"
+          done
+      - name: shellcheck
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          # SC2086 (unquoted expansions) is deliberate in a few spots where word
+          # splitting is the point; everything else should be clean.
+          shellcheck --severity=warning --exclude=SC2086 deploy/*.sh deploy/systemd/*.sh
+
+  nginx:
+    name: nginx configs are valid
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nginx
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nginx
+
+      # gzip_static is NOT universally compiled in (unlike plain gzip), and
+      # ghsci-app.conf depends on it. switch.sh asserts this on the real box;
+      # assert it here too so a config that could never load is caught in review.
+      - name: nginx must have http_gzip_static_module
+        run: nginx -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
+
+      # The repo owns ONE nginx file — the app config, included from inside a
+      # vhost that certbot manages on the real host. There is therefore no vhost
+      # to copy here, so synthesise the minimal one that ghsci-app.conf expects
+      # to be included from. This is deliberately the smallest wrapper that can
+      # exist: anything more would be testing a fiction rather than the file.
+      - name: Stage the app config inside a synthetic vhost
+        run: |
+          sudo install -m 0644 deploy/nginx/ghsci-app.conf /etc/nginx/
+          sudo mkdir -p /opt/ghsci/assets
+          sudo tee /etc/nginx/sites-available/ghsci >/dev/null <<'CONF'
+          server {
+              listen 8443 ssl;
+              server_name ghsci.hpc4ai.unito.it;
+              ssl_certificate     /etc/nginx/ci-selfsigned.pem;
+              ssl_certificate_key /etc/nginx/ci-selfsigned.key;
+              include /etc/nginx/ghsci-app.conf;
+          }
+          CONF
+          sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj "/CN=ghsci.hpc4ai.unito.it" \
+            -keyout /etc/nginx/ci-selfsigned.key -out /etc/nginx/ci-selfsigned.pem
+          sudo ln -sf /etc/nginx/sites-available/ghsci /etc/nginx/sites-enabled/ghsci
+          sudo rm -f /etc/nginx/sites-enabled/default
+
+      - name: Validate
+        run: sudo nginx -t
+
+  units:
+    name: systemd units are well-formed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: systemd-analyze verify
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq systemd
+          mkdir -p /tmp/units && cp deploy/systemd/*.service deploy/systemd/*.timer /tmp/units/
+          # Runs against files, not the running system. Exit status is unreliable
+          # for units whose ExecStart does not exist on the runner, so failures
+          # are surfaced by grepping the diagnostics for syntax-level problems.
+          out=$(systemd-analyze verify /tmp/units/* 2>&1 || true)
+          echo "$out"
+          if echo "$out" | grep -Ei 'unknown lvalue|invalid|failed to parse'; then
+            echo "::error::a unit file has a syntax error" && exit 1
+          fi

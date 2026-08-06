@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -29,6 +29,26 @@ RelationshipKind = Literal[
     "spatial_containment", "network_proximity", "euclidean_proximity"
 ]
 RelationshipMetric = Literal["network_walking", "network_cycling", "euclidean"]
+
+
+class RelationshipLineage(NamedTuple):
+    """The only relationship fields the aggregation-pushdown path reads.
+
+    ``(id, derived_from_ingestion_run_id)`` is what the indicator fingerprint
+    hashes; the two endpoint ids are what the resolver's parent-validity filter
+    and its child→parent grouping map need. Field names match ``RelationshipRow``,
+    so this structurally satisfies the fingerprint's ``HasRelationshipLineage``
+    Protocol and both consumers read the same attributes — same results, without
+    parsing ``metadata_json`` and validating the unused columns per row.
+
+    A NamedTuple rather than a model: nothing validates these, they are read
+    straight out of DuckDB and hashed.
+    """
+
+    id: RelationshipId
+    derived_from_ingestion_run_id: IngestionRunId
+    parent_feature_id: FeatureId
+    child_feature_id: FeatureId
 
 
 class RelationshipRow(BaseModel):
@@ -120,6 +140,23 @@ class FeatureRelationshipRepository(Protocol):
     ) -> list[RelationshipRow]:
         """Transitive descendants (recomputed on read); ``max_depth=None`` = unbounded."""
 
+    def list_descendant_ids_of(
+        self,
+        ancestor_feature_id: FeatureId,
+        *,
+        relationship_kind: RelationshipKind,
+        descendant_type_slug: str | None = None,
+        max_depth: int | None = None,
+    ) -> set[FeatureId]:
+        """The same closure as ``list_descendants_of``, as bare ids.
+
+        For callers that want membership, not edges. ``descendant_type_slug``
+        filters in the engine (unlike ``list_descendants_of``, which ignores
+        it and leaves the filter to the caller), so the reporting-scope read
+        does not have to materialize a row per node and then re-read every
+        feature of the grain just to intersect ids.
+        """
+
     def list_ancestors_of(
         self,
         descendant_feature_id: FeatureId,
@@ -141,6 +178,19 @@ class FeatureRelationshipRepository(Protocol):
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
         """Distance-filtered proximity reads."""
+
+    def list_relationship_lineage_by_kind(
+        self,
+        *,
+        relationship_kind: RelationshipKind,
+        child_type_slug: str,
+    ) -> list[RelationshipLineage]:
+        """``list_relationships_by_kind`` narrowed to the two fingerprint fields.
+
+        Same predicate and therefore the same row set — only the projection
+        differs. Baseline only (no ``scenario_id``): the sole caller is the
+        aggregation pushdown, which is itself gated on the baseline path.
+        """
 
     def list_relationships_by_kind(
         self,

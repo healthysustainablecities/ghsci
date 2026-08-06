@@ -31,6 +31,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_all_dicts,
     fetch_one_dict,
     placeholders,
+    retire_current_by_ids,
     validate_feature_ids_current,
 )
 from ghsci.storage.duckdb.transactions import atomic
@@ -42,6 +43,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature_relationship import (
     RelationshipKind,
+    RelationshipLineage,
     RelationshipMetric,
     RelationshipRow,
     RelationshipWrite,
@@ -53,6 +55,37 @@ from ghsci.storage.scenario_overlay import (
 )
 
 _TRANSITIVE_KINDS: frozenset[RelationshipKind] = frozenset({"spatial_containment"})
+
+# The SCD-2 orphan predicate: a baseline relationship is invalid the moment either
+# endpoint feature stops being current. Shared by the per-batch sweep and the
+# standalone reconciliation so the condition lives in exactly one place.
+_ORPHAN_ENDPOINT_PREDICATE = (
+    "(parent_feature_id NOT IN "
+    "   (SELECT id FROM curated.feature WHERE is_current = TRUE) "
+    " OR child_feature_id NOT IN "
+    "   (SELECT id FROM curated.feature WHERE is_current = TRUE))"
+)
+
+
+def _retire_relationships_with_retired_endpoints(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    now: datetime,
+    kind: RelationshipKind | None = None,
+) -> None:
+    """Retire current baseline relationships whose parent OR child feature is no
+    longer current. ``kind`` scopes to one relationship_kind (the per-batch sweep
+    after a re-apply); ``None`` sweeps every kind (the standalone reconciliation)."""
+    kind_clause = "AND relationship_kind = ? " if kind is not None else ""
+    kind_params: list[Any] = [kind] if kind is not None else []
+    con.execute(
+        "UPDATE curated.feature_relationship "
+        "SET valid_to = ?, is_current = FALSE "
+        "WHERE is_current = TRUE AND scenario_id IS NULL "
+        f"{kind_clause}AND {_ORPHAN_ENDPOINT_PREDICATE}",
+        [now, *kind_params],
+    )
+
 
 _REL_COLUMNS = (
     "id, parent_feature_id, child_feature_id, relationship_kind, "
@@ -161,16 +194,8 @@ class DuckdbFeatureRelationshipRepository:
             # reads recompute over the surviving base edges — no closure to
             # sweep.)
             for kind in {w.relationship_kind for w in writes}:
-                self._con.execute(
-                    "UPDATE curated.feature_relationship "
-                    "SET valid_to = ?, is_current = FALSE "
-                    "WHERE is_current = TRUE AND scenario_id IS NULL "
-                    "AND relationship_kind = ? "
-                    "AND (parent_feature_id NOT IN "
-                    "       (SELECT id FROM curated.feature WHERE is_current = TRUE) "
-                    "     OR child_feature_id NOT IN "
-                    "       (SELECT id FROM curated.feature WHERE is_current = TRUE))",
-                    [now, kind],
+                _retire_relationships_with_retired_endpoints(
+                    self._con, now=now, kind=kind
                 )
 
         if not inserted_ids:
@@ -188,16 +213,7 @@ class DuckdbFeatureRelationshipRepository:
 
     def retire_current_for_retired_features(self) -> None:
         """Retire current baseline relationships with retired endpoints."""
-        self._con.execute(
-            "UPDATE curated.feature_relationship "
-            "SET valid_to = ?, is_current = FALSE "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND (parent_feature_id NOT IN "
-            "       (SELECT id FROM curated.feature WHERE is_current = TRUE) "
-            "     OR child_feature_id NOT IN "
-            "       (SELECT id FROM curated.feature WHERE is_current = TRUE))",
-            [datetime.now(UTC)],
-        )
+        _retire_relationships_with_retired_endpoints(self._con, now=datetime.now(UTC))
 
     # ---- Bulk transitive (containment) path ------------------------
     #
@@ -266,19 +282,15 @@ class DuckdbFeatureRelationshipRepository:
         # Containment is one-parent-per-child; retire any current
         # relationship for any child in this batch.
         if children_set:
-            _CHUNK = 5000
-            children_list = sorted(children_set)
-            for start in range(0, len(children_list), _CHUNK):
-                chunk = children_list[start : start + _CHUNK]
-                ph = placeholders(len(chunk))
-                self._con.execute(
-                    "UPDATE curated.feature_relationship "
-                    "SET valid_to = ?, is_current = FALSE "
-                    "WHERE is_current = TRUE AND scenario_id IS NULL "
-                    "AND relationship_kind = ? "
-                    f"AND child_feature_id IN ({ph})",
-                    [now, kind, *chunk],
-                )
+            retire_current_by_ids(
+                self._con,
+                table="curated.feature_relationship",
+                id_column="child_feature_id",
+                ids=sorted(children_set),
+                now=now,
+                extra_predicate="AND scenario_id IS NULL AND relationship_kind = ?",
+                extra_params=[kind],
+            )
 
         # ---- 3. Bulk INSERT into feature_relationship --------------
         # Vectorized Arrow ingestion — same pattern as observation /
@@ -377,32 +389,29 @@ class DuckdbFeatureRelationshipRepository:
             )
 
         # Retire: per (kind, metric, parent), filter children IN (...).
-        _RETIRE_CHUNK = 5000
         for (kind, metric), pairs in by_kind_metric.items():
+            metric_clause = (
+                "relationship_metric = ?"
+                if metric is not None
+                else "relationship_metric IS NULL"
+            )
+            metric_params = [metric] if metric is not None else []
             by_parent: dict[str, list[str]] = defaultdict(list)
             for p, c in pairs:
                 by_parent[p].append(c)
             for parent, children_list in by_parent.items():
-                unique_c = sorted(set(children_list))
-                for start in range(0, len(unique_c), _RETIRE_CHUNK):
-                    chunk = unique_c[start : start + _RETIRE_CHUNK]
-                    ph = placeholders(len(chunk))
-                    metric_clause = (
-                        "relationship_metric = ?"
-                        if metric is not None
-                        else "relationship_metric IS NULL"
-                    )
-                    metric_params = [metric] if metric is not None else []
-                    self._con.execute(
-                        "UPDATE curated.feature_relationship "
-                        "SET valid_to = ?, is_current = FALSE "
-                        "WHERE is_current = TRUE AND scenario_id IS NULL "
-                        "AND relationship_kind = ? "
-                        f"AND {metric_clause} "
-                        "AND parent_feature_id = ? "
-                        f"AND child_feature_id IN ({ph})",
-                        [now, kind, *metric_params, parent, *chunk],
-                    )
+                retire_current_by_ids(
+                    self._con,
+                    table="curated.feature_relationship",
+                    id_column="child_feature_id",
+                    ids=sorted(set(children_list)),
+                    now=now,
+                    extra_predicate=(
+                        "AND scenario_id IS NULL AND relationship_kind = ? "
+                        f"AND {metric_clause} AND parent_feature_id = ?"
+                    ),
+                    extra_params=[kind, *metric_params, parent],
+                )
 
         # Bulk INSERT — vectorized Arrow ingestion.
         new_ids = [str(uuid4()) for _ in writes]
@@ -711,6 +720,59 @@ class DuckdbFeatureRelationshipRepository:
             )
         return out
 
+    def list_descendant_ids_of(
+        self,
+        ancestor_feature_id: FeatureId,
+        *,
+        relationship_kind: RelationshipKind,
+        descendant_type_slug: str | None = None,
+        max_depth: int | None = None,
+    ) -> set[FeatureId]:
+        """Transitive descendant IDS, with the type filter pushed into SQL.
+
+        The same recursion as ``_recompute_transitive``, but it stops at the
+        ids. That matters at city scale: the reporting-scope read wants a set
+        of ids, and going through ``list_descendants_of`` to get one costs a
+        fabricated ``RelationshipRow`` per node (~125k of them on a real
+        project, ~200 MB) plus a second full-table read of the grain's
+        features to intersect against — all of it under the DuckDB gate, and
+        all of it discarded except the ids. Joining ``curated.feature`` here
+        does the same filtering in the engine.
+        """
+        if not _is_transitive(relationship_kind):
+            return set()
+
+        cap = max_depth if max_depth is not None else 10_000
+        params: list[Any] = [
+            relationship_kind,
+            str(ancestor_feature_id),
+            relationship_kind,
+            cap,
+        ]
+        type_join = ""
+        if descendant_type_slug is not None:
+            type_join = (
+                "JOIN curated.feature f ON f.id = w.node "
+                "  AND f.is_current = TRUE AND f.type_slug = ? "
+            )
+            params.append(descendant_type_slug)
+
+        rows = self._con.execute(
+            "WITH RECURSIVE w(node, depth) AS ("
+            "  SELECT child_feature_id, 1 FROM curated.feature_relationship "
+            "  WHERE is_current = TRUE AND scenario_id IS NULL "
+            "    AND relationship_kind = ? AND parent_feature_id = ? "
+            "  UNION ALL "
+            "  SELECT r.child_feature_id, w.depth + 1 FROM w "
+            "  JOIN curated.feature_relationship r ON r.parent_feature_id = w.node "
+            "    AND r.is_current = TRUE AND r.scenario_id IS NULL "
+            "    AND r.relationship_kind = ? "
+            "  WHERE w.depth < ? "
+            f") SELECT DISTINCT w.node FROM w {type_join}",
+            params,
+        ).fetchall()
+        return {FeatureId(r[0]) for r in rows}
+
     # ---- Proximity reads -------------------------------------------
 
     def list_proximate(
@@ -756,6 +818,54 @@ class DuckdbFeatureRelationshipRepository:
             and r.relationship_metric == relationship_metric
             and r.distance_m is not None
             and r.distance_m <= max_distance_m
+        ]
+
+    def list_relationship_lineage_by_kind(
+        self,
+        *,
+        relationship_kind: RelationshipKind,
+        child_type_slug: str,
+    ) -> list[RelationshipLineage]:
+        """The lineage pair the fingerprint needs, without building
+        ``RelationshipRow``s it will throw away.
+
+        ``_input_resolver``'s SQL-pushdown path fetches these rows *only* so
+        ``_relationship_lineage_tuple`` can hash ``(id,
+        derived_from_ingestion_run_id)`` — the kernel receives the pre-aggregated
+        ``dict[parent, float]`` and never sees them. Materialising the full row
+        parses ``relationship_metric``/JSON columns through Pydantic per row; on a
+        Las-Palmas-scale region that is ~29k rows per rollup indicator for two
+        fields.
+
+        Same predicate as ``list_relationships_by_kind`` — including the
+        is_current endpoint joins — so the fingerprint hashes exactly the same
+        set. Baseline only: the pushdown that calls this is already gated on
+        ``scenario_id is None``, and an overlay cannot be applied to a projection
+        that omits the overlaid columns.
+        """
+        sql = (
+            "SELECT r.id, r.derived_from_ingestion_run_id, "
+            "r.parent_feature_id, r.child_feature_id "
+            "FROM curated.feature_relationship r "
+            "JOIN curated.feature pf "
+            "  ON pf.id = r.parent_feature_id AND pf.is_current = TRUE "
+            "JOIN curated.feature cf "
+            "  ON cf.id = r.child_feature_id AND cf.is_current = TRUE "
+            "WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
+            "AND r.relationship_kind = ?"
+        )
+        params: list[Any] = [relationship_kind]
+        if child_type_slug:
+            sql += " AND cf.type_slug = ?"
+            params.append(child_type_slug)
+        return [
+            RelationshipLineage(
+                id=r[0],
+                derived_from_ingestion_run_id=r[1],
+                parent_feature_id=r[2],
+                child_feature_id=r[3],
+            )
+            for r in self._con.execute(sql, params).fetchall()
         ]
 
     def list_relationships_by_kind(

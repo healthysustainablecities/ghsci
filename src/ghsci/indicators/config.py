@@ -18,10 +18,12 @@ if TYPE_CHECKING:
     from ghsci.settings.project_config import ProjectConfig
 
 
-def filter_disabled(slugs: list[str], project_config: ProjectConfig) -> list[str]:
-    """Drop slugs the project turned off via ``indicators.disabled`` (variant
-    selection). Order preserved. Validates that every disabled slug is real
-    (a typo would silently keep computing the slug otherwise)."""
+def disabled_slugs(project_config: ProjectConfig) -> set[str]:
+    """Validated ``indicators.disabled`` set. The planner treats these as
+    unschedulable, so composites whose required dependency is disabled cascade
+    out of the run instead of failing at compute (or silently consuming a
+    frozen prior result). Validates that every disabled slug is real (a typo
+    would silently keep computing the slug otherwise)."""
     from ghsci.indicators import indicator_registry
 
     disabled = set(project_config.indicators.disabled)
@@ -31,19 +33,29 @@ def filter_disabled(slugs: list[str], project_config: ProjectConfig) -> list[str
             raise UnresolvableConfigError(
                 f"indicators.disabled references unknown slug(s) {sorted(unknown)}"
             )
-    return [s for s in slugs if s not in disabled]
+    return disabled
+
+
+# Thematic config values seeded into every schedulable indicator whose
+# parameters model declares the field (by name — no hardcoded slug list, so a
+# new indicator adopting the param picks up the seed automatically). Seeds sit
+# UNDER per-slug ``indicators.overrides`` in the merge: an explicit override
+# entry for the same key wins.
+_STREET_NETWORK_SEED_FIELD = "intersection_count_tolerance_m"
 
 
 def indicator_params_by_slug(
     project_config: ProjectConfig, slugs: list[str]
 ) -> dict[str, dict[str, Any]]:
     """``{slug: params}`` for every schedulable slug that carries a project
-    override. Each override is validated against that indicator's
-    ``parameters`` model (so an unknown param name or bad value fails here, at
-    plan time, not mid-dispatch) and merged over the model defaults — the
-    defaults reproduce the published methodology, so an absent override →
-    published behaviour. Slugs without an override get no entry (the worker runs
-    them on spec defaults).
+    override or a thematic-config seed (``street_network.intersection_count_
+    tolerance_m`` → every slug whose parameters model declares that field).
+    Each merged param set is validated against that indicator's ``parameters``
+    model (so an unknown param name or bad value fails here, at plan time, not
+    mid-dispatch) and merged over the model defaults — the defaults reproduce
+    the published methodology, so an absent override → published behaviour.
+    Slugs without an override or seed get no entry (the worker runs them on
+    spec defaults).
     """
     from ghsci.indicators import indicator_registry
 
@@ -58,20 +70,30 @@ def indicator_params_by_slug(
             "produced by the prior ingest)."
         )
 
+    seed_value = project_config.street_network.intersection_count_tolerance_m
+    seeds: dict[str, dict[str, Any]] = {}
+    for slug in slugs:
+        model = indicator_registry.get_spec(slug).parameters_model
+        if model is not None and _STREET_NETWORK_SEED_FIELD in model.model_fields:
+            seeds[slug] = {_STREET_NETWORK_SEED_FIELD: seed_value}
+
     out: dict[str, dict[str, Any]] = {}
-    for slug, override in overrides.items():
+    for slug in sorted(set(seeds) | set(overrides)):
+        override = overrides.get(slug)
         spec = indicator_registry.get_spec(slug)
         model = spec.parameters_model
         if model is None:
+            # Only reachable via an explicit override (seeds require a model).
             raise UnresolvableConfigError(
                 f"indicator {slug!r} takes no parameters, but an override "
-                f"{sorted(override)} was given."
+                f"{sorted(override or {})} was given."
             )
+        merged = {**seeds.get(slug, {}), **(override or {})}
         try:
-            # Pydantic validates the override keys/values against the model
+            # Pydantic validates the merged keys/values against the model
             # (``extra='forbid'`` → unknown param error) and fills defaults for
             # everything unspecified — yielding the full, validated param set.
-            out[slug] = model(**override).model_dump(mode="json")
+            out[slug] = model(**merged).model_dump(mode="json")
         except ValidationError as exc:
             raise UnresolvableConfigError(
                 f"indicators.overrides[{slug!r}] is invalid: {exc}"

@@ -4,6 +4,145 @@
  */
 
 export interface paths {
+    "/api/v1/projects/{project_id}/workflow-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Workflow State
+         * @description The project's active workflow, or its latest terminal workflow.
+         *
+         *     Returning terminal state keeps the phase timeline useful after completion;
+         *     a reload must not erase the user's execution history from the Analysis UI.
+         *
+         *     This is the always-on summary poll: task *counts* per phase, no task rows
+         *     — the per-run detail endpoint carries those for the opened inspector.
+         */
+        get: operations["get_project_workflow_state_api_v1_projects__project_id__workflow_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/workflow-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Workflow Run
+         * @description Plan and start a workflow.
+         *
+         *     202, not 201: the workflow is durably planned when this returns, but the
+         *     work it describes has barely begun. A 201 would imply the thing the client
+         *     asked for exists, and what exists is the intention to produce it.
+         */
+        post: operations["create_workflow_run_api_v1_projects__project_id__workflow_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflow-runs/{workflow_run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workflow Run
+         * @description The durable state of one workflow, with full per-task detail.
+         *
+         *     Read from the control plane, not from process memory, so a client that
+         *     reconnects after a restart — or one that was never connected — sees the same
+         *     answer as one that watched the whole thing. Polled only while the task
+         *     inspector is open, which is why the task rows ride here and not on the
+         *     project summary.
+         */
+        get: operations["get_workflow_run_api_v1_workflow_runs__workflow_run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflow-runs/{workflow_run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Workflow Run
+         * @description Request cancellation of the workflow's currently executing phase.
+         */
+        post: operations["cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Health
+         * @description Liveness only — no DB, no shared threadpool.
+         */
+        get: operations["health_api_v1_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ready
+         * @description Readiness — one bounded admission + a minimal non-mutating query via the DB gate.
+         *
+         *     Returns ``503`` (``code=not_ready``) when storage cannot accept work within the short
+         *     admission deadline, without starting a query or leaving a worker behind.
+         */
+        get: operations["ready_api_v1_ready_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -73,8 +212,15 @@ export interface paths {
          * @description Delete a project and ALL its state — global rows (snapshots/runs/tasks),
          *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-         *     in flight. The backend orchestrates the cross-tier + filesystem cleanup.
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+         *     is running or another process owns the project's database, ``403`` if it is a
+         *     built-in example fixture (those are seeded + reconciled by the server and
+         *     can't be removed). The backend orchestrates the cross-tier + filesystem
+         *     cleanup.
+         *
+         *     The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
+         *     reconcile's dedupe calls the backend method directly and MUST still be able
+         *     to remove the example.
          */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
@@ -98,8 +244,9 @@ export interface paths {
          *     the project identity, draft, and config snapshots so a re-apply rebuilds it
          *     from scratch. The data-only counterpart to ``DELETE /{id}``.
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-         *     in flight. The backend orchestrates the cross-tier + filesystem wipe.
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+         *     is running or another process owns the project's database. The backend
+         *     orchestrates the cross-tier + filesystem wipe.
          */
         post: operations["reset_project_api_v1_projects__project_id__reset_post"];
         delete?: never;
@@ -150,23 +297,6 @@ export interface paths {
          *     authoritative observations against current feature row IDs.
          */
         post: operations["repair_project_curated_integrity_api_v1_projects__project_id__curated_integrity_repair_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{project_id}/apply": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Apply */
-        post: operations["apply_api_v1_projects__project_id__apply_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -258,58 +388,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/runs/{run_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Run */
-        get: operations["get_run_api_v1_runs__run_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/runs/{run_id}/tasks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Tasks */
-        get: operations["list_tasks_api_v1_runs__run_id__tasks_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/runs/{run_id}/tasks/{task_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Task */
-        get: operations["get_task_api_v1_runs__run_id__tasks__task_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/runs/{run_id}/events": {
+    "/api/v1/runs/{run_id}/incidents": {
         parameters: {
             query?: never;
             header?: never;
@@ -317,33 +396,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream Events
-         * @description SSE event stream per ``12_ORCHESTRATION.md`` "SSE event stream".
-         *
-         *     Behavior:
-         *     - Snapshot the current run + task state immediately so a late
-         *       subscriber learns the latest status without waiting for the
-         *       next transition.
-         *     - Subscribe to the in-process event bus and forward each event
-         *       verbatim until the run reaches a terminal status (then close
-         *       the stream cleanly).
-         *     - ``sse-starlette`` sends keep-alive ``: ping`` comments every
-         *       ``_HEARTBEAT_S`` seconds (``ping=``) so the connection stays alive
-         *       across reverse proxies, and cancels this generator on client
-         *       disconnect — the ``finally`` arm frees the subscriber queue.
-         *
-         *     Receiver-must-be-idempotent: ``subscribe()`` is called *before*
-         *     the snapshot read, so an event that fires between the two will
-         *     be both reflected in the snapshot AND replayed from the queue.
-         *     Each task_status event carries the full row, so a duplicate
-         *     update is a no-op for any reasonable consumer (UI rerender,
-         *     log line, etc.).
-         *
-         *     Single-process v1: the bus is in-memory. Multi-worker uvicorn
-         *     (or v2 multi-process) would need Redis pub/sub or DB
-         *     LISTEN/NOTIFY. Documented in ``orchestration/events.py``.
+         * List Run Incidents
+         * @description Newest first. Does **not** touch the ``runs`` table — see the module
+         *     docstring; a reset removes the run and keeps the incidents.
          */
-        get: operations["stream_events_api_v1_runs__run_id__events_get"];
+        get: operations["list_run_incidents_api_v1_runs__run_id__incidents_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -352,52 +409,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/runs/{run_id}/cancel": {
+    "/api/v1/runs/{run_id}/diagnostics": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
         /**
-         * Cancel Run
-         * @description Request cooperative cancellation of a run. Returns 202 if
-         *     the run exists; the orchestrator polls the cancellation flag
-         *     between tasks and transitions remaining ones to ``cancelled``
-         *     + the run row to ``cancelled``.
+         * Get Run Diagnostics
+         * @description The failure view for one run: root cause plus per-failed-step detail.
          *
-         *     Already-terminal runs short-circuit with
-         *     ``status: "already_terminal"`` and the cancellation flag is
-         *     NOT set — the orchestrator that would have observed it is
-         *     long gone, and setting the flag would leak a ``threading.Event``
-         *     in the bus's per-run dict (no consumer to call
-         *     ``clear_cancellation``).
+         *     Dual-read by id. A workflow phase's incidents and task rows live in the
+         *     SQLite control plane (recorded against the phase run id); the legacy
+         *     ledger's live in DuckDB. The id says which — a phase run never has a
+         *     DuckDB run row — so one endpoint serves both and ``RunFailure`` keeps
+         *     explaining failures across the cutover. Degrades rather than 404s when
+         *     neither knows the id: the incidents are the durable part.
          */
-        post: operations["cancel_run_api_v1_runs__run_id__cancel_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{project_id}/runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Runs
-         * @description N+1 note: each row in the page calls ``list_for_run`` to
-         *     aggregate task counts. Acceptable at v1's scale (≤200 runs,
-         *     ≤30 tasks per run = ≤6k row reads); when run history grows,
-         *     ``TaskRepository`` should expose a ``count_for_run_by_status``
-         *     aggregator that uses GROUP BY on the DB side.
-         */
-        get: operations["list_project_runs_api_v1_projects__project_id__runs_get"];
+        get: operations["get_run_diagnostics_api_v1_runs__run_id__diagnostics_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -406,7 +436,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/runs/in-flight": {
+    "/api/v1/projects/{project_id}/incidents": {
         parameters: {
             query?: never;
             header?: never;
@@ -414,15 +444,37 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get In Flight Run
-         * @description The run (of ANY kind — apply / indicator_only / report_only) currently
-         *     pending or running for this project, or ``null`` when idle. The web app calls
-         *     this on load / project-open to **re-attach** its cross-route run tracker to a
-         *     job already in flight (the durable run keeps executing in its worker
-         *     regardless of the UI — this just lets the UI find it again). Runs are
-         *     serialized per project, so there is at most one.
+         * List Project Incidents
+         * @description Newest first, keyset-paged.
+         *
+         *     Keyset rather than OFFSET because incidents arrive while a user is reading:
+         *     an OFFSET page silently shifts under a new row, showing one incident twice
+         *     and hiding another. The cursor compares the whole
+         *     ``(occurred_at, created_at, id)`` tuple, matching ``ORDER BY`` exactly.
+         *
+         *     Decode failures propagate as ``InvalidCursorError`` /
+         *     ``UnsupportedCursorVersionError``, which the central handlers in
+         *     ``ghsci.api.errors`` render as ``invalid_cursor`` /
+         *     ``cursor_version_unsupported``.
          */
-        get: operations["get_in_flight_run_api_v1_projects__project_id__runs_in_flight_get"];
+        get: operations["list_project_incidents_api_v1_projects__project_id__incidents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/{incident_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Incident */
+        get: operations["get_incident_api_v1_incidents__incident_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -726,32 +778,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/indicators/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Run Indicators
-         * @description Launch an ``indicator_only`` run against the last successful ingest.
-         *
-         *     - 409 ``ingest_required`` when nothing has been ingested yet.
-         *     - 202 idempotent replay when the same indicator run is already in flight.
-         *     - 409 ``in_flight_config_conflict`` when any *other* run is in flight.
-         *     - 422 ``no_schedulable_indicators`` when the ingested state satisfies no
-         *       registered indicator's inputs (no run row is opened).
-         */
-        post: operations["run_indicators_api_v1_projects__project_id__indicators_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/indicator-results": {
         parameters: {
             query?: never;
@@ -768,8 +794,8 @@ export interface paths {
          *     ingested features/observations and config. Lets you recompute indicators
          *     without a full re-ingest (Settings → Maintenance).
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in
-         *     flight. No-op (still ``204``) when the project has no results.
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
+         *     is running. No-op (still ``204``) when the project has no results.
          */
         delete: operations["delete_indicator_results_api_v1_projects__project_id__indicator_results_delete"];
         options?: never;
@@ -872,30 +898,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/analysis/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Run Analysis
-         * @description Reconcile the project toward ``current`` by launching the next run.
-         *
-         *     Map layers stale/missing → ``apply`` (worker, build page). Otherwise, only
-         *     indicators stale → ``indicator_only`` (in-process, map stays live). Already
-         *     current or config incomplete → launch nothing.
-         */
-        post: operations["run_analysis_api_v1_projects__project_id__analysis_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/layers": {
         parameters: {
             query?: never;
@@ -930,6 +932,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Layer Pmtiles
+         * @description Serve one immutable PMTiles archive with HTTP range support.
+         *
+         *     A SUPERSEDED generation is served here deliberately, unlike on the dynamic
+         *     route: the archive is a frozen artifact that already IS the bytes of the
+         *     generation its path names, so a retained old archive can honour its own
+         *     immutable URL. Retention is the file's existence — no archive, no answer.
+         */
+        get: operations["get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt": {
         parameters: {
             query?: never;
@@ -939,6 +966,35 @@ export interface paths {
         };
         /** Get Layer Tile */
         get: operations["get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/admission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Admission State
+         * @description Read-only. The deploy script polls this until ``shared_lease_count``
+         *     reaches zero before switching the release symlink.
+         *
+         *     Why an endpoint and not a CLI: the lease count lives in this process's
+         *     memory, and a separate process cannot read it. This is also why the barrier
+         *     assumes a single-worker Uvicorn — which the architecture already requires,
+         *     the API being the sole writer of the global database.
+         *
+         *     Deliberately not gated by the DB gate: it touches no database, and it must
+         *     keep answering precisely when the database is busy or wedged.
+         */
+        get: operations["get_admission_state_api_v1_system_admission_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -958,6 +1014,10 @@ export interface paths {
          * Get Storage Usage
          * @description Disk footprint per category (downloads, artifacts, project DBs, global
          *     DB, scratch, uploads). Read-only; powers the Maintenance overview.
+         *
+         *     Pure filesystem walk (no DuckDB, so no ``_GLOBAL_LOCK``) — stays a sync
+         *     ``def`` in Starlette's threadpool; tracked under the separate non-DB
+         *     blocking-I/O audit, not the DB gate.
          */
         get: operations["get_storage_usage_api_v1_system_storage_get"];
         put?: never;
@@ -982,7 +1042,7 @@ export interface paths {
          * Clear Download Cache
          * @description Clear the cross-project Tier-1 download cache (OSM extracts, population
          *     rasters, GTFS, geocoding). Forces a fresh re-download on the next apply.
-         *     ``204`` on success, ``409`` if any run is in flight. Irreversible.
+         *     ``204`` on success, ``409`` if any workflow is live. Irreversible.
          */
         delete: operations["clear_download_cache_api_v1_system_cache_delete"];
         options?: never;
@@ -1003,7 +1063,7 @@ export interface paths {
         /**
          * Clear Scratch
          * @description Clear temporary/scratch files (orphaned run staging + worker logs). No
-         *     canonical data lost. ``204`` on success, ``409`` if any run is in flight.
+         *     canonical data lost. ``204`` on success, ``409`` if any workflow is live.
          */
         delete: operations["clear_scratch_api_v1_system_scratch_delete"];
         options?: never;
@@ -1025,7 +1085,7 @@ export interface paths {
          * Clear All Indicator Results
          * @description Delete ALL indicator results across every project (features + config kept).
          *     Lets you recompute indicators system-wide without re-ingesting. ``204`` on
-         *     success, ``409`` if any run is in flight.
+         *     success, ``409`` if any workflow is live.
          */
         delete: operations["clear_all_indicator_results_api_v1_system_indicator_results_delete"];
         options?: never;
@@ -1044,9 +1104,20 @@ export interface paths {
         put?: never;
         /**
          * Factory Reset
-         * @description **Factory reset** — delete ALL projects, databases, caches and downloads,
-         *     returning the system to first-run state. ``204`` on success, ``409`` if any
-         *     run is in flight. Irreversible; the web UI gates this behind type-to-confirm.
+         * @description **Online factory reset** — logically reset the running deployment to first-run
+         *     state: purge all global rows (schema + the global DB *file* retained), strictly
+         *     clear the managed filesystem roots (downloads, scratch, staging, artifacts, project
+         *     DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
+         *     Physical deletion of the global DB file is the separate offline command.
+         *
+         *     ``204`` on success; ``409`` if any workflow is live; ``409``
+         *     ``maintenance_unsafe_configuration`` if a target fails path validation (no state
+         *     changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
+         *     (partially complete, safe to retry). Idempotent.
+         *
+         *     The route owns coordination: it holds the **exclusive** maintenance lease for the
+         *     whole operation (new mutations → 503) and phases the DB gate so the minutes-long
+         *     filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).
          */
         post: operations["factory_reset_api_v1_system_reset_post"];
         delete?: never;
@@ -1059,6 +1130,20 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AdmissionState
+         * @description ``GET /system/admission`` — the deploy drain's view of this process.
+         */
+        AdmissionState: {
+            /** Blocked */
+            blocked: boolean;
+            /** Shared Lease Count */
+            shared_lease_count: number;
+            /** Idle */
+            idle: boolean;
+            /** Marker Path */
+            marker_path: string | null;
+        };
         /** AnalysisComponentState */
         AnalysisComponentState: {
             /**
@@ -1068,26 +1153,13 @@ export interface components {
             status: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             /** Run Id */
             run_id?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
             /**
              * Reason Codes
              * @default []
              */
-            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "previous_run_failed")[];
-        };
-        /** AnalysisRunResponse */
-        AnalysisRunResponse: {
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /** Run Id */
-            run_id?: string | null;
-            /** Run Kind */
-            run_kind?: string | null;
-            /** Status */
-            status: string;
-            state: components["schemas"]["AnalysisState"];
+            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
         };
         /** AnalysisState */
         AnalysisState: {
@@ -1105,28 +1177,19 @@ export interface components {
              * Reasons
              * @default []
              */
-            reasons: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "previous_run_failed")[];
+            reasons: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
             /** Active Run Id */
             active_run_id?: string | null;
         };
-        /** ApplyResponse */
-        ApplyResponse: {
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /**
-             * Snapshot Id
-             * Format: uuid
-             */
-            snapshot_id: string;
-            /** Config Hash */
-            config_hash: string;
-            /** Config Version */
-            config_version: number;
-            /** Code Version */
-            code_version: string;
+        /**
+         * AssetIngest
+         * @description The ``catalog.ingestion_run`` that produced this file.
+         *
+         *     Seven small facts only — ``parameters_json`` / ``details_json`` carry the
+         *     full allocation manifest (candidate rows, audit trail) and would inflate
+         *     every row of a list response.
+         */
+        AssetIngest: {
             /**
              * Run Id
              * Format: uuid
@@ -1136,12 +1199,20 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "running" | "succeeded" | "partial_success" | "failed" | "cancelled";
+            status: "running" | "succeeded" | "failed" | "cancelled";
             /**
-             * Idempotent Replayed
-             * @default false
+             * Started At
+             * Format: date-time
              */
-            idempotent_replayed: boolean;
+            started_at: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Code Version */
+            code_version: string;
+            /** Source Content Sha256 */
+            source_content_sha256?: string | null;
         };
         /**
          * AssetItem
@@ -1192,27 +1263,102 @@ export interface components {
             metadata: {
                 [key: string]: unknown;
             };
+            source?: components["schemas"]["AssetSource"] | null;
+            spatial?: components["schemas"]["AssetSpatial"] | null;
+            ingest?: components["schemas"]["AssetIngest"] | null;
         };
         /** AssetListResponse */
         AssetListResponse: {
             /** Items */
             items: components["schemas"]["AssetItem"][];
         };
+        /**
+         * AssetSource
+         * @description The ``catalog.data_source`` row behind this asset, plus freshness.
+         *
+         *     Column names are kept verbatim (``coverage_temporal_from`` rather than
+         *     STAC's ``start_datetime``): this block IS the catalog row, and STAC names
+         *     on a column mirror would invent a third vocabulary. The STAC template is
+         *     scoped to ``metadata_json`` — see ``AssetSpatial``.
+         */
+        AssetSource: {
+            /** Slot */
+            slot: string;
+            /**
+             * Integration Role
+             * @enum {string}
+             */
+            integration_role: "population" | "osm" | "gtfs" | "region" | "reference_benchmark" | "custom";
+            /**
+             * Storage Type
+             * @enum {string}
+             */
+            storage_type: "raster" | "vector" | "tabular" | "network" | "gtfs";
+            /** Loader */
+            loader: string;
+            /** Preset Id */
+            preset_id?: string | null;
+            /** Short Name */
+            short_name?: string | null;
+            /**
+             * Citations
+             * @default []
+             */
+            citations: string[];
+            /** Methodology Url */
+            methodology_url?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Coverage Spatial */
+            coverage_spatial?: string | null;
+            /** Coverage Temporal From */
+            coverage_temporal_from?: string | null;
+            /** Coverage Temporal To */
+            coverage_temporal_to?: string | null;
+            /** Upstream Version */
+            upstream_version?: string | null;
+            /** Last Known Upstream Version */
+            last_known_upstream_version?: string | null;
+            /** Expected Update Frequency */
+            expected_update_frequency?: ("continuous" | "daily" | "weekly" | "monthly" | "annual" | "irregular" | "static") | null;
+            /**
+             * Freshness
+             * @enum {string}
+             */
+            freshness: "current" | "due" | "upstream_changed" | "unknown";
+        };
+        /**
+         * AssetSpatial
+         * @description Footprint of the file, STAC-shaped per ``05_DATA_PIPELINE.md``.
+         *
+         *     ``bbox`` is EPSG:4326 (the STAC contract, and the only thing a web map can
+         *     draw). ``crs`` is the file's own CRS — STAC's ``proj:epsg`` analogue, kept
+         *     as a string because not every CRS has an EPSG code.
+         */
+        AssetSpatial: {
+            /** Bbox */
+            bbox?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /** Crs */
+            crs?: string | null;
+            /** Gsd */
+            gsd?: number | null;
+            /** Resolution */
+            resolution?: string | null;
+        };
         /** Body_upload_api_v1_uploads_post */
         Body_upload_api_v1_uploads_post: {
             /** File */
             file: string;
         };
-        /**
-         * CancelResponse
-         * @description ``POST /runs/{id}/cancel`` 202 body.
-         */
-        CancelResponse: {
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
+        /** CancelWorkflowResponse */
+        CancelWorkflowResponse: {
+            /** Workflow Run Id */
+            workflow_run_id: string;
             /**
              * Status
              * @enum {string}
@@ -1257,6 +1403,52 @@ export interface components {
             max: number;
             /** Percentiles */
             percentiles: number[];
+        };
+        /** CreateWorkflowRequest */
+        CreateWorkflowRequest: {
+            /**
+             * Scope
+             * @default required
+             * @enum {string}
+             */
+            scope: "required" | "phase_only" | "through_descendants";
+            /** Start Phase */
+            start_phase?: string | null;
+            /**
+             * Target Phase
+             * @default indicator_computation
+             */
+            target_phase: string;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+            /**
+             * Refresh
+             * @default false
+             */
+            refresh: boolean;
+            /**
+             * Stop After Phase
+             * @default false
+             */
+            stop_after_phase: boolean;
+            /** Scenario Id */
+            scenario_id?: string | null;
+        };
+        /** CreateWorkflowResponse */
+        CreateWorkflowResponse: {
+            /** Workflow Run Id */
+            workflow_run_id: string;
+            /** Status */
+            status: string;
+            /** Scope */
+            scope: string;
+            /** Target Phase */
+            target_phase: string;
+            /** Phases */
+            phases?: components["schemas"]["PhaseSummary"][];
         };
         /**
          * CuratedIntegrityAudit
@@ -1338,6 +1530,51 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * FactoryResetRequest
+         * @description Optional body for ``POST /system/reset``. An omitted body means
+         *     ``reseed_builtin_examples=True`` (back-compat with body-less callers).
+         */
+        FactoryResetRequest: {
+            /**
+             * Reseed Builtin Examples
+             * @default true
+             */
+            reseed_builtin_examples: boolean;
+        };
+        /**
+         * FailedStep
+         * @description One failed task, already joined to the incident that explains it.
+         *
+         *     The join is done server-side because the fallback rule is not something a
+         *     client should have to reimplement: a failed task without its own incident
+         *     (a worker crash fails several tasks at once, and only one run-scoped
+         *     incident describes why) falls back to the run root.
+         */
+        FailedStep: {
+            /** Task Id */
+            task_id: string;
+            /** Node Ref */
+            node_ref: string;
+            /** Incident Id */
+            incident_id: string | null;
+            /** Error Code */
+            error_code: string;
+            /** Error Subtype */
+            error_subtype: string | null;
+            /** Severity */
+            severity: ("error" | "fatal") | null;
+            /** Retryable */
+            retryable: boolean;
+            /** Database Invalidated */
+            database_invalidated: boolean;
+            /** User Message */
+            user_message: string;
+            /** Technical Summary */
+            technical_summary: string;
+            /** From Run Root */
+            from_run_root: boolean;
+        };
         /** GtfsPreflightBody */
         GtfsPreflightBody: {
             /** Source Path */
@@ -1351,9 +1588,15 @@ export interface components {
             /**
              * Time Window
              * @default weekday_am_peak
-             * @enum {string}
              */
-            time_window: "weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime";
+            time_window: ("weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime") | components["schemas"]["TimeOfDayWindow"];
+            /** Date Range */
+            date_range?: [
+                string,
+                string
+            ] | null;
+            /** Service Days */
+            service_days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[] | null;
             /** Route Types */
             route_types?: (0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 11 | 12)[] | null;
             /** Agency Ids */
@@ -1391,9 +1634,15 @@ export interface components {
             /**
              * Time Window
              * @default weekday_am_peak
-             * @enum {string}
              */
-            time_window: "weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime";
+            time_window: ("weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime") | components["schemas"]["TimeOfDayWindow"];
+            /** Date Range */
+            date_range?: [
+                string,
+                string
+            ] | null;
+            /** Service Days */
+            service_days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[] | null;
             /** Country Code */
             country_code?: string | null;
             /** Route Types */
@@ -1410,6 +1659,68 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * IncidentResponse
+         * @description One persisted incident, as served.
+         *
+         *     Fields are listed explicitly rather than reflected off ``IncidentRecord``:
+         *     this model *is* the exposure boundary. Adding a column to the incidents
+         *     table should not silently publish it on an unauthenticated endpoint, so the
+         *     decision to serve a field is made here, once, in the open.
+         */
+        IncidentResponse: {
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Task Id */
+            task_id: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "fatal";
+            /** Error Code */
+            error_code: string;
+            /** Error Subtype */
+            error_subtype: string | null;
+            /** Component */
+            component: string;
+            /** Operation */
+            operation: string;
+            /** User Message */
+            user_message: string;
+            /** Technical Summary */
+            technical_summary: string;
+            /** Retryable */
+            retryable: boolean;
+            /** Database Invalidated */
+            database_invalidated: boolean;
+            /** Code Version */
+            code_version: string;
+            /** Runtime Versions */
+            runtime_versions: {
+                [key: string]: string;
+            };
+            /** Diagnostic Context */
+            diagnostic_context: {
+                [key: string]: unknown;
+            };
+            /** Log Artifact Uri */
+            log_artifact_uri: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * IndicatorListItem
@@ -1439,6 +1750,8 @@ export interface components {
             value_type: string;
             /** Unit */
             unit?: string | null;
+            /** Execution Order */
+            execution_order: number;
             /**
              * Parameters Schema
              * @default {}
@@ -1463,28 +1776,6 @@ export interface components {
             ingested: boolean;
             /** Network Mode */
             network_mode: string;
-        };
-        /** IndicatorRunResponse */
-        IndicatorRunResponse: {
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /**
-             * Snapshot Id
-             * Format: uuid
-             */
-            snapshot_id: string;
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /** Status */
-            status: string;
-            /** Indicator Count */
-            indicator_count: number;
         };
         /**
          * IndicatorValuesResponse
@@ -1521,6 +1812,12 @@ export interface components {
             /** Name */
             name: string;
             /**
+             * Role
+             * @default input
+             * @enum {string}
+             */
+            role: "result" | "input" | "reference";
+            /**
              * Transport
              * @enum {string}
              */
@@ -1535,6 +1832,8 @@ export interface components {
             z_index: number;
             /** Minzoom */
             minzoom: number;
+            /** Maxzoom */
+            maxzoom?: number | null;
             /** Cluster */
             cluster: boolean;
             /** Default Visible */
@@ -1548,6 +1847,8 @@ export interface components {
             geojson_url?: string | null;
             /** Tile Url Template */
             tile_url_template?: string | null;
+            /** Pmtiles Url */
+            pmtiles_url?: string | null;
         };
         /** LayersManifestResponse */
         LayersManifestResponse: {
@@ -1579,10 +1880,10 @@ export interface components {
             data_state: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             last_run?: components["schemas"]["LastRun"] | null;
         };
-        /** PageEnvelope[RunResponse] */
-        PageEnvelope_RunResponse_: {
+        /** PageEnvelope[IncidentResponse] */
+        PageEnvelope_IncidentResponse_: {
             /** Items */
-            items: components["schemas"]["RunResponse"][];
+            items: components["schemas"]["IncidentResponse"][];
             /** Next Page Token */
             next_page_token?: string | null;
             /**
@@ -1603,17 +1904,41 @@ export interface components {
              */
             total_estimate?: number | null;
         };
-        /** PageEnvelope[TaskResponse] */
-        PageEnvelope_TaskResponse_: {
-            /** Items */
-            items: components["schemas"]["TaskResponse"][];
-            /** Next Page Token */
-            next_page_token?: string | null;
+        /** PhaseSummary */
+        PhaseSummary: {
+            /** Id */
+            id: string;
+            /** Phase Key */
+            phase_key: string;
+            /** Position */
+            position: number;
+            /** Status */
+            status: string;
             /**
-             * Total Estimate
-             * @description Optional; backends that cannot compute cheaply omit. The frontend treats it as a hint, not a contract.
+             * Tasks Total
+             * @default 0
              */
-            total_estimate?: number | null;
+            tasks_total: number;
+            /**
+             * Tasks Succeeded
+             * @default 0
+             */
+            tasks_succeeded: number;
+            /**
+             * Warning Count
+             * @default 0
+             */
+            warning_count: number;
+            /** Error */
+            error?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Freshness */
+            freshness: string;
+            /** Tasks */
+            tasks?: components["schemas"]["TaskSummary"][];
         };
         /** PlaceResolveResponse */
         PlaceResolveResponse: {
@@ -1724,55 +2049,23 @@ export interface components {
             preview_hash?: string | null;
         };
         /**
-         * RunResponse
-         * @description ``GET /runs/{id}`` response shape (subset of the architecture's
-         *     full ``Run`` model — full intent + trace_id land in slice 3).
+         * RunDiagnosticsResponse
+         * @description Everything the failure UI needs for one run, in one request.
          */
-        RunResponse: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /**
-             * Config Snapshot Id
-             * Format: uuid
-             */
-            config_snapshot_id: string;
-            /** Scenario Id */
-            scenario_id: string | null;
-            /** Kind */
-            kind: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "pending" | "running" | "succeeded" | "partial_success" | "failed" | "cancelled";
-            task_counts: components["schemas"]["TaskCounts"];
-            /** Started At */
-            started_at: string | null;
-            /** Completed At */
-            completed_at: string | null;
-            /** Duration Ms */
-            duration_ms: number | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Created By */
-            created_by: string;
-            /** Code Version */
-            code_version: string;
-            /** Trace Context */
-            trace_context: string | null;
-            /** Error */
-            error: string | null;
+        RunDiagnosticsResponse: {
+            /** Run Id */
+            run_id: string;
+            /** Run Available */
+            run_available: boolean;
+            /** Run Status */
+            run_status: string | null;
+            /** Run Error */
+            run_error: string | null;
+            root_incident: components["schemas"]["IncidentResponse"] | null;
+            /** Failed Steps */
+            failed_steps: components["schemas"]["FailedStep"][];
+            /** Incident Count */
+            incident_count: number;
         };
         /**
          * SnapshotSummary
@@ -1819,6 +2112,18 @@ export interface components {
             label: string;
             /** Bytes */
             bytes: number;
+            /** Cleanup Actions */
+            cleanup_actions: ("individual_clear" | "project_reset" | "project_delete" | "factory_reset" | "offline_reset")[];
+            /**
+             * Factory Reset Effect
+             * @enum {string}
+             */
+            factory_reset_effect: "none" | "clear_contents" | "logical_purge";
+            /**
+             * Offline Reset Effect
+             * @enum {string}
+             */
+            offline_reset_effect: "none" | "remove";
         };
         /**
          * StorageUsage
@@ -1828,93 +2133,68 @@ export interface components {
             /** Categories */
             categories: components["schemas"]["StorageCategory"][];
             /** Total Bytes */
-            total_bytes: number;
+            total_bytes: number | null;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
         };
         /**
-         * TaskCounts
-         * @description Per ``12_ORCHESTRATION.md`` Run schema — aggregated for fast UI.
+         * TaskSummary
+         * @description One durable task row for the on-demand workflow detail view.
          */
-        TaskCounts: {
-            /** Total */
-            total: number;
-            /**
-             * Pending
-             * @default 0
-             */
-            pending: number;
-            /**
-             * Ready
-             * @default 0
-             */
-            ready: number;
-            /**
-             * Running
-             * @default 0
-             */
-            running: number;
-            /**
-             * Succeeded
-             * @default 0
-             */
-            succeeded: number;
-            /**
-             * Failed
-             * @default 0
-             */
-            failed: number;
-            /**
-             * Skipped
-             * @default 0
-             */
-            skipped: number;
-            /**
-             * Cancelled
-             * @default 0
-             */
-            cancelled: number;
-        };
-        /** TaskResponse */
-        TaskResponse: {
-            /**
-             * Id
-             * Format: uuid
-             */
+        TaskSummary: {
+            /** Id */
             id: string;
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /** Kind */
-            kind: string;
+            /** Task Key */
+            task_key: string;
+            /** Task Kind */
+            task_kind: string;
             /** Node Ref */
             node_ref: string;
+            /** Required */
+            required: boolean;
+            /** Status */
+            status: string;
             /**
-             * Status
-             * @enum {string}
+             * Current Attempt Number
+             * @default 0
              */
-            status: "pending" | "ready" | "running" | "succeeded" | "failed" | "skipped" | "cancelled";
-            /** Depends On Task Ids */
-            depends_on_task_ids: string[];
-            /** Ingestion Run Id */
-            ingestion_run_id: string | null;
-            /** Indicator Result Set Id */
-            indicator_result_set_id: string | null;
+            current_attempt_number: number;
             /** Started At */
-            started_at: string | null;
+            started_at?: string | null;
             /** Completed At */
-            completed_at: string | null;
-            /** Duration Ms */
-            duration_ms: number | null;
-            /** Attempt */
-            attempt: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
+            completed_at?: string | null;
             /** Error */
-            error: string | null;
+            error?: string | null;
+        };
+        /**
+         * TimeOfDayWindow
+         * @description An explicit ``HH:MM:SS`` measurement band — for every window TCQSM does
+         *     not name (e.g. a 06:30–20:00 service day).
+         *
+         *     Two rules, both enforced by the validator, both there because breaking either
+         *     yields **null headways and 0% frequent-service access with no error**:
+         *
+         *     1. ``HH:MM:SS`` only — the grammar gtfs-kit's ``compute_stop_stats`` actually reads.
+         *        ``end`` may exceed 24 h (GTFS encodes a post-midnight departure on the previous
+         *        service day as ``25:30:00``), but nothing looser parses.
+         *     2. **A window crossing midnight uses that >24h notation** (``22:00:00`` →
+         *        ``30:00:00``, as ``weekday_night`` does), **never a wrap-around**
+         *        (``22:00:00`` → ``06:00:00``).
+         *
+         *     NOTE for future edits: do NOT validate these with ``pd.to_timedelta``. The rest of
+         *     the GTFS path parses *feed* times with pandas, and it is tempting to reuse it here —
+         *     but pandas' grammar is strictly wider than the engine's, and that gap is a silent
+         *     data-loss bug (it accepts ``"7h"``, ``"0"``, ``"07:00:00.5"``). The bounds must be
+         *     parsed by whatever computes the headway.
+         */
+        TimeOfDayWindow: {
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
         };
         /**
          * UploadProfileInfo
@@ -1951,6 +2231,29 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /**
+         * WorkflowStateResponse
+         * @description What a client polls while a workflow runs.
+         *
+         *     Carries execution and freshness separately for every phase, and task counts
+         *     rather than a single percentage: the phases measure different things (tasks
+         *     for data preparation, indicators for computation), so one bar spanning both
+         *     would be a fiction.
+         */
+        WorkflowStateResponse: {
+            /** Workflow Run Id */
+            workflow_run_id: string;
+            /** Status */
+            status: string;
+            /** Scope */
+            scope: string;
+            /** Target Phase */
+            target_phase: string;
+            /** Error */
+            error?: string | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseSummary"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -1960,6 +2263,180 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_project_workflow_state_api_v1_projects__project_id__workflow_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowStateResponse"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_workflow_run_api_v1_projects__project_id__workflow_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkflowRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateWorkflowResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workflow_run_api_v1_workflow_runs__workflow_run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowStateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelWorkflowResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    health_api_v1_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
+    ready_api_v1_ready_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     list_projects_api_v1_projects_get: {
         parameters: {
             query?: never;
@@ -2168,39 +2645,6 @@ export interface operations {
             };
         };
     };
-    apply_api_v1_projects__project_id__apply_post: {
-        parameters: {
-            query?: {
-                refresh?: boolean;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApplyResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_snapshots_api_v1_projects__project_id__snapshots_get: {
         parameters: {
             query?: {
@@ -2340,7 +2784,7 @@ export interface operations {
             };
         };
     };
-    get_run_api_v1_runs__run_id__get: {
+    list_run_incidents_api_v1_runs__run_id__incidents_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2357,7 +2801,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunResponse"];
+                    "application/json": components["schemas"]["PageEnvelope_IncidentResponse_"];
                 };
             };
             /** @description Validation Error */
@@ -2371,137 +2815,42 @@ export interface operations {
             };
         };
     };
-    list_tasks_api_v1_runs__run_id__tasks_get: {
+    get_run_diagnostics_api_v1_runs__run_id__diagnostics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDiagnosticsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_incidents_api_v1_projects__project_id__incidents_get: {
         parameters: {
             query?: {
                 limit?: number;
-            };
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PageEnvelope_TaskResponse_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_task_api_v1_runs__run_id__tasks__task_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    stream_events_api_v1_runs__run_id__events_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    cancel_run_api_v1_runs__run_id__cancel_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CancelResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_project_runs_api_v1_projects__project_id__runs_get: {
-        parameters: {
-            query?: {
-                limit?: number;
+                page_token?: string | null;
             };
             header?: never;
             path: {
@@ -2517,7 +2866,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageEnvelope_RunResponse_"];
+                    "application/json": components["schemas"]["PageEnvelope_IncidentResponse_"];
                 };
             };
             /** @description Validation Error */
@@ -2531,12 +2880,12 @@ export interface operations {
             };
         };
     };
-    get_in_flight_run_api_v1_projects__project_id__runs_in_flight_get: {
+    get_incident_api_v1_incidents__incident_id__get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                project_id: string;
+                incident_id: string;
             };
             cookie?: never;
         };
@@ -2548,7 +2897,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunResponse"] | null;
+                    "application/json": components["schemas"]["IncidentResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2921,37 +3270,6 @@ export interface operations {
             };
         };
     };
-    run_indicators_api_v1_projects__project_id__indicators_run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IndicatorRunResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     delete_indicator_results_api_v1_projects__project_id__indicator_results_delete: {
         parameters: {
             query?: never;
@@ -3113,37 +3431,6 @@ export interface operations {
             };
         };
     };
-    run_analysis_api_v1_projects__project_id__analysis_run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisRunResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_layers_manifest_api_v1_projects__project_id__layers_get: {
         parameters: {
             query?: {
@@ -3212,10 +3499,45 @@ export interface operations {
             };
         };
     };
+    get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get: {
+        parameters: {
+            query: {
+                v: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                type_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get: {
         parameters: {
             query?: {
                 scenario_id?: string | null;
+                v?: string | null;
             };
             header?: never;
             path: {
@@ -3245,6 +3567,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_admission_state_api_v1_system_admission_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdmissionState"];
                 };
             };
         };
@@ -3330,7 +3672,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FactoryResetRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {
@@ -3338,6 +3684,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

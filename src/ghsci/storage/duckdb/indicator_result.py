@@ -43,7 +43,7 @@ from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
     ScenarioId,
-    TaskId,
+    TaskRunId,
 )
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow,
@@ -61,7 +61,7 @@ def _scenario_predicate(scenario_id: ScenarioId | None) -> tuple[str, list[Any]]
 
 
 _SET_COLUMNS = (
-    "id, indicator_slug, task_id, scenario_id, source_ingestion_run_id, "
+    "id, indicator_slug, task_run_id, scenario_id, source_ingestion_run_id, "
     "config_snapshot_id, parameters_hash, parameters_json, "
     "input_fingerprint, code_version, status, lineage_json, "
     "created_at, completed_at, network_mode"
@@ -80,7 +80,7 @@ def _set_from_dict(d: dict[str, Any]) -> IndicatorResultSetRow:
     return IndicatorResultSetRow(
         id=IndicatorResultSetId(d["id"]),
         indicator_slug=d["indicator_slug"],
-        task_id=TaskId(d["task_id"]),
+        task_run_id=TaskRunId(d["task_run_id"]),
         scenario_id=ScenarioId(d["scenario_id"])
         if d["scenario_id"] is not None
         else None,
@@ -125,7 +125,7 @@ class DuckdbIndicatorResultRepository:
         self,
         *,
         indicator_slug: str,
-        task_id: TaskId,
+        task_run_id: TaskRunId,
         scenario_id: ScenarioId | None,
         config_snapshot_id: ConfigSnapshotId,
         parameters_hash: str,
@@ -165,7 +165,7 @@ class DuckdbIndicatorResultRepository:
                 [
                     str(new_id),
                     indicator_slug,
-                    str(task_id),
+                    str(task_run_id),
                     str(scenario_id) if scenario_id is not None else None,
                     str(source_ingestion_run_id)
                     if source_ingestion_run_id is not None
@@ -587,14 +587,27 @@ class DuckdbIndicatorResultRepository:
         parent_type_slug: str,
         weight_attribute_key: str,
         weight_feature_type_slug: str,
+        weight_multiplier_feature_attribute: str | None = None,
         relationship_kind: str = "spatial_containment",
         scenario_id: Any = None,
     ) -> dict[Any, float]:
-        """Pattern F (Family 5): per-parent population-weighted mean
-        via one DuckDB query. Same SQL-pushdown shape as
-        ``aggregate_by_parent`` but with a JOIN to ``observation`` to
-        carry the per-feature weight column.
+        """Per-parent population-weighted mean, ``SUM(v·w·m) / SUM(w·m)``, in one query.
+
+        ``weight_multiplier_feature_attribute`` names a key in the child's
+        ``attributes_json`` (``analysis_region_overlap_fraction``) whose value scales
+        the weight. Population is extensive, so a grid cell half inside the analysis
+        region brings half its people to the city's mean. Omit it and the mean is the
+        plain ``SUM(v·w)/SUM(w)``.
+
+        This is the **baseline** path; under a scenario overlay the same arithmetic
+        runs in Python (``grouped_population_weighted_mean``). Both are held to the
+        rules in ``ghsci.indicators._weights``, and both raise through the *same*
+        helpers below — so a bad weight produces one message, not two dialects of one.
         """
+        from ghsci.indicators._weights import (
+            validated_multiplier,
+            validated_population_weight,
+        )
         from ghsci.storage.errors import PreconditionFailedError
         from ghsci.storage.ids import FeatureId
 
@@ -609,85 +622,92 @@ class DuckdbIndicatorResultRepository:
         if existing is None:
             raise NotFoundError(str(result_set_id))
 
-        invalid_weight = self._con.execute(
-            "SELECT obs.value_numeric "
-            "FROM curated.indicator_result ir "
-            "JOIN curated.observation obs "
-            "  ON obs.feature_id = ir.feature_id "
-            " AND obs.attribute_key = ? "
-            " AND obs.is_current = TRUE "
-            "JOIN curated.feature child "
-            "  ON child.id = ir.feature_id "
-            " AND child.type_slug = ? "
-            " AND child.is_current = TRUE "
-            "JOIN curated.feature_relationship fr "
-            "  ON fr.child_feature_id = ir.feature_id "
-            "JOIN curated.feature parent "
-            "  ON parent.id = fr.parent_feature_id "
-            "WHERE ir.result_set_id = ? "
-            "  AND ir.value_numeric IS NOT NULL "
-            "  AND isfinite(ir.value_numeric) "
-            "  AND obs.value_numeric IS NOT NULL "
-            "  AND (NOT isfinite(obs.value_numeric) OR obs.value_numeric < 0) "
-            "  AND fr.is_current = TRUE "
-            "  AND fr.scenario_id IS NULL "
-            "  AND fr.relationship_kind = ? "
-            "  AND parent.is_current = TRUE "
-            "  AND parent.type_slug = ? "
+        # The participating set, once. A child participates when it has a containment
+        # edge into a parent of the right type AND a finite indicator value. Note the
+        # LEFT JOIN to observation: an INNER JOIN (what this used to do) structurally
+        # cannot see a *missing* weight — it just drops the child, quietly shrinking
+        # the city. Missing population is not zero population, and detecting it at all
+        # requires the outer join.
+        multiplier_expr = (
+            "TRY_CAST(child.attributes_json ->> ? AS DOUBLE)"
+            if weight_multiplier_feature_attribute is not None
+            else "1.0"
+        )
+        multiplier_params: list[Any] = (
+            [f"$.{weight_multiplier_feature_attribute}"]
+            if weight_multiplier_feature_attribute is not None
+            else []
+        )
+        participating = (
+            "WITH participating AS ("
+            "  SELECT ir.feature_id AS child_id, "
+            "         fr.parent_feature_id AS parent_id, "
+            "         ir.value_numeric AS value, "
+            "         obs.value_numeric AS weight, "
+            f"        {multiplier_expr} AS multiplier "
+            "  FROM curated.indicator_result ir "
+            "  JOIN curated.feature child "
+            "    ON child.id = ir.feature_id "
+            "   AND child.type_slug = ? "
+            "   AND child.is_current = TRUE "
+            "  JOIN curated.feature_relationship fr "
+            "    ON fr.child_feature_id = ir.feature_id "
+            "  JOIN curated.feature parent "
+            "    ON parent.id = fr.parent_feature_id "
+            "  LEFT JOIN curated.observation obs "
+            "    ON obs.feature_id = ir.feature_id "
+            "   AND obs.attribute_key = ? "
+            "   AND obs.is_current = TRUE "
+            "  WHERE ir.result_set_id = ? "
+            "    AND ir.value_numeric IS NOT NULL "
+            "    AND isfinite(ir.value_numeric) "
+            "    AND fr.is_current = TRUE "
+            "    AND fr.scenario_id IS NULL "
+            "    AND fr.relationship_kind = ? "
+            "    AND parent.is_current = TRUE "
+            "    AND parent.type_slug = ? "
+            ")"
+        )
+        base_params: list[Any] = [
+            *multiplier_params,
+            weight_feature_type_slug,
+            weight_attribute_key,
+            str(result_set_id),
+            relationship_kind,
+            parent_type_slug,
+        ]
+
+        # Find the first offender, then let the shared helpers phrase the complaint —
+        # so the SQL and Python paths reject the same rows with the same words.
+        offender = self._con.execute(
+            participating + " SELECT child_id, weight, multiplier FROM participating "
+            "WHERE weight IS NULL OR NOT isfinite(weight) OR weight < 0 "
+            "   OR multiplier IS NULL OR NOT isfinite(multiplier) "
+            "   OR multiplier < 0 OR multiplier > 1 "
             "LIMIT 1",
-            [
-                weight_attribute_key,
-                weight_feature_type_slug,
-                str(result_set_id),
-                relationship_kind,
-                parent_type_slug,
-            ],
+            base_params,
         ).fetchone()
-        if invalid_weight is not None:
-            raise PreconditionFailedError(
-                "aggregate_weighted_by_parent: population weights must be "
-                f"finite and non-negative, got {invalid_weight[0]!r}"
+        if offender is not None:
+            child_id, weight, multiplier = offender
+            context = (
+                f"aggregate_weighted_by_parent (baseline path), "
+                f"result_set_id={result_set_id!r}"
+            )
+            validated_population_weight(weight, feature_id=child_id, context=context)
+            validated_multiplier(
+                multiplier,
+                feature_id=child_id,
+                attribute_key=weight_multiplier_feature_attribute
+                or "weight multiplier",
+                context=context,
             )
 
-        sql = (
-            "SELECT fr.parent_feature_id, "
-            "       SUM(ir.value_numeric * obs.value_numeric) "
-            "       / NULLIF(SUM(obs.value_numeric), 0) "
-            "FROM curated.indicator_result ir "
-            "JOIN curated.observation obs "
-            "  ON obs.feature_id = ir.feature_id "
-            " AND obs.attribute_key = ? "
-            " AND obs.is_current = TRUE "
-            "JOIN curated.feature child "
-            "  ON child.id = ir.feature_id "
-            " AND child.type_slug = ? "
-            " AND child.is_current = TRUE "
-            "JOIN curated.feature_relationship fr "
-            "  ON fr.child_feature_id = ir.feature_id "
-            "JOIN curated.feature parent "
-            "  ON parent.id = fr.parent_feature_id "
-            "WHERE ir.result_set_id = ? "
-            "  AND ir.value_numeric IS NOT NULL "
-            "  AND isfinite(ir.value_numeric) "
-            "  AND obs.value_numeric IS NOT NULL "
-            "  AND isfinite(obs.value_numeric) "
-            "  AND obs.value_numeric >= 0 "
-            "  AND fr.is_current = TRUE "
-            "  AND fr.scenario_id IS NULL "
-            "  AND fr.relationship_kind = ? "
-            "  AND parent.is_current = TRUE "
-            "  AND parent.type_slug = ? "
-            "GROUP BY fr.parent_feature_id"
-        )
         rows = self._con.execute(
-            sql,
-            [
-                weight_attribute_key,
-                weight_feature_type_slug,
-                str(result_set_id),
-                relationship_kind,
-                parent_type_slug,
-            ],
+            participating + " SELECT parent_id, "
+            "       SUM(value * weight * multiplier) "
+            "       / NULLIF(SUM(weight * multiplier), 0) "
+            "FROM participating GROUP BY parent_id",
+            base_params,
         ).fetchall()
         return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
 

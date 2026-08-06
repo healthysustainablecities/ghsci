@@ -87,9 +87,14 @@ def _sync_upstream_indicator(pb: Any) -> None:
     )
 
 
-def _seed_two_parents_four_children(pb: Any) -> tuple[Any, list[Any], list[Any]]:
+def _seed_two_parents_four_children(
+    pb: Any, child_attributes: list[dict[str, Any]] | None = None
+) -> tuple[Any, list[Any], list[Any]]:
     """Build (result_set, [grid_cells], [sample_points]) with the
-    standard 2-parents × 2-children-each layout used by the tests."""
+    standard 2-parents × 2-children-each layout used by the tests.
+
+    ``child_attributes`` seeds each child's ``attributes_json`` — that is where a
+    coverage multiplier such as ``analysis_region_overlap_fraction`` lives."""
     _sync_upstream_indicator(pb)
     parent_ft = pb.feature_type.upsert_feature_type(
         type_slug="grid_cell",
@@ -120,7 +125,7 @@ def _seed_two_parents_four_children(pb: Any) -> tuple[Any, list[Any], list[Any]]
     run = pb.ingestion_run.start_ingestion_run(
         source_id=src.id,
         orchestrator="bench",
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"agg_bp_{uuid4()}",
@@ -153,6 +158,9 @@ def _seed_two_parents_four_children(pb: Any) -> tuple[Any, list[Any], list[Any]]
                 ingestion_run_id=run.id,
                 geometry_wkb_hex=_POINT_WKB,
                 source_record_ref=f"sp_{i}",
+                attributes_json=(
+                    {} if child_attributes is None else child_attributes[i]
+                ),
                 valid_from=_NOW,
             )
             for i in range(4)
@@ -193,7 +201,7 @@ def _seed_two_parents_four_children(pb: Any) -> tuple[Any, list[Any], list[Any]]
     )
     rs = pb.indicator_result.open_result_set(
         indicator_slug="upstream_for_agg",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -243,7 +251,7 @@ def _seed_weight_observations(
     obs_run = pb.ingestion_run.start_ingestion_run(
         source_id=obs_src.id,
         orchestrator="bench",
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"weights_{uuid4()}",
@@ -401,7 +409,7 @@ def test_aggregate_weighted_by_parent_rejects_invalid_weights(
     )
     _seed_weight_observations(pb, child_ids, [100.0, -1.0, 100.0, 100.0])
 
-    with pytest.raises(PreconditionFailedError, match="finite and non-negative"):
+    with pytest.raises(PreconditionFailedError, match="negative population weight"):
         pb.indicator_result.aggregate_weighted_by_parent(
             rs.id,
             parent_type_slug="grid_cell",
@@ -424,7 +432,7 @@ def test_aggregate_weighted_by_parent_rejects_nonfinite_weights(
     )
     _seed_weight_observations(pb, child_ids, [100.0, float("inf"), 100.0, 100.0])
 
-    with pytest.raises(PreconditionFailedError, match="finite and non-negative"):
+    with pytest.raises(PreconditionFailedError, match="non-finite population weight"):
         pb.indicator_result.aggregate_weighted_by_parent(
             rs.id,
             parent_type_slug="grid_cell",
@@ -455,3 +463,203 @@ def test_aggregate_weighted_by_parent_omits_zero_weight_groups(
     )
     assert parents[0].id not in result
     assert result[parents[1].id] == pytest.approx(0.7)
+
+
+# ---- coverage multiplier: boundary weighting in the pushdown ---------
+
+_OVERLAP = "analysis_region_overlap_fraction"
+
+
+@pytest.mark.contract
+def test_aggregate_weighted_by_parent_applies_coverage_multiplier(
+    project_backend: Any,
+) -> None:
+    """SUM(v·w·m) / SUM(w·m) — a boundary child brings only its share of the weight.
+
+    Parent 0's children both carry 100 people, but child 1 is only 25 % inside the
+    analysis region. Effective weights are 100 and 25, so the mean leans on child 0:
+    (0.2·100 + 0.4·25) / 125 = 0.24. Without the multiplier it would be the flat 0.3.
+    """
+    pb = project_backend
+    rs, parents, child_ids = _seed_two_parents_four_children(
+        pb,
+        child_attributes=[
+            {_OVERLAP: 1.0},
+            {_OVERLAP: 0.25},
+            {_OVERLAP: 1.0},
+            {_OVERLAP: 1.0},
+        ],
+    )
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    _seed_weight_observations(pb, child_ids, [100.0, 100.0, 100.0, 100.0])
+
+    out = pb.indicator_result.aggregate_weighted_by_parent(
+        rs.id,
+        parent_type_slug="grid_cell",
+        weight_attribute_key="population_total",
+        weight_feature_type_slug="sample_point",
+        weight_multiplier_feature_attribute=_OVERLAP,
+    )
+    assert out[parents[0].id] == pytest.approx((0.2 * 100 + 0.4 * 25) / 125)
+    assert out[parents[0].id] == pytest.approx(0.24)
+    # Parent 1's children are both fully inside → unchanged plain weighted mean.
+    assert out[parents[1].id] == pytest.approx(0.7)
+
+
+@pytest.mark.contract
+def test_aggregate_weighted_by_parent_raises_on_missing_population(
+    project_backend: Any,
+) -> None:
+    """A participating child with NO population observation must raise.
+
+    The old INNER JOIN could not even see this case — it silently dropped the child,
+    taking its indicator value out of the numerator and its people out of the
+    denominator, and quietly shrinking the city. Detecting an absent row at all is why
+    the query needs an outer join.
+    """
+    pb = project_backend
+    rs, _, child_ids = _seed_two_parents_four_children(
+        pb, child_attributes=[{_OVERLAP: 1.0}] * 4
+    )
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    # Only three of the four children get a population observation.
+    _seed_weight_observations(pb, child_ids[:3], [100.0, 100.0, 100.0])
+
+    with pytest.raises(PreconditionFailedError, match="no population observation"):
+        pb.indicator_result.aggregate_weighted_by_parent(
+            rs.id,
+            parent_type_slug="grid_cell",
+            weight_attribute_key="population_total",
+            weight_feature_type_slug="sample_point",
+            weight_multiplier_feature_attribute=_OVERLAP,
+        )
+
+
+@pytest.mark.contract
+def test_aggregate_weighted_by_parent_raises_on_missing_multiplier(
+    project_backend: Any,
+) -> None:
+    """A declared multiplier that is absent on a participating child raises — it is
+    not an implicit 1.0. Guessing full coverage would over-count exactly the boundary
+    cells the multiplier exists to apportion."""
+    pb = project_backend
+    rs, _, child_ids = _seed_two_parents_four_children(
+        pb,
+        child_attributes=[{_OVERLAP: 1.0}, {}, {_OVERLAP: 1.0}, {_OVERLAP: 1.0}],
+    )
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    _seed_weight_observations(pb, child_ids, [100.0, 100.0, 100.0, 100.0])
+
+    with pytest.raises(PreconditionFailedError, match="no usable"):
+        pb.indicator_result.aggregate_weighted_by_parent(
+            rs.id,
+            parent_type_slug="grid_cell",
+            weight_attribute_key="population_total",
+            weight_feature_type_slug="sample_point",
+            weight_multiplier_feature_attribute=_OVERLAP,
+        )
+
+
+@pytest.mark.contract
+def test_child_with_null_value_is_excluded_from_numerator_and_denominator(
+    project_backend: Any,
+) -> None:
+    """A child with population but no indicator value is not evidence of anything: it
+    must neither pull the mean nor pad its denominator.
+
+    Child 1 has 900 people and a NULL value. If it leaked into the denominator the
+    mean would collapse toward zero; the correct answer ignores it entirely."""
+    pb = project_backend
+    rs, parents, child_ids = _seed_two_parents_four_children(
+        pb, child_attributes=[{_OVERLAP: 1.0}] * 4
+    )
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, [0.2, None, 0.6, 0.8])
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    _seed_weight_observations(pb, child_ids, [100.0, 900.0, 100.0, 100.0])
+
+    out = pb.indicator_result.aggregate_weighted_by_parent(
+        rs.id,
+        parent_type_slug="grid_cell",
+        weight_attribute_key="population_total",
+        weight_feature_type_slug="sample_point",
+        weight_multiplier_feature_attribute=_OVERLAP,
+    )
+    # Only child 0 counts for parent 0: 0.2·100 / 100 = 0.2 (NOT 0.2·100/1000 = 0.02).
+    assert out[parents[0].id] == pytest.approx(0.2)
+
+
+@pytest.mark.contract
+def test_baseline_sql_and_scenario_python_agree_exactly(project_backend: Any) -> None:
+    """The DuckDB pushdown and the Python scenario path must be the same arithmetic.
+
+    They are two implementations of one definition (``ghsci.indicators._weights``), and
+    a silent disagreement between a baseline city number and its scenario counterpart
+    would be extremely expensive to notice. So: same data, same answer."""
+    from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
+
+    pb = project_backend
+    overlaps = [1.0, 0.25, 0.6, 1.0]
+    values = [0.2, 0.4, 0.6, 0.8]
+    weights = [100.0, 100.0, 250.0, 50.0]
+    rs, parents, child_ids = _seed_two_parents_four_children(
+        pb, child_attributes=[{_OVERLAP: m} for m in overlaps]
+    )
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, values)
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    _seed_weight_observations(pb, child_ids, weights)
+
+    sql_out = pb.indicator_result.aggregate_weighted_by_parent(
+        rs.id,
+        parent_type_slug="grid_cell",
+        weight_attribute_key="population_total",
+        weight_feature_type_slug="sample_point",
+        weight_multiplier_feature_attribute=_OVERLAP,
+    )
+
+    class _Row:
+        def __init__(self, fid: Any, v: float | None) -> None:
+            self.feature_id = fid
+            self.value_numeric = v
+
+    grouped_values = {
+        parents[0].id: [_Row(child_ids[i], values[i]) for i in (0, 1)],
+        parents[1].id: [_Row(child_ids[i], values[i]) for i in (2, 3)],
+    }
+    grouped_weights = {
+        parents[0].id: [_Row(child_ids[i], weights[i]) for i in (0, 1)],
+        parents[1].id: [_Row(child_ids[i], weights[i]) for i in (2, 3)],
+    }
+    multipliers: dict[Any, float | None] = {child_ids[i]: overlaps[i] for i in range(4)}
+    python_out = {
+        row.feature_id: row.value
+        for row in grouped_population_weighted_mean(
+            grouped_values, grouped_weights, multipliers
+        )
+    }
+
+    assert set(sql_out) == set(python_out)
+    for parent_id, sql_value in sql_out.items():
+        assert sql_value == pytest.approx(python_out[parent_id], rel=1e-12)

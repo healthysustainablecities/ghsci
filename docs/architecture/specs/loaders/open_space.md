@@ -11,10 +11,10 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: OpenSpaceLoaderParams
 parameters_fields:
-  [feature_type_id, metric_crs, region_record_ref, source_record_ref_prefix]
+  [feature_type_id, metric_crs, region_record_ref, source_record_ref_prefix, threshold]
 expectation_set: OpenSpaceExpectations
 expectation_fields:
-  [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
+  [expected_min_features, expected_min_observations, expected_min_relationships]
 ---
 
 # OpenSpaceLoader specification
@@ -50,6 +50,7 @@ only for the upstream parquet read and AOI clip.
 | `region_record_ref` | `str` | `project_region` | — | Source-record-ref of the upstream region feature read as the AOI clip. |
 | `metric_crs` | `str \| None` | `None` | — | Projected (metric) CRS for the legacy geometry math (areas in ha, the 800 m / 50 m / 0.4 ha / 1.5 ha thresholds, clustering). `None` auto-picks the region's local UTM zone. Must be projected and cover the region — validated via `assert_crs_covers`. |
 | `source_record_ref_prefix` | `str` | `open_space` | — | Prefix for synthesized `source_record_ref` values — the representative OSM element (`<type>_<id>`) of each AOS is appended. |
+| `threshold` | `Threshold` | `{enabled:false}` | — | Minimum public area (hectares) filter on the stamped `area_ha`, applied in the ingestion **Filter phase**. Off by default (every detected open space kept); advanced setting. |
 
 ## 4. Behavior
 
@@ -105,9 +106,8 @@ has no operator file input.
 
 `OpenSpaceExpectations` sets `expected_min_features = 0` because synthetic test
 AOIs may legitimately produce zero matches; real-city applies tighten this via
-project config. `expected_min_observations`, `expected_min_relationships`, and
-`suite_failure_threshold` keep their `ExpectationSet` defaults (`0`, `0`,
-`0.2`).
+project config. `expected_min_observations` and `expected_min_relationships` keep their
+`ExpectationSet` defaults (`0`, `0`).
 
 ## 6. Error conditions
 
@@ -120,42 +120,13 @@ error):
 - The `region_record_ref` feature is absent from the upstream region loader's
   results.
 
-## 7. Legacy parity
+## 7. Definition is fixed (no per-project taxonomy)
 
-This loader **is** the legacy GHSCI v0 open-space definition — there is no "v2"
-variant or per-project taxonomy any more. Equivalence is verified by
-`tests/parity/test_open_space_las_palmas_parity.py`: it runs the loader on the
-real Las Palmas OSM extract and greedy max-IoU-matches its public AOS against
-the frozen legacy `aos_public` (733 features), and per-rule unit tests
-(`tests/unit/test_open_space_loader.py`) pin each legacy criterion.
-
-**Why parity is close but not bit-exact (measured 2026-06).** In the shipped
-config (study region buffered by `region.buffer_m`, default 1600 m; computed in
-the project metric CRS, EPSG:5635 for Las Palmas), the loader matches
-**725/733 (98.9%) at mean IoU 0.994**. The parity test decomposes the gap:
-
-- **AOI extent + CRS (reducible — a config choice, not a bug):** the legacy
-  reference is over the 1600 m-buffered region; an unbuffered run is missing the
-  buffer ring. The 1600 m buffer is global and wired to every acquisition loader
-  (incl. open_space), so the shipped config pulls unmatched legacy area from
-  **~100 ha to <1 ha** (the 95-ha outlier is a peripheral
-  `leisure=nature_reserve` in the buffer ring).
-- **Irreducible residual (~8/733):** **not** polygon detection — QuackOSM was
-  verified to already polygonize the same area keys osm2pgsql does
-  (leisure/landuse/natural/water/amenity/boundary; the handful it leaves as
-  closed lines are `natural=cliff/coastline`, which both tools correctly treat
-  as non-areas), so the polygon sets match. The residual is **multipolygon
-  relation assembly** (osmium vs osm2pgsql's builder) + **GEOS-version floating
-  point** (Shapely-GEOS vs PostGIS-GEOS). Bit-exact parity is impossible without
-  re-adopting the legacy stack; the algorithm itself is faithful (matched pairs
-  are ~identical).
-
-No DuckDB-SQL transcription oracle is used — its `ST_MinimumBoundingCircle`
-workarounds would themselves diverge from legacy's roundness, making it a less
-faithful reference than the Shapely loader it would check.
+This loader implements the single canonical open-space definition — there is no
+per-project taxonomy variant. Per-rule unit tests
+(`tests/unit/test_open_space_loader.py`) pin each criterion of the definition.
 
 ## 8. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
 - [`LOADER_CONFIGURATION.md`](../../LOADER_CONFIGURATION.md) — configuration recipes
-- Legacy reference: `global-indicators/process/subprocesses/_06_open_space_areas_setup.py`

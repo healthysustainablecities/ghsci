@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from osmium import SimpleWriter
-from osmium.osm.mutable import Node, Way
+from osmium.osm.mutable import Node, Relation, Way
 
 
 def write_tiny_pbf(path: Path) -> None:
@@ -39,4 +39,51 @@ def write_tiny_pbf(path: Path) -> None:
         w.add_way(Way(id=10, nodes=[3, 4], tags={"highway": "footway"}))
 
 
-__all__ = ["write_tiny_pbf"]
+#: The bbox `write_relation_hazard_pbf` is built around. Only node 101 and the
+#: west end of the straddling way fall inside it.
+HAZARD_BBOX = (7.4200, 43.7300, 7.4220, 43.7320)
+
+
+def write_relation_hazard_pbf(path: Path) -> None:
+    """A PBF shaped to break a naive AOI clip.
+
+    ``write_tiny_pbf`` cannot express the hazard the pre-clip has to survive: it
+    has four nodes, one way and no relations, so every clipping rule produces the
+    same answer on it and every assertion is vacuous.
+
+    This one contains the two shapes that actually bite:
+
+    * **A multipolygon whose ring leaves the bbox.** Three ways form the outer
+      ring; only the first has a node inside ``HAZARD_BBOX``. A clip that keeps
+      just the intersecting way leaves the relation referencing two ways it did
+      not keep — and QuackOSM ANTI-JOINs away any element with an unresolvable
+      ref, so the whole park silently vanishes. That is the failure mode
+      ``OpenSpaceLoader``'s area gates would then compute against.
+    * **A way straddling the boundary.** Node 301 is inside, 302 is outside. A
+      clip that keeps the way but not node 302 deletes the way entirely; one that
+      truncates the geometry shrinks it. Both are wrong — the whole way must
+      survive, because area and diameter are measured on the whole polygon.
+    """
+    with SimpleWriter(str(path)) as w:
+        # Ring corner inside the bbox; the rest of the ring outside it.
+        w.add_node(Node(id=101, location=(7.4210, 43.7310)))
+        w.add_node(Node(id=102, location=(7.4310, 43.7310)))
+        w.add_node(Node(id=103, location=(7.4310, 43.7410)))
+        w.add_node(Node(id=104, location=(7.4210, 43.7410)))
+        w.add_way(Way(id=201, nodes=[101, 102]))
+        w.add_way(Way(id=202, nodes=[102, 103]))
+        w.add_way(Way(id=203, nodes=[103, 104, 101]))
+        w.add_relation(
+            Relation(
+                id=301,
+                members=[("w", 201, "outer"), ("w", 202, "outer"), ("w", 203, "outer")],
+                tags={"type": "multipolygon", "leisure": "park", "name": "EdgePark"},
+            )
+        )
+        # Straddling way: one node in, one out.
+        w.add_node(Node(id=401, location=(7.4215, 43.7315)))
+        w.add_node(Node(id=402, location=(7.4400, 43.7315)))
+        w.add_way(Way(id=501, nodes=[401, 402], tags={"highway": "residential"}))
+
+
+__all__ = ["HAZARD_BBOX", "write_relation_hazard_pbf", "write_tiny_pbf"]

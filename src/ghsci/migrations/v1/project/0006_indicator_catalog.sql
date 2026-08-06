@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS curated.indicator_input (
     required                    BOOLEAN  NOT NULL DEFAULT true,
     feature_type_slug           TEXT,
     observation_attribute_key   TEXT,
+    -- A 'feature_attribute' input names a key in curated.feature.attributes_json
+    -- (e.g. analysis_region_overlap_fraction). It gets its own column rather than
+    -- borrowing observation_attribute_key: the two name keys in different tables, and
+    -- one column could not say which was meant.
+    feature_attribute_key       TEXT,
     dependency_indicator_slug   TEXT,
     asset_role                  TEXT,
     cardinality                 TEXT     NOT NULL DEFAULT 'many',
@@ -58,7 +63,8 @@ CREATE TABLE IF NOT EXISTS curated.indicator_input (
     metadata_json               JSON     NOT NULL DEFAULT '{}',
     PRIMARY KEY (indicator_slug, input_alias),
     CHECK (input_kind IN (
-        'feature', 'observation', 'indicator_result', 'asset', 'parameter'
+        'feature', 'feature_attribute', 'observation', 'indicator_result',
+        'asset', 'parameter'
     )),
     CHECK (cardinality IN ('one', 'many'))
 );
@@ -78,8 +84,9 @@ CREATE TABLE IF NOT EXISTS curated.indicator_dependency (
 CREATE TABLE IF NOT EXISTS curated.indicator_result_set (
     id                          UUID     PRIMARY KEY,
     indicator_slug              TEXT     NOT NULL REFERENCES curated.indicator_definition(slug),
-    -- task_id references the global tasks.id; cross-DB application-level reference.
-    task_id                     UUID     NOT NULL,
+    -- task_run_id references the control plane task_runs.id; cross-DB
+    -- application-level reference (ADR 0003 §11).
+    task_run_id                     UUID     NOT NULL,
     -- baseline = NULL; references catalog.scenario.id — application-
     -- level (DuckDB has no cross-schema FK support).
     scenario_id                 UUID,

@@ -43,12 +43,13 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
 ) -> None:
     """The population vertical-slice apply (RegionLoader +
     RasterGridLoader configured for population) produces region +
-    grid_cell features and population_total observations. The two
-    population-density indicators whose only inputs are grid_cell +
-    ``population_total`` are schedulable — ``population_per_sqkm`` and the
-    ``pop_per_sqkm`` covariate; every other indicator requires network /
-    sample_point / poi / open_space / pt_stop data (the accessibility
-    producers + their downstream scores) the population chain doesn't produce.
+    grid_cell features and population_total observations. Four region/population
+    covariates are schedulable from that chain: ``population_per_sqkm`` and
+    ``pop_per_sqkm`` (grid_cell + ``population_total``), ``region_area_sqkm``
+    (region feature only), and ``region_population`` (region + ``population_total``
+    + the ``analysis_region_overlap_fraction`` cell attribute). ``grid_sample_point_count``
+    and every accessibility indicator need network / sample_point / poi / open_space /
+    pt_stop data the population chain doesn't produce.
     """
     # Force builtins to register.
     import ghsci.indicators.builtins  # noqa: F401
@@ -60,7 +61,12 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
         # tells the planner which observation key the loader will write.
         params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
-    assert sorted(slugs) == ["pop_per_sqkm", "population_per_sqkm"]
+    assert sorted(slugs) == [
+        "pop_per_sqkm",
+        "population_per_sqkm",
+        "region_area_sqkm",
+        "region_population",
+    ]
 
 
 def test_empty_loader_chain_schedules_nothing(empty_backend: Any) -> None:
@@ -208,7 +214,7 @@ def test_prior_succeeded_result_set_satisfies_indicator_result_input(
     snap = ConfigSnapshotId(uuid4())
     rs = empty_backend.indicator_result.open_result_set(
         indicator_slug="sp_access_pt_osm_any_score",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=snap,
         parameters_hash="prior-fp",
@@ -224,7 +230,7 @@ def test_prior_succeeded_result_set_satisfies_indicator_result_input(
     # input set is satisfiable.
     rs2 = empty_backend.indicator_result.open_result_set(
         indicator_slug="sp_access_pt_gtfs_any_score",
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=snap,
         parameters_hash="prior-fp-2",
@@ -259,13 +265,18 @@ def test_filter_returns_topological_order(empty_backend: Any) -> None:
         project_backend=empty_backend,
         params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
-    # The two population-density directs (population_per_sqkm + the
-    # pop_per_sqkm covariate) have no IndicatorResultInput dependencies, so
-    # their relative order is unconstrained. With more loaders in the chain,
-    # this would be the place to assert e.g. sp_access_pt_any_score appears
-    # after sp_access_pt_osm_any_score and sp_access_pt_gtfs_any_score
+    # The population/region directs (population_per_sqkm, pop_per_sqkm,
+    # region_area_sqkm, region_population) have no IndicatorResultInput
+    # dependencies, so their relative order is unconstrained. With more loaders in
+    # the chain, this would be the place to assert e.g. sp_access_pt_any_score
+    # appears after sp_access_pt_osm_any_score and sp_access_pt_gtfs_any_score
     # (composite Family 3.1). The population chain doesn't exercise that path.
-    assert sorted(slugs) == ["pop_per_sqkm", "population_per_sqkm"]
+    assert sorted(slugs) == [
+        "pop_per_sqkm",
+        "population_per_sqkm",
+        "region_area_sqkm",
+        "region_population",
+    ]
 
 
 # ---- Optional inputs never block scheduling (IDL ``required`` flag) ---------
@@ -346,7 +357,7 @@ def test_optional_inputs_do_not_block_scheduling(empty_backend: Any) -> None:
     assert "req_ir" not in schedulable
 
 
-# ---- resolve_indicator_run_args (the indicator_only run's planner) --------
+# ---- resolve_indicator_run_args (the indicator_computation run's planner) --------
 
 
 def test_indicator_run_args_empty_project_schedules_nothing(
@@ -447,3 +458,219 @@ def test_indicator_run_args_carries_network_mode_from_config(
     cfg = make_project_config(street_network=StreetNetworkConfig(profile="cycling"))
     args = resolve_indicator_run_args(cfg, empty_backend)
     assert args.network_mode == "cycling"
+
+
+def test_disabled_producer_cascades_to_dependent_composite(
+    empty_backend: Any,
+) -> None:
+    """``indicators.disabled`` participates in feasibility, not a post-filter:
+    disabling a producer drops its required dependents too — even when a prior
+    succeeded result_set for the producer exists (a frozen result the project
+    turned off is not a satisfaction path). Control: with nothing disabled the
+    same pair is fully schedulable."""
+    from datetime import UTC, datetime
+
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+        ObservationInput,
+    )
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.settings import IndicatorSettings, StreetNetworkConfig
+    from ghsci.storage.ids import ConfigSnapshotId, TaskId
+    from ghsci.testing import make_project_config
+
+    def _fresh_kernel() -> Any:
+        def _k(ctx: IndicatorContext, inputs: dict, params: Any) -> Any:
+            yield IndicatorResultRow(feature_id=None, value=0.0)  # pragma: no cover
+
+        return _k
+
+    registered: list[str] = []
+    try:
+        indicator(
+            slug="distest_producer",
+            name="producer",
+            computation_kind="direct",
+            result_grain="sample_point",
+            value_type="numeric",
+            aggregation_method="mean",
+            # Optional input → always schedulable when not disabled.
+            inputs={
+                "x": ObservationInput(
+                    attribute_key="never_produced_key",
+                    feature_type_slug="sample_point",
+                    required=False,
+                )
+            },
+        )(_fresh_kernel())
+        registered.append("distest_producer")
+        indicator(
+            slug="distest_composite",
+            name="composite",
+            computation_kind="composite",
+            result_grain="sample_point",
+            value_type="numeric",
+            aggregation_method="mean",
+            inputs={
+                "up": IndicatorResultInput(dependency_indicator_slug="distest_producer")
+            },
+        )(_fresh_kernel())
+        registered.append("distest_composite")
+
+        # Mixed-epoch bait: a prior succeeded result_set for the producer under
+        # the run's travel mode — without the disabled check in
+        # ``_result_input_ok`` this would keep the composite schedulable.
+        empty_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        rs = empty_backend.indicator_result.open_result_set(
+            indicator_slug="distest_producer",
+            task_run_id=TaskId(uuid4()),
+            scenario_id=None,
+            network_mode=StreetNetworkConfig().profile,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="fp",
+            parameters_json={},
+            input_fingerprint="fp",
+            code_version="v1",
+        )
+        empty_backend.indicator_result.complete_result_set(
+            rs.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+        baseline = resolve_indicator_run_args(make_project_config(), empty_backend)
+        assert {"distest_producer", "distest_composite"} <= set(
+            baseline.indicator_slugs
+        )
+
+        cfg = make_project_config(
+            indicators=IndicatorSettings(disabled=["distest_producer"])
+        )
+        args = resolve_indicator_run_args(cfg, empty_backend)
+        assert "distest_producer" not in args.indicator_slugs
+        assert "distest_composite" not in args.indicator_slugs, (
+            "composite must cascade out with its disabled producer, not fail "
+            "at compute or consume the producer's frozen prior result"
+        )
+    finally:
+        for slug in registered:
+            indicator_registry.unregister(slug)
+
+
+def test_disabled_unknown_slug_raises(empty_backend: Any) -> None:
+    """A typo in ``indicators.disabled`` fails plan-time (it would otherwise
+    silently keep computing the slug it meant to disable)."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.settings import IndicatorSettings
+    from ghsci.storage.errors import UnresolvableConfigError
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(
+        indicators=IndicatorSettings(disabled=["not_a_real_slug"])
+    )
+    with pytest.raises(UnresolvableConfigError, match="unknown slug"):
+        resolve_indicator_run_args(cfg, empty_backend)
+
+
+def test_disabled_optional_dep_keeps_consumer_schedulable(
+    empty_backend: Any,
+) -> None:
+    """Disabling a producer that a consumer reads via an OPTIONAL input does
+    NOT cascade the consumer out — it stays schedulable and resolves that input
+    to the absent-fallback at compute time (the ``sp_access_pt_any_score``
+    OSM-only shape). The run args also carry the disabled set for the
+    resolver's ``unavailable_upstreams`` invariant."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+        ObservationInput,
+    )
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.settings import IndicatorSettings
+    from ghsci.testing import make_project_config
+
+    def _fresh_kernel() -> Any:
+        def _k(ctx: IndicatorContext, inputs: dict, params: Any) -> Any:
+            yield IndicatorResultRow(feature_id=None, value=0.0)  # pragma: no cover
+
+        return _k
+
+    registered: list[str] = []
+    try:
+        indicator(
+            slug="optdistest_producer",
+            name="producer",
+            computation_kind="direct",
+            result_grain="sample_point",
+            value_type="numeric",
+            aggregation_method="mean",
+            inputs={
+                "x": ObservationInput(
+                    attribute_key="never_produced_key",
+                    feature_type_slug="sample_point",
+                    required=False,
+                )
+            },
+        )(_fresh_kernel())
+        registered.append("optdistest_producer")
+        indicator(
+            slug="optdistest_consumer",
+            name="consumer with optional input",
+            computation_kind="composite",
+            result_grain="sample_point",
+            value_type="numeric",
+            aggregation_method="mean",
+            inputs={
+                "up": IndicatorResultInput(
+                    dependency_indicator_slug="optdistest_producer",
+                    required=False,
+                )
+            },
+        )(_fresh_kernel())
+        registered.append("optdistest_consumer")
+
+        cfg = make_project_config(
+            indicators=IndicatorSettings(disabled=["optdistest_producer"])
+        )
+        args = resolve_indicator_run_args(cfg, empty_backend)
+        assert "optdistest_producer" not in args.indicator_slugs
+        assert "optdistest_consumer" in args.indicator_slugs, (
+            "optional input on a disabled producer must not cascade the "
+            "consumer out — it computes via the absent-fallback"
+        )
+        assert args.disabled_slugs == ["optdistest_producer"]
+    finally:
+        for slug in registered:
+            indicator_registry.unregister(slug)
+
+
+def test_catalog_execution_order_places_producers_before_dependents() -> None:
+    """The catalog run order covers every slug once and puts each indicator
+    strictly after every indicator it reads via ``IndicatorResultInput`` (the
+    order the worker computes them in, and now the order the UI displays them in)."""
+    import ghsci.indicators.builtins  # noqa: F401  — register the builtin catalog
+    from ghsci.indicators.idl import IndicatorResultInput
+    from ghsci.indicators.planner import catalog_execution_order
+    from ghsci.indicators.registry import indicator_registry
+
+    order = catalog_execution_order()
+    rank = {slug: i for i, slug in enumerate(order)}
+    assert set(order) == {s.slug for s in indicator_registry.all_specs()}
+    assert len(order) == len(rank)  # no duplicates
+
+    for spec in indicator_registry.all_specs():
+        for inp in spec.inputs.values():
+            if isinstance(inp, IndicatorResultInput):
+                dep = inp.dependency_indicator_slug
+                if dep in rank:
+                    assert rank[dep] < rank[spec.slug], (
+                        f"{dep} must run before {spec.slug}"
+                    )

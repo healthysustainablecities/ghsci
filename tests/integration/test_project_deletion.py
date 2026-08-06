@@ -7,6 +7,7 @@ cascade (tasks → runs → snapshots → project), plus the in-flight 409 guard
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,18 +17,20 @@ import pytest
 
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
+from ghsci.storage.duckdb.backend import _resolve_project_path
 from ghsci.storage.ids import TaskId
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
 )
 from ghsci.storage.interfaces.task import TaskWrite
+from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.testing import make_project_config
 
 
 @pytest.fixture
-def backend(tmp_path: Path) -> Iterator[DuckdbBackend]:
-    deployment = DeploymentConfig.model_validate(
+def deployment(tmp_path: Path) -> DeploymentConfig:
+    return DeploymentConfig.model_validate(
         {
             "storage": {
                 "data_dir": str(tmp_path),
@@ -36,6 +39,10 @@ def backend(tmp_path: Path) -> Iterator[DuckdbBackend]:
             }
         }
     )
+
+
+@pytest.fixture
+def backend(deployment: DeploymentConfig) -> Iterator[DuckdbBackend]:
     b = DuckdbBackend(deployment)
     try:
         yield b
@@ -55,7 +62,7 @@ def _seed_applied_project(backend: DuckdbBackend):
     run = backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap.id,
-        kind="apply",
+        kind="data_preparation",
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -86,7 +93,10 @@ def test_delete_project_removes_all_tiers_and_filesystem(
         backend.project_config.get_project(pid)
     assert backend.project_config.list_snapshots(pid) == []
     assert backend.run.list_for_project(pid) == []
-    # Cached connection evicted + on-disk dir removed.
+    # Cached connection evicted + on-disk dir removed — including the two flock
+    # sidecars, which the wipe deliberately leaves behind (unlinking a file we
+    # are holding an flock on leaves it locking an unnamed inode) and the caller
+    # removes once it has released them.
     assert pid not in backend._project_backends  # noqa: SLF001
     assert not project_dir.exists()
 
@@ -98,24 +108,34 @@ def test_delete_unknown_project_raises(backend: DuckdbBackend) -> None:
 
 
 @pytest.mark.integration
-def test_delete_blocked_by_in_flight_run(backend: DuckdbBackend) -> None:
+def test_delete_refused_while_another_process_owns_the_project_db(
+    backend: DuckdbBackend, deployment: DeploymentConfig
+) -> None:
+    """A held ownership lease refuses the wipe — the guard that actually fires.
+
+    This replaces a test that fabricated a ``pending`` row in the legacy
+    ``runs`` table. Nothing has written that table since the workflow cutover,
+    so the state it asserted on was unreachable in production while a *real*
+    apply worker — which takes this lease and writes no run row — went
+    undetected. ``flock`` is per open file description, so acquiring it in this
+    process is a faithful stand-in for the worker holding it in another (see
+    ``tests/unit/storage/test_project_lease.py``).
+    """
     pid = uuid4()
     cfg = make_project_config()
     backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
-    # A pending (in-flight) run blocks deletion.
-    backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="apply",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    with pytest.raises(ProjectInUseError):
-        backend.delete_project(pid)
-    # The project is untouched after the guard fires.
-    assert backend.project_config.get_project(pid).id == pid
+    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+
+    held = ProjectDbLease(_resolve_project_path(deployment, pid), role="worker")
+    held.acquire()
+    try:
+        with pytest.raises(ProjectInUseError) as caught:
+            backend.delete_project(pid)
+    finally:
+        held.release()
+    # The 409 names the holder rather than claiming "a run is in progress".
+    assert f"PID {os.getpid()}" in caught.value.reason
+    # Once the owner lets go, the same delete succeeds.
+    backend.delete_project(pid)
+    with pytest.raises(UnknownProjectError):
+        backend.project_config.get_project(pid)

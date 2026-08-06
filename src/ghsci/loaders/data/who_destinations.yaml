@@ -1,9 +1,8 @@
 # WHO Healthy Cities destination categories — Layer 2 of the
 # PoiLoader two-layer taxonomy (M8 slice 3).
 #
-# Ported from the legacy v0
-# `process/configuration/templates/osm_destination_definitions.csv`
-# (https://github.com/healthysustainablecities/global-indicators).
+# Ported from the GHSCI v0 destination definitions
+# (`osm_destination_definitions.csv`).
 #
 # Layer 1 (vendored openstreetmap/id-tagging-schema, see
 # `data/taxonomies/id_presets/<release>/`) provides the OSM-native
@@ -18,11 +17,16 @@
 # leaves so two cities computed under the same YAML produce
 # byte-identical category assignments.
 #
-# `prefer` and `dedup_distance_m` drive per-category dedup in
-# PoiLoader: when a node + a containing way both match the same
-# category, the loader keeps `polygon`, `node`, or `either` per
-# this config (industry pattern from OpenPOIService /
-# OpenMapTiles).
+# `prefer` and `dedup_distance_m` feed the evidence-based conflation
+# (`_poi_conflation.py`): `dedup_distance_m` bounds the candidate
+# search radius and `prefer` picks the survivor of a proven twin.
+# Merging itself requires IDENTITY EVIDENCE (node-inside-polygon with
+# compatible names; exact name + a second identity signal; PTv2
+# platform<->stop_position pairs) — proximity alone never deletes a
+# destination. Rationale: legacy v0 counted every OSM element
+# (double-counting node+building twins and multi-element PT stops),
+# while a blind distance dedup measured on Las Palmas deleted mostly
+# REAL venues (adjacent distinct shops, opposite-direction stops).
 #
 # Schema version is locked into PoiLoader's
 # upstream_version metadata so re-rolling this file forces a

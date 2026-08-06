@@ -16,6 +16,7 @@ is the intended regression signal.
 from __future__ import annotations
 
 import threading
+import time
 
 import duckdb
 import pytest
@@ -122,19 +123,32 @@ def test_concurrent_readers_and_writer_do_not_corrupt() -> None:
         finally:
             stop.set()
 
-    threads = [threading.Thread(target=reader, args=(i,)) for i in range(4)]
-    threads.append(threading.Thread(target=writer))
+    # Daemon threads make the failure mode bounded even if a native DuckDB call
+    # deadlocks: pytest can report the regression instead of holding the entire
+    # CI worker until the job-level timeout. A native heap-corruption regression
+    # still terminates the process and therefore remains a hard failure.
+    threads = [
+        threading.Thread(target=reader, args=(i,), daemon=True) for i in range(4)
+    ]
+    threads.append(threading.Thread(target=writer, daemon=True))
     for t in threads:
         t.start()
-    for t in threads:
-        # Generous, load-insensitive join: the writer does a bounded 150 txns, so
-        # this finishes in <1 s unloaded. A large timeout still catches a real
-        # deadlock (threads never finish) while immune to CPU-starvation
-        # slowdowns under a busy full-suite run. A heap-corruption regression
-        # segfaults the worker outright, independent of this timeout.
-        t.join(timeout=120)
 
-    assert not any(t.is_alive() for t in threads), "a worker thread hung"
+    # One global deadline, not five sequential 120-second allowances. The old
+    # loop could turn one deadlock into a ten-minute unit test depending on join
+    # order. The workload is unchanged: 4 readers and 150 write transactions.
+    deadline = time.monotonic() + 30.0
+    for t in threads:
+        t.join(timeout=max(0.0, deadline - time.monotonic()))
+
+    hung = [t.name for t in threads if t.is_alive()]
+    if hung:
+        # Let cooperative loops observe the stop signal. Daemon status is the
+        # final guard for a thread stuck inside native code.
+        stop.set()
+        for t in threads:
+            t.join(timeout=1.0)
+    assert not hung, f"worker threads exceeded the shared 30 s deadline: {hung}"
     assert not errors, f"concurrent access raised: {errors[:3]}"
     # Writer's net effect on existing rows is the +1 updates; row count is
     # back to the original 5000 (every insert was deleted in the same txn).

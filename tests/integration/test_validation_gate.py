@@ -77,6 +77,28 @@ def _seed(backend: Any) -> dict[str, Any]:
     }
 
 
+def _write_populated_raster(tmp_path: Path) -> Path:
+    """Tiny 10x10 raster of 0.1° pixels, every one populated."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    path = tmp_path / "populated.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=10,
+        width=10,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=from_origin(0.0, 1.0, 0.1, 0.1),
+    ) as dst:
+        dst.write(np.full((10, 10), 25.0, dtype="float32"), 1)
+    return path
+
+
 def _write_nodata_only_raster(tmp_path: Path) -> Path:
     """Tiny raster where every pixel is the configured NoData value
     (-200). Used to force RasterGridExpectations.expected_min_observations
@@ -109,7 +131,7 @@ def _runner(backend: Any, project_id: ProjectId, tmp_path: Path) -> LoaderRunner
         project_backend=backend,
         project_id=project_id,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
@@ -119,16 +141,18 @@ def _runner(backend: Any, project_id: ProjectId, tmp_path: Path) -> LoaderRunner
 def test_raster_grid_loader_aborts_when_all_pixels_nodata(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """If the raster's every pixel intersecting the region is
-    NoData, RasterGridLoader emits zero observations. The
-    RasterGridExpectations.expected_min_observations=1 floor trips
-    and the run aborts with ExpectationSuiteFailed before any
-    grid_cell features land for the raster_grid step."""
+    """A raster with no data over the analysis region fails ingestion outright.
+
+    It used to fall through to the expectations floor (zero observations →
+    ``ExpectationSuiteFailed``). Now ``nodata_policy`` catches it first and says what
+    is actually wrong: the operator has not told us what their product's NoData
+    *means*, so we will not guess on their behalf. Either answer is a failed run; this
+    one is a failure the operator can act on."""
     backend, project_id = project_backend
     seeded = _seed(backend)
     raster = _write_nodata_only_raster(tmp_path)
 
-    with pytest.raises(ExpectationSuiteFailed, match="observation"):
+    with pytest.raises(ValueError, match="nodata_policy"):
         _runner(backend, project_id, tmp_path).run(
             [RegionLoader, RasterGridLoader],
             sources={
@@ -189,10 +213,20 @@ def test_ingestion_run_marked_failed_on_expectation_failure(
 ) -> None:
     """The runner's ``except: complete_ingestion_run(failed)`` path
     catches ExpectationSuiteFailed and marks the run failed before
-    re-raising — verified by querying ingestion_run.list_by_source."""
+    re-raising — verified by querying ingestion_run.list_by_source.
+
+    The empty batch comes from a **build-phase** drop, not from NoData and not from the
+    Filter phase (which has its own "removed ALL features" guard and would raise before
+    the gate). The region here is smaller than a single 0.1° pixel, so no pixel is
+    fully covered, and ``min_intersection_pct=1.0`` discards every one of them at build
+    time. Zero features, expectations floor trips.
+
+    An all-NoData raster no longer reaches this gate at all — ``nodata_policy`` catches
+    it first with a message the operator can act on, which is the point of the test
+    above."""
     backend, project_id = project_backend
     seeded = _seed(backend)
-    raster = _write_nodata_only_raster(tmp_path)
+    raster = _write_populated_raster(tmp_path)
 
     with pytest.raises(ExpectationSuiteFailed):
         _runner(backend, project_id, tmp_path).run(
@@ -203,12 +237,16 @@ def test_ingestion_run_marked_failed_on_expectation_failure(
             },
             params_by_role={
                 "region": {
-                    "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
+                    # Well inside a single pixel (which spans 0.0–0.1 in x, 0.9–1.0
+                    # in y), so nothing is fully covered.
+                    "bounds": {"bbox": (0.02, 0.92, 0.08, 0.98)},
                     "feature_type_id": str(seeded["region_ftype"].id),
+                    "buffer_m": 0.0,
                 },
                 "raster_grid": {
                     "feature_type_id": str(seeded["grid_ftype"].id),
                     "source_path": str(raster),
+                    "min_intersection_pct": 1.0,
                     "attribute_key": "population_total",
                     "unit": "people",
                     "validate_as_cog": False,

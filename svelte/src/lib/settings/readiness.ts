@@ -1,5 +1,6 @@
+import { representativeDateIsAnalysed, timeWindowIsValid } from '$lib/api/gtfs';
 import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
-import { settingsHref } from './sections';
+import { relativeSettingsPath } from '$lib/nav/paths';
 
 export type ReadinessStatus = 'complete' | 'missing' | 'warning' | 'optional';
 
@@ -47,7 +48,7 @@ const SECTION_GUIDES: Record<string, Omit<SettingsGuide, 'href'>> = {
 };
 
 function guideWithHref(g: Omit<SettingsGuide, 'href'>): SettingsGuide {
-	return { ...g, href: settingsHref(g.slug) };
+	return { ...g, href: relativeSettingsPath(g.slug) };
 }
 
 export function settingsGuideForConfigPath(path: string): SettingsGuide {
@@ -123,7 +124,24 @@ function gtfsStatus(config: ProjectDraftConfig): Pick<ReadinessSection, 'status'
 	const invalid = feeds.some((feed) => {
 		const params = feed.params ?? {};
 		const hasSource = hasText(params.source_path) || !!params.fetch?.feed_id;
-		return !hasSource || !hasText(params.representative_date) || !hasText(params.time_window);
+		// Mirror the backend's GTFS rules, not just one of them. A window is a problem only
+		// when PRESENT AND MALFORMED (omitting it is valid — the backend defaults it), and
+		// `representative_date` must fall on a day the analysis actually covers, or Apply
+		// 422s while this sidebar still reads "Configured."
+		//
+		// No separate `hasText(representative_date)` check: `representativeDateIsAnalysed`
+		// already subsumes it (it returns false for a non-string, and `/^\d{8}$/` cannot
+		// match a blank), and is strictly stronger — it also rejects "2023", which `hasText`
+		// happily passes.
+		return (
+			!hasSource ||
+			!timeWindowIsValid(params.time_window) ||
+			!representativeDateIsAnalysed(
+				params.representative_date,
+				params.time_window,
+				params.service_days
+			)
+		);
 	});
 	if (invalid) return { status: 'warning', message: 'Some GTFS feeds need attention.' };
 	return { status: 'complete', message: 'Configured.' };
@@ -247,7 +265,7 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 	];
 	const sections: ReadinessSection[] = baseSections.map((section) => ({
 		...section,
-		href: settingsHref(section.slug),
+		href: relativeSettingsPath(section.slug),
 		...guidanceFor(section.slug, section.status)
 	}));
 
@@ -264,6 +282,8 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 		completedRequiredCount,
 		requiredCount: required.length,
 		complete: missingRequired.length === 0,
-		firstMissingHref: missingRequired[0]?.href ?? '/explore'
+		// Relative, like every other href here — the consumer scopes it to the open
+		// project. Falls back to the workspace when nothing is missing.
+		firstMissingHref: missingRequired[0]?.href ?? 'analysis'
 	};
 }

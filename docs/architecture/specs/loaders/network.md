@@ -11,10 +11,10 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: NetworkLoaderParams
 parameters_fields:
-  [apply_osmnx_simplify, connection_threshold, edge_filter_overrides, feature_type_id, overpass_date, overpass_filter_override, pbf_reader, profile, region_record_ref, retain_all, target_crs]
+  [apply_osmnx_simplify, connection_threshold, edge_filter_overrides, feature_type_id, overpass_cache_window, overpass_date, overpass_filter_override, pbf_reader, profile, region_record_ref, retain_all, target_crs]
 expectation_set: NetworkExpectations
 expectation_fields:
-  [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships, suite_failure_threshold]
+  [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships]
 ---
 
 # NetworkLoader specification
@@ -60,15 +60,16 @@ density is counted non-destructively in the accessibility density indicators
 | ----- | ---- | ------- | ------------- | --------- |
 | `feature_type_id` | `str` | — | always | Pre-registered `feature_type.id` for the `network` sentinel feature (`geometry_family="polygon"` — the sentinel carries the AOI polygon as its geometry). |
 | `region_record_ref` | `str` | `project_region` | — | `source_record_ref` of the upstream RegionLoader feature whose polygon bounds the extraction. |
-| `profile` | `Literal["walking","cycling","driving"]` | `walking` | — | Travel-mode profile the network is built for; drives the OSM edge filter. Resolves to a pyrosm/osmnx network_type + filters via `network_profiles.NETWORK_PROFILES` — no mode-specific constant is hardcoded in the loader. (Set from `ProjectConfig.street_network.profile`.) |
+| `profile` | `Literal["ghsci_pedestrian","walking","cycling","driving"]` | `ghsci_pedestrian` | — | Travel-mode profile the network is built for; drives the OSM edge filter. `ghsci_pedestrian` (default) is the published GHSCI methodology network — the Boeing & Higgs 2022 custom Overpass filter (byte-identical to legacy v0's `network_analysis.pedestrian` query) under the overpass reader, and the legacy-parity highway-exclude list under pyrosm. `walking`/`cycling`/`driving` are the pure OSMnx/pyrosm built-in filters. Resolves via `network_profiles.NETWORK_PROFILES` — no mode-specific constant is hardcoded in the loader. (Set from `ProjectConfig.street_network.profile`. Existing drafts saved when `walking` still meant the published filter are auto-migrated to `ghsci_pedestrian` by global migration 0007; `walking` now means the OSMnx built-in walk filter.) |
 | `pbf_reader` | `Literal["overpass","pyrosm"]` | `overpass` | — | `overpass` (default): online Overpass query via `osmnx.graph_from_polygon` — legacy v0 reproducibility mode; requires internet at apply time. `pyrosm`: offline, reproducible, reads OsmLoader's PBF. |
-| `overpass_date` | `str \| None` | `None` | — | ISO-8601 timestamp/date pinning a historical Overpass snapshot. Only meaningful when `pbf_reader="overpass"`. **Stale-cache hazard when `None`**: the overpass reader has no `source_fingerprint`, so the idempotency key comes from params + upstream ids alone — a dateless config produces the same key on every apply, pinning the first apply's graph (a re-apply months later silently reuses it instead of re-querying current Overpass). Set `overpass_date` (changing it forces a rebuild), or use `pbf_reader="pyrosm"` (PBF bytes are fingerprinted), for reproducibility/refresh. |
-| `overpass_filter_override` | `str \| None` | `None` | — | Advanced: override the profile's Overpass-QL `custom_filter`. `None` uses the profile default (walking → Boeing & Higgs 2022 regex; cycling/driving → osmnx built-in). Only meaningful when `pbf_reader="overpass"`. |
-| `edge_filter_overrides` | `list[str] \| None` | `None` | — | Advanced: override the profile's pyrosm highway-exclude list (patches `pyrosm.config.Conf`). `None` uses the profile default (walking → pyrosm built-in; legacy-parity example keeps `cycleway`). |
+| `overpass_date` | `str \| None` | `None` | — | ISO-8601 timestamp/date pinning a historical Overpass snapshot — the strict reproducibility option; setting it disables the freshness window. Only meaningful when `pbf_reader="overpass"`. The overpass reader has no `source_fingerprint`, so the idempotency key comes from params + upstream ids alone; freshness of a dateless config is governed by `overpass_cache_window`. A dateless config with the window disabled pins the first apply's graph until "Refresh sources" or a config change. |
+| `overpass_cache_window` | `str \| None` | — (resolver-set) | — | Freshness-window token derived by the resolver from `street_network.overpass_max_age_days` (epoch-anchored window start date, e.g. `"2026-06-21"`). Enters the ingestion idempotency key ONLY — never sent to Overpass, so rebuilds query *current* data: same token within a window → cached graph reused; window rolls → next apply rebuilds. `None` = no windowing (explicit `overpass_date`, freshness disabled, or pyrosm reader). |
+| `overpass_filter_override` | `str \| None` | `None` | — | Advanced: override the profile's Overpass-QL `custom_filter`. `None` uses the profile default (ghsci_pedestrian → Boeing & Higgs 2022 regex; walking/cycling/driving → osmnx built-in). Only meaningful when `pbf_reader="overpass"`. |
+| `edge_filter_overrides` | `list[str] \| None` | `None` | — | Advanced: override the profile's pyrosm highway-exclude list (patches `pyrosm.config.Conf`). `None` uses the profile default (ghsci_pedestrian → the legacy-parity list that keeps `cycleway`; walking → pyrosm built-in). |
 | `retain_all` | `bool` | `False` | — | `False` (default) drops everything except the largest weakly-connected component. `True` keeps every island (and any mapping-error isolates). |
 | `connection_threshold` | `int \| None` | `None` | — | Drop weakly-connected components with fewer nodes than this. `None` keeps every component the largest-component / `retain_all` logic produced. |
 | `target_crs` | `str` | — (resolver-set) | always | Metric CRS for `ox.project_graph`. Set by the resolver from the project's `metric_crs` (no baked-in default). Must be metric (length metrics assume metres); `EPSG:3857` is a reasonable global default. |
-| `apply_osmnx_simplify` | `bool` | `True` | — | Run `osmnx.simplify_graph` after `graph_from_gdfs`, collapsing degree-2 chain nodes into edge geometry (intersection nodes joined by polyline edges). `True` (default) is the standard routable representation; set `False` only for the rare indicator that needs raw shape-vertex topology. |
+| `apply_osmnx_simplify` | `bool` | `True` | — | Topological simplification: collapse degree-2 chain nodes into edge geometry (intersection nodes joined by polyline edges). `True` (default) is the standard routable representation; set `False` only for the rare indicator that needs raw shape-vertex topology. Honoured at a different point per reader (see §4 step 5) — pyrosm runs `osmnx.simplify_graph` after `graph_from_gdfs`; overpass passes the flag *into* `graph_from_polygon` so osmnx simplifies before its final polygon truncation (legacy-identical boundary-node retention). |
 
 `connection_threshold` is `PositiveInt | None` (so `>= 1` when set).
 
@@ -90,11 +91,22 @@ The single `derive` step:
    `get_network` from the PBF, or `ox.graph_from_polygon` against Overpass
    when `pbf_reader="overpass"` — adapt pyrosm's columns/index to the
    OSMnx contract (`_prepare_for_osmnx`), and assemble a NetworkX graph.
-5. Apply the gated pipeline in order: `simplify_graph` (if
+5. Apply the gated pipeline in order: topological simplification (if
    `apply_osmnx_simplify`, the default), largest-component prune (if not
    `retain_all`), component-size prune (if `connection_threshold` set),
    `project_graph` to `target_crs`, and edge-geometry reprojection. The
    routing graph is never rebuilt by `consolidate_intersections`.
+   **Simplification site differs by reader**: under `pyrosm` it is an
+   external `ox.simplify_graph` on the clipped graph; under `overpass` the
+   flag is passed into `ox.graph_from_polygon`, which simplifies the
+   +500 m-buffered download and then truncates to the polygon **without
+   re-simplifying** — retaining boundary degree-2 nodes whose cross street
+   lies just outside the polygon. Legacy v0 relies on exactly this internal
+   ordering; an external post-truncation simplify on the overpass path
+   would collapse those nodes and break legacy graph parity. The overpass
+   date pin keeps osmnx's `{timeout}`/`{maxsize}` placeholders in
+   `overpass_settings` (attic queries are slow — no hardcoded short
+   timeout).
    The build + persist (steps 5–7) run inside the **Tier-2 input-addressed
    artifact cache** (`_artifact_cache.get_or_build`), keyed by
    `ctx.input_fingerprint` (the runner idempotency material: params + upstream
@@ -113,7 +125,7 @@ The single `derive` step:
    inside the cached build, so no useless artifact lands on disk.
 7. Persist the graph: write `nodes.parquet` (osmid, x, y, Point) and
    `edges.parquet` (u, v, key, length, LineString) as GeoArrow-encoded
-   GeoParquet (shared writer `_network_io.write_network_parquet`), SHA-256 the
+   GeoParquet (shared writer `ghsci.spatial.network_io.write_network_parquet`), SHA-256 the
    combined bytes into `meta.json`, and let `get_or_build` atomically promote
    the staging dir to the input-addressed landing.
 8. Emit one sentinel `network` `FeatureWrite` — geometry = the AOI
@@ -134,7 +146,6 @@ floors on top of the four inherited fields:
   emits no observations.
 - `expected_min_relationships` — `0` (inherited default); it emits no
   relationships.
-- `suite_failure_threshold` — `0.2` (inherited default).
 
 The node/edge minimums are not enforced via `expected_min_features`
 (which is always `1` here, since the routability lives in the sentinel's
@@ -160,28 +171,7 @@ gate; the defaults keep the behavior at 1/1.
   edges (wrong AOI, wrong `profile`, or a PBF that does not cover
   the region); raised with a structured `value_out_of_range` error code.
 
-## 7. Legacy parity
-
-NetworkLoader carries several legacy-parity knobs. `pbf_reader="overpass"`
-reproduces legacy `_03_create_network_resources.py` exactly, including
-Overpass snapshot subtleties — paired with `overpass_date` to pin a
-historical snapshot and `overpass_filter_override` for a custom regex
-(the `walking` profile already defaults to the Boeing & Higgs 2022
-regex). Legacy's `study_buffer` 1.6 km `ST_Buffer` of the urban
-polygon before network derivation is reproduced by setting
-`ProjectConfig.region.buffer_m=1600` — RegionLoader emits the buffered
-region and the resolver points NetworkLoader's `region_record_ref` at it
-(no per-loader buffer knob).
-`edge_filter_overrides` set to the legacy walk list keeps `cycleway` in
-the walk network (pyrosm's default drops it). `apply_osmnx_simplify` is
-`True` by default — the standard routable representation — which also
-matches legacy's simplified osmium → osmnx pipeline. The residual
-node/edge-count gap vs legacy on Las Palmas is a pyrosm-vs-osmium *reader*
-difference (pyrosm includes some nodes osmium discards), not a pipeline
-knob. The routing graph is **not** consolidated; intersection density is
-counted separately in the accessibility density indicators (`rebuild_graph=False`).
-
-## 8. References
+## 7. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract; Raw zone content-addressing
 - [`16_SECURITY_AND_DEPLOYMENT.md`](../../16_SECURITY_AND_DEPLOYMENT.md) — single-tenant single-machine v1 posture (no PostGIS/pgRouting)

@@ -8,12 +8,13 @@ performs **no** project-DB writes — provisioning already did those — so the
 ``_shape_*`` helpers are unit-testable on plain inputs.
 
 Apply runs are **ingest-only**: they carry the loader chain and no indicator
-slugs. Indicator computation is a separate ``indicator_only`` run resolved via
+slugs. Indicator computation is a separate ``indicator_computation`` run resolved via
 ``ghsci.indicators.planner.resolve_indicator_run_args``.
 """
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -44,19 +45,62 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 # thresholds.
 _GTFS_APPLY_WINDOW_KNOBS = (
     "time_window",
-    "threshold_class",
+    "date_range",
+    "service_days",
     "route_types",
     "agency_ids",
     "interpolate_stop_times",
     "legacy_no_direction_split",
 )
 
+#: Knobs whose value is semantically a SET — order carries no meaning, so a reordering
+#: must not be read as a divergence. Every one is consumed as a pure membership test:
+#: ``service_days`` as ``weekday_column(d) in days``, ``route_types`` as
+#: ``routes["route_type"].isin(...)``, ``agency_ids`` as gtfs-kit's
+#: ``restrict_to_agencies`` (itself an ``.isin``). So ``[3, 0]`` and ``[0, 3]`` are the
+#: SAME analysis and must not raise.
+#:
+#: ``date_range`` is deliberately NOT here: it is an ordered ``(start, end)`` pair, and
+#: swapping its elements is a genuinely different (indeed invalid) window.
+_GTFS_SET_VALUED_KNOBS = frozenset({"service_days", "route_types", "agency_ids"})
+
+
+def _comparable_knob(key: str, value: Any) -> Any:
+    """Normalise an apply-window knob for the cross-feed agreement check.
+
+    Comparing raw values makes IDENTICAL configs raise ``UnresolvableConfigError``:
+    ``["monday","tuesday"]`` != ``["tuesday","monday"]`` though the analysis is the same,
+    and a sequence arrives as a ``tuple`` from a Python-authored config but as a ``list``
+    from a JSON snapshot round-trip. Neither difference means anything to the loader, so
+    neither should block an apply.
+
+    Scalars (and ``None``) pass through unchanged — they are already comparable."""
+    if key in _GTFS_SET_VALUED_KNOBS and isinstance(value, list | tuple):
+        return frozenset(value)
+    if isinstance(value, list | tuple):
+        return tuple(value)
+    return value
+
+
+_EPOCH = date(1970, 1, 1)
+
+
+def overpass_cache_window(today: date, max_age_days: int) -> str:
+    """Epoch-anchored freshness-window token: the ISO start date of the
+    ``max_age_days``-wide window containing ``today``. Deterministic within a
+    window (same idempotency key → cached graph reused), rolls at the window
+    boundary (new key → next apply re-queries current Overpass). Absolute-
+    expiry TTL semantics implemented as a pure cache-key discriminator, per
+    the input-addressed idempotency rule (CACHING.md "key on inputs")."""
+    days = (today - _EPOCH).days
+    return (_EPOCH + timedelta(days=days - days % max_age_days)).isoformat()
+
 
 class ResolvedApplyArgs(BaseModel):
     """Output of ``resolve_apply_args``.
 
     Apply runs are **ingest-only**: they carry the loader chain and no
-    indicator slugs. Indicator computation is a separate ``indicator_only``
+    indicator slugs. Indicator computation is a separate ``indicator_computation``
     run resolved via ``resolve_indicator_run_args``.
     """
 
@@ -155,19 +199,27 @@ def _shape_apply_args(
     # uses cells = pixels, has no cell_size_deg). Silently ignored so existing
     # configs migrate.
     pop_params.pop("cell_size_deg", None)
-    # POPULATION CONTRACT DEFAULTS (Codex M10.6.4 round-2 finding #2): the
-    # population slot must produce observations under ``population_total`` /
-    # ``people`` so downstream indicators can consume them; apply the defaults
-    # FIRST, then merge user pop_params so operator overrides still win.
-    # ``min_value_threshold=1.0`` is the legacy GHS-POP parity setting (drop
-    # cells with < 1 person) — without it a population grid emits a cell for
-    # every pixel in the bbox (open ocean / uninhabited land included).
+    # The population grid-PROCESSING knobs (grid_method, grid_size_m, grid_crs,
+    # round_value) come from the typed
+    # ``project_config.population`` section, threaded by ``model_dump()`` spread —
+    # the same channel as ``sample_points`` / ``open_space``. The SOURCE identity
+    # (``fetch`` / ``source_path``) comes from ``pop_params`` (the SourceSelection;
+    # processing keys are stripped there). Resolver-owned identity keys
+    # (``feature_type_id`` / ``attribute_key`` / ``unit``) are spread LAST so they
+    # always win. The grid is ALWAYS built complete — ``population.threshold`` is a
+    # VISUALISATION-only map filter (applied client-side on ``population_total``),
+    # NOT an ingest cell drop, so it is excluded from the loader params here (keeps
+    # the grid complete → aggregations stay unbiased, intersection density intact).
     raster_grid_params: dict[str, Any] = {
+        **project_config.population.model_dump(mode="json", exclude={"threshold"}),
         "feature_type_id": str(ft["grid_cell"]),
         "attribute_key": "population_total",
         "unit": "people",
-        "min_value_threshold": 1.0,
-        **pop_params,  # source_path OR fetch + any operator overrides
+        # Source identity (fetch/source_path) + any explicit operator attribute_key/
+        # unit override — spread LAST so an operator's identity override still wins;
+        # processing keys were stripped upstream, so this can't clobber the typed
+        # section.
+        **pop_params,
     }
 
     # Mode B (auto-fetch): resolve the fetch spec's runtime inputs so
@@ -234,7 +286,11 @@ def _shape_apply_args(
         else REGION_SOURCE_RECORD_REF
     )
     raster_grid_params["region_record_ref"] = acquisition_region_record_ref
-    raster_grid_params["relationship_region_record_ref"] = REGION_SOURCE_RECORD_REF
+    # The unbuffered region is what "inside the study area" means: it drives each
+    # cell's analysis_region_overlap_fraction, its containment edge, and therefore
+    # every regional aggregate. The buffered polygon above only says how far out to
+    # reach for data.
+    raster_grid_params["analysis_region_record_ref"] = REGION_SOURCE_RECORD_REF
 
     loader_classes: list[type] = [RegionLoader, RasterGridLoader]
     params_by_role: dict[str, dict[str, Any]] = {
@@ -317,8 +373,21 @@ def _shape_osm_chain(
 
     # Typed street-network config → NetworkLoaderParams (direct mapping). The
     # resolver owns identity + the metric ``target_crs`` (from project
-    # ``metric_crs`` — no baked-in EPSG:3857).
+    # ``metric_crs`` — no baked-in EPSG:3857) + the derived freshness token.
     sn = project_config.street_network
+    # Freshness window: only a dateless overpass build is windowed — an
+    # explicit overpass_date is the strict pin, and pyrosm reads fingerprinted
+    # PBF bytes. overpass_max_age_days itself stays Layer-B intent (never
+    # forwarded); the loader sees only the derived token.
+    cache_window = (
+        overpass_cache_window(date.today(), sn.overpass_max_age_days)
+        if (
+            sn.reader == "overpass"
+            and sn.overpass_date is None
+            and sn.overpass_max_age_days is not None
+        )
+        else None
+    )
     params_by_role["network"] = {
         "feature_type_id": str(ft["network"]),
         "region_record_ref": acquisition_region_record_ref,
@@ -333,6 +402,7 @@ def _shape_osm_chain(
         "connection_threshold": sn.connection_threshold,
         "pbf_reader": sn.reader,
         "overpass_date": sn.overpass_date,
+        "overpass_cache_window": cache_window,
         "edge_filter_overrides": sn.edge_filter_overrides,
         "overpass_filter_override": sn.overpass_filter_override,
     }
@@ -365,6 +435,7 @@ def _shape_osm_chain(
     # needs the projected metric CRS for the legacy geometry math; None lets the
     # loader auto-pick the region's local UTM (mirrors NetworkLoader target_crs).
     params_by_role["open_space"] = {
+        **project_config.open_space.model_dump(mode="json"),
         "feature_type_id": str(ft["open_space"]),
         "region_record_ref": acquisition_region_record_ref,
         "metric_crs": (
@@ -440,11 +511,14 @@ def _shape_osm_chain(
         first_value = first.get(optional_key)
         if first_value is not None:
             gtfs_params[optional_key] = first_value
+        first_cmp = _comparable_knob(optional_key, first_value)
         for idx, entry_params in enumerate(gtfs_canonical[1:], start=2):
             entry_value = entry_params.get(optional_key)
             if entry_value is None and first_value is None:
                 continue  # both omit — uniform
-            if entry_value != first_value:
+            # Compare NORMALISED values: raw comparison rejects configs that mean the
+            # same thing (a reordered service_days, a tuple vs a JSON list).
+            if _comparable_knob(optional_key, entry_value) != first_cmp:
                 raise UnresolvableConfigError(
                     f"GTFS source entry #{idx} declares "
                     f"{optional_key}={entry_value!r} but entry #1 "

@@ -9,14 +9,14 @@
 # Documentation build artifacts
 # IDE and system files
 # Keep required directories but ignore their contents
-# Lock files (optional - some teams prefer to commit these)
+# Lock files: uv.lock IS committed. A reproducible release installs from it
+# (uv export --locked --generate-hashes), so a fresh clone must carry it.
 # Log files (but keep the logs directory)
 # Output files (but keep the output directory)
 # Python-generated files
 # Test and demo outputs
 # Virtual environments
 # Working directory contents (but keep the working directory)
-# uv.lock
 *.duckdb
 *.egg-info
 *.plan.md
@@ -80,8 +80,7 @@ node_modules/*
 notebooks/*
 output/*
 profiling/
-projects/
-projects/*
+/projects/
 src/cache/*
 src/ghsci/api/cache/*
 test_output/*
@@ -90,6 +89,11 @@ venv/
 wheels/
 working/
 working/*
+
+# Parity-check working dir: a scratch global.duckdb + staged rasters/geojson +
+# generated parity reports (hundreds of MB). Local-only; the region-summary
+# route bakes in the reference numbers it needs, so none of this is source.
+data_parity/
 
 # Las Palmas script runtime artifacts (kept locally for inspection,
 # not committed). Only summary.json + population_observations.csv land
@@ -116,3 +120,12 @@ reports/benchmarks/summary.md
 # Per-indicator cProfile output
 reports/profiles/*.prof
 reports/profiles/*.md
+
+# Playwright run artifacts (screenshots, traces, videos)
+test-results/
+
+# Release-qualification sweep: persistent data dir (project DuckDBs, shared
+# source cache, lineage) and its JSONL run artifacts. The cache is deliberately
+# long-lived and can reach several GB — see tests/sweep/deployment.py.
+.sweep/
+reports/sweep/

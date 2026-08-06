@@ -1,13 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { topbar } from '$lib/stores/topbar.svelte';
 	import { PREFERENCE_GROUPS } from '$lib/components/preferences/registry';
 	import { cn } from '$lib/utils';
-
-	// No top-bar action on this page — clear any left by the previous route.
-	$effect(() => {
-		topbar.clear();
-	});
 </script>
 
 <svelte:head><title>GHSCI — Preferences</title></svelte:head>

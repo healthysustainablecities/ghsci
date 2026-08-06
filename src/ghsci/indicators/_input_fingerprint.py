@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import importlib.util
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
@@ -18,44 +19,110 @@ from typing import Any, Protocol
 from ghsci._hashing import canonical_digest
 from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators.decorator import IndicatorSpec
+from ghsci.indicators.idl import FeatureAttributeInput
 from ghsci.storage.ids import IngestionRunId, ScenarioId
 
 
-@functools.cache
-def indicator_code_version() -> str:
-    """SHA-256 over the source of the whole ``ghsci.indicators`` package.
+def _shared_core_files() -> list[Path]:
+    """Source files whose edit busts EVERY indicator's cache (the shared level
+    of the two-level code hash):
 
-    Folded into every indicator's ``input_fingerprint`` so that **changing the
-    computation code invalidates the cache** — closing the silent-stale-results
-    hole where editing a kernel formula (or a shared helper) without bumping the
-    manual ``version`` label would reuse the prior result_set unchanged. This is
-    the automatic code-identity term a software-defined-asset engine (Dagster
-    code versions, dbt compiled-SQL diff) treats as non-optional.
+    - the engine itself: ``ghsci/indicators/*.py`` (IDL, decorator, registry,
+      planner, worker, resolver, this module, …)
+    - shared builtin helpers: ``ghsci/indicators/builtins/_*.py`` +
+      ``builtins/__init__.py`` (kernel formula library, factory, param models,
+      accessibility core/config, generated rollup table)
+    - the spatial core: the whole ``ghsci.spatial`` package (graph I/O +
+      reprojection — consumed by the accessibility kernels)
 
-    **Why package-wide, not per-kernel ``inspect.getsource(fn)``.** The catalog's
-    formula logic is centralised in shared modules (``builtins/_kernels.py``,
-    ``builtins/_network_io.py``) and most kernels are table-generated thin
-    wrappers (``builtins/_factory.py``), so a per-function source hash would miss
-    the edits that matter most. Hashing the package captures kernel bodies,
-    shared helpers, the resolver, and this fingerprint module alike.
-
-    **Granularity trade-off (intentional).** Any edit under ``ghsci/indicators/``
-    busts every indicator's cache on the next run — but it does *not* change on
-    unrelated deploys (frontend/API edits leave it constant), and in normal
-    operation (no code edits) it is constant so re-running indicators on the same
-    data still hits the cache. Within a single process it is computed once
-    (``functools.cache``), so the "same inputs ⇒ same fingerprint ⇒ reuse"
-    contract holds inside a run. The residual case it does NOT catch — an edit to
-    a shared helper *outside* this package — falls back to the manual ``version``
-    label (the Dagster transitive-helper caveat).
+    Convention (load-bearing): a **public** module in ``builtins/`` (e.g.
+    ``accessibility.py``, ``covariates.py``) is a *family* module — its edits
+    bust only the slugs it defines (the per-module level). An **underscore**
+    module in ``builtins/`` is shared plumbing — its edits bust everything.
+    ``_rollups.py`` defines slugs AND sits in the shared bucket; its edits are
+    table-wide by nature, so bust-all is the correct grain there.
     """
-    pkg_dir = Path(__file__).resolve().parent
+    ind_dir = Path(__file__).resolve().parent
+    spatial_spec = importlib.util.find_spec("ghsci.spatial")
+    if spatial_spec is None or spatial_spec.origin is None:
+        raise RuntimeError(
+            "code-version hash: ghsci.spatial package not found — the spatial "
+            "core is hashed into every indicator's cache identity"
+        )
+    spatial_dir = Path(spatial_spec.origin).resolve().parent
+
+    files = [p for p in ind_dir.glob("*.py")]
+    files += [
+        p
+        for p in (ind_dir / "builtins").glob("*.py")
+        if p.name.startswith("_") or p.name == "__init__.py"
+    ]
+    files += list(spatial_dir.rglob("*.py"))
+    return sorted(files)
+
+
+@functools.cache
+def _shared_core_hash() -> str:
+    """SHA-256 over the shared level (see ``_shared_core_files``)."""
     digest = hashlib.sha256()
-    for py in sorted(pkg_dir.rglob("*.py")):
-        digest.update(py.relative_to(pkg_dir).as_posix().encode())
+    for py in _shared_core_files():
+        digest.update(py.name.encode())
         digest.update(b"\0")
         digest.update(py.read_bytes())
         digest.update(b"\0")
+    return digest.hexdigest()
+
+
+@functools.lru_cache(maxsize=256)
+def _module_source_hash(module_name: str) -> str:
+    """SHA-256 of one module's source bytes (the per-module level). A module
+    without a resolvable source file (dynamically exec'd code) hashes to a
+    constant sentinel — for such kernels only the manual ``version`` label and
+    the shared level govern code identity.
+
+    Deployment constraint (Codex review of d70f4f4): the sentinel makes the
+    fingerprint deployment-format dependent — a bytecode-only / zipapp install
+    would hash ``"no-source"`` while a source install hashes real bytes, so
+    API-vs-worker processes MUST run from the same install format. v1 always
+    does (one venv, source install; the worker subprocess spawns from it), and
+    the failure mode is a benign cache miss (recompute), never stale reuse."""
+    spec = importlib.util.find_spec(module_name)
+    if spec is None or spec.origin is None or not Path(spec.origin).is_file():
+        return "no-source"
+    return hashlib.sha256(Path(spec.origin).read_bytes()).hexdigest()
+
+
+def indicator_code_version(spec: IndicatorSpec) -> str:
+    """Two-level code-identity term for one indicator, folded into its
+    ``input_fingerprint`` so that **changing the computation code invalidates
+    the cache** — the automatic term a software-defined-asset engine (Dagster
+    ``code_version``, dbt compiled-SQL diff) treats as non-optional, without
+    requiring authors to bump the manual ``version`` label.
+
+    Composition: ``shared-core hash ⊕ defining-module hash`` —
+
+    - the **shared level** (``_shared_core_files``: engine + underscore builtin
+      helpers + ``ghsci.spatial``) busts every slug when the machinery or a
+      shared formula changes;
+    - the **per-module level** (the source file of ``spec.implementation_ref``'s
+      module) busts only the slugs a family module defines — editing
+      ``covariates.py`` no longer forces the ~13-minute accessibility Dijkstras
+      to recompute.
+
+    Residual (accepted): a family module importing another *family* module
+    would not see the importee's edits at this level — keep cross-family
+    imports out of ``builtins/`` (shared code goes in underscore modules; the
+    convention is stated in ``_shared_core_files``). Within one process both
+    levels are cached, so "same code + same inputs ⇒ same fingerprint ⇒ reuse"
+    holds inside a run.
+    """
+    module_name = spec.implementation_ref.split(":", 1)[0]
+    digest = hashlib.sha256()
+    digest.update(_shared_core_hash().encode())
+    digest.update(b"\0")
+    digest.update(module_name.encode())
+    digest.update(b"\0")
+    digest.update(_module_source_hash(module_name).encode())
     return digest.hexdigest()
 
 
@@ -102,17 +169,20 @@ def compute_input_fingerprint(
     sorted relationship lineage tuples, and for ``weighted_mean`` inputs the
     sorted weight-observation lineage tuples.
 
-    ``code_version`` (the hash of the indicator package source) is what makes a
-    kernel/helper edit invalidate the cache; the weight-observation lineage is
-    what makes a population (weight) re-ingest invalidate Family-5 weighted means.
+    ``code_version`` (two-level: shared engine/helper hash ⊕ the slug's
+    defining-module hash) is what makes a kernel/helper edit invalidate the
+    cache; the weight-observation lineage is what makes a population (weight)
+    re-ingest invalidate Family-5 weighted means.
     """
     payload: dict[str, Any] = {
         "slug": spec.slug,
         "version": spec.version,
-        # Automatic code-identity term: a kernel/helper edit changes this, so a
-        # forgotten manual ``version`` bump can no longer silently reuse a stale
-        # result. Constant when no indicator code changed (full reuse preserved).
-        "code_version": indicator_code_version(),
+        # Automatic code-identity term (two-level: shared core ⊕ defining
+        # module), so a kernel/helper edit invalidates the cache without a
+        # manual ``version`` bump — and an edit to one family module no longer
+        # busts every other family's results. Constant when no indicator code
+        # changed (full reuse preserved).
+        "code_version": indicator_code_version(spec),
         "scenario_id": str(scenario_id) if scenario_id else None,
         # Travel mode is a run dimension: a network-agnostic indicator (e.g.
         # population_per_sqkm) has identical inputs across modes, so without this
@@ -125,6 +195,27 @@ def compute_input_fingerprint(
     }
     for alias, resolved in resolved_inputs.items():
         entry: dict[str, Any] = {}
+        declared = spec.inputs.get(alias)
+        # ``FeatureAttributeInput`` is dispatched on its **declared type**, not on the
+        # runtime shape of ``resolved.data``. Shape-sniffing is what made this branch
+        # fragile in the first place: the ``elif`` below admits a dict only when every
+        # value is numeric, so a grouped attribute (``dict[parent, dict[child, value]]``)
+        # fell through to the row path, which yields nothing for a dict-of-dicts — the
+        # attribute contributed *silently nothing* to the fingerprint, and changing an
+        # overlap fraction would not have invalidated the result that was weighted by
+        # it. Shape is also ambiguous at the edges: an empty grouped dict is
+        # indistinguishable from an empty projection dict. Handling BOTH attribute
+        # shapes by type here means neither can ever reach the shape tests.
+        if isinstance(declared, FeatureAttributeInput):
+            entry["attribute_values"] = _attribute_fingerprint_items(
+                resolved.data, grouped=declared.grouped_by is not None
+            )
+            if resolved.relationships:
+                entry["relationships"] = sorted(
+                    _relationship_lineage_tuple(r) for r in resolved.relationships
+                )
+            payload["inputs"][alias] = entry
+            continue
         # For ``IndicatorResultInput``, identity is fully covered by
         # ``upstream_result_set: (id, input_fingerprint)`` — the upstream
         # result_set id changes whenever its rows do (recomputing always produces
@@ -174,8 +265,58 @@ def compute_input_fingerprint(
             entry["weights"] = sorted(
                 _row_lineage_tuple(r) for r in resolved.weight_observations
             )
+        if resolved.weight_multipliers:
+            # The coverage multipliers (each cell's analysis_region_overlap_fraction)
+            # behind a weighted_mean. These are *values*, not row lineage: the
+            # multiplier lives in curated.feature.attributes_json, so a re-derivation
+            # that changes a fraction leaves row ids and ingestion runs looking
+            # untouched — only the number moves. Fingerprinting the numbers is
+            # therefore the only thing that makes "changing only the overlap fraction"
+            # invalidate every population-weighted regional result.
+            #
+            # Conservatively the WHOLE current set, not just the cells that
+            # participated: the pushdown returns aggregates, so the resolver cannot
+            # know which children the SQL actually touched without another query. Over-
+            # invalidation is safe; under-invalidation serves stale science.
+            #
+            # `float(m)` alone would crash here — the repository deliberately preserves
+            # a missing attribute as None (distinct from 0.0), so None must survive
+            # into the payload rather than blow up on the way in.
+            entry["weight_multipliers"] = sorted(
+                (
+                    (str(feature_id), float(m) if m is not None else None)
+                    for feature_id, m in resolved.weight_multipliers.items()
+                ),
+                key=lambda t: t[0],
+            )
         payload["inputs"][alias] = entry
     return canonical_digest(payload)
+
+
+def _attribute_fingerprint_items(
+    data: Any, *, grouped: bool
+) -> list[tuple[str, float | None]] | list[tuple[str, str, float | None]]:
+    """A ``FeatureAttributeInput``'s resolved values, as sorted identity tuples.
+
+    Flat: ``(feature_id, value)``. Grouped: ``(parent_id, feature_id, value)``.
+
+    ``None`` survives into the payload rather than being coerced — the repository
+    deliberately keeps a *missing* attribute distinct from ``0.0``, and the fingerprint
+    must keep them distinct too, or a cell losing its coverage fraction would look
+    identical to a cell legitimately outside the region."""
+    if grouped:
+        return sorted(
+            (
+                (str(parent_id), str(child_id), None if v is None else float(v))
+                for parent_id, children in data.items()
+                for child_id, v in children.items()
+            ),
+            key=lambda t: (t[0], t[1]),
+        )
+    return sorted(
+        ((str(k), None if v is None else float(v)) for k, v in data.items()),
+        key=lambda t: t[0],
+    )
 
 
 def _iter_rows_for_fingerprint(data: Any) -> Iterator[HasLineage]:

@@ -1,0 +1,76 @@
+import { render } from 'vitest-browser-svelte';
+import { beforeEach, expect, test, vi } from 'vitest';
+
+const { goto, pageState } = vi.hoisted(() => ({
+	goto: vi.fn(),
+	pageState: { url: { pathname: '/projects/p1/settings/region' } }
+}));
+vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$app/state', () => ({ page: pageState }));
+
+import SettingsLayoutHarness from './SettingsLayoutTestHarness.svelte';
+import { projectStore } from '$lib/stores/project.svelte';
+
+beforeEach(() => {
+	goto.mockReset();
+	pageState.url.pathname = '/projects/p1/settings/region';
+	projectStore.id = 'p1';
+	projectStore.config = {
+		...projectStore.config,
+		name: 'Turin Mobility',
+		codename: 'it_turin_mobility_2026_prj',
+		target_year: 2026,
+		country: { code: 'IT' },
+		region: { kind: 'place', country_code: 'IT' },
+		sources: {
+			...projectStore.config.sources,
+			population: {
+				loader: 'raster_grid_loader',
+				preset: 'ghsl_ghs_pop_r2023a',
+				params: { fetch: { provider: 'ghsl' } }
+			},
+			osm: {
+				loader: 'osm_loader',
+				preset: null,
+				params: { osm_extract_source: 'Geofabrik' },
+				metadata: {
+					title: 'OpenStreetMap',
+					attribution: 'OpenStreetMap contributors',
+					license: 'ODbL',
+					citations: ['OpenStreetMap']
+				}
+			}
+		}
+	};
+});
+
+test('settings layout marks missing sections in nav and shows guidance above active content', async () => {
+	const screen = render(SettingsLayoutHarness);
+	await expect.element(screen.getByText('Project setup')).toBeInTheDocument();
+	// The count is the numeral beside the heading; the sentence that repeated it
+	// a third time (numeral, sentence, bar) is gone.
+	await expect.element(screen.getByText('3/4')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /region, needs attention/i }))
+		.toHaveAttribute('href', '/projects/p1/settings/region');
+	await expect.element(screen.getByText('Study area required')).toBeInTheDocument();
+	await expect
+		.element(screen.getByText('Define and update the study area before building the map.'))
+		.toBeInTheDocument();
+});
+
+test('settings layout hides markers and guidance when required setup is complete', async () => {
+	projectStore.config.region = {
+		kind: 'place',
+		query: 'Turin, Italy',
+		country_code: 'IT',
+		osm_type: 'relation',
+		osm_id: 44880
+	};
+	const screen = render(SettingsLayoutHarness);
+	await expect.element(screen.getByText('4/4')).toBeInTheDocument();
+	await expect.element(screen.getByText('Study area required')).not.toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /region, needs attention/i }))
+		.not.toBeInTheDocument();
+});

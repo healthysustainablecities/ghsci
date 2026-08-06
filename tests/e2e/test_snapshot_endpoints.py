@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from uuid import uuid4
+from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.settings import ProjectConfig
+from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 
@@ -25,30 +28,44 @@ def _payload(year: int = 2024, codename: str = "test") -> dict:
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
-    with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+def backend(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as instance:
+        yield instance
 
 
-def _seed(client: TestClient, project_id: str, *years: int) -> list[str]:
-    # Codename derived from the project id: codename is a UNIQUE identity, so
-    # seeding two distinct projects in one test must not reuse it.
+@pytest.fixture
+def client(backend: Any) -> Iterator[TestClient]:
+    yield TestClient(create_app(backend))
+
+
+def _seed(backend: Any, project_id: str, *years: int) -> list[str]:
+    """Write the snapshots these read endpoints page over.
+
+    Straight at the repository rather than through a workflow: what is under
+    test is listing, cursor paging and project isolation, and running an ingest
+    to obtain a row is a slow and unrelated way to get one. Snapshot creation is
+    idempotent on the config hash, which is why each one varies ``target_year``.
+
+    Codename is derived from the project id — it is a UNIQUE identity, so
+    seeding two projects in one test must not reuse it.
+    """
     codename = f"snap-{project_id[:8]}"
+    pid = ProjectId(UUID(project_id))
+    backend.project_config.save_draft(pid, name=codename, codename=codename, config={})
     snapshot_ids: list[str] = []
     for year in years:
-        response = client.post(
-            f"/api/v1/projects/{project_id}/apply",
-            json=_payload(year=year, codename=codename),
+        config = ProjectConfig.model_validate(_payload(year=year, codename=codename))
+        snapshot = backend.project_config.create_snapshot(
+            pid, config, source="api", code_version="test"
         )
-        assert response.status_code == 202, response.text
-        snapshot_ids.append(response.json()["snapshot_id"])
+        snapshot_ids.append(str(snapshot.id))
     return snapshot_ids
 
 
 @pytest.mark.e2e
-def test_list_snapshots_newest_first(client: TestClient, stub_apply_chain) -> None:
+def test_list_snapshots_newest_first(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    seeded = _seed(client, pid, 2022, 2023, 2024)
+    seeded = _seed(backend, pid, 2022, 2023, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots")
     assert response.status_code == 200, response.text
     body = response.json()
@@ -61,9 +78,9 @@ def test_list_snapshots_newest_first(client: TestClient, stub_apply_chain) -> No
 
 
 @pytest.mark.e2e
-def test_list_snapshots_paginates(client: TestClient, stub_apply_chain) -> None:
+def test_list_snapshots_paginates(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    seeded = _seed(client, pid, *range(2018, 2026))  # 8 snapshots
+    seeded = _seed(backend, pid, *range(2018, 2026))  # 8 snapshots
     page_a = client.get(f"/api/v1/projects/{pid}/snapshots", params={"limit": 3}).json()
     assert len(page_a["items"]) == 3
     assert page_a["next_page_token"] is not None
@@ -88,11 +105,9 @@ def test_list_snapshots_paginates(client: TestClient, stub_apply_chain) -> None:
 
 
 @pytest.mark.e2e
-def test_invalid_cursor_returns_problem_json(
-    client: TestClient, stub_apply_chain
-) -> None:
+def test_invalid_cursor_returns_problem_json(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    _seed(client, pid, 2024)
+    _seed(backend, pid, 2024)
     response = client.get(
         f"/api/v1/projects/{pid}/snapshots", params={"page_token": "garbage"}
     )
@@ -106,10 +121,10 @@ def test_invalid_cursor_returns_problem_json(
 
 @pytest.mark.e2e
 def test_unsupported_cursor_version_returns_problem_json(
-    client: TestClient, stub_apply_chain
+    client: TestClient, backend: Any
 ) -> None:
     pid = str(uuid4())
-    _seed(client, pid, 2024)
+    _seed(backend, pid, 2024)
     response = client.get(
         f"/api/v1/projects/{pid}/snapshots", params={"page_token": "v0.eyJ4Ijp9"}
     )
@@ -121,9 +136,9 @@ def test_unsupported_cursor_version_returns_problem_json(
 
 
 @pytest.mark.e2e
-def test_get_snapshot_returns_full_record(client: TestClient, stub_apply_chain) -> None:
+def test_get_snapshot_returns_full_record(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    [snapshot_id] = _seed(client, pid, 2024)
+    [snapshot_id] = _seed(backend, pid, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots/{snapshot_id}")
     assert response.status_code == 200, response.text
     body = response.json()
@@ -134,10 +149,10 @@ def test_get_snapshot_returns_full_record(client: TestClient, stub_apply_chain) 
 
 @pytest.mark.e2e
 def test_get_snapshot_unknown_id_returns_problem_json(
-    client: TestClient, stub_apply_chain
+    client: TestClient, backend: Any
 ) -> None:
     pid = str(uuid4())
-    _seed(client, pid, 2024)
+    _seed(backend, pid, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots/{uuid4()}")
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("application/problem+json")
@@ -147,13 +162,11 @@ def test_get_snapshot_unknown_id_returns_problem_json(
 
 
 @pytest.mark.e2e
-def test_get_snapshot_cross_project_isolation(
-    client: TestClient, stub_apply_chain
-) -> None:
+def test_get_snapshot_cross_project_isolation(client: TestClient, backend: Any) -> None:
     pid_a = str(uuid4())
     pid_b = str(uuid4())
-    [snapshot_a] = _seed(client, pid_a, 2024)
-    _seed(client, pid_b, 2024)
+    [snapshot_a] = _seed(backend, pid_a, 2024)
+    _seed(backend, pid_b, 2024)
     # Looking up A's snapshot under project B must 404, not leak.
     response = client.get(f"/api/v1/projects/{pid_b}/snapshots/{snapshot_a}")
     assert response.status_code == 404

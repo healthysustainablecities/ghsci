@@ -81,7 +81,7 @@ _DEF_COLUMNS = (
 )
 _INPUT_COLUMNS = (
     "indicator_slug, input_alias, input_kind, required, "
-    "feature_type_slug, observation_attribute_key, "
+    "feature_type_slug, observation_attribute_key, feature_attribute_key, "
     "dependency_indicator_slug, asset_role, cardinality, "
     "filters_json, metadata_json"
 )
@@ -120,6 +120,7 @@ def _input_from_dict(d: dict[str, Any]) -> IndicatorInputRow:
         required=d["required"],
         feature_type_slug=d["feature_type_slug"],
         observation_attribute_key=d["observation_attribute_key"],
+        feature_attribute_key=d["feature_attribute_key"],
         dependency_indicator_slug=d["dependency_indicator_slug"],
         asset_role=d["asset_role"],
         cardinality=d["cardinality"],
@@ -234,7 +235,7 @@ class DuckdbIndicatorCatalogRepository:
             for i in manifest.inputs:
                 self._con.execute(
                     f"INSERT INTO curated.indicator_input ({_INPUT_COLUMNS}) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [
                         i.indicator_slug,
                         i.input_alias,
@@ -242,6 +243,7 @@ class DuckdbIndicatorCatalogRepository:
                         i.required,
                         i.feature_type_slug,
                         i.observation_attribute_key,
+                        i.feature_attribute_key,
                         i.dependency_indicator_slug,
                         i.asset_role,
                         i.cardinality,

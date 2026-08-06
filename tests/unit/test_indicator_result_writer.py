@@ -52,9 +52,18 @@ def test_numeric_result_must_be_finite() -> None:
         _persist(float("nan"), _spec(value_type="numeric"))
 
 
-def test_numeric_result_must_respect_valid_range() -> None:
-    with pytest.raises(IndicatorWorkerError, match="above valid_max"):
-        _persist(11.0, _spec(value_type="numeric", valid_min=0.0, valid_max=10.0))
+def test_a_value_outside_the_valid_range_is_flagged_not_rejected() -> None:
+    """Out-of-range is data, not a broken kernel contract.
+
+    This file's other cases are contract violations and raise. A value merely
+    outside ``valid_min`` / ``valid_max`` is well-formed, so it persists with
+    ``quality_flag='suspect'`` and the run continues — see the rationale on
+    ``iter_persisted_rows`` and the fuller cases in
+    ``test_indicator_result_bounds.py``.
+    """
+    spec = _spec(value_type="numeric", valid_min=0.0, valid_max=10.0)
+    rows = to_persisted_rows(spec, IndicatorResultSetId(uuid4()), [_row(11.0)])
+    assert [row.quality_flag for row in rows] == ["suspect"]
 
 
 def test_null_quality_flag_rejects_non_null_value() -> None:

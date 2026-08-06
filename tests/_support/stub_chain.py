@@ -16,7 +16,7 @@ Two seams:
   conftest.py``) monkeypatches ``resolve_apply_args`` to return these.
 
 Real full-chain fidelity lives elsewhere (Tier-4 ``test_osm_auto_fetch`` +
-``tests/parity`` Las Palmas), so stubbing here loses no coverage.
+the real-chain integration tests), so stubbing here loses no coverage.
 """
 
 from __future__ import annotations
@@ -181,7 +181,7 @@ def stub_apply_args(seeded: dict[str, Any], *, failing: bool = False) -> dict[st
     """The kwargs a ``ResolvedApplyArgs`` for the stub chain needs:
     ``loader_classes`` + the ``sources``/``params_by_role`` maps keyed by the
     loaders' integration roles. Apply runs are ingest-only — indicator
-    computation is a separate ``indicator_only`` run."""
+    computation is a separate ``indicator_computation`` run."""
     return {
         "loader_classes": stub_loader_chain(seeded, failing=failing),
         "sources": {"region": seeded["region_src"], "grid_cells": seeded["grid_src"]},

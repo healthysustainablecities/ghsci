@@ -161,7 +161,7 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "id",
         "source_id",
         "orchestrator",
-        "orchestrator_run_id",
+        "phase_run_id",
         "transformation_step",
         "code_version",
         "idempotency_key",
@@ -309,6 +309,10 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "required",
         "feature_type_slug",
         "observation_attribute_key",
+        # A 'feature_attribute' input names a key in curated.feature.attributes_json
+        # (e.g. analysis_region_overlap_fraction). Its own column, not a second tenant
+        # of observation_attribute_key — the two name keys in different tables.
+        "feature_attribute_key",
         "dependency_indicator_slug",
         "asset_role",
         "cardinality",
@@ -325,7 +329,7 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
     ("curated", "indicator_result_set"): {
         "id",
         "indicator_slug",
-        "task_id",
+        "task_run_id",
         "scenario_id",
         "network_mode",
         "source_ingestion_run_id",
@@ -368,7 +372,7 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
     ("curated", "report_run"): {
         "id",
         "report_slug",
-        "task_id",
+        "task_run_id",
         "config_snapshot_id",
         "language",
         "parameters_json",
@@ -476,7 +480,7 @@ def test_update_projects_allowed_with_snapshot_and_run(
         "INSERT INTO runs "
         "(id, project_id, config_snapshot_id, kind, intent_json, "
         " status, created_by, code_version) "
-        "VALUES (?, ?, ?, 'apply', '{}', 'pending', 'system', 'abc/0.1.0')",
+        "VALUES (?, ?, ?, 'data_preparation', '{}', 'pending', 'system', 'abc/0.1.0')",
         [rid, pid, sid],
     )
 
@@ -509,7 +513,7 @@ def test_runs_status_check_rejects_unknown(
             "INSERT INTO runs "
             "(id, project_id, config_snapshot_id, kind, intent_json, "
             " status, created_by, code_version) "
-            "VALUES (?, ?, ?, 'apply', '{}', 'ghosted', 'system', 'abc/0.1.0')",
+            "VALUES (?, ?, ?, 'data_preparation', '{}', 'ghosted', 'system', 'abc/0.1.0')",
             [
                 "00000000-0000-0000-0000-0000000000cc",
                 "00000000-0000-0000-0000-0000000000aa",
@@ -989,7 +993,7 @@ def test_indicator_result_set_status_check(
     with pytest.raises(duckdb.ConstraintException):
         project_db.execute(
             "INSERT INTO curated.indicator_result_set "
-            "(id, indicator_slug, task_id, config_snapshot_id, parameters_hash, "
+            "(id, indicator_slug, task_run_id, config_snapshot_id, parameters_hash, "
             " input_fingerprint, code_version, status) "
             "VALUES (?, 'i', ?, ?, 'h', 'fp', 'abc/0.1.0', 'crystallized')",
             [
@@ -1074,7 +1078,7 @@ def _seed_feature(con: duckdb.DuckDBPyConnection) -> None:
     )
     con.execute(
         "INSERT INTO catalog.ingestion_run "
-        "(id, source_id, orchestrator, orchestrator_run_id, "
+        "(id, source_id, orchestrator, phase_run_id, "
         " transformation_step, code_version, idempotency_key, status, "
         " config_snapshot_id) "
         "VALUES (?, ?, 'in_process', ?, 'raw_fetch', 'abc/0.1.0', "
@@ -1122,7 +1126,7 @@ def _seed_ingestion_run(con: duckdb.DuckDBPyConnection) -> None:
     )
     con.execute(
         "INSERT INTO catalog.ingestion_run "
-        "(id, source_id, orchestrator, orchestrator_run_id, "
+        "(id, source_id, orchestrator, phase_run_id, "
         " transformation_step, code_version, idempotency_key, status, "
         " config_snapshot_id) "
         "VALUES (?, ?, 'in_process', ?, 'raw_fetch', 'abc/0.1.0', "

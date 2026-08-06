@@ -243,12 +243,18 @@ def _file_spec_for_preview(
     staging_root = Path(tempfile.mkdtemp(prefix="ghsci-region-preview-"))
     try:
         ensure_single_file_vector_upload(path, field_label="region.path")
+        # Same exact-file allowlist as the apply path — the bundled Las
+        # Palmas example region lives outside uploads_dir; without this
+        # the preview rejects a region the apply accepts.
+        from ghsci.bundled_data import example_asset_paths
+
         staged_path, content_sha256 = stage_source_file(
             path,
             uploads_dir=uploads_dir,
             staging_dir=staging_root,
             max_size_bytes=getattr(storage, "uploads_max_size_bytes", None),
             field_label="region.path",
+            extra_allowed_paths=example_asset_paths(),
         )
         return (
             FileSpec(

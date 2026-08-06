@@ -32,6 +32,7 @@ from ghsci.storage.ids import (
     RunId,
     TaskId,
 )
+from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunStatus
 from ghsci.storage.interfaces.task import TaskStatus, TaskWrite
 
@@ -53,9 +54,22 @@ class WorkerJob(BaseModel):
     run_id: RunId
     project_id: ProjectId
     config_snapshot_id: ConfigSnapshotId
-    run_kind: Literal["apply", "indicator_only"] = "apply"
+
+    # Which workflow phase this execution belongs to, when one owns it.
+    #
+    # Optional because the two models coexist until the repoint: a run launched
+    # by the legacy routes has no phase, and a worker that demanded one could
+    # not be started by them. Carried in the job rather than looked up because
+    # the worker cannot read the control plane at all — everything it needs
+    # travels here, which is the same reason the config and deployment do.
+    #
+    # The parent replays the worker's events onto the control plane, so this is
+    # what will let those events name a phase run instead of a run.
+    workflow_run_id: str | None = None
+    phase_run_id: str | None = None
+    run_kind: Literal["data_preparation", "indicator_computation"] = "data_preparation"
     """Which pipeline this job runs: ``apply`` = the ingest loader chain,
-    ``indicator_only`` = indicator computation against already-ingested
+    ``indicator_computation`` = indicator computation against already-ingested
     project state."""
     config_json: str
     deployment_json: str
@@ -71,11 +85,23 @@ class WorkerJob(BaseModel):
     cache_dir: str | None = None
     """Cross-project Tier-1 cache root (``deployment.cache.dir``)."""
     staged_paths: list[str] = []
+    completed_task_keys: list[str] = []
+    """Tasks already succeeded before a restart."""
     code_version: str
     created_by: str = "api"
     trace_context: str | None = None
     force_refresh: bool = False
     """Per-apply 'refresh sources' bust (operational, not snapshotted)."""
+    data_dir: str | None = None
+    """Storage root, so the worker can express paths relative to it rather than
+    leaking the deployment's absolute layout into records the API serves."""
+    diagnostics_log_uri: str | None = None
+    """Where THIS run's worker log actually landed, chosen by the parent.
+
+    The parent selects it because only that side knows whether the durable
+    artifacts location was writable or whether it fell back to scratch — and an
+    incident must name the file that exists, not the one that was intended. The
+    worker stamps this onto every envelope it builds."""
 
 
 class _Event(BaseModel):
@@ -123,6 +149,11 @@ class TaskComplete(_Event):
     indicator_result_set_id: IndicatorResultSetId | None = None
     report_run_id: ReportRunId | None = None
     error: str | None = None
+    failure: FailureEnvelope | None = None
+    """Carried ON the terminal event rather than sent as a separate
+    ``IncidentRaised``: two events can half-arrive if the pipe closes between
+    them, leaving a failed task nobody can explain or an incident whose run
+    still looks in flight. One event, one transaction on the parent side."""
 
 
 class RunComplete(_Event):
@@ -133,6 +164,10 @@ class RunComplete(_Event):
     status: RunStatus
     completed_at: datetime
     error: str | None = None
+    failure: FailureEnvelope | None = None
+    """Run-scoped failures: preparation, project-open, and the worker crash
+    guard — which fails the whole run without any single task owning the
+    crash."""
 
 
 class LogEvent(_Event):

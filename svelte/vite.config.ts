@@ -60,12 +60,6 @@ export default defineConfig({
 	resolve: {
 		dedupe: ['@codemirror/state', '@codemirror/view']
 	},
-	ssr: {
-		// @tanstack/svelte-query ships .svelte components; Vite must compile them
-		// during SSR rather than leave the package external for Node to load raw
-		// (which throws "Unknown file extension .svelte").
-		noExternal: ['@tanstack/svelte-query']
-	},
 	test: {
 		expect: { requireAssertions: true },
 		projects: [
@@ -79,7 +73,9 @@ export default defineConfig({
 						instances: [{ browser: 'chromium', headless: true }]
 					},
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
-					exclude: ['src/lib/server/**']
+					// Runs before each test file is imported — which is when the
+					// project store's singleton is constructed. See the file.
+					setupFiles: ['./vitest-setup-client.ts']
 				}
 			},
 			{

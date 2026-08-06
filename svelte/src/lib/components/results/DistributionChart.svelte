@@ -11,7 +11,7 @@
 	//   • selection.hoveredValue (from a map cell) → that value's bar gets an accent
 	// Range selection is handled by d3-brush, so users can drag, resize, and move
 	// the selected range with the standard D3 interaction model.
-	import { bin, max as d3max } from 'd3-array';
+	import { bin, extent, max as d3max } from 'd3-array';
 	import { brushX, type D3BrushEvent, type BrushBehavior } from 'd3-brush';
 	import { scaleLinear, scaleLog } from 'd3-scale';
 	import { select } from 'd3-selection';
@@ -45,10 +45,16 @@
 	const innerH = $derived(Math.max(0, height - MARGIN.top - MARGIN.bottom));
 
 	const finiteValues = $derived(values.filter((v) => Number.isFinite(v)));
+	// d3's `extent`, NOT `Math.min(...values)`. The spread pushes one argument per
+	// value onto the call stack, and a sample_point metric carries one value per
+	// point — 243,179 of them for Mexicali — which is a `RangeError: Maximum call
+	// stack size exceeded` well before the engine's ~120k argument ceiling. It did
+	// not degrade to an empty chart either: the throw came from a $derived during
+	// render, so selecting any large sample_point metric took the whole workspace
+	// down, map and legend included. `extent` iterates.
 	const rawDomain = $derived.by<[number, number]>(() => {
 		if (finiteValues.length === 0) return [scale.min, scale.max];
-		const lo = Math.min(...finiteValues);
-		const hi = Math.max(...finiteValues);
+		const [lo, hi] = extent(finiteValues) as [number, number];
 		if (lo === hi) return [lo - 1, hi + 1];
 		return [lo, hi];
 	});
@@ -283,7 +289,7 @@
 	});
 </script>
 
-<div class="w-full" bind:clientWidth={width}>
+<div class="w-full" bind:clientWidth={width} data-testid="distribution-chart" data-kind={kind}>
 	{#if bars.length === 0}
 		<p class="text-muted-foreground py-6 text-center text-xs">No distribution to show.</p>
 	{:else}

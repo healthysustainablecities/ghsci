@@ -9,12 +9,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from cachelib import SimpleCache
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.api.layers_service import manifest_schema_version
+from ghsci.api.map_generation import MapGeneration
 from ghsci.settings import (
     CountryReference,
     CRSReference,
@@ -26,6 +29,7 @@ from ghsci.storage.ids import DataSourceId, FeatureTypeId, IngestionRunId, Proje
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import attach_workflow_plane
 
 # VALID unit-square POLYGON((0 0,1 0,1 1,0 1,0 0)) — MVT (ST_AsMVTGeom) validates
 # rings, so the self-crossing shared fixture constant can't be used here.
@@ -65,6 +69,81 @@ def _write(
         geometry_wkb_hex=_POLY_WKB_HEX,
         source_record_ref=ref,
         valid_from=datetime.now(UTC),
+    )
+
+
+def _build_generation(backend: Any, plane: Any, project_id: ProjectId) -> MapGeneration:
+    """Mint a real, resolvable map generation: a config snapshot plus the
+    published data-preparation output that produced it — exactly the chain
+    ``resolve_current_map_generation`` reads. A ``?v=`` is honoured only when
+    it matches this, so tests that want an immutable tile must build one."""
+    from ghsci.storage.interfaces.workflow import (
+        PhaseOutputRow,
+        PhaseRunRow,
+        WorkflowRunRow,
+    )
+
+    snapshot = backend.project_config.create_snapshot(
+        project_id, _config(), source="api", code_version="t"
+    )
+    plane.project_config.save_draft(project_id, name="x", codename="x", config={})
+    plane.project_config.mirror_snapshot(snapshot)
+    now = datetime.now(UTC)
+    workflow = plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=str(project_id),
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase="data_preparation",
+            force=False,
+            stop_after_phase=False,
+            status="succeeded",
+            config_snapshot_id=str(snapshot.id),
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="t",
+            code_version="t",
+            trace_context=None,
+            created_at=now,
+        )
+    )
+    phase = PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=workflow.id,
+        phase_key="data_preparation",
+        phase_version=1,
+        position=100,
+        status="succeeded",
+        created_at=now,
+    )
+    plane.workflow.create_phases([phase])
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=str(uuid4()),
+            project_id=str(project_id),
+            scenario_id=None,
+            scenario_key="",
+            phase_key="data_preparation",
+            phase_version=1,
+            generation=plane.phase_output.next_generation(
+                str(project_id), "", "data_preparation"
+            ),
+            phase_run_id=phase.id,
+            input_fingerprint="fp",
+            created_at=now,
+        ),
+        invalidates=[],
+        now=now,
+    )
+    return MapGeneration(
+        config_hash=str(snapshot.config_hash),
+        apply_run_id=UUID(phase.id),
+        schema_version=manifest_schema_version(),
     )
 
 
@@ -110,7 +189,7 @@ def _seed_features(backend: Any, project_id: ProjectId) -> None:
 @pytest.mark.integration
 def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend)
+        app = attach_workflow_plane(create_app(backend), tmp_path)
         pid = ProjectId(uuid4())
         backend.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
@@ -136,14 +215,124 @@ def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
 @pytest.mark.integration
 def test_layers_manifest_unknown_project_404(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(attach_workflow_plane(create_app(backend), tmp_path))
         resp = client.get(f"/api/v1/projects/{uuid4()}/layers")
         assert resp.status_code == 404
         assert resp.json()["code"] == "not_found"
 
 
 @pytest.mark.integration
-def test_layer_geojson_returns_feature_collection(tmp_path: Path) -> None:
+def test_pmtiles_archive_supports_immutable_byte_ranges(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        deployment = DeploymentConfig(storage={"data_dir": str(tmp_path)})
+        app = attach_workflow_plane(create_app(backend), tmp_path)
+        app.state.deployment = deployment
+        pid = ProjectId(uuid4())
+        run_id = uuid4()
+        version = f"{'a' * 64}:{run_id}.{'b' * 12}"
+        archive = (
+            tmp_path
+            / "artifacts"
+            / str(pid)
+            / "tiles"
+            / str(run_id)
+            / "network.pmtiles"
+        )
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(b"PMTiles\x03" + bytes(range(32)))
+
+        response = TestClient(app).get(
+            f"/api/v1/projects/{pid}/tile-archives/network.pmtiles",
+            params={"v": version},
+            headers={"Range": "bytes=0-7", "Accept-Encoding": "gzip"},
+        )
+
+        assert response.status_code == 206
+        assert response.content == b"PMTiles\x03"
+        assert response.headers["content-range"].startswith("bytes 0-7/")
+        assert response.headers["cache-control"].endswith("immutable")
+        assert response.headers["content-encoding"] == "identity"
+
+
+class _RecordingCache:
+    """A cache that reports exactly what the route asked it to store, so a test
+    can prove a rejected version never created an entry."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, Any] = {}
+
+    def get(self, key: str) -> Any | None:
+        return self.store.get(key)
+
+    def set(self, key: str, value: Any, timeout: int | None = None) -> bool:
+        self.store[key] = value
+        return True
+
+
+@pytest.mark.integration
+def test_dynamic_tile_version_must_be_the_current_generation(tmp_path: Path) -> None:
+    """An immutable response is a promise about WHICH build's bytes these are.
+
+    The dynamic route renders from the CURRENT canonical tables, so a version it
+    can't honour must never be answered 200 — and must never mint a cache entry,
+    or any client could churn the cache with invented versions.
+    """
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(create_app(backend), tmp_path)
+        cache = _RecordingCache()
+        app.state.map_tile_cache = cache
+        pid = ProjectId(uuid4())
+        backend.project_config.save_intent(pid, _config())
+        _seed_features(backend, pid)
+        client = TestClient(app)
+        url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt"
+
+        superseded = _build_generation(backend, app.state.control_plane, pid)
+        current = _build_generation(backend, app.state.control_plane, pid)
+
+        # The live generation: served, immutable, cached.
+        live = client.get(url, params={"v": current.version})
+        assert live.status_code == 200, live.text
+        assert live.headers["cache-control"].endswith("immutable")
+        assert len(cache.store) == 1
+
+        # A generation this project really built, but no longer serves. The
+        # dynamic path cannot reproduce its bytes → 410, not stale data.
+        gone = client.get(url, params={"v": superseded.version})
+        assert gone.status_code == 410, gone.text
+        assert gone.json()["code"] == "superseded_generation"
+        assert "immutable" not in gone.headers.get("cache-control", "")
+
+        # Well-formed but naming no run of this project → fiction, 404.
+        invented = MapGeneration(
+            config_hash="c" * 64, apply_run_id=uuid4(), schema_version="d" * 12
+        )
+        unknown = client.get(url, params={"v": invented.version})
+        assert unknown.status_code == 404, unknown.text
+
+        # Not even well-formed → 404 without touching the database.
+        for junk in ("build-test", "", "../../etc/passwd", "a" * 128):
+            bad = client.get(url, params={"v": junk})
+            assert bad.status_code == 404, (junk, bad.text)
+            assert "immutable" not in bad.headers.get("cache-control", "")
+
+        # None of the rejected versions created a cache entry.
+        assert len(cache.store) == 1
+
+        # A scenario overlay is mutable independently of the build version, so it
+        # never takes a baseline cache key and never goes immutable.
+        scenario = client.get(
+            url, params={"v": current.version, "scenario_id": str(uuid4())}
+        )
+        assert scenario.status_code in (200, 204), scenario.text
+        assert "immutable" not in scenario.headers["cache-control"]
+        assert len(cache.store) == 1
+
+
+@pytest.mark.integration
+def test_layer_geojson_returns_feature_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from ghsci.storage.duckdb import DuckdbBackend
 
     deployment = DeploymentConfig.model_validate(
@@ -157,7 +346,19 @@ def test_layer_geojson_returns_feature_collection(tmp_path: Path) -> None:
     )
     backend = DuckdbBackend(deployment)
     try:
-        app = create_app(backend)
+        # This test targets concurrent DuckDB cursor safety, not overload rejection
+        # (DbExecutionGate has dedicated unit/e2e coverage). Match the request pool and
+        # give queued calls enough time to run under the process-wide statement lock;
+        # otherwise scheduler jitter around the production 2 s admission deadline turns
+        # a cursor-safety regression into a flaky 503 assertion.
+        app = attach_workflow_plane(
+            create_app(
+                backend,
+                db_admission_timeout_s=10.0,
+                db_max_concurrent_execution=12,
+            ),
+            tmp_path,
+        )
         pid = ProjectId(uuid4())
         backend.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
@@ -208,6 +409,32 @@ def test_layer_geojson_returns_feature_collection(tmp_path: Path) -> None:
         assert tile.status_code == 200, tile.text
         assert tile.headers["content-type"] == "application/vnd.mapbox-vector-tile"
         assert len(tile.content) > 0
+
+        # Versioned baseline tiles are immutable and generated once. A second
+        # request for the same build/tile must not enter DuckDB again.
+        tile_cache = SimpleCache(threshold=8, default_timeout=60)
+        app.state.map_tile_cache = tile_cache
+        feature_repo = backend.open_project_backend(pid).feature
+        original_read = feature_repo.read_layer_tile
+        read_calls = 0
+
+        def _counted_read(**kwargs: Any) -> bytes | None:
+            nonlocal read_calls
+            read_calls += 1
+            return original_read(**kwargs)
+
+        monkeypatch.setattr(feature_repo, "read_layer_tile", _counted_read)
+        generation = _build_generation(backend, app.state.control_plane, pid)
+        versioned_url = (
+            f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt?v={generation.version}"
+        )
+        first_versioned = client.get(versioned_url)
+        second_versioned = client.get(versioned_url)
+        assert first_versioned.status_code == 200
+        assert second_versioned.content == first_versioned.content
+        assert read_calls == 1
+        assert first_versioned.headers["cache-control"].endswith("immutable")
+
         # A far tile has no features → 204.
         empty = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/5/0/0.mvt")
         assert empty.status_code == 204
@@ -244,7 +471,7 @@ def test_sample_point_tile_transforms_from_network_metric_crs(tmp_path: Path) ->
     )
     backend = DuckdbBackend(deployment)
     try:
-        app = create_app(backend)
+        app = attach_workflow_plane(create_app(backend), tmp_path)
         pid = ProjectId(uuid4())
         backend.project_config.save_intent(pid, _config())  # metric_crs EPSG:32631
         pb = backend.open_project_backend(pid)

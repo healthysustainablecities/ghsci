@@ -9,6 +9,7 @@ see ``02_DATABASE_ARCHITECTURE.md``).
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
@@ -34,7 +35,7 @@ from ghsci.storage.interfaces.ingestion_run import (
 )
 
 _COLUMNS = (
-    "id, source_id, orchestrator, orchestrator_run_id, "
+    "id, source_id, orchestrator, phase_run_id, "
     "transformation_step, code_version, idempotency_key, "
     "source_content_sha256, status, started_at, completed_at, "
     "parameters_json, details_json, error, config_snapshot_id"
@@ -46,7 +47,7 @@ def _row_from_dict(d: dict[str, Any]) -> IngestionRunRow:
         id=IngestionRunId(d["id"]),
         source_id=DataSourceId(d["source_id"]),
         orchestrator=d["orchestrator"],
-        orchestrator_run_id=RunId(d["orchestrator_run_id"]),
+        phase_run_id=RunId(d["phase_run_id"]),
         transformation_step=d["transformation_step"],
         code_version=d["code_version"],
         idempotency_key=d["idempotency_key"],
@@ -70,7 +71,7 @@ class DuckdbIngestionRunRepository:
         *,
         source_id: DataSourceId,
         orchestrator: str,
-        orchestrator_run_id: RunId,
+        phase_run_id: RunId,
         transformation_step: str,
         code_version: str,
         idempotency_key: str,
@@ -105,7 +106,7 @@ class DuckdbIngestionRunRepository:
                     str(new_id),
                     str(source_id),
                     orchestrator,
-                    str(orchestrator_run_id),
+                    str(phase_run_id),
                     transformation_step,
                     code_version,
                     idempotency_key,
@@ -199,6 +200,22 @@ class DuckdbIngestionRunRepository:
                     [str(source_id), status],
                 )
             )
+        return [_row_from_dict(r) for r in rows]
+
+    def list_by_ids(self, run_ids: Sequence[IngestionRunId]) -> list[IngestionRunRow]:
+        ids = [str(r) for r in run_ids]
+        if not ids:
+            return []
+        # Placeholder count derives from len(ids) only — no caller data is
+        # interpolated into the SQL text.
+        placeholders = ", ".join("?" * len(ids))
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.ingestion_run "
+                f"WHERE id IN ({placeholders}) ORDER BY started_at DESC",
+                ids,
+            )
+        )
         return [_row_from_dict(r) for r in rows]
 
     def reconcile_orphaned(self) -> int:

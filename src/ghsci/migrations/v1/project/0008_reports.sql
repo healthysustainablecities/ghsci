@@ -23,8 +23,9 @@ CREATE TABLE IF NOT EXISTS curated.report_definition (
 CREATE TABLE IF NOT EXISTS curated.report_run (
     id                          UUID     PRIMARY KEY,
     report_slug                 TEXT     NOT NULL REFERENCES curated.report_definition(slug),
-    -- task_id references the global tasks.id; cross-DB application-level reference.
-    task_id                     UUID     NOT NULL,
+    -- task_run_id references the control plane task_runs.id; cross-DB
+    -- application-level reference (ADR 0003 §11).
+    task_run_id                     UUID     NOT NULL,
     -- config_snapshot_id references project_config_snapshot.id in the
     -- global DB; cross-DB application-level reference.
     config_snapshot_id          UUID     NOT NULL,

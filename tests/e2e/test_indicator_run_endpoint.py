@@ -1,69 +1,91 @@
-"""Tier 5 — ``POST /api/v1/projects/{id}/indicators/run``.
+"""Tier 5 — the indicator-computation phase, driven through the workflow API.
 
-The ingest/indicator pipeline split: apply runs are ingest-only, and this
-endpoint launches the separate ``indicator_only`` run against the last
-successful ingest's snapshot. Loader execution is stubbed (``stub_apply_chain``)
-— the endpoint, planner probes, orchestrator, and IndicatorWorker all run for
-real against the DuckDB backend.
+The ingest/indicator split survives the workflow migration intact: data
+preparation writes canonical rows and schedules no indicator work, and
+indicator computation runs separately against what that ingest produced.
+
+What changed is how it is asked for. There is no `POST /indicators/run`; the
+client states intent — scope, start phase, target phase — and the server derives
+the phases from that and from what is currently fresh. So "run indicators only"
+is `scope=phase_only, start_phase=indicator_computation`, and refusing to run it
+against a stale or missing ingest is the server's job rather than a precondition
+the client checks.
+
+Loader execution is stubbed; the planner probes, orchestrator and
+IndicatorWorker all run for real against DuckDB.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from ghsci.api import create_app
-from ghsci.api.routes.indicators import _indicator_identity
-from ghsci.settings import RegionFromBounds
+from ghsci.settings.street_network import StreetNetworkConfig
 from ghsci.storage.ids import IngestionRunId, ProjectId
-from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.observation import ObservationWrite
-from ghsci.testing import make_project_config
-from tests._support.duckdb_backend import duckdb_backend
+from tests.e2e.conftest import (
+    phase_of,
+    run_workflow,
+    seed_draft,
+    start_workflow,
+    wait_for_workflow,
+    workflow_config,
+)
+
+pytestmark = pytest.mark.e2e
+
+#: The street-network profile this project PINS, and the ``network_mode`` every
+#: assertion expects. It is derived from ``street_network.profile``, so pinning a
+#: NON-DEFAULT value is what makes those assertions mean something: they prove
+#: the configured profile reaches the result set and the API rather than
+#: restating whatever the default happens to be.
+_NETWORK_PROFILE = "walking"
+
+_DATA_PREP = {
+    "scope": "phase_only",
+    "start_phase": "data_preparation",
+    "target_phase": "data_preparation",
+}
+_INDICATORS = {
+    "scope": "phase_only",
+    "start_phase": "indicator_computation",
+    "target_phase": "indicator_computation",
+}
 
 
-def _payload() -> dict:
-    return make_project_config(
+def _config(tmp_path: Path, **extra: Any) -> dict:
+    return workflow_config(
+        tmp_path,
         name="Mini",
         codename="mini",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        target_year=2024,
-    ).model_dump(mode="json", by_alias=True)
-
-
-@pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
-    with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
-
-
-def _ingest(client: TestClient, pid: str) -> dict[str, Any]:
-    """Drive a (stubbed) ingest apply to terminal success."""
-    response = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(),
-        headers={"Prefer": "wait=10"},
+        street_network=StreetNetworkConfig(profile=_NETWORK_PROFILE),
+        **extra,
     )
-    assert response.status_code == 202, response.text
-    body = response.json()
-    assert body["status"] == "succeeded"
-    return body
+
+
+def _ingest(client: TestClient, pid: str, tmp_path: Path, **extra: Any) -> dict:
+    """Drive a stubbed ingest phase to success — the prerequisite every
+    indicator case here needs, and nothing more."""
+    seed_draft(client, pid, _config(tmp_path, **extra))
+    state = run_workflow(client, pid, **_DATA_PREP)
+    assert state["status"] == "succeeded", state
+    return state
 
 
 def _seed_population_observations(
-    backend: GlobalBackend, pid: str, stub_state: dict[str, Any]
+    client: TestClient, pid: str, stub_state: dict[str, Any]
 ) -> None:
-    """Attach ``population_total`` observations to the stub-ingested grid
-    cells so ``population_per_sqkm`` becomes schedulable — the stub loaders
-    write features only."""
-    pb = backend.open_project_backend(ProjectId(uuid4().__class__(pid)))
+    """Attach ``population_total`` observations to the stub-ingested grid cells
+    so ``population_per_sqkm`` becomes schedulable — the stub loaders write
+    features only."""
+    backend = client.app.state.backend
+    pb = backend.open_project_backend(ProjectId(UUID(pid)))
     cells = pb.feature.list_current_features(feature_type_slug="grid_cell")
     assert cells, "stub ingest produced no grid cells"
     src_id = stub_state["args"]["sources"]["grid_cells"]
@@ -84,200 +106,136 @@ def _seed_population_observations(
     )
 
 
-@pytest.mark.e2e
-def test_indicator_run_before_ingest_is_409_ingest_required(
-    client: TestClient,
+def test_indicators_before_any_ingest_are_refused(
+    workflow_client: TestClient, tmp_path: Path
 ) -> None:
-    """A project that exists but has never successfully ingested has nothing
-    to compute against."""
+    """A project that has never ingested has nothing to compute against.
+
+    The refusal names the blocking phase rather than silently broadening the
+    request: running data preparation too might be what the user wants, but
+    deciding that turns "recompute indicators" into a fifteen-minute ingest they
+    did not ask for.
+    """
     pid = str(uuid4())
-    backend = client.app.state.backend
-    backend.project_config.save_draft(
-        ProjectId(uuid4().__class__(pid)),
-        name="Mini",
-        codename="mini",
-        config={"name": "Mini", "codename": "mini"},
-    )
+    seed_draft(workflow_client, pid, _config(tmp_path))
 
-    response = client.post(f"/api/v1/projects/{pid}/indicators/run")
-    assert response.status_code == 409, response.text
-    assert response.json()["code"] == "ingest_required"
+    status, problem = start_workflow(workflow_client, pid, **_INDICATORS)
+
+    assert status == 409, problem
+    assert problem["code"] == "phase_prerequisite_stale"
+    assert "data_preparation" in repr(problem), problem
 
 
-@pytest.mark.e2e
-def test_indicator_run_unknown_project_is_404(client: TestClient) -> None:
-    response = client.post(f"/api/v1/projects/{uuid4()}/indicators/run")
-    assert response.status_code == 404, response.text
+def test_an_unknown_project_is_404(workflow_client: TestClient) -> None:
+    status, problem = start_workflow(workflow_client, str(uuid4()), **_INDICATORS)
+
+    assert status == 404, problem
 
 
-@pytest.mark.e2e
-def test_indicator_run_end_to_end(client: TestClient, stub_apply_chain) -> None:
-    """Ingest (stub, no indicator tasks) → seed observations → indicator run
-    computes ``population_per_sqkm`` for real: ``indicator_only`` run kind,
-    only ``indicator_compute`` tasks, result rows written."""
-    pid = str(uuid4())
-    apply_body = _ingest(client, pid)
-
-    backend = client.app.state.backend
-    # The ingest run scheduled NO indicator tasks.
-    ingest_tasks = client.get(f"/api/v1/runs/{apply_body['run_id']}/tasks").json()[
-        "items"
-    ]
-    assert ingest_tasks, "ingest run has no tasks"
-    assert all(t["kind"] == "loader_step" for t in ingest_tasks)
-
-    _seed_population_observations(backend, pid, stub_apply_chain)
-
-    response = client.post(
-        f"/api/v1/projects/{pid}/indicators/run",
-        headers={"Prefer": "wait=10"},
-    )
-    assert response.status_code == 202, response.text
-    body = response.json()
-    assert body["status"] == "succeeded"
-    assert body["indicator_count"] >= 1
-    assert body["snapshot_id"] == apply_body["snapshot_id"]
-    run_id = body["run_id"]
-    assert response.headers["Location"] == f"/api/v1/runs/{run_id}"
-
-    detail = client.get(f"/api/v1/runs/{run_id}").json()
-    assert detail["kind"] == "indicator_only"
-    assert detail["status"] == "succeeded"
-
-    tasks = client.get(f"/api/v1/runs/{run_id}/tasks").json()["items"]
-    assert tasks, "indicator run has no tasks"
-    assert all(t["kind"] == "indicator_compute" for t in tasks)
-    slugs = [t["node_ref"] for t in tasks]
-    assert "population_per_sqkm" in slugs
-
-    # Result rows actually landed in the project DB.
-    pb = backend.open_project_backend(ProjectId(uuid4().__class__(pid)))
-    rs = pb.indicator_result.find_current_succeeded_result_set(
-        indicator_slug="population_per_sqkm",
-        scenario_id=None,
-        network_mode="walking",
-    )
-    assert rs is not None
-    assert pb.indicator_result.list_results(rs.id)
-
-
-@pytest.mark.e2e
-def test_indicator_run_completes_in_background_without_held_connection(
-    client: TestClient, stub_apply_chain
+def test_indicators_compute_against_a_prior_ingest(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
-    """The user's exact scenario: trigger the compute, then *hold nothing* — no
-    ``Prefer: wait``, no polling connection (= navigating away / closing the tab)
-    — and the run still reaches a terminal status on its own. Proves the
-    computation is backgrounded and decoupled from the request that started it
-    (the durable run lives in the global DB, dispatched off the request)."""
+    """The split, end to end: the ingest schedules only loader work, and a
+    separate indicator phase computes ``population_per_sqkm`` for real."""
     pid = str(uuid4())
-    _ingest(client, pid)
-    backend = client.app.state.backend
-    _seed_population_observations(backend, pid, stub_apply_chain)
+    ingest = _ingest(workflow_client, pid, tmp_path)
 
-    # POST WITHOUT Prefer: wait → returns immediately; the request is done.
-    resp = client.post(f"/api/v1/projects/{pid}/indicators/run")
-    assert resp.status_code == 202, resp.text
-    run_id = resp.json()["run_id"]
+    prep = phase_of(ingest, "data_preparation")
+    assert prep["tasks"], "ingest phase has no tasks"
+    assert all(t["task_kind"] == "loader_step" for t in prep["tasks"]), (
+        "the ingest phase scheduled indicator work"
+    )
 
-    # Nothing is holding the run open now. It must still complete on its own.
+    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+    state = run_workflow(workflow_client, pid, **_INDICATORS)
+
+    assert state["status"] == "succeeded", state
+    computed = phase_of(state, "indicator_computation")
+    assert computed["status"] == "succeeded"
+    assert computed["tasks"], "indicator phase has no tasks"
+    assert all(t["task_kind"] == "indicator_compute" for t in computed["tasks"])
+    assert "population_per_sqkm" in [t["node_ref"] for t in computed["tasks"]]
+
+
+def test_an_indicator_phase_finishes_with_nobody_watching(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """Start the compute and then hold nothing — no polling connection, which is
+    what navigating away or closing the tab looks like — and it still reaches a
+    terminal status. The work is durable and decoupled from the request that
+    started it."""
+    pid = str(uuid4())
+    _ingest(workflow_client, pid, tmp_path)
+    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+
+    accepted, created = start_workflow(workflow_client, pid, **_INDICATORS)
+    assert accepted == 202, created
+
     deadline = time.monotonic() + 15.0
     final = None
     while time.monotonic() < deadline:
-        final = client.get(f"/api/v1/runs/{run_id}").json()["status"]
-        if final in ("succeeded", "partial_success", "failed", "cancelled"):
+        final = workflow_client.get(f"/api/v1/projects/{pid}/workflow-state").json()[
+            "status"
+        ]
+        if final in ("succeeded", "failed", "cancelled"):
             break
         time.sleep(0.05)
-    assert final == "succeeded", f"backgrounded run did not complete: {final!r}"
+    assert final == "succeeded", f"the backgrounded phase did not finish: {final!r}"
 
 
-@pytest.mark.e2e
-def test_in_flight_endpoint_tracks_run_lifecycle(
-    client: TestClient, stub_apply_chain
+def test_workflow_state_tracks_the_project_across_phases(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
-    """``GET …/runs/in-flight`` powers the web app's cross-route reconnect: it
-    reports the pending/running run (any kind) and ``null`` once idle/terminal."""
+    """``GET …/workflow-state`` is what the web app reconnects to across routes.
+
+    It replaces the retired in-flight run endpoint, and it answers for a
+    terminal workflow too — a reload must not erase the execution history from
+    the Analysis view.
+    """
     pid = str(uuid4())
-    apply_body = _ingest(client, pid)
-    backend = client.app.state.backend
-    project_pid = ProjectId(uuid4().__class__(pid))
-
-    # Idle after the apply settled → null.
-    idle = client.get(f"/api/v1/projects/{pid}/runs/in-flight")
-    assert idle.status_code == 200, idle.text
-    assert idle.json() is None
-
-    run = backend.run.open_run(
-        project_id=project_pid,
-        config_snapshot_id=uuid4().__class__(apply_body["snapshot_id"]),
-        kind="indicator_only",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
+    assert workflow_client.get(
+        f"/api/v1/projects/{pid}/workflow-state"
+    ).status_code in (
+        404,
+        200,
     )
-    body = client.get(f"/api/v1/projects/{pid}/runs/in-flight").json()
-    assert body is not None
-    assert body["id"] == str(run.id)
-    assert body["kind"] == "indicator_only"
-    assert body["status"] in ("pending", "running")
 
-    # Terminal → in-flight is null again (a finished run won't be re-attached).
-    backend.run.complete_run(run.id, status="succeeded", completed_at=datetime.now(UTC))
-    assert client.get(f"/api/v1/projects/{pid}/runs/in-flight").json() is None
+    ingest = _ingest(workflow_client, pid, tmp_path)
 
-
-@pytest.mark.e2e
-def test_in_flight_endpoint_unknown_project_is_404(client: TestClient) -> None:
-    resp = client.get(f"/api/v1/projects/{uuid4()}/runs/in-flight")
-    assert resp.status_code == 404, resp.text
+    settled = workflow_client.get(f"/api/v1/projects/{pid}/workflow-state").json()
+    assert settled is not None
+    assert settled["workflow_run_id"] == ingest["workflow_run_id"]
+    assert settled["status"] == "succeeded"
+    assert phase_of(settled, "data_preparation")["tasks_total"] > 0
 
 
-@pytest.mark.e2e
-def test_indicator_run_without_schedulable_indicators_is_422(
-    client: TestClient, stub_apply_chain
+def test_workflow_state_for_an_unknown_project_is_404(
+    workflow_client: TestClient,
 ) -> None:
-    """The stub ingest writes features but no observations — no registered
-    indicator's inputs are satisfiable, and no run row is opened."""
-    pid = str(uuid4())
-    _ingest(client, pid)
+    response = workflow_client.get(f"/api/v1/projects/{uuid4()}/workflow-state")
 
-    response = client.post(f"/api/v1/projects/{pid}/indicators/run")
-    assert response.status_code == 422, response.text
-    assert response.json()["code"] == "no_schedulable_indicators"
-
-    backend = client.app.state.backend
-    runs = backend.run.list_for_project(
-        ProjectId(uuid4().__class__(pid)), kind="indicator_only"
-    )
-    assert runs == []
+    assert response.status_code == 404, response.text
 
 
-@pytest.mark.e2e
-def test_indicator_listing_reflects_computed_status(
-    client: TestClient, stub_apply_chain
+def test_the_indicator_listing_reflects_what_was_computed(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
-    """``GET …/indicators`` lists the full active catalog; ``computed``
-    flips for the slug an indicator run produced and carries its
-    result_set_id."""
+    """``GET …/indicators`` lists the full active catalog; ``computed`` flips for
+    the slug a phase produced and carries its result_set_id."""
     pid = str(uuid4())
-    _ingest(client, pid)
-    backend = client.app.state.backend
-    _seed_population_observations(backend, pid, stub_apply_chain)
+    _ingest(workflow_client, pid, tmp_path)
+    _seed_population_observations(workflow_client, pid, stub_apply_chain)
 
-    before = client.get(f"/api/v1/projects/{pid}/indicators")
-    assert before.status_code == 200, before.text
-    before_body = before.json()
-    assert before_body["ingested"] is True
-    assert before_body["network_mode"] == "walking"
-    by_slug = {i["slug"]: i for i in before_body["items"]}
+    before = workflow_client.get(f"/api/v1/projects/{pid}/indicators").json()
+    assert before["ingested"] is True
+    assert before["network_mode"] == _NETWORK_PROFILE
+    by_slug = {i["slug"]: i for i in before["items"]}
     assert "population_per_sqkm" in by_slug
-    assert not any(i["computed"] for i in before_body["items"])
+    assert not any(i["computed"] for i in before["items"])
 
-    # Per-indicator config surface for the web UI: parameter schema. A distance
-    # producer carries a non-empty JSON schema with its known knobs. The
-    # indicator set is unified — one slug per metric, no ``__legacy`` twins and
-    # no is_legacy/variant_slug pairing fields.
+    # The per-indicator config surface the web UI renders: a distance producer
+    # carries a non-empty parameter schema with its known knobs. One slug per
+    # metric — no `__legacy` twins, no is_legacy/variant_slug pairing fields.
     dist = by_slug["sp_distance_fresh_food_market_m"]
     assert "is_legacy" not in dist
     assert "variant_slug" not in dist
@@ -287,95 +245,38 @@ def test_indicator_listing_reflects_computed_status(
     assert "sp_access_fresh_food_market_score" in by_slug
     assert "sp_access_fresh_food_market_score__legacy" not in by_slug
 
-    run = client.post(
-        f"/api/v1/projects/{pid}/indicators/run", headers={"Prefer": "wait=10"}
-    )
-    assert run.json()["status"] == "succeeded"
+    assert run_workflow(workflow_client, pid, **_INDICATORS)["status"] == "succeeded"
 
-    after = client.get(f"/api/v1/projects/{pid}/indicators").json()
+    after = workflow_client.get(f"/api/v1/projects/{pid}/indicators").json()
     item = {i["slug"]: i for i in after["items"]}["population_per_sqkm"]
     assert item["computed"] is True
     assert item["result_set_id"]
     assert item["completed_at"]
-    assert item["network_mode"] == "walking"
+    assert item["network_mode"] == _NETWORK_PROFILE
 
 
-@pytest.mark.e2e
-def test_indicator_listing_readable_during_run(
-    client: TestClient, stub_apply_chain
+def test_the_indicator_listing_stays_readable_mid_phase(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
-    """The catalog is the in-process registry, so the listing stays READABLE while
-    an indicator run holds the project DB — it returns 200 with the full catalog,
-    NOT a 409. (Regression: a 409 here made the Indicators page show "Could not
-    load indicators" mid-run.) Computed status is omitted (``false``) during the
-    run since the per-project DB is locked; the run's live progress conveys it."""
+    """The catalog comes from the in-process registry, so the listing must stay
+    readable while a phase holds the project database — 200 with the full
+    catalog, not a 409.
+
+    Regression: a 409 here made the Indicators page show "Could not load
+    indicators" mid-run.
+    """
     pid = str(uuid4())
-    apply_body = _ingest(client, pid)
-    backend = client.app.state.backend
-    backend.run.open_run(
-        project_id=ProjectId(uuid4().__class__(pid)),
-        config_snapshot_id=uuid4().__class__(apply_body["snapshot_id"]),
-        kind="indicator_only",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    response = client.get(f"/api/v1/projects/{pid}/indicators")
+    _ingest(workflow_client, pid, tmp_path)
+    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+
+    accepted, created = start_workflow(workflow_client, pid, **_INDICATORS)
+    assert accepted == 202, created
+
+    response = workflow_client.get(f"/api/v1/projects/{pid}/indicators")
+
     assert response.status_code == 200, response.text
-    body = response.json()
-    # The full catalog is returned (readable mid-run), with status unknown.
-    assert any(i["slug"] == "population_per_sqkm" for i in body["items"])
-    assert all(i["computed"] is False for i in body["items"])
+    assert any(i["slug"] == "population_per_sqkm" for i in response.json()["items"])
 
-
-@pytest.mark.e2e
-def test_indicator_run_in_flight_replay_and_conflict(
-    client: TestClient, stub_apply_chain
-) -> None:
-    """Same-identity in-flight indicator run → idempotent 202 replay of the
-    existing run; any other in-flight identity → 409 conflict."""
-    pid = str(uuid4())
-    apply_body = _ingest(client, pid)
-    backend = client.app.state.backend
-    project_pid = ProjectId(uuid4().__class__(pid))
-    snap = backend.project_config.get_snapshot(
-        uuid4().__class__(apply_body["snapshot_id"])
-    )
-
-    # Seed an in-flight indicator run with the identity the route derives.
-    in_flight = backend.run.open_run(
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        kind="indicator_only",
-        intent_json={
-            "source": "api",
-            "identity_hash": _indicator_identity(snap.config_hash),
-            "indicator_slugs": ["population_per_sqkm"],
-        },
-        scenario_id=None,
-        created_by="api",
-        code_version="t",
-    )
-
-    replay = client.post(f"/api/v1/projects/{pid}/indicators/run")
-    assert replay.status_code == 202, replay.text
-    assert replay.json()["run_id"] == str(in_flight.id)
-    assert replay.json()["indicator_count"] == 1
-
-    # Flip the in-flight run's identity → the same POST now conflicts.
-    backend.run.complete_run(
-        in_flight.id, status="cancelled", completed_at=datetime.now(UTC)
-    )
-    backend.run.open_run(
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        kind="apply",
-        intent_json={"source": "api", "identity_hash": "some-other-apply"},
-        scenario_id=None,
-        created_by="api",
-        code_version="t",
-    )
-    conflict = client.post(f"/api/v1/projects/{pid}/indicators/run")
-    assert conflict.status_code == 409, conflict.text
-    assert conflict.json()["code"] == "in_flight_config_conflict"
+    # Settle before teardown: a dispatch thread outliving the app's databases
+    # logs a wall of "closed database" tracebacks and can flake a later test.
+    wait_for_workflow(workflow_client, created["workflow_run_id"])

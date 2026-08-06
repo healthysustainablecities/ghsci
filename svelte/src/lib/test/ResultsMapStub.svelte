@@ -6,12 +6,16 @@
 		pending = false,
 		metricLabel = '',
 		grain = '',
-		valueById = {}
+		valueById = {},
+		regionLoading = false,
+		visible = true
 	}: {
 		pending?: boolean;
 		metricLabel?: string;
 		grain?: string;
 		valueById?: Record<string, number>;
+		regionLoading?: boolean;
+		visible?: boolean;
 	} = $props();
 </script>
 
@@ -21,4 +25,6 @@
 	data-metric-label={metricLabel}
 	data-grain={grain}
 	data-value-count={Object.keys(valueById).length}
+	data-region-loading={regionLoading ? 'true' : 'false'}
+	data-visible={visible ? 'true' : 'false'}
 ></div>

@@ -73,6 +73,9 @@ class TaskWrite(BaseModel):
     node_ref: str
     depends_on_task_ids: list[TaskId] = []
     status: TaskStatus = "pending"
+    required: bool = True
+    """Whether phase success depends on this task (ADR D6). Optional tasks
+    that fail become warnings on a succeeded phase, not phase failures."""
 
 
 class TaskProgressWriter(Protocol):
@@ -118,13 +121,20 @@ class TaskProgressWriter(Protocol):
         all reach ``succeeded``)."""
         ...
 
+    def list_for_run(self, run_id: RunId) -> list[TaskRow]:
+        """All tasks for a run, ordered by ``created_at`` ASC.
+
+        On the progress surface rather than only on the full repository
+        because the crash path drives it: when a worker dies without reporting,
+        the supervisor enumerates the run's tasks to fail whatever was still in
+        flight. Declaring it here is what makes a progress backend that cannot
+        answer a type error rather than a swallowed ``AttributeError``.
+        """
+        ...
+
 
 class TaskRepository(TaskProgressWriter, Protocol):
     """Lifecycle for the global ``tasks`` table."""
-
-    def list_for_run(self, run_id: RunId) -> list[TaskRow]:
-        """All tasks for a run, ordered by ``created_at`` ASC."""
-        ...
 
     def reconcile_orphaned(self) -> int:
         """Flip every ``pending``/``ready``/``running`` task to

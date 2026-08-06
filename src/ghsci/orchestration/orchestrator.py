@@ -1,13 +1,18 @@
-"""Sequential in-process orchestrator.
+"""In-process orchestrator: sequential loader chain + parallel indicator phase.
 
-Per ``12_ORCHESTRATION.md`` "Execution semantics". Slice 1 ships the
-minimum-viable dispatch path:
+Per ``12_ORCHESTRATION.md`` "Execution semantics":
 
 1. ``open_run`` writes a ``pending`` row, builds the DAG, persists
    the ``tasks`` rows, marks the run ``running``.
 2. ``dispatch`` walks loaders in topological order via the existing
-   ``LoaderRunner`` (preserving its upstream-result sharing), then
-   computes each indicator via ``IndicatorWorker``.
+   ``LoaderRunner`` (preserving its upstream-result sharing), then runs the
+   indicator phase over a bounded thread pool with ready-set scheduling
+   (``_dispatch_indicators`` — ``deployment.executor.indicator_workers`` wide;
+   1 = sequential). Threads are the right pool here, not processes: kernels
+   are native-heavy (rustworkx/geopandas release the GIL for the hot parts)
+   and share one read-only network graph, while the per-project DuckDB file
+   allows a single writer process — its ``ThreadSafeConnection`` serializes
+   statements across threads.
 3. Each task row is transitioned through ``ready → running →
    succeeded|failed``. The cross-DB ``ingestion_run_id`` /
    ``indicator_result_set_id`` is recorded on the matching task row
@@ -23,25 +28,29 @@ minimum-viable dispatch path:
    loader failure skips the whole indicator phase.
 
 Deferred (per ``12_ORCHESTRATION.md`` and the M6 slice plan):
-- asyncio + ProcessPoolExecutor worker pools (slice 5+)
-- SSE event emission (slice 3)
-- Cooperative cancellation token (slice 3)
 - Duplicate-run guard at task dispatch / resume-after-failure (slice 4)
-- OpenLineage emission (slice 5)
 - Per-task ``is_critical`` (slice 4 alongside resume drills)
 """
 
 from __future__ import annotations
 
+import concurrent.futures as _cf
+import graphlib
 import logging
+from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
-from ghsci.orchestration.dag import ApplyDagPlan, build_apply_dag
+from ghsci.orchestration.dag import (
+    ApplyDagPlan,
+    build_apply_dag,
+)
 from ghsci.orchestration.events import (
     OrchestrationEventBus,
     publish_run_status,
@@ -55,6 +64,11 @@ from ghsci.orchestration.lineage import (
     make_run_event,
 )
 from ghsci.orchestration.run_finalize import finalize_run
+from ghsci.redaction import Redactor
+from ghsci.storage.errors import (
+    DatabaseInvalidatedError,
+    OrchestrationInvariantError,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -63,7 +77,11 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
-from ghsci.storage.interfaces.backend import ProjectBackend, RunTaskBackend
+from ghsci.storage.interfaces.backend import (
+    OrchestrationProgressBackend,
+    ProjectBackend,
+)
+from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunRow, RunStatus
 
 _log = logging.getLogger("ghsci.orchestration")
@@ -81,19 +99,22 @@ class Orchestrator:
     def __init__(
         self,
         *,
-        global_backend: RunTaskBackend,
+        global_backend: OrchestrationProgressBackend,
         project_backend: ProjectBackend,
         project_id: ProjectId,
         config_snapshot_id: ConfigSnapshotId,
         scratch_dir: Path,
         artifact_dir: Path | None = None,
         cache_dir: Path | None = None,
+        cache_enabled: bool = True,
         code_version: str,
         loader_classes: list[type],
         indicator_slugs: list[str],
         sources: dict[str, DataSourceId],
         params_by_role: dict[str, dict[str, Any]] | None = None,
         params_by_slug: dict[str, dict[str, Any]] | None = None,
+        disabled_slugs: set[str] | None = None,
+        indicator_max_workers: int = 1,
         scenario_id: ScenarioId | None = None,
         network_mode: str | None = None,
         created_by: str = "api",
@@ -102,7 +123,43 @@ class Orchestrator:
         lineage_emitter: LineageEmitter | None = None,
         cleanup_paths_on_terminal: list[Path] | None = None,
         force_refresh: bool = False,
+        pmtiles_enabled: bool = False,
+        tippecanoe_path: str = "tippecanoe",
+        pmtiles_timeout_s: int = 600,
+        envelope_factory: FailureEnvelopeFactory | None = None,
+        on_project_database_invalidated: Callable[[], None] | None = None,
+        completed_task_keys: set[str] | None = None,
     ) -> None:
+        self._envelope_factory = envelope_factory or FailureEnvelopeFactory(
+            redactor=Redactor(scratch_dir),
+            runtime_manifest=dict,
+        )
+        """Builds a ``FailureEnvelope`` at each ``except`` site. Defaulted so
+        existing callers keep working; production injects one carrying the real
+        redactor, runtime manifest and diagnostics log URI."""
+        self._on_project_database_invalidated = on_project_database_invalidated
+        """Called once, AFTER the run is finalized, when the project database was
+        invalidated.
+
+        The orchestrator cannot evict the poisoned handle itself: it holds the
+        narrow progress backend and the project backend, never the owning
+        ``GlobalBackend`` that caches per-project connections. This matters for
+        in-process runs (``indicator_computation``, ``report_generation``) which share the
+        API's cached connection — without eviction, one failed run leaves every
+        later read for that project failing until the API restarts."""
+        self._db_invalidated = False
+        """Set when a fatal invalidated the project database, in either phase.
+        Drives fail-stop and the post-finalization eviction callback."""
+        self._completed_task_keys = completed_task_keys or set()
+        """node_refs of tasks a previous attempt durably completed. A resumed
+        task's row is immutable here: it re-executes only to rebuild in-memory
+        state, and no dispatch outcome may rewrite it."""
+        self._resumed_task_ids: set[TaskId] = set()
+        """Task ids of ``_completed_task_keys``, resolved once the plan exists.
+        The single filter every terminal write path checks."""
+        self._failure_envelopes: list[FailureEnvelope] = []
+        """Envelopes recorded this run. Persisted as incidents once the incident
+        ports land; already load-bearing for the ``_complete`` invariant."""
         self._global = global_backend
         self._project = project_backend
         self._project_id = project_id
@@ -117,8 +174,14 @@ class Orchestrator:
         self._cache_dir = cache_dir
         """Cross-project durable cache root (``deployment.cache.dir``), threaded
         to ``LoaderRunner.cache_dir`` for Tier-1 source downloads."""
+        self._cache_enabled = cache_enabled
+        """``deployment.cache.enabled`` — threaded to ``LoaderRunner`` → the osmnx
+        cache kill switch."""
         self._force_refresh = force_refresh
         """Per-apply 'refresh sources' intent — see ``LoaderRunner.force_refresh``."""
+        self._pmtiles_enabled = pmtiles_enabled
+        self._tippecanoe_path = tippecanoe_path
+        self._pmtiles_timeout_s = pmtiles_timeout_s
         """Durable per-project artifact root, threaded into
         ``LoaderRunner.artifact_dir`` so loaders that produce
         durable side-artifacts referenced from canonical rows
@@ -139,6 +202,17 @@ class Orchestrator:
         # density buffer / destination criteria) reach its kernel. Empty for
         # indicators with no project overrides → spec-default params.
         self._params_by_slug = params_by_slug or {}
+        # ``indicators.disabled`` for this run — folded into the resolver's
+        # ``unavailable_upstreams`` so a disabled producer's frozen prior
+        # result_set is never consumed (optional inputs fall back to the
+        # absent container instead).
+        self._disabled_slugs = disabled_slugs or set()
+        # Indicator-phase thread-pool width (``deployment.executor.
+        # indicator_workers`` in production; 1 = sequential). Kernels run
+        # concurrently; project-DB statements stay serialized by
+        # ``ThreadSafeConnection``, and the ready-set scheduler only submits a
+        # slug once every ``IndicatorResultInput`` dependency is terminal.
+        self._indicator_max_workers = max(1, indicator_max_workers)
         self._scenario_id = scenario_id
         self._network_mode = network_mode
         self._created_by = created_by
@@ -189,12 +263,12 @@ class Orchestrator:
         pair with ``dispatch()`` from a background thread."""
         if run_row is None:
             # Self-opened rows (tests / run()) derive the kind from the
-            # phases: no loaders + indicators only = an indicator_only run.
+            # phases: no loaders + indicators only = an indicator_computation run.
             # Production passes a pre-opened row with the kind already set.
             self_kind: Any = (
-                "indicator_only"
+                "indicator_computation"
                 if not self._loader_classes and self._indicator_slugs
-                else "apply"
+                else "data_preparation"
             )
             run_row = self._global.run.open_run(
                 project_id=self._project_id,
@@ -251,6 +325,9 @@ class Orchestrator:
             )
             raise
         self._plan = plan
+        self._resumed_task_ids = {
+            task.id for task in plan.tasks if task.node_ref in self._completed_task_keys
+        }
         self._run_id = run_row.id
         self._publish_run_status(running_row.id, "running")
         self._emit_lineage(RunState.START, running_row.id)
@@ -322,6 +399,11 @@ class Orchestrator:
             ),
         )
         self._cleanup_terminal_paths()
+        # AFTER the run is terminal and side-effects have run: evicting the
+        # poisoned handle earlier could pull the connection out from under work
+        # that is still settling.
+        if self._db_invalidated:
+            self._notify_database_invalidated()
         return self._global.run.get(run_id)
 
     def run(self) -> RunRow:
@@ -365,10 +447,11 @@ class Orchestrator:
             project_backend=self._project,
             project_id=self._project_id,
             config_snapshot_id=self._config_snapshot_id,
-            orchestrator_run_id=run_id,
+            phase_run_id=run_id,
             scratch_dir=self._scratch_dir_or_raise(),
             artifact_dir=self._artifact_root,
             cache_dir=self._cache_dir,
+            cache_enabled=self._cache_enabled,
             code_version=self._code_version,
             registry=loader_registry,
             force_refresh=self._force_refresh,
@@ -397,24 +480,32 @@ class Orchestrator:
                 break
 
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
+            # A relaunched phase keeps succeeded task rows. A resumed loader
+            # still runs through its idempotent/cache-aware adapter to rebuild
+            # the in-memory result map downstream loaders need, but its durable
+            # row is immutable: no dispatch outcome on THIS attempt — skip,
+            # failure, cancellation — may rewrite work that already completed.
+            resumed = tid in self._resumed_task_ids
 
             blocking = set(spec.upstream_loaders) & failed_roles
             if blocking:
-                # An upstream this loader depends on already failed — it
-                # cannot run. Mark it skipped and propagate the block to
-                # its own downstreams.
+                # An upstream this loader depends on failed on this attempt —
+                # it cannot (re-)run, so its in-memory result is unavailable
+                # and its own downstreams must block too.
                 loader_failed = True
                 any_failed = True
                 failed_roles.add(spec.integration_role)
-                self._complete(
-                    tid,
-                    "skipped",
-                    error=f"upstream task failed: {sorted(blocking)}",
-                )
+                if not resumed:
+                    self._complete(
+                        tid,
+                        "skipped",
+                        error=f"upstream task failed: {sorted(blocking)}",
+                    )
                 continue
 
-            self._transition_ready(tid)
-            self._mark_running(tid)
+            if not resumed:
+                self._transition_ready(tid)
+                self._mark_running(tid)
             try:
                 loader_results = runner.run_one(
                     cls,
@@ -423,14 +514,53 @@ class Orchestrator:
                     params_by_role=self._params_by_role,
                 )
                 result = loader_results[spec.integration_role]
-                self._complete(
-                    tid, "succeeded", ingestion_run_id=result.ingestion_run_id
+                if not resumed:
+                    self._complete(
+                        tid, "succeeded", ingestion_run_id=result.ingestion_run_id
+                    )
+            except DatabaseInvalidatedError as exc:
+                # FAIL-STOP. Unlike an ordinary loader failure below, nothing
+                # downstream can run: the project database is dead, so every
+                # remaining loader would fail identically on the same dead
+                # connection and bury the one root cause under N copies of its
+                # consequences. Stop dispatching and skip the rest.
+                loader_failed = True
+                any_failed = True
+                self._db_invalidated = True
+                failed_roles.add(spec.integration_role)
+                failure = self._envelope(
+                    exc,
+                    component=f"loader.{spec.integration_role}",
+                    operation="execute",
+                    role="invalidation_root",
                 )
+                if not resumed:
+                    self._complete(
+                        tid, "failed", error=failure.technical_summary, failure=failure
+                    )
+                # ``idx + 1``, not ``idx``: this task is already terminal from
+                # the _complete above (the cancellation path at the top of the
+                # loop uses ``idx`` because there it has NOT been completed).
+                self._cancel_remaining(
+                    plan.loader_task_ids[idx + 1 :],
+                    error=(
+                        "project database invalidated by a fatal error; "
+                        "remaining loaders not attempted"
+                    ),
+                    terminal_status="skipped",
+                )
+                break
             except Exception as exc:
                 loader_failed = True
                 any_failed = True
                 failed_roles.add(spec.integration_role)
-                self._complete(tid, "failed", error=str(exc))
+                failure = self._envelope(
+                    exc,
+                    component=f"loader.{spec.integration_role}",
+                    operation="execute",
+                )
+                if not resumed:
+                    self._complete(tid, "failed", error=str(exc), failure=failure)
                 # Do NOT break — independent loaders downstream in the
                 # iteration may still be runnable. Their own ``blocking``
                 # check decides whether they skip.
@@ -454,6 +584,30 @@ class Orchestrator:
             )
             return "failed"
 
+        # Build-plane publication: after every successful ingest chain, stream
+        # heavy layers to versioned PMTiles once. Serving-artifact failure does
+        # not invalidate canonical data; the API retains its dynamic MVT
+        # fallback and the failure is explicit in structured logs.
+        if plan.loader_classes and self._pmtiles_enabled and self._artifact_root:
+            from ghsci.spatial.pmtiles import (
+                TippecanoeUnavailableError,
+                materialize_pmtiles,
+            )
+
+            try:
+                materialize_pmtiles(
+                    project_backend=self._project,
+                    artifact_root=self._artifact_root,
+                    data_generation=str(run_id),
+                    tippecanoe_path=self._tippecanoe_path,
+                    timeout_s=self._pmtiles_timeout_s,
+                )
+            except TippecanoeUnavailableError:
+                _log.warning(
+                    "PMTiles materialization skipped: tippecanoe is unavailable",
+                    exc_info=True,
+                )
+
         worker = IndicatorWorker(
             project_backend=self._project,
             project_id=self._project_id,
@@ -463,30 +617,11 @@ class Orchestrator:
             code_version=self._code_version,
         )
 
-        indicators_succeeded = 0
-        for idx, (slug, tid) in enumerate(
-            zip(plan.indicator_slugs, plan.indicator_task_ids, strict=True)
-        ):
-            if self._is_cancelled(run_id):
-                cancelled = True
-                self._cancel_remaining(plan.indicator_task_ids[idx:])
-                break
-
-            self._transition_ready(tid)
-            self._mark_running(tid)
-            try:
-                rs = worker.run_indicator(
-                    slug,
-                    task_id=tid,
-                    scenario_id=self._scenario_id,
-                    network_mode=self._network_mode,
-                    parameters_json=self._params_by_slug.get(slug),
-                )
-                self._complete(tid, "succeeded", indicator_result_set_id=rs.id)
-                indicators_succeeded += 1
-            except Exception as exc:
-                any_failed = True
-                self._complete(tid, "failed", error=str(exc))
+        indicators_succeeded, indicators_failed, cancelled = self._dispatch_indicators(
+            run_id, plan, worker
+        )
+        if indicators_failed:
+            any_failed = True
 
         if cancelled:
             return "cancelled"
@@ -498,6 +633,277 @@ class Orchestrator:
                 return "failed"
             return "partial_success"
         return "succeeded"
+
+    @staticmethod
+    def _planned_indicator_edges(plan: ApplyDagPlan) -> dict[str, list[str]]:
+        """The indicator graph, taken from the plan's own dependency edges.
+
+        Deliberately NOT ``result_dependency_slugs(slug)``, which this used to
+        call. That is a lookup against the *live* registry, so the scheduler
+        answered "what depends on what" with today's code rather than with the
+        graph the run was planned from — while ``depends_on_task_ids``, written
+        at plan time and persisted, was never read back (ADR 0003 D5).
+
+        These are the same edge values that ``bulk_insert_tasks`` wrote, so this
+        is the planned graph in both the fresh and the resumed case. Reading
+        them back from the database instead would be stricter still, but
+        ``OrchestrationProgressBackend.task`` is a write-only port on purpose —
+        the worker runs this orchestrator against an in-memory stand-in with no
+        global database to query. Recomputing the frontier from stored rows is
+        P6's recovery work, where the reader exists.
+
+        Only indicator-to-indicator edges are returned. A task's dependency list
+        also names every loader task, but the loader phase has finished by the
+        time this runs, so those would be constraints on nodes the sorter does
+        not contain.
+        """
+
+        rows = [t for t in plan.tasks if t.kind == "indicator_compute"]
+        slug_by_id = {str(row.id): row.node_ref for row in rows}
+        return {
+            row.node_ref: sorted(
+                slug_by_id[str(dep)]
+                for dep in row.depends_on_task_ids
+                if str(dep) in slug_by_id
+            )
+            for row in rows
+        }
+
+    def _dispatch_indicators(
+        self, run_id: RunId, plan: ApplyDagPlan, worker: IndicatorWorker
+    ) -> tuple[int, bool, bool]:
+        """Indicator phase: ready-set scheduling over a bounded thread pool.
+
+        Returns ``(succeeded_count, any_failed, cancelled)``.
+
+        - **Ordering**: ``graphlib.TopologicalSorter`` releases a slug only when
+          every ``IndicatorResultInput`` dependency scheduled in this run is
+          terminal — so a consumer's ``unavailable_upstreams`` snapshot at
+          submission is final for its own dependencies, and independent slugs
+          run concurrently (up to ``indicator_max_workers``).
+        - **Threading model**: worker threads run ONLY ``worker.run_indicator``
+          (the project backend is a per-thread-cursor ``ThreadSafeConnection``;
+          statements serialize, kernels parallelize). Every task-row transition
+          + SSE publish stays on this dispatch thread.
+        - **Failure cascade**: a failed/skipped slug blocks its dependents
+          (required AND optional edges — scheduled-and-failed is an incident,
+          not the "absent" case optionality models). Disabled deps do NOT block
+          (the planner schedules optional consumers for the absent-fallback);
+          they are enforced by the resolver's ``unavailable_upstreams``.
+        - **Cancellation**: polled between scheduling steps (the per-task
+          boundary, same budget as sequential dispatch). In-flight kernels
+          finish and their outcomes are recorded truthfully; never-submitted
+          tasks transition to ``cancelled``.
+        """
+        tid_by_slug = dict(
+            zip(plan.indicator_slugs, plan.indicator_task_ids, strict=True)
+        )
+
+        planned_edges = self._planned_indicator_edges(plan)
+        sorter: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter()
+        for slug, dependencies in planned_edges.items():
+            sorter.add(slug, *dependencies)
+        sorter.prepare()
+
+        max_workers = max(
+            1, min(self._indicator_max_workers, len(plan.indicator_slugs) or 1)
+        )
+
+        succeeded = 0
+        any_failed = False
+        cancelled = False
+        failed_slugs: set[str] = set()
+        terminal: set[str] = set()
+        ready: deque[str] = deque()
+        in_flight: dict[_cf.Future[Any], str] = {}
+
+        def _settle(fut: _cf.Future[Any], slug: str) -> None:
+            """Record one finished future's outcome (dispatch thread only)."""
+            nonlocal succeeded, any_failed
+            try:
+                rs = fut.result()
+                self._complete(
+                    tid_by_slug[slug], "succeeded", indicator_result_set_id=rs.id
+                )
+                succeeded += 1
+            except DatabaseInvalidatedError as exc:
+                any_failed = True
+                failed_slugs.add(slug)
+                # Three-way, so exactly ONE fatal exists per run while every
+                # genuinely failed task still gets a record. The first task to
+                # hit the invalidation is the root; later in-flight tasks are
+                # hitting the SAME dead connection, so they are consequences —
+                # filing them as fatals too would leave the run with several
+                # equally-plausible root causes.
+                role: FailureRole = (
+                    "invalidation_consequence"
+                    if self._db_invalidated
+                    else "invalidation_root"
+                )
+                self._db_invalidated = True
+                failure = self._envelope(
+                    exc,
+                    component=f"indicator.{slug}",
+                    operation="compute",
+                    role=role,
+                )
+                self._complete(
+                    tid_by_slug[slug],
+                    "failed",
+                    error=failure.technical_summary,
+                    failure=failure,
+                )
+            except Exception as exc:  # noqa: BLE001 — task-scoped failure
+                any_failed = True
+                failed_slugs.add(slug)
+                failure = self._envelope(
+                    exc, component=f"indicator.{slug}", operation="compute"
+                )
+                self._complete(
+                    tid_by_slug[slug], "failed", error=str(exc), failure=failure
+                )
+            terminal.add(slug)
+            sorter.done(slug)
+
+        with _cf.ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="indicator"
+        ) as pool:
+            while sorter.is_active() or ready or in_flight:
+                if self._is_cancelled(run_id):
+                    cancelled = True
+                    break
+                if self._db_invalidated:
+                    # Stop SCHEDULING, but fall through to the drain below
+                    # rather than cancelling in-flight futures: they hold the
+                    # serialization lock and are executing native work, so
+                    # yanking them is both impossible and unsafe. They settle
+                    # normally and classify as consequences.
+                    break
+                ready.extend(sorter.get_ready())
+                while ready and len(in_flight) < max_workers:
+                    slug = ready.popleft()
+                    if slug in self._completed_task_keys:
+                        succeeded += 1
+                        terminal.add(slug)
+                        sorter.done(slug)
+                        continue
+                    # The planned graph, not the live registry — the same
+                    # source the sorter was built from. Asking the registry
+                    # here could skip a slug whose edge does not exist in
+                    # this run's plan, or run one whose edge does.
+                    blocking = set(planned_edges.get(slug, ())) & failed_slugs
+                    if blocking:
+                        any_failed = True
+                        failed_slugs.add(slug)
+                        terminal.add(slug)
+                        self._complete(
+                            tid_by_slug[slug],
+                            "skipped",
+                            error=(f"upstream indicator failed: {sorted(blocking)}"),
+                        )
+                        sorter.done(slug)
+                        continue
+                    tid = tid_by_slug[slug]
+                    self._transition_ready(tid)
+                    self._mark_running(tid)
+                    # Snapshot is final for THIS slug: all its in-run deps are
+                    # already terminal (the sorter released it), so later
+                    # failures of unrelated slugs can't affect it.
+                    unavailable = set(self._disabled_slugs | failed_slugs)
+                    in_flight[
+                        pool.submit(
+                            worker.run_indicator,
+                            slug,
+                            task_id=tid,
+                            scenario_id=self._scenario_id,
+                            network_mode=self._network_mode,
+                            parameters_json=self._params_by_slug.get(slug),
+                            unavailable_upstreams=unavailable,
+                        )
+                    ] = slug
+                if not in_flight:
+                    # Nothing running and nothing queued. That is the end of the
+                    # graph only if the sorter agrees: a whole generation can
+                    # resolve WITHOUT dispatching — every slug in it already
+                    # completed on a previous attempt (``completed_task_keys``)
+                    # or was skipped by a failed upstream — and ``sorter.done``
+                    # has just released that generation's dependents. Reading
+                    # the empty deque as "finished" left those dependents
+                    # unscheduled and their task rows non-terminal while the run
+                    # still aggregated to succeeded.
+                    if not ready and not sorter.is_active():
+                        break
+                    continue
+                done, _ = _cf.wait(set(in_flight), return_when=_cf.FIRST_COMPLETED)
+                for fut in done:
+                    _settle(fut, in_flight.pop(fut))
+
+            # Drain: submitted kernels are all actively running (submission is
+            # capacity-bounded), so let them finish and record their outcomes.
+            for fut, slug in list(in_flight.items()):
+                _settle(fut, slug)
+            in_flight.clear()
+
+        if cancelled:
+            self._cancel_remaining(
+                [
+                    tid_by_slug[slug]
+                    for slug in plan.indicator_slugs
+                    if slug not in terminal
+                ]
+            )
+        elif self._db_invalidated:
+            # Never-scheduled tasks are `skipped` with NO incident: they are an
+            # effect of the fatal, not failures in their own right, and filing
+            # incidents for them would bury the root cause again by a different
+            # route.
+            self._cancel_remaining(
+                [
+                    tid_by_slug[slug]
+                    for slug in plan.indicator_slugs
+                    if slug not in terminal
+                ],
+                error=(
+                    "project database invalidated by a fatal error; "
+                    "remaining indicators not attempted"
+                ),
+                terminal_status="skipped",
+            )
+        return succeeded, any_failed, cancelled
+
+    # ---- failure capture --------------------------------------------
+
+    def _envelope(
+        self,
+        exc: BaseException,
+        *,
+        component: str,
+        operation: str,
+        role: FailureRole = "default",
+    ) -> FailureEnvelope:
+        """Build the envelope while the exception is still live.
+
+        By the time a failure reaches ``_complete`` as ``str(exc)`` the type, the
+        stable error code, the cause chain and the traceback are all gone — so
+        this cannot be deferred to the completion call.
+        """
+        return self._envelope_factory.from_exception(
+            exc, component=component, operation=operation, role=role
+        )
+
+    def _notify_database_invalidated(self) -> None:
+        """Evict the poisoned cached handle, after finalization.
+
+        Deliberately last: doing it mid-flight would pull the connection out from
+        under an indicator future that still holds the serialization lock. A
+        callback failure is logged and never replaces the fatal being reported.
+        """
+        if self._on_project_database_invalidated is None:
+            return
+        try:
+            self._on_project_database_invalidated()
+        except Exception:  # noqa: BLE001
+            _log.exception("project-database eviction callback failed")
 
     # ---- helpers that emit SSE events on transitions ----------------
 
@@ -572,15 +978,43 @@ class Orchestrator:
         ingestion_run_id: Any = None,
         indicator_result_set_id: Any = None,
         error: str | None = None,
+        failure: FailureEnvelope | None = None,
     ) -> None:
-        row = self._global.task.complete_task(
-            tid,
-            status=status,
-            completed_at=datetime.now(UTC),
-            ingestion_run_id=ingestion_run_id,
-            indicator_result_set_id=indicator_result_set_id,
-            error=error,
-        )
+        if status == "failed" and failure is None:
+            # Raised, not asserted: `python -O` strips assertions, and an
+            # invariant that silently disappears in production is worse than no
+            # invariant. This is what stops a NEW failure path being added that
+            # quietly skips incident creation — the envelope must be built at
+            # the `except` site, where the exception is still live.
+            raise OrchestrationInvariantError(
+                "a task marked 'failed' must carry a FailureEnvelope",
+                context={"task_id": str(tid)},
+            )
+        if failure is not None:
+            self._failure_envelopes.append(failure)
+            # ONE transaction for the incident and the terminal state. Composing
+            # them here as two calls would let a crash in between leave a failed
+            # task nobody can explain, or an incident whose run still looks in
+            # flight — which is the whole reason this is a backend port rather
+            # than two orchestrator calls.
+            row = self._global.complete_task_with_incident(
+                tid,
+                failure=failure,
+                status=status,
+                completed_at=datetime.now(UTC),
+                ingestion_run_id=ingestion_run_id,
+                indicator_result_set_id=indicator_result_set_id,
+                error=error,
+            )
+        else:
+            row = self._global.task.complete_task(
+                tid,
+                status=status,
+                completed_at=datetime.now(UTC),
+                ingestion_run_id=ingestion_run_id,
+                indicator_result_set_id=indicator_result_set_id,
+                error=error,
+            )
         # Record only genuine failures (the exceptions), not cascade "skipped"
         # tasks — those are effects, not the reason. Feeds ``_failure_summary``.
         if status == "failed" and error:
@@ -611,8 +1045,14 @@ class Orchestrator:
     ) -> None:
         """Mark ``task_ids`` cancelled (default) or skipped (used
         when an upstream failure cascades). Each transition emits
-        a task_status event so SSE consumers see the cascade."""
+        a task_status event so SSE consumers see the cascade.
+
+        Resumed tasks are exempt: their rows are durably succeeded from a
+        previous attempt, and a cascade on THIS attempt says nothing about
+        work that already completed."""
         for tid in task_ids:
+            if tid in self._resumed_task_ids:
+                continue
             self._complete(
                 tid,
                 terminal_status,

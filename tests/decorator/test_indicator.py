@@ -336,6 +336,35 @@ def test_weighted_mean_weight_input_must_be_observation() -> None:
 
 
 @pytest.mark.decorator
+def test_weighted_mean_weight_input_requires_feature_type_slug() -> None:
+    """The weighted-mean join needs the weight observations' feature type;
+    catching a missing ``feature_type_slug`` at authoring (import) beats the
+    former compute-time worker error."""
+    with pytest.raises(IndicatorDefinitionError, match="feature_type_slug"):
+
+        @indicator(
+            slug="rollup_weight_missing_type",
+            name="x",
+            computation_kind="composite",
+            result_grain="region",
+            value_type="numeric",
+            inputs={
+                "cell_value": IndicatorResultInput(
+                    dependency_indicator_slug="sp_x_score",
+                    grouped_by="region",
+                    aggregation="weighted_mean",
+                    weight_input="cell_population",
+                ),
+                "cell_population": ObservationInput(
+                    attribute_key="population_total",
+                ),
+            },
+        )
+        def _kernel(ctx: Any, inputs: Any, params: Any) -> Any:  # pragma: no cover
+            return iter([])
+
+
+@pytest.mark.decorator
 def test_weighted_mean_with_valid_observation_weight_is_accepted() -> None:
     @indicator(
         slug="rollup_valid_weight",

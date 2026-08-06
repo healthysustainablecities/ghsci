@@ -1,0 +1,222 @@
+"""Tier 5 — ``GET …/layers`` keeps serving the previous build during a rebuild.
+
+A data-preparation phase holds the per-project DB in a subprocess, so the route
+cannot build a manifest while one is in flight. It used to answer ``layers: []``
+for the phase's whole duration, which emptied the Analysis map for minutes at a
+time.
+
+The previous generation is still whole on disk — its tiles and files are only
+replaced when the phase publishes a new version — and the MATERIALIZED manifest
+is a global-DB read that never touches the locked project database. So it is
+served, flagged ``pipeline_running``.
+
+Why this is safe to show mid-replacement while the indicator catalog is not: the
+manifest is keyed by BUILD VERSION, one coherent snapshot of one generation. The
+catalog's computed flags are a per-slug frontier, and showing that mid-run mixes
+two generations.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api import create_app
+from ghsci.api.layers_service import (
+    LayerManifestEntry,
+    LayersManifestResponse,
+    manifest_schema_version,
+)
+from ghsci.api.map_generation import MapGeneration
+from ghsci.storage.duckdb import DuckdbBackend
+from ghsci.storage.ids import ProjectId
+from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    open_running_data_preparation,
+)
+
+NOW = datetime.now(UTC)
+
+
+@contextmanager
+def _seeded(tmp_path: Path) -> Iterator[tuple[TestClient, DuckdbBackend, ProjectId]]:
+    with duckdb_backend(tmp_path) as backend:
+        client = TestClient(attach_workflow_plane(create_app(backend), tmp_path))
+        pid = ProjectId(uuid4())
+        cfg = make_project_config()
+        backend.project_config.save_intent(pid, cfg)
+        yield client, backend, pid
+
+
+def _publish_prior_build(
+    client: TestClient, backend: DuckdbBackend, pid: ProjectId
+) -> str:
+    """A previously completed data preparation, published — i.e. the project has
+    a current map generation. Returns its version token."""
+    from ghsci.storage.interfaces.workflow import (
+        PhaseOutputRow,
+        PhaseRunRow,
+        WorkflowRunRow,
+    )
+
+    plane = client.app.state.control_plane  # type: ignore[attr-defined]
+    # The control plane keeps its own project + snapshot rows, and `workflow_runs`
+    # has real FKs onto both — unlike the DuckDB tier, which had to drop its FKs.
+    # The generation resolver still reads the snapshot's config hash from the
+    # DuckDB backend, so it has to exist in BOTH stores under one id.
+    plane.project_config.save_draft(pid, name="x", codename="x", config={})
+    snapshot = backend.project_config.create_snapshot(
+        pid, make_project_config(), source="api", code_version="t"
+    )
+    plane.project_config.mirror_snapshot(snapshot)
+    workflow = plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=str(pid),
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase="data_preparation",
+            force=False,
+            stop_after_phase=False,
+            status="succeeded",
+            config_snapshot_id=str(snapshot.id),
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="t",
+            code_version="t",
+            trace_context=None,
+            created_at=NOW,
+        )
+    )
+    phase = PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=workflow.id,
+        phase_key="data_preparation",
+        phase_version=1,
+        position=100,
+        status="succeeded",
+        created_at=NOW,
+    )
+    plane.workflow.create_phases([phase])
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=str(uuid4()),
+            project_id=str(pid),
+            scenario_id=None,
+            scenario_key="",
+            phase_key="data_preparation",
+            phase_version=1,
+            generation=1,
+            phase_run_id=phase.id,
+            input_fingerprint="fp",
+            created_at=NOW,
+        ),
+        invalidates=[],
+        now=NOW,
+    )
+    return MapGeneration(
+        config_hash=str(snapshot.config_hash),
+        apply_run_id=UUID(phase.id),
+        schema_version=manifest_schema_version(),
+    ).version
+
+
+def _materialized_blob(pid: ProjectId, version: str) -> dict[str, Any]:
+    """What ``put`` stores in production — a full, schema-valid dump. The read
+    path validates cached blobs against the current schema, so a minimal fixture
+    would be silently rejected and the test would pass for the wrong reason."""
+    return LayersManifestResponse(
+        project_id=str(pid),
+        version=version,
+        has_data=True,
+        layers=[
+            LayerManifestEntry(
+                type_slug="grid_cell",
+                name="Population",
+                transport="geojson",
+                count=42,
+                render_as="fill",
+                color="#6366f1",
+                z_index=20,
+                minzoom=0,
+                cluster=False,
+                default_visible=True,
+                scenario_aware=False,
+                choropleth_attribute="population_total",
+                geojson_url=f"/api/v1/projects/{pid}/layers/grid_cell/geojson",
+            )
+        ],
+    ).model_dump(mode="json")
+
+
+@pytest.mark.e2e
+def test_prior_generation_is_served_while_data_preparation_runs(
+    tmp_path: Path,
+) -> None:
+    with _seeded(tmp_path) as (client, backend, pid):
+        version = _publish_prior_build(client, backend, pid)
+        backend.project_layers_manifest.put(
+            project_id=pid,
+            version=version,
+            manifest_json=_materialized_blob(pid, version),
+        )
+        open_running_data_preparation(client.app.state.control_plane, pid)  # type: ignore[attr-defined]
+
+        body = client.get(f"/api/v1/projects/{pid}/layers").json()
+
+        # The map keeps its layers instead of emptying for the whole rebuild.
+        assert [layer["type_slug"] for layer in body["layers"]] == ["grid_cell"]
+        assert body["has_data"] is True
+        assert body["version"] == version
+        # …and is still honest about what is happening: a rebuild, not a compute.
+        assert body["pipeline_running"] is True
+        assert body["compute_running"] is False
+        assert body["data_state"] == "running"
+
+
+@pytest.mark.e2e
+def test_first_ever_run_has_nothing_to_serve(tmp_path: Path) -> None:
+    # No prior build → no cached manifest → the honest empty answer, unchanged.
+    # This is the documented ceiling: a first run cannot show layers it has not
+    # produced yet.
+    with _seeded(tmp_path) as (client, _backend, pid):
+        open_running_data_preparation(client.app.state.control_plane, pid)  # type: ignore[attr-defined]
+
+        body = client.get(f"/api/v1/projects/{pid}/layers").json()
+
+        assert body["layers"] == []
+        assert body["has_data"] is False
+        assert body["pipeline_running"] is True
+        assert body["data_state"] == "running"
+
+
+@pytest.mark.e2e
+def test_a_stale_cached_manifest_is_not_served(tmp_path: Path) -> None:
+    # The cache is keyed by build version precisely so a blob from a DIFFERENT
+    # generation can never be presented as this one. Without the version check
+    # the map would paint layers that no longer describe the project.
+    with _seeded(tmp_path) as (client, backend, pid):
+        version = _publish_prior_build(client, backend, pid)
+        stale = version.replace(version[-1], "0" if version[-1] != "0" else "1")
+        backend.project_layers_manifest.put(
+            project_id=pid, version=stale, manifest_json=_materialized_blob(pid, stale)
+        )
+        open_running_data_preparation(client.app.state.control_plane, pid)  # type: ignore[attr-defined]
+
+        body = client.get(f"/api/v1/projects/{pid}/layers").json()
+
+        assert body["layers"] == []
+        assert body["has_data"] is False

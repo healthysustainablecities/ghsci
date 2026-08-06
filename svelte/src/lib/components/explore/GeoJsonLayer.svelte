@@ -4,30 +4,47 @@
 	// toggled on (the parent {#if}s it), so the query is lazy by construction and
 	// its result stays cached for instant re-show.
 	import { GeoJSONSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
-	import { layerGeojsonQuery, type LayerManifestEntry } from '$lib/api/layers';
-	import { layerPaint } from './layerCatalog';
+	import { layerGeojsonQuery, layersManifestQuery, type LayerManifestEntry } from '$lib/api/layers';
+	import { layerPaint, layerFilter, displayedValues, resolveDisplayCutoff } from './layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
 
 	let { projectId, layer }: { projectId: string; layer: LayerManifestEntry } = $props();
 
+	// Skip the fetch while a SUBPROCESS holds the project DB — the geojson endpoint
+	// 409s for all of data preparation, so asking is guaranteed noise: three retries
+	// per visible layer that cannot succeed. Same reasoning as AoiLayer's `enabled`,
+	// but read here rather than threaded down as a prop, so every map that renders an
+	// input layer is covered without a caller having to remember.
+	//
+	// NOT `compute_running`: an indicator or report run computes IN PROCESS and shares
+	// the API's connection, so DuckDB MVCC serves these reads normally. Only the
+	// cross-process ingest locks the file.
+	//
+	// The manifest shares this query's cache key with the page's own, so this costs no
+	// request, and it polls every 2.5s while a run is live — the moment ingest ends the
+	// gate opens and the layer fetches itself.
+	const manifest = layersManifestQuery(() => projectId);
 	const features = layerGeojsonQuery(
 		() => projectId,
-		() => layer.type_slug
+		() => layer.type_slug,
+		() => !manifest.data?.pipeline_running
 	);
 
-	// A choropleth layer classifies CLIENT-side from the layer's global value
-	// distribution summary (`choropleth_stats.percentiles`) carried on the manifest —
-	// transport-agnostic, so geojson + MVT classify identically (the loaded geometry
-	// carries per-feature values only for the `step` paint + tooltip, not the global
-	// set). `layerPaint` builds the scale (method + class count + palette) the map
-	// paints — the SAME scale the legend derives from the same summary.
-	const values = $derived(layer.choropleth_stats?.percentiles ?? []);
+	// FILTER FIRST, THEN CLASSIFY. The display cutoff (per-layer policy + live config)
+	// is resolved ONCE and drives both twins: `displayedValues` filters the manifest's
+	// global value summary (`choropleth_stats.percentiles`) BEFORE classification, and
+	// `layerFilter` hides the same cells on the map — so the classified domain and the
+	// rendered domain always agree. Classification stays CLIENT-side + transport-agnostic
+	// (geojson + MVT classify identically). Reading the config reactively means editing
+	// the threshold re-classifies + re-filters live; the underlying data stays complete.
+	const cutoff = $derived(resolveDisplayCutoff(layer, projectStore.config));
+	const values = $derived(displayedValues(layer.choropleth_stats?.percentiles ?? [], cutoff));
 
-	// All paint comes from the shared `layerPaint` builder (the same derivation
-	// drives MvtLayer). Reading the reactive store inside the $derived means a
-	// preference change (palette / classification) re-applies on the map live
-	// (RawLayer diffs the paint object and calls setPaintProperty).
+	// All paint comes from the shared `layerPaint` builder (same derivation drives
+	// MvtLayer). It is FILTER-BLIND — it classifies whatever `values` it is handed.
 	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
+	const filter = $derived(layerFilter(layer, cutoff));
 </script>
 
 {#if features.data}
@@ -37,10 +54,15 @@
 		 controller hit-test exactly these layers (see layerCatalog.paintLayerIds). -->
 	<GeoJSONSource id={layer.type_slug} data={features.data} promoteId="_id">
 		{#if layer.render_as === 'fill'}
-			<FillLayer id={`${layer.type_slug}:fill`} paint={paint.choropleth?.fill ?? paint.fill.fill} />
+			<FillLayer
+				id={`${layer.type_slug}:fill`}
+				paint={paint.choropleth?.fill ?? paint.fill.fill}
+				{filter}
+			/>
 			<LineLayer
 				id={`${layer.type_slug}:outline`}
 				paint={paint.choropleth?.outline ?? paint.fill.outline}
+				{filter}
 			/>
 		{:else if layer.render_as === 'line'}
 			<LineLayer id={`${layer.type_slug}:line`} paint={paint.line} />

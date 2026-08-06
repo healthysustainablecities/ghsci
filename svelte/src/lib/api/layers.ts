@@ -6,7 +6,7 @@ import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
-import { problemMessage, unwrap } from '$lib/api/submit';
+import { unwrap } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
 // These mirror the backend response models 1:1, so source them from the generated
@@ -67,95 +67,3 @@ export function layerGeojsonQuery(
 }
 
 /** Terminal run statuses — once reached, polling stops. */
-export const RUN_TERMINAL = new Set(['succeeded', 'partial_success', 'failed', 'cancelled']);
-
-import { roleFromNodeRef, stepLabel } from '$lib/components/explore/pipelineSteps';
-
-/** One pipeline step in run order, for the Explore "building…" checklist. */
-export type RunStep = {
-	/** Loader role / indicator slug (the checklist key). */
-	key: string;
-	/** Friendly display name. */
-	label: string;
-	/** Task lifecycle status (pending / ready / running / succeeded / …). */
-	status: string;
-};
-
-/** What `runProgressQuery` resolves to: the run row (`RunResponse`) plus the
- *  client-derived active-step label + ordered step checklist. */
-export type RunProgress = components['schemas']['RunResponse'] & {
-	currentStep: string | null;
-	steps: RunStep[];
-};
-
-/** One failed step of a run — `runFailuresQuery`'s element type. */
-export type RunFailure = { step: string; error: string };
-
-/** Poll one run until terminal, exposing its task list as ordered steps. Drives
- *  the Explore "building…" progress. `enabled` only while `runId()` is set; stops
- *  polling once the run is terminal. Returns the run plus `currentStep` (the
- *  active step's label) and `steps` (the full ordered checklist). */
-export function runProgressQuery(runId: () => string | null) {
-	return createQuery(() => ({
-		queryKey: queryKeys.run(runId()),
-		enabled: browser && !!runId(),
-		refetchInterval: (query) => {
-			const status = query.state.data?.status;
-			return status && RUN_TERMINAL.has(status) ? false : 1500;
-		},
-		queryFn: async (): Promise<RunProgress> => {
-			const id = runId() as string;
-			const { data, error } = await api.GET('/api/v1/runs/{run_id}', {
-				params: { path: { run_id: id } }
-			});
-			if (error || !data) throw new Error(problemMessage(error));
-			// While running, fetch the task list for the per-step checklist + the
-			// active step's name. Tasks come back in run (topological) order.
-			let currentStep: string | null = null;
-			let steps: RunStep[] = [];
-			if (!RUN_TERMINAL.has(data.status)) {
-				const tasks = await api.GET('/api/v1/runs/{run_id}/tasks', {
-					params: { path: { run_id: id } }
-				});
-				const items = (tasks.data?.items ?? []) as Array<{
-					node_ref: string;
-					status: string;
-				}>;
-				steps = items.map((t) => {
-					const key = roleFromNodeRef(t.node_ref);
-					return { key, label: stepLabel(key), status: t.status };
-				});
-				const active = steps.find((s) => s.status === 'running');
-				if (active) currentStep = active.label;
-			}
-			return { ...data, currentStep, steps };
-		}
-	}));
-}
-
-/** A failed run's failing steps — powers the Explore "Build failed" detail. Fetches
- *  the run's tasks and returns the genuinely failed ones (not cascade "skipped"),
- *  each with a friendly step name + the exception message. Enabled only when a
- *  `runId` is given (the failed run); not polled (the run is terminal). */
-export function runFailuresQuery(runId: () => string | null) {
-	return createQuery(() => ({
-		queryKey: queryKeys.runFailures(runId()),
-		enabled: browser && !!runId(),
-		staleTime: 60_000,
-		queryFn: async (): Promise<RunFailure[]> => {
-			const id = runId() as string;
-			const { data, error } = await api.GET('/api/v1/runs/{run_id}/tasks', {
-				params: { path: { run_id: id } }
-			});
-			if (error || !data) throw new Error(problemMessage(error));
-			const items = (data.items ?? []) as Array<{
-				node_ref: string;
-				status: string;
-				error: string | null;
-			}>;
-			return items
-				.filter((t) => t.status === 'failed')
-				.map((t) => ({ step: stepLabel(roleFromNodeRef(t.node_ref)), error: t.error ?? 'failed' }));
-		}
-	}));
-}

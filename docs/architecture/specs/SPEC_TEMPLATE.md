@@ -10,7 +10,7 @@ A loader specification has two parts:
    loader's `@source_loader` decorator, its `*LoaderParams` model, and its
    `*Expectations` class. If they drift, CI fails.
 
-2. Eight prose sections (fixed order) that a human reads. The class is
+2. Seven prose sections (fixed order) that a human reads. The class is
    expected to mimic this prose closely: the decorator -> Identity,
    the params model -> Configuration parameters, `derive()` -> Behavior,
    the `ExpectationSet` -> Validation & expectations.
@@ -22,9 +22,9 @@ Front-matter rules (see specs/README.md for the rationale):
     every member exactly once.
   - `parameters_fields` = the field names of the `*LoaderParams` model.
   - `expectation_fields` = the field names of the `*Expectations` class,
-    including the four inherited from `ExpectationSet`
-    (`suite_failure_threshold`, `expected_min_features`,
-    `expected_min_observations`, `expected_min_relationships`).
+    including the three inherited from `ExpectationSet`
+    (`expected_min_features`, `expected_min_observations`,
+    `expected_min_relationships`).
 
 Spec-first / status convention:
   A spec MAY describe behavior that is not yet implemented (spec-first
@@ -39,7 +39,7 @@ Spec-first / status convention:
   and — if it adds a parameter — add the field to the model AND to this
   front matter in the same PR.
 
-Sections 1-8 are required. Sections 9-10 are OPTIONAL — include them when
+Sections 1-7 are required. Sections 9-10 are OPTIONAL — include them when
 the loader has a design decision worth recording or planned work to track.
 
 Delete this comment block in the real spec file.
@@ -60,7 +60,6 @@ parameters_fields: [feature_type_id, region_record_ref]
 expectation_set: ExampleExpectations
 expectation_fields:
   [
-    suite_failure_threshold,
     expected_min_features,
     expected_min_observations,
     expected_min_relationships,
@@ -110,22 +109,16 @@ Numbered steps describing what `derive()` (or the `raw_fetch` /
 The `*Expectations` gates and why each exists.
 
 - `expected_min_features` — …
-- `suite_failure_threshold` — …
 
 ## 6. Error conditions
 
 What the loader raises, and when. Name the exception types and the
 mis-configuration that triggers each.
 
-## 7. Legacy parity
+## 7. References
 
-How this loader maps to legacy GHSCI v0 behavior — YAML keys reproduced,
-parity knobs, and the modern-vs-legacy default. Omit if not applicable.
-
-## 8. References
-
-- [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
-- [`LOADER_CONFIGURATION.md`](../../LOADER_CONFIGURATION.md) — configuration recipes
+- [`05_DATA_PIPELINE.md`](../05_DATA_PIPELINE.md) — the loader contract
+- [`LOADER_CONFIGURATION.md`](../LOADER_CONFIGURATION.md) — configuration recipes
 - Other numbered architecture docs as relevant.
 
 ## 9. Design rationale & modularity

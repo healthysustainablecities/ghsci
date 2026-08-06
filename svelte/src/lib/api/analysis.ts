@@ -4,14 +4,13 @@ import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
 import { hasViewableResults, type IndicatorListItem } from '$lib/api/indicators';
-import { activeRun } from '$lib/stores/activeRun.svelte';
+import { workflowActivity } from '$lib/workflow/activity.svelte';
 import type { components } from '$lib/api/schema';
 
 // Generated from the backend Pydantic models (openapi-typescript) instead of
 // hand-typed mirrors, so the frontend types can't drift from the API contract.
 export type AnalysisState = components['schemas']['AnalysisState'];
 export type AnalysisComponentState = components['schemas']['AnalysisComponentState'];
-export type AnalysisRunResponse = components['schemas']['AnalysisRunResponse'];
 export type AnalysisStatus = AnalysisState['overall_status'];
 
 export function analysisStateQuery(projectId: () => string) {
@@ -19,7 +18,7 @@ export function analysisStateQuery(projectId: () => string) {
 		queryKey: queryKeys.analysisState(projectId()),
 		enabled: browser && !!projectId(),
 		staleTime: 15_000,
-		refetchInterval: activeRun.running ? 1500 : false,
+		refetchInterval: workflowActivity.running ? 1500 : false,
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/analysis/state', {
@@ -29,31 +28,48 @@ export function analysisStateQuery(projectId: () => string) {
 	}));
 }
 
-/** Reconcile the project toward `current`: launch the single next run needed
- *  (ingest if map layers are stale, else compute indicators). The server owns the
- *  ingest→indicator dependency rule; the client just tracks the returned run and
- *  re-invokes after a successful completion until `state.overall_status` is
- *  `current`. */
-export async function reconcileAnalysis(projectId: string, config: unknown) {
-	return api.POST('/api/v1/projects/{project_id}/analysis/run', {
-		params: { path: { project_id: projectId } },
-		body: config as never
-	});
+/** Whether a published phase output EXISTS and may be reasoned about.
+ *
+ * `running` counts as available so an unrelated phase (report generation, say)
+ * can keep reading the last published generation while it works. `stale`,
+ * `incomplete` and `failed` never leak stored artifacts into consumers.
+ *
+ * ⚠ This is NOT the test for "safe to paint". It used to be, on the argument
+ * that phase publication is atomic — but the indicator catalog does not read the
+ * published phase output, it reads committed result sets PER SLUG. Mid-run that
+ * listing is a mixture of the last generation and the one replacing it, so a
+ * selected metric's numbers can change under the user. Anything that renders an
+ * output must use {@link outputIsSettled} instead. */
+function outputIsAvailable(component: AnalysisComponentState | null | undefined): boolean {
+	return component?.status === 'current' || component?.status === 'running';
 }
 
-export function analysisNeedsUpdate(state: AnalysisState | null | undefined): boolean {
-	return !!state && state.overall_status !== 'current' && state.overall_status !== 'running';
+/** Whether a published output is settled: present AND not being replaced right
+ *  now. The rendering boundary — see the warning on {@link outputIsAvailable}. */
+export function outputIsSettled(component: AnalysisComponentState | null | undefined): boolean {
+	return component?.status === 'current';
 }
 
-/** Whether the Results view has something to show RIGHT NOW. Results exist only
- *  when a CURRENT indicator run produced renderable per-feature results: stale,
- *  missing, or in-progress verdicts mean "results are not there" — the nav entry
- *  locks and the /results route redirects to /indicators. Single definition shared
- *  by the top-bar nav gate, the Dashboard, and the Results page guard so they can
- *  never disagree on "is Results available". */
-export function resultsViewable(
+/** Whether indicator results exist for the current project (they may be mid-replacement). */
+export function resultsAvailable(
 	items: readonly IndicatorListItem[],
 	state: AnalysisState | null | undefined
 ): boolean {
-	return state?.results.status === 'current' && hasViewableResults(items);
+	return (
+		outputIsAvailable(state?.indicators) &&
+		outputIsAvailable(state?.results) &&
+		hasViewableResults(items)
+	);
+}
+
+/** Whether indicator results are safe to PAINT: one settled generation, whole. */
+export function resultsSettled(
+	items: readonly IndicatorListItem[],
+	state: AnalysisState | null | undefined
+): boolean {
+	return (
+		outputIsSettled(state?.indicators) &&
+		outputIsSettled(state?.results) &&
+		hasViewableResults(items)
+	);
 }

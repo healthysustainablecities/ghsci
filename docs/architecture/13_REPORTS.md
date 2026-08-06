@@ -2,6 +2,14 @@
 
 **Status: target design — not yet implemented (M12).** The `@report` decorator, the report registry, the renderers (`src/ghsci/reports/`), and report catalog-sync described below are **not built**. What exists today is scaffolding only: the `ReportRepository` storage interface (`src/ghsci/storage/interfaces/report.py`) and the `report_run` migration (`0008_reports.sql`). There is no `/reports` HTTP route. This document is the design those will follow; treat the code references below as the intended layout, not current files.
 
+> **There is no rendering dependency installed.** `matplotlib` was declared ahead
+> of this milestone and has been removed: nothing imported it, and it carried
+> ~90 MB (with fontTools, Pillow, contourpy, kiwisolver) into every container
+> image for a feature that does not exist. Its absence is not an oversight —
+> whichever PR renders the first figure adds the plotting library it actually
+> chooses, alongside whatever PDF/HTML renderer the format table below settles
+> on. Nothing here assumes matplotlib specifically.
+
 This document defines how GHSCI produces user-facing reports — multilingual policy reports, validation reports, comparison reports, spatial-distribution figures — without falling back to the procedural script pattern that produced them in the legacy codebase. Reports are treated as a **third kind of typed transformation** alongside loaders and indicators, sharing the same authoring discipline (Pydantic IDL, catalog sync, lineage).
 
 The architectural commitment: **reports are typed, declarative, and catalog-synced.** They are never "scripts that read indicator outputs and produce PDFs."
@@ -235,7 +243,7 @@ In an orchestrator-driven apply (`12_ORCHESTRATION.md`), reports are **leaf task
 
 Reports can also be re-triggered independently of a full apply:
 
-- `POST /api/v1/projects/{id}/reports/{slug}?language=en` returns a task id. The orchestrator creates a tiny single-task run of `kind='report_only'`. Inputs are read from current canonical state.
+- `POST /api/v1/projects/{id}/reports/{slug}?language=en` returns a task id. The orchestrator creates a tiny single-task run of `kind='report_generation'`. Inputs are read from current canonical state.
 
 ## Output kinds and rendering
 

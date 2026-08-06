@@ -46,6 +46,12 @@ Each tier has a clear cost/benefit and a clear bug class it catches. Higher tier
 
 **Cost:** small. Run on every commit. The dominant unit-test layer.
 
+Native geospatial unit tests may exercise a compact real-data fixture when a fabricated
+array cannot expose CRS, mask-band, scale/offset, or coverage-fraction behaviour. Those
+fixtures must cover the smallest heterogeneous window that makes the scientific oracle
+bite; production-scale throughput belongs in `tests/perf/`, not in every correctness
+case.
+
 ### Tier 3: Repository contract tests
 
 **Catches:** divergence between storage backends (DuckDB now, PostgreSQL later) — bugs where the same operation produces different behavior in different backends.
@@ -63,6 +69,10 @@ Each tier has a clear cost/benefit and a clear bug class it catches. Higher tier
 - Tests are SQL-agnostic — they use only repository methods.
 
 **Cost:** medium. Run in CI. Catches the highest-impact bugs (silent backend divergence) at the earliest possible point.
+
+CI runs Tier 3 concurrently with Tiers 1–2. Test tiers describe bug classes and fixture
+contracts, not a requirement to serialize independent jobs. Every gate must succeed
+before merge.
 
 ### Tier 4: Loader integration tests
 
@@ -122,6 +132,24 @@ Every test must be deterministic given fixed inputs. Sources of non-determinism 
 - Random sampling → seeded; the seed is part of the test parameters.
 - Tie-breaking in sort order → tests must specify ordering explicitly.
 - Concurrent task ordering → tests await all tasks and assert against the final state, not interleavings.
+
+### CI scheduling and timing
+
+- Parallel pytest suites use xdist work stealing. Native geospatial cases have a much
+  longer tail than pure tests, so the default static batching can leave hosted-runner
+  cores idle without increasing coverage.
+- Independent mandatory gates (Tiers 1–2, Tier 3, lint/type-check) start concurrently.
+  Labeled Tier 4 also starts concurrently; GitHub's aggregate required-check policy owns
+  the merge barrier.
+- Functional suites disable the pytest-benchmark plugin. Benchmarks run serially and only
+  through `make test-perf`.
+- Live-provider tests carry the `network` marker and are excluded from deterministic
+  Tier 4. `make test-network` runs them serially in a separate scheduled workflow, so an
+  upstream timeout reports provider health without masquerading as a code regression or
+  delaying every pull request.
+- CI writes JUnit timing data and reports the slowest tests. The every-commit critical-path
+  target is under 10 minutes; a 10-minute job timeout is the deadlock guard, not a runtime
+  allowance to consume routinely.
 
 ### Fingerprint-determinism check
 

@@ -16,6 +16,7 @@ from typing import Any, cast
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
+    FeatureAttributeInput,
     FeatureInput,
     IndicatorResultInput,
     ObservationInput,
@@ -47,6 +48,16 @@ class _ResolvedInput:
     ``relationships`` — an external input to the aggregation that is not the
     upstream result_set.
 
+    ``weight_multipliers`` carries the per-feature coverage multipliers behind a
+    ``weighted_mean`` whose ``weight_multiplier_input`` is set — each grid cell's
+    ``analysis_region_overlap_fraction``. It exists for exactly the same reason as
+    ``weight_observations``, and it is NOT optional: the multiplier alias is consumed
+    by the aggregation and skipped during resolution, so it never reaches
+    ``resolved_inputs`` on its own and would contribute nothing to the fingerprint.
+    Without it, re-deriving the overlap fractions — a boundary correction, a fix to the
+    fraction itself — would leave every population-weighted regional result frozen at
+    its old value. Kernel never sees these.
+
     ``upstream_result_set`` carries the upstream's result_set row (for
     ``IndicatorResultInput`` only) so its ``id``/``input_fingerprint`` flow into
     the downstream fingerprint.
@@ -55,6 +66,7 @@ class _ResolvedInput:
     data: Any
     relationships: list[Any] = field(default_factory=list)
     weight_observations: list[Any] = field(default_factory=list)
+    weight_multipliers: dict[Any, float | None] = field(default_factory=dict)
     upstream_result_set: Any | None = None
 
 
@@ -90,6 +102,7 @@ class InputResolver:
         *,
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
+        unavailable_upstreams: set[str] | None = None,
     ) -> dict[str, _ResolvedInput]:
         """Resolve every declared input through the project backend's repository
         ports.
@@ -100,7 +113,19 @@ class InputResolver:
         depth=1) and ``data`` becomes ``dict[parent_feature_id, list[Row]]``.
         Sidecar fields capture the relationship rows + upstream result_set so the
         fingerprint reflects them.
+
+        ``unavailable_upstreams`` is the run-scoped consistency invariant: slugs
+        whose result_sets must NOT be served this run — indicators the project
+        disabled plus indicators that failed/skipped earlier in the same run.
+        This is the single compute-path consumption point for upstream results,
+        so enforcing it here holds for any dispatcher (sequential, the future
+        parallel pool, direct worker calls). An unavailable *optional* dependency
+        resolves to the same empty fallback container as a never-ran one; an
+        unavailable *required* dependency raises (the planner/skip-cascade should
+        have prevented scheduling — consuming a frozen prior result would
+        silently mix data epochs).
         """
+        unavailable = unavailable_upstreams or set()
         # Slice 3: when an IndicatorResultInput declares
         # aggregation='weighted_mean' + weight_input=<alias>, the sibling
         # ObservationInput is consumed BY the weighted-mean aggregation (the SQL
@@ -114,227 +139,39 @@ class InputResolver:
             if (
                 isinstance(input_obj, IndicatorResultInput)
                 and input_obj.aggregation == "weighted_mean"
-                and input_obj.weight_input is not None
             ):
-                weight_alias_skip.add(input_obj.weight_input)
+                if input_obj.weight_input is not None:
+                    weight_alias_skip.add(input_obj.weight_input)
+                # The coverage multiplier is consumed by the aggregation too (a column
+                # in the pushdown, a dict in the Python path), so the kernel must not
+                # be handed it either. Its lineage rides on the owning input's
+                # ``weight_multipliers`` sidecar instead — see ``_ResolvedInput``.
+                if input_obj.weight_multiplier_input is not None:
+                    weight_alias_skip.add(input_obj.weight_multiplier_input)
 
         out: dict[str, _ResolvedInput] = {}
         for alias, input_obj in spec.inputs.items():
             if alias in weight_alias_skip:
                 continue
             if isinstance(input_obj, FeatureInput):
-                rows = self._backend.feature.list_current_features(
-                    feature_type_slug=input_obj.feature_type_slug,
-                    scenario_id=scenario_id,
+                out[alias] = self._resolve_feature(spec, alias, input_obj, scenario_id)
+            elif isinstance(input_obj, FeatureAttributeInput):
+                out[alias] = self._resolve_feature_attribute(
+                    spec, alias, input_obj, scenario_id
                 )
-                child_type_slug = input_obj.feature_type_slug
-                upstream_rs = None
             elif isinstance(input_obj, ObservationInput):
-                if input_obj.feature_type_slug is None:
-                    raise IndicatorWorkerError(
-                        f"ObservationInput {alias!r} on indicator "
-                        f"{spec.slug!r} requires feature_type_slug"
-                    )
-                # Projection pushdown (Slice 9): when the input only needs scalar
-                # values, skip Pydantic row materialization and read
-                # (feature_id, value_numeric) directly. Kernel sees a dict
-                # instead of a list of rows. Incompatible with grouped_by
-                # (handled below by the grouping path).
-                if (
-                    input_obj.projection in ("values", "values_with_nulls")
-                    and input_obj.grouped_by is None
-                ):
-                    values = self._backend.observation.list_current_values(
-                        attribute_key=input_obj.attribute_key,
-                        feature_type_slug=input_obj.feature_type_slug,
-                        scenario_id=scenario_id,
-                        include_nulls=input_obj.projection == "values_with_nulls",
-                    )
-                    out[alias] = _ResolvedInput(data=values)
-                    continue
-                rows = self._backend.observation.list_current_observations(
-                    attribute_key=input_obj.attribute_key,
-                    feature_type_slug=input_obj.feature_type_slug,
-                    scenario_id=scenario_id,
+                out[alias] = self._resolve_observation(
+                    spec, alias, input_obj, scenario_id
                 )
-                child_type_slug = input_obj.feature_type_slug
-                upstream_rs = None
             elif isinstance(input_obj, IndicatorResultInput):
-                upstream_rs = (
-                    self._backend.indicator_result.find_current_succeeded_result_set(
-                        indicator_slug=input_obj.dependency_indicator_slug,
-                        scenario_id=scenario_id,
-                        network_mode=network_mode,
-                    )
+                out[alias] = self._resolve_indicator_result(
+                    spec,
+                    alias,
+                    input_obj,
+                    scenario_id=scenario_id,
+                    network_mode=network_mode,
+                    unavailable=unavailable,
                 )
-                if upstream_rs is None:
-                    if not input_obj.required:
-                        # Optional dependency that never ran (e.g. the GTFS access
-                        # score in a no-GTFS project). Deliver an empty container
-                        # in the shape the kernel expects so it can fall back
-                        # (e.g. sp_access_pt_any_score → OSM-only). The planner
-                        # already cleared this slug to schedule via the same
-                        # ``required`` flag.
-                        out[alias] = _ResolvedInput(data=_empty_ir_container(input_obj))
-                        continue
-                    raise IndicatorWorkerError(
-                        f"IndicatorResultInput {alias!r} on indicator "
-                        f"{spec.slug!r}: no succeeded result_set found "
-                        f"for dependency {input_obj.dependency_indicator_slug!r} "
-                        f"under scenario {scenario_id}"
-                    )
-                child_type_slug = self._lookup_indicator_result_grain(
-                    input_obj.dependency_indicator_slug
-                )
-                # SQL-pushdown fast path (Slice 2): when the input declares both
-                # ``grouped_by`` AND ``aggregation``, skip the full row
-                # materialisation and run the aggregate as a single SQL query.
-                # The kernel receives ``dict[parent_feature_id, float]`` instead
-                # of the ``dict[parent, list[row]]`` it would otherwise see.
-                if (
-                    input_obj.grouped_by is not None
-                    and input_obj.aggregation is not None
-                    and scenario_id is None
-                ):
-                    self._validate_direct_grouping(
-                        alias=alias,
-                        indicator_slug=spec.slug,
-                        child_type_slug=child_type_slug,
-                        parent_type_slug=input_obj.grouped_by,
-                    )
-                    weight_obs_rows: list[Any] = []
-                    if input_obj.aggregation == "weighted_mean":
-                        # Slice 3: Family 5 weighted mean. The weight comes from a
-                        # sibling ObservationInput named via weight_input.
-                        if input_obj.weight_input is None:
-                            raise IndicatorWorkerError(
-                                f"IndicatorResultInput {alias!r} on "
-                                f"{spec.slug!r}: aggregation="
-                                "'weighted_mean' requires weight_input "
-                                "pointing at a sibling ObservationInput alias"
-                            )
-                        weight_obs = spec.inputs.get(input_obj.weight_input)
-                        if weight_obs is None or not isinstance(
-                            weight_obs, ObservationInput
-                        ):
-                            raise IndicatorWorkerError(
-                                f"IndicatorResultInput {alias!r} on "
-                                f"{spec.slug!r}: weight_input "
-                                f"{input_obj.weight_input!r} must point at "
-                                "an ObservationInput in the same spec"
-                            )
-                        if weight_obs.feature_type_slug is None:
-                            raise IndicatorWorkerError(
-                                f"weight_input {input_obj.weight_input!r} "
-                                "requires feature_type_slug"
-                            )
-                        agg_map = (
-                            self._backend.indicator_result.aggregate_weighted_by_parent(
-                                upstream_rs.id,
-                                parent_type_slug=input_obj.grouped_by,
-                                weight_attribute_key=weight_obs.attribute_key,
-                                weight_feature_type_slug=weight_obs.feature_type_slug,
-                            )
-                        )
-                        # The pushdown reads the *current* weight observations
-                        # inside SQL; capture their lineage so a population
-                        # re-ingest (new ingestion_run_id) invalidates this
-                        # cache even when the upstream result_set + containment
-                        # are unchanged. Kernel never sees these rows.
-                        weight_obs_rows = (
-                            self._backend.observation.list_current_observations(
-                                attribute_key=weight_obs.attribute_key,
-                                feature_type_slug=weight_obs.feature_type_slug,
-                                scenario_id=scenario_id,
-                            )
-                        )
-                    else:
-                        agg_map = self._backend.indicator_result.aggregate_by_parent(
-                            upstream_rs.id,
-                            parent_type_slug=input_obj.grouped_by,
-                            agg=input_obj.aggregation,
-                        )
-                    relationships = self._relationships_for_grouping(
-                        child_type_slug=child_type_slug,
-                        parent_type_slug=input_obj.grouped_by,
-                        scenario_id=scenario_id,
-                    )
-                    # The fingerprint contribution for the pushdown path is the
-                    # upstream result_set's identity, the effective child→parent
-                    # relationship lineage, AND (for weighted_mean) the weight
-                    # observation lineage. Without the relationships, a containment
-                    # change with unchanged upstream values could reuse a stale
-                    # result; without the weight lineage, a weight (population)
-                    # change with unchanged upstream values + containment could do
-                    # the same.
-                    out[alias] = _ResolvedInput(
-                        data=agg_map,
-                        relationships=relationships,
-                        weight_observations=weight_obs_rows,
-                        upstream_result_set=upstream_rs,
-                    )
-                    continue
-                # Scenario path (Slice 2 generalisation): the SQL pushdown above
-                # is gated on ``scenario_id is None`` because it cannot apply the
-                # scenario overlay to the grouping relationships or the weight
-                # observations. Under a scenario, materialise the overlaid rows
-                # and run the SAME aggregation Python-side so the kernel still
-                # receives ``dict[parent, float]`` — the shape Family-4/5 kernels
-                # require. Without this their ``float(value)`` crashed on a
-                # ``list[row]`` for every scenario apply.
-                if (
-                    input_obj.grouped_by is not None
-                    and input_obj.aggregation is not None
-                ):
-                    self._validate_direct_grouping(
-                        alias=alias,
-                        indicator_slug=spec.slug,
-                        child_type_slug=child_type_slug,
-                        parent_type_slug=input_obj.grouped_by,
-                    )
-                    value_rows = self._backend.indicator_result.list_results(
-                        upstream_rs.id
-                    )
-                    value_grouped, relationships = self._group_rows_by_parent(
-                        value_rows,
-                        child_type_slug=child_type_slug,
-                        parent_type_slug=input_obj.grouped_by,
-                        scenario_id=scenario_id,
-                    )
-                    agg_data, weight_obs_rows = self._aggregate_grouped_python(
-                        spec=spec,
-                        alias=alias,
-                        input_obj=input_obj,
-                        value_grouped=value_grouped,
-                        scenario_id=scenario_id,
-                    )
-                    out[alias] = _ResolvedInput(
-                        data=agg_data,
-                        relationships=relationships,
-                        weight_observations=weight_obs_rows,
-                        upstream_result_set=upstream_rs,
-                    )
-                    continue
-                # Per-feature values pushdown for non-grouped IR inputs. Slice 10:
-                # same Pydantic-skip pattern as Slice 9 for ObservationInput.
-                # Family-3 composites (4 upstream IR inputs × ~30k rows) saved
-                # ~35% wall-clock at medium scale.
-                if (
-                    input_obj.projection in ("values", "values_with_nulls")
-                    and input_obj.grouped_by is None
-                    and input_obj.aggregation is None
-                ):
-                    values = self._backend.indicator_result.list_values_for_set(
-                        upstream_rs.id,
-                        include_nulls=input_obj.projection == "values_with_nulls",
-                    )
-                    out[alias] = _ResolvedInput(
-                        data=values,
-                        relationships=[],
-                        upstream_result_set=upstream_rs,
-                    )
-                    continue
-                rows = self._backend.indicator_result.list_results(upstream_rs.id)
             else:
                 raise IndicatorWorkerError(
                     f"input {alias!r} on indicator {spec.slug!r} has "
@@ -342,35 +179,360 @@ class InputResolver:
                     "not yet supported by the worker (AssetInput / "
                     "ParameterInput land in a later slice)"
                 )
-
-            # Apply grouping if declared. Validation of the parent-type contract
-            # runs unconditionally so that a transitive (cross-grain) request
-            # fails loudly even when the upstream has zero rows.
-            if input_obj.grouped_by is not None:
-                self._validate_direct_grouping(
-                    alias=alias,
-                    indicator_slug=spec.slug,
-                    child_type_slug=child_type_slug,
-                    parent_type_slug=input_obj.grouped_by,
-                )
-                grouped, relationships = self._group_rows_by_parent(
-                    rows,
-                    child_type_slug=child_type_slug,
-                    parent_type_slug=input_obj.grouped_by,
-                    scenario_id=scenario_id,
-                )
-                out[alias] = _ResolvedInput(
-                    data=grouped,
-                    relationships=relationships,
-                    upstream_result_set=upstream_rs,
-                )
-            else:
-                out[alias] = _ResolvedInput(
-                    data=rows,
-                    relationships=[],
-                    upstream_result_set=upstream_rs,
-                )
         return out
+
+    # ---- per-input-kind resolution -----------------------------------
+
+    def _resolve_feature(
+        self,
+        spec: IndicatorSpec,
+        alias: str,
+        input_obj: FeatureInput,
+        scenario_id: ScenarioId | None,
+    ) -> _ResolvedInput:
+        """Spatial objects of one feature type (scenario-overlaid)."""
+        rows = self._backend.feature.list_current_features(
+            feature_type_slug=input_obj.feature_type_slug,
+            scenario_id=scenario_id,
+        )
+        return self._grouped_or_flat(
+            rows,
+            spec=spec,
+            alias=alias,
+            input_obj=input_obj,
+            child_type_slug=input_obj.feature_type_slug,
+            upstream_rs=None,
+            scenario_id=scenario_id,
+        )
+
+    def _resolve_observation(
+        self,
+        spec: IndicatorSpec,
+        alias: str,
+        input_obj: ObservationInput,
+        scenario_id: ScenarioId | None,
+    ) -> _ResolvedInput:
+        """Measured/derived attribute values about features."""
+        if input_obj.feature_type_slug is None:
+            raise IndicatorWorkerError(
+                f"ObservationInput {alias!r} on indicator "
+                f"{spec.slug!r} requires feature_type_slug"
+            )
+        # Projection pushdown (Slice 9): when the input only needs scalar
+        # values, skip Pydantic row materialization and read
+        # (feature_id, value_numeric) directly. Kernel sees a dict
+        # instead of a list of rows. Incompatible with grouped_by
+        # (rejected at authoring by the IDL validator).
+        if (
+            input_obj.projection in ("values", "values_with_nulls")
+            and input_obj.grouped_by is None
+        ):
+            values = self._backend.observation.list_current_values(
+                attribute_key=input_obj.attribute_key,
+                feature_type_slug=input_obj.feature_type_slug,
+                scenario_id=scenario_id,
+                include_nulls=input_obj.projection == "values_with_nulls",
+            )
+            return _ResolvedInput(data=values)
+        rows = self._backend.observation.list_current_observations(
+            attribute_key=input_obj.attribute_key,
+            feature_type_slug=input_obj.feature_type_slug,
+            scenario_id=scenario_id,
+        )
+        return self._grouped_or_flat(
+            rows,
+            spec=spec,
+            alias=alias,
+            input_obj=input_obj,
+            child_type_slug=input_obj.feature_type_slug,
+            upstream_rs=None,
+            scenario_id=scenario_id,
+        )
+
+    def _resolve_indicator_result(
+        self,
+        spec: IndicatorSpec,
+        alias: str,
+        input_obj: IndicatorResultInput,
+        *,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None,
+        unavailable: set[str],
+    ) -> _ResolvedInput:
+        """Another indicator's current succeeded result_set (composites)."""
+        if input_obj.dependency_indicator_slug in unavailable:
+            if not input_obj.required:
+                # Same fallback shape as a never-ran optional dependency
+                # — the kernel's absent-input path, never the frozen
+                # prior result_set.
+                return _ResolvedInput(data=_empty_ir_container(input_obj))
+            raise IndicatorWorkerError(
+                f"IndicatorResultInput {alias!r} on indicator "
+                f"{spec.slug!r}: dependency "
+                f"{input_obj.dependency_indicator_slug!r} is unavailable "
+                "this run (disabled or failed upstream); refusing to "
+                "serve its prior result_set (stale-epoch guard)"
+            )
+        upstream_rs = self._backend.indicator_result.find_current_succeeded_result_set(
+            indicator_slug=input_obj.dependency_indicator_slug,
+            scenario_id=scenario_id,
+            network_mode=network_mode,
+        )
+        if upstream_rs is None:
+            if not input_obj.required:
+                # Optional dependency that never ran (e.g. the GTFS access
+                # score in a no-GTFS project). Deliver an empty container
+                # in the shape the kernel expects so it can fall back
+                # (e.g. sp_access_pt_any_score → OSM-only). The planner
+                # already cleared this slug to schedule via the same
+                # ``required`` flag.
+                return _ResolvedInput(data=_empty_ir_container(input_obj))
+            raise IndicatorWorkerError(
+                f"IndicatorResultInput {alias!r} on indicator "
+                f"{spec.slug!r}: no succeeded result_set found "
+                f"for dependency {input_obj.dependency_indicator_slug!r} "
+                f"under scenario {scenario_id}"
+            )
+        child_type_slug = self._lookup_indicator_result_grain(
+            input_obj.dependency_indicator_slug
+        )
+        # SQL-pushdown fast path (Slice 2): when the input declares both
+        # ``grouped_by`` AND ``aggregation``, skip the full row
+        # materialisation and run the aggregate as a single SQL query.
+        # The kernel receives ``dict[parent_feature_id, float]`` instead
+        # of the ``dict[parent, list[row]]`` it would otherwise see.
+        if (
+            input_obj.grouped_by is not None
+            and input_obj.aggregation is not None
+            and scenario_id is None
+        ):
+            self._validate_direct_grouping(
+                alias=alias,
+                indicator_slug=spec.slug,
+                child_type_slug=child_type_slug,
+                parent_type_slug=input_obj.grouped_by,
+            )
+            weight_obs_rows: list[Any] = []
+            multipliers: dict[Any, float | None] = {}
+            if input_obj.aggregation == "weighted_mean":
+                # Family 5 weighted mean. The weight comes from a sibling
+                # ObservationInput named via weight_input; the coverage multiplier,
+                # when declared, from a sibling FeatureAttributeInput.
+                weight_key, weight_type = self._weight_source(spec, alias, input_obj)
+                multiplier_key = self._multiplier_source(spec, alias, input_obj)
+                agg_map = self._backend.indicator_result.aggregate_weighted_by_parent(
+                    upstream_rs.id,
+                    parent_type_slug=input_obj.grouped_by,
+                    weight_attribute_key=weight_key,
+                    weight_feature_type_slug=weight_type,
+                    weight_multiplier_feature_attribute=multiplier_key,
+                )
+                # The pushdown reads the *current* weight observations
+                # inside SQL; capture their lineage so a population
+                # re-ingest (new ingestion_run_id) invalidates this
+                # cache even when the upstream result_set + containment
+                # are unchanged. Kernel never sees these rows.
+                # Lineage-only projection: these rows exist purely to be hashed
+                # (id, ingestion_run_id) into the fingerprint — the kernel gets
+                # the pushdown's aggregated dict. Building full ObservationRows
+                # cost a Pydantic validation + json.loads per row for two fields.
+                weight_obs_rows = (
+                    self._backend.observation.list_current_observation_lineage(
+                        attribute_key=weight_key,
+                        feature_type_slug=weight_type,
+                    )
+                )
+                # Same story for the multiplier, and it is easy to forget because the
+                # multiplier lives in SQL as a JSON extract rather than as a row: the
+                # pushdown reads the *current* overlap fractions, so without their
+                # values in the fingerprint, changing only the fractions would leave
+                # every population-weighted regional result frozen.
+                if multiplier_key is not None:
+                    multipliers = self._backend.feature.list_current_feature_attribute(
+                        feature_type_slug=weight_type,
+                        attribute_key=multiplier_key,
+                        scenario_id=scenario_id,
+                    )
+            else:
+                agg_map = self._backend.indicator_result.aggregate_by_parent(
+                    upstream_rs.id,
+                    parent_type_slug=input_obj.grouped_by,
+                    agg=input_obj.aggregation,
+                )
+            relationships = self._relationships_for_grouping(
+                child_type_slug=child_type_slug,
+                parent_type_slug=input_obj.grouped_by,
+                scenario_id=scenario_id,
+            )
+            # The fingerprint contribution for the pushdown path is the
+            # upstream result_set's identity, the effective child→parent
+            # relationship lineage, AND (for weighted_mean) the weight
+            # observation lineage + coverage multipliers. Without the
+            # relationships, a containment change with unchanged upstream values
+            # could reuse a stale result; without the weight lineage, a
+            # population change could do the same; without the multipliers, a
+            # boundary re-derivation could too.
+            return _ResolvedInput(
+                data=agg_map,
+                relationships=relationships,
+                weight_observations=weight_obs_rows,
+                weight_multipliers=multipliers,
+                upstream_result_set=upstream_rs,
+            )
+        # Scenario path (Slice 2 generalisation): the SQL pushdown above
+        # is gated on ``scenario_id is None`` because it cannot apply the
+        # scenario overlay to the grouping relationships or the weight
+        # observations. Under a scenario, materialise the overlaid rows
+        # and run the SAME aggregation Python-side so the kernel still
+        # receives ``dict[parent, float]`` — the shape Family-4/5 kernels
+        # require. Without this their ``float(value)`` crashed on a
+        # ``list[row]`` for every scenario apply.
+        if input_obj.grouped_by is not None and input_obj.aggregation is not None:
+            self._validate_direct_grouping(
+                alias=alias,
+                indicator_slug=spec.slug,
+                child_type_slug=child_type_slug,
+                parent_type_slug=input_obj.grouped_by,
+            )
+            value_rows = self._backend.indicator_result.list_results(upstream_rs.id)
+            value_grouped, relationships = self._group_rows_by_parent(
+                value_rows,
+                child_type_slug=child_type_slug,
+                parent_type_slug=input_obj.grouped_by,
+                scenario_id=scenario_id,
+            )
+            agg_data, weight_obs_rows, multipliers = self._aggregate_grouped_python(
+                spec=spec,
+                alias=alias,
+                input_obj=input_obj,
+                value_grouped=value_grouped,
+                scenario_id=scenario_id,
+            )
+            return _ResolvedInput(
+                data=agg_data,
+                relationships=relationships,
+                weight_observations=weight_obs_rows,
+                weight_multipliers=multipliers,
+                upstream_result_set=upstream_rs,
+            )
+        # Per-feature values pushdown for non-grouped IR inputs. Slice 10:
+        # same Pydantic-skip pattern as Slice 9 for ObservationInput.
+        # Family-3 composites (4 upstream IR inputs × ~30k rows) saved
+        # ~35% wall-clock at medium scale.
+        if (
+            input_obj.projection in ("values", "values_with_nulls")
+            and input_obj.grouped_by is None
+            and input_obj.aggregation is None
+        ):
+            values = self._backend.indicator_result.list_values_for_set(
+                upstream_rs.id,
+                include_nulls=input_obj.projection == "values_with_nulls",
+            )
+            return _ResolvedInput(
+                data=values,
+                relationships=[],
+                upstream_result_set=upstream_rs,
+            )
+        rows = self._backend.indicator_result.list_results(upstream_rs.id)
+        return self._grouped_or_flat(
+            rows,
+            spec=spec,
+            alias=alias,
+            input_obj=input_obj,
+            child_type_slug=child_type_slug,
+            upstream_rs=upstream_rs,
+            scenario_id=scenario_id,
+        )
+
+    def _grouped_or_flat(
+        self,
+        rows: list[Any],
+        *,
+        spec: IndicatorSpec,
+        alias: str,
+        input_obj: FeatureInput | ObservationInput | IndicatorResultInput,
+        child_type_slug: str,
+        upstream_rs: Any | None,
+        scenario_id: ScenarioId | None,
+    ) -> _ResolvedInput:
+        """Apply ``grouped_by`` if declared, else return the flat rows.
+
+        Validation of the parent-type contract runs unconditionally so that a
+        transitive (cross-grain) request fails loudly even when the upstream
+        has zero rows.
+        """
+        if input_obj.grouped_by is None:
+            return _ResolvedInput(
+                data=rows, relationships=[], upstream_result_set=upstream_rs
+            )
+        self._validate_direct_grouping(
+            alias=alias,
+            indicator_slug=spec.slug,
+            child_type_slug=child_type_slug,
+            parent_type_slug=input_obj.grouped_by,
+        )
+        grouped, relationships = self._group_rows_by_parent(
+            rows,
+            child_type_slug=child_type_slug,
+            parent_type_slug=input_obj.grouped_by,
+            scenario_id=scenario_id,
+        )
+        return _ResolvedInput(
+            data=grouped,
+            relationships=relationships,
+            upstream_result_set=upstream_rs,
+        )
+
+    def _weight_source(
+        self, spec: IndicatorSpec, alias: str, input_obj: IndicatorResultInput
+    ) -> tuple[str, str]:
+        """``(attribute_key, feature_type_slug)`` of the sibling
+        ``ObservationInput`` behind ``aggregation='weighted_mean'``.
+
+        The single runtime copy of the weight-wiring checks (previously
+        duplicated across the SQL-pushdown and scenario paths). The decorator
+        already enforces this contract at authoring time — these re-checks
+        exist so a hand-built spec that bypassed ``@indicator`` fails with a
+        worker error instead of an ``AttributeError``.
+        """
+        if input_obj.weight_input is None:
+            raise IndicatorWorkerError(
+                f"IndicatorResultInput {alias!r} on {spec.slug!r}: "
+                "aggregation='weighted_mean' requires weight_input "
+                "pointing at a sibling ObservationInput alias"
+            )
+        weight_obs = spec.inputs.get(input_obj.weight_input)
+        if weight_obs is None or not isinstance(weight_obs, ObservationInput):
+            raise IndicatorWorkerError(
+                f"IndicatorResultInput {alias!r} on {spec.slug!r}: "
+                f"weight_input {input_obj.weight_input!r} must point at "
+                "an ObservationInput in the same spec"
+            )
+        if weight_obs.feature_type_slug is None:
+            raise IndicatorWorkerError(
+                f"weight_input {input_obj.weight_input!r} requires feature_type_slug"
+            )
+        return weight_obs.attribute_key, weight_obs.feature_type_slug
+
+    def _multiplier_source(
+        self, spec: IndicatorSpec, alias: str, input_obj: IndicatorResultInput
+    ) -> str | None:
+        """The ``attributes_json`` key of the sibling ``FeatureAttributeInput`` scaling
+        the weight, or ``None`` when no multiplier is declared.
+
+        The decorator already enforces this contract at authoring time; the re-check
+        exists so a hand-built spec that bypassed ``@indicator`` fails with a worker
+        error rather than an ``AttributeError`` deep in the pushdown."""
+        if input_obj.weight_multiplier_input is None:
+            return None
+        multiplier = spec.inputs.get(input_obj.weight_multiplier_input)
+        if multiplier is None or not isinstance(multiplier, FeatureAttributeInput):
+            raise IndicatorWorkerError(
+                f"IndicatorResultInput {alias!r} on {spec.slug!r}: "
+                f"weight_multiplier_input {input_obj.weight_multiplier_input!r} must "
+                "point at a FeatureAttributeInput in the same spec"
+            )
+        return multiplier.attribute_key
 
     def _aggregate_grouped_python(
         self,
@@ -380,7 +542,7 @@ class InputResolver:
         input_obj: IndicatorResultInput,
         value_grouped: dict[Any, list[Any]],
         scenario_id: ScenarioId | None,
-    ) -> tuple[dict[Any, float], list[Any]]:
+    ) -> tuple[dict[Any, float], list[Any], dict[Any, float | None]]:
         """Collapse ``dict[parent, list[row]]`` to ``dict[parent, float]`` for
         the scenario path, reusing the same aggregation kernels the Family-4/5
         indicators are built on so baseline (SQL pushdown) and scenario (Python)
@@ -402,43 +564,43 @@ class InputResolver:
         )
 
         if input_obj.aggregation == "weighted_mean":
-            if input_obj.weight_input is None:
-                raise IndicatorWorkerError(
-                    f"IndicatorResultInput {alias!r} on {spec.slug!r}: "
-                    "aggregation='weighted_mean' requires weight_input "
-                    "pointing at a sibling ObservationInput alias"
-                )
-            weight_obs = spec.inputs.get(input_obj.weight_input)
-            if weight_obs is None or not isinstance(weight_obs, ObservationInput):
-                raise IndicatorWorkerError(
-                    f"IndicatorResultInput {alias!r} on {spec.slug!r}: "
-                    f"weight_input {input_obj.weight_input!r} must point at "
-                    "an ObservationInput in the same spec"
-                )
-            if weight_obs.feature_type_slug is None:
-                raise IndicatorWorkerError(
-                    f"weight_input {input_obj.weight_input!r} requires "
-                    "feature_type_slug"
-                )
+            weight_key, weight_type = self._weight_source(spec, alias, input_obj)
+            multiplier_key = self._multiplier_source(spec, alias, input_obj)
             weight_rows = self._backend.observation.list_current_observations(
-                attribute_key=weight_obs.attribute_key,
-                feature_type_slug=weight_obs.feature_type_slug,
+                attribute_key=weight_key,
+                feature_type_slug=weight_type,
                 scenario_id=scenario_id,
             )
             weight_grouped, _ = self._group_rows_by_parent(
                 weight_rows,
-                child_type_slug=weight_obs.feature_type_slug,
+                child_type_slug=weight_type,
                 parent_type_slug=input_obj.grouped_by,  # type: ignore[arg-type]
                 scenario_id=scenario_id,
+            )
+            # Scenario-overlaid multipliers: a scenario-added cell brings its own
+            # overlap fraction, a removed one takes its away. Same read the baseline
+            # pushdown uses, just with the overlay applied.
+            multipliers: dict[Any, float | None] = (
+                {}
+                if multiplier_key is None
+                else self._backend.feature.list_current_feature_attribute(
+                    feature_type_slug=weight_type,
+                    attribute_key=multiplier_key,
+                    scenario_id=scenario_id,
+                )
             )
             return (
                 {
                     row.feature_id: cast(float, row.value)
                     for row in grouped_population_weighted_mean(
-                        value_grouped, weight_grouped
+                        value_grouped,
+                        weight_grouped,
+                        None if multiplier_key is None else multipliers,
+                        multiplier_attribute_key=multiplier_key or "",
                     )
                 },
                 weight_rows,
+                multipliers,
             )
         # ``mean`` (the only other aggregation Family-4 / Family-2-gc use).
         return (
@@ -447,6 +609,7 @@ class InputResolver:
                 for row in grouped_mean(value_grouped)
             },
             [],
+            {},
         )
 
     def _lookup_indicator_result_grain(self, slug: str) -> str:
@@ -492,6 +655,70 @@ class InputResolver:
                 "(closure-walk) grouping is not supported by the "
                 "current worker."
             )
+
+    def _resolve_feature_attribute(
+        self,
+        spec: IndicatorSpec,
+        alias: str,
+        input_obj: FeatureAttributeInput,
+        scenario_id: ScenarioId | None,
+    ) -> _ResolvedInput:
+        """One scalar attribute per feature, flat or grouped to a parent grain."""
+        values = self._backend.feature.list_current_feature_attribute(
+            feature_type_slug=input_obj.feature_type_slug,
+            attribute_key=input_obj.attribute_key,
+            scenario_id=scenario_id,
+        )
+        if input_obj.grouped_by is None:
+            return _ResolvedInput(data=values)
+        self._validate_direct_grouping(
+            alias=alias,
+            indicator_slug=spec.slug,
+            child_type_slug=input_obj.feature_type_slug,
+            parent_type_slug=input_obj.grouped_by,
+        )
+        grouped, relationships = self._group_attribute_by_parent(
+            values,
+            child_type_slug=input_obj.feature_type_slug,
+            parent_type_slug=input_obj.grouped_by,
+            scenario_id=scenario_id,
+        )
+        return _ResolvedInput(data=grouped, relationships=relationships)
+
+    def _group_attribute_by_parent(
+        self,
+        values: dict[Any, float | None],
+        *,
+        child_type_slug: str,
+        parent_type_slug: str,
+        scenario_id: ScenarioId | None,
+    ) -> tuple[dict[Any, dict[Any, float | None]], list[Any]]:
+        """``dict[parent_id, dict[child_id, value | None]]`` over the *containment set*.
+
+        Driven by the **relationships**, never by ``values``. That inversion is the
+        whole point: a kernel that iterates the values it happens to have cannot tell
+        the difference between "this cell isn't in the region" and "this cell is in the
+        region but its data went missing" — and a scenario's ``observation_remove`` or a
+        dropped attribute looks exactly like the former. Iterating the edges means every
+        contained child is *present*, and a child whose attribute is absent arrives as
+        ``None`` (kept distinct from ``0.0``) for the kernel to reject.
+
+        Reuses ``_relationships_for_grouping``, so the edges are scenario-effective and
+        already filtered to parents of the requested type; the same list is handed back
+        so the fingerprint reflects exactly the edges that contributed.
+        """
+        valid_relationships = self._relationships_for_grouping(
+            child_type_slug=child_type_slug,
+            parent_type_slug=parent_type_slug,
+            scenario_id=scenario_id,
+        )
+        grouped: dict[Any, dict[Any, float | None]] = {}
+        for rel in valid_relationships:
+            child_id = rel.child_feature_id
+            grouped.setdefault(rel.parent_feature_id, {})[child_id] = values.get(
+                child_id
+            )
+        return grouped, valid_relationships
 
     def _group_rows_by_parent(
         self,
@@ -542,11 +769,26 @@ class InputResolver:
         parent_type_slug: str,
         scenario_id: ScenarioId | None,
     ) -> list[Any]:
-        relationships = self._backend.feature_relationship.list_relationships_by_kind(
-            relationship_kind="spatial_containment",
-            child_type_slug=child_type_slug,
-            scenario_id=scenario_id,
-        )
+        if scenario_id is None:
+            # Baseline: nothing downstream reads more than the fingerprint pair
+            # and parent_feature_id, so skip building full RelationshipRows.
+            # Same predicate, same rows — projection only.
+            relationships: list[Any] = (
+                self._backend.feature_relationship.list_relationship_lineage_by_kind(
+                    relationship_kind="spatial_containment",
+                    child_type_slug=child_type_slug,
+                )
+            )
+        else:
+            # Under a scenario the overlay rewrites relationship rows, which
+            # needs the full row shape.
+            relationships = (
+                self._backend.feature_relationship.list_relationships_by_kind(
+                    relationship_kind="spatial_containment",
+                    child_type_slug=child_type_slug,
+                    scenario_id=scenario_id,
+                )
+            )
 
         # Defense: drop relationships whose parent is NOT a current feature of the
         # requested type. v1 schema invariants make this case impossible in

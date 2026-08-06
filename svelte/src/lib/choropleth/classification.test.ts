@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { classify, type ClassMethod } from './classification';
+import { classify, dedupeBreaks, type ClassMethod } from './classification';
 
 const SEQ = Array.from({ length: 100 }, (_, i) => i + 1); // 1..100
+
+describe('dedupeBreaks — isolated, swappable break post-processing', () => {
+	it('de-duplicates, drops breaks at/outside (min, max), and sorts ascending', () => {
+		// raw with dups (2), boundary hits (0 == min, 10 == max), out-of-range (-1, 11),
+		// and out-of-order (7 before 3).
+		expect(dedupeBreaks([2, 2, 0, 10, -1, 11, 7, 3], 0, 10)).toEqual([2, 3, 7]);
+	});
+
+	it('a degenerate (all-equal) raw set collapses to no interior breaks', () => {
+		expect(dedupeBreaks([5, 5, 5], 0, 10)).toEqual([5]);
+		expect(dedupeBreaks([0, 0, 0], 0, 10)).toEqual([]); // all == min → dropped
+	});
+});
 
 describe('classify — common invariants across methods', () => {
 	const methods: ClassMethod[] = ['quantile', 'equal', 'natural'];
@@ -57,6 +70,34 @@ describe('classify — method-specific behaviour', () => {
 		// Two tight clusters {1,2,3} and {100,101,102} → one break at 100.
 		const breaks = classify([1, 2, 3, 100, 101, 102], { method: 'natural', classes: 2 });
 		expect(breaks).toEqual([100]);
+	});
+
+	// Why the Results map classifies only the values it PAINTS. A mass of empty
+	// cells (Turin: 13% of the grid at 0 people/km², which the density map hides)
+	// drags the low breaks down onto itself, so the bottom class covers ground the
+	// map never draws and the populated range is squeezed into the classes above.
+	// The class COUNT is unaffected — what is lost is a usable class.
+	const EMPTIES = Array(13).fill(0);
+	const POPULATED = Array.from({ length: 87 }, (_, i) => Number((1.15 ** i).toFixed(2)));
+	const SEVEN = { method: 'quantile' as const, classes: 7 };
+
+	it('spends a class on the empty mass when empties are classified too', () => {
+		const withEmpties = classify([...EMPTIES, ...POPULATED], SEVEN);
+		// Same number of classes either way — the defect is not a dropped break.
+		expect(withEmpties).toHaveLength(classify(POPULATED, SEVEN).length);
+		// ...but the first break sits essentially at the empty mass, so class 1 is
+		// the hidden cells and the populated range gets six classes, not seven.
+		expect(withEmpties[0]).toBeLessThan(2 * POPULATED[0]);
+	});
+
+	it('separates the low end once the empty mass is excluded', () => {
+		const withEmpties = classify([...EMPTIES, ...POPULATED], SEVEN);
+		const painted = classify(POPULATED, SEVEN);
+		// Every break moves up into the populated range, so the cells people live in
+		// are spread across all seven classes instead of six.
+		for (let i = 0; i < painted.length; i++) {
+			expect(painted[i]).toBeGreaterThan(withEmpties[i]);
+		}
 	});
 
 	it('natural clamps k to the distinct-value count (never throws)', () => {

@@ -19,6 +19,7 @@ input fingerprint so a re-apply with unchanged inputs reuses the prior run.
 from __future__ import annotations
 
 import gc
+import logging
 import os
 import time
 from datetime import UTC, datetime
@@ -33,9 +34,11 @@ from ghsci.loaders._ingestion import (
 )
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
+from ghsci.loaders.filters import FeatureFilter, apply_filters
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
+    BuildFiltersHook,
     CuratedWriteBatch,
     DeriveHook,
     LoaderContext,
@@ -49,6 +52,8 @@ from ghsci.storage.ids import (
     ProjectId,
     RunId,
 )
+
+_log = logging.getLogger(__name__)
 
 
 class LoaderRunner:
@@ -65,10 +70,11 @@ class LoaderRunner:
         project_backend: Any,
         project_id: ProjectId,
         config_snapshot_id: ConfigSnapshotId,
-        orchestrator_run_id: RunId,
+        phase_run_id: RunId,
         scratch_dir: Path,
         artifact_dir: Path | None = None,
         cache_dir: Path | None = None,
+        cache_enabled: bool = True,
         code_version: str = "v1",
         registry: LoaderRegistry | None = None,
         force_refresh: bool = False,
@@ -76,10 +82,13 @@ class LoaderRunner:
         self._backend = project_backend
         self._project_id = project_id
         self._config_snapshot_id = config_snapshot_id
-        self._orchestrator_run_id = orchestrator_run_id
+        self._phase_run_id = phase_run_id
         self._scratch_dir = scratch_dir
         self._artifact_dir = artifact_dir
         self._cache_dir = cache_dir
+        self._cache_enabled = cache_enabled
+        """``DeploymentConfig.cache.enabled`` — threaded into
+        ``LoaderContext.cache_enabled`` (the osmnx cache kill switch)."""
         """Durable CROSS-PROJECT cache root (``DeploymentConfig.cache.dir``),
         threaded into ``LoaderContext.cache_dir`` for Tier-1 source downloads
         (OSM extract, population raster). ``None`` → loaders fall back to
@@ -102,7 +111,7 @@ class LoaderRunner:
             backend=project_backend,
             project_id=project_id,
             code_version=code_version,
-            orchestrator_run_id=orchestrator_run_id,
+            phase_run_id=phase_run_id,
             config_snapshot_id=config_snapshot_id,
         )
         self._asset_recorder = RawAssetRecorder(backend=project_backend)
@@ -297,9 +306,11 @@ class LoaderRunner:
             ingestion_run_id=ingestion_run.id,
             params=params,
             input_fingerprint=input_fingerprint,
+            source_content_sha256=source_content_sha256,
         )
 
         gc_was_enabled = False
+        run_details: dict[str, Any] = {}
         try:
             # Loader derives build long Python lists of small Pydantic
             # objects (FeatureWrite, RelationshipWrite). Generational GC
@@ -313,6 +324,11 @@ class LoaderRunner:
             gc.disable()
             t0 = time.perf_counter()
             batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
+            run_details = dict(batch.details_json)
+            # Filter phase: drop features the layer's configured filters reject
+            # (cascading their observations + relationships), before Validate +
+            # Persist. No-op for loaders that declare no ``build_filters`` hook.
+            batch = self._apply_filter_phase(cls, ctx, batch)
             t1 = time.perf_counter()
             self._evaluate_expectations(spec, batch, ingestion_run.id)
             t2 = time.perf_counter()
@@ -341,10 +357,44 @@ class LoaderRunner:
                     ingestion_run_id=ingestion_run.id,
                     raw_asset=raw_asset,
                 )
-                self._ingestion.complete(ingestion_run.id, status="succeeded")
-        except Exception:
+                self._ingestion.complete(
+                    ingestion_run.id,
+                    status="succeeded",
+                    details_json=run_details,
+                )
+        except Exception as exc:
+            # Recording WHY a loader failed must never replace the failure
+            # itself, and must never be attempted on a database the failure just
+            # killed — this write targets ``catalog.ingestion_run`` in the
+            # project DB, i.e. the very connection a fatal invalidates.
+            #
+            # ``reused`` is deliberately still honoured: a reused ingestion_run
+            # is a previously SUCCESSFUL logical input, and a later attempt
+            # failing while reapplying it must not rewrite that row.
             if not reused:
-                self._ingestion.complete(ingestion_run.id, status="failed")
+                if getattr(self._backend, "is_database_invalidated", False):
+                    # Explicit property, zero native calls. Asking a poisoned
+                    # connection anything through the normal surface would raise
+                    # here — inside the handler for the original failure.
+                    exc.add_note(
+                        "ingestion_run completion skipped: project database "
+                        "was invalidated by a fatal error"
+                    )
+                else:
+                    try:
+                        self._ingestion.complete(
+                            ingestion_run.id,
+                            status="failed",
+                            details_json=getattr(exc, "details_json", run_details),
+                            error=str(exc),
+                        )
+                    except Exception:  # noqa: BLE001
+                        # Secondary failures are evidence, not the headline: log
+                        # and attach, then re-raise the original below. A bare
+                        # `pass` here would protect the original but destroy the
+                        # only record of why bookkeeping also failed.
+                        _log.exception("failed to record ingestion_run failure")
+                        exc.add_note("recording the ingestion_run failure also failed")
             raise
         finally:
             if gc_was_enabled:
@@ -365,6 +415,32 @@ class LoaderRunner:
         }
 
     # ---- internals --------------------------------------------------
+
+    def _apply_filter_phase(
+        self, cls: type, ctx: LoaderContext, batch: CuratedWriteBatch
+    ) -> CuratedWriteBatch:
+        """The Filter phase: apply the layer's configured filters to the built
+        batch. A loader declares them via the optional ``build_filters(params)``
+        classmethod; loaders without it are unfiltered (the common case)."""
+        build_filters: BuildFiltersHook | None = getattr(cls, "build_filters", None)
+        if not callable(build_filters):
+            return batch
+        filters: list[FeatureFilter] = build_filters(ctx.params)
+        if not filters:
+            return batch
+        filtered = apply_filters(batch, filters)
+        # Distinguish "a policy filter removed everything" from "the loader built
+        # nothing" — otherwise an on-by-default threshold (e.g. the origin
+        # min-population gate) on a sparse AOI trips the generic min-features
+        # expectation with a message indistinguishable from a broken loader.
+        if batch.features and not filtered.features:
+            raise ValueError(
+                f"{cls.__name__}: the ingestion Filter phase removed ALL "
+                f"{len(batch.features)} feature(s). A configured threshold filtered "
+                "out every feature — relax or disable it (e.g. lower the "
+                "population/area threshold) and re-apply."
+            )
+        return filtered
 
     def _evaluate_expectations(
         self,
@@ -390,6 +466,31 @@ class LoaderRunner:
         first candidate).
         """
         from ghsci.storage.errors import ExpectationSuiteFailed
+
+        # Empty output is reported for EVERY loader, before and independent of
+        # the declared minimums. Several loaders declare
+        # ``expected_min_features=0`` for good reasons — a ``route_types``
+        # filter with no matching service, an AOI with genuinely no open space
+        # — which means the gate is *skipped*, and a city that silently yields
+        # zero POIs looks identical to one that yields thousands. Downstream
+        # accessibility indicators then compute against nothing and report it
+        # as a result. A floor would turn those legitimate zeros into failed
+        # runs; a warning leaves the judgement to whoever reads the log, and
+        # gives the release sweep something to key a per-region assertion on.
+        if not batch.features and not batch.observations and not batch.relationships:
+            _log.warning(
+                "loader %s produced an empty batch: no features, observations "
+                "or relationships",
+                spec.integration_role,
+                extra={
+                    "event": "loader_empty_batch",
+                    "component": "loaders",
+                    "loader_role": spec.integration_role,
+                    "feature_count": 0,
+                    "observation_count": 0,
+                    "relationship_count": 0,
+                },
+            )
 
         if spec.expectation_set is None:
             return
@@ -454,6 +555,7 @@ class LoaderRunner:
         ingestion_run_id: IngestionRunId,
         params: dict[str, Any],
         input_fingerprint: str | None = None,
+        source_content_sha256: str | None = None,
     ) -> LoaderContext:
         role_dir = self._scratch_dir / spec.integration_role
         artifact_dir: Path | None = None
@@ -472,7 +574,9 @@ class LoaderRunner:
             # ``cache_dir`` is the shared cross-project root — NOT role-suffixed;
             # each loader picks its own namespace (e.g. ctx.cache_dir/"osm").
             cache_dir=self._cache_dir,
+            cache_enabled=self._cache_enabled,
             input_fingerprint=input_fingerprint,
+            source_content_sha256=source_content_sha256,
             force_refresh=self._force_refresh,
             params=dict(params),
             started_at=datetime.now(UTC),

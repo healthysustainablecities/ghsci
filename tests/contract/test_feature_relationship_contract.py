@@ -46,6 +46,7 @@ from tests._support.relationship_fixtures import (
     POLY_WKB_HEX,
     containment,
     seed_features,
+    seed_group,
 )
 
 
@@ -157,6 +158,102 @@ def test_list_descendants_max_depth_filter(project_backend: Any) -> None:
         a, relationship_kind="spatial_containment", max_depth=1
     )
     assert {r.child_feature_id for r in direct} == {b}
+
+
+@pytest.mark.contract
+def test_list_descendant_ids_matches_list_descendants(project_backend: Any) -> None:
+    """The id-only closure is the same set as the row-returning one.
+
+    This is the equivalence the reporting-scope read depends on: it swapped
+    ``list_descendants_of`` + a Python intersection for
+    ``list_descendant_ids_of``, so any divergence silently changes which
+    features an indicator publishes.
+    """
+    [a, b, c, d], _, _, run = seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [
+            containment(a, b, run_id=run),
+            containment(b, c, run_id=run),
+            containment(c, d, run_id=run),
+        ]
+    )
+    rel = project_backend.feature_relationship
+    rows = rel.list_descendants_of(a, relationship_kind="spatial_containment")
+    ids = rel.list_descendant_ids_of(a, relationship_kind="spatial_containment")
+    assert ids == {r.child_feature_id for r in rows} == {b, c, d}
+
+
+@pytest.mark.contract
+def test_list_descendant_ids_filters_by_type_in_sql(project_backend: Any) -> None:
+    """``descendant_type_slug`` selects one grain out of a mixed closure.
+
+    ``list_descendants_of`` ignores the same argument and returns every node,
+    so this is the behaviour that lets the caller drop its own filtering pass.
+    """
+    [cell, other_cell], _, _, run = seed_group(
+        project_backend, ["c_0", "c_1"], type_slug="grid_cell"
+    )
+    [point], _, _, _ = seed_group(project_backend, ["p_0"], type_slug="sample_point")
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [
+            containment(cell, other_cell, run_id=run),
+            containment(other_cell, point, run_id=run),
+        ]
+    )
+    rel = project_backend.feature_relationship
+
+    assert rel.list_descendant_ids_of(
+        cell, relationship_kind="spatial_containment"
+    ) == {other_cell, point}
+    assert rel.list_descendant_ids_of(
+        cell,
+        relationship_kind="spatial_containment",
+        descendant_type_slug="sample_point",
+    ) == {point}
+    assert rel.list_descendant_ids_of(
+        cell, relationship_kind="spatial_containment", descendant_type_slug="grid_cell"
+    ) == {other_cell}
+    # A grain nothing in the closure has is empty, not everything.
+    assert (
+        rel.list_descendant_ids_of(
+            cell, relationship_kind="spatial_containment", descendant_type_slug="poi"
+        )
+        == set()
+    )
+
+
+@pytest.mark.contract
+def test_list_descendant_ids_respects_max_depth(project_backend: Any) -> None:
+    """Same depth semantics as ``list_descendants_of``: A→B→C, depth 1 = {B}."""
+    [a, b, c, _], _, _, run = seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [containment(a, b, run_id=run), containment(b, c, run_id=run)]
+    )
+    rel = project_backend.feature_relationship
+    assert rel.list_descendant_ids_of(
+        a, relationship_kind="spatial_containment", max_depth=1
+    ) == {b}
+    assert rel.list_descendant_ids_of(a, relationship_kind="spatial_containment") == {
+        b,
+        c,
+    }
+
+
+@pytest.mark.contract
+def test_list_descendant_ids_empty_for_non_transitive_kind(
+    project_backend: Any,
+) -> None:
+    """Proximity kinds have no closure, matching ``list_descendants_of``."""
+    [a, b, _, _], _, _, run = seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [containment(a, b, run_id=run)]
+    )
+    assert (
+        project_backend.feature_relationship.list_descendant_ids_of(
+            a, relationship_kind="network_proximity"
+        )
+        == set()
+    )
 
 
 @pytest.mark.contract

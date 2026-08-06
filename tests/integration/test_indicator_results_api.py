@@ -116,7 +116,7 @@ def _seed_result_set(backend: Any, pid: ProjectId) -> tuple[Any, list[Any]]:
     run = pb.ingestion_run.start_ingestion_run(
         source_id=src.id,
         orchestrator="test",
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"res_api_{uuid4()}",
@@ -141,7 +141,7 @@ def _seed_result_set(backend: Any, pid: ProjectId) -> tuple[Any, list[Any]]:
     fids = [f.id for f in feats]
     rs = pb.indicator_result.open_result_set(
         indicator_slug=_SLUG,
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",
@@ -231,7 +231,7 @@ def _seed_scoped_sample_point_result_set(
     run = pb.ingestion_run.start_ingestion_run(
         source_id=src.id,
         orchestrator="test",
-        orchestrator_run_id=RunId(uuid4()),
+        phase_run_id=RunId(uuid4()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"res_api_scope_{uuid4()}",
@@ -309,7 +309,7 @@ def _seed_scoped_sample_point_result_set(
     )
     rs = pb.indicator_result.open_result_set(
         indicator_slug=slug,
-        task_id=TaskId(uuid4()),
+        task_run_id=TaskId(uuid4()),
         scenario_id=None,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         parameters_hash="h",

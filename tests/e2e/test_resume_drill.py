@@ -34,6 +34,24 @@ from ghsci.api import create_app
 from ghsci.settings import RegionFromBounds
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests.e2e.conftest import run_workflow, seed_draft, workflow_config
+
+_DATA_PREP = {
+    "scope": "phase_only",
+    "start_phase": "data_preparation",
+    "target_phase": "data_preparation",
+}
+
+
+def _ingestion_refs(client: TestClient, state: dict) -> dict[str, str]:
+    """``{task_key: canonical_output_reference}`` for one workflow's loader tasks."""
+    plane = client.app.state.control_plane
+    refs: dict[str, str] = {}
+    for phase in state["phases"]:
+        for task in plane.workflow.list_tasks(phase["id"]):
+            if task.canonical_output_reference:
+                refs[task.task_key] = task.canonical_output_reference
+    return refs
 
 
 def _payload(csv: Path | None = None) -> dict:
@@ -85,7 +103,7 @@ def test_reconciliation_clears_orphaned_runs_on_app_startup(
         stale = backend.run.open_run(
             project_id=pid,
             config_snapshot_id=snap.id,
-            kind="apply",
+            kind="data_preparation",
             intent_json={},
             scenario_id=None,
             created_by="t",
@@ -157,7 +175,7 @@ def test_project_backend_open_reconciles_orphaned_indicator_result_sets(
         )
         stale = pb.indicator_result.open_result_set(
             indicator_slug="pop_per_sqkm",
-            task_id=TaskId(uuid4()),
+            task_run_id=TaskId(uuid4()),
             scenario_id=None,
             config_snapshot_id=ConfigSnapshotId(uuid4()),
             parameters_hash="h",
@@ -193,130 +211,59 @@ def test_project_backend_open_reconciles_orphaned_indicator_result_sets(
 
 
 @pytest.mark.e2e
-def test_loader_reuse_uses_same_ingestion_run_id_across_applies(
-    client: TestClient, stub_apply_chain
+def test_repeated_data_preparation_reuses_the_prior_ingestion_run(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain
 ) -> None:
-    """Slice-4 deterministic-key behavior: re-applying the same
-    config produces ingestion_run rows with the SAME id across runs
-    (the runner's _open_or_reuse_ingestion_run path returns the
-    prior succeeded row instead of creating a new one)."""
+    """Deterministic-key reuse: re-running an unchanged config produces loader
+    tasks pointing at the SAME ingestion_run rows as the first run, rather than
+    opening new ones. Two distinct workflows, one set of canonical writes.
+
+    Read from the control plane rather than over HTTP: the workflow API's task
+    summary carries execution state, not the cross-database reference, so
+    ``canonical_output_reference`` — which is where the progress adapter records
+    the ingestion_run id — is only reachable on the row itself.
+    """
     pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
 
-    a = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(),
-        headers={"Prefer": "wait=10"},
+    first = run_workflow(workflow_client, pid, **_DATA_PREP)
+    second = run_workflow(workflow_client, pid, **_DATA_PREP)
+    assert first["status"] == "succeeded"
+    assert second["status"] == "succeeded"
+    assert second["workflow_run_id"] != first["workflow_run_id"]
+
+    refs_a = _ingestion_refs(workflow_client, first)
+    refs_b = _ingestion_refs(workflow_client, second)
+    assert refs_a, "the first run recorded no ingestion_run reference"
+    assert refs_a == refs_b, (
+        f"loader tasks did not reuse the prior ingestion runs: {refs_a} vs {refs_b}"
     )
-    assert a.status_code == 202
-    assert a.json()["status"] == "succeeded"
-    run_a = a.json()["run_id"]
-
-    b = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(),
-        headers={"Prefer": "wait=10"},
-    )
-    assert b.status_code == 202
-    assert b.json()["status"] == "succeeded"
-    run_b = b.json()["run_id"]
-    assert run_b != run_a
-
-    # Loader tasks across the two runs reference the SAME
-    # ingestion_run_id (deterministic-key reuse).
-    tasks_a = client.get(f"/api/v1/runs/{run_a}/tasks").json()["items"]
-    tasks_b = client.get(f"/api/v1/runs/{run_b}/tasks").json()["items"]
-    by_node_a = {t["node_ref"]: t for t in tasks_a if t["kind"] == "loader_step"}
-    by_node_b = {t["node_ref"]: t for t in tasks_b if t["kind"] == "loader_step"}
-    for node_ref, task_a in by_node_a.items():
-        task_b = by_node_b[node_ref]
-        assert task_a["ingestion_run_id"] is not None
-        assert task_a["ingestion_run_id"] == task_b["ingestion_run_id"], (
-            f"loader {node_ref} did not reuse the prior ingestion_run "
-            f"({task_a['ingestion_run_id']} vs {task_b['ingestion_run_id']})"
-        )
 
 
 @pytest.mark.e2e
-def test_uploads_dir_reuse_uses_same_ingestion_run_id_across_applies(
-    tmp_path: Path, stub_apply_chain
+def test_staging_an_upload_does_not_break_ingestion_run_reuse(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain
 ) -> None:
-    """Regression (Codex M6 review #18): under production
-    ``uploads_dir`` the API stages every uploaded file into a fresh
-    temp path per request. The idempotency key must NOT include
-    that staged path or identical applies of unchanged bytes would
-    create distinct ingestion_run rows on every retry, defeating the
-    reuse contract this whole subsystem rests on. Logical content
-    identity is covered by ``source_content_sha256``."""
-    from ghsci.api import create_app_from_deployment
-    from ghsci.settings import DeploymentConfig
+    """Regression (Codex M6 review #18): under a production ``uploads_dir`` the
+    API stages every uploaded file into a fresh temp path per request. The
+    idempotency key must NOT include that staged path, or two identical runs
+    over unchanged bytes would open distinct ingestion_run rows every time and
+    defeat the reuse contract this subsystem rests on. Logical content identity
+    is carried by ``source_content_sha256``.
 
-    uploads = tmp_path / "uploads"
-    uploads.mkdir()
-    # Build the raster directly under uploads/ (the API path-sandbox
-    # accepts any file inside uploads_dir).
-    csv = uploads / "pop.tif"
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
+    ``workflow_client`` binds a real ``uploads_dir``, so staging genuinely runs
+    here — that is the whole point.
+    """
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
 
-    transform = from_origin(0.0, 0.2, 0.1, 0.1)
-    profile = {
-        "driver": "GTiff",
-        "height": 2,
-        "width": 2,
-        "count": 1,
-        "dtype": "float32",
-        "crs": "EPSG:4326",
-        "transform": transform,
-    }
-    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
-    with rasterio.open(csv, "w", **profile) as dst:
-        dst.write(pixels, 1)
+    first = run_workflow(workflow_client, pid, **_DATA_PREP)
+    second = run_workflow(workflow_client, pid, **_DATA_PREP)
 
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "global_db_path": str(tmp_path / "g.duckdb"),
-                "project_db_dir": str(tmp_path / "p"),
-                "uploads_dir": str(uploads),
-            },
-        }
-    )
-    app = create_app_from_deployment(deployment)
-    try:
-        client = TestClient(app)
-        pid = str(uuid4())
-        a = client.post(
-            f"/api/v1/projects/{pid}/apply",
-            json=_payload(csv),
-            headers={"Prefer": "wait=10"},
-        )
-        assert a.status_code == 202, a.text
-        assert a.json()["status"] == "succeeded"
-        run_a = a.json()["run_id"]
-
-        b = client.post(
-            f"/api/v1/projects/{pid}/apply",
-            json=_payload(csv),
-            headers={"Prefer": "wait=10"},
-        )
-        assert b.status_code == 202, b.text
-        assert b.json()["status"] == "succeeded"
-        run_b = b.json()["run_id"]
-        assert run_b != run_a
-
-        tasks_a = client.get(f"/api/v1/runs/{run_a}/tasks").json()["items"]
-        tasks_b = client.get(f"/api/v1/runs/{run_b}/tasks").json()["items"]
-        by_node_a = {t["node_ref"]: t for t in tasks_a if t["kind"] == "loader_step"}
-        by_node_b = {t["node_ref"]: t for t in tasks_b if t["kind"] == "loader_step"}
-        for node_ref, task_a in by_node_a.items():
-            task_b = by_node_b[node_ref]
-            assert task_a["ingestion_run_id"] is not None
-            assert task_a["ingestion_run_id"] == task_b["ingestion_run_id"], (
-                f"loader {node_ref} did not reuse the prior ingestion_run "
-                f"under uploads_dir staging "
-                f"({task_a['ingestion_run_id']} vs {task_b['ingestion_run_id']})"
-            )
-    finally:
-        app.state.backend.close()
+    assert first["status"] == "succeeded"
+    assert second["status"] == "succeeded"
+    # Not asserted by counting staged files: the orchestrator unlinks them when
+    # a run reaches terminal, so a completed run correctly leaves none behind.
+    assert _ingestion_refs(workflow_client, first) == _ingestion_refs(
+        workflow_client, second
+    ), "a per-request staged path leaked into the idempotency key"

@@ -14,7 +14,7 @@ from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
     ScenarioId,
-    TaskId,
+    TaskRunId,
 )
 from ghsci.storage.interfaces.observation import QualityFlag, ValueType
 
@@ -28,7 +28,7 @@ class IndicatorResultSetRow(BaseModel):
 
     id: IndicatorResultSetId
     indicator_slug: str
-    task_id: TaskId
+    task_run_id: TaskRunId
     scenario_id: ScenarioId | None = None
     network_mode: str | None = None
     source_ingestion_run_id: IngestionRunId | None = None
@@ -91,7 +91,7 @@ class IndicatorResultRepository(Protocol):
         self,
         *,
         indicator_slug: str,
-        task_id: TaskId,
+        task_run_id: TaskRunId,
         scenario_id: ScenarioId | None,
         config_snapshot_id: ConfigSnapshotId,
         parameters_hash: str,
@@ -282,22 +282,38 @@ class IndicatorResultRepository(Protocol):
         parent_type_slug: str,
         weight_attribute_key: str,
         weight_feature_type_slug: str,
+        weight_multiplier_feature_attribute: str | None = None,
         relationship_kind: str = "spatial_containment",
         scenario_id: ScenarioId | None = None,
     ) -> dict[FeatureId, float]:
         """SQL-pushdown weighted mean: per-parent
-        ``SUM(value × weight) / SUM(weight)`` where ``weight`` is the
-        ``observation.value_numeric`` of the named attribute_key on
-        the child feature.
+        ``SUM(value × weight × multiplier) / SUM(weight × multiplier)``.
 
-        Pattern F (Family 5: ``pop_*``) — population-weighted
-        regional roll-ups. The non-pushdown path was a Python dict
-        zip + per-region multiply-add loop; this pushdown collapses
-        it to a single SQL JOIN + weighted aggregate.
+        ``weight`` is the ``observation.value_numeric`` of ``weight_attribute_key`` on
+        the child feature (population). ``multiplier``, when
+        ``weight_multiplier_feature_attribute`` is given, is a numeric key of the
+        child's ``attributes_json`` — ``analysis_region_overlap_fraction``, the share
+        of the cell lying inside the unbuffered analysis region. Population is
+        extensive, so a boundary cell contributes its people in proportion. Omitted,
+        the mean is the plain ``SUM(v·w)/SUM(w)``.
 
-        v1 scope: ``scenario_id is None`` only (overlay-aware
-        weights deferred). Rows where weight is NULL, 0, or
-        ``value_numeric`` is NULL are dropped.
+        Population-weighted regional roll-ups (the ``pop_*`` family). Collapses what
+        would be a Python dict-zip + per-region multiply-add loop into one SQL
+        weighted aggregate.
+
+        A child participates when it has a containment edge and a finite indicator
+        value; a null/non-finite value excludes it from numerator *and* denominator.
+        A participating child with a missing, non-finite or negative weight — or a
+        missing/out-of-[0,1] multiplier — **raises** (``PreconditionFailedError``).
+        Missing population is not zero population: dropping such a child would
+        understate the region silently, so it must be an error rather than a filter.
+        A group whose effective denominator is zero yields no row.
+
+        The rules are stated once in ``ghsci.indicators._weights``; this pushdown and
+        the scenario-path Python aggregation must both obey them.
+
+        v1 scope: ``scenario_id is None`` only — under an overlay the caller runs the
+        Python path instead.
         """
 
 

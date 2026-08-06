@@ -1,12 +1,19 @@
 """Region-grain covariates — the city-level reporting fields that accompany the
 headline indicators in the published GHSCI 1000-city outputs.
 
-Four scalar ``direct`` indicators at ``result_grain="region"``:
+Scalar ``direct`` indicators at ``result_grain="region"``:
 
 - ``pop_per_sqkm`` — analysis-region population / region area (people/km²).
+- ``region_population`` — that coverage-weighted population total (people).
+- ``region_area_sqkm`` — the region's geodesic area (km²).
 - ``intersection_count`` — street intersections within the analysis region.
 - ``intersections_per_sqkm`` — that count / region area.
 - ``urban_sample_point_count`` — sample-point origins within the analysis region.
+
+Plus one ``result_grain="grid_cell"`` indicator, ``grid_sample_point_count`` — the
+per-cell sample-point count (grid-grain twin of ``urban_sample_point_count``, sharing
+its ``metric_family="sample_point_count"``), resolved from the materialised
+``sample_point → grid_cell`` containment edge (no reprojection).
 
 **Clip to the unbuffered analysis region.** The underlying features (network,
 sample points, grid cells) are computed over the *buffered* acquisition region
@@ -15,10 +22,14 @@ region (legacy ``urban_study_region``). A flat count of all features would
 wrongly include buffer-only ones, so each kernel resolves the unbuffered region
 feature (``source_record_ref == REGION_SOURCE_RECORD_REF``) and clips:
 
-- ``pop_per_sqkm`` inherits the grid-cell clip — its ``population_total``
-  observation is grouped to the region via the unbuffered grid_cell→region
-  containment edge (same edge Family 5 uses), so summing the group already
-  excludes buffer-only cells. No geometric clip needed.
+- ``pop_per_sqkm`` iterates the **containment set** — the grid cells with an edge to
+  the unbuffered region (same edge Family 5 uses) — and weights each one's
+  ``population_total`` by its ``analysis_region_overlap_fraction``. Membership excludes
+  buffer-only cells; the fraction then apportions a boundary cell's *modelled*
+  population rather than admitting or rejecting the whole cell. No geometric clip
+  needed. Driving the loop from the edges rather than from the observations is what
+  lets a contained cell with a missing population be *seen*, and refused, instead of
+  silently dropping out of the sum.
 - ``intersection_count`` / ``intersections_per_sqkm`` / ``urban_sample_point_count``
   reproject the unbuffered region polygon (EPSG:4326) into the network's metric
   CRS and count only nodes / sample points geometrically inside it
@@ -31,7 +42,6 @@ Region area is geodesic (``pyproj.Geod`` over the WGS84 polygon), reusing the
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterable
 from typing import Any, cast
 
@@ -40,23 +50,28 @@ import shapely.prepared
 import shapely.wkb
 from pydantic import BaseModel, ConfigDict, PositiveFloat
 
+from ghsci.indicators._weights import (
+    ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+    effective_population_weight,
+)
 from ghsci.indicators.builtins._accessibility_config import _CURATED_CRS
 from ghsci.indicators.builtins._accessibility_core import _reproject
 from ghsci.indicators.builtins.accessibility import (
-    _compute_intersection_flags,
+    _intersection_points,
     _load_sample_points,
     _routing_structures,
 )
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
+    FeatureAttributeInput,
     FeatureInput,
     IndicatorContext,
     IndicatorResultRow,
     ObservationInput,
 )
-from ghsci.loaders.builtins._network_io import _require_target_crs
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.roi._geometry import geodesic_area_km2
+from ghsci.spatial.network_io import require_target_crs
 
 # Region features are canonical EPSG:4326 (per 06_CANONICAL_DATA_MODEL.md);
 # reprojected into the network metric CRS for the node/sample-point clip.
@@ -68,8 +83,11 @@ class IntersectionCountParams(BaseModel):
 
     ``intersection_count_tolerance_m`` matches the density producer's default
     (legacy ``network.intersection_tolerance`` = 12 m → ``ox.consolidate_
-    intersections`` clusters), so the covariate count matches the published
-    reference. ``None`` (opt-in) counts every degree≥3 node."""
+    intersections`` cluster centroids counted directly, never snapped to
+    nodes), so the covariate count matches the published reference. ``None``
+    (opt-in) counts every degree≥3 node. Seeded from
+    ``street_network.intersection_count_tolerance_m``; a per-slug
+    ``indicators.overrides`` entry wins."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -92,6 +110,40 @@ def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
     return polygon, geodesic_area_km2(polygon)
 
 
+def _region_population_total(inputs: dict[str, Any], region_feat: Any) -> float | None:
+    """Coverage-weighted population inside the unbuffered analysis region, or ``None``.
+
+    Iterate the CONTAINMENT SET (``cell_overlap``, grouped_by="region"), not the
+    observations: membership comes from the edges — every grid cell with an edge into
+    this region, including cells whose ``population_total`` is missing or was removed by
+    a scenario — and each cell's population is apportioned by its
+    ``analysis_region_overlap_fraction``. Driving the loop from the edges lets a
+    contained cell with a missing population be *seen* and refused (``effective_
+    population_weight`` RAISES — missing is not zero) instead of silently dropping out.
+
+    ``None`` means no contained cells. Shared by ``pop_per_sqkm`` (÷ area) and
+    ``region_population`` (as-is), so ``region_population == pop_per_sqkm ×
+    region_area_sqkm`` holds by construction.
+    """
+    overlap_by_cell = inputs["cell_overlap"].get(region_feat.id, {})
+    if not overlap_by_cell:
+        return None
+    pop_by_cell = {
+        obs.feature_id: obs.value_numeric
+        for obs in inputs["pop"].get(region_feat.id, [])
+    }
+    context = f"region population total, region_id={region_feat.id!r}"
+    return sum(
+        effective_population_weight(
+            pop_by_cell.get(cell_id),
+            fraction,
+            feature_id=cell_id,
+            context=context,
+        )
+        for cell_id, fraction in overlap_by_cell.items()
+    )
+
+
 # ---- pop_per_sqkm ---------------------------------------------------
 
 
@@ -99,9 +151,12 @@ def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
     slug="pop_per_sqkm",
     name="Regional population density",
     description=(
-        "Analysis-region population density in people/km²: the sum of grid-cell "
-        "population_total observations (grouped to the region via the unbuffered "
-        "grid_cell→region containment edge) divided by the region's geodesic area."
+        "Analysis-region population density in people/km²: the coverage-weighted sum "
+        "of grid-cell population — each cell's population_total times its "
+        "analysis_region_overlap_fraction — divided by the region's geodesic area. A "
+        "cell straddling the boundary contributes its estimated population share under "
+        "the documented uniform-within-cell allocation assumption; the fraction "
+        "apportions the cell's modelled population, it does not locate residents."
     ),
     category="population",
     metric_family="population_density",
@@ -119,6 +174,11 @@ def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
             feature_type_slug="grid_cell",
             grouped_by="region",
         ),
+        "cell_overlap": FeatureAttributeInput(
+            feature_type_slug="grid_cell",
+            attribute_key=ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+            grouped_by="region",
+        ),
     },
 )
 def compute_pop_per_sqkm(
@@ -132,28 +192,20 @@ def compute_pop_per_sqkm(
     _polygon, area_km2 = _region_polygon_and_area_km2(region_feat)
     if area_km2 <= 0:
         return
-    # ``pop`` is grouped_by="region" → dict[region_id, list[obs]] keyed by the
-    # unbuffered region id (the grid_cell→region containment edge), so the sum
-    # already excludes buffer-only cells.
-    obs_rows = inputs["pop"].get(region_feat.id, [])
-    total = 0.0
-    seen = False
-    for obs in obs_rows:
-        v = obs.value_numeric
-        if v is None:
-            continue
-        fv = float(v)
-        if not math.isfinite(fv):
-            continue
-        total += fv
-        seen = True
-    if not seen:
+    total = _region_population_total(inputs, region_feat)
+    if total is None:
         return
     yield IndicatorResultRow(
         feature_id=region_feat.id,
         value=total / area_km2,
         quality_flag="ok",
-        lineage_json={"method": "geodesic_area_via_pyproj_Geod_WGS84"},
+        lineage_json={
+            "method": "geodesic_area_via_pyproj_Geod_WGS84",
+            "population_boundary_method": "geodesic_fractional_cell_coverage",
+            "boundary_allocation_assumption": (
+                "uniform_population_distribution_within_analysis_grid_cell"
+            ),
+        },
     )
 
 
@@ -165,12 +217,21 @@ def _count_region_intersections(
 ) -> tuple[Any, int, float] | None:
     """``(region_feature, intersection_count_inside_region, area_km2)`` or None.
 
-    Loads the (buffered) routing graph from the network sentinel, computes the
-    per-node intersection flags via the shared ``_compute_intersection_flags``
-    (same tolerance the density producer uses), then geometrically clips to the
-    unbuffered analysis region: reproject the region polygon into the network
-    metric CRS and count only flagged nodes inside it."""
-    from ghsci.loaders.builtins._network_io import network_crs as _net_crs
+    Loads the (buffered) routing graph from the network sentinel, derives the
+    intersection locations via the shared ``_intersection_points`` (same
+    tolerance the density producer uses — consolidated cluster centroids
+    counted directly, legacy semantics, never snapped to nodes), then
+    geometrically clips to the unbuffered analysis region: reproject the
+    region polygon into the network metric CRS and count only points inside
+    it.
+
+    Deliberate improvement over legacy v0 (not a parity gap): legacy summed
+    per-grid-cell counts over every cell *intersecting* the study region,
+    which also counts intersections that lie in the outside portion of
+    boundary-straddling cells. v2 counts exactly the consolidated
+    intersection points inside the analysis region — the quantity the
+    covariate claims to measure."""
+    from ghsci.spatial.network_io import network_crs as _net_crs
 
     region_feat = _unbuffered_region(inputs["region"])
     if region_feat is None:
@@ -179,10 +240,10 @@ def _count_region_intersections(
     sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
     if sentinel is None:
         return None
-    graph, rx_graph, _coords, kdtree, _nid_to_idx = _routing_structures(sentinel)
+    graph, rx_graph, kdtree, _nid_to_idx, _edge_index = _routing_structures(sentinel)
     if kdtree is None:
         return None
-    flags = _compute_intersection_flags(
+    points = _intersection_points(
         rx_graph=rx_graph,
         kdtree=kdtree,
         intersection_count_tolerance_m=tolerance_m,
@@ -192,13 +253,11 @@ def _count_region_intersections(
         polygon4326, src_crs=_CURATED_CRS, dst_crs=_net_crs(graph)
     )
     prepared = shapely.prepared.prep(region_metric)
-    count = 0
-    for idx, flag in flags.items():
-        if flag != 1:
-            continue
-        x, y = kdtree.data[idx]
-        if prepared.covers(shapely.geometry.Point(float(x), float(y))):
-            count += 1
+    count = sum(
+        1
+        for x, y in points
+        if prepared.contains(shapely.geometry.Point(float(x), float(y)))
+    )
     return region_feat, count, area_km2
 
 
@@ -297,6 +356,7 @@ def compute_intersections_per_sqkm(
         "buffered extent are clipped to the analysis region here."
     ),
     category="urban_form",
+    metric_family="sample_point_count",
     version="1",
     computation_kind="direct",
     result_grain="region",
@@ -324,7 +384,7 @@ def compute_urban_sample_point_count(
     # Sample points are stored in the network's metric CRS (the sample_point CRS
     # gotcha); read that CRS straight off the sentinel (no graph load needed) and
     # reproject the region polygon to match.
-    net_crs = _require_target_crs(sentinel.attributes_json)
+    net_crs = require_target_crs(sentinel.attributes_json)
     sample_points = _load_sample_points(inputs["sample_points"])
     if not sample_points:
         return
@@ -340,10 +400,154 @@ def compute_urban_sample_point_count(
     )
 
 
+# ---- region_area_sqkm -----------------------------------------------
+
+
+@indicator(
+    slug="region_area_sqkm",
+    name="Regional area",
+    description=(
+        "Geodesic area of the unbuffered analysis region in km² "
+        "(``pyproj.Geod`` over the WGS84 polygon; legacy ``Area (sqkm)``)."
+    ),
+    category="urban_form",
+    version="1",
+    computation_kind="direct",
+    result_grain="region",
+    value_type="numeric",
+    unit="km2",
+    valid_min=0.0,
+    aggregation_method="sum",
+    inputs={
+        "region": FeatureInput(feature_type_slug="region"),
+    },
+)
+def compute_region_area_sqkm(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    region_feat = _unbuffered_region(inputs["region"])
+    if region_feat is None:
+        return
+    _polygon, area_km2 = _region_polygon_and_area_km2(region_feat)
+    if area_km2 <= 0:
+        return
+    yield IndicatorResultRow(
+        feature_id=region_feat.id,
+        value=area_km2,
+        quality_flag="ok",
+        lineage_json={"method": "geodesic_area_via_pyproj_Geod_WGS84"},
+    )
+
+
+# ---- region_population ----------------------------------------------
+
+
+@indicator(
+    slug="region_population",
+    name="Regional population estimate",
+    description=(
+        "Modelled population inside the unbuffered analysis region: the "
+        "coverage-weighted sum of grid-cell ``population_total`` — each cell's "
+        "population times its ``analysis_region_overlap_fraction`` — so a boundary "
+        "cell contributes only the people who live inside the region (legacy "
+        "``Population estimate``). Equals ``pop_per_sqkm × region_area_sqkm``."
+    ),
+    category="population",
+    version="1",
+    computation_kind="direct",
+    result_grain="region",
+    value_type="numeric",
+    unit="people",
+    valid_min=0.0,
+    aggregation_method="sum",
+    inputs={
+        "region": FeatureInput(feature_type_slug="region"),
+        "pop": ObservationInput(
+            attribute_key="population_total",
+            feature_type_slug="grid_cell",
+            grouped_by="region",
+        ),
+        "cell_overlap": FeatureAttributeInput(
+            feature_type_slug="grid_cell",
+            attribute_key=ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+            grouped_by="region",
+        ),
+    },
+)
+def compute_region_population(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    region_feat = _unbuffered_region(inputs["region"])
+    if region_feat is None:
+        return
+    total = _region_population_total(inputs, region_feat)
+    if total is None:
+        return
+    yield IndicatorResultRow(
+        feature_id=region_feat.id,
+        value=total,
+        quality_flag="ok",
+        lineage_json={
+            "population_boundary_method": "geodesic_fractional_cell_coverage",
+            "boundary_allocation_assumption": (
+                "uniform_population_distribution_within_analysis_grid_cell"
+            ),
+        },
+    )
+
+
+# ---- grid_sample_point_count ----------------------------------------
+
+
+@indicator(
+    slug="grid_sample_point_count",
+    name="Sample point count per grid cell",
+    description=(
+        "Number of sample-point origins contained in each grid cell — the "
+        "grid-grain twin of ``urban_sample_point_count``. Cells with no sample "
+        "point emit ``0`` (they are not omitted)."
+    ),
+    category="urban_form",
+    metric_family="sample_point_count",
+    version="1",
+    computation_kind="direct",
+    result_grain="grid_cell",
+    value_type="numeric",
+    unit="count",
+    valid_min=0.0,
+    aggregation_method="sum",
+    inputs={
+        "cells": FeatureInput(feature_type_slug="grid_cell"),
+        "pts": FeatureInput(feature_type_slug="sample_point", grouped_by="grid_cell"),
+    },
+)
+def compute_grid_sample_point_count(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    # ``pts`` is grouped_by="grid_cell" → dict[grid_cell_id, list[row]], keyed only by
+    # cells that HAVE sample points. Iterate the full cell set so empty cells emit 0.
+    pts_by_cell = inputs["pts"]
+    for cell in inputs["cells"]:
+        yield IndicatorResultRow(
+            feature_id=cell.id,
+            value=len(pts_by_cell.get(cell.id, [])),
+            quality_flag="ok",
+        )
+
+
 __all__ = [
     "IntersectionCountParams",
+    "compute_grid_sample_point_count",
     "compute_intersection_count",
     "compute_intersections_per_sqkm",
     "compute_pop_per_sqkm",
+    "compute_region_area_sqkm",
+    "compute_region_population",
     "compute_urban_sample_point_count",
 ]

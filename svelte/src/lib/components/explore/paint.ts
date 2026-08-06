@@ -205,30 +205,57 @@ export function linePaint(
  *  reads as "no data", not zero. */
 export const NO_DATA_COLOR = 'rgba(15,23,42,0.06)';
 
+/** Where a feature's choropleth value comes from.
+ *
+ *  `property` — baked into the feature, the input-layer case: the tile or GeoJSON
+ *  carries the observation as an attribute.
+ *
+ *  `state` — attached at runtime via `map.setFeatureState`, the indicator-results
+ *  case: geometry ships once as immutable tiles and the selected metric's values
+ *  are joined onto it per feature, so switching metric never refetches or re-tiles
+ *  geometry. A bare string is shorthand for `property`, so existing callers and
+ *  their emitted expressions are unchanged. */
+export type ValueRef = { kind: 'property'; key: string } | { kind: 'state'; key: string };
+
+const asValueRef = (ref: string | ValueRef): ValueRef =>
+	typeof ref === 'string' ? { kind: 'property', key: ref } : ref;
+
+/** The value to classify. */
+const valueOf = (ref: ValueRef): ExpressionSpecification =>
+	(ref.kind === 'property'
+		? ['to-number', ['get', ref.key]]
+		: ['to-number', ['feature-state', ref.key]]) as unknown as ExpressionSpecification;
+
+/** Whether the feature HAS a value at all — the no-data test.
+ *
+ *  There is no `has` for feature-state; an unset key reads as `null`, so compare
+ *  against it directly. This must be tested BEFORE any numeric branch, because
+ *  `['to-number', null]` is 0 and a no-data feature would otherwise paint as zero. */
+const presentOf = (ref: ValueRef): ExpressionSpecification =>
+	(ref.kind === 'property'
+		? ['has', ref.key]
+		: ['!=', ['feature-state', ref.key], null]) as unknown as ExpressionSpecification;
+
 /** The classed colour expression both choropleth paint builders share: a `step`
- *  over the attribute value (`['to-number', ['get', attr]]`) mapped to the scale's
- *  ramp colours, wrapped in a `case(has attr → step, NO_DATA_COLOR)` so features
- *  lacking the observation read as "no data". A degenerate (no-break) scale collapses
- *  the `step` to its single colour. Used for BOTH `fill-color` and `circle-color` so
- *  the two transports paint byte-identical colours from one source. */
+ *  over the value mapped to the scale's ramp colours, wrapped in a
+ *  `case(present → step, NO_DATA_COLOR)` so features with no value read as "no
+ *  data". A degenerate (no-break) scale collapses the `step` to its single colour.
+ *  Used for BOTH `fill-color` and `circle-color` so the two transports paint
+ *  byte-identical colours from one source. */
 export function choroplethColorExpr(
-	attribute: string,
+	attribute: string | ValueRef,
 	scale: ChoroplethScale
 ): ExpressionSpecification {
+	const ref = asValueRef(attribute);
 	let colorExpr: ExpressionSpecification | string;
 	if (scale.breaks.length === 0) {
 		colorExpr = scale.colors[0];
 	} else {
-		const step: unknown[] = ['step', ['to-number', ['get', attribute]], scale.colors[0]];
+		const step: unknown[] = ['step', valueOf(ref), scale.colors[0]];
 		scale.breaks.forEach((b, i) => step.push(b, scale.colors[i + 1]));
 		colorExpr = step as ExpressionSpecification;
 	}
-	return [
-		'case',
-		['has', attribute],
-		colorExpr,
-		NO_DATA_COLOR
-	] as unknown as ExpressionSpecification;
+	return ['case', presentOf(ref), colorExpr, NO_DATA_COLOR] as unknown as ExpressionSpecification;
 }
 
 /** Paint for a choropleth fill layer: a `step` over the attribute value (with a
@@ -238,7 +265,7 @@ export function choroplethColorExpr(
  *  an opaque mesh that hides the ramp; a faint seam just separates neighbours.
  *  Hover brightens the fill + accents the seam, like the flat fill. */
 export function choroplethFillPaint(
-	attribute: string,
+	attribute: string | ValueRef,
 	scale: ChoroplethScale,
 	opacity: number,
 	zoomScaling = true
@@ -260,7 +287,7 @@ export function choroplethFillPaint(
  *  with a zoom-scaled radius. Lets the Results map render a per-sample-point metric
  *  as graduated dots sharing the SAME scale the grid choropleth + legend + chart use. */
 export function choroplethCirclePaint(
-	attribute: string,
+	attribute: string | ValueRef,
 	scale: ChoroplethScale,
 	opacity: number,
 	radiusPx = 4,
