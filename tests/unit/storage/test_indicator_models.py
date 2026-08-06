@@ -212,6 +212,7 @@ def test_serving_rows_round_trip() -> None:
         feature_id=FeatureId(uuid4()),
         indicator_slug="population_per_sqkm",
         result_set_id=IndicatorResultSetId(uuid4()),
+        network_mode="walking",
         value_numeric=1.0,
         computed_at=_NOW,
     )

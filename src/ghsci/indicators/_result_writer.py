@@ -146,6 +146,11 @@ def validate_kernel_row_value(spec: IndicatorSpec, row: IndicatorResultRow) -> N
                 f"{spec.value_type} result at feature_id={row.feature_id!r}"
             )
         try:
+            # float() already rejects a dict/list at runtime; raising the same
+            # TypeError explicitly is what narrows the union for the type
+            # checker, so one error message covers both routes.
+            if isinstance(value, dict | list):
+                raise TypeError(value)
             numeric = float(value)
         except (TypeError, ValueError) as exc:
             raise IndicatorWorkerError(
