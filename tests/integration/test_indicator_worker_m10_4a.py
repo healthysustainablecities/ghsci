@@ -25,7 +25,6 @@ from uuid import uuid4
 import pytest
 
 from ghsci.indicators import IndicatorWorker, _input_fingerprint, indicator_registry
-from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -506,7 +505,7 @@ def test_worker_context_uses_persisted_task_id(
     task_id = TaskId(uuid4())
     rs = worker.run_indicator("m10test_task_identity", task_id=task_id)
 
-    assert rs.task_id == task_id
+    assert rs.task_run_id == task_id
     assert captured["task_id"] == task_id
 
 
@@ -563,13 +562,13 @@ def test_worker_failure_records_structured_lineage(
         worker.run_indicator("m10test_failing", task_id=task_id)
 
     row = backend._con.execute(  # noqa: SLF001
-        "SELECT id FROM curated.indicator_result_set WHERE task_id = ?",
+        "SELECT id FROM curated.indicator_result_set WHERE task_run_id = ?",
         [str(task_id)],
     ).fetchone()
     assert row is not None
     failed = backend.indicator_result.get_result_set(row[0])
     assert failed.status == "failed"
-    assert failed.task_id == task_id
+    assert failed.task_run_id == task_id
     assert failed.lineage_json["error"] == {
         "type": "RuntimeError",
         "message": "kernel exploded",
@@ -579,9 +578,16 @@ def test_worker_failure_records_structured_lineage(
     }
 
 
-def test_worker_invalid_output_fails_before_persisting_rows(
+def test_worker_flags_out_of_range_values_instead_of_failing_the_run(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
 ) -> None:
+    """A value outside the declared range is persisted as ``suspect``, not raised.
+
+    This asserted a raise until ``_result_writer`` made the declared-range gate
+    flag-don't-fail: a whole-city run must not die because one cell lands just
+    outside a bound, and ``suspect`` is what the closed quality vocabulary carries
+    the value for. The violation stays durable, queryable and countable, which a
+    refusal to persist would not."""
     backend, project_id, snap_id = project_backend
     _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
     backend.observation.bulk_upsert_current_observations(
@@ -631,18 +637,14 @@ def test_worker_invalid_output_fails_before_persisting_rows(
     )
 
     task_id = TaskId(uuid4())
-    with pytest.raises(IndicatorWorkerError, match="above valid_max"):
-        worker.run_indicator("m10test_invalid_output", task_id=task_id)
+    rs = worker.run_indicator("m10test_invalid_output", task_id=task_id)
 
-    row = backend._con.execute(  # noqa: SLF001
-        "SELECT id FROM curated.indicator_result_set WHERE task_id = ?",
-        [str(task_id)],
-    ).fetchone()
-    assert row is not None
-    failed = backend.indicator_result.get_result_set(row[0])
-    assert failed.status == "failed"
-    assert failed.lineage_json["error"]["phase"] == "persist_results"
-    assert backend.indicator_result.list_results(failed.id) == []
+    # The run succeeds and the row is kept — flagged, so the violation is
+    # queryable rather than lost with the rest of the indicator's output.
+    assert rs.status == "succeeded"
+    rows = backend.indicator_result.list_results(rs.id)
+    assert [r.value_numeric for r in rows] == [2.0]
+    assert [r.quality_flag for r in rows] == ["suspect"]
 
 
 # ---- 4. grouped_by direct + 5. relationship lineage in fingerprint ------
