@@ -89,12 +89,32 @@ def _empty_ir_container(input_obj: IndicatorResultInput) -> Any:
 
 
 class InputResolver:
-    """Resolve declared inputs through repository ports. Stateless across calls;
-    the worker owns one per run."""
+    """Resolve declared inputs through repository ports. Stateless across calls
+    except for the optional run-scoped read cache; the worker owns one per run.
 
-    def __init__(self, project_backend: Any, registry: IndicatorRegistry) -> None:
+    ``input_cache`` (a ``RunScopedInputCache``) memoizes the canonical reads —
+    features, observations, attributes, containment edges, per-result-set
+    projections — across the indicators of one phase. Every entry is keyed by
+    its full query signature (scenario included), values are immutable
+    (tuples / read-only dict proxies), and the current-result-set *lookup* is
+    deliberately never cached (result sets are created during the phase).
+    ``None`` keeps the resolver fully stateless (direct worker use, tests)."""
+
+    def __init__(
+        self,
+        project_backend: Any,
+        registry: IndicatorRegistry,
+        *,
+        input_cache: Any | None = None,
+    ) -> None:
         self._backend = project_backend
         self._registry = registry
+        self._cache = input_cache
+
+    def _cached(self, key: tuple[Any, ...], load: Any) -> Any:
+        if self._cache is None:
+            return load()
+        return self._cache.get_or_load(key, load)
 
     def resolve(
         self,
@@ -191,10 +211,7 @@ class InputResolver:
         scenario_id: ScenarioId | None,
     ) -> _ResolvedInput:
         """Spatial objects of one feature type (scenario-overlaid)."""
-        rows = self._backend.feature.list_current_features(
-            feature_type_slug=input_obj.feature_type_slug,
-            scenario_id=scenario_id,
-        )
+        rows = self._current_features(input_obj.feature_type_slug, scenario_id)
         return self._grouped_or_flat(
             rows,
             spec=spec,
@@ -227,17 +244,35 @@ class InputResolver:
             input_obj.projection in ("values", "values_with_nulls")
             and input_obj.grouped_by is None
         ):
-            values = self._backend.observation.list_current_values(
+            include_nulls = input_obj.projection == "values_with_nulls"
+            values = self._cached(
+                (
+                    "obs_values",
+                    input_obj.attribute_key,
+                    input_obj.feature_type_slug,
+                    str(scenario_id),
+                    include_nulls,
+                ),
+                lambda: self._backend.observation.list_current_values(
+                    attribute_key=input_obj.attribute_key,
+                    feature_type_slug=input_obj.feature_type_slug,
+                    scenario_id=scenario_id,
+                    include_nulls=include_nulls,
+                ),
+            )
+            return _ResolvedInput(data=values)
+        rows = self._cached(
+            (
+                "obs_rows",
+                input_obj.attribute_key,
+                input_obj.feature_type_slug,
+                str(scenario_id),
+            ),
+            lambda: self._backend.observation.list_current_observations(
                 attribute_key=input_obj.attribute_key,
                 feature_type_slug=input_obj.feature_type_slug,
                 scenario_id=scenario_id,
-                include_nulls=input_obj.projection == "values_with_nulls",
-            )
-            return _ResolvedInput(data=values)
-        rows = self._backend.observation.list_current_observations(
-            attribute_key=input_obj.attribute_key,
-            feature_type_slug=input_obj.feature_type_slug,
-            scenario_id=scenario_id,
+            ),
         )
         return self._grouped_or_flat(
             rows,
@@ -336,11 +371,12 @@ class InputResolver:
                 # (id, ingestion_run_id) into the fingerprint — the kernel gets
                 # the pushdown's aggregated dict. Building full ObservationRows
                 # cost a Pydantic validation + json.loads per row for two fields.
-                weight_obs_rows = (
-                    self._backend.observation.list_current_observation_lineage(
+                weight_obs_rows = self._cached(
+                    ("obs_lineage", weight_key, weight_type),
+                    lambda: self._backend.observation.list_current_observation_lineage(
                         attribute_key=weight_key,
                         feature_type_slug=weight_type,
-                    )
+                    ),
                 )
                 # Same story for the multiplier, and it is easy to forget because the
                 # multiplier lives in SQL as a JSON extract rather than as a row: the
@@ -348,10 +384,8 @@ class InputResolver:
                 # values in the fingerprint, changing only the fractions would leave
                 # every population-weighted regional result frozen.
                 if multiplier_key is not None:
-                    multipliers = self._backend.feature.list_current_feature_attribute(
-                        feature_type_slug=weight_type,
-                        attribute_key=multiplier_key,
-                        scenario_id=scenario_id,
+                    multipliers = self._feature_attribute_values(
+                        weight_type, multiplier_key, scenario_id
                     )
             else:
                 agg_map = self._backend.indicator_result.aggregate_by_parent(
@@ -394,7 +428,10 @@ class InputResolver:
                 child_type_slug=child_type_slug,
                 parent_type_slug=input_obj.grouped_by,
             )
-            value_rows = self._backend.indicator_result.list_results(upstream_rs.id)
+            value_rows = self._cached(
+                ("ir_rows", str(upstream_rs.id)),
+                lambda: self._backend.indicator_result.list_results(upstream_rs.id),
+            )
             value_grouped, relationships = self._group_rows_by_parent(
                 value_rows,
                 child_type_slug=child_type_slug,
@@ -424,16 +461,26 @@ class InputResolver:
             and input_obj.grouped_by is None
             and input_obj.aggregation is None
         ):
-            values = self._backend.indicator_result.list_values_for_set(
-                upstream_rs.id,
-                include_nulls=input_obj.projection == "values_with_nulls",
+            include_nulls = input_obj.projection == "values_with_nulls"
+            values = self._cached(
+                # Safe to key by set id alone: a succeeded result_set's rows
+                # are immutable (only the current-set LOOKUP shifts mid-phase,
+                # and that is never cached).
+                ("ir_values", str(upstream_rs.id), include_nulls),
+                lambda: self._backend.indicator_result.list_values_for_set(
+                    upstream_rs.id,
+                    include_nulls=include_nulls,
+                ),
             )
             return _ResolvedInput(
                 data=values,
                 relationships=[],
                 upstream_result_set=upstream_rs,
             )
-        rows = self._backend.indicator_result.list_results(upstream_rs.id)
+        rows = self._cached(
+            ("ir_rows", str(upstream_rs.id)),
+            lambda: self._backend.indicator_result.list_results(upstream_rs.id),
+        )
         return self._grouped_or_flat(
             rows,
             spec=spec,
@@ -566,10 +613,13 @@ class InputResolver:
         if input_obj.aggregation == "weighted_mean":
             weight_key, weight_type = self._weight_source(spec, alias, input_obj)
             multiplier_key = self._multiplier_source(spec, alias, input_obj)
-            weight_rows = self._backend.observation.list_current_observations(
-                attribute_key=weight_key,
-                feature_type_slug=weight_type,
-                scenario_id=scenario_id,
+            weight_rows = self._cached(
+                ("obs_rows", weight_key, weight_type, str(scenario_id)),
+                lambda: self._backend.observation.list_current_observations(
+                    attribute_key=weight_key,
+                    feature_type_slug=weight_type,
+                    scenario_id=scenario_id,
+                ),
             )
             weight_grouped, _ = self._group_rows_by_parent(
                 weight_rows,
@@ -583,10 +633,8 @@ class InputResolver:
             multipliers: dict[Any, float | None] = (
                 {}
                 if multiplier_key is None
-                else self._backend.feature.list_current_feature_attribute(
-                    feature_type_slug=weight_type,
-                    attribute_key=multiplier_key,
-                    scenario_id=scenario_id,
+                else self._feature_attribute_values(
+                    weight_type, multiplier_key, scenario_id
                 )
             )
             return (
@@ -637,7 +685,10 @@ class InputResolver:
         into the worker).
         """
         try:
-            child_type_row = self._backend.feature_type.get_by_slug(child_type_slug)
+            child_type_row = self._cached(
+                ("ftype", child_type_slug),
+                lambda: self._backend.feature_type.get_by_slug(child_type_slug),
+            )
         except Exception as exc:
             raise IndicatorWorkerError(
                 f"input {alias!r} on indicator {indicator_slug!r}: "
@@ -664,10 +715,8 @@ class InputResolver:
         scenario_id: ScenarioId | None,
     ) -> _ResolvedInput:
         """One scalar attribute per feature, flat or grouped to a parent grain."""
-        values = self._backend.feature.list_current_feature_attribute(
-            feature_type_slug=input_obj.feature_type_slug,
-            attribute_key=input_obj.attribute_key,
-            scenario_id=scenario_id,
+        values = self._feature_attribute_values(
+            input_obj.feature_type_slug, input_obj.attribute_key, scenario_id
         )
         if input_obj.grouped_by is None:
             return _ResolvedInput(data=values)
@@ -769,6 +818,25 @@ class InputResolver:
         parent_type_slug: str,
         scenario_id: ScenarioId | None,
     ) -> list[Any]:
+        # Whole-derivation memo: the raw containment read (125k rows on
+        # Turin) AND the parent-validity filter are identical for every
+        # sibling input grouping the same child under the same parent.
+        return self._cached(
+            ("rels", child_type_slug, parent_type_slug, str(scenario_id)),
+            lambda: self._load_relationships_for_grouping(
+                child_type_slug=child_type_slug,
+                parent_type_slug=parent_type_slug,
+                scenario_id=scenario_id,
+            ),
+        )
+
+    def _load_relationships_for_grouping(
+        self,
+        *,
+        child_type_slug: str,
+        parent_type_slug: str,
+        scenario_id: ScenarioId | None,
+    ) -> list[Any]:
         if scenario_id is None:
             # Baseline: nothing downstream reads more than the fingerprint pair
             # and parent_feature_id, so skip building full RelationshipRows.
@@ -795,11 +863,7 @@ class InputResolver:
         # well-formed data, but a malformed scenario overlay could otherwise leak
         # through silently.
         valid_parent_ids = {
-            f.id
-            for f in self._backend.feature.list_current_features(
-                feature_type_slug=parent_type_slug,
-                scenario_id=scenario_id,
-            )
+            f.id for f in self._current_features(parent_type_slug, scenario_id)
         }
         valid_relationships = [
             r for r in relationships if r.parent_feature_id in valid_parent_ids
@@ -826,6 +890,34 @@ class InputResolver:
         """Read the row's ``feature_id`` (Observation / IndicatorResult) or
         ``id`` (Feature). Used by the grouping path."""
         return getattr(row, "feature_id", None) or getattr(row, "id", None)
+
+    # ---- shared cached reads -----------------------------------------
+
+    def _current_features(
+        self, feature_type_slug: str, scenario_id: ScenarioId | None
+    ) -> Any:
+        return self._cached(
+            ("features", feature_type_slug, str(scenario_id)),
+            lambda: self._backend.feature.list_current_features(
+                feature_type_slug=feature_type_slug,
+                scenario_id=scenario_id,
+            ),
+        )
+
+    def _feature_attribute_values(
+        self,
+        feature_type_slug: str,
+        attribute_key: str,
+        scenario_id: ScenarioId | None,
+    ) -> Any:
+        return self._cached(
+            ("feat_attr", feature_type_slug, attribute_key, str(scenario_id)),
+            lambda: self._backend.feature.list_current_feature_attribute(
+                feature_type_slug=feature_type_slug,
+                attribute_key=attribute_key,
+                scenario_id=scenario_id,
+            ),
+        )
 
 
 __all__ = ["InputResolver", "_ResolvedInput"]

@@ -679,6 +679,13 @@ class Orchestrator:
         if tiles_generation is not None:
             pmtiles_thread = self._start_pmtiles_materialization(tiles_generation)
 
+        # One shared read-cache for the whole indicator phase: sibling
+        # indicators resolve the same canonical projections (sample points
+        # ×12, population ×18, containment edges per grouped input on the
+        # Turin catalog); each shared projection is now queried once.
+        from ghsci.indicators._input_cache import RunScopedInputCache
+
+        input_cache = RunScopedInputCache()
         worker = IndicatorWorker(
             project_backend=self._project,
             project_id=self._project_id,
@@ -686,6 +693,7 @@ class Orchestrator:
             registry=indicator_registry,
             scratch_dir=self._scratch_dir_or_raise(),
             code_version=self._code_version,
+            input_cache=input_cache,
         )
 
         try:
@@ -693,8 +701,10 @@ class Orchestrator:
                 self._dispatch_indicators(run_id, plan, worker)
             )
         finally:
-            # The run must not report terminal status while the tile build
-            # still writes serving assets against this backend.
+            # Release the phase's shared payloads promptly; the run must not
+            # report terminal status while the tile build still writes
+            # serving assets against this backend.
+            input_cache.clear()
             self._join_pmtiles(pmtiles_thread)
         if indicators_failed:
             any_failed = True
