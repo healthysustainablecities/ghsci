@@ -63,8 +63,9 @@
 	let mode = $state<ProjectMode>('switch');
 	let lastInitialMode = $state<ProjectMode>('switch');
 
-	// Prominent first-run path: open the fully-built example in one click, without
-	// entering the Switch panel. Parent self-resolves the seeded row.
+	// Prominent first-run path: open the preconfigured example in one click, without
+	// entering the Switch panel. Parent self-resolves the seeded row. The example ships
+	// configured, NOT computed — it opens on "Ready to run", not on results.
 	let examplePending = $state(false);
 	async function runExample() {
 		if (examplePending) return;
@@ -84,7 +85,7 @@
 	});
 </script>
 
-<!-- The fully-built Las Palmas example, presented as the primary first-run action.
+<!-- The preconfigured Las Palmas example, presented as the primary first-run action.
 	 Matches WelcomeDialog's visual language (icon chip + subtle accent + arrow button). -->
 {#snippet exampleHero()}
 	<div class="bg-card relative overflow-hidden rounded-2xl border p-6 shadow-sm">
@@ -108,7 +109,7 @@
 					</p>
 					<h2 class="text-base font-semibold tracking-tight">Explore the Las Palmas example</h2>
 					<p class="text-muted-foreground max-w-prose text-sm leading-relaxed">
-						A fully-built project — open it to see the tool working instantly.
+						A real region, already configured — open it and press Run analysis.
 					</p>
 				</div>
 			</div>

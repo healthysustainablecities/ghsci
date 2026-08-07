@@ -7,7 +7,7 @@ Two ways in. They are not equivalent, so pick deliberately:
 | Who it is for | Anyone running, deploying or developing GHSCI | Someone who wants a look without installing Python and Node |
 | You need | Python 3.12+, Node 22, git | Docker only |
 | Get | The whole toolchain — tests, linting, `make dev` hot reload | A running app |
-| Analysis speed | Native | Native on Linux; slower on macOS/Windows, where Docker runs a Linux VM |
+| Analysis speed | Native | Comparable, as long as you keep the named volume — the data then lives inside Docker's Linux VM. A bind mount to a host path on macOS/Windows is what costs you |
 | Supported for deployment | Yes — [`docs/DEPLOY.md`](docs/DEPLOY.md) is written against it | Not the deployed shape; no TLS, no nginx, no release/rollback |
 
 **If you are unsure, use the source install.** It is the one the project tests,
@@ -31,7 +31,8 @@ deploys and documents. Docker exists as a convenience and is a second-class path
   Without it analysis is still correct; maps fall back to a slower dynamic-tile
   path instead of build-once PMTiles.
 
-Roughly 2 GB of dependencies and 1–2 GB per analysed city.
+Roughly 1.2 GB of dependencies (800 MB Python, 350 MB Node) and 1–2 GB per
+analysed city.
 
 ### Install
 
@@ -43,8 +44,14 @@ python3 -m venv .venv          # the Makefile expects it at .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 make install-dev               # = pip install -e .[test]
 
-npm --prefix svelte install
+npm --prefix svelte ci         # ci, not install
 ```
+
+Use `npm ci`, not `npm install`. `install` re-solves the tree against *your* platform
+and rewrites `svelte/package-lock.json` — on macOS it drops the Linux-only optional
+deps the Docker build needs, which leaves your clone dirty (every run is then stamped
+`<sha>-dirty`) and makes `docker compose up --build` fail on `npm ci`. `ci` installs
+the lockfile exactly as committed, and is faster.
 
 ### Run it
 
@@ -52,9 +59,12 @@ npm --prefix svelte install
 make dev
 ```
 
-This starts two processes — the API with auto-reload, and the Vite dev server that
-proxies `/api` to it. Open the URL it prints, **http://localhost:5180**. `Ctrl-C`
-stops both.
+This starts two processes — the API with auto-reload on `127.0.0.1:8000`, and the Vite
+dev server on **http://localhost:5180**, which proxies `/api` to it. Open the URL it
+prints. `Ctrl-C` stops both.
+
+Both ports are pinned, and a clash on either fails before anything starts. Override the
+API one with `make dev API_PORT=8010` if you must.
 
 The two-process split is a development convenience: Vite is what gives you hot
 reload. A *deployment* is one process (below).
@@ -103,6 +113,12 @@ Without compose:
 docker build -t ghsci .
 docker run --rm -p 8000:8000 -v ghsci-data:/data ghsci
 ```
+
+These two are **not** interchangeable once you have data. Compose namespaces
+everything by project (the directory name): its image is `ghsci-ghsci` and its volume
+is `ghsci_ghsci-data`, while the commands above use `ghsci` and `ghsci-data`. Switching
+between them looks like a wiped install — it is a different volume. Pick one and stay
+on it, or pass `-v ghsci_ghsci-data:/data` to reuse compose's.
 
 The first build takes several minutes, most of it downloading the geospatial
 wheel stack. Rebuilds after a code change reuse that layer.
@@ -222,26 +238,42 @@ Full field-by-field reference:
    Expect `{"status":"ok","code_version":"..."}`. Use port 5180 under `make dev`.
 
 2. **The database works.** `curl http://localhost:8000/api/v1/ready` — this one
-   actually touches DuckDB. A `503` here with a healthy `/health` means storage is
-   busy or unavailable, not that the process is dead.
+   actually touches DuckDB. Expect `{"status":"ready","checks":{"db":"ok"}}`. A
+   `503` here with a healthy `/health` means storage is busy or unavailable, not
+   that the process is dead.
 
 3. **The UI renders.** Open the app. You should get a welcome screen offering to
    explore the built-in Las Palmas example. If that renders, the whole thread —
    browser, SPA, API, DuckDB — works.
 
-4. **The example opens.** Click into Las Palmas and read an indicator value. This
-   is seeded automatically and needs no analysis run.
+4. **The example opens.** Click into Las Palmas. It is seeded automatically, so
+   every source is already configured and the project reads **Ready to run** —
+   but it ships configured, not computed, so "Prepared data" and "Indicators"
+   both say *Not run*. That is the expected state of a fresh install.
 
-To go further, create a project for a city you know and run the analysis. Expect
-**about 15 minutes** for a city-sized region; that is normal, not a hang.
+5. **The analysis runs.** Press **Run analysis** on Las Palmas. This is the real
+   end-to-end check: it fetches the population grid and the OpenStreetMap
+   extract, builds the network, and computes all 55 indicators. On a recent
+   laptop the example takes **a few minutes** from cold — roughly a minute and a
+   half of data preparation, then a minute of indicators. A bigger region takes
+   longer; up to 15 minutes is normal, not a hang.
+
+   When it finishes, pick an indicator — "Population per square km" is a good
+   first one — and you get a choropleth, a distribution, and CSV / GeoJSON
+   export. That verifies the whole pipeline.
+
+Steps 1–4 need no network beyond the DuckDB extension; step 5 fetches from public
+data services. To go further, create a project for a city you know.
 
 ---
 
 ## Troubleshooting
 
-**`make dev` fails on port 5180.** The port is pinned deliberately so a clash
-fails loudly instead of silently drifting onto another project's dev server. Stop
-whatever holds it, or run `make stop` first.
+**`make dev` refuses to start, naming port 5180 or 8000.** Both are pinned
+deliberately so a clash fails loudly instead of drifting onto another project's dev
+server — or, worse, leaving Vite up and proxying to whatever else holds 8000. Stop
+whatever holds the port, or run `make stop` first; for the API port you can also pass
+`make dev API_PORT=8010`.
 
 **The API will not start, complaining about the DuckDB spatial extension.**
 DuckDB downloads it on first run. On a restricted network, allow egress to
@@ -251,9 +283,10 @@ DuckDB downloads it on first run. On a restricted network, allow egress to
 .venv/bin/python -c "import duckdb; duckdb.connect(':memory:').execute('INSTALL spatial')"
 ```
 
-**The API will not start: `PermissionError: ... 'logs'`.** `GHSCI_LINEAGE__FILE_PATH`
-defaults to the *relative* `logs/openlineage`. If the working directory is not
-writable, set it to an absolute path.
+**The API will not start: `PermissionError: ... 'logs'`.** File lineage is written
+under `GHSCI_LINEAGE__FILE_PATH`, which follows `GHSCI_STORAGE__DATA_DIR` unless you
+set it explicitly — so this means the data directory is not writable. Fix the
+permissions on it, or point `GHSCI_STORAGE__DATA_DIR` somewhere writable.
 
 **Startup fails with a validation error naming a `GHSCI_` variable.** Unknown
 variables are rejected, so this is usually a typo or a removed setting. Note the
@@ -295,13 +328,17 @@ make reset-data                       # shows what it would delete
 make reset-data RESET_ARGS="--yes"    # actually deletes
 ```
 
+The dry run exits non-zero on purpose — nothing was deleted, so it must not read as
+success to a script. `make` reports that as an error; the listing above it is the
+output you want.
+
 **Remove a source install:** delete the clone. Nothing is installed outside it.
 
 **Remove the Docker install:**
 
 ```bash
-docker compose down -v    # -v also destroys the data volume
-docker image rm ghsci
+docker compose down -v       # -v also destroys the data volume
+docker image rm ghsci-ghsci  # compose tags <project>-<service>; plain docker build -t ghsci gives you `ghsci`
 ```
 
 ---

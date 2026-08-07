@@ -49,8 +49,9 @@
 		if (!nextOpen) onboardingStore.welcomeSeen = true;
 	}
 
-	// First run leads with the fully-built example — one click to a working app; the
-	// root route consumes `?example` and opens it. "Create your own" is secondary.
+	// First run leads with the preconfigured example — one click to a project that is
+	// ready to run, so the first analysis needs no setup; the root route consumes
+	// `?example` and opens it. "Create your own" is secondary.
 	function openExample() {
 		onOpenChange(false);
 		goto('/?example');
