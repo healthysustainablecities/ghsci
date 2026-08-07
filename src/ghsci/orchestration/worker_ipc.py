@@ -94,6 +94,10 @@ class WorkerJob(BaseModel):
     staged_paths: list[str] = []
     completed_task_keys: list[str] = []
     """Tasks already succeeded before a restart."""
+    pmtiles_data_generation: str | None = None
+    """Serving-tiles directory key for an ``indicator_computation`` job — the
+    current data-preparation phase run id the map client fetches
+    (``tiles/<id>/``). ``None`` disables the indicator-phase tile build."""
     code_version: str
     created_by: str = "api"
     trace_context: str | None = None

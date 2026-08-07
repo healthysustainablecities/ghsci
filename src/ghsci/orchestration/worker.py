@@ -343,9 +343,16 @@ def main() -> int:
                 and job.source_update_mode == "force_redownload"
             ),
             source_update_mode=job.source_update_mode,
-            pmtiles_enabled=deployment.spatial_serving.pmtiles_enabled,
+            # Tiles build during the INDICATOR run, overlapped with indicator
+            # compute, so the data-preparation phase completes at its last
+            # loader instead of blocking ~20 s on tippecanoe (Turin measure).
+            pmtiles_enabled=(
+                deployment.spatial_serving.pmtiles_enabled
+                and job.run_kind == "indicator_computation"
+            ),
             tippecanoe_path=deployment.spatial_serving.tippecanoe_path,
             pmtiles_timeout_s=(deployment.spatial_serving.materialization_timeout_s),
+            pmtiles_data_generation=job.pmtiles_data_generation,
             created_by=job.created_by,
             trace_context=job.trace_context,
             # WorkerEventBus is a duck-typed stand-in (publish no-op; is_cancelled
