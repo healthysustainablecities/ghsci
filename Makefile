@@ -6,7 +6,7 @@
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
 .PHONY: lint type-check install-dev py shell reseed-examples reset-data
-.PHONY: build dev run stop dump-openapi generate-api test-web-e2e
+.PHONY: build dev run stop dump-openapi generate-api test-web-e2e check-api-port
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
@@ -16,6 +16,8 @@
 # python's older DuckDB). Overridable so CI — which `pip install`s into the
 # runner's python, not a `.venv` — can run the same targets with `PY=python`.
 PY ?= .venv/bin/python
+# The API port, pinned the way Vite's 5180 is (svelte/vite.config.ts strictPort).
+API_PORT ?= 8000
 PYTEST_ARGS ?=
 PYTEST_PARALLEL ?= -n auto --dist=worksteal -p no:benchmark
 
@@ -169,6 +171,14 @@ reset-data:
 .env:
 	@cp .env.example .env && echo "Created .env from .env.example — edit as needed."
 
+# Refuse to start when the API port is taken, mirroring Vite's strictPort on 5180.
+# Without this, `dev` half-starts: uvicorn dies with EADDRINUSE while Vite comes up
+# regardless, so you get a UI whose every request fails and a `make dev` that still
+# looks healthy. Probes 127.0.0.1 specifically — the address uvicorn binds and the
+# proxy targets — so an unrelated IPv6-only listener on the port is not a false alarm.
+check-api-port:
+	@$(PY) -c "import socket,sys; s=socket.socket(); sys.exit('port $(API_PORT) is already in use. Stop it, or run: make stop') if s.connect_ex(('127.0.0.1',$(API_PORT)))==0 else s.close()"
+
 # Build the SPA into svelte/build — what `run` serves. Kept separate from `run`
 # rather than made a prerequisite: a rebuild is seconds of Vite you don't want on
 # every restart, and `run` already fails loudly on a missing build
@@ -180,11 +190,11 @@ build:
 # build needed — open the Vite URL it prints (http://localhost:5180; the port is
 # pinned with strictPort in svelte/vite.config.ts so a clash fails loudly rather
 # than drifting to another project's dev server).
-dev: .env
+dev: .env check-api-port
 	@set -a; . ./.env; set +a; \
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
 	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
-	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --reload --host 127.0.0.1 --port 8000 & \
+	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --reload --host 127.0.0.1 --port $(API_PORT) & \
 	npm --prefix svelte run dev & \
 	wait
 
@@ -195,12 +205,12 @@ dev: .env
 # SERVE_FRONTEND=true makes a missing or unbuilt frontend a startup failure
 # rather than a healthy API with no UI — which is what you want from a target
 # whose entire purpose is to serve the UI.
-run: .env
+run: .env check-api-port
 	@set -a; . ./.env; set +a; \
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
 	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
 	GHSCI_SERVER__FRONTEND_DIR=svelte/build GHSCI_SERVER__SERVE_FRONTEND=true \
-	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 & \
+	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port $(API_PORT) & \
 	wait
 
 # Stop a running dev/run stack AND any orphaned apply workers (which otherwise
@@ -210,9 +220,9 @@ run: .env
 # invocation (cmdline ends with the module): a bare `ghsci.orchestration.worker`
 # substring would also match this very recipe / shells that merely mention it.
 stop:
-	-@pkill -f 'ghsci\.orchestration\.worker$$' 2>/dev/null
-	-@pkill -f 'uvicorn ghsci.api' 2>/dev/null
-	-@pkill -f 'svelte/node_modules/.bin/vite' 2>/dev/null
+	@pkill -f 'ghsci\.orchestration\.worker$$' 2>/dev/null || true
+	@pkill -f 'uvicorn ghsci.api' 2>/dev/null || true
+	@pkill -f 'svelte/node_modules/.bin/vite' 2>/dev/null || true
 	@echo "Stopped ghsci dev stack + apply workers."
 
 # Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
