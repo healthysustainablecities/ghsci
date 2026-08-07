@@ -1391,3 +1391,64 @@ def test_the_edge_index_is_memoized_on_the_graph() -> None:
     second = _build_edge_index(graph, nid_to_idx)
 
     assert second is first, "the edge index must be reused, not rebuilt per producer"
+
+
+# ---------------------------------------------------------------------
+# Shared routing preparation (run-scoped memo).
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_prepare_routing_shares_prep_but_privatizes_the_rx_graph(
+    tmp_path: Path,
+) -> None:
+    """Two producers over the same network + sample set reuse one KDTree /
+    snap / endpoint prep, while each gets a PRIVATE rustworkx copy — the
+    super-source mutation in one kernel can never leak into a sibling."""
+    from ghsci.indicators.builtins.accessibility import _prepare_routing
+
+    graph = _crs4326_line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
+    sentinel = _network_sentinel(graph, tmp_path)
+    sp = _feat(
+        "sample_point",
+        sg.Point(50, 0),
+        attrs={"n1": "1", "n2": "2", "n1_distance": 50.0, "n2_distance": 50.0},
+    )
+    inputs = {"network": [sentinel], "sample_points": [sp]}
+
+    first = _prepare_routing(inputs)
+    second = _prepare_routing(inputs)
+    assert first is not None and second is not None
+
+    # Shared, immutable prep — one build served both.
+    assert first.kdtree is second.kdtree
+    assert first.edge_index is second.edge_index
+    assert first.sp_endpoints is second.sp_endpoints
+    assert first.sp_node_ids == second.sp_node_ids
+    # Private routing graphs.
+    assert first.rx_graph is not second.rx_graph
+    node_count = len(second.rx_graph.node_indices())
+    super_source = first.rx_graph.add_node({"super_source": True})
+    assert len(second.rx_graph.node_indices()) == node_count
+    first.rx_graph.remove_node(super_source)
+
+
+@pytest.mark.unit
+def test_prepare_routing_rebuilds_for_a_different_sample_set(
+    tmp_path: Path,
+) -> None:
+    """The memo key includes the sample-point lineage: a different resolved
+    sample set (e.g. a scenario overlay) must never be served another set's
+    snap assignments."""
+    from ghsci.indicators.builtins.accessibility import _prepare_routing
+
+    graph = _crs4326_line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
+    sentinel = _network_sentinel(graph, tmp_path)
+    sp_a = _feat("sample_point", sg.Point(0, 0))
+    sp_b = _feat("sample_point", sg.Point(200, 0))
+
+    prep_a = _prepare_routing({"network": [sentinel], "sample_points": [sp_a]})
+    prep_b = _prepare_routing({"network": [sentinel], "sample_points": [sp_b]})
+    assert prep_a is not None and prep_b is not None
+    assert [sid for sid, _ in prep_a.sp_node_ids] == [sp_a.id]
+    assert [sid for sid, _ in prep_b.sp_node_ids] == [sp_b.id]
