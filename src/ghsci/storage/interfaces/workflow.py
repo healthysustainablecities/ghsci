@@ -24,6 +24,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.domain import RecomputePolicy, SourceUpdateMode
+from ghsci.performance import TaskPerformanceMetrics
 
 WorkflowStatus = Literal[
     "pending", "running", "succeeded", "failed", "cancelling", "cancelled"
@@ -161,6 +162,7 @@ class TaskRunRow(BaseModel):
     current_attempt_number: int = 0
     next_attempt_at: datetime | None = None
     canonical_output_reference: str | None = None
+    performance_json: TaskPerformanceMetrics | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
     error: str | None = None
@@ -464,6 +466,7 @@ class WorkflowRepository(Protocol):
         canonical_output_reference: str | None = None,
         error: str | None = None,
         next_attempt_at: datetime | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> bool:
         """Record a terminal task outcome, if ``token`` is the current attempt.
 

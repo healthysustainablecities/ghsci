@@ -105,6 +105,7 @@ def apply_event(
                 indicator_result_set_id=event.indicator_result_set_id,
                 report_run_id=event.report_run_id,
                 error=event.error,
+                performance_json=event.performance_json,
             )
         else:
             row = backend.task.complete_task(
@@ -115,6 +116,7 @@ def apply_event(
                 indicator_result_set_id=event.indicator_result_set_id,
                 report_run_id=event.report_run_id,
                 error=event.error,
+                performance_json=event.performance_json,
             )
         # SSE publication stays OUTSIDE the durable write in both branches: a
         # failed publish must never roll back a persisted terminal state.

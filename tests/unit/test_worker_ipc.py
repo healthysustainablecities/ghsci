@@ -34,6 +34,7 @@ from ghsci.orchestration.worker_ipc import (
     TasksPlanned,
     WorkerJob,
 )
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -95,6 +96,11 @@ def test_each_event_round_trips() -> None:
             status="succeeded",
             completed_at=_now(),
             ingestion_run_id=IngestionRunId(uuid4()),
+            performance_json=TaskPerformanceMetrics(
+                wall_seconds=1.5,
+                phases={"derive_and_filter": 1.0},
+                db_statement_count=2,
+            ),
         ),
         RunComplete(run_id=run_id, status="succeeded", completed_at=_now()),
         LogEvent(message="hello", pid=4242),
@@ -161,7 +167,11 @@ def test_global_backend_emits_and_returns_rows() -> None:
 
     irid = IngestionRunId(uuid4())
     done = g.task.complete_task(
-        tid, status="succeeded", completed_at=_now(), ingestion_run_id=irid
+        tid,
+        status="succeeded",
+        completed_at=_now(),
+        ingestion_run_id=irid,
+        performance_json=TaskPerformanceMetrics(wall_seconds=2.5),
     )
     assert done.status == "succeeded"
     assert done.ingestion_run_id == irid
@@ -169,6 +179,8 @@ def test_global_backend_emits_and_returns_rows() -> None:
     tc = captured[-1]
     assert isinstance(tc, TaskComplete)
     assert tc.status == "succeeded" and tc.ingestion_run_id == irid
+    assert tc.performance_json is not None
+    assert tc.performance_json.wall_seconds == 2.5
 
     final = g.run.complete_run(run_id, status="succeeded", completed_at=_now())
     assert final.status == "succeeded"

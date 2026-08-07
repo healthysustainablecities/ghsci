@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
     AttemptStatus,
@@ -64,6 +65,7 @@ _TASK_COLUMNS = (
     "retry_policy_json, current_attempt_number, next_attempt_at, "
     "canonical_output_reference, started_at, completed_at, error, created_at"
 )
+_TASK_SELECT = "t.*, p.performance_json AS performance_json"
 _ATTEMPT_COLUMNS = (
     "id, task_run_id, attempt_number, execution_token, process_boot_id, worker_pid, "
     "status, heartbeat_at, started_at, completed_at, error, diagnostics_log_uri"
@@ -542,8 +544,9 @@ class SqliteWorkflowRepository:
     def list_tasks(self, phase_run_id: str) -> list[TaskRunRow]:
         rows = fetch_all(
             self._con,
-            f"SELECT {_TASK_COLUMNS} FROM task_runs WHERE phase_run_id = ? "
-            "ORDER BY task_key",
+            f"SELECT {_TASK_SELECT} FROM task_runs t "
+            "LEFT JOIN task_run_performance p ON p.task_run_id = t.id "
+            "WHERE t.phase_run_id = ? ORDER BY t.task_key",
             (to_uuid_text(phase_run_id),),
         )
         return [_to_task(r) for r in rows]
@@ -551,7 +554,9 @@ class SqliteWorkflowRepository:
     def get_task(self, task_run_id: str) -> TaskRunRow | None:
         row = fetch_one(
             self._con,
-            f"SELECT {_TASK_COLUMNS} FROM task_runs WHERE id = ?",
+            f"SELECT {_TASK_SELECT} FROM task_runs t "
+            "LEFT JOIN task_run_performance p ON p.task_run_id = t.id "
+            "WHERE t.id = ?",
             (to_uuid_text(task_run_id),),
         )
         return None if row is None else _to_task(row)
@@ -674,6 +679,7 @@ class SqliteWorkflowRepository:
         canonical_output_reference: str | None = None,
         error: str | None = None,
         next_attempt_at: datetime | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> bool:
         attempt_status: AttemptStatus = (
             "succeeded" if status == "succeeded" else "failed"
@@ -720,6 +726,17 @@ class SqliteWorkflowRepository:
                     to_uuid_text(task_run_id),
                 ),
             )
+            if performance_json is not None:
+                self._con.execute(
+                    "INSERT INTO task_run_performance "
+                    "(task_run_id, performance_json) VALUES (?, ?) "
+                    "ON CONFLICT (task_run_id) DO UPDATE SET "
+                    "performance_json = excluded.performance_json",
+                    (
+                        to_uuid_text(task_run_id),
+                        to_json_text(performance_json.model_dump(mode="json")),
+                    ),
+                )
             return True
 
     def settle_unstarted_task(
@@ -1182,6 +1199,7 @@ def _to_task(row: Any) -> TaskRunRow:
         current_attempt_number=int(row["current_attempt_number"]),
         next_attempt_at=from_timestamp_text(row["next_attempt_at"]),
         canonical_output_reference=row["canonical_output_reference"],
+        performance_json=from_json_text(row["performance_json"]),
         started_at=from_timestamp_text(row["started_at"]),
         completed_at=from_timestamp_text(row["completed_at"]),
         error=row["error"],

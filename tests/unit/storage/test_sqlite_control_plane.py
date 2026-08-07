@@ -96,6 +96,8 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "cache_artifact_generations",
             "cache_artifact_members",
             "cache_leases",
+            # 0004 — one-to-one task telemetry extension
+            "task_run_performance",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.

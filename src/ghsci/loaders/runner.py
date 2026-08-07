@@ -47,6 +47,7 @@ from ghsci.loaders.types import (
     ResolveSourceHook,
     SourceFingerprintHook,
 )
+from ghsci.performance import current_task_performance
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -177,6 +178,7 @@ class LoaderRunner:
         independently. The full-chain ``run()`` method composes by
         repeatedly calling this.
         """
+        performance_started = time.perf_counter()
         spec: LoaderSpec = cls.__loader_spec__  # type: ignore[attr-defined]
         source_id = sources.get(spec.integration_role)
         if source_id is None:
@@ -343,6 +345,11 @@ class LoaderRunner:
 
         gc_was_enabled = False
         run_details: dict[str, Any] = {}
+        recorder = current_task_performance()
+        if recorder is not None:
+            recorder.add_phase(
+                "prepare_inputs", time.perf_counter() - performance_started
+            )
         try:
             # Loader derives build long Python lists of small Pydantic
             # objects (FeatureWrite, RelationshipWrite). Generational GC
@@ -366,6 +373,14 @@ class LoaderRunner:
             t2 = time.perf_counter()
             applied = self._backend.apply_curated_write_batch(batch)
             t3 = time.perf_counter()
+            if recorder is not None:
+                recorder.add_phase("derive_and_filter", t1 - t0)
+                recorder.add_phase("validate", t2 - t1)
+                recorder.add_phase("persist_curated", t3 - t2)
+                recorder.increment("features", len(batch.features))
+                recorder.increment("observations", len(batch.observations))
+                recorder.increment("relationships", len(batch.relationships))
+                recorder.increment("reused_ingestion", int(reused))
             if os.environ.get("GHSCI_LOADER_TIMING"):
                 print(  # noqa: T201 — env-gated dev diagnostic
                     f"  loader {spec.integration_role:>16s} "

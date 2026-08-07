@@ -18,6 +18,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
@@ -57,6 +58,7 @@ class TaskRow(BaseModel):
     completed_at: datetime | None = None
     error: str | None = None
     attempt: int = 1
+    performance_json: TaskPerformanceMetrics | None = None
     created_at: datetime
 
 
@@ -108,6 +110,7 @@ class TaskProgressWriter(Protocol):
         indicator_result_set_id: IndicatorResultSetId | None = None,
         report_run_id: ReportRunId | None = None,
         error: str | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> TaskRow:
         """Transition to a terminal status. The cross-DB id is
         recorded so the run-detail UI can link to the ingestion_run

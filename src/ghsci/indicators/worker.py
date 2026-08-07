@@ -32,6 +32,7 @@ from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorContext
 from ghsci.indicators.registry import IndicatorRegistry
+from ghsci.performance import task_performance_phase
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IndicatorResultSetId,
@@ -88,38 +89,42 @@ class IndicatorWorker:
         this run (project-disabled + failed earlier in the run) — enforced by
         ``InputResolver`` (see its docstring for the stale-epoch rationale).
         """
-        kernel = self._registry.get(slug)
-        spec: IndicatorSpec = kernel.__indicator_spec__  # type: ignore[attr-defined]
-        effective_task_id = task_id or TaskId(uuid4())
+        with task_performance_phase("load_spec_and_validate"):
+            kernel = self._registry.get(slug)
+            spec: IndicatorSpec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+            effective_task_id = task_id or TaskId(uuid4())
 
-        params = self._validate_params(spec, parameters_json or {})
-        # Persist + fingerprint use the JSON-serialisable form of the params; the
-        # kernel receives the typed model instance (or plain dict when
-        # spec.parameters_model is None).
-        params_json: dict[str, Any] = (
-            params.model_dump(mode="json")
-            if hasattr(params, "model_dump")
-            else dict(params)
-        )
-        resolved_inputs = self._resolver.resolve(
-            spec,
-            scenario_id=scenario_id,
-            network_mode=network_mode,
-            unavailable_upstreams=unavailable_upstreams,
-        )
-        fingerprint = compute_input_fingerprint(
-            spec, params_json, resolved_inputs, scenario_id, network_mode
-        )
-        params_hash = canonical_digest(params_json)
+            params = self._validate_params(spec, parameters_json or {})
+            # Persist + fingerprint use the JSON-serialisable form of the params; the
+            # kernel receives the typed model instance (or plain dict when
+            # spec.parameters_model is None).
+            params_json: dict[str, Any] = (
+                params.model_dump(mode="json")
+                if hasattr(params, "model_dump")
+                else dict(params)
+            )
+        with task_performance_phase("resolve_inputs"):
+            resolved_inputs = self._resolver.resolve(
+                spec,
+                scenario_id=scenario_id,
+                network_mode=network_mode,
+                unavailable_upstreams=unavailable_upstreams,
+            )
+        with task_performance_phase("fingerprint_inputs"):
+            fingerprint = compute_input_fingerprint(
+                spec, params_json, resolved_inputs, scenario_id, network_mode
+            )
+            params_hash = canonical_digest(params_json)
 
         # Duplicate-run guard: reuse an existing result_set for this
         # (slug, fingerprint, scenario_id, network_mode) instead of re-running.
-        existing = self._backend.indicator_result.find_active_result_set(
-            indicator_slug=slug,
-            input_fingerprint=fingerprint,
-            scenario_id=scenario_id,
-            network_mode=network_mode,
-        )
+        with task_performance_phase("duplicate_guard"):
+            existing = self._backend.indicator_result.find_active_result_set(
+                indicator_slug=slug,
+                input_fingerprint=fingerprint,
+                scenario_id=scenario_id,
+                network_mode=network_mode,
+            )
         if existing is not None:
             if existing.status == "succeeded":
                 return existing
@@ -136,27 +141,27 @@ class IndicatorWorker:
                 lineage_json={"reason": "stale_running_duplicate_recomputed"},
             )
 
-        rs = self._backend.indicator_result.open_result_set(
-            indicator_slug=slug,
-            # main's parameter rename (task_id -> task_run_id), with the id
-            # hoisted at the top of the method rather than minted here: the
-            # context, the result set and the error lineage must all name the
-            # same task.
-            task_run_id=effective_task_id,
-            scenario_id=scenario_id,
-            network_mode=network_mode,
-            config_snapshot_id=self._config_snapshot_id,
-            parameters_hash=params_hash,
-            parameters_json=params_json,
-            input_fingerprint=fingerprint,
-            code_version=self._code_version,
-        )
+        with task_performance_phase("open_result_set"):
+            rs = self._backend.indicator_result.open_result_set(
+                indicator_slug=slug,
+                # Hoisted above: context, result set and error lineage must all
+                # name the same task.
+                task_run_id=effective_task_id,
+                scenario_id=scenario_id,
+                network_mode=network_mode,
+                config_snapshot_id=self._config_snapshot_id,
+                parameters_hash=params_hash,
+                parameters_json=params_json,
+                input_fingerprint=fingerprint,
+                code_version=self._code_version,
+            )
 
         phase = "build_context"
         try:
-            ctx = self._build_context(
-                spec, rs.id, effective_task_id, scenario_id, network_mode
-            )
+            with task_performance_phase("build_context"):
+                ctx = self._build_context(
+                    spec, rs.id, effective_task_id, scenario_id, network_mode
+                )
             phase = "kernel"
             kernel_inputs = {
                 alias: resolved.data for alias, resolved in resolved_inputs.items()
@@ -167,14 +172,16 @@ class IndicatorWorker:
             # whole runtime and independent producers stop overlapping —
             # test_parallel_dispatch_runs_independent_producers_concurrently
             # deadlocks on exactly that. Only the row *mapping* streams.
-            kernel_rows = list(kernel(ctx, kernel_inputs, params))
+            with task_performance_phase("kernel"):
+                kernel_rows = list(kernel(ctx, kernel_inputs, params))
             phase = "persist_results"
-            persisted_rows = iter_persisted_rows(spec, rs.id, kernel_rows)
-            return self._backend.indicator_result.write_results_and_complete(
-                rs.id,
-                persisted_rows,
-                completed_at=datetime.now(UTC),
-            )
+            with task_performance_phase("persist_results"):
+                persisted_rows = iter_persisted_rows(spec, rs.id, kernel_rows)
+                return self._backend.indicator_result.write_results_and_complete(
+                    rs.id,
+                    persisted_rows,
+                    completed_at=datetime.now(UTC),
+                )
         except Exception as exc:
             # Best-effort: a failure marking the set failed must not replace
             # the kernel's exception (the task row records the root cause);

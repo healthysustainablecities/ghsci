@@ -8,6 +8,7 @@ from typing import Any
 
 import duckdb
 
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
@@ -143,7 +144,12 @@ class DuckdbTaskRepository:
         indicator_result_set_id: IndicatorResultSetId | None = None,
         report_run_id: ReportRunId | None = None,
         error: str | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> TaskRow:
+        # Legacy DuckDB task rows predate workflow telemetry. The control-plane
+        # adapter persists this field; retain protocol compatibility here while
+        # old run endpoints coexist.
+        del performance_json
         existing = self.get(task_id)
         ir_id = ingestion_run_id or existing.ingestion_run_id
         rs_id = indicator_result_set_id or existing.indicator_result_set_id

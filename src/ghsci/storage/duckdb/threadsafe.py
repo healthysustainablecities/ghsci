@@ -38,11 +38,13 @@ faithful drop-in.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
 import duckdb
 
+from ghsci.performance import current_task_performance
 from ghsci.storage.duckdb.connection import classify_duckdb_error, fatal_subtype
 from ghsci.storage.duckdb.transactions import serialization_lock
 from ghsci.storage.errors import DatabaseInvalidatedError, DbConnectionClosedError
@@ -253,7 +255,15 @@ class ThreadSafeConnection:
         ``execute`` would let a fatal escape unclassified.
         """
         self._raise_if_invalidated()
-        with serialization_lock(self):
+        lock = serialization_lock(self)
+        recorder = current_task_performance()
+        wait_started = time.perf_counter() if recorder is not None else 0.0
+        lock.acquire()
+        wait_seconds = (
+            time.perf_counter() - wait_started if recorder is not None else 0.0
+        )
+        execute_started = time.perf_counter() if recorder is not None else 0.0
+        try:
             self._raise_if_invalidated()
             try:
                 return call()
@@ -282,6 +292,13 @@ class ThreadSafeConnection:
                         f"the database was closed while this statement ran: {exc}"
                     ) from exc
                 raise
+        finally:
+            if recorder is not None:
+                recorder.record_db(
+                    wait_seconds=wait_seconds,
+                    execute_seconds=time.perf_counter() - execute_started,
+                )
+            lock.release()
 
     # --- statement surface --------------------------------------------
 
