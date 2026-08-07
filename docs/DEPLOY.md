@@ -148,6 +148,15 @@ which nginx has any business seeing.
   | sequential write | 64 MB/s | 232 MB/s | 3.6× |
   | random 4 KiB read | 1166 µs | 406 µs | 2.9× |
 
+  **The device is faster; the pipeline is not.** A Las Palmas run measured 437.5 s
+  on vdb against 434.1 s on vda — no difference outside noise, despite every
+  device number above. The workload is bound by CPU, memory bandwidth and
+  serialized DuckDB access, not by storage, and the project DB is small enough
+  (~90 MiB) to sit entirely in a 64 GiB page cache once touched. Storage is
+  therefore a **capacity** decision here, not a performance one: vdb has ~200 GiB
+  free against ~37 GiB on the root disk. Do not expect device benchmarks to
+  predict pipeline time on this box — they did not.
+
   Three things follow, and none are optional:
 
   - `ghsci-api.service` carries **`RequiresMountsFor=/mnt/work`**. If vdb fails to
