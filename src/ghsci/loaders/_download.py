@@ -17,10 +17,13 @@ deliberately — do not route it through here without changing its behaviour.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+from ghsci.performance import current_task_performance
 
 _DOWNLOAD_CHUNK = 1024 * 1024
 
@@ -92,4 +95,18 @@ def download_to_file(
                     fh.write(chunk)
         return True
 
-    return atomic_write(dest, _write) is not False
+    # try/finally so a mid-transfer failure still attributes its seconds
+    # (failed tasks keep partial timings); bytes only count landed payloads.
+    recorder = current_task_performance()
+    started = time.perf_counter()
+    try:
+        ok = atomic_write(dest, _write) is not False
+    finally:
+        if recorder is not None:
+            recorder.add_phase("fetch_raw", time.perf_counter() - started)
+    if ok and recorder is not None:
+        try:
+            recorder.increment("bytes_downloaded", dest.stat().st_size)
+        except OSError:
+            pass
+    return ok

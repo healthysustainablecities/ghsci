@@ -77,6 +77,7 @@ from ghsci.loaders.types import (
     ResolvedSource,
     StandardizedAsset,
 )
+from ghsci.performance import current_task_performance, task_performance_phase
 
 
 class OsmUpstreamValidator(BaseModel):
@@ -801,13 +802,28 @@ class OsmLoader:
                         "corruption — rerun the apply."
                     )
 
+        def _timed_download(staging: Path) -> None:
+            """Attribute transfer seconds/bytes to the bound task recorder;
+            only runs on a cache miss, so a warm apply records no fetch_raw."""
+            recorder = current_task_performance()
+            started = time.perf_counter()
+            try:
+                _download(staging)
+            finally:
+                if recorder is not None:
+                    recorder.add_phase("fetch_raw", time.perf_counter() - started)
+            if recorder is not None and (staging / file_name).exists():
+                recorder.increment(
+                    "bytes_downloaded", (staging / file_name).stat().st_size
+                )
+
         base = ac.durable_base(ctx, "osm", tier=1)
         key = ac.fingerprint(extract_id, validator_kind, validator_value)
         cached = ac.get_or_build_cached(
             ctx,
             base / key,
             [file_name],
-            _download,
+            _timed_download,
             artifact_key=key,
             artifact_kind="osm_source_pbf",
             producer="ghsci.loaders.osm",
@@ -908,17 +924,18 @@ class OsmLoader:
         )
 
         def _parse(staging: Path) -> None:
-            convert_pbf_to_parquet(
-                pbf_path=prepared_osm.path,
-                tags_filter=params.tags_filter,
-                geometry_filter=aoi_geom,
-                result_file_path=staging / "osm.parquet",
-                keep_all_tags=params.keep_all_tags,
-                verbosity_mode="silent",
-                # QuackOSM's own scratch workspace — distinct from the durable
-                # landing the helper promotes.
-                working_directory=ctx.work_dir / "quackosm",
-            )
+            with task_performance_phase("standardize"):
+                convert_pbf_to_parquet(
+                    pbf_path=prepared_osm.path,
+                    tags_filter=params.tags_filter,
+                    geometry_filter=aoi_geom,
+                    result_file_path=staging / "osm.parquet",
+                    keep_all_tags=params.keep_all_tags,
+                    verbosity_mode="silent",
+                    # QuackOSM's own scratch workspace — distinct from the durable
+                    # landing the helper promotes.
+                    working_directory=ctx.work_dir / "quackosm",
+                )
 
         cached = ac.get_or_build_cached(
             ctx,

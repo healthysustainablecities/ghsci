@@ -154,27 +154,33 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
     snap the sample points, resolve the network CRS. Returns ``None`` when the
     sentinel, the network nodes, or the sample points are absent — the producer
     then yields nothing (its result_set is empty-but-succeeded)."""
+    from ghsci.performance import task_performance_phase
     from ghsci.spatial.network_io import network_crs as _net_crs
 
-    sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
-    if sentinel is None:
-        return None
-    graph, rx_graph, kdtree, nid_to_idx, edge_index = _routing_structures(sentinel)
-    if kdtree is None:
-        return None
-    sample_points = _load_sample_points(inputs["sample_points"])
-    if not sample_points:
-        return None
-    return _RoutingCtx(
-        sentinel=sentinel,
-        graph=graph,
-        rx_graph=rx_graph,
-        kdtree=kdtree,
-        edge_index=edge_index,
-        sp_node_ids=_map_sample_points_to_nodes(kdtree, sample_points),
-        sp_endpoints=_load_sample_point_endpoints(inputs["sample_points"], nid_to_idx),
-        net_crs=_net_crs(graph),
-    )
+    with task_performance_phase("kernel.routing_prep"):
+        sentinel = next(
+            (f for f in inputs["network"] if f.type_slug == "network"), None
+        )
+        if sentinel is None:
+            return None
+        graph, rx_graph, kdtree, nid_to_idx, edge_index = _routing_structures(sentinel)
+        if kdtree is None:
+            return None
+        sample_points = _load_sample_points(inputs["sample_points"])
+        if not sample_points:
+            return None
+        return _RoutingCtx(
+            sentinel=sentinel,
+            graph=graph,
+            rx_graph=rx_graph,
+            kdtree=kdtree,
+            edge_index=edge_index,
+            sp_node_ids=_map_sample_points_to_nodes(kdtree, sample_points),
+            sp_endpoints=_load_sample_point_endpoints(
+                inputs["sample_points"], nid_to_idx
+            ),
+            net_crs=_net_crs(graph),
+        )
 
 
 def _load_sample_points(
@@ -654,13 +660,23 @@ def _density_per_sample(
         params.sample_point_snap,
         cell_pop_sig,
     )
-    with _DENSITY_PER_SAMPLE_LOCK:
+    from ghsci.performance import task_performance_phase
+
+    # Split lock queueing from compute so telemetry shows the sibling producer
+    # as waiting, not computing (it blocks here while the first caller runs the
+    # cold body, then hits the memo).
+    with task_performance_phase("kernel.density_wait"):
+        _DENSITY_PER_SAMPLE_LOCK.acquire()
+    try:
         cached = _DENSITY_PER_SAMPLE_CACHE.get(key)
         if cached is not None:
             return cached
-        return _compute_density_per_sample(
-            ctx, key=key, grid_cells=grid_cells, cell_pop=cell_pop, params=params
-        )
+        with task_performance_phase("kernel.density_compute"):
+            return _compute_density_per_sample(
+                ctx, key=key, grid_cells=grid_cells, cell_pop=cell_pop, params=params
+            )
+    finally:
+        _DENSITY_PER_SAMPLE_LOCK.release()
 
 
 def _compute_density_per_sample(
