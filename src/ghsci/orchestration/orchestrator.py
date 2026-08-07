@@ -494,6 +494,7 @@ class Orchestrator:
         # RasterGrid — only the failed loader's transitive dependents skip.
         failed_roles: set[str] = set()
         loader_results: dict[str, Any] = {}
+        prefetch_pool: _cf.ThreadPoolExecutor | None = None
         for idx, (cls, tid) in enumerate(
             zip(plan.loader_classes, plan.loader_task_ids, strict=True)
         ):
@@ -503,6 +504,25 @@ class Orchestrator:
                     plan.loader_task_ids[idx:] + plan.indicator_task_ids
                 )
                 break
+
+            # Acquisition overlap: once the region result exists (every fetch
+            # loader's only prerequisite — it supplies the AOI bbox), warm the
+            # remaining loaders' source caches concurrently while the chain
+            # proceeds serially. Turin measured serial downloads of 74.6 s
+            # (OSM) + ~20 s (population) + 7 s (GTFS); prefetching hides the
+            # smaller two under the largest. Transformation stays serial and
+            # single-writer; only cache warming runs on threads, and each
+            # fetch path is single-flight (artifact-cache lease / fetcher
+            # lock), so a loader arriving mid-download joins it.
+            if (
+                prefetch_pool is None
+                and "region" in loader_results
+                and not self._force_refresh
+                and self._source_update_mode == "use_available"
+            ):
+                prefetch_pool = self._start_source_prefetch(
+                    plan.loader_classes[idx:], loader_results
+                )
 
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
             # A relaunched phase keeps succeeded task rows. A resumed loader
@@ -607,6 +627,13 @@ class Orchestrator:
                 # check decides whether they skip.
                 continue
 
+        if prefetch_pool is not None:
+            # Bounded: every fetch carries its own HTTP timeout, and a loader
+            # that needed a prefetched source has already joined its flight.
+            # Cancel queued work; wait out in-flight downloads so process exit
+            # never abandons a half-staged cache build.
+            prefetch_pool.shutdown(wait=True, cancel_futures=True)
+
         if cancelled:
             return "cancelled"
         if loader_failed:
@@ -682,6 +709,78 @@ class Orchestrator:
                 return "failed"
             return "partial_success"
         return "succeeded"
+
+    def _start_source_prefetch(
+        self, remaining: list[type], loader_results: dict[str, Any]
+    ) -> _cf.ThreadPoolExecutor | None:
+        """Warm remaining loaders' source caches on background threads.
+
+        A loader participates by declaring a ``prefetch_source`` classmethod
+        (OSM extract, population raster, GTFS feeds). Failures here are logged
+        and swallowed — the loader's own serial slot re-attempts the fetch and
+        surfaces the real error with its normal handling."""
+        jobs: list[tuple[str, Any, dict[str, Any], dict[str, Any]]] = []
+        for cls in remaining:
+            spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
+            hook = getattr(cls, "prefetch_source", None)
+            if not callable(hook):
+                continue
+            upstreams = {
+                role: loader_results[role]
+                for role in spec.upstream_loaders
+                if role in loader_results
+            }
+            jobs.append(
+                (
+                    spec.integration_role,
+                    hook,
+                    dict(self._params_by_role.get(spec.integration_role, {})),
+                    upstreams,
+                )
+            )
+        if not jobs:
+            return None
+        pool = _cf.ThreadPoolExecutor(
+            max_workers=min(3, len(jobs)), thread_name_prefix="prefetch"
+        )
+        for role, hook, params, upstreams in jobs:
+            pool.submit(self._prefetch_one, role, hook, params, upstreams)
+        return pool
+
+    def _prefetch_one(
+        self,
+        role: str,
+        hook: Any,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+    ) -> None:
+        started = time.perf_counter()
+        try:
+            hook(
+                params,
+                upstreams,
+                cache_dir=self._cache_dir,
+                cache_catalog_path=self._cache_catalog_path,
+                cache_enabled=self._cache_enabled,
+                force_refresh=False,
+            )
+        except Exception:
+            _log.info(
+                "source prefetch for %r failed; the loader will fetch and "
+                "surface any real error",
+                role,
+                exc_info=True,
+            )
+        else:
+            _log.info(
+                "source prefetch finished",
+                extra={
+                    "event": "source_prefetch",
+                    "component": "orchestrator",
+                    "loader_role": role,
+                    "duration_seconds": round(time.perf_counter() - started, 3),
+                },
+            )
 
     def _start_pmtiles_materialization(self, data_generation: str) -> threading.Thread:
         """Run ``materialize_pmtiles`` on a background thread overlapping the

@@ -184,12 +184,43 @@ def get_or_build_cached(
     without reuse.
     """
 
-    if ctx.cache_enabled and ctx.cache_catalog_path is not None:
+    return get_or_build_cached_at(
+        cache_enabled=ctx.cache_enabled,
+        cache_catalog_path=ctx.cache_catalog_path,
+        landing_dir=landing_dir,
+        members=members,
+        build=build,
+        artifact_key=artifact_key,
+        artifact_kind=artifact_kind,
+        producer=producer,
+        producer_version=producer_version,
+        input_manifest=input_manifest,
+        force=force,
+    )
+
+
+def get_or_build_cached_at(
+    *,
+    cache_enabled: bool,
+    cache_catalog_path: Path | None,
+    landing_dir: Path,
+    members: Sequence[str],
+    build: Callable[[Path], None],
+    artifact_key: str,
+    artifact_kind: str,
+    producer: str,
+    producer_version: str,
+    input_manifest: dict[str, Any] | None = None,
+    force: bool = False,
+) -> CacheBuildResult:
+    """``get_or_build_cached`` without a ``LoaderContext`` — the same tier
+    routing driven by explicit values, so the source-prefetch stage (which has
+    no loader context) lands artifacts through the identical code path and
+    key discipline as the loader itself."""
+    if cache_enabled and cache_catalog_path is not None:
         from ghsci.cache import artifact_cache_for
 
-        artifact = artifact_cache_for(
-            str(ctx.cache_catalog_path.resolve())
-        ).get_or_build(
+        artifact = artifact_cache_for(str(cache_catalog_path.resolve())).get_or_build(
             landing_dir,
             members,
             build,
@@ -213,9 +244,9 @@ def get_or_build_cached(
         landing_dir,
         members,
         build,
-        force=force or not ctx.cache_enabled,
+        force=force or not cache_enabled,
     )
-    outcome = "hit" if existed and ctx.cache_enabled else "forced" if force else "built"
+    outcome = "hit" if existed and cache_enabled else "forced" if force else "built"
     _count_cache_outcome(outcome)
     return CacheBuildResult(root_path=root_path, outcome=outcome)
 
@@ -235,4 +266,5 @@ __all__ = [
     "fingerprint",
     "get_or_build",
     "get_or_build_cached",
+    "get_or_build_cached_at",
 ]

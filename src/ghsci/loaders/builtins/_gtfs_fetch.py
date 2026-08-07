@@ -27,7 +27,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.loaders._download import download_to_file
+from ghsci.loaders._download import download_to_file, single_flight
 
 GtfsProvider = Literal["mobilitydatabase", "transitland"]
 GtfsCandidateMatchQuality = Literal["verified", "weak_metadata", "rejected"]
@@ -263,11 +263,14 @@ def fetch_feed(
         / spec.provider
         / f"{_safe_name(spec.feed_id)}_{hashlib.sha256(spec.feed_id.encode()).hexdigest()[:12]}.zip"
     )
-    if dest.exists() and not spec.force_refetch:
+    # single_flight so the source-prefetch thread and the loader never fetch
+    # the same feed twice: the second caller blocks, then hits the cache.
+    with single_flight(str(dest)):
+        if dest.exists() and not spec.force_refetch:
+            return dest
+        url = _download_url_for(spec, api_key=api_key)
+        download_to_file(url, dest, timeout_s=spec.timeout_s, transport=transport)
         return dest
-    url = _download_url_for(spec, api_key=api_key)
-    download_to_file(url, dest, timeout_s=spec.timeout_s, transport=transport)
-    return dest
 
 
 def _download_url_for(spec: GtfsFetchSpec, *, api_key: str | None) -> str:

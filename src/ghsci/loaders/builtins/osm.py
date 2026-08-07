@@ -125,6 +125,153 @@ def _optional_pbf_metadata(path: Path) -> PbfMetadata | None:
         return None
 
 
+def _land_osm_extract(
+    resolved: Any,
+    *,
+    fetch_timeout_seconds: float,
+    base_dir: Path,
+    cache_enabled: bool,
+    cache_catalog_path: Path | None,
+    force: bool = False,
+) -> tuple[Any, str]:
+    """Land the resolved OSM extract in the Tier-1 cache; return
+    ``(CacheBuildResult, file_name)``.
+
+    The single landing path shared by the loader's ``fetch_raw`` and the
+    orchestrator's source-prefetch stage — one cache key discipline, so a
+    prefetch and a loader fetch of the same extract are the same artifact.
+    When the SQLite artifact catalog is bound, its lease gives cross-caller
+    single-flight: whichever arrives second waits for the first download
+    instead of re-issuing it.
+    """
+    import httpx
+
+    from ghsci.loaders import _artifact_cache as ac
+
+    extract_id = str(resolved.metadata["extract_id"])
+    url = resolved.source_uri
+    validator_value = resolved.validator_value
+    validator_kind = resolved.validator_kind
+    if not validator_value or validator_kind not in {
+        "md5",
+        "etag",
+        "last_modified",
+    }:
+        raise RuntimeError("resolved remote OSM source has no validator")
+    # Local file name preserves the upstream's filename so
+    # operator-eyeballing the cached Raw zone is intuitive.
+    file_name = url.rsplit("/", 1)[-1]
+    has_md5 = validator_kind == "md5"
+
+    def _download(staging: Path) -> None:
+        """Stream the extract into ``staging/<file_name>`` + verify md5. A
+        raise tears the staging dir down (get_or_build), so a corrupt
+        download never lands as a future cache hit."""
+
+        dest = staging / file_name
+        can_resume = validator_kind in {"etag", "last_modified"}
+        for attempt in range(1, _OSM_DOWNLOAD_ATTEMPTS + 1):
+            offset = dest.stat().st_size if can_resume and dest.exists() else 0
+            headers: dict[str, str] = {}
+            if offset:
+                headers = {
+                    "Range": f"bytes={offset}-",
+                    "If-Range": validator_value,
+                }
+            elif dest.exists():
+                dest.unlink()
+            try:
+                with httpx.stream(
+                    "GET",
+                    url,
+                    headers=headers,
+                    follow_redirects=True,
+                    timeout=fetch_timeout_seconds,
+                ) as response:
+                    status_code = int(getattr(response, "status_code", 200))
+                    if status_code in {408, 425, 429} or status_code >= 500:
+                        raise _TransientOsmDownloadError(
+                            f"upstream returned HTTP {status_code}"
+                        )
+                    response.raise_for_status()
+                    response_headers = getattr(response, "headers", {})
+                    resumed = bool(
+                        offset
+                        and status_code == 206
+                        and str(response_headers.get("content-range", "")).startswith(
+                            f"bytes {offset}-"
+                        )
+                    )
+                    # A server may ignore Range and return 200. That is a
+                    # valid full response, but appending it would corrupt the
+                    # PBF, so restart the file in-place.
+                    mode = "ab" if resumed else "wb"
+                    with dest.open(mode) as output:
+                        for chunk in response.iter_bytes(1024 * 1024):
+                            output.write(chunk)
+                break
+            except (httpx.TransportError, _TransientOsmDownloadError) as exc:
+                if attempt == _OSM_DOWNLOAD_ATTEMPTS:
+                    raise
+                delay = (
+                    min(2 ** (attempt - 1), _OSM_DOWNLOAD_BACKOFF_MAX_SECONDS)
+                    * random.random()
+                )
+                logging.getLogger("ghsci.loaders.osm").warning(
+                    "OSM download attempt %d/%d failed; retrying in %.2fs: %s",
+                    attempt,
+                    _OSM_DOWNLOAD_ATTEMPTS,
+                    delay,
+                    exc,
+                )
+                time.sleep(delay)
+        if has_md5:
+            actual_md5 = _md5_of_file(dest)
+            if actual_md5.lower() != validator_value.lower():
+                raise ValueError(
+                    f"OsmLoader: downloaded PBF {dest!s} MD5 {actual_md5} "
+                    f"does not match upstream {validator_value} "
+                    f"(extract_id={extract_id!r}). Treat as transient "
+                    "corruption — rerun the apply."
+                )
+
+    def _timed_download(staging: Path) -> None:
+        """Attribute transfer seconds/bytes to the bound task recorder;
+        only runs on a cache miss, so a warm apply records no fetch_raw.
+        Unbound (the prefetch thread) records nothing here — the prefetch
+        stage logs its own duration."""
+        recorder = current_task_performance()
+        started = time.perf_counter()
+        try:
+            _download(staging)
+        finally:
+            if recorder is not None:
+                recorder.add_phase("fetch_raw", time.perf_counter() - started)
+        if recorder is not None and (staging / file_name).exists():
+            recorder.increment("bytes_downloaded", (staging / file_name).stat().st_size)
+
+    key = ac.fingerprint(extract_id, validator_kind, validator_value)
+    cached = ac.get_or_build_cached_at(
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        landing_dir=base_dir / key,
+        members=[file_name],
+        build=_timed_download,
+        artifact_key=key,
+        artifact_kind="osm_source_pbf",
+        producer="ghsci.loaders.osm",
+        producer_version="1",
+        input_manifest={
+            "extract_id": extract_id,
+            "source_uri": url,
+            "upstream_validator_kind": validator_kind,
+            "upstream_validator": validator_value,
+        },
+        force=force,
+    )
+    return cached, file_name
+
+
 def _prepare_osm_asset(
     ctx: LoaderContext,
     raw: RawAsset,
@@ -547,6 +694,51 @@ class OsmLoader:
         return {**params, "aoi_bbox": bbox}
 
     @classmethod
+    def prefetch_source(
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        cache_dir: Path | None,
+        cache_catalog_path: Path | None,
+        cache_enabled: bool,
+        force_refresh: bool = False,
+    ) -> None:
+        """Warm the Tier-1 extract cache ahead of this loader's serial slot.
+
+        Called by the orchestrator's source-prefetch stage once the region
+        upstream exists. Lands the exact artifact ``fetch_raw`` will look for
+        (same ``_land_osm_extract`` path and key); the artifact catalog's
+        lease means whichever of prefetch/loader arrives second joins the
+        in-flight download instead of re-issuing it. No-op for operator
+        uploads, unresolved bboxes, or scratch-only (no durable cache) runs —
+        a per-run scratch landing cannot be warmed for another context.
+        """
+        if not cache_enabled or cache_dir is None:
+            return
+        merged = cls.resolve_runtime_params(
+            params, upstreams, force_refresh=force_refresh
+        )
+        if merged.get("source_path") or merged.get("aoi_bbox") is None:
+            return
+        resolved = cls.resolve_source_with_context(
+            merged,
+            cache_catalog_path=cache_catalog_path,
+            cache_enabled=cache_enabled,
+            source_update_mode="use_available",
+        )
+        if resolved.provider != "osm_extract":
+            return
+        validated = OsmLoaderParams.model_validate(merged)
+        _land_osm_extract(
+            resolved,
+            fetch_timeout_seconds=validated.fetch_timeout_seconds,
+            base_dir=cache_dir / "osm",
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+        )
+
+    @classmethod
     def resolve_source_with_context(
         cls,
         params: dict[str, Any],
@@ -706,8 +898,6 @@ class OsmLoader:
         a fresh download. ``ctx.force_refresh`` re-downloads regardless.
         Falls back to per-run scratch when no ``cache_dir`` is plumbed.
         """
-        import httpx
-
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.loaders._fingerprint import stream_file_into
 
@@ -715,127 +905,17 @@ class OsmLoader:
         resolved = ctx.resolved_source
         if resolved is None or resolved.provider != "osm_extract":
             raise RuntimeError("remote OSM source was not resolved before fetch")
-        extract_id = str(resolved.metadata["extract_id"])
-        url = resolved.source_uri
-        validator_value = resolved.validator_value
-        validator_kind = resolved.validator_kind
-        if not validator_value or validator_kind not in {
-            "md5",
-            "etag",
-            "last_modified",
-        }:
-            raise RuntimeError("resolved remote OSM source has no validator")
-        # Local file name preserves the upstream's filename so
-        # operator-eyeballing the cached Raw zone is intuitive.
-        file_name = url.rsplit("/", 1)[-1]
-        has_md5 = validator_kind == "md5"
-
-        def _download(staging: Path) -> None:
-            """Stream the extract into ``staging/<file_name>`` + verify md5. A
-            raise tears the staging dir down (get_or_build), so a corrupt
-            download never lands as a future cache hit."""
-
-            dest = staging / file_name
-            can_resume = validator_kind in {"etag", "last_modified"}
-            for attempt in range(1, _OSM_DOWNLOAD_ATTEMPTS + 1):
-                offset = dest.stat().st_size if can_resume and dest.exists() else 0
-                headers: dict[str, str] = {}
-                if offset:
-                    headers = {
-                        "Range": f"bytes={offset}-",
-                        "If-Range": validator_value,
-                    }
-                elif dest.exists():
-                    dest.unlink()
-                try:
-                    with httpx.stream(
-                        "GET",
-                        url,
-                        headers=headers,
-                        follow_redirects=True,
-                        timeout=params.fetch_timeout_seconds,
-                    ) as response:
-                        status_code = int(getattr(response, "status_code", 200))
-                        if status_code in {408, 425, 429} or status_code >= 500:
-                            raise _TransientOsmDownloadError(
-                                f"upstream returned HTTP {status_code}"
-                            )
-                        response.raise_for_status()
-                        response_headers = getattr(response, "headers", {})
-                        resumed = bool(
-                            offset
-                            and status_code == 206
-                            and str(
-                                response_headers.get("content-range", "")
-                            ).startswith(f"bytes {offset}-")
-                        )
-                        # A server may ignore Range and return 200. That is a
-                        # valid full response, but appending it would corrupt the
-                        # PBF, so restart the file in-place.
-                        mode = "ab" if resumed else "wb"
-                        with dest.open(mode) as output:
-                            for chunk in response.iter_bytes(1024 * 1024):
-                                output.write(chunk)
-                    break
-                except (httpx.TransportError, _TransientOsmDownloadError) as exc:
-                    if attempt == _OSM_DOWNLOAD_ATTEMPTS:
-                        raise
-                    delay = (
-                        min(2 ** (attempt - 1), _OSM_DOWNLOAD_BACKOFF_MAX_SECONDS)
-                        * random.random()
-                    )
-                    logging.getLogger("ghsci.loaders.osm").warning(
-                        "OSM download attempt %d/%d failed; retrying in %.2fs: %s",
-                        attempt,
-                        _OSM_DOWNLOAD_ATTEMPTS,
-                        delay,
-                        exc,
-                    )
-                    time.sleep(delay)
-            if has_md5:
-                actual_md5 = _md5_of_file(dest)
-                if actual_md5.lower() != validator_value.lower():
-                    raise ValueError(
-                        f"OsmLoader: downloaded PBF {dest!s} MD5 {actual_md5} "
-                        f"does not match upstream {validator_value} "
-                        f"(extract_id={extract_id!r}). Treat as transient "
-                        "corruption — rerun the apply."
-                    )
-
-        def _timed_download(staging: Path) -> None:
-            """Attribute transfer seconds/bytes to the bound task recorder;
-            only runs on a cache miss, so a warm apply records no fetch_raw."""
-            recorder = current_task_performance()
-            started = time.perf_counter()
-            try:
-                _download(staging)
-            finally:
-                if recorder is not None:
-                    recorder.add_phase("fetch_raw", time.perf_counter() - started)
-            if recorder is not None and (staging / file_name).exists():
-                recorder.increment(
-                    "bytes_downloaded", (staging / file_name).stat().st_size
-                )
-
-        base = ac.durable_base(ctx, "osm", tier=1)
-        key = ac.fingerprint(extract_id, validator_kind, validator_value)
-        cached = ac.get_or_build_cached(
-            ctx,
-            base / key,
-            [file_name],
-            _timed_download,
-            artifact_key=key,
-            artifact_kind="osm_source_pbf",
-            producer="ghsci.loaders.osm",
-            producer_version="1",
-            input_manifest={
-                "extract_id": extract_id,
-                "source_uri": url,
-                "upstream_validator_kind": validator_kind,
-                "upstream_validator": validator_value,
-            },
+        cached, file_name = _land_osm_extract(
+            resolved,
+            fetch_timeout_seconds=params.fetch_timeout_seconds,
+            base_dir=ac.durable_base(ctx, "osm", tier=1),
+            cache_enabled=ctx.cache_enabled,
+            cache_catalog_path=ctx.cache_catalog_path,
             force=ctx.force_refresh,
         )
+        extract_id = str(resolved.metadata["extract_id"])
+        url = resolved.source_uri
+        has_md5 = resolved.validator_kind == "md5"
         landing = cached.root_path
         landing_pbf = landing / file_name
         # content_sha256 (the actual bytes' hash, distinct from the extract-
@@ -859,8 +939,8 @@ class OsmLoader:
                 "fetch_mode": "auto",
                 "extract_id": extract_id,
                 "extract_source": params.osm_extract_source,
-                "upstream_validator_kind": validator_kind,
-                "upstream_validator": validator_value,
+                "upstream_validator_kind": resolved.validator_kind,
+                "upstream_validator": resolved.validator_value,
                 "verified_md5": has_md5,
                 "aoi_bbox": list(params.aoi_bbox),
             },

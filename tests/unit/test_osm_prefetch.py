@@ -1,0 +1,168 @@
+"""OSM source prefetch lands the exact artifact ``fetch_raw`` will look for.
+
+The whole point of ``_land_osm_extract`` being shared is one cache-key
+discipline: a prefetch and a later loader fetch of the same extract resolve
+to the same landing, so the second flight is a hit, not a second download.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import ghsci.loaders.builtins.osm as osm_module
+from ghsci.loaders.builtins.osm import OsmLoader, _land_osm_extract
+from ghsci.loaders.types import ResolvedSource
+
+pytestmark = pytest.mark.unit
+
+_PAYLOAD = b"fake-pbf-bytes"
+
+
+def _resolved(url: str = "https://x/nord-ovest-latest.osm.pbf") -> ResolvedSource:
+    return ResolvedSource(
+        source_key="osm:test",
+        provider="osm_extract",
+        source_uri=url,
+        identity_sha256="ident",
+        validator_kind="md5",
+        validator_value=hashlib.md5(_PAYLOAD).hexdigest(),  # noqa: S324
+        resolved_at=datetime.now(UTC),
+        metadata={"extract_id": "geofabrik:nord-ovest"},
+    )
+
+
+class _FakeStream:
+    """Minimal stand-in for ``httpx.stream``'s context manager."""
+
+    status_code = 200
+    headers: dict[str, str] = {}
+
+    def __init__(self, calls: list[str], url: str, **_kwargs: Any) -> None:
+        calls.append(url)
+
+    def __enter__(self) -> _FakeStream:
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        return None
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def iter_bytes(self, _size: int) -> Any:
+        yield _PAYLOAD
+
+
+def test_land_osm_extract_second_flight_is_a_cache_hit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "httpx.stream",
+        lambda method, url, **kwargs: _FakeStream(calls, url),
+    )
+    resolved = _resolved()
+
+    first, name_1 = _land_osm_extract(
+        resolved,
+        fetch_timeout_seconds=5.0,
+        base_dir=tmp_path / "osm",
+        cache_enabled=True,
+        cache_catalog_path=None,
+        force=False,
+    )
+    second, name_2 = _land_osm_extract(
+        resolved,
+        fetch_timeout_seconds=5.0,
+        base_dir=tmp_path / "osm",
+        cache_enabled=True,
+        cache_catalog_path=None,
+        force=False,
+    )
+
+    assert calls == [resolved.source_uri], "second land re-downloaded"
+    assert name_1 == name_2 == "nord-ovest-latest.osm.pbf"
+    assert first.root_path == second.root_path
+    assert second.outcome == "hit"
+    assert (second.root_path / name_2).read_bytes() == _PAYLOAD
+
+
+def test_prefetch_source_skips_without_durable_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        osm_module,
+        "_land_osm_extract",
+        lambda *a, **k: pytest.fail("must not land into scratch"),
+    )
+    OsmLoader.prefetch_source(
+        {"aoi_bbox": (7.0, 45.0, 8.0, 45.5)},
+        {},
+        cache_dir=None,
+        cache_catalog_path=None,
+        cache_enabled=True,
+    )
+    OsmLoader.prefetch_source(
+        {"aoi_bbox": (7.0, 45.0, 8.0, 45.5)},
+        {},
+        cache_dir=Path("/tmp/x"),
+        cache_catalog_path=None,
+        cache_enabled=False,
+    )
+
+
+def test_prefetch_source_skips_operator_uploads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        osm_module,
+        "_land_osm_extract",
+        lambda *a, **k: pytest.fail("uploads have nothing to prefetch"),
+    )
+    OsmLoader.prefetch_source(
+        {"source_path": str(tmp_path / "local.osm.pbf")},
+        {},
+        cache_dir=tmp_path / "cache",
+        cache_catalog_path=None,
+        cache_enabled=True,
+    )
+
+
+def test_prefetch_source_lands_resolved_extract_under_cache_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resolved = _resolved()
+    landed: list[dict[str, Any]] = []
+
+    def fake_resolve(params: dict[str, Any], **_kwargs: Any) -> ResolvedSource:
+        assert params.get("aoi_bbox") is not None
+        return resolved
+
+    def fake_land(res: ResolvedSource, **kwargs: Any) -> tuple[Any, str]:
+        landed.append({"resolved": res, **kwargs})
+        return object(), "nord-ovest-latest.osm.pbf"
+
+    monkeypatch.setattr(
+        OsmLoader,
+        "resolve_source_with_context",
+        classmethod(lambda cls, params, **kwargs: fake_resolve(params, **kwargs)),
+    )
+    monkeypatch.setattr(osm_module, "_land_osm_extract", fake_land)
+
+    OsmLoader.prefetch_source(
+        {"aoi_bbox": (7.0, 45.0, 8.0, 45.5)},
+        {},
+        cache_dir=tmp_path / "cache",
+        cache_catalog_path=tmp_path / "catalog.sqlite",
+        cache_enabled=True,
+    )
+
+    assert len(landed) == 1
+    assert landed[0]["resolved"] is resolved
+    assert landed[0]["base_dir"] == tmp_path / "cache" / "osm"
+    assert landed[0]["cache_catalog_path"] == tmp_path / "catalog.sqlite"

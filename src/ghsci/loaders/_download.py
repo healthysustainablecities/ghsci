@@ -17,8 +17,10 @@ deliberately — do not route it through here without changing its behaviour.
 
 from __future__ import annotations
 
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -26,6 +28,27 @@ from uuid import uuid4
 from ghsci.performance import current_task_performance
 
 _DOWNLOAD_CHUNK = 1024 * 1024
+
+# ponytail: process-local single-flight only — the racers we have are the
+# source-prefetch thread vs the loader in ONE worker process. Cross-process
+# duplicate downloads (two projects fetching the same country raster) are
+# pre-existing and already safe via .part + atomic rename. Lock entries are
+# never evicted; bounded by distinct sources per process (a handful).
+_INFLIGHT_GUARD = threading.Lock()
+_INFLIGHT_LOCKS: dict[str, threading.Lock] = {}
+
+
+@contextmanager
+def single_flight(key: str) -> Iterator[None]:
+    """Serialize concurrent fetches of the same artifact within this process.
+
+    The caller re-checks its cache inside the lock: the second flight arrives
+    after the first landed and turns into a cache hit instead of a duplicate
+    HTTP request."""
+    with _INFLIGHT_GUARD:
+        lock = _INFLIGHT_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        yield
 
 
 def atomic_write(dest: Path, write_fn: Callable[[Path], object]) -> object:
