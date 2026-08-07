@@ -166,6 +166,20 @@ which nginx has any business seeing.
 
   `/etc/fstab` should mount vdb by `UUID=`, not `/dev/vdb`: device names can move
   when volumes are attached or reordered in OpenStack, and storage depends on it.
+
+- **Do not raise `GHSCI_EXECUTOR__INDICATOR_WORKERS`.** It looks like free
+  throughput on a 16 vCPU box and is not. Measured on Las Palmas: 4 workers ran
+  the indicator phase in 256.9 s, 12 workers took 504.8 s — **1.96× slower**.
+
+  The phase is not CPU-bound, so idle cores are not spare capacity. Project-DB
+  statements serialize through `ThreadSafeConnection`, and extra threads queue on
+  that lock instead of computing; load average stayed near 1.0 with twelve of
+  them running. Task telemetry over 63 tasks: `db_wait_seconds` 1667 s against
+  `db_execute_seconds` 174 s, a 9.6:1 ratio of waiting to working.
+
+  The default `min(4, cpus-1)` is the right setting here. Revisit only if DuckDB
+  access stops being serialized — the contention, not the core count, is the
+  ceiling.
 - **Migrations** apply automatically when the API starts (`create_app_from_deployment`).
 - **Every explicitly configured writable path must be ABSOLUTE under an
   immutable release.** The release directory is `chmod -R a-w`, and
