@@ -31,7 +31,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
-from ghsci.loaders._download import atomic_write, download_to_file
+from ghsci.loaders._download import atomic_write, download_to_file, single_flight
 
 # ---------------------------------------------------------------------------
 # Spec.
@@ -225,14 +225,17 @@ def _fetch_worldpop(
     clip_path = (
         cache_dir / f"worldpop_{spec.variant}_{iso3}_{year}_{bbox_key(bbox)}.tif"
     )
-    if clip_path.exists() and not spec.force_refetch:
-        return clip_path
+    # single_flight so the source-prefetch thread and the loader never fetch
+    # the same raster twice: the second caller blocks, then hits the cache.
+    with single_flight(str(clip_path)):
+        if clip_path.exists() and not spec.force_refetch:
+            return clip_path
 
-    if not src_path.exists() or spec.force_refetch:
-        url = worldpop_url(spec.variant, iso3, year)
-        download_to_file(url, src_path, timeout_s=spec.timeout_s)
-    _window_clip_to_4326(src_path, bbox, clip_path)
-    return clip_path
+        if not src_path.exists() or spec.force_refetch:
+            url = worldpop_url(spec.variant, iso3, year)
+            download_to_file(url, src_path, timeout_s=spec.timeout_s)
+        _window_clip_to_4326(src_path, bbox, clip_path)
+        return clip_path
 
 
 def ghsl_tiles_for_bbox(
@@ -341,28 +344,31 @@ def _fetch_ghsl(
         raise ValueError("PopulationFetchSpec.year must be set before fetching")
     epoch = nearest_ghsl_epoch(spec.year)
     clip_path = cache_dir / f"ghsl_E{epoch}_{bbox_key(bbox)}.tif"
-    if clip_path.exists() and not spec.force_refetch:
-        return clip_path
+    # single_flight so the source-prefetch thread and the loader never fetch
+    # the same tiles twice: the second caller blocks, then hits the cache.
+    with single_flight(str(clip_path)):
+        if clip_path.exists() and not spec.force_refetch:
+            return clip_path
 
-    tifs: list[Path] = []
-    for row, col in ghsl_tiles_for_bbox(bbox):
-        tif = _download_extract_ghsl_tile(
-            epoch,
-            row,
-            col,
-            cache_dir,
-            spec.timeout_s,
-            force_refetch=spec.force_refetch,
-        )
-        if tif is not None:
-            tifs.append(tif)
-    if not tifs:
-        raise ValueError(
-            f"GHSL GHS-POP epoch {epoch} has no land tiles covering the project "
-            f"AOI {bbox} (the AOI may be entirely over ocean)."
-        )
-    _mosaic_clip_to_4326(tifs, bbox, clip_path)
-    return clip_path
+        tifs: list[Path] = []
+        for row, col in ghsl_tiles_for_bbox(bbox):
+            tif = _download_extract_ghsl_tile(
+                epoch,
+                row,
+                col,
+                cache_dir,
+                spec.timeout_s,
+                force_refetch=spec.force_refetch,
+            )
+            if tif is not None:
+                tifs.append(tif)
+        if not tifs:
+            raise ValueError(
+                f"GHSL GHS-POP epoch {epoch} has no land tiles covering the "
+                f"project AOI {bbox} (the AOI may be entirely over ocean)."
+            )
+        _mosaic_clip_to_4326(tifs, bbox, clip_path)
+        return clip_path
 
 
 def fetch_population_raster(

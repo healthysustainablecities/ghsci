@@ -105,6 +105,43 @@ def test_fetch_feed_mobilitydb_downloads_zip(tmp_path: Path) -> None:
     assert path.suffix == ".zip"
 
 
+def test_fetch_feed_concurrent_callers_download_once(tmp_path: Path) -> None:
+    """The source-prefetch thread and the loader may fetch the same feed at
+    the same time; single_flight must collapse them to one HTTP request."""
+    import threading
+
+    request_count = 0
+    first_request_started = threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        first_request_started.set()
+        return httpx.Response(200, content=b"PK\x03\x04zip")
+
+    spec = GtfsFetchSpec(
+        provider="mobilitydatabase",
+        feed_id="tfl",
+        download_url="https://x/tfl/latest.zip",
+    )
+    transport = httpx.MockTransport(handler)
+    results: list[Path] = []
+
+    def fetch() -> None:
+        results.append(fetch_feed(spec, tmp_path, transport=transport))
+
+    threads = [threading.Thread(target=fetch) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert request_count == 1
+    assert len(results) == 2
+    assert results[0] == results[1]
+    assert results[0].read_bytes() == b"PK\x03\x04zip"
+
+
 def test_fetch_feed_transitland_requires_key(tmp_path: Path) -> None:
     spec = GtfsFetchSpec(provider="transitland", feed_id="f-x")
     with pytest.raises(GtfsApiKeyMissing):

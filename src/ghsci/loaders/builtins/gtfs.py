@@ -397,6 +397,27 @@ class GtfsLoader:
     feature per GTFS stop with computed headway in ``attributes_json``."""
 
     @classmethod
+    def prefetch_source(
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        cache_dir: Path | None = None,
+        cache_catalog_path: Path | None = None,
+        cache_enabled: bool = True,
+        force_refresh: bool = False,
+    ) -> None:
+        """Warm the GTFS feed cache ahead of this loader's serial slot.
+
+        Runs the same ``resolve_runtime_params`` download path the loader will
+        run (its cache dir travels in ``params['fetch_cache_dir']``, so the
+        orchestrator-level cache args are unused here); ``single_flight``
+        inside ``fetch_feed`` makes a concurrent loader call join this
+        download instead of re-issuing it. No-op without ``fetch_feeds``.
+        """
+        cls.resolve_runtime_params(params, upstreams, force_refresh=force_refresh)
+
+    @classmethod
     def resolve_runtime_params(
         cls,
         params: dict[str, Any],

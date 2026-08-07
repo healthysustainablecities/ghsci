@@ -18,6 +18,7 @@ coverage-fraction allocator.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
@@ -508,6 +509,27 @@ class RasterGridLoader:
         return [
             ThresholdFilter(p.attribute_key, p.threshold, round_value=p.round_value)
         ]
+
+    @classmethod
+    def prefetch_source(
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        cache_dir: Path | None = None,
+        cache_catalog_path: Path | None = None,
+        cache_enabled: bool = True,
+        force_refresh: bool = False,
+    ) -> None:
+        """Warm the population fetch cache ahead of this loader's serial slot.
+
+        Runs the same ``resolve_runtime_params`` download path the loader will
+        run (its cache dir travels in ``params['fetch_cache_dir']``, so the
+        orchestrator-level cache args are unused here); ``single_flight``
+        inside the fetcher makes a concurrent loader call join this download
+        instead of re-issuing it. No-op for uploads or missing fetch specs.
+        """
+        cls.resolve_runtime_params(params, upstreams, force_refresh=force_refresh)
 
     @staticmethod
     def resolve_runtime_params(

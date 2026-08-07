@@ -374,6 +374,49 @@ def testdownload_to_file_happy_path_writes_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_fetch_worldpop_concurrent_callers_download_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prefetch thread + loader racing the same raster must collapse to one
+    download (single_flight): the loser blocks, then hits the cache."""
+    import threading
+
+    download_calls = 0
+
+    def fake_download(url: str, dest: Path, **_kwargs: object) -> bool:
+        nonlocal download_calls
+        download_calls += 1
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"tif")
+        return True
+
+    def fake_clip(src: Path, bbox: object, clip: Path) -> None:
+        clip.parent.mkdir(parents=True, exist_ok=True)
+        clip.write_bytes(b"clipped")
+
+    monkeypatch.setattr(pf, "download_to_file", fake_download)
+    monkeypatch.setattr(pf, "_window_clip_to_4326", fake_clip)
+
+    spec = pf.PopulationFetchSpec(provider="worldpop", year=2020)
+    results: list[Path] = []
+
+    def fetch() -> None:
+        results.append(
+            pf._fetch_worldpop(spec, "ITA", (7.0, 45.0, 8.0, 45.5), tmp_path)
+        )
+
+    threads = [threading.Thread(target=fetch) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert download_calls == 1
+    assert len(results) == 2
+    assert results[0] == results[1]
+
+
+@pytest.mark.unit
 def testdownload_to_file_attributes_fetch_phase_and_bytes(tmp_path: Path) -> None:
     """A bound task recorder gets the transfer attributed as the top-level
     ``fetch_raw`` phase plus a ``bytes_downloaded`` counter."""
