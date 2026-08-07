@@ -29,7 +29,6 @@ SRC_REPO="${GHSCI_SOURCE_REPO:-$APP_DIR/source.git}"
 KEEP="${GHSCI_KEEP_RELEASES:-3}"
 ASSET_STORE="${GHSCI_ASSET_STORE:-$APP_DIR/assets}"
 ASSET_KEEP_DAYS="${GHSCI_ASSET_KEEP_DAYS:-14}"
-HERE="$(cd "$(dirname "$0")" && pwd)"
 
 # ONE lock for the whole sequence: build -> switch -> prune -> asset GC.
 #
@@ -80,10 +79,11 @@ fi
 ID="$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:8}"
 
 # Build with the CANDIDATE's builder, not this box's copy — the same rule the
-# switch below follows. $HERE is $APP_DIR/deploy, which switch.sh refreshes only
-# AFTER a successful activation, so a fix to release.sh could otherwise never
-# take effect on the deploy that ships it. `git archive` rather than a worktree:
-# release.sh makes its own for the full source; this needs deploy/ only.
+# switch below follows. This script's own directory is $APP_DIR/deploy, which
+# switch.sh refreshes only AFTER a successful activation, so a fix to release.sh
+# could otherwise never take effect on the deploy that ships it. `git archive`
+# rather than a worktree: release.sh makes its own for the full source; this
+# needs deploy/ only.
 echo "==> Extracting the candidate's deploy scripts"
 BUILDER="$(mktemp -d)"
 trap 'rm -rf "$BUILDER"' EXIT
