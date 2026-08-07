@@ -61,6 +61,7 @@ class IndicatorWorker:
         registry: IndicatorRegistry,
         scratch_dir: Path,
         code_version: str = "v1",
+        input_cache: Any | None = None,
     ) -> None:
         self._backend = project_backend
         self._project_id = project_id
@@ -68,7 +69,12 @@ class IndicatorWorker:
         self._registry = registry
         self._scratch_dir = scratch_dir
         self._code_version = code_version
-        self._resolver = InputResolver(project_backend, registry)
+        # ``input_cache`` (RunScopedInputCache) shares canonical reads across
+        # the indicators of one dispatch — see _input_cache.py for the safety
+        # model. None keeps per-call resolution (direct use, tests).
+        self._resolver = InputResolver(
+            project_backend, registry, input_cache=input_cache
+        )
 
     def run_indicator(
         self,
