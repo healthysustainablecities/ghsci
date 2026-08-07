@@ -218,7 +218,15 @@ SMOKE_PORT="$("$V/python" -c \
 # is not writable — so each one has to be pinned into $SMOKE_DIR above, not just
 # the obviously stateful ones. `lineage.file_path` defaults to `logs/openlineage`
 # and is how this was discovered.
-( cd / && env -i PATH="/usr/bin:/bin" HOME="$SMOKE_DIR" \
+#
+# `exec` is load-bearing. Without it `$!` is the PID of this SUBSHELL, and uvicorn
+# is the subshell's child — so `kill "$SMOKE_PID"` reaps the wrapper and leaves the
+# server orphaned to init, holding its (already unlinked) release tree open. That
+# leaked one idle uvicorn per deploy, invisibly: cleanup removed $SMOKE_DIR and
+# reported success every time. Found at 23 strays, ~6 GiB RSS, the oldest 7 days
+# up, pinning deleted releases so their disk was never reclaimed. `exec` replaces
+# the subshell with `env`, which execs uvicorn in turn, so `$!` is the server.
+( cd / && exec env -i PATH="/usr/bin:/bin" HOME="$SMOKE_DIR" \
     GHSCI_CODE_VERSION="$CODE_VERSION" \
     GHSCI_STORAGE__DATA_DIR="$SMOKE_DIR/data" \
     GHSCI_STORAGE__UPLOADS_DIR="$SMOKE_DIR/uploads" \
