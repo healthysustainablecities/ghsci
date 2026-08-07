@@ -37,6 +37,7 @@ from __future__ import annotations
 import concurrent.futures as _cf
 import graphlib
 import logging
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -135,6 +136,7 @@ class Orchestrator:
         pmtiles_enabled: bool = False,
         tippecanoe_path: str = "tippecanoe",
         pmtiles_timeout_s: int = 600,
+        pmtiles_data_generation: str | None = None,
         envelope_factory: FailureEnvelopeFactory | None = None,
         on_project_database_invalidated: Callable[[], None] | None = None,
         completed_task_keys: set[str] | None = None,
@@ -193,6 +195,16 @@ class Orchestrator:
         self._pmtiles_enabled = pmtiles_enabled
         self._tippecanoe_path = tippecanoe_path
         self._pmtiles_timeout_s = pmtiles_timeout_s
+        self._pmtiles_data_generation = pmtiles_data_generation
+        """Serving-tiles directory key for an indicator-phase build.
+
+        The workflow path splits loaders and indicators into separate
+        orchestrator runs. Tiles are built during the INDICATOR run (so data
+        preparation completes at its last loader), but must land in the
+        directory the map client is told to fetch — ``tiles/<current
+        data-preparation phase_run_id>/`` (see ``api.map_generation``). The
+        workflow layer resolves that id and passes it here; ``None`` on the
+        single-run path, which keys tiles by its own run id as before."""
         """Durable per-project artifact root, threaded into
         ``LoaderRunner.artifact_dir`` so loaders that produce
         durable side-artifacts referenced from canonical rows
@@ -613,41 +625,32 @@ class Orchestrator:
             )
             return "failed"
 
-        # Build-plane publication: after every successful ingest chain, stream
-        # heavy layers to versioned PMTiles once. Serving-artifact failure does
-        # not invalidate canonical data; the API retains its dynamic MVT
-        # fallback and the failure is explicit in structured logs.
-        if plan.loader_classes and self._pmtiles_enabled and self._artifact_root:
-            from ghsci.spatial.pmtiles import (
-                TippecanoeUnavailableError,
-                materialize_pmtiles,
-            )
-
-            pmtiles_started = time.perf_counter()
-            try:
-                materialize_pmtiles(
-                    project_backend=self._project,
-                    artifact_root=self._artifact_root,
-                    data_generation=str(run_id),
-                    tippecanoe_path=self._tippecanoe_path,
-                    timeout_s=self._pmtiles_timeout_s,
-                )
-            except TippecanoeUnavailableError:
-                _log.warning(
-                    "PMTiles materialization skipped: tippecanoe is unavailable",
-                    exc_info=True,
-                )
-            finally:
-                _log.info(
-                    "PMTiles materialization finished",
-                    extra={
-                        "event": "pmtiles_materialization",
-                        "component": "orchestrator",
-                        "duration_seconds": round(
-                            time.perf_counter() - pmtiles_started, 3
-                        ),
-                    },
-                )
+        # Build-plane publication: stream heavy layers to versioned PMTiles
+        # once — CONCURRENTLY with the indicator phase. Canonical data
+        # preparation is already complete here and indicators never read
+        # tiles, so tile building must not delay them (measured ~20 s inline
+        # on Turin). Serving-artifact failure does not invalidate canonical
+        # data; the API retains its dynamic MVT fallback until the archive
+        # lands and the failure is explicit in structured logs.
+        #
+        # Two build modes:
+        # - single-run (loaders + indicators in one dispatch): build after the
+        #   loader chain, keyed by this run's id — the pre-split behaviour;
+        # - workflow indicator phase (no loaders here): build keyed by the
+        #   data-preparation generation the workflow resolved. The workflow's
+        #   data-preparation run gets ``pmtiles_enabled=False`` so its phase
+        #   completes at the last loader. Per-layer ``is_file()`` inside
+        #   ``materialize_pmtiles`` makes an unchanged-generation rebuild a
+        #   near-no-op, so indicator-only reruns don't pay tippecanoe again.
+        pmtiles_thread: threading.Thread | None = None
+        tiles_generation: str | None = None
+        if self._pmtiles_enabled and self._artifact_root:
+            if plan.loader_classes:
+                tiles_generation = str(run_id)
+            elif self._pmtiles_data_generation and plan.indicator_slugs:
+                tiles_generation = self._pmtiles_data_generation
+        if tiles_generation is not None:
+            pmtiles_thread = self._start_pmtiles_materialization(tiles_generation)
 
         worker = IndicatorWorker(
             project_backend=self._project,
@@ -658,9 +661,14 @@ class Orchestrator:
             code_version=self._code_version,
         )
 
-        indicators_succeeded, indicators_failed, cancelled = self._dispatch_indicators(
-            run_id, plan, worker
-        )
+        try:
+            indicators_succeeded, indicators_failed, cancelled = (
+                self._dispatch_indicators(run_id, plan, worker)
+            )
+        finally:
+            # The run must not report terminal status while the tile build
+            # still writes serving assets against this backend.
+            self._join_pmtiles(pmtiles_thread)
         if indicators_failed:
             any_failed = True
 
@@ -674,6 +682,77 @@ class Orchestrator:
                 return "failed"
             return "partial_success"
         return "succeeded"
+
+    def _start_pmtiles_materialization(self, data_generation: str) -> threading.Thread:
+        """Run ``materialize_pmtiles`` on a background thread overlapping the
+        indicator phase. Safe by construction: tippecanoe is a subprocess that
+        holds no DB lock; only the per-layer FlatGeobuf export statements
+        serialize with indicator queries (per-statement, via the global
+        DuckDB lock); archive publication is atomic (staging + fsync +
+        rename)."""
+        from ghsci.spatial.pmtiles import (
+            TippecanoeUnavailableError,
+            materialize_pmtiles,
+        )
+
+        def _materialize() -> None:
+            started = time.perf_counter()
+            try:
+                materialize_pmtiles(
+                    project_backend=self._project,
+                    artifact_root=self._artifact_root,
+                    data_generation=data_generation,
+                    tippecanoe_path=self._tippecanoe_path,
+                    timeout_s=self._pmtiles_timeout_s,
+                )
+            except TippecanoeUnavailableError:
+                _log.warning(
+                    "PMTiles materialization skipped: tippecanoe is unavailable",
+                    exc_info=True,
+                )
+            except Exception:
+                # Defensive: per-layer failures are already swallowed inside
+                # materialize_pmtiles; anything else (e.g. artifact-root I/O)
+                # is equally non-fatal — dynamic MVT keeps serving.
+                _log.exception(
+                    "PMTiles materialization failed; "
+                    "dynamic MVT fallback remains available"
+                )
+            finally:
+                _log.info(
+                    "PMTiles materialization finished",
+                    extra={
+                        "event": "pmtiles_materialization",
+                        "component": "orchestrator",
+                        "duration_seconds": round(time.perf_counter() - started, 3),
+                    },
+                )
+
+        thread = threading.Thread(
+            target=_materialize, name="pmtiles-materialize", daemon=True
+        )
+        thread.start()
+        return thread
+
+    def _join_pmtiles(self, thread: threading.Thread | None) -> None:
+        """Wait for the tile build before the run reports terminal status.
+
+        The build is time-bounded by construction (each tippecanoe subprocess
+        carries ``timeout_s``); the join timeout is a second belt sized to the
+        worst case (three layers), after which the run proceeds and the daemon
+        thread finishes or dies with the process — the atomic publication
+        cannot leave a torn archive either way."""
+        if thread is None:
+            return
+        thread.join(timeout=self._pmtiles_timeout_s * 3 + 60)
+        if thread.is_alive():
+            _log.warning(
+                "PMTiles materialization still running at run end; not waiting further",
+                extra={
+                    "event": "pmtiles_materialization_overrun",
+                    "component": "orchestrator",
+                },
+            )
 
     @staticmethod
     def _planned_indicator_edges(plan: ApplyDagPlan) -> dict[str, list[str]]:

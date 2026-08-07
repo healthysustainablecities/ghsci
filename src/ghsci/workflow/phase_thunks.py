@@ -61,8 +61,14 @@ def indicator_thunks(
     workflows: WorkflowRepository,
     plane_incidents: Any,
     on_phase_terminal: Any,
+    phase_outputs: Any = None,
 ) -> Any:
-    """Build the indicator phase's subprocess and test-adapter thunks."""
+    """Build the indicator phase's subprocess and test-adapter thunks.
+
+    ``phase_outputs`` is the control plane's phase-output repository (current
+    data-preparation pointer) — used to key the indicator-phase PMTiles build;
+    ``None`` (partial test apps) limits generation resolution to this
+    workflow's own phases."""
 
     def factory(
         *,
@@ -88,6 +94,7 @@ def indicator_thunks(
             raise NoSchedulableWorkError(
                 f"no indicators are schedulable for project {project_id}"
             )
+        tiles_generation = _tiles_data_generation(workflows, phase_outputs, workflow)
 
         def build_job() -> Any:
             if context.deployment is None:
@@ -121,6 +128,7 @@ def indicator_thunks(
                 code_version=code_version(),
                 created_by="workflow",
                 trace_context=workflow.trace_context,
+                pmtiles_data_generation=tiles_generation,
             )
 
         def build_orch() -> tuple[Any, Any]:
@@ -158,6 +166,22 @@ def indicator_thunks(
                 event_bus=context.event_bus,
                 lineage_emitter=_lineage_emitter(context),
                 completed_task_keys=_completed_keys(workflows, phase),
+                pmtiles_enabled=(
+                    context.deployment.spatial_serving.pmtiles_enabled
+                    if context.deployment is not None
+                    else False
+                ),
+                tippecanoe_path=(
+                    context.deployment.spatial_serving.tippecanoe_path
+                    if context.deployment is not None
+                    else "tippecanoe"
+                ),
+                pmtiles_timeout_s=(
+                    context.deployment.spatial_serving.materialization_timeout_s
+                    if context.deployment is not None
+                    else 600
+                ),
+                pmtiles_data_generation=tiles_generation,
             )
             # The phase run IS the execution record, so prepare() is given the
             # row the adapter projects rather than one opened here.
@@ -166,6 +190,31 @@ def indicator_thunks(
         return build_job, build_orch
 
     return factory
+
+
+def _tiles_data_generation(
+    workflows: Any, phase_outputs: Any, workflow: Any
+) -> str | None:
+    """The serving-tiles directory key = current data-preparation phase run id.
+
+    The map client is told to fetch ``tiles/<current data-prep phase_run_id>/``
+    (``api.map_generation`` reads the phase-output pointer), so the
+    indicator-phase tile build must land in exactly that directory. The own
+    workflow's succeeded data-preparation phase wins (race-free for
+    through_descendants — the pointer commit and this launch are concurrent);
+    otherwise the published pointer covers indicator-only workflows. ``None``
+    (no data preparation ever succeeded) disables the build — there is no map
+    to serve tiles for."""
+    for phase in workflows.list_phases(workflow.id):
+        if phase.phase_key == "data_preparation" and phase.status == "succeeded":
+            return str(phase.id)
+    if phase_outputs is None:
+        return None
+    state = phase_outputs.get_current(str(workflow.project_id), "", "data_preparation")
+    if state is None:
+        return None
+    output = phase_outputs.get_output(state.current_output_id)
+    return str(output.phase_run_id) if output is not None else None
 
 
 def _config_for(backend: Any, workflow: Any, project_id: ProjectId) -> ProjectConfig:

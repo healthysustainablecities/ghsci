@@ -812,6 +812,7 @@ def create_app_from_deployment(
                 ),
                 "indicator_computation": indicator_thunks(
                     workflows=control_plane.workflow,
+                    phase_outputs=control_plane.phase_output,
                     plane_incidents=control_plane.incident,
                     on_phase_terminal=_advance,
                 ),
