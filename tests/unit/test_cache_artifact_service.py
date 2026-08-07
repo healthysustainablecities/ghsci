@@ -119,7 +119,11 @@ def test_size_corruption_is_repaired_on_read(tmp_path: Path) -> None:
     assert (repaired.root_path / "data.bin").read_bytes() == b"healthy"
 
 
-def test_unpublished_generation_is_never_adopted(tmp_path: Path) -> None:
+def test_intact_unpublished_generation_is_adopted_not_rebuilt(tmp_path: Path) -> None:
+    """A crash between generation rename and catalog publication leaves fully
+    staged, manifest-carrying bytes on disk. Adoption re-verifies every member
+    sha256 against the generation's own manifest and heals the catalog row
+    instead of re-running the (potentially very expensive) build."""
     cache = ArtifactCache(tmp_path / "global.sqlite")
     landing = tmp_path / "objects" / "artifact"
     builds = 0
@@ -157,11 +161,120 @@ def test_unpublished_generation_is_never_adopted(tmp_path: Path) -> None:
         producer_version="1",
     )
 
-    assert builds == 2
-    assert (artifact.root_path / "data.bin").read_bytes() == b"payload-2"
+    assert builds == 1
+    assert artifact.outcome == "repaired"
+    assert (artifact.root_path / "data.bin").read_bytes() == b"payload-1"
     assert (
-        len([path for path in landing.iterdir() if not path.name.startswith(".")]) == 2
+        len([path for path in landing.iterdir() if not path.name.startswith(".")]) == 1
     )
+    # The healed row is a normal catalog row: the next read is a plain hit.
+    again = cache.get_or_build(
+        landing,
+        ["data.bin"],
+        build,
+        artifact_key="9" * 64,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+    assert builds == 1
+    assert again.outcome == "hit"
+
+
+def test_catalog_reset_rehydrates_payload_without_redownload(tmp_path: Path) -> None:
+    """The production incident: control-plane reset recreates ``global.sqlite``
+    while Tier-1 payload files survive under ``cache.dir``. The next apply must
+    adopt the intact generation instead of re-downloading it."""
+    landing = tmp_path / "objects" / "artifact"
+    builds = 0
+
+    def build(staging: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (staging / "data.bin").write_bytes(b"expensive-download")
+
+    kwargs = dict(
+        artifact_key="c" * 64,
+        artifact_kind="osm_source_pbf",
+        producer="test",
+        producer_version="1",
+    )
+    first_cache = ArtifactCache(tmp_path / "global.sqlite")
+    first = first_cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+    first_cache.close()
+    (tmp_path / "global.sqlite").unlink()  # the clean-start reset
+
+    fresh_cache = ArtifactCache(tmp_path / "global.sqlite")
+    adopted = fresh_cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+
+    assert builds == 1
+    assert adopted.outcome == "repaired"
+    assert adopted.root_path == first.root_path
+    assert [member.content_sha256 for member in adopted.members] == [
+        member.content_sha256 for member in first.members
+    ]
+
+
+def test_tampered_orphan_is_rebuilt_not_adopted(tmp_path: Path) -> None:
+    """Adoption trusts nothing: a same-size byte flip fails the sha256
+    re-verification and the artifact is rebuilt."""
+    landing = tmp_path / "objects" / "artifact"
+    builds = 0
+
+    def build(staging: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (staging / "data.bin").write_bytes(b"healthy-bytes")
+
+    kwargs = dict(
+        artifact_key="e" * 64,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+    first_cache = ArtifactCache(tmp_path / "global.sqlite")
+    first = first_cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+    (first.root_path / "data.bin").write_bytes(b"TAMPERED-bytes")  # same size
+    first_cache.close()
+    (tmp_path / "global.sqlite").unlink()
+
+    fresh_cache = ArtifactCache(tmp_path / "global.sqlite")
+    rebuilt = fresh_cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+
+    assert builds == 2
+    assert (rebuilt.root_path / "data.bin").read_bytes() == b"healthy-bytes"
+    assert rebuilt.root_path != first.root_path
+
+
+def test_force_skips_orphan_adoption(tmp_path: Path) -> None:
+    """``force`` means "give me fresh bytes" — never satisfied by adoption."""
+    landing = tmp_path / "objects" / "artifact"
+    builds = 0
+
+    def build(staging: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (staging / "data.bin").write_bytes(f"payload-{builds}".encode())
+
+    kwargs = dict(
+        artifact_key="f" * 64,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+    first_cache = ArtifactCache(tmp_path / "global.sqlite")
+    first_cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+    first_cache.close()
+    (tmp_path / "global.sqlite").unlink()
+
+    fresh_cache = ArtifactCache(tmp_path / "global.sqlite")
+    forced = fresh_cache.get_or_build(
+        landing, ["data.bin"], build, force=True, **kwargs
+    )
+
+    assert builds == 2
+    assert forced.outcome == "forced"
+    assert (forced.root_path / "data.bin").read_bytes() == b"payload-2"
 
 
 def test_threads_singleflight_one_builder(tmp_path: Path) -> None:
