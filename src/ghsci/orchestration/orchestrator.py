@@ -37,6 +37,7 @@ from __future__ import annotations
 import concurrent.futures as _cf
 import graphlib
 import logging
+import time
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -519,6 +520,7 @@ class Orchestrator:
                 self._transition_ready(tid)
                 self._mark_running(tid)
             performance = TaskPerformanceRecorder()
+            performance.sample_memory("start")
             try:
                 with bind_task_performance(performance):
                     loader_results = runner.run_one(
@@ -621,6 +623,7 @@ class Orchestrator:
                 materialize_pmtiles,
             )
 
+            pmtiles_started = time.perf_counter()
             try:
                 materialize_pmtiles(
                     project_backend=self._project,
@@ -633,6 +636,17 @@ class Orchestrator:
                 _log.warning(
                     "PMTiles materialization skipped: tippecanoe is unavailable",
                     exc_info=True,
+                )
+            finally:
+                _log.info(
+                    "PMTiles materialization finished",
+                    extra={
+                        "event": "pmtiles_materialization",
+                        "component": "orchestrator",
+                        "duration_seconds": round(
+                            time.perf_counter() - pmtiles_started, 3
+                        ),
+                    },
                 )
 
         worker = IndicatorWorker(
@@ -863,6 +877,7 @@ class Orchestrator:
                     # failures of unrelated slugs can't affect it.
                     unavailable = set(self._disabled_slugs | failed_slugs)
                     performance = TaskPerformanceRecorder()
+                    performance.sample_memory("start")
                     performance_by_slug[slug] = performance
                     in_flight[
                         pool.submit(

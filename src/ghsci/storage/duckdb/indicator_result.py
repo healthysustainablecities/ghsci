@@ -23,6 +23,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.performance import task_performance_phase
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
@@ -276,18 +277,19 @@ class DuckdbIndicatorResultRepository:
         # Application-layer FK validation for feature_id (SQL FK dropped in
         # migration 0006 because DuckDB v1.x blocks UPDATEs on FK-referenced
         # parents). Validate each bounded chunk before writing it.
-        validate_feature_ids_exist(
-            self._con,
-            {str(r.feature_id) for r in materialized},
-            entity="indicator_result",
-        )
+        # Dotted phases = nested breakdown of the worker's ``persist_results``
+        # span (excluded from top-level wall reconciliation).
+        with task_performance_phase("persist_results.validate_features"):
+            validate_feature_ids_exist(
+                self._con,
+                {str(r.feature_id) for r in materialized},
+                entity="indicator_result",
+            )
 
         rs_id = str(result_set_id)
         n = len(materialized)
-        bulk_insert_arrow(
-            self._con,
-            relation="_ires_bulk_insert",
-            columns={
+        with task_performance_phase("persist_results.arrow_build"):
+            columns = {
                 "id": [str(uuid4()) for _ in materialized],
                 "result_set_id": [rs_id] * n,
                 "feature_id": [str(r.feature_id) for r in materialized],
@@ -306,12 +308,17 @@ class DuckdbIndicatorResultRepository:
                     json.dumps(r.lineage_json or {}) for r in materialized
                 ],
                 "computed_at": [r.computed_at for r in materialized],
-            },
-            insert_sql=(
-                f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
-                f"SELECT {_RESULT_COLUMNS} FROM _ires_bulk_insert"
-            ),
-        )
+            }
+        with task_performance_phase("persist_results.insert"):
+            bulk_insert_arrow(
+                self._con,
+                relation="_ires_bulk_insert",
+                columns=columns,
+                insert_sql=(
+                    f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
+                    f"SELECT {_RESULT_COLUMNS} FROM _ires_bulk_insert"
+                ),
+            )
         return n
 
     def complete_result_set(

@@ -200,6 +200,7 @@ def get_or_build_cached(
             input_manifest=input_manifest,
             force=force,
         )
+        _count_cache_outcome(artifact.outcome)
         return CacheBuildResult(
             root_path=artifact.root_path,
             outcome=artifact.outcome,
@@ -214,12 +215,17 @@ def get_or_build_cached(
         build,
         force=force or not ctx.cache_enabled,
     )
-    return CacheBuildResult(
-        root_path=root_path,
-        outcome=(
-            "hit" if existed and ctx.cache_enabled else "forced" if force else "built"
-        ),
-    )
+    outcome = "hit" if existed and ctx.cache_enabled else "forced" if force else "built"
+    _count_cache_outcome(outcome)
+    return CacheBuildResult(root_path=root_path, outcome=outcome)
+
+
+def _count_cache_outcome(outcome: str) -> None:
+    from ghsci.performance import current_task_performance
+
+    recorder = current_task_performance()
+    if recorder is not None:
+        recorder.increment(f"artifact_cache_{outcome}")
 
 
 __all__ = [

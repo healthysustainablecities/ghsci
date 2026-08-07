@@ -40,6 +40,7 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -52,6 +53,7 @@ from ghsci.loaders.builtins.osm_assets import (
     LEGACY_FALLBACK_STRATEGY,
     PreparedOsmStrategy,
 )
+from ghsci.performance import current_task_performance
 
 _log = logging.getLogger(__name__)
 
@@ -257,6 +259,29 @@ def clip_pbf_to_bbox(
     size = src.stat().st_size
     if size < MIN_CLIP_BYTES:
         return None
+
+    # try/finally so a failed extraction still attributes its seconds; the
+    # extractor counter is incremented on the branch that produced the result.
+    recorder = current_task_performance()
+    started = time.perf_counter()
+    try:
+        result = _clip_pbf_to_bbox_inner(src, bbox, dest, size=size)
+    finally:
+        if recorder is not None:
+            recorder.add_phase("aoi_extract", time.perf_counter() - started)
+    if recorder is not None and result is not None:
+        native = result.completeness_strategy == CONSUMER_SCOPED_STRATEGY
+        recorder.increment("aoi_extract_native" if native else "aoi_extract_fallback")
+    return result
+
+
+def _clip_pbf_to_bbox_inner(
+    src: Path,
+    bbox: tuple[float, float, float, float],
+    dest: Path,
+    *,
+    size: int,
+) -> ClipPbfResult | None:
 
     executable = _native_osmium_executable()
     available_memory = _available_memory_bytes()

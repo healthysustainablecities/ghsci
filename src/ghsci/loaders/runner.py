@@ -179,6 +179,32 @@ class LoaderRunner:
         repeatedly calling this.
         """
         performance_started = time.perf_counter()
+        recorder = current_task_performance()
+
+        # Top-level phases must stay EXCLUSIVE so they sum to wall time
+        # (performance.py module docstring). Download/extract/parse primitives
+        # record their own top-level phases from inside the spans below
+        # (population/GTFS download inside resolve_runtime_params, OSM
+        # download + AOI extract + QuackOSM inside _invoke_loader), so each
+        # span subtracts whatever the primitives attributed during it.
+        _primitive_names = ("fetch_raw", "aoi_extract", "standardize")
+
+        def _primitive_seconds() -> float:
+            if recorder is None:
+                return 0.0
+            return sum(recorder.phase_total(name) for name in _primitive_names)
+
+        span_t = performance_started
+        span_p = _primitive_seconds()
+
+        def _record_span(name: str) -> None:
+            nonlocal span_t, span_p
+            now_t = time.perf_counter()
+            now_p = _primitive_seconds()
+            if recorder is not None:
+                recorder.add_phase(name, max(0.0, (now_t - span_t) - (now_p - span_p)))
+            span_t, span_p = now_t, now_p
+
         spec: LoaderSpec = cls.__loader_spec__  # type: ignore[attr-defined]
         source_id = sources.get(spec.integration_role)
         if source_id is None:
@@ -233,6 +259,7 @@ class LoaderRunner:
                     ),
                 ),
             )
+        _record_span("resolve_params")
 
         # Compose the upstream identity for this loader's
         # idempotency key. Without this, a downstream loader (e.g.
@@ -285,6 +312,7 @@ class LoaderRunner:
             source_content_sha256 = (
                 fingerprint_fn(params) if callable(fingerprint_fn) else None
             )
+        _record_span("resolve_source")
 
         # Open the ingestion_run; on a deterministic-key collision
         # with a prior ``succeeded`` row, reuse that row's id and
@@ -333,6 +361,7 @@ class LoaderRunner:
             source_content_sha256=source_content_sha256,
             force_fresh=self._force_refresh,
         )
+        _record_span("cache_lookup")
         ctx = self._build_context(
             spec=spec,
             source_id=source_id,
@@ -343,13 +372,10 @@ class LoaderRunner:
             resolved_source=resolved_source,
         )
 
+        _record_span("build_context")
+
         gc_was_enabled = False
         run_details: dict[str, Any] = {}
-        recorder = current_task_performance()
-        if recorder is not None:
-            recorder.add_phase(
-                "prepare_inputs", time.perf_counter() - performance_started
-            )
         try:
             # Loader derives build long Python lists of small Pydantic
             # objects (FeatureWrite, RelationshipWrite). Generational GC
@@ -362,6 +388,7 @@ class LoaderRunner:
             gc_was_enabled = gc.isenabled()
             gc.disable()
             t0 = time.perf_counter()
+            p0 = _primitive_seconds()
             batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
             run_details = dict(batch.details_json)
             # Filter phase: drop features the layer's configured filters reject
@@ -369,12 +396,13 @@ class LoaderRunner:
             # Persist. No-op for loaders that declare no ``build_filters`` hook.
             batch = self._apply_filter_phase(cls, ctx, batch)
             t1 = time.perf_counter()
+            p1 = _primitive_seconds()
             self._evaluate_expectations(spec, batch, ingestion_run.id)
             t2 = time.perf_counter()
             applied = self._backend.apply_curated_write_batch(batch)
             t3 = time.perf_counter()
             if recorder is not None:
-                recorder.add_phase("derive_and_filter", t1 - t0)
+                recorder.add_phase("derive_and_filter", max(0.0, (t1 - t0) - (p1 - p0)))
                 recorder.add_phase("validate", t2 - t1)
                 recorder.add_phase("persist_curated", t3 - t2)
                 recorder.increment("features", len(batch.features))
@@ -468,6 +496,15 @@ class LoaderRunner:
                 source_key=resolved_source.source_key,
                 identity_sha256=resolved_source.identity_sha256,
             )
+
+        # Post-persist bookkeeping (asset inventory, ingestion completion,
+        # source pin) — attributed so top-level phases sum to task wall time.
+        # Re-anchor the span marks at persist end: derive/validate/persist were
+        # recorded via t0..t3 above, and their primitive share is already
+        # subtracted there (no primitives run after t3).
+        span_t = t3
+        span_p = _primitive_seconds()
+        _record_span("finalize")
 
         return {
             **results,

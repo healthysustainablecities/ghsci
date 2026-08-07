@@ -374,6 +374,32 @@ def testdownload_to_file_happy_path_writes_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def testdownload_to_file_attributes_fetch_phase_and_bytes(tmp_path: Path) -> None:
+    """A bound task recorder gets the transfer attributed as the top-level
+    ``fetch_raw`` phase plus a ``bytes_downloaded`` counter."""
+    import httpx
+
+    from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"payload")
+
+    recorder = TaskPerformanceRecorder()
+    dest = tmp_path / "file.tif"
+    with bind_task_performance(recorder):
+        ok = pf.download_to_file(
+            "https://example.org/x.tif",
+            dest,
+            timeout_s=600.0,
+            transport=httpx.MockTransport(handler),
+        )
+    assert ok is True
+    metrics = recorder.snapshot()
+    assert metrics.phases["fetch_raw"] >= 0
+    assert metrics.counters["bytes_downloaded"] == len(b"payload")
+
+
+@pytest.mark.unit
 def testdownload_to_file_404_allow_missing_returns_false(tmp_path: Path) -> None:
     """The sparse GHSL tile grid 404s on ocean tiles; allow_missing swallows it."""
     import httpx
