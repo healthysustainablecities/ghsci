@@ -56,7 +56,8 @@
 	"overrides": {
 		"@vitest/browser": "$vitest",
 		"@vitest/mocker": "$vitest",
-		"cookie": "^0.7.2"
+		"cookie": "^0.7.2",
+		"js-yaml": "$js-yaml"
 	},
 	"pnpm": {
 		"onlyBuiltDependencies": [
@@ -92,7 +93,7 @@
 		"d3-scale-chromatic": "^3.1.0",
 		"d3-selection": "^3.0.0",
 		"driver.js": "^1.8.0",
-		"js-yaml": "^4.3.0",
+		"js-yaml": "^4.3.1",
 		"maplibre-gl": "^5.24.0",
 		"openapi-fetch": "^0.17.0",
 		"pmtiles": "^4.4.1",
