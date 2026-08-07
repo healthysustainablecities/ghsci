@@ -33,3 +33,38 @@ test('renders a distribution for a sample-point-sized value array', async () => 
 	await expect.element(screen.getByRole('img', { name: 'Value distribution' })).toBeInTheDocument();
 	expect(screen.getByText('No distribution to show.').query()).toBeNull();
 });
+
+// Bimodal at the bounds is what a real walk-access indicator looks like: 100 for
+// every cell inside the walk isochrone. That shape is the point of the fixture —
+// a uniform sample never lands enough mass on `domain[1]` to expose the bin bug.
+// The mechanism is documented at the `bars` derived in the component.
+test('mass at the domain maximum gets a full-width bar, not a hairline', async () => {
+	document.body.style.width = '640px';
+
+	const bimodal = [
+		...Array(800).fill(0),
+		...Array.from({ length: 60 }, (_, i) => (i % 99) + 1),
+		...Array(300).fill(100)
+	];
+	const scale = choroplethScale(
+		bimodal,
+		{ method: 'quantile', classes: 5 },
+		paletteRamp('viridis')
+	);
+	const screen = render(DistributionChart, {
+		values: bimodal,
+		scale,
+		selection: new ResultsSelection()
+	});
+
+	await expect.element(screen.getByRole('img', { name: 'Value distribution' })).toBeInTheDocument();
+
+	const bars = Array.from(
+		screen.container.querySelectorAll<SVGRectElement>('[data-testid="bar"]')
+	).map((r) => Number(r.getAttribute('width')));
+
+	// `every` passes vacuously on an empty array, so the count guard carries weight.
+	expect(bars.length).toBeGreaterThan(1);
+	// The 0.5px floor in the bar template is what a zero-width bin collapses to.
+	expect(bars.every((w) => w > 1)).toBe(true);
+});

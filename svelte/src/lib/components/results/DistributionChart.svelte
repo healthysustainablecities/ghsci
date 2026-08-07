@@ -73,9 +73,18 @@
 	const brushBottom = $derived(innerH - 0.5);
 	const brushHeight = $derived(Math.max(1, brushBottom - brushTop));
 
+	// Thresholds must fall strictly INSIDE the domain. `x.ticks()` returns both
+	// endpoints, and d3's `bin` only drops the ones `<= domain[0]` — a threshold
+	// equal to `domain[1]` survives and becomes a final zero-width bin `[max, max]`
+	// that swallows every value exactly at the maximum. On a bounded indicator that
+	// is not a rounding-error tail: "% with access" is 100 for every cell inside the
+	// walk isochrone, so a quarter of the cells landed in a bin drawn at the 0.5px
+	// floor — a full-height hairline pinned to the right edge, which reads as a
+	// rendering glitch and is too narrow to hover or brush.
 	const bars = $derived.by(() => {
 		if (innerW <= 0 || finiteValues.length === 0) return [];
-		return bin().domain(domain).thresholds(x.ticks(binCount))(finiteValues);
+		const thresholds = x.ticks(binCount).filter((t) => t > domain[0] && t < domain[1]);
+		return bin().domain(domain).thresholds(thresholds)(finiteValues);
 	});
 	const yMax = $derived(d3max(bars, (b) => b.length) ?? 0);
 	const y = $derived(
@@ -313,6 +322,7 @@
 						{@const bw = Math.max(0.5, x(b.x1 ?? 0) - x(b.x0 ?? 0) - 1)}
 						{@const by = y(b.length)}
 						<rect
+							data-testid="bar"
 							x={bx}
 							y={by}
 							width={bw}
@@ -393,15 +403,17 @@
 			</text>
 		</svg>
 
-		<div class="text-muted-foreground flex h-4 items-center justify-between text-[10px]">
+		<div class="text-muted-foreground flex h-4 items-center justify-between gap-2 text-[10px]">
 			{#if brush}
-				<span></span>
-				<button class="hover:text-foreground ml-auto underline" onclick={clearBrush}>
-					Clear
-				</button>
+				<button class="hover:text-foreground underline" onclick={clearBrush}>Clear</button>
 			{:else}
-				<span>Drag to filter the map · hover a bar to preview</span>
+				<span class="truncate">Drag to filter the map · hover a bar to preview</span>
 			{/if}
+			<!-- The only y reference the chart has — the bars carry no axis, so without it
+				 a bimodal indicator is two spikes of unknown weight. -->
+			<span class="shrink-0 tabular-nums">
+				peak {compact(yMax)} of {compact(finiteValues.length)}
+			</span>
 		</div>
 	{/if}
 </div>
