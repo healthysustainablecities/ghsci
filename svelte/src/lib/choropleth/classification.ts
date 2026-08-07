@@ -25,7 +25,10 @@ export const DEFAULT_CLASSIFICATION: Classification = { method: 'quantile', clas
 export const MIN_CLASSES = 3;
 export const MAX_CLASSES = 9;
 
-type BreakFn = (sorted: number[], classes: number) => number[];
+/** `min`/`max` are the EXTENT the breaks span — the data's own extent normally, or a
+ *  caller-supplied fixed domain (see `classify`'s `domain`). Rank-based methods
+ *  (quantile, natural) read `sorted` and ignore them. */
+type BreakFn = (sorted: number[], classes: number, min: number, max: number) => number[];
 
 const METHODS: Record<ClassMethod, BreakFn> = {
 	quantile: (sorted, classes) =>
@@ -35,9 +38,7 @@ const METHODS: Record<ClassMethod, BreakFn> = {
 			{ length: classes - 1 },
 			(_, k) => quantileSorted(sorted, (k + 1) / classes) as number
 		),
-	equal: (sorted, classes) => {
-		const min = sorted[0];
-		const max = sorted[sorted.length - 1];
+	equal: (_sorted, classes, min, max) => {
 		const step = (max - min) / classes;
 		return Array.from({ length: classes - 1 }, (_, k) => min + step * (k + 1));
 	},
@@ -67,13 +68,24 @@ export function dedupeBreaks(raw: number[], min: number, max: number): number[] 
  *  Always strictly increasing and strictly inside (min, max), de-duplicated (via
  *  `dedupeBreaks`) — so the MapLibre `step` stops are valid and a near-constant
  *  metric collapses to fewer classes rather than emitting equal/duplicate breaks.
- *  Empty or single-valued input → `[]` (one class). Non-finite values are dropped. */
-export function classify(values: number[], { method, classes }: Classification): number[] {
+ *  Empty or single-valued input → `[]` (one class). Non-finite values are dropped.
+ *
+ *  `domain` pins the extent the breaks span to a FIXED `[min, max]` instead of the
+ *  data's own — the same metric then classes identically in every city and every
+ *  re-run, which is what makes two maps comparable (see `fixedScales`). With a
+ *  domain the values only feed rank-based methods; an empty array still yields the
+ *  domain's breaks rather than a degenerate scale. */
+export function classify(
+	values: number[],
+	{ method, classes }: Classification,
+	domain?: readonly [number, number]
+): number[] {
 	const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
 	const n = sorted.length;
-	if (n === 0 || classes < 2) return [];
-	const min = sorted[0];
-	const max = sorted[n - 1];
+	if (classes < 2) return [];
+	if (n === 0 && !domain) return [];
+	const min = domain ? domain[0] : sorted[0];
+	const max = domain ? domain[1] : sorted[n - 1];
 	if (min === max) return [];
-	return dedupeBreaks(METHODS[method](sorted, classes), min, max);
+	return dedupeBreaks(METHODS[method](sorted, classes, min, max), min, max);
 }

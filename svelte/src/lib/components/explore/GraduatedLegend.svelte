@@ -8,7 +8,14 @@
 	import { compact } from '$lib/utils';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 
-	let { scale, label = '' }: { scale: ChoroplethScale; label?: string } = $props();
+	// `note` is the honesty line under the swatches — how the scale was chosen, and
+	// whether it actually separates this data (see `scaleNote`). Absent when the map
+	// speaks for itself; the caller composes it, this just renders it.
+	let {
+		scale,
+		label = '',
+		note = null
+	}: { scale: ChoroplethScale; label?: string; note?: string | null } = $props();
 </script>
 
 <div class="space-y-1">
@@ -23,4 +30,7 @@
 		<span>{compact(scale.min)}</span>
 		<span>{compact(scale.max)}</span>
 	</div>
+	{#if note}
+		<div class="text-muted-foreground/80 text-[10px] leading-snug text-balance">{note}</div>
+	{/if}
 </div>

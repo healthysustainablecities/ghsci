@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { choroplethScale, colorForValue, sampleRamp } from './scale';
+import { choroplethScale, classCounts, colorForValue, sampleRamp, scaleNote } from './scale';
+import { fixedScaleFor } from './fixedScales';
 
 const RAMP = ['#000', '#222', '#444', '#666', '#888', '#aaa', '#fff'];
+
+/** Turin's `pct_access_500m_pt_osm_any_score` at grid-cell grain, to shape: 12,454
+ *  cells, 11,342 at exactly 100, 764 at exactly 0, the rest spread between. This is
+ *  the distribution that painted the whole city one colour under quantile-7. */
+const TURIN_TRANSIT = [
+	...Array(11342).fill(100),
+	...Array(764).fill(0),
+	...Array.from({ length: 348 }, (_, i) => 20 + (i % 16) * 5)
+];
 
 describe('choroplethScale — the one canonical builder', () => {
 	it('classes drive the class (colour) count: 5 vs 7', () => {
@@ -35,6 +45,81 @@ describe('choroplethScale — the one canonical builder', () => {
 		const s = choroplethScale([], { method: 'natural', classes: 7 }, RAMP);
 		expect(s.colors).toHaveLength(1);
 		expect(s.breaks).toEqual([]);
+	});
+});
+
+describe('fixed domain — one ruler per unit, not one per city', () => {
+	const PCT = fixedScaleFor('percent_0_100')!;
+
+	it('percent_0_100 rules 0–100 in five equal classes', () => {
+		expect(PCT.domain).toEqual([0, 100]);
+		expect(PCT.classification).toEqual({ method: 'equal', classes: 5 });
+	});
+
+	it('other units (and none) classify from their data, as before', () => {
+		expect(fixedScaleFor('people_per_km2')).toBeNull();
+		expect(fixedScaleFor(null)).toBeNull();
+		expect(fixedScaleFor(undefined)).toBeNull();
+	});
+
+	it('two cities with different spreads get IDENTICAL breaks', () => {
+		// The whole point. Turin is saturated; the second city is not. Same ruler.
+		const other = [0, 5, 12, 30, 44, 58, 61, 77, 90];
+		const a = choroplethScale(TURIN_TRANSIT, PCT.classification, RAMP, PCT.domain);
+		const b = choroplethScale(other, PCT.classification, RAMP, PCT.domain);
+		expect(a.breaks).toEqual([20, 40, 60, 80]);
+		expect(b.breaks).toEqual(a.breaks);
+		expect([b.min, b.max]).toEqual([0, 100]);
+	});
+
+	it('without the domain, the same data collapses to one class — the reported bug', () => {
+		// Quantile-7 breaks all land on 100, `dedupeBreaks` drops them, every cell
+		// paints the ramp's high colour — including the 764 with zero access.
+		const collapsed = choroplethScale(TURIN_TRANSIT, { method: 'quantile', classes: 7 }, RAMP);
+		expect(collapsed.breaks).toEqual([]);
+		expect(colorForValue(collapsed, 0)).toBe(colorForValue(collapsed, 100));
+
+		// With the fixed domain the zero-access cells separate from the saturated ones.
+		const fixed = choroplethScale(TURIN_TRANSIT, PCT.classification, RAMP, PCT.domain);
+		expect(colorForValue(fixed, 0)).not.toBe(colorForValue(fixed, 100));
+	});
+
+	it('a fixed domain survives an empty value array (no degenerate 0–0 legend)', () => {
+		const s = choroplethScale([], PCT.classification, RAMP, PCT.domain);
+		expect(s.breaks).toEqual([20, 40, 60, 80]);
+		expect([s.min, s.max]).toEqual([0, 100]);
+	});
+});
+
+describe('scaleNote — the legend says when it cannot separate the data', () => {
+	const PCT = fixedScaleFor('percent_0_100')!;
+
+	it('reports the crowd when one class swallows the map', () => {
+		const s = choroplethScale(TURIN_TRANSIT, PCT.classification, RAMP, PCT.domain);
+		expect(classCounts(s, TURIN_TRANSIT).reduce((a, b) => a + b, 0)).toBe(TURIN_TRANSIT.length);
+		// The top class is everything ≥ 80: the 11,342 saturated cells plus the tail of
+		// the spread — 11,426 of 12,454 = 92%.
+		expect(scaleNote(s, TURIN_TRANSIT, PCT.classification.classes)).toBe(
+			'92% of cells in one class'
+		);
+	});
+
+	it('reports collapsed classes, so a one-colour map is never silent', () => {
+		const s = choroplethScale(TURIN_TRANSIT, { method: 'quantile', classes: 7 }, RAMP);
+		expect(scaleNote(s, TURIN_TRANSIT, 7)).toBe(
+			'1 of 7 classes in use — 100% of cells in one class'
+		);
+	});
+
+	it('stays quiet when the classes actually separate', () => {
+		const spread = Array.from({ length: 100 }, (_, i) => i + 1);
+		const s = choroplethScale(spread, { method: 'quantile', classes: 5 }, RAMP);
+		expect(scaleNote(s, spread, 5)).toBeNull();
+	});
+
+	it('no values → no note (nothing to describe)', () => {
+		const s = choroplethScale([], PCT.classification, RAMP, PCT.domain);
+		expect(scaleNote(s, [], 5)).toBeNull();
 	});
 });
 
