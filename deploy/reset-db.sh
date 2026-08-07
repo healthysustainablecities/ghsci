@@ -30,14 +30,42 @@ DATA_DIR="$(grep -E '^GHSCI_STORAGE__DATA_DIR=' "$APP_DIR/.env" 2>/dev/null | ta
 DATA_DIR="${DATA_DIR:-$APP_DIR/data}"
 
 # Sanity guard — never wipe a root/app/empty path even if .env is malformed.
+#
+# /mnt/work matters as much as / does now. Storage moved onto the shared vdb
+# volume, and that volume's top level is other people's: it holds a `projects/`
+# and a `scratch/` belonging to different users, which are two of the exact names
+# the rm below deletes. A DATA_DIR of "/mnt/work" would therefore destroy
+# unrelated research data, not just this app's.
 case "$DATA_DIR" in
-"" | / | /opt/ghsci | /opt/ghsci/)
+"" | / | /opt/ghsci | /opt/ghsci/ | /mnt | /mnt/ | /mnt/work | /mnt/work/)
 	echo "refusing to wipe unsafe DATA_DIR='$DATA_DIR'" >&2
 	exit 1
 	;;
 esac
 [ -d "$DATA_DIR" ] || {
 	echo "DATA_DIR '$DATA_DIR' not found" >&2
+	exit 1
+}
+# A mount point is never the data dir — it is the volume the data dir sits on.
+# This catches any future shared volume without needing to be told its name.
+#
+# FAILS CLOSED. An unreadable path makes findmnt print nothing, and comparing ""
+# against the data dir is false — which would have waved the delete through on
+# exactly the paths too locked-down to inspect. No answer is not a yes.
+MOUNT_POINT="$(findmnt -no TARGET -T "$DATA_DIR" 2>/dev/null || true)"
+[ -n "$MOUNT_POINT" ] || {
+	echo "refusing to wipe DATA_DIR='$DATA_DIR': cannot determine which volume it is on" >&2
+	exit 1
+}
+if [ "$MOUNT_POINT" = "${DATA_DIR%/}" ]; then
+	echo "refusing to wipe DATA_DIR='$DATA_DIR': it is a mount point, not a data directory" >&2
+	exit 1
+fi
+# Owned by the service account, or it is not ours to delete. On a shared volume
+# this is the check that distinguishes our directory from someone else's.
+OWNER="$(stat -c %U "$DATA_DIR" 2>/dev/null || echo '?')"
+[ "$OWNER" = "ghsci" ] || {
+	echo "refusing to wipe DATA_DIR='$DATA_DIR': owned by '$OWNER', expected 'ghsci'" >&2
 	exit 1
 }
 
