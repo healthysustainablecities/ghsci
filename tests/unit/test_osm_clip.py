@@ -14,6 +14,7 @@ polygons ``OpenSpaceLoader`` measures its 1.5 ha park gate against.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import osmium
@@ -23,6 +24,7 @@ from ghsci.loaders.builtins import _osm_clip
 from ghsci.loaders.builtins._osm_clip import clip_pbf_to_bbox
 from tests.fixtures.osm_fixtures import (
     HAZARD_BBOX,
+    write_consumer_scope_pbf,
     write_relation_hazard_pbf,
     write_tiny_pbf,
 )
@@ -37,6 +39,9 @@ def _clip_every_size(monkeypatch: pytest.MonkeyPatch) -> None:
     """The real threshold is 32 MB — no fixture reaches it, and the threshold
     itself is tested separately."""
     monkeypatch.setattr(_osm_clip, "MIN_CLIP_BYTES", 0)
+    # Existing unit tests pin the portable fallback. Native behavior has a
+    # dedicated contract test below and must not depend on a developer's PATH.
+    monkeypatch.setattr(_osm_clip, "_native_osmium_executable", lambda: None)
 
 
 def _contents(
@@ -114,12 +119,12 @@ def test_a_way_straddling_the_boundary_keeps_its_outside_node(
 
 def test_a_disjoint_bbox_writes_nothing_and_says_so(tmp_path: Path) -> None:
     """No node inside means no element intersects, so the parse yields zero rows
-    either way. Returning False keeps an empty PBF away from ST_READOSM and
+    either way. Returning None keeps an empty PBF away from ST_READOSM and
     leaves the caller on the original file."""
     src, dest = tmp_path / "src.osm.pbf", tmp_path / "clip.osm.pbf"
     write_relation_hazard_pbf(src)
 
-    assert clip_pbf_to_bbox(src, DISJOINT_BBOX, dest) is False
+    assert clip_pbf_to_bbox(src, DISJOINT_BBOX, dest) is None
     assert not dest.exists()
 
 
@@ -137,7 +142,7 @@ def test_an_unsorted_input_is_refused_rather_than_under_selected(
         writer.add_node(Node(id=50, location=(7.4210, 43.7310)))
         writer.add_node(Node(id=10, location=(7.4211, 43.7311)))
 
-    assert clip_pbf_to_bbox(src, HAZARD_BBOX, dest) is False
+    assert clip_pbf_to_bbox(src, HAZARD_BBOX, dest) is None
     assert not dest.exists()
 
 
@@ -150,5 +155,87 @@ def test_a_small_extract_is_left_alone(
     src, dest = tmp_path / "src.osm.pbf", tmp_path / "clip.osm.pbf"
     write_tiny_pbf(src)
 
-    assert clip_pbf_to_bbox(src, HAZARD_BBOX, dest) is False
+    assert clip_pbf_to_bbox(src, HAZARD_BBOX, dest) is None
     assert not dest.exists()
+
+
+def test_native_consumer_scope_completes_geometry_but_not_remote_route(
+    tmp_path: Path,
+) -> None:
+    """Native smart extraction expands exactly the relation types QuackOSM
+    materializes, not an unrelated route that happens to touch an AOI way."""
+    executable = shutil.which("osmium")
+    if executable is None:
+        pytest.skip("osmium-tool is not installed")
+
+    src, dest = tmp_path / "src.osm.pbf", tmp_path / "clip.osm.pbf"
+    write_consumer_scope_pbf(src)
+    stats = _osm_clip._extract_consumer_scoped_with_osmium(
+        src, HAZARD_BBOX, dest, executable=executable
+    )
+    nodes, ways, relations = _contents(dest)
+
+    assert stats.input_bytes == src.stat().st_size
+    assert {20, 21, 50} <= set(relations)
+    assert {10, 11, 12, 32} <= set(ways)
+    assert {1, 2, 3, 4, 30, 31} <= nodes
+    assert 42 not in ways
+    assert {40, 41}.isdisjoint(nodes)
+
+
+def test_native_dispatch_is_memory_admitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, dest = tmp_path / "src.osm.pbf", tmp_path / "clip.osm.pbf"
+    write_tiny_pbf(src)
+    monkeypatch.setattr(_osm_clip, "_native_osmium_executable", lambda: "/x/osmium")
+    monkeypatch.setattr(
+        _osm_clip,
+        "_available_memory_bytes",
+        lambda: _osm_clip.NATIVE_OSMIUM_MIN_AVAILABLE_BYTES,
+    )
+    calls: list[str] = []
+
+    def _native(*_args: object, **_kwargs: object) -> _osm_clip.CompleteExtractStats:
+        calls.append("native")
+        return _osm_clip.CompleteExtractStats(
+            seeded_nodes=None,
+            input_bytes=src.stat().st_size,
+            output_bytes=123,
+        )
+
+    monkeypatch.setattr(_osm_clip, "_extract_consumer_scoped_with_osmium", _native)
+    result = clip_pbf_to_bbox(src, HAZARD_BBOX, dest)
+
+    assert result is not None
+    assert result.completeness_strategy == (
+        "consumer_scoped_complete_ways_geometry_relations"
+    )
+    assert calls == ["native"]
+
+
+def test_low_memory_uses_legacy_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, dest = tmp_path / "src.osm.pbf", tmp_path / "clip.osm.pbf"
+    write_tiny_pbf(src)
+    monkeypatch.setattr(_osm_clip, "_native_osmium_executable", lambda: "/x/osmium")
+    monkeypatch.setattr(_osm_clip, "_available_memory_bytes", lambda: 0)
+    calls: list[str] = []
+
+    def _legacy(*_args: object, **_kwargs: object) -> _osm_clip.CompleteExtractStats:
+        calls.append("legacy")
+        return _osm_clip.CompleteExtractStats(
+            seeded_nodes=2,
+            input_bytes=src.stat().st_size,
+            output_bytes=123,
+        )
+
+    monkeypatch.setattr(_osm_clip, "extract_complete_pbf_to_bbox", _legacy)
+    result = clip_pbf_to_bbox(src, HAZARD_BBOX, dest)
+
+    assert result is not None
+    assert result.completeness_strategy == (
+        "legacy_complete_references_depth_2_fallback"
+    )
+    assert calls == ["legacy"]

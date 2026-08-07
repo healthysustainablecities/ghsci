@@ -114,11 +114,14 @@ LABEL org.opencontainers.image.title="GHSCI" \
 #   libgeos-c1v5  only loaded where exactextract was built from source against
 #                 system GEOS (see the pydeps stage). A few hundred KB, installed
 #                 unconditionally so there is one image definition, not two.
+#   osmium-tool    accelerated, consumer-complete OSM AOI extraction. The Python
+#                 implementation remains a low-memory fallback, but shipping the
+#                 measured 60x path makes container and source installs agree.
 #
 # `git` is deliberately not installed — an image has no checkout to interrogate,
 # so ghsci.code_version reads GHSCI_CODE_VERSION, stamped at the end of this file.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libexpat1 libgomp1 libgeos-c1v5 \
+        libexpat1 libgomp1 libgeos-c1v5 osmium-tool \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 1000 --shell /usr/sbin/nologin ghsci
 

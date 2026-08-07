@@ -24,6 +24,12 @@ deploys and documents. Docker exists as a convenience and is a second-class path
 - **Node 22** (`svelte/.node-version`), for the frontend build only. Nothing at
   runtime executes JavaScript.
 - **git**.
+- **Recommended: `osmium` from
+  [osmium-tool](https://osmcode.org/osmium-tool/)** on `PATH`. Large regional
+  OpenStreetMap extracts use it to prepare the buffered city PBF roughly 60x
+  faster. Without it—or when less than 6 GiB of memory is available—the
+  pipeline automatically uses the slower pyosmium fallback with the same
+  downstream results.
 - **Outbound internet.** DuckDB downloads its spatial extension on first run, and
   geocoding, population and OpenStreetMap fetches all reach public services. On a
   restricted network the API will not start — see [Troubleshooting](#troubleshooting).

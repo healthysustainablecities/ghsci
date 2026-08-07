@@ -4,10 +4,10 @@ Date: 2026-08-07
 
 ## Decision
 
-Do **not** replace the production pyosmium extractor with either Pyrosm 0.12.0
-or `osmium extract` as currently configured. Both alternatives are much faster,
-but neither produces the same set of OSM objects as production. This benchmark
-therefore makes no production-code or dependency change.
+Do **not** treat Pyrosm 0.12.0 or a direct `osmium extract types=any` call as an
+exact legacy replacement. Both are much faster, but neither produces the same
+set of OSM objects as the depth-2 pyosmium selector. A follow-up consumer-contract
+test below establishes the narrower native extraction that is safe to deploy.
 
 The production extractor was rerun from the same regional snapshot and AOI. It
 reproduced the retained prepared PBF byte-for-byte, so the reference is stable
@@ -82,12 +82,36 @@ relation member types.
 | Pyrosm | 0 | 634 | 61,048 | 297 |
 | native osmium | 0 | 172 | 39,495 | 773 |
 
-The production name `pyosmium-reference-complete-v1` and manifest strategy
-`complete_references_depth_2` are therefore too broad. The implementation is
-way-reference-complete and expands relation closure to a bounded depth, but it
-does not guarantee that every member of every retained parent relation is
-present. This should be corrected as an explicit correctness task before an
-extractor replacement is considered.
+The regional source itself reports 3,813 nodes, 189,179 ways, and 4,482 relations
+referenced by relations but absent from the source. After depth-2 expansion the
+production tracker requests 232,616 ways, but only 194,763 exist in that source;
+the exact 37,853 difference explains its unresolved way references. The legacy
+implementation is therefore source-maximal and way-complete, not globally
+relation-complete. Its former name and manifest strategy were too broad.
+
+## Follow-up: consumer-scoped contract
+
+QuackOSM 0.17's parser only materializes relation geometries whose `type` tag is
+`boundary` or `multipolygon`, and only consumes their way members. GHSCI's
+network selector consumes ways/nodes independently. The tested consumer contract
+therefore keeps complete ways intersecting the buffered AOI and completes only
+those two relation types.
+
+| Path | Extract time | Peak RSS | PBF bytes | PBF objects | QuackOSM parse |
+|---|---:|---:|---:|---:|---:|
+| Legacy pyosmium | 104.33 s | 2.17 GiB | 18,221,209 | 1,885,248 | 9.70 s |
+| Native legacy-equivalent composition | ~9.2 s | 3.61 GiB | 18,221,334 | 1,885,248 | ~9.7 s |
+| Native consumer-scoped smart extract | 1.7–1.9 s | 3.81 GiB | 13,410,415 | 1,394,977 | 9.24 s |
+
+The native legacy-equivalent composition has zero decoded-object differences
+from production; its bytes differ only because osmium packs PBF blocks
+differently. More importantly, the consumer-scoped PBF and production PBF each
+produced exactly 363,323 standardized Turin rows, with zero missing or additional
+feature ids and zero changed tag maps or geometry bytes. It removes 490,271 PBF
+objects that cannot contribute a QuackOSM geometry inside the acquisition bbox.
+
+The accelerated backend is admitted only with at least 6 GiB available memory;
+otherwise the legacy pyosmium selector remains a correctness-preserving fallback.
 
 ## Interpretation
 
@@ -98,9 +122,8 @@ change the PBF. Native osmium is fastest because its decode, spatial selection,
 id tracking, and write path stay in C++ and use three regional scans; it also
 implements different relation-selection semantics.
 
-The next safe optimization is not a backend toggle. First define the precise
-PBF contract—complete ways only, selected relation classes, or genuinely full
-recursive relation closure—and add an automated object-diff/reference-integrity
-gate. Then benchmark implementations against that contract. Until then, the
-103.99-second deterministic production output remains the only exact match to
-the current behavior.
+The safe optimization is the measured consumer contract: complete buffered-AOI
+ways plus complete `boundary` / `multipolygon` relation geometries, with native
+osmium behind memory admission and a pyosmium fallback. Cache identity must carry
+the new contract version so a legacy prepared PBF is never silently reused as a
+consumer-scoped artifact.

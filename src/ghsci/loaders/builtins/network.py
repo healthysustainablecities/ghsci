@@ -185,10 +185,10 @@ def _network_pbf_from_upstream(
         ) from exc
 
     metadata: PbfMetadata | None = None
-    if prepared.completeness_strategy == "complete_references_depth_2":
-        # pyosmium's writer does not preserve HeaderBBox. The manifest is the
+    if prepared.completeness_strategy != "source_passthrough":
+        # Neither prepared extractor relies on HeaderBBox. The manifest is the
         # trusted coverage assertion because it was atomically committed with
-        # the reference-complete extract and verified above.
+        # the consumer-complete extract and verified above.
         assert prepared.requested_bounds is not None
         metadata = PbfMetadata(
             bounds=prepared.requested_bounds,

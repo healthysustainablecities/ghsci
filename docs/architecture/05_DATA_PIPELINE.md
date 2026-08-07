@@ -41,7 +41,7 @@ Every geospatial operation in the pipeline binds to a named, well-maintained lib
 | Geometry algebra | **shapely 2.x** | Vectorized GEOS operations; Python spatial-algebra standard. |
 | GeoParquet write/read | **geopandas + pyarrow** (WKB encoding per GeoParquet 1.0/1.1 default) | GeoParquet 1.1 (OGC, May 2024) is the columnar geospatial standard. WKB is the universally-supported encoding; GeoArrow encoding is opt-in for 1.1-aware readers and remains a v2 option once ecosystem support is uniform. |
 | CRS transforms | **pyproj** | PROJ-bindings; the Python CRS library. |
-| OSM network reading | **pyosmium** for sparse, reference-complete PBF extraction + **OSMnx** for graph semantics | Streaming extraction keeps memory proportional to the acquisition area; OSMnx remains the single graph-normalization engine. |
+| OSM network reading | **osmium-tool** for consumer-complete buffered-AOI extraction (pyosmium fallback) + **OSMnx** for graph semantics | Native extraction completes ways and QuackOSM geometry relations without expanding unrelated route/super-relation graphs; OSMnx remains the single graph-normalization engine. |
 | Network analysis | **rustworkx** | Rust-backed graph algorithms; ~10–50× faster than NetworkX for shortest-path ops. Apache 2.0; IBM/Qiskit-maintained. |
 | Zonal statistics | **exactextract** | Pixel-area-weighted overlap; the geospatial standard for accurate raster-vector aggregation (used by WorldPop, UN OCHA, USGS). Avoids the centroid-only / pixel-count errors of naïve approaches. |
 | GTFS parsing + validation | **gtfs-kit** | See [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md#multi-step-external-loader-gtfsloader). |
@@ -242,7 +242,7 @@ Rules:
   a directory keyed by a content hash of everything that determines its bytes,
   so re-runs never silently overwrite **and** an unchanged input skips the
   conversion entirely. Before GeoParquet conversion, `OsmLoader` also publishes
-  one reference-complete prepared PBF for large inputs. Its identity depends
+  one consumer-complete prepared PBF for large inputs. Its identity depends
   only on the raw bytes, exact acquisition bbox, and extractor version, so a tag
   change can rebuild GeoParquet without repeating geographic extraction:
 
@@ -252,9 +252,13 @@ Rules:
   <artifact_dir>/standardized/<key16>/osm.parquet
   ```
 
-  The prepared manifest records raw/prepared SHA-256, exact requested and source
-  bounds, snapshot timestamp, completeness strategy, extractor version, and byte
-  counts. Both QuackOSM and `NetworkLoader` consume that same validated PBF.
+  The contract retains complete ways intersecting the buffered AOI and completes
+  `boundary` / `multipolygon` relations, which are the only relation geometries
+  QuackOSM reads. Native osmium is used when at least 6 GiB is available;
+  pyosmium produces a safe legacy superset otherwise. The prepared manifest
+  records raw/prepared SHA-256, exact requested and source bounds, snapshot
+  timestamp, completeness strategy, extractor version, and byte counts. Both
+  QuackOSM and `NetworkLoader` consume that same validated PBF.
   Corrupt, mismatched, or missing prepared artifacts fail closed. There is no
   raw-PBF compatibility path: every `NetworkLoader` run consumes the typed
   `prepared_osm` contract. When the GeoParquet exists, QuackOSM is not re-run.
