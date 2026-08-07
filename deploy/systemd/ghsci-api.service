@@ -2,6 +2,18 @@
 Description=GHSCI API (FastAPI/uvicorn) — single-tenant DuckDB build
 After=network-online.target
 Wants=network-online.target
+# Storage lives on the vdb volume (GHSCI_STORAGE__DATA_DIR=/mnt/work/ghsci/data),
+# which is 3-5x faster than the root disk on every write measurement. That makes
+# the mount a hard prerequisite, not a convenience: if vdb fails to mount,
+# /mnt/work is an ordinary empty directory on the root filesystem, and the API
+# would start, find no database there, CREATE ONE, and re-seed the built-in
+# example — serving a confidently empty instance while the real data sits
+# unmounted. RequiresMountsFor turns that silent data-loss mode into a refusal
+# to start, which is the failure you can see.
+#
+# Hardcoded because unit dependencies resolve at load time and cannot be read
+# from EnvironmentFile. If DATA_DIR ever moves off /mnt/work, this moves with it.
+RequiresMountsFor=/mnt/work
 
 [Service]
 Type=simple

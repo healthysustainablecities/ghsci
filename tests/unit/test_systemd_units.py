@@ -58,6 +58,33 @@ def test_api_release_env_is_loaded_last_and_optional() -> None:
     assert "/opt/ghsci/.env" in files
 
 
+def test_api_requires_the_storage_volume_to_be_mounted() -> None:
+    """Storage lives on the vdb volume, so the mount is a hard prerequisite.
+
+    Unmounted, ``/mnt/work`` is an ordinary empty directory on the root disk. The
+    API would find no database, create one, re-seed the built-in example, and
+    serve a confidently empty instance while the real data sat on the unmounted
+    volume — with every health check passing. ``RequiresMountsFor`` turns that
+    into a refusal to start.
+
+    Asserted against the production template rather than a constant: if
+    ``DATA_DIR`` moves to another volume and this dependency is not moved with
+    it, the silent-empty-instance mode comes straight back.
+    """
+    required = _directives("ghsci-api.service").get("RequiresMountsFor", [])
+    assert required, "ghsci-api.service must declare RequiresMountsFor"
+
+    env_example = (_UNITS.parents[0] / ".env.production.example").read_text()
+    data_dir = next(
+        line.partition("=")[2].strip()
+        for line in env_example.splitlines()
+        if line.startswith("GHSCI_STORAGE__DATA_DIR=")
+    )
+    assert any(data_dir.startswith(m) for m in required), (
+        f"DATA_DIR {data_dir!r} is not covered by RequiresMountsFor={required!r}"
+    )
+
+
 def test_api_unit_runs_the_release_interpreter() -> None:
     """The venv is what the apply worker inherits — ``worker_runner`` spawns
     ``sys.executable``. A stale interpreter here means a stale DuckDB for every
