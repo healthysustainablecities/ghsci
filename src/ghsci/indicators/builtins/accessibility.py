@@ -148,14 +148,102 @@ class _RoutingCtx:
     net_crs: str
 
 
+@dataclass(frozen=True)
+class _SharedRoutingPrep:
+    """The immutable, expensive prep every routing producer shares: the
+    rustworkx TEMPLATE graph (never routed on directly — each producer takes a
+    native ``copy()`` so the multi-source super-source mutation in
+    ``_batch_nearest_distance`` stays private), the KDTree, the node-id map,
+    the edge index, the snapped sample points and their endpoint metadata.
+    All fields are read-only by construction (tuples / read-only proxies /
+    scipy KDTree, whose queries are thread-safe)."""
+
+    rx_template: Any
+    kdtree: Any
+    nid_to_idx: Any
+    edge_index: _EdgeIndex
+    sp_node_ids: tuple[tuple[Any, int], ...]
+    sp_endpoints: Any
+    net_crs: str
+
+
+# Content-addressed memo mirroring _DENSITY_PER_SAMPLE_CACHE below: ~10
+# producers per phase repeat a 103k-point WKB decode + KDTree build + snap +
+# endpoint parse (measured 15-22 s accumulated per producer pair on Turin).
+# Key = (network artifact sha, sample-point lineage digest) — the digest, not
+# the artifact alone, so a scenario overlay that rewrites sample points can
+# never be served another overlay's snap.
+_ROUTING_PREP_CACHE: dict[tuple[str, str], _SharedRoutingPrep] = {}
+_ROUTING_PREP_CACHE_MAX = 4
+_ROUTING_PREP_LOCK = threading.Lock()
+
+
+def _sample_lineage_digest(sample_point_rows: Any) -> str:
+    """Cheap identity of the resolved sample-point set: (id, ingestion_run_id)
+    per row in query order (~10 ms at 103k rows, vs ~seconds of decode+snap)."""
+    digest = hashlib.sha256()
+    for feat in sample_point_rows:
+        if getattr(feat, "type_slug", None) != "sample_point":
+            continue
+        digest.update(str(feat.id).encode())
+        digest.update(str(feat.ingestion_run_id).encode())
+    return digest.hexdigest()
+
+
+def _shared_routing_prep(
+    sentinel: Any, graph: Any, sample_point_rows: Any
+) -> _SharedRoutingPrep | None:
+    """Build-or-reuse the shared prep. The cold build runs under the lock (the
+    sibling producers block briefly, then all hit); ``None`` (empty network /
+    no sample points) is never cached — it is cheap to re-derive and must not
+    mask a later legitimate build."""
+    from types import MappingProxyType
+
+    key = (
+        str(sentinel.attributes_json.get("artifact_sha256", "")),
+        _sample_lineage_digest(sample_point_rows),
+    )
+    with _ROUTING_PREP_LOCK:
+        cached = _ROUTING_PREP_CACHE.get(key)
+        if cached is not None:
+            return cached
+        rx_template, kdtree, nid_to_idx = _build_rx_network(graph)
+        if kdtree is None:
+            return None
+        sample_points = _load_sample_points(sample_point_rows)
+        if not sample_points:
+            return None
+        prep = _SharedRoutingPrep(
+            rx_template=rx_template,
+            kdtree=kdtree,
+            nid_to_idx=MappingProxyType(nid_to_idx),
+            edge_index=_build_edge_index(graph, nid_to_idx),
+            sp_node_ids=tuple(_map_sample_points_to_nodes(kdtree, sample_points)),
+            sp_endpoints=MappingProxyType(
+                _load_sample_point_endpoints(sample_point_rows, nid_to_idx)
+            ),
+            net_crs=_network_crs(graph),
+        )
+        if len(_ROUTING_PREP_CACHE) >= _ROUTING_PREP_CACHE_MAX:
+            _ROUTING_PREP_CACHE.pop(next(iter(_ROUTING_PREP_CACHE)))
+        _ROUTING_PREP_CACHE[key] = prep
+        return prep
+
+
+def _network_crs(graph: Any) -> str:
+    from ghsci.spatial.network_io import network_crs as _net_crs
+
+    return _net_crs(graph)
+
+
 def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
     """Shared kernel prologue for both the distance and density producers:
-    locate the ``network`` sentinel, (re)build the routing structures, load +
-    snap the sample points, resolve the network CRS. Returns ``None`` when the
-    sentinel, the network nodes, or the sample points are absent — the producer
-    then yields nothing (its result_set is empty-but-succeeded)."""
+    locate the ``network`` sentinel, reuse (or build once) the shared routing
+    prep, and hand this producer a private rustworkx copy. Returns ``None``
+    when the sentinel, the network nodes, or the sample points are absent —
+    the producer then yields nothing (its result_set is empty-but-succeeded)."""
     from ghsci.performance import task_performance_phase
-    from ghsci.spatial.network_io import network_crs as _net_crs
+    from ghsci.spatial.network_io import load_network_graph_from_feature
 
     with task_performance_phase("kernel.routing_prep"):
         sentinel = next(
@@ -163,23 +251,21 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
         )
         if sentinel is None:
             return None
-        graph, rx_graph, kdtree, nid_to_idx, edge_index = _routing_structures(sentinel)
-        if kdtree is None:
-            return None
-        sample_points = _load_sample_points(inputs["sample_points"])
-        if not sample_points:
+        graph = load_network_graph_from_feature(sentinel)
+        shared = _shared_routing_prep(sentinel, graph, inputs["sample_points"])
+        if shared is None:
             return None
         return _RoutingCtx(
             sentinel=sentinel,
             graph=graph,
-            rx_graph=rx_graph,
-            kdtree=kdtree,
-            edge_index=edge_index,
-            sp_node_ids=_map_sample_points_to_nodes(kdtree, sample_points),
-            sp_endpoints=_load_sample_point_endpoints(
-                inputs["sample_points"], nid_to_idx
-            ),
-            net_crs=_net_crs(graph),
+            # Native structure copy (payload dicts shared read-only): the
+            # producer's super-source add/remove mutates only its own copy.
+            rx_graph=shared.rx_template.copy(),
+            kdtree=shared.kdtree,
+            edge_index=shared.edge_index,
+            sp_node_ids=list(shared.sp_node_ids),
+            sp_endpoints=shared.sp_endpoints,
+            net_crs=shared.net_crs,
         )
 
 
