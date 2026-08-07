@@ -36,7 +36,7 @@
 		type WorkflowStartRequest
 	} from '$lib/api/workflow';
 	import { HeldFrame } from '$lib/async/heldFrame.svelte';
-	import { choroplethScale } from '$lib/choropleth';
+	import { choroplethScale, fixedScaleFor, scaleNote } from '$lib/choropleth';
 	import AnalysisRail from '$lib/components/analysis/AnalysisRail.svelte';
 	import {
 		buildPickableMetrics,
@@ -770,15 +770,33 @@
 			: ''
 	);
 
+	// A unit with an absolute range (percentages) rules by that range, not by this
+	// city's spread — otherwise every city gets its own ruler and the comparison GHSCI
+	// exists to make is unreadable. Null for the rest, which classify from their data.
+	const fixed = $derived(fixedScaleFor(frame?.item.unit));
 	// One scale shared by map + legend + chart: the shared client classifier over the
 	// PAINTED frame's values, honouring the same method + class count + palette prefs as
-	// the Explore map.
+	// the Explore map — unless the unit's scale is fixed, which pins both.
+	const classification = $derived(fixed?.classification ?? prefsStore.prefs.classification);
 	const scale = $derived(
 		choroplethScale(
 			values,
-			prefsStore.prefs.classification,
-			paletteRamp(prefsStore.prefs.palette, prefsStore.prefs.classification.classes)
+			classification,
+			paletteRamp(prefsStore.prefs.palette, classification.classes),
+			fixed?.domain
 		)
+	);
+	// The legend's honesty line: how the breaks were chosen, and — the thing that sent
+	// readers to the database — whether they separate this metric at all. Turin's mapped
+	// transit is ~91% of cells at exactly 100, so the map is a near-uniform wash no
+	// matter how it is classed; that is a finding, and the legend should say it.
+	const scaleCaveat = $derived(
+		[
+			fixed ? `Fixed ${fixed.domain[0]}–${fixed.domain[1]} scale` : null,
+			scaleNote(scale, values, classification.classes)
+		]
+			.filter(Boolean)
+			.join(' · ') || null
 	);
 
 	const metricLabel = $derived(currentMetric?.label ?? selectedItem?.name ?? '');
@@ -1006,7 +1024,7 @@
 						class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
 						class:opacity-50={switching}
 					>
-						<GraduatedLegend {scale} label={paintedLabel} />
+						<GraduatedLegend {scale} label={paintedLabel} note={scaleCaveat} />
 					</div>
 				{/if}
 			</div>

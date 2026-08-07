@@ -12,4 +12,13 @@ export {
 	type ClassMethod,
 	type Classification
 } from './classification';
-export { choroplethScale, colorForValue, sampleRamp, type ChoroplethScale } from './scale';
+export {
+	choroplethScale,
+	classCounts,
+	classIndex,
+	colorForValue,
+	sampleRamp,
+	scaleNote,
+	type ChoroplethScale
+} from './scale';
+export { fixedScaleFor, type FixedScale } from './fixedScales';
