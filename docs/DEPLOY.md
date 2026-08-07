@@ -16,7 +16,8 @@ browser ─▶ nginx (TLS)
              └── /*                ─▶ uvicorn (127.0.0.1:8000)
                                         ├── /api/*  the API
                                         └── /*      the SPA shell + deep links
-           uvicorn persists DuckDB + uploads under GHSCI_STORAGE__DATA_DIR (./data)
+           uvicorn persists DuckDB + uploads under GHSCI_STORAGE__DATA_DIR
+                       (./data locally; /mnt/work/ghsci/data on hpc4ai — the vdb volume)
 ```
 
 Locally there is no nginx and uvicorn serves everything, assets included: set
@@ -136,6 +137,35 @@ which nginx has any business seeing.
   DuckDB paths derive from it. `GHSCI_STORAGE__UPLOADS_DIR` is a required upload
   sandbox. Back up by copying the data dir while no apply is running (see
   `docs/architecture/16_SECURITY_AND_DEPLOYMENT.md`).
+
+  **On hpc4ai this is `/mnt/work/ghsci/data`, on the vdb volume — not the root
+  disk.** Measured over an identical 4 GiB `O_DIRECT` span, both volumes ext4
+  `rw,relatime` with barriers on, so this is speed and not weaker durability:
+
+  | | `/` (vda1) | `/mnt/work` (vdb) | |
+  |---|---:|---:|---|
+  | durable 4 KiB commit | 10170 µs | 1971 µs | 5.2× |
+  | sequential write | 64 MB/s | 232 MB/s | 3.6× |
+  | random 4 KiB read | 1166 µs | 406 µs | 2.9× |
+
+  Three things follow, and none are optional:
+
+  - `ghsci-api.service` carries **`RequiresMountsFor=/mnt/work`**. If vdb fails to
+    mount, `/mnt/work` is an ordinary empty directory on the root disk, and the API
+    would create a database there and re-seed the example — a confidently empty
+    instance while the real data sits on the unmounted volume. The unit dependency
+    converts that into a refusal to start.
+  - **vdb is shared** with other users' research data and its top level is
+    world-readable, so `/mnt/work/ghsci` is `ghsci`-owned and `0750`. `reset-db.sh`
+    refuses any `DATA_DIR` that is a mount point or is not owned by `ghsci` —
+    `/mnt/work` itself holds a `projects/` and a `scratch/` belonging to other
+    people, two of the exact names that script deletes.
+  - **Availability now depends on a volume you do not control.** It was 90% full
+    (200 GiB free of 2 TiB) at the time of the move, and another tenant filling it
+    takes GHSCI down. A quota or a dedicated volume is the durable answer.
+
+  `/etc/fstab` should mount vdb by `UUID=`, not `/dev/vdb`: device names can move
+  when volumes are attached or reordered in OpenStack, and storage depends on it.
 - **Migrations** apply automatically when the API starts (`create_app_from_deployment`).
 - **Every explicitly configured writable path must be ABSOLUTE under an
   immutable release.** The release directory is `chmod -R a-w`, and
@@ -376,3 +406,18 @@ sudo /opt/ghsci/deploy/reset-db.sh            # type-to-confirm; --yes to skip
 It stops the services, deletes the DuckDB files + derived caches/uploads under `GHSCI_STORAGE__DATA_DIR`, and
 restarts; the API rebuilds a fresh DB and re-seeds the example → first-run state. **Irreversible** — all projects,
 runs, and uploads are destroyed.
+
+**Orphaned smoke servers.** `release.sh` starts a real uvicorn to smoke-test each candidate. If one is ever
+stranded — a SIGKILLed release, an OOM-killed runner, a reboot mid-deploy — it keeps running against a release
+directory that pruning has already unlinked, so that disk is never reclaimed and nothing reports a problem.
+Symptom: `pgrep -c uvicorn` far above 1, or `df` disagreeing with `du`. Run:
+
+```
+sudo /opt/ghsci/deploy/reap-orphan-smoke-servers.sh --dry-run   # list, kill nothing
+sudo /opt/ghsci/deploy/reap-orphan-smoke-servers.sh             # TERM, then KILL survivors
+```
+
+It excludes the live server by MainPID (not merely by pattern) and refuses while a deploy holds `.deploy.lock`,
+since that deploy's smoke server is not an orphan. Observed once at 23 strays holding 9 GiB of deleted releases,
+caused by a missing `exec` in `release.sh` — fixed there, so this is now a safety net rather than routine
+maintenance.
