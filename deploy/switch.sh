@@ -211,6 +211,13 @@ chmod 0755 "$APP_DIR/deploy/systemd/"*.sh 2>/dev/null || true
 sudo systemctl daemon-reload
 sudo systemctl start ghsci-api
 
+# Once the replacement service has been handed to systemd, keeping admission
+# blocked no longer protects the old process. Clear the marker before the
+# fallible/retryable probes below so an external CI cancellation cannot strand
+# production in a permanent "factory reset in progress" state. The EXIT trap
+# remains the catch-all for every earlier failure path.
+rm -f "$MARKER"
+
 say "health checks"
 curl -fsS --retry 30 --retry-delay 2 --retry-connrefused "$API/api/v1/health" >/dev/null || die "health check failed"
 curl -fsS --retry 10 --retry-delay 2 "$API/api/v1/ready" >/dev/null || die "readiness check failed"

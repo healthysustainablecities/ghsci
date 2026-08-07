@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from ghsci.api.builtin_examples import (
     BUILTIN_EXAMPLE_CODENAMES,
+    _stable_example_config_hash,
     reconcile_builtin_examples,
 )
 from ghsci.catalog.resolution import hash_project_config
@@ -27,6 +28,37 @@ from tests._support.duckdb_backend import duckdb_backend
 
 def _example_hash() -> str:
     return hash_project_config(las_palmas_example_config())[1]
+
+
+def test_example_fixture_hash_ignores_immutable_release_prefix() -> None:
+    current = las_palmas_example_config()
+    relocated = current.model_dump(mode="json", by_alias=True)
+    old_root = "/opt/ghsci/releases/old/venv/lib/python3.13/site-packages"
+    relocated["region"]["path"] = (  # type: ignore[index]
+        f"{old_root}/ghsci/loaders/data/las_palmas_urban_study_region.geojson"
+    )
+    relocated["sources"]["population"]["params"]["source_path"] = (  # type: ignore[index]
+        f"{old_root}/ghsci/loaders/data/las_palmas_ghs_pop_e2020_r2022a.tif"
+    )
+    relocated["sources"]["gtfs"][0]["params"]["source_path"] = (  # type: ignore[index]
+        f"{old_root}/ghsci/loaders/data/las_palmas_gtfs_guaguas_20230222.zip"
+    )
+
+    assert _stable_example_config_hash(ProjectConfig.model_validate(relocated)) == (
+        _stable_example_config_hash(current)
+    )
+
+
+def test_example_fixture_hash_preserves_non_package_paths() -> None:
+    current = las_palmas_example_config()
+    changed = current.model_dump(mode="json", by_alias=True)
+    changed["region"]["path"] = (  # type: ignore[index]
+        "/uploads/las_palmas_urban_study_region.geojson"
+    )
+
+    assert _stable_example_config_hash(ProjectConfig.model_validate(changed)) != (
+        _stable_example_config_hash(current)
+    )
 
 
 def _seed_applied_project(backend: object, cfg: ProjectConfig) -> ProjectId:
