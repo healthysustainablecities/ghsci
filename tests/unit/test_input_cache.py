@@ -52,10 +52,35 @@ def test_payloads_are_frozen_and_mutation_fails_loudly() -> None:
 
     assert isinstance(rows, tuple)
     with pytest.raises(TypeError):
-        values["b"] = 2.0  # type: ignore[index]
+        values["b"] = 2.0
     # Scalars and None pass through untouched.
     assert freeze(None) is None
     assert freeze(42) == 42
+
+
+def test_frozen_dicts_are_real_dicts() -> None:
+    """The Turin regression: MappingProxyType is NOT a dict, so the input
+    fingerprint's ``isinstance(resolved.data, dict)`` values branch missed it
+    and iterated the dict KEYS as rows — 'UUID' object has no attribute
+    'value_numeric' on both density producers and sp_access_pt_any_score.
+    Frozen payloads must satisfy every dict contract except mutation."""
+    import json
+
+    frozen = freeze({"a": 1.0, "b": None})
+    assert isinstance(frozen, dict)
+    assert frozen.get("a") == 1.0
+    assert sorted(frozen.items()) == [("a", 1.0), ("b", None)]
+    assert json.loads(json.dumps(frozen)) == {"a": 1.0, "b": None}
+    assert dict(frozen) == {"a": 1.0, "b": None}
+    for method in ("pop", "popitem", "clear"):
+        with pytest.raises(TypeError):
+            getattr(frozen, method)()
+    with pytest.raises(TypeError):
+        frozen.update({"c": 2})
+    with pytest.raises(TypeError):
+        frozen.setdefault("c", 2)
+    with pytest.raises(TypeError):
+        del frozen["a"]
 
 
 def test_hits_and_misses_attribute_to_the_bound_task_recorder() -> None:
@@ -163,3 +188,88 @@ def test_resolver_queries_each_shared_projection_once() -> None:
         "features:sample_point": 2,
         "obs:population_total": 2,
     }
+
+
+class _ShapeBackend:
+    """Non-empty typed data for every resolver payload shape, so the
+    fingerprint exercises its values branch, its rows branch, its
+    feature-attribute branch AND the frozen containers — exactly the
+    combination the Turin regression slipped through."""
+
+    class _Row:
+        def __init__(self, rid: str) -> None:
+            self.id = rid
+            self.feature_id = rid
+            self.ingestion_run_id = f"ing-{rid}"
+            self.value_numeric = 1.5
+
+    class _Feature:
+        def list_current_features(self, *, feature_type_slug, scenario_id):
+            return [_ShapeBackend._Row("f1"), _ShapeBackend._Row("f2")]
+
+        def list_current_feature_attribute(
+            self, *, feature_type_slug, attribute_key, scenario_id
+        ):
+            return {"f1": 0.25, "f2": None}
+
+    class _Observation:
+        def list_current_values(
+            self, *, attribute_key, feature_type_slug, scenario_id, include_nulls
+        ):
+            return {"f1": 10.0, "f2": 20.0}
+
+        def list_current_observations(
+            self, *, attribute_key, feature_type_slug, scenario_id
+        ):
+            return [_ShapeBackend._Row("o1")]
+
+    def __init__(self) -> None:
+        self.feature = self._Feature()
+        self.observation = self._Observation()
+
+
+def test_fingerprint_is_identical_with_and_without_the_cache() -> None:
+    """THE regression test for the frozen-payload fingerprint bug: with the
+    old MappingProxyType freeze this raises AttributeError before it can even
+    compare digests. The cache may never change a fingerprint — otherwise it
+    either crashes resolution or silently invalidates every cached result."""
+    from ghsci.indicators._input_fingerprint import compute_input_fingerprint
+    from ghsci.indicators._input_resolver import InputResolver
+    from ghsci.indicators.idl import (
+        FeatureAttributeInput,
+        FeatureInput,
+        ObservationInput,
+    )
+
+    class _Spec:
+        slug = "shape-parity"
+        version = "1"
+        implementation_ref = "ghsci.indicators.builtins.covariates:intersection_count"
+        inputs = {
+            "features": FeatureInput(feature_type_slug="sample_point"),
+            "values": ObservationInput(
+                attribute_key="population_total",
+                feature_type_slug="grid_cell",
+                projection="values",
+            ),
+            "obs_rows": ObservationInput(
+                attribute_key="headway",
+                feature_type_slug="pt_stop",
+            ),
+            "attr": FeatureAttributeInput(
+                feature_type_slug="grid_cell",
+                attribute_key="analysis_region_overlap_fraction",
+            ),
+        }
+
+    spec = _Spec()
+    cached = InputResolver(
+        _ShapeBackend(), registry=None, input_cache=RunScopedInputCache()
+    ).resolve(spec, scenario_id=None)  # type: ignore[arg-type]
+    uncached = InputResolver(_ShapeBackend(), registry=None).resolve(
+        spec, scenario_id=None
+    )  # type: ignore[arg-type]
+
+    digest_cached = compute_input_fingerprint(spec, {}, cached, None, None)  # type: ignore[arg-type]
+    digest_uncached = compute_input_fingerprint(spec, {}, uncached, None, None)  # type: ignore[arg-type]
+    assert digest_cached == digest_uncached

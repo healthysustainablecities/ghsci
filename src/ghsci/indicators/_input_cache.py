@@ -30,19 +30,44 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import Any
 
 from ghsci.performance import current_task_performance
 
 
+class FrozenDict(dict):
+    """A dict that refuses mutation but IS a dict.
+
+    ``types.MappingProxyType`` is NOT a ``dict`` subclass, and downstream code
+    legitimately branches on ``isinstance(value, dict)`` — the input
+    fingerprint's values-projection branch above all. Wrapping resolver
+    payloads in a proxy silently rerouted them into the row-lineage branch,
+    which iterated the dict's KEYS as rows ('UUID' object has no attribute
+    'value_numeric'). A dict subclass keeps every isinstance/json.dumps/.get
+    behaviour while making writes fail loudly."""
+
+    def _refuse(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError(
+            "this resolved input is shared across indicators and is read-only"
+        )
+
+    __setitem__ = _refuse
+    __delitem__ = _refuse
+    clear = _refuse
+    pop = _refuse
+    popitem = _refuse
+    setdefault = _refuse
+    update = _refuse
+
+
 def freeze(value: Any) -> Any:
     """Immutable view of a resolved payload: lists → tuples, dicts →
-    read-only proxies. Row objects themselves are frozen Pydantic models."""
+    write-refusing dict subclasses (still ``isinstance(..., dict)``). Row
+    objects themselves are frozen Pydantic models."""
     if isinstance(value, list):
         return tuple(value)
     if isinstance(value, dict):
-        return MappingProxyType(value)
+        return FrozenDict(value)
     return value
 
 
@@ -87,4 +112,4 @@ class RunScopedInputCache:
             return len(self._entries)
 
 
-__all__ = ["RunScopedInputCache", "freeze"]
+__all__ = ["FrozenDict", "RunScopedInputCache", "freeze"]
