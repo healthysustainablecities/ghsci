@@ -176,19 +176,38 @@ which nginx has any business seeing.
   `/etc/fstab` should mount vdb by `UUID=`, not `/dev/vdb`: device names can move
   when volumes are attached or reordered in OpenStack, and storage depends on it.
 
-- **Do not raise `GHSCI_EXECUTOR__INDICATOR_WORKERS`.** It looks like free
-  throughput on a 16 vCPU box and is not. Measured on Las Palmas: 4 workers ran
-  the indicator phase in 256.9 s, 12 workers took 504.8 s — **1.96× slower**.
+- **Leave `GHSCI_EXECUTOR__INDICATOR_WORKERS` alone.** On a 16 vCPU box it looks
+  like free throughput and it is not. Swept on Las Palmas, one full forced
+  recompute per point, `data_preparation` carried as a control:
 
-  The phase is not CPU-bound, so idle cores are not spare capacity. Project-DB
-  statements serialize through `ThreadSafeConnection`, and extra threads queue on
-  that lock instead of computing; load average stayed near 1.0 with twelve of
-  them running. Task telemetry over 63 tasks: `db_wait_seconds` 1667 s against
-  `db_execute_seconds` 174 s, a 9.6:1 ratio of waiting to working.
+  | workers | indicator phase | `db_wait` | `db_exec` | wait:exec | accum. kernel |
+  |---:|---:|---:|---:|---:|---:|
+  | 2 | 234.7 s | 56.3 s | 123.7 s | 0.5 | 138.0 s |
+  | **3** | **223.6 s** | 130.0 s | 117.8 s | 1.1 | 275.7 s |
+  | **4 (default)** | **248.2 s** | 244.8 s | 136.9 s | 1.8 | 431.1 s |
+  | 6 | 274.7 s | 517.8 s | 160.6 s | 3.2 | 714.4 s |
+  | 8 | 382.4 s | 951.4 s | 157.5 s | 6.0 | 1652.5 s |
+  | 12 | 504.8 s | 1667.2 s | 174.2 s | 9.6 | 3635.1 s |
 
-  The default `min(4, cpus-1)` is the right setting here. Revisit only if DuckDB
-  access stops being serialized — the contention, not the core count, is the
-  ceiling.
+  `db_execute_seconds` barely moves across the whole sweep — that is the
+  serialized floor, `_GLOBAL_LOCK` in `storage/duckdb/transactions.py` admitting
+  one DuckDB query at a time process-wide. Everything above it is queueing, which
+  is why `db_wait` grows 30× while the actual work does not. Accumulated kernel
+  time grows superlinearly for identical work as the threads contend for this
+  VM's weak memory bandwidth, each rebuilding its own rustworkx graph and KDTree.
+
+  Idle cores are therefore not spare capacity: the phase is lock-bound, and load
+  average sat near 1.0 even with twelve workers running.
+
+  **The default is kept deliberately.** 3 measured fastest, but only 24.6 s ahead
+  of 4 (~6% end-to-end) on a single run per point, which does not justify an
+  override that then has to be maintained and re-validated per workload. Anything
+  above 4 is clearly worse. This was swept on Las Palmas; a Turin-sized project
+  has 3.5× the sample points and may sit elsewhere on the curve.
+
+  The real ceiling is the global lock, not the thread count — roughly half the
+  phase is serialized DB execution no worker setting can parallelize. Revisit
+  this knob only if that serialization changes.
 - **Migrations** apply automatically when the API starts (`create_app_from_deployment`).
 - **Every explicitly configured writable path must be ABSOLUTE under an
   immutable release.** The release directory is `chmod -R a-w`, and
