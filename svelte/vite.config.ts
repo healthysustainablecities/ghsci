@@ -5,7 +5,11 @@ import { playwright } from '@vitest/browser-playwright';
 import devtoolsJson from 'vite-plugin-devtools-json';
 import { defineConfig } from 'vitest/config';
 
-const apiProxyTarget = process.env.GHSCI_API_PROXY_TARGET ?? 'http://localhost:8000';
+// 127.0.0.1, NOT localhost: `make dev` starts uvicorn on --host 127.0.0.1, and Node
+// resolves `localhost` to ::1 first. Any unrelated process on [::1]:8000 — a container
+// publishing the port is the common one — then wins the proxy, and the dev UI silently
+// reads THAT server's database while your own API answers on IPv4, unused.
+const apiProxyTarget = process.env.GHSCI_API_PROXY_TARGET ?? 'http://127.0.0.1:8000';
 
 export default defineConfig({
 	plugins: [
