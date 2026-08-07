@@ -204,6 +204,15 @@ class ArtifactCache:
                     else:
                         self._repo.touch_artifact(artifact_key, now=verified_at)
                     return self._verified(record, "hit")
+            if not force:
+                adopted = self._adopt_orphan_generation(
+                    landing_dir,
+                    members,
+                    artifact_key=artifact_key,
+                    now=datetime.now(UTC),
+                )
+                if adopted is not None:
+                    return self._verified(adopted, "repaired")
             return self._build_and_publish(
                 landing_dir,
                 members,
@@ -293,6 +302,113 @@ class ArtifactCache:
             if full_verify and _sha256(path) != member.content_sha256:
                 return False, False
         return True, full_verify
+
+    def _adopt_orphan_generation(
+        self,
+        landing_dir: Path,
+        members: Sequence[str],
+        *,
+        artifact_key: str,
+        now: datetime,
+    ) -> CacheArtifactRecord | None:
+        """Adopt the newest intact generation dir for this key, if any.
+
+        Recovers Tier-1 payloads whose catalog rows are gone while the bytes
+        survived — a recreated control plane (offline clean-start keeps
+        ``cache.dir`` payload files but replaces ``global.sqlite``), a
+        fail-open ``clear_downloads`` that could not delete an open file, or
+        a crash between generation rename and catalog publication. Without
+        adoption every such payload is re-downloaded once per reset (observed
+        in production: the same Geofabrik extract, byte-identical, fetched
+        twice in one evening around a clean-start).
+
+        Adoption is *stricter* than a catalog hit: the generation must carry
+        its own ``.ghsci-cache-manifest.json`` naming this ``artifact_key``
+        and exactly the requested members, and every member's sha256 is
+        recomputed from disk against that manifest before the catalog row is
+        written. The manifest is fsynced into staging before the generation
+        rename, so an intact manifest implies fully staged bytes; the hash
+        check then proves them. Called only under the build lease, so
+        adoption cannot race a concurrent builder for the same key.
+        """
+        if not landing_dir.is_dir():
+            return None
+        best: CacheArtifactRecord | None = None
+        for candidate in sorted(landing_dir.iterdir()):
+            if not candidate.is_dir() or candidate.name.startswith("."):
+                continue
+            try:
+                manifest = json.loads((candidate / CACHE_MANIFEST_NAME).read_text())
+            except (OSError, json.JSONDecodeError):
+                continue
+            if (
+                manifest.get("artifact_key") != artifact_key
+                or manifest.get("generation_id") != candidate.name
+            ):
+                continue
+            manifest_members = manifest.get("members", {})
+            if not isinstance(manifest_members, dict) or set(manifest_members) != set(
+                members
+            ):
+                continue
+            member_records: list[CacheArtifactMember] = []
+            intact = True
+            for name in sorted(members):
+                expected = manifest_members[name]
+                path = candidate / name
+                expected_sha = expected.get("sha256")
+                expected_size = expected.get("size_bytes")
+                try:
+                    if (
+                        not isinstance(expected_sha, str)
+                        or not isinstance(expected_size, int)
+                        or not path.is_file()
+                        or path.stat().st_size != expected_size
+                        or _sha256(path) != expected_sha
+                    ):
+                        intact = False
+                        break
+                except OSError:
+                    intact = False
+                    break
+                member_records.append(
+                    CacheArtifactMember(
+                        member_name=name,
+                        content_sha256=expected_sha,
+                        size_bytes=expected_size,
+                    )
+                )
+            if not intact:
+                continue
+            try:
+                created_at = datetime.fromisoformat(str(manifest["created_at"]))
+            except (KeyError, ValueError):
+                created_at = now
+            record = CacheArtifactRecord(
+                artifact_key=artifact_key,
+                generation_id=candidate.name,
+                artifact_kind=str(manifest.get("artifact_kind", "")),
+                producer=str(manifest.get("producer", "")),
+                producer_version=str(manifest.get("producer_version", "")),
+                landing_path=str(candidate),
+                input_manifest=(
+                    manifest.get("input_manifest")
+                    if isinstance(manifest.get("input_manifest"), dict)
+                    else {}
+                ),
+                state="ready",
+                size_bytes=sum(member.size_bytes for member in member_records),
+                created_at=created_at,
+                verified_at=now,
+                last_accessed_at=now,
+                members=tuple(member_records),
+            )
+            if best is None or record.created_at > best.created_at:
+                best = record
+        if best is None:
+            return None
+        self._repo.publish_artifact(best)
+        return best
 
     def _build_and_publish(
         self,
