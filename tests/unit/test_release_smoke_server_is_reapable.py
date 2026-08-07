@@ -1,18 +1,23 @@
 """Tier 2 — ``release.sh`` must be able to kill the smoke server it starts.
 
-The smoke server is backgrounded from a subshell, so ``$!`` is the subshell's PID
-unless the subshell ``exec``s. Without ``exec``, ``cleanup`` reaps the wrapper and
-uvicorn is orphaned to init — still holding the release tree it was started from,
-which by then has been unlinked, so that disk is never reclaimed either.
+The smoke server is backgrounded from a subshell, so without ``exec`` whether
+``$!`` names the server or merely the wrapper around it is left to bash. When it
+names the wrapper, ``cleanup``'s kill reaps that and uvicorn is orphaned to init
+— still holding the release tree it was started from, which by then has been
+unlinked, so that disk is never reclaimed either.
 
 Nothing reports this. ``$SMOKE_DIR`` is removed, the trap returns 0, and the
 release is published normally; the only symptom is an idle uvicorn per deploy.
 Found in production at 23 strays, ~6 GiB RSS, the oldest seven days up.
 
-The first two tests pin the shell semantics the fix depends on, so the reason the
-third one's assertion matters stays legible. The third pins the script.
+**Only the ``exec`` direction is asserted.** Whether the unfixed form leaks is
+bash-implementation-specific: bash 5 often elides the fork for the last command
+in a subshell, so the same shape that stranded 23 servers on the Ubuntu box
+cleans up perfectly on a GitHub runner. That makes "no exec leaks" untestable as
+a portable claim — and irrelevant, because the contract we depend on is the
+positive one: with ``exec``, ``$!`` is the server on every bash.
 
-A survival marker is used rather than ``pgrep``: the stray writes a file only if
+A survival marker is used rather than ``pgrep``: the stub writes a file only if
 it outlived the kill, which neither races nor risks matching this test's own
 command line. Output goes to ``/dev/null`` for the same reason the real script
 logs to a file — an orphan holding the parent's stdout pipe hangs the reader.
@@ -60,14 +65,13 @@ def _survives_kill(tmp_path: Path, *, use_exec: bool) -> bool:
     return marker.exists()
 
 
-def test_backgrounded_subshell_without_exec_survives_killing_its_pid(
-    tmp_path: Path,
-) -> None:
-    """The bug, demonstrated: `$!` names the wrapper, so the server outlives it."""
-    assert _survives_kill(tmp_path, use_exec=False) is True
-
-
 def test_exec_makes_the_backgrounded_pid_the_server_itself(tmp_path: Path) -> None:
+    """The invariant cleanup depends on: kill `$!` and the server is actually gone.
+
+    The negative case — that omitting `exec` strands it — is deliberately not
+    asserted; see the module docstring. It holds on the deployment target and not
+    on every bash, so testing it would pin the interpreter rather than the fix.
+    """
     assert _survives_kill(tmp_path, use_exec=True) is False
 
 
