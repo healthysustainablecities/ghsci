@@ -16,10 +16,13 @@ hand.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 import duckdb
+
+from ghsci.performance import current_task_performance
 
 # ONE process-wide reentrant lock serializing ALL DuckDB work in the process.
 #
@@ -95,7 +98,11 @@ def atomic(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
         _local.depth = {}
     cid = id(con)
 
+    recorder = current_task_performance()
+    wait_started = time.perf_counter() if recorder is not None else 0.0
     lock.acquire()
+    if recorder is not None:
+        recorder.record_db_wait(time.perf_counter() - wait_started)
     try:
         depth = _local.depth.get(cid, 0)
         is_outer = depth == 0

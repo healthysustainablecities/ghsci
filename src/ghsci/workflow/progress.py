@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
@@ -164,6 +165,7 @@ class WorkflowProgressBackend:
         indicator_result_set_id: IndicatorResultSetId | None = None,
         report_run_id: ReportRunId | None = None,
         error: str | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> TaskRow:
         self._record_incident(failure, task_run_id=str(task_id))
         return self._task.complete_task(
@@ -174,6 +176,7 @@ class WorkflowProgressBackend:
             indicator_result_set_id=indicator_result_set_id,
             report_run_id=report_run_id,
             error=error or failure.technical_summary,
+            performance_json=performance_json,
         )
 
     def complete_run_with_incident(
@@ -245,6 +248,7 @@ class WorkflowProgressBackend:
             started_at=task.started_at,
             completed_at=task.completed_at,
             error=task.error,
+            performance_json=task.performance_json,
             attempt=max(1, task.current_attempt_number),
             created_at=task.created_at,
         )
@@ -416,6 +420,7 @@ class _TaskNamespace:
         indicator_result_set_id: IndicatorResultSetId | None = None,
         report_run_id: ReportRunId | None = None,
         error: str | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> TaskRow:
         current = self._p._workflows.get_current_attempt(str(task_id))
         reference = ingestion_run_id or indicator_result_set_id or report_run_id
@@ -440,6 +445,7 @@ class _TaskNamespace:
                 now=completed_at,
                 canonical_output_reference=str(reference) if reference else None,
                 error=error,
+                performance_json=performance_json,
             )
         return self._p._as_task_row(self._find(str(task_id)))
 

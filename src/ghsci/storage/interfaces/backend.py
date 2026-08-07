@@ -22,6 +22,7 @@ from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Protocol
 
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
@@ -187,6 +188,7 @@ class OrchestrationProgressBackend(Protocol):
         indicator_result_set_id: IndicatorResultSetId | None = None,
         report_run_id: ReportRunId | None = None,
         error: str | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> TaskRow:
         """Persist the incident and the task's terminal state atomically.
 

@@ -23,6 +23,7 @@ from typing import IO, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IndicatorResultSetId,
@@ -157,6 +158,7 @@ class TaskComplete(_Event):
     report_run_id: ReportRunId | None = None
     error: str | None = None
     failure: FailureEnvelope | None = None
+    performance_json: TaskPerformanceMetrics | None = None
     """Carried ON the terminal event rather than sent as a separate
     ``IncidentRaised``: two events can half-arrive if the pipe closes between
     them, leaving a failed task nobody can explain or an incident whose run

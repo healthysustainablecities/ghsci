@@ -38,6 +38,7 @@ from ghsci.api.errors import (
 )
 from ghsci.code_version import code_version
 from ghsci.domain import RecomputePolicy, SourceUpdateMode
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, RunId
@@ -155,6 +156,7 @@ class TaskSummary(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     error: str | None = None
+    performance_json: TaskPerformanceMetrics | None = None
 
 
 class PhaseSummary(BaseModel):
@@ -317,6 +319,7 @@ def _workflow_state_response(
                         started_at=task.started_at,
                         completed_at=task.completed_at,
                         error=task.error,
+                        performance_json=task.performance_json,
                     )
                     for task in tasks
                 ],

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import duckdb
 
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.duckdb.connection import (
     open_connection,
@@ -436,6 +437,7 @@ class DuckdbBackend:
         indicator_result_set_id: IndicatorResultSetId | None = None,
         report_run_id: ReportRunId | None = None,
         error: str | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> TaskRow:
         """Incident + terminal task state, in ONE transaction.
 
@@ -467,6 +469,7 @@ class DuckdbBackend:
                 indicator_result_set_id=indicator_result_set_id,
                 report_run_id=report_run_id,
                 error=error,
+                performance_json=performance_json,
             )
 
     def complete_run_with_incident(

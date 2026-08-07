@@ -23,6 +23,7 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
     DuplicateIdempotencyKeyError,
@@ -413,6 +414,37 @@ def test_a_single_task_is_readable_by_id(
     assert stored.id == tasks[1].id
     assert stored.task_key == "grid"
     assert stored.status == "pending"
+
+
+def test_terminal_task_persists_versioned_performance_metrics(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    phase = _phase(plane, _workflow(plane, project).id)
+    task = _tasks(plane, phase.id, ["region"])[0]
+    metrics = TaskPerformanceMetrics(
+        wall_seconds=3.5,
+        phases={"derive_and_filter": 2.25},
+        db_wait_seconds=0.5,
+        db_execute_seconds=0.75,
+        db_statement_count=4,
+        counters={"features": 12},
+    )
+    plane.workflow.promote_ready_tasks(phase.id)
+    plane.workflow.claim_task(
+        task.id, attempt_id=str(uuid4()), token="owner", boot_id="b", now=NOW
+    )
+
+    assert plane.workflow.complete_task(
+        task.id,
+        status="succeeded",
+        token="owner",
+        now=NOW,
+        performance_json=metrics,
+    )
+
+    stored = plane.workflow.get_task(task.id)
+    assert stored is not None
+    assert stored.performance_json == metrics
 
 
 def test_an_unknown_task_id_reads_as_absent(

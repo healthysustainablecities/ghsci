@@ -34,6 +34,7 @@ from ghsci.orchestration.worker_ipc import (
     TasksPlanned,
     WorkerEvent,
 )
+from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IndicatorResultSetId,
@@ -190,6 +191,7 @@ class _TaskNamespace:
         report_run_id: ReportRunId | None = None,
         error: str | None = None,
         failure: FailureEnvelope | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> TaskRow:
         self._p._tasks[task_id] = self._p._tasks[task_id].model_copy(
             update={
@@ -199,6 +201,7 @@ class _TaskNamespace:
                 "indicator_result_set_id": indicator_result_set_id,
                 "report_run_id": report_run_id,
                 "error": error,
+                "performance_json": performance_json,
             }
         )
         self._p._emit(
@@ -211,6 +214,7 @@ class _TaskNamespace:
                 report_run_id=report_run_id,
                 error=error,
                 failure=failure,
+                performance_json=performance_json,
             )
         )
         return self._p._tasks[task_id]
@@ -255,6 +259,7 @@ class WorkerGlobalBackend:
         indicator_result_set_id: Any = None,
         report_run_id: Any = None,
         error: str | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
     ) -> Any:
         """Emit ONE event carrying both the terminal state and the failure.
 
@@ -272,6 +277,7 @@ class WorkerGlobalBackend:
             report_run_id=report_run_id,
             error=error,
             failure=failure,
+            performance_json=performance_json,
         )
 
     def complete_run_with_incident(

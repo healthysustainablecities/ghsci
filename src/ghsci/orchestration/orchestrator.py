@@ -65,6 +65,11 @@ from ghsci.orchestration.lineage import (
     make_run_event,
 )
 from ghsci.orchestration.run_finalize import finalize_run
+from ghsci.performance import (
+    TaskPerformanceMetrics,
+    TaskPerformanceRecorder,
+    bind_task_performance,
+)
 from ghsci.redaction import Redactor
 from ghsci.storage.errors import (
     DatabaseInvalidatedError,
@@ -513,17 +518,22 @@ class Orchestrator:
             if not resumed:
                 self._transition_ready(tid)
                 self._mark_running(tid)
+            performance = TaskPerformanceRecorder()
             try:
-                loader_results = runner.run_one(
-                    cls,
-                    results=loader_results,
-                    sources=self._sources,
-                    params_by_role=self._params_by_role,
-                )
+                with bind_task_performance(performance):
+                    loader_results = runner.run_one(
+                        cls,
+                        results=loader_results,
+                        sources=self._sources,
+                        params_by_role=self._params_by_role,
+                    )
                 result = loader_results[spec.integration_role]
                 if not resumed:
                     self._complete(
-                        tid, "succeeded", ingestion_run_id=result.ingestion_run_id
+                        tid,
+                        "succeeded",
+                        ingestion_run_id=result.ingestion_run_id,
+                        performance=performance.snapshot(),
                     )
             except DatabaseInvalidatedError as exc:
                 # FAIL-STOP. Unlike an ordinary loader failure below, nothing
@@ -543,7 +553,11 @@ class Orchestrator:
                 )
                 if not resumed:
                     self._complete(
-                        tid, "failed", error=failure.technical_summary, failure=failure
+                        tid,
+                        "failed",
+                        error=failure.technical_summary,
+                        failure=failure,
+                        performance=performance.snapshot(),
                     )
                 # ``idx + 1``, not ``idx``: this task is already terminal from
                 # the _complete above (the cancellation path at the top of the
@@ -567,7 +581,13 @@ class Orchestrator:
                     operation="execute",
                 )
                 if not resumed:
-                    self._complete(tid, "failed", error=str(exc), failure=failure)
+                    self._complete(
+                        tid,
+                        "failed",
+                        error=str(exc),
+                        failure=failure,
+                        performance=performance.snapshot(),
+                    )
                 # Do NOT break — independent loaders downstream in the
                 # iteration may still be runnable. Their own ``blocking``
                 # check decides whether they skip.
@@ -723,6 +743,23 @@ class Orchestrator:
         terminal: set[str] = set()
         ready: deque[str] = deque()
         in_flight: dict[_cf.Future[Any], str] = {}
+        performance_by_slug: dict[str, TaskPerformanceRecorder] = {}
+
+        def _run_measured(
+            slug: str,
+            tid: TaskId,
+            unavailable: set[str],
+            performance: TaskPerformanceRecorder,
+        ) -> Any:
+            with bind_task_performance(performance):
+                return worker.run_indicator(
+                    slug,
+                    task_id=tid,
+                    scenario_id=self._scenario_id,
+                    network_mode=self._network_mode,
+                    parameters_json=self._params_by_slug.get(slug),
+                    unavailable_upstreams=unavailable,
+                )
 
         def _settle(fut: _cf.Future[Any], slug: str) -> None:
             """Record one finished future's outcome (dispatch thread only)."""
@@ -730,7 +767,10 @@ class Orchestrator:
             try:
                 rs = fut.result()
                 self._complete(
-                    tid_by_slug[slug], "succeeded", indicator_result_set_id=rs.id
+                    tid_by_slug[slug],
+                    "succeeded",
+                    indicator_result_set_id=rs.id,
+                    performance=performance_by_slug[slug].snapshot(),
                 )
                 succeeded += 1
             except DatabaseInvalidatedError as exc:
@@ -759,6 +799,7 @@ class Orchestrator:
                     "failed",
                     error=failure.technical_summary,
                     failure=failure,
+                    performance=performance_by_slug[slug].snapshot(),
                 )
             except Exception as exc:  # noqa: BLE001 — task-scoped failure
                 any_failed = True
@@ -767,7 +808,11 @@ class Orchestrator:
                     exc, component=f"indicator.{slug}", operation="compute"
                 )
                 self._complete(
-                    tid_by_slug[slug], "failed", error=str(exc), failure=failure
+                    tid_by_slug[slug],
+                    "failed",
+                    error=str(exc),
+                    failure=failure,
+                    performance=performance_by_slug[slug].snapshot(),
                 )
             terminal.add(slug)
             sorter.done(slug)
@@ -817,15 +862,15 @@ class Orchestrator:
                     # already terminal (the sorter released it), so later
                     # failures of unrelated slugs can't affect it.
                     unavailable = set(self._disabled_slugs | failed_slugs)
+                    performance = TaskPerformanceRecorder()
+                    performance_by_slug[slug] = performance
                     in_flight[
                         pool.submit(
-                            worker.run_indicator,
+                            _run_measured,
                             slug,
-                            task_id=tid,
-                            scenario_id=self._scenario_id,
-                            network_mode=self._network_mode,
-                            parameters_json=self._params_by_slug.get(slug),
-                            unavailable_upstreams=unavailable,
+                            tid,
+                            unavailable,
+                            performance,
                         )
                     ] = slug
                 if not in_flight:
@@ -986,6 +1031,7 @@ class Orchestrator:
         indicator_result_set_id: Any = None,
         error: str | None = None,
         failure: FailureEnvelope | None = None,
+        performance: TaskPerformanceMetrics | None = None,
     ) -> None:
         if status == "failed" and failure is None:
             # Raised, not asserted: `python -O` strips assertions, and an
@@ -1012,6 +1058,7 @@ class Orchestrator:
                 ingestion_run_id=ingestion_run_id,
                 indicator_result_set_id=indicator_result_set_id,
                 error=error,
+                performance_json=performance,
             )
         else:
             row = self._global.task.complete_task(
@@ -1021,6 +1068,7 @@ class Orchestrator:
                 ingestion_run_id=ingestion_run_id,
                 indicator_result_set_id=indicator_result_set_id,
                 error=error,
+                performance_json=performance,
             )
         # Record only genuine failures (the exceptions), not cascade "skipped"
         # tasks — those are effects, not the reason. Feeds ``_failure_summary``.
