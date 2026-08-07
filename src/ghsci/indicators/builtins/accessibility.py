@@ -197,7 +197,7 @@ def _shared_routing_prep(
     sibling producers block briefly, then all hit); ``None`` (empty network /
     no sample points) is never cached — it is cheap to re-derive and must not
     mask a later legitimate build."""
-    from types import MappingProxyType
+    from ghsci.indicators._input_cache import FrozenDict
 
     key = (
         str(sentinel.attributes_json.get("artifact_sha256", "")),
@@ -216,10 +216,13 @@ def _shared_routing_prep(
         prep = _SharedRoutingPrep(
             rx_template=rx_template,
             kdtree=kdtree,
-            nid_to_idx=MappingProxyType(nid_to_idx),
+            # FrozenDict, not MappingProxyType: shared payloads must stay
+            # real dicts for any isinstance(..., dict) consumer while still
+            # refusing mutation (see _input_cache.FrozenDict).
+            nid_to_idx=FrozenDict(nid_to_idx),
             edge_index=_build_edge_index(graph, nid_to_idx),
             sp_node_ids=tuple(_map_sample_points_to_nodes(kdtree, sample_points)),
-            sp_endpoints=MappingProxyType(
+            sp_endpoints=FrozenDict(
                 _load_sample_point_endpoints(sample_point_rows, nid_to_idx)
             ),
             net_crs=_network_crs(graph),
