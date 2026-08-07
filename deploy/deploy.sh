@@ -63,6 +63,12 @@ if [ -n "$CURRENT" ] && [ -f "$CURRENT/release-manifest.json" ]; then
   ACTIVE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' \
     "$CURRENT/release-manifest.json" 2>/dev/null || true)"
   if [ "$ACTIVE" = "$COMMIT" ]; then
+    # An externally canceled switch can leave the admission marker behind even
+    # though the new release reached health moments later. Holding the deploy
+    # lock proves no switch/reset cleanup is currently entitled to the marker;
+    # make an idempotent redeploy a repair operation, not a no-op that preserves
+    # a production-wide mutation outage.
+    rm -f "${GHSCI_ADMISSION_MARKER:-$APP_DIR/.apply-blocked}"
     echo "==> $COMMIT is already live — nothing to do"
     exit 0
   fi

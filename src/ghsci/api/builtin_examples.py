@@ -22,7 +22,12 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID, uuid4
 
-from ghsci.catalog.resolution import hash_project_config
+from ghsci._hashing import canonical_digest
+from ghsci.bundled_data import (
+    LAS_PALMAS_GTFS_ZIP,
+    LAS_PALMAS_POP_TIF,
+    LAS_PALMAS_REGION_GEOJSON,
+)
 from ghsci.settings.examples import las_palmas_example_config
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
@@ -42,6 +47,39 @@ BUILTIN_EXAMPLES: list[Callable[[], ProjectConfig]] = [las_palmas_example_config
 BUILTIN_EXAMPLE_CODENAMES: frozenset[str] = frozenset(
     factory().codename for factory in BUILTIN_EXAMPLES
 )
+
+_BUNDLED_ASSET_NAMES = frozenset(
+    {LAS_PALMAS_REGION_GEOJSON, LAS_PALMAS_POP_TIF, LAS_PALMAS_GTFS_ZIP}
+)
+_BUNDLED_PATH_MARKER = "/ghsci/loaders/data/"
+
+
+def _stable_example_config_hash(config: ProjectConfig) -> str:
+    """Hash a fixture config independently of its immutable release directory.
+
+    Package data lives below the release-local virtualenv, so its absolute path
+    changes on every deploy even when the shipped bytes and fixture definition
+    are unchanged. Only exact, known package-data paths are rewritten; arbitrary
+    user paths and every other config field retain their ordinary semantics.
+    """
+
+    def _normalize(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: _normalize(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [_normalize(item) for item in value]
+        if not isinstance(value, str):
+            return value
+        portable = value.replace("\\", "/")
+        marker_index = portable.rfind(_BUNDLED_PATH_MARKER)
+        if marker_index < 0:
+            return value
+        name = portable[marker_index + len(_BUNDLED_PATH_MARKER) :]
+        if name not in _BUNDLED_ASSET_NAMES:
+            return value
+        return f"package://ghsci.loaders.data/{name}"
+
+    return canonical_digest(_normalize(config.model_dump(mode="json", by_alias=True)))
 
 
 def reconcile_builtin_examples(
@@ -94,7 +132,7 @@ def _reconcile_one(
     *,
     strict: bool = False,
 ) -> None:
-    desired_hash = hash_project_config(desired)[1]
+    desired_hash = _stable_example_config_hash(desired)
     # Same serialization the ``GET /config/example`` endpoint serves, so a
     # re-hydrated draft round-trips identically.
     dump = desired.model_dump(mode="json", by_alias=True)
@@ -188,4 +226,10 @@ def _built_config_hash(
         )
     except Exception:
         return None
-    return str(snapshot.config_hash)
+    try:
+        built_config = ProjectConfig.model_validate_json(snapshot.config_json)
+    except Exception:
+        # A malformed historical snapshot is genuine drift; retain the stored
+        # hash so it cannot accidentally compare equal to the desired fixture.
+        return str(snapshot.config_hash)
+    return _stable_example_config_hash(built_config)
