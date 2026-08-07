@@ -48,7 +48,7 @@ git clone https://github.com/healthysustainablecities/ghsci.git
 cd ghsci
 python3 -m venv .venv && source .venv/bin/activate
 make install-dev
-npm --prefix svelte install
+npm --prefix svelte ci         # `ci`, not `install` — see INSTALL.md
 make dev                       # http://localhost:5180
 ```
 
@@ -59,9 +59,11 @@ toolchain. Not the deployed shape, and no TLS:
 docker compose up --build      # http://localhost:8000
 ```
 
-Either way, the landing page offers a built-in Las Palmas example that is seeded
-for you — open it and you have a working install with real data in it. Preparing
-a *new* city takes around 15 minutes.
+Either way, the landing page offers a built-in Las Palmas example: a real region,
+fully configured and ready to run, so your first analysis needs no setup — open it
+and press **Run analysis**. A few minutes later you have real indicator values. The
+example ships configured, not computed; the numbers are yours to produce. A larger
+city takes longer — budget up to 15 minutes.
 
 For a server with HTTPS, systemd and atomic releases, see
 **[docs/DEPLOY.md](docs/DEPLOY.md)**.
@@ -123,7 +125,7 @@ faster orientation to the codebase.
 ## Development
 
 ```bash
-make help             # every target, with what it is for
+make help             # the common targets, with what they are for
 make dev              # API + Vite dev server (fast inner loop)
 make build            # build the SPA into svelte/build
 make run              # built run, one process, http://localhost:8000
