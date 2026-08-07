@@ -63,6 +63,7 @@ dependencies = [
     # whole country — measured 5,724 s for Ljubljana inside slovenia-latest.
     # Clipping first is 75x faster and row-identical. See _osm_clip.py.
     "osmium>=4.3",
+    "psutil>=7.2.0",                  # native OSM extraction memory admission
     "gtfs-kit>=12.0.0",                # M9 GtfsLoader: per-stop headway over GTFS .zip
     "osmnx>=2.1.1",                    # canonical OSM graph semantics; follow latest stable on lock refresh
     "rustworkx>=0.17.0",               # M7 graph algorithms
@@ -234,6 +235,7 @@ module = [
     "geopandas.*",
     "rasterio.*",
     "gtfs_kit.*",
+    "psutil.*",
     "scipy.*",
     # fiona is an optional geopandas engine extra — absent in CI (import-not-found)
     # but present locally (import-untyped). Treat as Any either way.

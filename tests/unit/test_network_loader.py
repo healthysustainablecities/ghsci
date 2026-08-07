@@ -238,7 +238,7 @@ def _make_prepared_osm_upstream(
         source_bounds=(10.0, 40.0, 15.0, 50.0),
         source_replication_timestamp="2026-08-06T00:00:00Z",
         extractor_version="test",
-        completeness_strategy="complete_references_depth_2",
+        completeness_strategy="consumer_scoped_complete_ways_geometry_relations",
         input_bytes=raw_path.stat().st_size,
         output_bytes=prepared_path.stat().st_size,
         seeded_nodes=10,

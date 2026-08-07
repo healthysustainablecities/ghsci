@@ -86,4 +86,58 @@ def write_relation_hazard_pbf(path: Path) -> None:
         w.add_way(Way(id=501, nodes=[401, 402], tags={"highway": "residential"}))
 
 
-__all__ = ["HAZARD_BBOX", "write_relation_hazard_pbf", "write_tiny_pbf"]
+def write_consumer_scope_pbf(path: Path) -> None:
+    """Geometry relations plus an irrelevant long-distance route dependency.
+
+    The local multipolygon and boundary must be complete in an AOI extract.
+    The route relation itself may be retained, but its remote member way must
+    not pull unrelated nodes into the consumer-scoped PBF: QuackOSM only
+    materializes ``boundary`` and ``multipolygon`` relation geometries.
+    """
+    with SimpleWriter(str(path)) as writer:
+        writer.add_node(Node(id=1, location=(7.4210, 43.7310)))
+        writer.add_node(Node(id=2, location=(7.4310, 43.7310)))
+        writer.add_node(Node(id=3, location=(7.4310, 43.7410)))
+        writer.add_node(Node(id=4, location=(7.4210, 43.7410)))
+        writer.add_node(Node(id=30, location=(7.4215, 43.7315)))
+        writer.add_node(Node(id=31, location=(7.4400, 43.7315)))
+        writer.add_node(Node(id=40, location=(8.0, 45.0)))
+        writer.add_node(Node(id=41, location=(8.1, 45.1)))
+
+        writer.add_way(Way(id=10, nodes=[1, 2]))
+        writer.add_way(Way(id=11, nodes=[2, 3]))
+        writer.add_way(Way(id=12, nodes=[3, 4, 1]))
+        writer.add_way(Way(id=32, nodes=[30, 31], tags={"highway": "residential"}))
+        writer.add_way(Way(id=42, nodes=[40, 41], tags={"highway": "residential"}))
+
+        writer.add_relation(
+            Relation(
+                id=20,
+                members=[("w", 10, "outer"), ("w", 11, "outer"), ("w", 12, "outer")],
+                tags={"type": "multipolygon", "leisure": "park"},
+            )
+        )
+        writer.add_relation(
+            Relation(
+                id=21,
+                members=[("w", 10, "outer"), ("w", 11, "outer"), ("w", 12, "outer")],
+                tags={"type": "boundary", "boundary": "national_park"},
+            )
+        )
+
+        # Local route member touches the AOI; the second member is remote.
+        writer.add_relation(
+            Relation(
+                id=50,
+                members=[("w", 32, ""), ("w", 42, "")],
+                tags={"type": "route", "route": "road"},
+            )
+        )
+
+
+__all__ = [
+    "HAZARD_BBOX",
+    "write_consumer_scope_pbf",
+    "write_relation_hazard_pbf",
+    "write_tiny_pbf",
+]

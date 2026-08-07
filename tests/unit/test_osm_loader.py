@@ -325,6 +325,7 @@ def test_osm_prepared_pbf_is_durable_reused_and_checksum_validated(
     )
     ctx.raw_dir.mkdir()
     monkeypatch.setattr(osm_module._osm_clip, "MIN_CLIP_BYTES", 0)
+    monkeypatch.setattr(osm_module._osm_clip, "_native_osmium_executable", lambda: None)
     calls = {"n": 0}
     real_clip = osm_module.clip_pbf_to_bbox
 
@@ -343,7 +344,9 @@ def test_osm_prepared_pbf_is_durable_reused_and_checksum_validated(
 
     assert calls["n"] == 1
     assert first.path == second.path
-    assert prepared.completeness_strategy == "complete_references_depth_2"
+    assert prepared.completeness_strategy == (
+        "legacy_complete_references_depth_2_fallback"
+    )
     assert prepared.path.is_file()
     assert (tmp_path / "artifacts" / "osm" / "prepared") in prepared.path.parents
 

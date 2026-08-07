@@ -20,7 +20,7 @@ medallion zones in ``05_DATA_PIPELINE.md``.
   companion file, and lands content-addressed.
 
 **Standardize step (both modes).** Publishes one durable, typed,
-reference-complete AOI PBF for large inputs, then runs QuackOSM
+consumer-complete AOI PBF for large inputs, then runs QuackOSM
 ``convert_pbf_to_parquet`` from that prepared source. The
 raster-style "exactly one reprojection step" invariant applies:
 the standardized GeoParquet keeps OSM's native EPSG:4326;
@@ -176,7 +176,7 @@ def _prepare_osm_asset(
         destination = staging / PREPARED_OSM_PBF_NAME
         extracted = clip_pbf_to_bbox(raw.path, aoi_bbox, destination)
         strategy: PreparedOsmStrategy = (
-            "complete_references_depth_2" if extracted else "source_passthrough"
+            extracted.completeness_strategy if extracted else "source_passthrough"
         )
         if not extracted:
             shutil.copy2(raw.path, destination)
@@ -192,7 +192,7 @@ def _prepare_osm_asset(
             completeness_strategy=strategy,
             input_bytes=raw_bytes,
             output_bytes=destination.stat().st_size,
-            seeded_nodes=None,
+            seeded_nodes=(extracted.stats.seeded_nodes if extracted else None),
         )
         (staging / PREPARED_OSM_MANIFEST_NAME).write_text(
             manifest.model_dump_json(indent=2)
@@ -210,6 +210,7 @@ def _prepare_osm_asset(
         input_manifest={
             "raw_content_sha256": raw.content_sha256,
             "aoi_bbox": list(aoi_bbox),
+            "consumer_relation_types": list(_osm_clip.CONSUMER_RELATION_TYPES),
             "backward_relation_depth": _osm_clip.BACKWARD_RELATION_DEPTH,
         },
         force=ctx.force_refresh,

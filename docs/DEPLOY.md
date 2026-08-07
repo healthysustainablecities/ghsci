@@ -36,6 +36,9 @@ the whole test suite builds the app.
 
 - Python venv with the package installed: `python -m venv .venv && . .venv/bin/activate && pip install -e .`
 - Node 22+ (`node`, `npm` on PATH).
+- Osmium-tool (`osmium` on PATH) for accelerated buffered-AOI OSM preparation.
+  Without it, or below the 6 GiB memory admission floor, applies remain correct
+  through the slower pyosmium fallback.
 - Tippecanoe 2.x (`tippecanoe` on PATH) for build-once PMTiles. If it is absent,
   applies remain correct but log a warning and maps use the slower dynamic-MVT
   fallback.

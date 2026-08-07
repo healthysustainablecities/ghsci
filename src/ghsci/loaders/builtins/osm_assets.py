@@ -1,4 +1,4 @@
-"""Typed contract for the durable, reference-complete AOI OSM PBF."""
+"""Typed contract for the durable, consumer-complete AOI OSM PBF."""
 
 from __future__ import annotations
 
@@ -13,9 +13,18 @@ from ghsci.loaders._fingerprint import stream_file_into
 PREPARED_OSM_METADATA_KEY = "prepared_osm"
 PREPARED_OSM_PBF_NAME = "prepared.osm.pbf"
 PREPARED_OSM_MANIFEST_NAME = "prepared-osm.json"
-PREPARED_OSM_EXTRACTOR_VERSION = "pyosmium-reference-complete-v1"
+PREPARED_OSM_EXTRACTOR_VERSION = "consumer-scoped-prepared-pbf-v2"
 
-PreparedOsmStrategy = Literal["complete_references_depth_2", "source_passthrough"]
+CONSUMER_SCOPED_STRATEGY = "consumer_scoped_complete_ways_geometry_relations"
+LEGACY_FALLBACK_STRATEGY = "legacy_complete_references_depth_2_fallback"
+
+PreparedOsmStrategy = Literal[
+    "consumer_scoped_complete_ways_geometry_relations",
+    "legacy_complete_references_depth_2_fallback",
+    "source_passthrough",
+]
+
+_EXTRACTED_STRATEGIES = frozenset({CONSUMER_SCOPED_STRATEGY, LEGACY_FALLBACK_STRATEGY})
 
 
 class PreparedOsmManifest(BaseModel):
@@ -44,12 +53,11 @@ class PreparedOsmManifest(BaseModel):
                 bounds[0] < bounds[2] and bounds[1] < bounds[3]
             ):
                 raise ValueError(f"{name} must satisfy min_x < max_x and min_y < max_y")
-        if (
-            self.completeness_strategy == "complete_references_depth_2"
-            and self.requested_bounds is None
+        if self.completeness_strategy in _EXTRACTED_STRATEGIES and (
+            self.requested_bounds is None
         ):
             raise ValueError(
-                "complete_references_depth_2 requires exact requested_bounds"
+                f"{self.completeness_strategy} requires exact requested_bounds"
             )
         return self
 
@@ -86,8 +94,9 @@ def validate_prepared_osm_asset(
             "Prepared OSM PBF checksum does not match its manifest "
             f"({actual_sha256} != {asset.content_sha256})."
         )
-    if required_bounds is not None and asset.completeness_strategy == (
-        "complete_references_depth_2"
+    if (
+        required_bounds is not None
+        and asset.completeness_strategy in _EXTRACTED_STRATEGIES
     ):
         prepared_bounds = asset.requested_bounds
         if prepared_bounds is None or not bounds_contain(
@@ -122,6 +131,8 @@ def bounds_contain(
 
 
 __all__ = [
+    "CONSUMER_SCOPED_STRATEGY",
+    "LEGACY_FALLBACK_STRATEGY",
     "PREPARED_OSM_EXTRACTOR_VERSION",
     "PREPARED_OSM_MANIFEST_NAME",
     "PREPARED_OSM_METADATA_KEY",

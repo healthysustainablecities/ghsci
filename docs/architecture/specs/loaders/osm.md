@@ -114,17 +114,20 @@ Three transformation steps, executed in order.
    decoded. A city inside a large national extract therefore pays for the whole
    country — Ljubljana inside `slovenia-latest` (311 MB, 41.9 M nodes, 5.3% in
    the AOI) measured **5,724 s**. So when the raw PBF exceeds
-   `_osm_clip.MIN_CLIP_BYTES` (32 MB), `standardize` first writes a
-   reference-complete AOI extract to `ctx.work_dir` with pyosmium and hands
-   QuackOSM that instead — measured **75x** faster and **row-identical**
-   (355,834 rows both ways). Entirely in-process via the `osmium` Python wheel;
-   no CLI. The `geometry_filter` is still passed, so the clip stays a
-   performance property rather than a correctness-bearing one. Below the
-   threshold the clip is skipped: its memory cost is flat (~1.4 GB even for
-   Monaco, whose whole-file parse peaks at 390 MB) while the saving scales with
-   extract size. The clip is scratch, never cached — the parquet cache above
-   already dominates it — and the cache key carries a `clip_v1` token so the
-   algorithm can be invalidated independently of its inputs.
+   `_osm_clip.MIN_CLIP_BYTES` (32 MB), `standardize` first publishes a durable,
+   consumer-complete PBF for the buffered acquisition bbox. The accelerated
+   backend runs native `osmium extract --strategy smart` and completes ways plus
+   `type=multipolygon` / `type=boundary` relations—the only relation kinds
+   QuackOSM materializes as geometries. It deliberately does not expand route,
+   restriction, or administrative super-relation graphs. Turin's 586 MB source
+   measured 104.33 s / 18.22 MB through the legacy pyosmium selector versus
+   1.7–1.9 s / 13.41 MB through this contract; both produced the exact same
+   363,323 standardized feature ids, tags, and geometry bytes. Native extraction
+   is admitted only with at least 6 GiB available memory (3.81 GiB measured peak)
+   and falls back to the slower pyosmium superset when the binary or memory is
+   unavailable. The `geometry_filter` is still passed, so geographic filtering
+   remains enforced by QuackOSM too. The prepared-PBF cache key includes its
+   contract version; a contract change cannot silently reuse a legacy extract.
 3. **`to_curated`** — emits an **empty `CuratedWriteBatch`** (the
    Standardized parquet is the deliverable). Validates the
    `expected_min_records` gate inline, since the runner's expectation

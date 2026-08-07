@@ -24,7 +24,7 @@ published by `OsmLoader`. There is one production path:
 
 ```text
 uploaded or auto-downloaded PBF
-  → durable reference-complete AOI PBF + typed manifest
+  → durable consumer-complete AOI PBF + typed manifest
   → checksum and coverage validation
   → sparse, reference-complete profile extraction
   → OSM XML
@@ -49,15 +49,16 @@ these artifacts. Routing consumers reconstruct the graph losslessly with
 - `region`: supplies the final analysis polygon.
 - `osm`: supplies both raw-source lineage and a typed `prepared_osm` descriptor
   through its standardized-asset metadata. Large sources are reduced once to a
-  reference-complete AOI PBF; small or already-clipped sources use their durable
+  consumer-complete AOI PBF; small or already-clipped sources use their durable
   raw landing directly. Uploaded and auto-downloaded inputs follow this same
   contract.
 
 For automatic extract selection, `OsmLoader.resolve_runtime_params` expands the
 acquisition bbox by the OSMnx 500 m guard before choosing/downloading an extract.
 Raw passthrough PBFs must declare header bounds containing the same guarded
-area. For pyosmium-prepared PBFs (whose writer does not retain `HeaderBBox`),
-the atomically committed manifest's exact requested bounds are authoritative.
+area. For extracted PBFs, the atomically committed manifest's exact requested
+bounds are authoritative because the extraction writer may not retain a useful
+`HeaderBBox`.
 The loader fails closed when the manifest, checksum, raw lineage, or coverage
 is absent, malformed, or insufficient.
 
@@ -95,7 +96,7 @@ dropped. Independent passes make element ordering irrelevant.
 
 The sparse sets scale with the acquisition area. The network path does not use
 libosmium's dense global-ID tracker, avoiding its roughly 1.5–2 GB fixed memory
-cost. The reference-complete AOI PBF is created once by `OsmLoader`, then reused
+cost. The consumer-complete AOI PBF is created once by `OsmLoader`, then reused
 by QuackOSM and every network rebuild instead of rescanning the regional PBF.
 
 Profiles in `network_profiles.py` are the single source of truth. Each has a
