@@ -438,12 +438,16 @@ class OsmLoaderParams(BaseModel):
     the OSM ingest matches the project AOI. ``None`` is only
     valid in Mode A (operator-supplied pre-clipped PBF)."""
 
-    osm_extract_source: str = "any"
-    """Auto-fetch (Mode B) extract provider. One of: ``"any"``
-    (QuackOSM picks; default), ``"Geofabrik"``, ``"BBBike"``,
-    ``"OSMfr"``. ``"Geofabrik"`` is the production default for
-    research-grade reproducibility — they publish daily snapshots
-    with MD5 sidecars we can verify against."""
+    osm_extract_source: str = "Geofabrik"
+    """Auto-fetch (Mode B) extract provider. One of: ``"Geofabrik"``
+    (default), ``"BBBike"``, ``"OSMfr"``, ``"any"`` (QuackOSM picks
+    the smallest covering extract across all providers).
+    ``"Geofabrik"`` is the default for research-grade
+    reproducibility — daily snapshots with MD5 sidecars we verify
+    against. ``"OSMfr"`` often means smaller downloads in Europe
+    (finer sub-national granularity) but publishes no MD5 sidecar,
+    so identity falls back to ETag/Last-Modified; ``"any"`` is
+    byte-optimal but provider-nondeterministic."""
 
     fetch_timeout_seconds: float = 600.0
     """HTTP timeout for the auto-fetch PBF download. Defaults to
@@ -577,7 +581,7 @@ class OsmLoader:
                 "OsmLoader.resolve_source: Mode B (auto-fetch) requires "
                 "params.aoi_bbox. Set source_path or aoi_bbox."
             )
-        extract_source = str(params.get("osm_extract_source", "any"))
+        extract_source = str(params.get("osm_extract_source", "Geofabrik"))
         resolution = _resolve_auto_extract_for_policy(
             aoi_bbox,
             extract_source,
