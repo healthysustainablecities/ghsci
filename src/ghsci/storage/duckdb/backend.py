@@ -132,6 +132,7 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "serving",
     "scenario",
     "phase_output_marker",
+    "loader_manifest",
 )
 
 
@@ -189,6 +190,9 @@ class DuckdbProjectBackend:
             DuckdbIngestionQuarantineRepository,
         )
         from ghsci.storage.duckdb.ingestion_run import DuckdbIngestionRunRepository
+        from ghsci.storage.duckdb.loader_manifest import (
+            DuckdbLoaderManifestRepository,
+        )
         from ghsci.storage.duckdb.observation import DuckdbObservationRepository
         from ghsci.storage.duckdb.phase_output_marker import (
             DuckdbPhaseOutputMarkerRepository,
@@ -224,6 +228,9 @@ class DuckdbProjectBackend:
         self.phase_output_marker: PhaseOutputMarkerRepository = (
             DuckdbPhaseOutputMarkerRepository(connection)
         )
+        # Per-loader durable output manifests (migration 0011): the reuse
+        # no-op path's rehydration source.
+        self.loader_manifest = DuckdbLoaderManifestRepository(connection)
 
         # Feature + Observation + FeatureRelationship overlay reads
         # need ScenarioRepository.

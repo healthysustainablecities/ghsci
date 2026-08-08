@@ -42,6 +42,7 @@ _PROJECT_TABLES = {
     "catalog.file_asset",
     "catalog.scenario",
     "catalog.phase_output_marker",
+    "catalog.loader_output_manifest",
     "curated.feature_type",
     "curated.feature",
     "curated.observation",

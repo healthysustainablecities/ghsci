@@ -362,6 +362,28 @@ class LoaderRunner:
             force_fresh=self._force_refresh,
         )
         _record_span("cache_lookup")
+
+        # True reuse no-op (the v1.x slice the reuse docstrings promised): on
+        # an exact ingestion-identity hit, rehydrate the prior run's durable
+        # output manifest instead of re-deriving and rewriting canonical rows
+        # — an identical re-apply performs ZERO canonical writes, so
+        # observation/relationship ids stop churning and scenarios stay
+        # attached. Validation is content-level (the stored per-type feature
+        # digests are recomputed against canonical state) and any doubt —
+        # missing manifest, digest drift, missing artifact files — falls back
+        # to the full recompute path below, which is always correct.
+        if reused:
+            rehydrated = self._rehydrate_reused_result(
+                cls, spec=spec, ingestion_run_id=ingestion_run.id
+            )
+            if rehydrated is not None:
+                if recorder is not None:
+                    recorder.increment("reused_ingestion")
+                    recorder.increment("rehydrated_noop")
+                self._pin_source(resolved_source, spec)
+                _record_span("rehydrate_reuse")
+                return {**results, spec.integration_role: rehydrated}
+
         ctx = self._build_context(
             spec=spec,
             source_id=source_id,
@@ -437,6 +459,20 @@ class LoaderRunner:
                     status="succeeded",
                     details_json=run_details,
                 )
+            # Durable output manifest — the reuse no-op path's rehydration
+            # source. Written after EVERY successful persist (idempotent
+            # replace), including reused-identity full-path runs: a project
+            # whose ingestion identity predates the manifest table would
+            # otherwise never populate one and never reach the no-op path.
+            # Best-effort: a write failure only costs the next identical
+            # apply the old full-recompute path.
+            self._write_output_manifest(
+                spec=spec,
+                ingestion_run_id=ingestion_run.id,
+                batch=batch,
+                std_asset=std_asset,
+                raw_asset=raw_asset,
+            )
         except Exception as exc:
             # Recording WHY a loader failed must never replace the failure
             # itself, and must never be attempted on a database the failure just
@@ -479,23 +515,7 @@ class LoaderRunner:
         # A source becomes the project's durable pin only after its complete
         # loader transaction succeeded. A failed download or validation must
         # leave the last usable source selected.
-        if (
-            resolved_source is not None
-            and resolved_source.provider == "osm_extract"
-            and self._cache_enabled
-            and self._cache_catalog_path is not None
-        ):
-            from ghsci.cache.sources import source_catalog_for
-
-            source_catalog_for(
-                str(self._cache_catalog_path.resolve())
-            ).pin_project_source(
-                project_id=str(self._project_id),
-                loader_role=spec.integration_role,
-                provider=resolved_source.provider,
-                source_key=resolved_source.source_key,
-                identity_sha256=resolved_source.identity_sha256,
-            )
+        self._pin_source(resolved_source, spec)
 
         # Post-persist bookkeeping (asset inventory, ingestion completion,
         # source pin) — attributed so top-level phases sum to task wall time.
@@ -520,6 +540,173 @@ class LoaderRunner:
         }
 
     # ---- internals --------------------------------------------------
+
+    def _pin_source(self, resolved_source: Any, spec: LoaderSpec) -> None:
+        """Record the project's durable source pin after a successful (or
+        successfully reused) loader pass. Idempotent upsert."""
+        if (
+            resolved_source is not None
+            and resolved_source.provider == "osm_extract"
+            and self._cache_enabled
+            and self._cache_catalog_path is not None
+        ):
+            from ghsci.cache.sources import source_catalog_for
+
+            source_catalog_for(
+                str(self._cache_catalog_path.resolve())
+            ).pin_project_source(
+                project_id=str(self._project_id),
+                loader_role=spec.integration_role,
+                provider=resolved_source.provider,
+                source_key=resolved_source.source_key,
+                identity_sha256=resolved_source.identity_sha256,
+            )
+
+    def _write_output_manifest(
+        self,
+        *,
+        spec: LoaderSpec,
+        ingestion_run_id: Any,
+        batch: CuratedWriteBatch,
+        std_asset: Any,
+        raw_asset: Any,
+    ) -> None:
+        """Persist what this succeeded run produced (see migration 0011).
+
+        The per-type feature digests are computed AFTER persist, so they
+        describe exactly the canonical state a later identical apply must
+        find to trust the manifest."""
+        try:
+            from ghsci.storage.duckdb.loader_manifest import LoaderOutputManifest
+
+            produced_types = sorted({f.type_slug for f in batch.features})
+            self._backend.loader_manifest.commit_manifest(
+                LoaderOutputManifest(
+                    ingestion_run_id=str(ingestion_run_id),
+                    integration_role=spec.integration_role,
+                    produced_feature_types=produced_types,
+                    feature_digests={
+                        t: self._backend.feature.digest_current_features(
+                            feature_type_slug=t
+                        )
+                        for t in produced_types
+                    },
+                    feature_count=len(batch.features),
+                    observation_count=len(batch.observations),
+                    relationship_count=len(batch.relationships),
+                    batch_details_json=dict(batch.details_json),
+                    standardized_asset_json=(
+                        std_asset.model_dump(mode="json")
+                        if std_asset is not None
+                        else None
+                    ),
+                    raw_asset_json=(
+                        raw_asset.model_dump(mode="json")
+                        if raw_asset is not None
+                        else None
+                    ),
+                )
+            )
+        except Exception:  # noqa: BLE001
+            _log.warning(
+                "loader output manifest write failed for %r; the next identical "
+                "apply will take the full recompute path",
+                spec.integration_role,
+                exc_info=True,
+            )
+
+    # Sole ``batch.features`` consumer downstream is the region bbox helper
+    # (_upstreams._selected_region_feature); rehydrating the staged batch is
+    # therefore only needed for small outputs. Cap keeps a 100k-row loader's
+    # rehydration from paying a pointless FeatureWrite conversion.
+    _BATCH_REHYDRATE_MAX_FEATURES = 16
+
+    def _rehydrate_reused_result(
+        self, cls: type, *, spec: LoaderSpec, ingestion_run_id: Any
+    ) -> LoaderRunResult | None:
+        """Rebuild a ``LoaderRunResult`` from the durable manifest + canonical
+        state, or ``None`` when anything fails validation (caller falls back
+        to the full recompute path)."""
+        from ghsci.loaders.types import RawAsset, StandardizedAsset
+        from ghsci.storage.interfaces.feature import FeatureWrite
+
+        try:
+            manifest = self._backend.loader_manifest.get_manifest(str(ingestion_run_id))
+            if manifest is None:
+                return None
+            # Content-level validation: canonical state must match what the
+            # original run persisted, per produced type.
+            for type_slug, stored_digest in manifest.feature_digests.items():
+                current = self._backend.feature.digest_current_features(
+                    feature_type_slug=type_slug
+                )
+                if current != stored_digest:
+                    _log.info(
+                        "loader manifest for %r stale (type %r digest drift); "
+                        "recomputing",
+                        spec.integration_role,
+                        type_slug,
+                    )
+                    return None
+            std_asset = raw_asset = None
+            if manifest.standardized_asset_json is not None:
+                std_asset = StandardizedAsset.model_validate(
+                    manifest.standardized_asset_json
+                )
+                if not std_asset.path.exists():
+                    return None
+            if manifest.raw_asset_json is not None:
+                raw_asset = RawAsset.model_validate(manifest.raw_asset_json)
+                if not raw_asset.path.exists():
+                    return None
+
+            applied_features: list[Any] = []
+            for type_slug in manifest.produced_feature_types:
+                applied_features.extend(
+                    self._backend.feature.list_current_features(
+                        feature_type_slug=type_slug
+                    )
+                )
+            batch_features: list[FeatureWrite] = []
+            if 0 < len(applied_features) <= self._BATCH_REHYDRATE_MAX_FEATURES:
+                batch_features = [
+                    FeatureWrite(
+                        id=row.id,
+                        feature_type_id=row.feature_type_id,
+                        type_slug=row.type_slug,
+                        source_id=row.source_id,
+                        ingestion_run_id=row.ingestion_run_id,
+                        geometry_wkb_hex=row.geometry_wkb_hex,
+                        name=row.name,
+                        source_record_ref=row.source_record_ref,
+                        attributes_json=dict(row.attributes_json),
+                        valid_from=row.valid_from,
+                    )
+                    for row in applied_features
+                ]
+            return LoaderRunResult(
+                loader_cls=cls,
+                spec=spec,
+                ingestion_run_id=ingestion_run_id,
+                batch=CuratedWriteBatch(
+                    features=batch_features,
+                    details_json=dict(manifest.batch_details_json),
+                ),
+                applied={
+                    "features": applied_features,
+                    "observations": [],
+                    "relationships": [],
+                },
+                standardized_asset=std_asset,
+                raw_asset=raw_asset,
+            )
+        except Exception:  # noqa: BLE001
+            _log.warning(
+                "loader manifest rehydration failed for %r; recomputing",
+                spec.integration_role,
+                exc_info=True,
+            )
+            return None
 
     def _apply_filter_phase(
         self, cls: type, ctx: LoaderContext, batch: CuratedWriteBatch
