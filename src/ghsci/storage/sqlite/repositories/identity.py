@@ -1,0 +1,839 @@
+"""SQLite-backed ``IdentityRepository`` over ``data/auth.sqlite``.
+
+The only new module allowed to import ``sqlite3`` (TID251 exemption covers
+``storage/sqlite/**``). Follows ``repositories/project_config.py``: `_serde`
+for canonical encodings, ``transaction.atomic`` for write scopes, row→DTO
+converters at the bottom.
+
+Every race-sensitive transition is a **conditional write decided by row
+count** under ``BEGIN IMMEDIATE`` — invite redemption, transaction/flow
+consumption, recovery-code redemption, TOTP time-step claims, the last-admin
+guard. Two racing requests get exactly one winner; nobody read-then-writes.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import AbstractContextManager
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from ghsci.storage.ids import AuthInviteId, AuthUserId
+from ghsci.storage.interfaces.identity import (
+    META_SESSION_GENERATION,
+    AuthInvite,
+    AuthSession,
+    AuthUser,
+    DuplicatePendingInviteError,
+    DuplicateUserError,
+    InviteFlow,
+    InvitePurpose,
+    LastActiveAdminError,
+    OAuthAccount,
+    OAuthProvider,
+    OAuthTransaction,
+    SessionState,
+    TotpCredential,
+    UnknownInviteError,
+    UnknownUserError,
+    UserRole,
+    UserStatus,
+)
+from ghsci.storage.sqlite._serde import (
+    from_timestamp_text,
+    require_bool,
+    require_timestamp,
+    to_bool_int,
+    to_timestamp_text,
+    to_uuid_text,
+)
+from ghsci.storage.sqlite.transaction import atomic, execute, fetch_all, fetch_one
+
+_USER_COLUMNS = (
+    "id, email, email_normalized, email_verified, display_name, password_hash, "
+    "role, status, created_at, password_changed_at, last_login_at"
+)
+_INVITE_COLUMNS = (
+    "id, email_normalized, role, purpose, invited_by, created_at, expires_at, "
+    "accepted_at, revoked_at, accepted_user_id"
+)
+_SESSION_COLUMNS = (
+    "id, user_id, state, generation, created_at, last_used_at, expires_at, "
+    "absolute_expires_at, mfa_verified_at, user_agent_hash, ip_hash, revoked_at"
+)
+_TXN_COLUMNS = (
+    "state_hash, provider, browser_binding_hmac, pkce_verifier, oidc_nonce, "
+    "invite_id, next_path, created_at, expires_at, consumed_at"
+)
+
+
+class SqliteIdentityRepository:
+    """The identity adapter. One instance per checked-out pool connection."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._con = connection
+
+    # --- composition -------------------------------------------------
+
+    def transaction(self) -> AbstractContextManager[None]:
+        return atomic(self._con)
+
+    # --- users -------------------------------------------------------
+
+    def create_user(
+        self,
+        *,
+        user_id: AuthUserId,
+        email: str,
+        email_normalized: str,
+        email_verified: bool,
+        display_name: str | None,
+        password_hash: str | None,
+        role: UserRole,
+        created_at: datetime,
+    ) -> AuthUser:
+        with atomic(self._con):
+            try:
+                self._con.execute(
+                    "INSERT INTO auth_user (id, email, email_normalized, "
+                    "email_verified, display_name, password_hash, role, status, "
+                    "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)",
+                    (
+                        to_uuid_text(user_id),
+                        email,
+                        email_normalized,
+                        to_bool_int(email_verified),
+                        display_name,
+                        password_hash,
+                        role,
+                        to_timestamp_text(created_at),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                # SQLite names the columns, not the index, in the message.
+                if "auth_user.email_normalized" in str(exc):
+                    raise DuplicateUserError(email_normalized) from exc
+                raise
+        return self.get_user(user_id)
+
+    def get_user(self, user_id: AuthUserId) -> AuthUser:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_USER_COLUMNS} FROM auth_user WHERE id = ?",
+            (to_uuid_text(user_id),),
+        )
+        if row is None:
+            raise UnknownUserError(str(user_id))
+        return _to_user(row)
+
+    def get_user_by_email(self, email_normalized: str) -> AuthUser | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_USER_COLUMNS} FROM auth_user WHERE email_normalized = ?",
+            (email_normalized,),
+        )
+        return None if row is None else _to_user(row)
+
+    def list_users(self) -> list[AuthUser]:
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_USER_COLUMNS} FROM auth_user ORDER BY created_at DESC, id",
+        )
+        return [_to_user(row) for row in rows]
+
+    def set_password(
+        self, user_id: AuthUserId, password_hash: str, *, changed_at: datetime
+    ) -> None:
+        with atomic(self._con):
+            changed = execute(
+                self._con,
+                "UPDATE auth_user SET password_hash = ?, password_changed_at = ? "
+                "WHERE id = ?",
+                (password_hash, to_timestamp_text(changed_at), to_uuid_text(user_id)),
+            )
+            if changed == 0:
+                raise UnknownUserError(str(user_id))
+
+    def set_role(self, user_id: AuthUserId, role: UserRole) -> AuthUser:
+        with atomic(self._con):
+            if role == "member":
+                self._guard_last_active_admin(user_id)
+            changed = execute(
+                self._con,
+                "UPDATE auth_user SET role = ? WHERE id = ?",
+                (role, to_uuid_text(user_id)),
+            )
+            if changed == 0:
+                raise UnknownUserError(str(user_id))
+        return self.get_user(user_id)
+
+    def set_status(self, user_id: AuthUserId, status: UserStatus) -> AuthUser:
+        with atomic(self._con):
+            if status == "disabled":
+                self._guard_last_active_admin(user_id)
+            changed = execute(
+                self._con,
+                "UPDATE auth_user SET status = ? WHERE id = ?",
+                (status, to_uuid_text(user_id)),
+            )
+            if changed == 0:
+                raise UnknownUserError(str(user_id))
+        return self.get_user(user_id)
+
+    def record_login(self, user_id: AuthUserId, at: datetime) -> None:
+        execute(
+            self._con,
+            "UPDATE auth_user SET last_login_at = ? WHERE id = ?",
+            (to_timestamp_text(at), to_uuid_text(user_id)),
+        )
+
+    def count_active_admins(self) -> int:
+        row = fetch_one(
+            self._con,
+            "SELECT COUNT(*) AS n FROM auth_user "
+            "WHERE role = 'admin' AND status = 'active'",
+        )
+        return int(row["n"]) if row is not None else 0
+
+    def delete_user(self, user_id: AuthUserId) -> None:
+        with atomic(self._con):
+            self._guard_last_active_admin(user_id)
+            deleted = execute(
+                self._con,
+                "DELETE FROM auth_user WHERE id = ?",
+                (to_uuid_text(user_id),),
+            )
+            if deleted == 0:
+                raise UnknownUserError(str(user_id))
+
+    def _guard_last_active_admin(self, user_id: AuthUserId) -> None:
+        """Inside a transaction: raise if ``user_id`` is the ONLY active admin.
+
+        Called before demote/disable/delete — a no-op when the target is not
+        an active admin, so member operations never pay the count."""
+
+        row = fetch_one(
+            self._con,
+            "SELECT role, status FROM auth_user WHERE id = ?",
+            (to_uuid_text(user_id),),
+        )
+        if row is None or row["role"] != "admin" or row["status"] != "active":
+            return
+        others = fetch_one(
+            self._con,
+            "SELECT COUNT(*) AS n FROM auth_user "
+            "WHERE role = 'admin' AND status = 'active' AND id <> ?",
+            (to_uuid_text(user_id),),
+        )
+        if others is None or int(others["n"]) == 0:
+            raise LastActiveAdminError(str(user_id))
+
+    # --- invites -----------------------------------------------------
+
+    def create_invite(
+        self,
+        *,
+        invite_id: AuthInviteId,
+        email_normalized: str,
+        token_hash: str,
+        role: UserRole,
+        purpose: InvitePurpose,
+        invited_by: AuthUserId | None,
+        created_at: datetime,
+        expires_at: datetime,
+    ) -> AuthInvite:
+        now_text = to_timestamp_text(created_at)
+        with atomic(self._con):
+            # §4.5 revoke-and-replace: an EXPIRED live invite must not block
+            # its address. Fixed-width timestamps make `<=` chronological.
+            execute(
+                self._con,
+                "UPDATE auth_invite SET revoked_at = ? WHERE email_normalized = ? "
+                "AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= ?",
+                (now_text, email_normalized, now_text),
+            )
+            try:
+                self._con.execute(
+                    "INSERT INTO auth_invite (id, email_normalized, token_hash, "
+                    "role, purpose, invited_by, created_at, expires_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        to_uuid_text(invite_id),
+                        email_normalized,
+                        token_hash,
+                        role,
+                        purpose,
+                        to_uuid_text(invited_by),
+                        now_text,
+                        to_timestamp_text(expires_at),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                # The partial unique index reports its column, not its name.
+                if "auth_invite.email_normalized" in str(exc):
+                    raise DuplicatePendingInviteError(email_normalized) from exc
+                raise
+        return self.get_invite(invite_id)
+
+    def get_invite_by_token_hash(self, token_hash: str) -> AuthInvite | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_INVITE_COLUMNS} FROM auth_invite WHERE token_hash = ?",
+            (token_hash,),
+        )
+        return None if row is None else _to_invite(row)
+
+    def get_invite(self, invite_id: AuthInviteId) -> AuthInvite:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_INVITE_COLUMNS} FROM auth_invite WHERE id = ?",
+            (to_uuid_text(invite_id),),
+        )
+        if row is None:
+            raise UnknownInviteError(str(invite_id))
+        return _to_invite(row)
+
+    def list_invites(self) -> list[AuthInvite]:
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_INVITE_COLUMNS} FROM auth_invite ORDER BY created_at DESC, id",
+        )
+        return [_to_invite(row) for row in rows]
+
+    def revoke_invite(self, invite_id: AuthInviteId, at: datetime) -> None:
+        with atomic(self._con):
+            changed = execute(
+                self._con,
+                "UPDATE auth_invite SET revoked_at = ? WHERE id = ? "
+                "AND accepted_at IS NULL AND revoked_at IS NULL",
+                (to_timestamp_text(at), to_uuid_text(invite_id)),
+            )
+            if changed == 0:
+                raise UnknownInviteError(str(invite_id))
+
+    def redeem_invite(
+        self,
+        invite_id: AuthInviteId,
+        *,
+        accepted_user_id: AuthUserId,
+        at: datetime,
+    ) -> bool:
+        at_text = to_timestamp_text(at)
+        with atomic(self._con):
+            changed = execute(
+                self._con,
+                "UPDATE auth_invite SET accepted_at = ?, accepted_user_id = ? "
+                "WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL "
+                "AND expires_at > ?",
+                (
+                    at_text,
+                    to_uuid_text(accepted_user_id),
+                    to_uuid_text(invite_id),
+                    at_text,
+                ),
+            )
+            return changed == 1
+
+    # --- sessions ----------------------------------------------------
+
+    def issue_session(self, session: AuthSession) -> None:
+        execute(
+            self._con,
+            f"INSERT INTO auth_session ({_SESSION_COLUMNS}) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                session.id_hash,
+                to_uuid_text(session.user_id),
+                session.state,
+                session.generation,
+                to_timestamp_text(session.created_at),
+                to_timestamp_text(session.last_used_at),
+                to_timestamp_text(session.expires_at),
+                to_timestamp_text(session.absolute_expires_at),
+                to_timestamp_text(session.mfa_verified_at),
+                session.user_agent_hash,
+                session.ip_hash,
+                to_timestamp_text(session.revoked_at),
+            ),
+        )
+
+    def resolve_session(self, id_hash: str) -> tuple[AuthSession, AuthUser] | None:
+        row = fetch_one(
+            self._con,
+            "SELECT s.id AS s_id, s.user_id AS s_user_id, s.state AS s_state, "
+            "s.generation AS s_generation, s.created_at AS s_created_at, "
+            "s.last_used_at AS s_last_used_at, s.expires_at AS s_expires_at, "
+            "s.absolute_expires_at AS s_absolute_expires_at, "
+            "s.mfa_verified_at AS s_mfa_verified_at, "
+            "s.user_agent_hash AS s_user_agent_hash, s.ip_hash AS s_ip_hash, "
+            "s.revoked_at AS s_revoked_at, "
+            f"{', '.join(f'u.{c.strip()} AS u_{c.strip()}' for c in _USER_COLUMNS.split(','))} "
+            "FROM auth_session s JOIN auth_user u ON u.id = s.user_id "
+            "WHERE s.id = ?",
+            (id_hash,),
+        )
+        if row is None:
+            return None
+        return _to_session(row, prefix="s_"), _to_user(row, prefix="u_")
+
+    def touch_session(
+        self, id_hash: str, *, last_used_at: datetime, expires_at: datetime
+    ) -> None:
+        execute(
+            self._con,
+            "UPDATE auth_session SET last_used_at = ?, expires_at = ? WHERE id = ?",
+            (
+                to_timestamp_text(last_used_at),
+                to_timestamp_text(expires_at),
+                id_hash,
+            ),
+        )
+
+    def set_session_state(
+        self,
+        id_hash: str,
+        *,
+        state: SessionState,
+        mfa_verified_at: datetime | None,
+    ) -> None:
+        execute(
+            self._con,
+            "UPDATE auth_session SET state = ?, mfa_verified_at = ? WHERE id = ?",
+            (state, to_timestamp_text(mfa_verified_at), id_hash),
+        )
+
+    def record_mfa_verified(self, id_hash: str, at: datetime) -> None:
+        execute(
+            self._con,
+            "UPDATE auth_session SET mfa_verified_at = ? WHERE id = ?",
+            (to_timestamp_text(at), id_hash),
+        )
+
+    def revoke_session(self, id_hash: str, at: datetime) -> None:
+        execute(
+            self._con,
+            "UPDATE auth_session SET revoked_at = ? WHERE id = ? "
+            "AND revoked_at IS NULL",
+            (to_timestamp_text(at), id_hash),
+        )
+
+    def revoke_sessions_for_user(
+        self,
+        user_id: AuthUserId,
+        at: datetime,
+        *,
+        except_id_hash: str | None = None,
+    ) -> int:
+        if except_id_hash is None:
+            return execute(
+                self._con,
+                "UPDATE auth_session SET revoked_at = ? "
+                "WHERE user_id = ? AND revoked_at IS NULL",
+                (to_timestamp_text(at), to_uuid_text(user_id)),
+            )
+        return execute(
+            self._con,
+            "UPDATE auth_session SET revoked_at = ? "
+            "WHERE user_id = ? AND revoked_at IS NULL AND id <> ?",
+            (to_timestamp_text(at), to_uuid_text(user_id), except_id_hash),
+        )
+
+    def delete_session(self, id_hash: str) -> None:
+        execute(self._con, "DELETE FROM auth_session WHERE id = ?", (id_hash,))
+
+    def sweep_expired(self, now: datetime) -> int:
+        now_text = to_timestamp_text(now)
+        removed = 0
+        with atomic(self._con):
+            removed += execute(
+                self._con,
+                "DELETE FROM auth_session WHERE absolute_expires_at <= ? "
+                "OR expires_at <= ? OR revoked_at IS NOT NULL",
+                (now_text, now_text),
+            )
+            removed += execute(
+                self._con,
+                "DELETE FROM auth_oauth_transaction WHERE expires_at <= ? "
+                "OR consumed_at IS NOT NULL",
+                (now_text,),
+            )
+            removed += execute(
+                self._con,
+                "DELETE FROM auth_invite_flow WHERE expires_at <= ? "
+                "OR consumed_at IS NOT NULL",
+                (now_text,),
+            )
+        return removed
+
+    # --- OAuth accounts ----------------------------------------------
+
+    def get_oauth_account(
+        self, provider: OAuthProvider, provider_account_id: str
+    ) -> OAuthAccount | None:
+        row = fetch_one(
+            self._con,
+            "SELECT provider, provider_account_id, user_id, email_at_link, "
+            "linked_at FROM auth_oauth_account "
+            "WHERE provider = ? AND provider_account_id = ?",
+            (provider, provider_account_id),
+        )
+        return None if row is None else _to_oauth_account(row)
+
+    def link_oauth_account(self, account: OAuthAccount) -> None:
+        execute(
+            self._con,
+            "INSERT INTO auth_oauth_account (provider, provider_account_id, "
+            "user_id, email_at_link, linked_at) VALUES (?, ?, ?, ?, ?)",
+            (
+                account.provider,
+                account.provider_account_id,
+                to_uuid_text(account.user_id),
+                account.email_at_link,
+                to_timestamp_text(account.linked_at),
+            ),
+        )
+
+    def list_oauth_accounts_for_user(self, user_id: AuthUserId) -> list[OAuthAccount]:
+        rows = fetch_all(
+            self._con,
+            "SELECT provider, provider_account_id, user_id, email_at_link, "
+            "linked_at FROM auth_oauth_account WHERE user_id = ? "
+            "ORDER BY linked_at, provider",
+            (to_uuid_text(user_id),),
+        )
+        return [_to_oauth_account(row) for row in rows]
+
+    def count_auth_methods(self, user_id: AuthUserId) -> int:
+        row = fetch_one(
+            self._con,
+            "SELECT (SELECT COUNT(*) FROM auth_oauth_account WHERE user_id = ?) "
+            "+ (SELECT CASE WHEN password_hash IS NULL THEN 0 ELSE 1 END "
+            "   FROM auth_user WHERE id = ?) AS n",
+            (to_uuid_text(user_id), to_uuid_text(user_id)),
+        )
+        return int(row["n"]) if row is not None and row["n"] is not None else 0
+
+    # --- OAuth transactions (§4.6a) ----------------------------------
+
+    def create_oauth_transaction(self, txn: OAuthTransaction) -> None:
+        execute(
+            self._con,
+            f"INSERT INTO auth_oauth_transaction ({_TXN_COLUMNS}) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                txn.state_hash,
+                txn.provider,
+                txn.browser_binding_hmac,
+                txn.pkce_verifier,
+                txn.oidc_nonce,
+                to_uuid_text(txn.invite_id),
+                txn.next_path,
+                to_timestamp_text(txn.created_at),
+                to_timestamp_text(txn.expires_at),
+                to_timestamp_text(txn.consumed_at),
+            ),
+        )
+
+    def consume_oauth_transaction(
+        self, state_hash: str, *, now: datetime
+    ) -> OAuthTransaction | None:
+        now_text = to_timestamp_text(now)
+        with atomic(self._con):
+            changed = execute(
+                self._con,
+                "UPDATE auth_oauth_transaction SET consumed_at = ? "
+                "WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ?",
+                (now_text, state_hash, now_text),
+            )
+            if changed != 1:
+                return None
+            row = fetch_one(
+                self._con,
+                f"SELECT {_TXN_COLUMNS} FROM auth_oauth_transaction "
+                "WHERE state_hash = ?",
+                (state_hash,),
+            )
+        return None if row is None else _to_oauth_transaction(row)
+
+    # --- TOTP + recovery codes (§4.9) --------------------------------
+
+    def get_totp_credential(self, user_id: AuthUserId) -> TotpCredential | None:
+        row = fetch_one(
+            self._con,
+            "SELECT user_id, secret_ciphertext, key_version, confirmed_at, "
+            "last_used_time_step, created_at FROM auth_totp_credential "
+            "WHERE user_id = ?",
+            (to_uuid_text(user_id),),
+        )
+        return None if row is None else _to_totp(row)
+
+    def upsert_totp_credential(
+        self,
+        *,
+        user_id: AuthUserId,
+        secret_ciphertext: bytes,
+        key_version: str,
+        created_at: datetime,
+    ) -> None:
+        execute(
+            self._con,
+            "INSERT INTO auth_totp_credential (user_id, secret_ciphertext, "
+            "key_version, created_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (user_id) DO UPDATE SET "
+            "secret_ciphertext = excluded.secret_ciphertext, "
+            "key_version = excluded.key_version, "
+            "confirmed_at = NULL, last_used_time_step = NULL, "
+            "created_at = excluded.created_at",
+            (
+                to_uuid_text(user_id),
+                secret_ciphertext,
+                key_version,
+                to_timestamp_text(created_at),
+            ),
+        )
+
+    def confirm_totp(self, user_id: AuthUserId, at: datetime) -> None:
+        execute(
+            self._con,
+            "UPDATE auth_totp_credential SET confirmed_at = ? WHERE user_id = ?",
+            (to_timestamp_text(at), to_uuid_text(user_id)),
+        )
+
+    def claim_totp_time_step(self, user_id: AuthUserId, step: int) -> bool:
+        with atomic(self._con):
+            changed = execute(
+                self._con,
+                "UPDATE auth_totp_credential SET last_used_time_step = ? "
+                "WHERE user_id = ? AND (last_used_time_step IS NULL "
+                "OR last_used_time_step < ?)",
+                (step, to_uuid_text(user_id), step),
+            )
+            return changed == 1
+
+    def delete_totp_credential(self, user_id: AuthUserId) -> None:
+        execute(
+            self._con,
+            "DELETE FROM auth_totp_credential WHERE user_id = ?",
+            (to_uuid_text(user_id),),
+        )
+
+    def replace_recovery_codes(
+        self,
+        user_id: AuthUserId,
+        codes: list[tuple[str, str]],
+        *,
+        created_at: datetime,
+    ) -> None:
+        with atomic(self._con):
+            execute(
+                self._con,
+                "DELETE FROM auth_recovery_code WHERE user_id = ?",
+                (to_uuid_text(user_id),),
+            )
+            for code_id, code_hash in codes:
+                self._con.execute(
+                    "INSERT INTO auth_recovery_code (id, user_id, code_hash, "
+                    "created_at) VALUES (?, ?, ?, ?)",
+                    (
+                        code_id,
+                        to_uuid_text(user_id),
+                        code_hash,
+                        to_timestamp_text(created_at),
+                    ),
+                )
+
+    def redeem_recovery_code(
+        self, user_id: AuthUserId, code_hash: str, at: datetime
+    ) -> bool:
+        with atomic(self._con):
+            changed = execute(
+                self._con,
+                "UPDATE auth_recovery_code SET used_at = ? "
+                "WHERE user_id = ? AND code_hash = ? AND used_at IS NULL",
+                (to_timestamp_text(at), to_uuid_text(user_id), code_hash),
+            )
+            return changed == 1
+
+    # --- invite flows (§4.5) ------------------------------------------
+
+    def create_invite_flow(self, flow: InviteFlow) -> None:
+        execute(
+            self._con,
+            "INSERT INTO auth_invite_flow (id, invite_id, flow_hmac, created_at, "
+            "expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                flow.id,
+                to_uuid_text(flow.invite_id),
+                flow.flow_hmac,
+                to_timestamp_text(flow.created_at),
+                to_timestamp_text(flow.expires_at),
+                to_timestamp_text(flow.consumed_at),
+            ),
+        )
+
+    def consume_invite_flow(self, flow_id: str, *, now: datetime) -> InviteFlow | None:
+        now_text = to_timestamp_text(now)
+        with atomic(self._con):
+            changed = execute(
+                self._con,
+                "UPDATE auth_invite_flow SET consumed_at = ? "
+                "WHERE id = ? AND consumed_at IS NULL AND expires_at > ?",
+                (now_text, flow_id, now_text),
+            )
+            if changed != 1:
+                return None
+            row = fetch_one(
+                self._con,
+                "SELECT id, invite_id, flow_hmac, created_at, expires_at, "
+                "consumed_at FROM auth_invite_flow WHERE id = ?",
+                (flow_id,),
+            )
+        return None if row is None else _to_invite_flow(row)
+
+    # --- meta (§4.0, §12) ----------------------------------------------
+
+    def get_meta(self, key: str) -> str | None:
+        row = fetch_one(self._con, "SELECT value FROM auth_meta WHERE key = ?", (key,))
+        return None if row is None else str(row["value"])
+
+    def set_meta(self, key: str, value: str, *, at: datetime) -> None:
+        execute(
+            self._con,
+            "INSERT INTO auth_meta (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (key) DO UPDATE SET value = excluded.value, "
+            "updated_at = excluded.updated_at",
+            (key, value, to_timestamp_text(at)),
+        )
+
+    def current_generation(self) -> int:
+        value = self.get_meta(META_SESSION_GENERATION)
+        return 1 if value is None else int(value)
+
+    def bump_generation(self, *, at: datetime) -> int:
+        with atomic(self._con):
+            bumped = self.current_generation() + 1
+            self.set_meta(META_SESSION_GENERATION, str(bumped), at=at)
+        return bumped
+
+
+# --- Row → DTO converters --------------------------------------------
+
+
+def _field(row: sqlite3.Row, name: str, prefix: str) -> Any:
+    return row[f"{prefix}{name}" if prefix else name]
+
+
+def _to_user(row: sqlite3.Row, prefix: str = "") -> AuthUser:
+    return AuthUser(
+        id=AuthUserId(UUID(_field(row, "id", prefix))),
+        email=_field(row, "email", prefix),
+        email_normalized=_field(row, "email_normalized", prefix),
+        email_verified=require_bool(
+            _field(row, "email_verified", prefix), column="email_verified"
+        ),
+        display_name=_field(row, "display_name", prefix),
+        password_hash=_field(row, "password_hash", prefix),
+        role=_field(row, "role", prefix),
+        status=_field(row, "status", prefix),
+        created_at=require_timestamp(
+            _field(row, "created_at", prefix), column="created_at"
+        ),
+        password_changed_at=from_timestamp_text(
+            _field(row, "password_changed_at", prefix)
+        ),
+        last_login_at=from_timestamp_text(_field(row, "last_login_at", prefix)),
+    )
+
+
+def _to_invite(row: sqlite3.Row) -> AuthInvite:
+    invited_by = row["invited_by"]
+    accepted_user = row["accepted_user_id"]
+    return AuthInvite(
+        id=AuthInviteId(UUID(row["id"])),
+        email_normalized=row["email_normalized"],
+        role=row["role"],
+        purpose=row["purpose"],
+        invited_by=None if invited_by is None else AuthUserId(UUID(invited_by)),
+        created_at=require_timestamp(row["created_at"], column="created_at"),
+        expires_at=require_timestamp(row["expires_at"], column="expires_at"),
+        accepted_at=from_timestamp_text(row["accepted_at"]),
+        revoked_at=from_timestamp_text(row["revoked_at"]),
+        accepted_user_id=(
+            None if accepted_user is None else AuthUserId(UUID(accepted_user))
+        ),
+    )
+
+
+def _to_session(row: sqlite3.Row, prefix: str = "") -> AuthSession:
+    return AuthSession(
+        id_hash=_field(row, "id", prefix),
+        user_id=AuthUserId(UUID(_field(row, "user_id", prefix))),
+        state=_field(row, "state", prefix),
+        generation=int(_field(row, "generation", prefix)),
+        created_at=require_timestamp(
+            _field(row, "created_at", prefix), column="created_at"
+        ),
+        last_used_at=require_timestamp(
+            _field(row, "last_used_at", prefix), column="last_used_at"
+        ),
+        expires_at=require_timestamp(
+            _field(row, "expires_at", prefix), column="expires_at"
+        ),
+        absolute_expires_at=require_timestamp(
+            _field(row, "absolute_expires_at", prefix), column="absolute_expires_at"
+        ),
+        mfa_verified_at=from_timestamp_text(_field(row, "mfa_verified_at", prefix)),
+        user_agent_hash=_field(row, "user_agent_hash", prefix),
+        ip_hash=_field(row, "ip_hash", prefix),
+        revoked_at=from_timestamp_text(_field(row, "revoked_at", prefix)),
+    )
+
+
+def _to_oauth_account(row: sqlite3.Row) -> OAuthAccount:
+    return OAuthAccount(
+        provider=row["provider"],
+        provider_account_id=row["provider_account_id"],
+        user_id=AuthUserId(UUID(row["user_id"])),
+        email_at_link=row["email_at_link"],
+        linked_at=require_timestamp(row["linked_at"], column="linked_at"),
+    )
+
+
+def _to_oauth_transaction(row: sqlite3.Row) -> OAuthTransaction:
+    invite_id = row["invite_id"]
+    return OAuthTransaction(
+        state_hash=row["state_hash"],
+        provider=row["provider"],
+        browser_binding_hmac=row["browser_binding_hmac"],
+        pkce_verifier=row["pkce_verifier"],
+        oidc_nonce=row["oidc_nonce"],
+        invite_id=None if invite_id is None else AuthInviteId(UUID(invite_id)),
+        next_path=row["next_path"],
+        created_at=require_timestamp(row["created_at"], column="created_at"),
+        expires_at=require_timestamp(row["expires_at"], column="expires_at"),
+        consumed_at=from_timestamp_text(row["consumed_at"]),
+    )
+
+
+def _to_totp(row: sqlite3.Row) -> TotpCredential:
+    step = row["last_used_time_step"]
+    return TotpCredential(
+        user_id=AuthUserId(UUID(row["user_id"])),
+        secret_ciphertext=row["secret_ciphertext"],
+        key_version=row["key_version"],
+        confirmed_at=from_timestamp_text(row["confirmed_at"]),
+        last_used_time_step=None if step is None else int(step),
+        created_at=require_timestamp(row["created_at"], column="created_at"),
+    )
+
+
+def _to_invite_flow(row: sqlite3.Row) -> InviteFlow:
+    return InviteFlow(
+        id=row["id"],
+        invite_id=AuthInviteId(UUID(row["invite_id"])),
+        flow_hmac=row["flow_hmac"],
+        created_at=require_timestamp(row["created_at"], column="created_at"),
+        expires_at=require_timestamp(row["expires_at"], column="expires_at"),
+        consumed_at=from_timestamp_text(row["consumed_at"]),
+    )

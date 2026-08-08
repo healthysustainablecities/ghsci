@@ -45,6 +45,13 @@ dependencies = [
     "cachelib>=0.13.0",                # multi-backend cache (file/memory) — geocoding + preview
     "openlineage-python>=1.50.0",      # M6 orchestration: official OpenLineage RunEvent model + Serde (lineage.py)
 
+    # --- Multi-user auth (21_MULTI_USER.md §0) — exactly these four ----------
+    "authlib>=1.7.2",                  # OAuth2/OIDC protocol work; 1.7.2 is the tested security floor
+    "argon2-cffi>=25.1.0",             # Argon2id at the OWASP web-app profile (§4.8)
+    "pyotp>=2.9.0",                    # admin TOTP (§4.9)
+    "cryptography>=43.0.0",            # AEAD for TOTP secrets at rest — direct import, not
+                                       # a ride on Authlib's transitive install (§4.9)
+
     # --- Geospatial libraries (M3+) — see 05_DATA_PIPELINE.md "Tooling" ------
     "shapely>=2.1.2",                  # geometry algebra (M3+)
     "pyproj>=3.7.2",                   # CRS transforms (M3+)
@@ -112,6 +119,8 @@ include = ["ghsci*"]
 [tool.setuptools.package-data]
 "ghsci" = [
     "loaders/data/*",
+    "auth/data/*",
+    "migrations/v1/auth/*.sql",
     "migrations/v1/control_sqlite/*.sql",
     "migrations/v1/global/*.sql",
     "migrations/v1/project/*.sql",
