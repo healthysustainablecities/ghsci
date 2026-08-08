@@ -603,7 +603,7 @@
           "title": "Original Filename"
         },
         "path": {
-          "format": "path",
+          "description": "Server-side locator of the region file: an absolute path, or a\n``package://ghsci.loaders.data/<name>`` locator for a bundled example asset\n(resolved at the apply/read boundary \u2014 see ``ghsci.bundled_data``). Typed\n``str``, not ``Path``: pathlib would mangle the ``//`` in a locator, and a\nlocator must round-trip the config snapshot byte-identical so the example's\nfingerprint stays stable across deploys.",
           "title": "Path",
           "type": "string"
         },
