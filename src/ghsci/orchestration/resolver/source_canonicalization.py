@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci._hashing import canonical_digest
+from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.loaders.builtins._population_dataset_registry import (
     get_population_dataset,
@@ -25,6 +26,19 @@ from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.uploads import ensure_single_file_vector_upload, stage_source_file
+
+
+def _resolved_locator(value: Any, *, field_label: str) -> Any:
+    """``package://`` bundled-asset locator → absolute path; else unchanged.
+
+    The single ingress translation from the stable form configs store to the
+    real path loaders/staging consume. A malformed locator is a config error,
+    reported as such."""
+    try:
+        return resolve_source_locator(value)
+    except ValueError as exc:
+        raise UnresolvableConfigError(f"{field_label}: {exc}") from exc
+
 
 # RegionFromFile carries provenance/UI fields (the human filename + size) that
 # must NOT reach RegionLoader's FileSpec (``extra="forbid"``). Strip them from
@@ -82,6 +96,7 @@ def _region_file_spec(project_config: ProjectConfig) -> dict[str, Any]:
         spec["source_crs"] = (
             default_source_crs.id if default_source_crs is not None else "EPSG:4326"
         )
+    spec["path"] = _resolved_locator(spec["path"], field_label="region.path")
     return spec
 
 
@@ -113,6 +128,11 @@ def _canonical_gtfs_source_params(
         )
     for idx, entry in enumerate(project_config.sources.gtfs, start=1):
         entry_params = dict(resolve_source_selection(entry).params)
+        if "source_path" in entry_params:
+            entry_params["source_path"] = _resolved_locator(
+                entry_params["source_path"],
+                field_label=f"sources.gtfs[{idx}].params.source_path",
+            )
         path = entry_params.get("source_path")
         fetch = entry_params.get("fetch")
         if not path and not fetch:
@@ -288,6 +308,11 @@ def validate_static_apply_config(
         "grid_crs",
     ):
         pop_params.pop(_stale, None)
+    if "source_path" in pop_params:
+        pop_params["source_path"] = _resolved_locator(
+            pop_params["source_path"],
+            field_label="sources.population.params.source_path",
+        )
     if "source_path" not in pop_params and "fetch" not in pop_params:
         raise UnresolvableConfigError(
             "No population raster has been provided. Upload a population "
@@ -305,6 +330,11 @@ def validate_static_apply_config(
     osm_params: dict[str, Any] = dict(
         resolve_source_selection(project_config.sources.osm).params
     )
+    if "source_path" in osm_params:
+        osm_params["source_path"] = _resolved_locator(
+            osm_params["source_path"],
+            field_label="sources.osm.params.source_path",
+        )
 
     region_params: dict[str, Any] | None = None
     if isinstance(project_config.region, RegionFromFile):

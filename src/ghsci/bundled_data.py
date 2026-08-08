@@ -55,6 +55,67 @@ def bundled_data_path(name: str) -> Path:
     return path
 
 
+#: Scheme prefix of a bundled-asset locator. A config that references a shipped
+#: asset stores this logical form, NOT the absolute install path: the install
+#: path embeds the release directory and changes on every deploy, which made the
+#: example's config hash/fingerprint churn per release (false "out of date").
+#: Resolution to a real path happens once, at the apply/read boundary
+#: (``resolve_source_locator``).
+PACKAGE_LOCATOR_PREFIX = f"package://{_DATA_PACKAGE}/"
+
+#: The only names a locator may resolve to — the same exact-file trust set as
+#: ``example_asset_paths``. An allowlist, never a directory: a locator is
+#: config-supplied text, so resolution must not become a path oracle for
+#: arbitrary shipped files.
+_LOCATOR_ASSET_NAMES = frozenset(
+    {
+        LAS_PALMAS_REGION_GEOJSON,
+        LAS_PALMAS_POP_TIF,
+        LAS_PALMAS_GTFS_ZIP,
+    }
+)
+
+
+def bundled_data_locator(name: str) -> str:
+    """The stable ``package://`` locator for a shipped example asset.
+
+    Still stats the file (via ``bundled_data_path``) so a packaging regression
+    keeps failing loudly at example construction, exactly as the absolute-path
+    form did."""
+    if name not in _LOCATOR_ASSET_NAMES:
+        raise ValueError(f"{name!r} is not a locator-addressable bundled asset")
+    bundled_data_path(name)
+    return f"{PACKAGE_LOCATOR_PREFIX}{name}"
+
+
+def is_package_locator(value: object) -> bool:
+    return isinstance(value, str) and value.startswith(PACKAGE_LOCATOR_PREFIX)
+
+
+def resolve_source_locator(value: object) -> object:
+    """Resolve a ``package://ghsci.loaders.data/<name>`` locator to its absolute
+    path (as ``str``); pass every other value through unchanged.
+
+    Strict on anything that *claims* to be a locator: the remainder must be a
+    bare filename in the exact allowlist (no separators, no traversal) and the
+    file must exist. Erroring beats passthrough — a literal ``package://``
+    string reaching fiona/rasterio would fail far away with a baffling message.
+
+    Raises ``ValueError`` on a malformed/unknown locator; callers at config
+    boundaries wrap it in their own error type."""
+    if not is_package_locator(value):
+        return value
+    assert isinstance(value, str)
+    name = value[len(PACKAGE_LOCATOR_PREFIX) :]
+    if name not in _LOCATOR_ASSET_NAMES or "/" in name or "\\" in name:
+        raise ValueError(
+            f"unknown bundled-asset locator {value!r} — expected "
+            f"{PACKAGE_LOCATOR_PREFIX}<name> with <name> one of "
+            f"{sorted(_LOCATOR_ASSET_NAMES)}"
+        )
+    return str(bundled_data_path(name))
+
+
 def example_asset_paths() -> frozenset[Path]:
     """EXACT resolved paths of the shipped example inputs — the uploads
     sandbox's extra allowlist. Only these files are trusted outside

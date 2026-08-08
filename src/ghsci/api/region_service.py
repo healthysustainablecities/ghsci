@@ -20,6 +20,7 @@ from pyproj import Geod
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.errors import RegionResolutionError
+from ghsci.bundled_data import resolve_source_locator
 from ghsci.caching import get_cache
 from ghsci.geocoding import GeocodingError, GeocodingService
 from ghsci.loaders._fingerprint import stream_file_into
@@ -220,7 +221,12 @@ def _file_spec_for_preview(
         or (default_source_crs.id if default_source_crs is not None else None)
         or "EPSG:4326"
     )
-    path = str(region.path)
+    try:
+        # ``package://`` bundled-asset locator → absolute path (else unchanged),
+        # mirroring the apply path's canonicalization.
+        path = str(resolve_source_locator(region.path))
+    except ValueError as exc:
+        raise RegionResolutionError(str(exc)) from exc
     content_sha256: str | None = None
     storage = getattr(deployment, "storage", None)
     uploads_dir = getattr(storage, "uploads_dir", None)

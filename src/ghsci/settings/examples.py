@@ -19,7 +19,7 @@ from ghsci.bundled_data import (
     LAS_PALMAS_GTFS_ZIP,
     LAS_PALMAS_POP_TIF,
     LAS_PALMAS_REGION_GEOJSON,
-    bundled_data_path,
+    bundled_data_locator,
 )
 from ghsci.settings.accessibility import SamplePointsConfig
 from ghsci.settings.metadata import (
@@ -111,7 +111,10 @@ def las_palmas_example_config(
         target_year=2026,
         country=CountryReference(code="ES"),
         region=RegionFromFile(
-            path=bundled_data_path(LAS_PALMAS_REGION_GEOJSON),
+            # ``package://`` locator, NOT an absolute path: the install path
+            # embeds the release directory and would churn the example's
+            # fingerprint on every deploy (false "out of date").
+            path=bundled_data_locator(LAS_PALMAS_REGION_GEOJSON),
             buffer_m=5000.0,
         ),
         metric_crs=CRSReference(id="EPSG:5635"),
@@ -129,7 +132,7 @@ def las_palmas_example_config(
                 loader="raster_grid_loader",
                 preset=None,
                 params={
-                    "source_path": str(bundled_data_path(LAS_PALMAS_POP_TIF)),
+                    "source_path": bundled_data_locator(LAS_PALMAS_POP_TIF),
                     # Las Palmas is an island: the tile's NoData is ocean. GHS-POP is
                     # a modelled population *count* surface whose NoData marks area
                     # outside the modelled land grid — no residents, not unknown
@@ -174,7 +177,7 @@ def las_palmas_example_config(
                     loader="gtfs_loader",
                     preset=None,
                     params={
-                        "source_path": str(bundled_data_path(LAS_PALMAS_GTFS_ZIP)),
+                        "source_path": bundled_data_locator(LAS_PALMAS_GTFS_ZIP),
                         # A midweek Wednesday inside the window — the date the
                         # preflight liveness checks run against. (The direction-split
                         # probe is NOT single-date: it spans every analysis date.)
