@@ -57,10 +57,13 @@ _BUNDLED_PATH_MARKER = "/ghsci/loaders/data/"
 def _stable_example_config_hash(config: ProjectConfig) -> str:
     """Hash a fixture config independently of its immutable release directory.
 
-    Package data lives below the release-local virtualenv, so its absolute path
-    changes on every deploy even when the shipped bytes and fixture definition
-    are unchanged. Only exact, known package-data paths are rewritten; arbitrary
-    user paths and every other config field retain their ordinary semantics.
+    BACK-COMPAT SHIM for pre-locator deployments: the fixture now stores stable
+    ``package://ghsci.loaders.data/<name>`` locators (see ``ghsci.bundled_data``),
+    which hash identically on every release with no rewriting. But a snapshot
+    written by an older deployment still carries the release-local ABSOLUTE
+    path; ``_normalize`` maps that old form onto the same locator so the first
+    boot after the upgrade compares equal and does NOT wipe the user's computed
+    example data. Deletable once no pre-locator snapshot can still exist.
     """
 
     def _normalize(value: Any) -> Any:

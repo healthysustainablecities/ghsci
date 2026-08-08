@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.errors import _problem
+from ghsci.bundled_data import example_asset_paths, resolve_source_locator
 from ghsci.loaders.builtins import _gtfs_fetch
 from ghsci.loaders.builtins._gtfs_fetch import (
     GtfsApiKeyMissing,
@@ -192,12 +193,20 @@ def discover_verified_gtfs(body: GtfsVerifiedDiscoveryBody, request: Request) ->
 
 
 def _checked_source_path(source_path: str, request: Request) -> str:
+    # ``package://`` bundled-asset locator → absolute path (else unchanged);
+    # a malformed locator raises ValueError → 400, same as any bad path.
+    source_path = str(resolve_source_locator(source_path))
     deployment = getattr(request.app.state, "deployment", None)
     uploads_dir = getattr(getattr(deployment, "storage", None), "uploads_dir", None)
     if uploads_dir is None:
         return source_path
     root = Path(uploads_dir).resolve()
     path = Path(source_path).resolve()
+    # Same exact-file allowlist as the apply path (source_canonicalization):
+    # the bundled example feed lives outside uploads_dir by design; without
+    # this, preflight rejects a feed the apply accepts.
+    if path in example_asset_paths():
+        return str(path)
     try:
         path.relative_to(root)
     except ValueError as exc:

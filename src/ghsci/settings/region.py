@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import PurePath
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ghsci.roi import require_osm_pin_pair, require_valid_lonlat_bbox
 from ghsci.roi._geometry import LEGACY_STUDY_BUFFER_M
@@ -25,7 +25,13 @@ class _RegionBase(BaseModel):
 
 class RegionFromFile(_RegionBase):
     kind: Literal["file"] = "file"
-    path: Path
+    path: str
+    """Server-side locator of the region file: an absolute path, or a
+    ``package://ghsci.loaders.data/<name>`` locator for a bundled example asset
+    (resolved at the apply/read boundary — see ``ghsci.bundled_data``). Typed
+    ``str``, not ``Path``: pathlib would mangle the ``//`` in a locator, and a
+    locator must round-trip the config snapshot byte-identical so the example's
+    fingerprint stays stable across deploys."""
     layer: str | None = None
     where: str | None = None
     source_crs: str | None = None
@@ -44,6 +50,13 @@ class RegionFromFile(_RegionBase):
     # To reproduce legacy v0's urban-centre intersection, point ``path`` at
     # the urban-centre polygon (e.g. GHS-UCDB) with a ``where`` filter — the
     # urban polygon IS the region. There is no separate clip step.
+
+    @field_validator("path", mode="before")
+    @classmethod
+    def _coerce_path(cls, value: Any) -> Any:
+        # Pre-locator callers (tests, factories) pass pathlib objects; pydantic
+        # v2 does not lax-coerce them into ``str``.
+        return str(value) if isinstance(value, PurePath) else value
 
 
 class RegionFromPlace(_RegionBase):
