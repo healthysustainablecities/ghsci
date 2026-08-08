@@ -24,7 +24,12 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
-from ghsci.api.run_launcher import LaunchContext, resolve_paths, should_use_worker
+from ghsci.api.run_launcher import (
+    LaunchContext,
+    owner_id_or_none,
+    resolve_paths,
+    should_use_worker,
+)
 from ghsci.storage.ids import ProjectId
 from ghsci.workflow.engine import LaunchRequest
 
@@ -71,7 +76,16 @@ def make_launcher(
         # NewType is over UUID. Converting here rather than widening the
         # NewType keeps the checker able to catch a genuinely wrong id.
         project_id = ProjectId(UUID(request.workflow.project_id))
-        paths = resolve_paths(context, project_id)
+        # The worker's sandbox is rooted at the OWNER's upload directory,
+        # derived from the workflow's attribution (§6.2). The worker needs no
+        # authorization — that happened at the API boundary — only a
+        # correctly-rooted sandbox, so a path from another user's tree fails
+        # inside the subprocess too. Pre-cutover workflows carry the literal
+        # "api"/"workflow", which is not an owner id: `owner_id_or_none`
+        # returns None for those and the legacy flat root is used.
+        paths = resolve_paths(
+            context, project_id, owner_id_or_none(request.workflow.created_by)
+        )
         use_worker = should_use_worker(
             context.deployment, run_kind=request.phase.phase_key
         )

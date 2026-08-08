@@ -24,12 +24,14 @@ from pathlib import Path
 from fastapi import APIRouter, Query, Request, UploadFile, status
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.errors import PayloadTooLargeError, UploadRejectedError
 from ghsci.api.upload_profiles import (
     UPLOAD_PROFILES,
     UploadProfileInfo,
     public_profiles,
 )
+from ghsci.uploads import user_uploads_root
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["uploads"])
 
@@ -80,7 +82,14 @@ async def upload(
             f"{ext or 'no'} extension is not accepted for {kind}; allowed: {allowed}."
         )
 
-    root = Path(uploads_dir).resolve()
+    # Per-user root (21_MULTI_USER.md §6.1): uploads used to land in ONE flat
+    # shared directory whose absolute path was handed to the client, so any
+    # user who learned a path could reference another user's file. In
+    # `disabled` mode there is no identity and this stays the legacy flat root.
+    identity = request_identity(request)
+    root = Path(
+        user_uploads_root(uploads_dir, str(identity.user.id) if identity else None)
+    ).resolve()
     root.mkdir(parents=True, exist_ok=True)
     dest = root / f"{uuid.uuid4().hex}{ext}"
 

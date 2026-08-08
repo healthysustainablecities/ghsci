@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import UUID
 
 from ghsci.orchestration.events import OrchestrationEventBus
 from ghsci.orchestration.lineage import LineageEmitter
@@ -28,6 +29,7 @@ from ghsci.storage.interfaces.backend import (
     OrchestrationProgressBackend,
 )
 from ghsci.storage.project_lease import ProjectDbHandoff
+from ghsci.uploads import user_uploads_root
 
 _log = logging.getLogger("ghsci.api.run_launcher")
 
@@ -63,7 +65,27 @@ class ApplyPaths:
     it, so an unauthenticated API response never discloses the host layout."""
 
 
-def resolve_paths(source: Any, project_id: ProjectId) -> ApplyPaths:
+def owner_id_or_none(created_by: str | None) -> str | None:
+    """A ``created_by`` value that is genuinely an owner id, else ``None``.
+
+    Attribution carried the literal ``"api"`` / ``"workflow"`` before §6.2, and
+    pre-cutover rows still do. Those are not user ids: rooting an upload
+    sandbox at ``uploads/u/api`` would invent a directory nobody owns, so they
+    fall back to the legacy flat root instead.
+    """
+
+    if not created_by:
+        return None
+    try:
+        UUID(created_by)
+    except ValueError:
+        return None
+    return created_by
+
+
+def resolve_paths(
+    source: Any, project_id: ProjectId, owner_id: str | None = None
+) -> ApplyPaths:
     """Resolve the per-request filesystem locations from the bound deployment
     (or the OS tempdir + disabled uploads when no deployment is bound)."""
     # Accepts a Request or a LaunchContext. Same misdiagnosis as launch_run:
@@ -91,7 +113,15 @@ def resolve_paths(source: Any, project_id: ProjectId) -> ApplyPaths:
         )
     data_dir = Path(deployment.storage.data_dir)
     return ApplyPaths(
-        uploads_dir=deployment.storage.uploads_dir,
+        # The subprocess worker is handed the OWNER's root (§6.1/§6.2), so a
+        # path from another user's tree fails the sandbox inside the worker
+        # too — the worker needs no authorization (that happened at the API
+        # boundary), only a correctly-rooted sandbox.
+        uploads_dir=(
+            user_uploads_root(deployment.storage.uploads_dir, owner_id)
+            if deployment.storage.uploads_dir is not None
+            else None
+        ),
         uploads_max_size_bytes=deployment.storage.uploads_max_size_bytes,
         staging_dir=data_dir / "staging",
         population_cache_dir=deployment.cache.dir_for("population"),
