@@ -676,8 +676,10 @@ class Orchestrator:
                 tiles_generation = str(run_id)
             elif self._pmtiles_data_generation and plan.indicator_slugs:
                 tiles_generation = self._pmtiles_data_generation
-        if tiles_generation is not None:
-            pmtiles_thread = self._start_pmtiles_materialization(tiles_generation)
+            if tiles_generation is not None:
+                pmtiles_thread = self._start_pmtiles_materialization(
+                    tiles_generation, self._artifact_root
+                )
 
         # One shared read-cache for the whole indicator phase: sibling
         # indicators resolve the same canonical projections (sample points
@@ -792,7 +794,9 @@ class Orchestrator:
                 },
             )
 
-    def _start_pmtiles_materialization(self, data_generation: str) -> threading.Thread:
+    def _start_pmtiles_materialization(
+        self, data_generation: str, artifact_root: Path
+    ) -> threading.Thread:
         """Run ``materialize_pmtiles`` on a background thread overlapping the
         indicator phase. Safe by construction: tippecanoe is a subprocess that
         holds no DB lock; only the per-layer FlatGeobuf export statements
@@ -809,7 +813,7 @@ class Orchestrator:
             try:
                 materialize_pmtiles(
                     project_backend=self._project,
-                    artifact_root=self._artifact_root,
+                    artifact_root=artifact_root,
                     data_generation=data_generation,
                     tippecanoe_path=self._tippecanoe_path,
                     timeout_s=self._pmtiles_timeout_s,

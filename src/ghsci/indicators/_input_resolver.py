@@ -10,6 +10,7 @@ walk, the SQL-aggregate fast path, and the scenario Python-aggregation path.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -111,10 +112,13 @@ class InputResolver:
         self._registry = registry
         self._cache = input_cache
 
-    def _cached(self, key: tuple[Any, ...], load: Any) -> Any:
+    def _cached[T](self, key: tuple[Any, ...], load: Callable[[], T]) -> T:
+        # Generic rather than ``-> Any``: every caller returns the loader's own
+        # type, and ``Any`` silently erased that at each call site.
         if self._cache is None:
             return load()
-        return self._cache.get_or_load(key, load)
+        result: T = self._cache.get_or_load(key, load)
+        return result
 
     def resolve(
         self,
