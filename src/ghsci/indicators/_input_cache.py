@@ -35,7 +35,7 @@ from typing import Any
 from ghsci.performance import current_task_performance
 
 
-class FrozenDict(dict):
+class FrozenDict(dict[str, Any]):
     """A dict that refuses mutation but IS a dict.
 
     ``types.MappingProxyType`` is NOT a ``dict`` subclass, and downstream code

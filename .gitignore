@@ -129,3 +129,7 @@ test-results/
 # long-lived and can reach several GB — see tests/sweep/deployment.py.
 .sweep/
 reports/sweep/
+
+# Claude working files: per-developer assistant context, not project source.
+CLAUDE.md
+prompts/
