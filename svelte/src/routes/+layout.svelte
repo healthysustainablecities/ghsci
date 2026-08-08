@@ -15,6 +15,9 @@
 	import '$lib/api/client';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { resetAllClientState } from '$lib/stores/resetAll';
+	import { isAuthPath } from '$lib/nav/authPaths';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -86,12 +89,37 @@
 		}
 		lastIdentity = id;
 	});
+
+	// The (auth) group nests inside THIS layout (SvelteKit's root layout wraps
+	// every route, groups included), so the shell and the gate must both stand
+	// down on those routes — otherwise /login renders the app's top bar and is
+	// redirected to itself forever.
+	const onAuthRoute = $derived(isAuthPath(page.url.pathname));
+
+	// `disabled` means the deployment has no auth subsystem: render the legacy
+	// app untouched. `authenticated` is the normal signed-in shell. Anything
+	// else with auth ON is not signed in — send them to the sign-in page rather
+	// than drawing the chrome and waiting for some later request to 401.
+	const showShell = $derived(authStore.phase === 'disabled' || authStore.phase === 'authenticated');
+
+	$effect(() => {
+		if (onAuthRoute) return;
+		if (authStore.phase === 'anonymous' || authStore.phase === 'pending_mfa') {
+			const next = page.url.pathname + page.url.search;
+			void goto(`/login?next=${encodeURIComponent(next)}`, { replaceState: true });
+		}
+	});
 </script>
 
 <QueryClientProvider client={queryClient}>
-	{#if authStore.phase === 'unknown'}
+	{#if onAuthRoute}
+		<!-- Sign-in / invite: no top bar, no gate. The (auth) group supplies its
+			 own centred frame. -->
+		{@render children()}
+	{:else if !showShell}
 		<!-- Boot gate: hold the shell until /me resolves, so no query fires (and no
-			 401 flashes the login redirect) before we know the user. -->
+			 401 flashes the login redirect) before we know the user. Also covers the
+			 moment between "anonymous" and the redirect landing. -->
 		<div class="bg-background fixed inset-0 flex items-center justify-center">
 			<Spinner />
 		</div>
