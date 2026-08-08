@@ -23,7 +23,12 @@ export type AuthUser = {
 	mfa_required: boolean;
 };
 
-export type AuthPhase = 'unknown' | 'anonymous' | 'pending_mfa' | 'authenticated';
+// `disabled` is distinct from `anonymous` and load-bearing: a deployment
+// running GHSCI_AUTH__MODE=disabled has no auth routes mounted at all, so /me
+// 404s. Treating that as "not signed in" would send a single-tenant deployment
+// into a login redirect for a login page that cannot work. 404 ⇒ there is no
+// auth subsystem, render the legacy app; 401 ⇒ auth is on and we are anonymous.
+export type AuthPhase = 'unknown' | 'disabled' | 'anonymous' | 'pending_mfa' | 'authenticated';
 
 class AuthStore {
 	/** `unknown` until the first `/me` resolves; drives the app's boot gate. */
@@ -46,6 +51,12 @@ class AuthStore {
 		const gen = ++this.generation;
 		const { data, response } = await api.GET('/api/v1/auth/me');
 		if (gen !== this.generation) return; // superseded by a newer identity change
+		if (response.status === 404) {
+			// No auth subsystem in this deployment (mode=disabled).
+			this.user = null;
+			this.phase = 'disabled';
+			return;
+		}
 		if (response.status === 401 || !data) {
 			this.user = null;
 			this.phase = 'anonymous';

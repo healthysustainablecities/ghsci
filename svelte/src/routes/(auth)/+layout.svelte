@@ -1,10 +1,10 @@
 <script lang="ts">
-	// The (auth) group: login, invite. No top bar, no project guard — these
-	// pages must render before any session exists. Same theme + primitives as
-	// the rest of the app (21_MULTI_USER.md §9.3), just without the shell.
-	import '../../app.css';
+	// The (auth) group: login, invite. A bare centred frame — no top bar, no
+	// project guard — because these pages must render before any session exists
+	// (21_MULTI_USER.md §9.3). The root layout stands its shell and its session
+	// gate down on these routes (see isAuthPath), and already provides app.css
+	// and the Toaster, so this layout only does layout.
 	import type { Snippet } from 'svelte';
-	import { Toaster } from '$lib/components/ui/sonner';
 
 	let { children }: { children: Snippet } = $props();
 </script>
@@ -14,4 +14,3 @@
 		{@render children()}
 	</div>
 </div>
-<Toaster position="bottom-right" closeButton />
