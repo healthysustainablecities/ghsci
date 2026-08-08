@@ -97,20 +97,26 @@ def _compute(
     unavailable: set[str],
     input_cache: Any | None,
 ) -> str | None:
+    # Deliberately not generic: the loaders below are lambdas carrying default
+    # arguments to bind the loop variable, and those do not match a
+    # ``Callable[[], T]`` well enough for inference.
     def cached(key: tuple[Any, ...], load: Any) -> Any:
         if input_cache is None:
             return load()
         return input_cache.get_or_load(key, load)
 
     def feature_digest(type_slug: str) -> str:
-        return cached(
+        digest: str = cached(
             ("digest_features", type_slug),
             lambda: backend.feature.digest_current_features(
                 feature_type_slug=type_slug
             ),
         )
+        return digest
 
-    def relationship_terms(child_type_slug: str, parent_type_slug: str) -> dict:
+    def relationship_terms(
+        child_type_slug: str, parent_type_slug: str
+    ) -> dict[str, Any]:
         # The resolver filters containment edges by current parents of the
         # requested type; digesting the edges AND the parent rows covers both
         # signals (a parent-set change over-invalidates — safe direction).
@@ -213,7 +219,7 @@ def _compute(
                     )
                 )
         elif isinstance(input_obj, IndicatorResultInput):
-            entry = _indicator_result_terms(
+            terms = _indicator_result_terms(
                 spec,
                 alias,
                 input_obj,
@@ -225,9 +231,12 @@ def _compute(
                 feature_digest=feature_digest,
                 relationship_terms=relationship_terms,
             )
-            if entry is None:
+            if terms is None:
                 return None
+            entry = terms
         else:
+            # An input shape this digest cannot describe bails to _Unsupported,
+            # which means "recompute" — the safe direction.
             raise _Unsupported
         inputs_payload[alias] = entry
 

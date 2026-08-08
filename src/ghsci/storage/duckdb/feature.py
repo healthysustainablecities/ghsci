@@ -31,6 +31,7 @@ from ghsci.storage.duckdb._shared import (
     coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    fetch_one_row,
     placeholders,
     retire_current_by_ids,
 )
@@ -486,13 +487,15 @@ class DuckdbFeatureRepository:
         (same table, same currency filter) so the digest changes precisely when
         the fingerprint's row-lineage tuples would. Backs the indicators'
         cheap reuse key — no Python row materialization."""
-        row = self._con.execute(
-            "SELECT count(*), COALESCE(md5(string_agg("
-            "  id || ':' || ingestion_run_id, '|' ORDER BY id)), 'empty') "
-            "FROM curated.feature "
-            "WHERE is_current = TRUE AND type_slug = ?",
-            [feature_type_slug],
-        ).fetchone()
+        row = fetch_one_row(
+            self._con.execute(
+                "SELECT count(*), COALESCE(md5(string_agg("
+                "  id || ':' || ingestion_run_id, '|' ORDER BY id)), 'empty') "
+                "FROM curated.feature "
+                "WHERE is_current = TRUE AND type_slug = ?",
+                [feature_type_slug],
+            )
+        )
         return f"{row[0]}|{row[1]}"
 
     def digest_current_feature_attribute(
@@ -502,14 +505,16 @@ class DuckdbFeatureRepository:
         re-derivation that changes only the number must change this digest.
         Mirrors ``list_current_feature_attribute``'s baseline read: same
         ``->>`` extract, same TRY_CAST, NULL kept distinct from 0.0."""
-        row = self._con.execute(
-            "SELECT count(*), COALESCE(md5(string_agg("
-            "  id || ':' || COALESCE(CAST(TRY_CAST(attributes_json ->> ? AS DOUBLE)"
-            "    AS VARCHAR), 'null'), '|' ORDER BY id)), 'empty') "
-            "FROM curated.feature "
-            "WHERE is_current = TRUE AND type_slug = ?",
-            [f"$.{attribute_key}", feature_type_slug],
-        ).fetchone()
+        row = fetch_one_row(
+            self._con.execute(
+                "SELECT count(*), COALESCE(md5(string_agg("
+                "  id || ':' || COALESCE(CAST(TRY_CAST(attributes_json ->> ? AS DOUBLE)"
+                "    AS VARCHAR), 'null'), '|' ORDER BY id)), 'empty') "
+                "FROM curated.feature "
+                "WHERE is_current = TRUE AND type_slug = ?",
+                [f"$.{attribute_key}", feature_type_slug],
+            )
+        )
         return f"{row[0]}|{row[1]}"
 
     def list_current_feature_attribute(

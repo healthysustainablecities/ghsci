@@ -246,7 +246,9 @@ def get_or_build_cached_at(
         build,
         force=force or not cache_enabled,
     )
-    outcome = "hit" if existed and cache_enabled else "forced" if force else "built"
+    outcome: CacheAccessOutcome = (
+        "hit" if existed and cache_enabled else "forced" if force else "built"
+    )
     _count_cache_outcome(outcome)
     return CacheBuildResult(root_path=root_path, outcome=outcome)
 

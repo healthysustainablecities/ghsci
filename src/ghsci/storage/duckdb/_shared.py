@@ -57,6 +57,21 @@ def fetch_one_dict(result: duckdb.DuckDBPyConnection) -> dict[str, Any] | None:
     return dict(zip(columns, row, strict=True)) if row is not None else None
 
 
+def fetch_one_row(result: duckdb.DuckDBPyConnection) -> tuple[Any, ...]:
+    """The row of an aggregate ``SELECT`` that cannot return zero rows.
+
+    ``fetchone()`` is typed ``tuple | None`` because most reads can miss, but a
+    bare ``count(*)``/``string_agg`` aggregate always yields exactly one row —
+    even over an empty table. The digest methods indexed ``row[0]`` directly on
+    that reasoning, which is correct but leaves the type checker no way to see
+    it. Raising here keeps the guarantee explicit: a genuinely rowless result
+    surfaces as an error instead of a ``None`` subscript."""
+    row = result.fetchone()
+    if row is None:  # pragma: no cover - an aggregate always yields a row
+        raise RuntimeError("aggregate query returned no row")
+    return row
+
+
 def placeholders(n: int) -> str:
     """``?`` placeholders for an ``IN (...)`` clause: ``placeholders(3) == "?,?,?"``.
 
