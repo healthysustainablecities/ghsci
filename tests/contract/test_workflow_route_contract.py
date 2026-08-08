@@ -421,6 +421,86 @@ def test_an_unknown_workflow_run_is_a_404(client: TestClient) -> None:
     assert client.get(f"/api/v1/workflow-runs/{uuid4()}").status_code == 404
 
 
+def test_state_backfills_phases_the_served_run_does_not_carry(
+    app: FastAPI, client: TestClient, project: str
+) -> None:
+    """A phase-only rerun must not erase its sibling phases' history.
+
+    The state endpoints serve the latest workflow, and a phase_only run plans
+    rows only for its own phase — so after an indicator-only rerun the data
+    preparation phase vanished from both polls: no start time in the status
+    bar, no task list in the inspector. The durable record of the run that
+    produced the current output is still there; the response must reach back
+    to it for every registry phase the served run does not carry.
+    """
+    first = _post(client, project).json()
+    plane = app.state.control_plane
+    workflow = plane.workflow.get_workflow(first["workflow_run_id"])
+    assert workflow is not None
+    phases = {p.phase_key: p for p in plane.workflow.list_phases(workflow.id)}
+    backend = app.dependency_overrides[get_backend]()
+    config = ProjectConfig.model_validate(
+        backend.project_config.get_draft(workflow.project_id)
+    )
+    desired = AnalysisStateService(backend).compute_fingerprints(config)
+    now = datetime.now(UTC)
+
+    # Drive the first workflow to a published, succeeded end state by hand —
+    # the fake launcher runs nothing. Fingerprints must match the desired ones
+    # so data preparation reads as current, or the phase_only rerun below is
+    # refused for a stale prerequisite.
+    for generation, (key, fingerprint) in enumerate(
+        ((DATA, desired.map_layers), (INDICATORS, desired.indicators)), start=1
+    ):
+        phase = phases[key]
+        plane.workflow.set_phase_ready(phase.id)
+        plane.workflow.claim_phase_start(phase.id, now=now, fingerprint=fingerprint)
+        plane.workflow.complete_phase(phase.id, status="succeeded", now=now)
+        plane.phase_output.publish(
+            PhaseOutputRow(
+                id=str(uuid4()),
+                project_id=project,
+                scenario_id=None,
+                scenario_key="",
+                phase_key=key,
+                phase_version=phase.phase_version,
+                generation=generation,
+                phase_run_id=phase.id,
+                input_fingerprint=fingerprint,
+                created_at=now,
+            ),
+            invalidates=[],
+            now=now,
+        )
+    plane.workflow.set_workflow_status(
+        workflow.id, status="succeeded", expected="running", completed_at=now
+    )
+
+    second = _post(
+        client,
+        project,
+        scope="phase_only",
+        start_phase=INDICATORS,
+        target_phase=INDICATORS,
+    ).json()
+
+    summary = client.get(f"/api/v1/projects/{project}/workflow-state").json()
+    assert summary["workflow_run_id"] == second["workflow_run_id"]
+    assert [p["phase_key"] for p in summary["phases"]] == [DATA, INDICATORS]
+    backfilled = summary["phases"][0]
+    # The exact phase run that produced the current output, clock intact.
+    assert backfilled["id"] == phases[DATA].id
+    assert backfilled["status"] == "succeeded"
+    assert backfilled["started_at"] is not None
+    assert backfilled["completed_at"] is not None
+    # The summary poll stays counts-only for backfilled phases too.
+    assert backfilled["tasks"] == []
+
+    detail = client.get(f"/api/v1/workflow-runs/{second['workflow_run_id']}").json()
+    assert [p["phase_key"] for p in detail["phases"]] == [DATA, INDICATORS]
+    assert "tasks" in detail["phases"][0]
+
+
 def test_the_summary_poll_carries_counts_not_task_rows(
     client: TestClient, project: str
 ) -> None:
