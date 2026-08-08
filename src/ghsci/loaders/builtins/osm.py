@@ -95,6 +95,12 @@ class OsmExtractResolution(BaseModel):
     extract_id: str
     url: str
     validator: OsmUpstreamValidator
+    # (min_lon, min_lat, max_lon, max_lat) of the extract's index geometry.
+    # Persisted with the source pin so reuse can cheaply re-check that the
+    # pinned extract still covers the AOI it is being reused for — a pin that
+    # cannot cover its consumer is a permanent failure loop, not a cache hit.
+    # None only on legacy records resolved before this field existed.
+    extract_bounds: tuple[float, float, float, float] | None = None
 
 
 _OSM_DOWNLOAD_ATTEMPTS = 4
@@ -389,6 +395,39 @@ def _prepare_osm_asset(
     return asset, cached.outcome == "hit"
 
 
+def _bounds4(geometry: Any) -> tuple[float, float, float, float]:
+    min_x, min_y, max_x, max_y = geometry.bounds
+    return (float(min_x), float(min_y), float(max_x), float(max_y))
+
+
+def _smallest_truly_covering_extract(geom: Any, extract_source: str) -> Any:
+    """The smallest extract of ``extract_source`` whose index geometry covers
+    ``geom``, or ``None`` when no extract does.
+
+    Selection by the index's own ``area`` column, so "smallest" means the same
+    thing QuackOSM means by it. ``_get_index_for_sources`` is private QuackOSM
+    API, used deliberately: the alternative is re-downloading and re-parsing
+    every provider index this call already has cached in memory.
+    """
+
+    from quackosm.osm_extracts import _get_index_for_sources
+    from quackosm.osm_extracts.extract import OpenStreetMapExtract
+
+    index = _get_index_for_sources(extract_source)
+    covering = index[index.geometry.covers(geom)]
+    if covering.empty:
+        return None
+    row = covering.sort_values("area").iloc[0]
+    return OpenStreetMapExtract(
+        id=row["id"],
+        name=row["name"],
+        file_name=row["file_name"],
+        parent=row["parent"],
+        url=row["url"],
+        geometry=row["geometry"],
+    )
+
+
 def _resolve_auto_extract(
     aoi_bbox: tuple[float, float, float, float] | list[float],
     extract_source: str = "any",
@@ -405,20 +444,37 @@ def _resolve_auto_extract(
     extracts = find_smallest_containing_extracts(
         geom, source=extract_source, allow_uncovered_geometry=True
     )
-    if not extracts:
+    # QuackOSM's containment is tolerant — for Monaco it returns the country
+    # extract for an AOI the extract's own index geometry covers 39% of, even
+    # with allow_uncovered_geometry=False. The consumer contract downstream is
+    # strict: NetworkLoader refuses a PBF whose header bbox misses the
+    # acquisition area plus its 500 m guard. So trust the pick only when its
+    # index geometry truly covers the AOI, and otherwise take the smallest
+    # same-source extract that does (Monaco → the PACA region file, Vaduz →
+    # alps). Border-hugging microstates are the shape that hits this.
+    if extracts and extracts[0].geometry.covers(geom):
+        extract = extracts[0]
+    else:
+        extract = _smallest_truly_covering_extract(geom, extract_source)
+    if extract is None:
         raise ValueError(
             f"OsmLoader: no extract source covers AOI bbox "
             f"{tuple(aoi_bbox)!r} from provider {extract_source!r}."
         )
-    if len(extracts) > 1:
+    # Logged AFTER the gate, and naming what was actually chosen. Logging the
+    # candidate before the gate reported the extract the gate then discarded —
+    # the Monaco line claimed the Monaco extract while the run used PACA, which
+    # is precisely backwards in the case the warning exists to explain. The
+    # substitution is worth a line on its own: otherwise the gate silently
+    # swaps the provider's answer for a different file.
+    if len(extracts) > 1 or (extracts and extract is not extracts[0]):
         logging.getLogger("ghsci.loaders.osm").warning(
-            "OsmLoader: %d candidate extracts cover AOI %r from %r; picking %r",
+            "OsmLoader: %d candidate extracts cover AOI %r from %r; using %r",
             len(extracts),
             tuple(aoi_bbox),
             extract_source,
-            extracts[0].id,
+            extract.id,
         )
-    extract = extracts[0]
     url = extract.url
     md5_url = url + ".md5"
     sidecar_error: str
@@ -439,6 +495,7 @@ def _resolve_auto_extract(
                 extract_id=extract.id,
                 url=url,
                 validator=OsmUpstreamValidator(kind="md5", value=candidate.lower()),
+                extract_bounds=_bounds4(extract.geometry),
             )
         sidecar_error = (
             "invalid MD5 sidecar"
@@ -474,7 +531,12 @@ def _resolve_auto_extract(
             f"({sidecar_error}) and {url} exposes neither ETag nor "
             f"Last-Modified — cannot pin fingerprint."
         )
-    return OsmExtractResolution(extract_id=extract.id, url=url, validator=validator)
+    return OsmExtractResolution(
+        extract_id=extract.id,
+        url=url,
+        validator=validator,
+        extract_bounds=_bounds4(extract.geometry),
+    )
 
 
 def _resolve_auto_extract_for_policy(
@@ -518,6 +580,32 @@ def _resolve_auto_extract_for_policy(
     )
 
     def _decode(record: Any) -> OsmExtractResolution:
+        # A KeyError or ValueError here is the catalog's repair signal: it
+        # falls through to the network resolver and rewrites the row.
+        #
+        # extract_bounds is REQUIRED, not optional: legacy rows without it were
+        # pinned before the strict containment gate existed, and the one row
+        # this actually bites is exactly the failure being fixed — a pin whose
+        # extract cannot cover its AOI (Monaco pinned to the Monaco country
+        # extract) fails every subsequent run identically, because
+        # use_available trusts the pin without ever re-resolving. The cost of
+        # the strictness is one extra sidecar fetch per legacy pin, once.
+        #
+        # The bbox check is necessary-not-sufficient (index geometries are not
+        # rectangles); the resolve-time gate in _resolve_auto_extract stays
+        # authoritative. This guards the *reuse* of what that gate approved.
+        bounds = [float(value) for value in record.metadata["extract_bounds"]]
+        min_x, min_y, max_x, max_y = (float(value) for value in aoi_bbox)
+        if not (
+            bounds[0] <= min_x
+            and bounds[1] <= min_y
+            and bounds[2] >= max_x
+            and bounds[3] >= max_y
+        ):
+            raise ValueError(
+                f"pinned extract {record.metadata.get('extract_id')!r} bounds "
+                f"{bounds} do not cover AOI {list(aoi_bbox)}; re-resolving"
+            )
         return OsmExtractResolution(
             extract_id=str(record.metadata["extract_id"]),
             url=record.source_uri,
@@ -525,6 +613,7 @@ def _resolve_auto_extract_for_policy(
                 kind=record.metadata["validator_kind"],
                 value=record.upstream_validator,
             ),
+            extract_bounds=(bounds[0], bounds[1], bounds[2], bounds[3]),
         )
 
     return source_catalog_for(str(cache_catalog_path.resolve())).resolve(
@@ -541,6 +630,11 @@ def _resolve_auto_extract_for_policy(
                 "validator_kind": resolved.validator.kind,
                 "extract_source": extract_source,
                 "aoi_bbox": [float(value) for value in aoi_bbox],
+                "extract_bounds": (
+                    list(resolved.extract_bounds)
+                    if resolved.extract_bounds is not None
+                    else None
+                ),
             },
         ),
         decode=_decode,

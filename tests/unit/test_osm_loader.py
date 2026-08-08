@@ -864,11 +864,19 @@ def test_resolve_runtime_params_noop_without_region() -> None:
 
 
 class _FakeExtract:
-    """Minimal stand-in for QuackOSM's extract record (``.id`` + ``.url``)."""
+    """Minimal stand-in for QuackOSM's extract record (``.id`` + ``.url`` +
+    ``.geometry``, which the strict containment gate reads)."""
 
-    def __init__(self, id_: str, url: str) -> None:
+    def __init__(self, id_: str, url: str, geometry: object | None = None) -> None:
+        import shapely.geometry
+
         self.id = id_
         self.url = url
+        # Covers any AOI these tests resolve, so the fingerprint-focused tests
+        # exercise the sidecar paths rather than the containment fallback.
+        self.geometry = (
+            shapely.geometry.box(-180, -90, 180, 90) if geometry is None else geometry
+        )
 
 
 _NORD_OVEST_URL = "https://download.geofabrik.de/europe/italy/nord-ovest-latest.osm.pbf"
@@ -942,6 +950,245 @@ def test_resolve_auto_extract_raises_only_when_sidecar_and_head_both_fail(
     message = str(excinfo.value)
     assert ".osm.pbf.md5" in message  # the sidecar reason
     assert "HEAD" in message  # the fallback reason
+
+
+def _fake_index(rows: list[dict[str, object]]) -> object:
+    import geopandas as gpd
+
+    return gpd.GeoDataFrame(rows, geometry="geometry")
+
+
+@pytest.mark.unit
+def test_resolve_auto_extract_rejects_partial_cover_and_takes_smallest_true_cover(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """QuackOSM's Monaco failure mode: its "smallest containing" pick covers a
+    fraction of the AOI (39% observed), and the PBF then fails NetworkLoader's
+    strict header-coverage gate. The resolver must distrust a pick whose index
+    geometry does not cover the AOI and take the smallest same-source extract
+    that truly does."""
+    import quackosm.osm_extracts as qe
+    import shapely.geometry
+
+    from ghsci.loaders.builtins import osm as osm_module
+
+    aoi = (7.383, 43.498, 7.559, 43.771)
+    partial = shapely.geometry.box(7.409, 43.484, 7.596, 43.753)  # misses W + N
+    region = shapely.geometry.box(4.1, 42.3, 7.8, 45.2)
+    continent = shapely.geometry.box(-25.0, 34.0, 46.0, 72.0)
+    monkeypatch.setattr(
+        qe,
+        "find_smallest_containing_extracts",
+        lambda *_a, **_k: [
+            _FakeExtract("Geofabrik_monaco", "https://x/mc.pbf", partial)
+        ],
+    )
+    monkeypatch.setattr(
+        qe,
+        "_get_index_for_sources",
+        lambda _source: _fake_index(
+            [
+                {
+                    "id": "Geofabrik_monaco",
+                    "name": "monaco",
+                    "file_name": "monaco",
+                    "parent": "europe",
+                    "area": partial.area,
+                    "url": "https://x/mc.pbf",
+                    "geometry": partial,
+                },
+                {
+                    "id": "Geofabrik_europe",
+                    "name": "europe",
+                    "file_name": "europe",
+                    "parent": "index",
+                    "area": continent.area,
+                    "url": "https://x/eu.pbf",
+                    "geometry": continent,
+                },
+                {
+                    "id": "Geofabrik_paca",
+                    "name": "paca",
+                    "file_name": "paca",
+                    "parent": "france",
+                    "area": region.area,
+                    "url": "https://x/paca.pbf",
+                    "geometry": region,
+                },
+            ]
+        ),
+    )
+    import httpx
+
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda *_a, **_k: httpx.Response(200, text="0" * 32 + "  paca.pbf"),
+    )
+
+    resolution = osm_module._resolve_auto_extract(aoi, "Geofabrik")
+
+    # The smallest TRUE cover — not the partial pick, not the continent.
+    assert resolution.extract_id == "Geofabrik_paca"
+    assert resolution.validator.kind == "md5"
+
+
+@pytest.mark.unit
+def test_resolve_auto_extract_trusts_a_pick_that_covers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A covering pick resolves without consulting the provider index."""
+    import httpx
+    import quackosm.osm_extracts as qe
+
+    from ghsci.loaders.builtins import osm as osm_module
+
+    _patch_extract_lookup(monkeypatch)
+
+    def _boom(_source: str) -> object:
+        raise AssertionError("index consulted despite a covering pick")
+
+    monkeypatch.setattr(qe, "_get_index_for_sources", _boom)
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda *_a, **_k: httpx.Response(200, text="0" * 32 + "  x.pbf"),
+    )
+
+    resolution = osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
+
+    assert resolution.extract_id == "Geofabrik_nord-ovest"
+
+
+@pytest.mark.unit
+def test_resolve_auto_extract_raises_when_nothing_truly_covers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import quackosm.osm_extracts as qe
+    import shapely.geometry
+
+    from ghsci.loaders.builtins import osm as osm_module
+
+    partial = shapely.geometry.box(0.0, 0.0, 0.5, 1.0)
+    monkeypatch.setattr(
+        qe,
+        "find_smallest_containing_extracts",
+        lambda *_a, **_k: [_FakeExtract("X_half", "https://x/half.pbf", partial)],
+    )
+    monkeypatch.setattr(
+        qe,
+        "_get_index_for_sources",
+        lambda _source: _fake_index(
+            [
+                {
+                    "id": "X_half",
+                    "name": "half",
+                    "file_name": "half",
+                    "parent": "index",
+                    "area": partial.area,
+                    "url": "https://x/half.pbf",
+                    "geometry": partial,
+                }
+            ]
+        ),
+    )
+
+    with pytest.raises(ValueError, match="no extract source covers"):
+        osm_module._resolve_auto_extract((0.0, 0.0, 1.0, 1.0), "X")
+
+
+def _policy_resolve(
+    tmp_path: Path,
+    aoi: tuple[float, float, float, float],
+) -> OsmExtractResolution:
+    from ghsci.loaders.builtins import osm as osm_module
+
+    return osm_module._resolve_auto_extract_for_policy(
+        aoi,
+        "Geofabrik",
+        sidecar_timeout_seconds=1.0,
+        cache_catalog_path=tmp_path / "global.sqlite",
+        cache_enabled=True,
+        source_update_mode="use_available",
+    )
+
+
+@pytest.mark.unit
+def test_pinned_extract_that_covers_is_reused_without_resolving(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.loaders.builtins import osm as osm_module
+
+    calls = 0
+
+    def _fake_resolve(*_a: object, **_k: object) -> OsmExtractResolution:
+        nonlocal calls
+        calls += 1
+        return OsmExtractResolution(
+            extract_id="Geofabrik_paca",
+            url="https://x/paca.pbf",
+            validator=OsmUpstreamValidator(kind="md5", value="0" * 32),
+            extract_bounds=(4.0, 42.0, 8.0, 45.5),
+        )
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
+    aoi = (7.383, 43.498, 7.559, 43.771)
+
+    first = _policy_resolve(tmp_path, aoi)
+    second = _policy_resolve(tmp_path, aoi)
+
+    assert calls == 1
+    assert first.extract_id == second.extract_id == "Geofabrik_paca"
+    assert second.extract_bounds == (4.0, 42.0, 8.0, 45.5)
+
+
+@pytest.mark.unit
+def test_pinned_extract_that_cannot_cover_its_aoi_is_re_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Monaco dead-end: the OSM loader succeeded and pinned the country
+    extract, network derive then failed on coverage — and use_available reused
+    the bad pin on every later run, forever. A pin whose stored bounds cannot
+    cover the AOI (or that predates bounds entirely) must repair through the
+    resolver instead of being served."""
+    from ghsci.loaders.builtins import osm as osm_module
+
+    resolutions = [
+        # What the old code pinned: no bounds recorded (legacy row).
+        OsmExtractResolution(
+            extract_id="Geofabrik_monaco",
+            url="https://x/mc.pbf",
+            validator=OsmUpstreamValidator(kind="md5", value="1" * 32),
+            extract_bounds=None,
+        ),
+        # What the strict gate resolves today.
+        OsmExtractResolution(
+            extract_id="Geofabrik_paca",
+            url="https://x/paca.pbf",
+            validator=OsmUpstreamValidator(kind="md5", value="2" * 32),
+            extract_bounds=(4.0, 42.0, 8.0, 45.5),
+        ),
+    ]
+    calls = 0
+
+    def _fake_resolve(*_a: object, **_k: object) -> OsmExtractResolution:
+        nonlocal calls
+        calls += 1
+        return resolutions[min(calls - 1, len(resolutions) - 1)]
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
+    aoi = (7.383, 43.498, 7.559, 43.771)
+
+    first = _policy_resolve(tmp_path, aoi)  # pins the legacy, boundless row
+    second = _policy_resolve(tmp_path, aoi)  # must distrust it and repair
+    third = _policy_resolve(tmp_path, aoi)  # repaired pin now served
+
+    assert (first.extract_id, second.extract_id) == (
+        "Geofabrik_monaco",
+        "Geofabrik_paca",
+    )
+    assert calls == 2
+    assert third.extract_id == "Geofabrik_paca"
 
 
 @pytest.mark.unit

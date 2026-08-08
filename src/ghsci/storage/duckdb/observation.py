@@ -22,6 +22,7 @@ from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
     coerce_json,
     fetch_all_dicts,
+    fetch_one_row,
     placeholders,
     retire_current_by_ids,
     validate_feature_ids_current,
@@ -246,15 +247,17 @@ class DuckdbObservationRepository:
         row branch hashes, with the same currency predicate (including the
         feature-currency gate) as ``list_current_observations``. Baseline
         only. Backs the indicators' cheap reuse key."""
-        row = self._con.execute(
-            "SELECT count(*), COALESCE(md5(string_agg("
-            "  o.id || ':' || o.ingestion_run_id, '|' ORDER BY o.id)), 'empty') "
-            "FROM curated.observation o "
-            "JOIN curated.feature f ON f.id = o.feature_id "
-            "WHERE o.is_current = TRUE AND f.is_current = TRUE "
-            "AND o.attribute_key = ? AND f.type_slug = ?",
-            [attribute_key, feature_type_slug],
-        ).fetchone()
+        row = fetch_one_row(
+            self._con.execute(
+                "SELECT count(*), COALESCE(md5(string_agg("
+                "  o.id || ':' || o.ingestion_run_id, '|' ORDER BY o.id)), 'empty') "
+                "FROM curated.observation o "
+                "JOIN curated.feature f ON f.id = o.feature_id "
+                "WHERE o.is_current = TRUE AND f.is_current = TRUE "
+                "AND o.attribute_key = ? AND f.type_slug = ?",
+                [attribute_key, feature_type_slug],
+            )
+        )
         return f"{row[0]}|{row[1]}"
 
     def digest_current_values(
@@ -269,16 +272,18 @@ class DuckdbObservationRepository:
         ``list_current_values``'s baseline predicate (feature-currency gate,
         optional NULL filter). NULL kept distinct from 0.0."""
         null_filter = "" if include_nulls else " AND o.value_numeric IS NOT NULL"
-        row = self._con.execute(
-            "SELECT count(*), COALESCE(md5(string_agg("
-            "  o.feature_id || ':' || COALESCE(CAST(o.value_numeric AS VARCHAR),"
-            "    'null'), '|' ORDER BY o.feature_id)), 'empty') "
-            "FROM curated.observation o "
-            "JOIN curated.feature f ON f.id = o.feature_id "
-            "WHERE o.is_current = TRUE AND f.is_current = TRUE "
-            f"AND o.attribute_key = ? AND f.type_slug = ?{null_filter}",
-            [attribute_key, feature_type_slug],
-        ).fetchone()
+        row = fetch_one_row(
+            self._con.execute(
+                "SELECT count(*), COALESCE(md5(string_agg("
+                "  o.feature_id || ':' || COALESCE(CAST(o.value_numeric AS VARCHAR),"
+                "    'null'), '|' ORDER BY o.feature_id)), 'empty') "
+                "FROM curated.observation o "
+                "JOIN curated.feature f ON f.id = o.feature_id "
+                "WHERE o.is_current = TRUE AND f.is_current = TRUE "
+                f"AND o.attribute_key = ? AND f.type_slug = ?{null_filter}",
+                [attribute_key, feature_type_slug],
+            )
+        )
         return f"{row[0]}|{row[1]}"
 
     def list_current_observations(
