@@ -2,6 +2,7 @@
 	// Password login, then the §4.9 TOTP challenge for administrators. Errors
 	// render in-page — the 401 middleware excludes /auth/* so a wrong password
 	// does not bounce us away mid-attempt.
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '$lib/api/client';
@@ -19,6 +20,33 @@
 	let step = $state<'password' | 'totp'>('password');
 	let error = $state<string | null>(null);
 	let busy = $state(false);
+
+	// Enrollment material, shown exactly once when this administrator has no
+	// authenticator yet (§4.9). `null` means "already enrolled — just verify".
+	let enrollSecret = $state<string | null>(null);
+	let recoveryCodes = $state<string[]>([]);
+
+	// Arriving already mid-challenge — e.g. straight from accepting an invite,
+	// which leaves a pending_mfa session in the cookie jar. Skip the password
+	// step rather than making the user retype what they just set.
+	onMount(() => {
+		if (authStore.phase === 'pending_mfa') void beginTotp();
+	});
+
+	/** Entering the TOTP step: try to enroll. 200 = this admin has no
+	 *  authenticator yet, so show the secret + recovery codes; 409 = already
+	 *  confirmed, so go straight to code entry. */
+	async function beginTotp() {
+		step = 'totp';
+		const { data, response } = await api.POST('/api/v1/auth/totp/enroll');
+		if (response.status === 200 && data) {
+			// The provisioning URI carries the shared secret; surfacing it as text
+			// (rather than pulling in a QR dependency) keeps this to zero new
+			// packages — every authenticator app accepts manual entry.
+			enrollSecret = new URL(data.provisioning_uri).searchParams.get('secret');
+			recoveryCodes = data.recovery_codes;
+		}
+	}
 
 	function nextTarget(): string {
 		const next = page.url.searchParams.get('next');
@@ -39,7 +67,7 @@
 		}
 		authStore.setUser(data);
 		if (data.mfa_required) {
-			step = 'totp';
+			await beginTotp();
 			return;
 		}
 		await goto(nextTarget());
@@ -91,6 +119,25 @@
 			<Button type="submit" class="w-full" disabled={busy}>Sign in</Button>
 		</form>
 	{:else}
+		{#if enrollSecret}
+			<!-- First sign-in for this administrator: the authenticator secret and
+				 recovery codes are shown exactly once (§4.9). -->
+			<div class="space-y-3 rounded-md border p-3">
+				<p class="text-sm font-medium">Set up your authenticator</p>
+				<p class="text-muted-foreground text-xs">
+					Add this key to your authenticator app, then enter the 6-digit code it shows.
+				</p>
+				<code class="bg-muted block rounded px-2 py-1 font-mono text-xs break-all">
+					{enrollSecret}
+				</code>
+				{#if recoveryCodes.length}
+					<p class="text-xs font-medium">Recovery codes — save these now, shown once:</p>
+					<code class="bg-muted block rounded px-2 py-1 font-mono text-xs break-all">
+						{recoveryCodes.join('  ')}
+					</code>
+				{/if}
+			</div>
+		{/if}
 		<form class="space-y-4" onsubmit={submitTotp}>
 			{#if useRecovery}
 				<div class="space-y-2">
