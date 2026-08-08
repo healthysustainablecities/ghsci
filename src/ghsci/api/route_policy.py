@@ -45,12 +45,34 @@ class RoutePolicy(Enum):
     LEGACY_PUBLIC = "legacy_public"
 
 
+#: Which dependency callable (by name) implements each policy class. The
+#: structural test verifies the route's dependant tree agrees: a class listed
+#: here must carry its dependency; PUBLIC/LEGACY_PUBLIC must carry none of
+#: them. OPTIONAL_SESSION is unconstrained (its dependency never rejects).
+POLICY_DEPENDENCIES: Final[dict[RoutePolicy, str]] = {
+    RoutePolicy.SESSION_ANY: "current_identity_any",
+    RoutePolicy.MFA_CHALLENGE: "current_identity_pending",
+    RoutePolicy.AUTHENTICATED: "current_user",
+    RoutePolicy.ADMIN: "require_admin",
+    RoutePolicy.PROJECT_READ: "require_session",
+    RoutePolicy.PROJECT_WRITE: "require_session",
+    RoutePolicy.SYSTEM_ADMIN: "require_admin",
+}
+
 #: (method, path template) → policy. One entry per operation; the structural
 #: test fails on a missing, stale or duplicate entry and on a policy that
 #: conflicts with the dependencies actually attached to the route.
 ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/health", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/ready", RoutePolicy.PUBLIC),
+    ("POST", "/api/v1/auth/login", RoutePolicy.PUBLIC),
+    ("POST", "/api/v1/auth/logout", RoutePolicy.OPTIONAL_SESSION),
+    ("GET", "/api/v1/auth/me", RoutePolicy.SESSION_ANY),
+    ("POST", "/api/v1/auth/invites/probe", RoutePolicy.PUBLIC),
+    ("POST", "/api/v1/auth/invites/accept", RoutePolicy.PUBLIC),
+    ("POST", "/api/v1/auth/password", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/auth/totp/enroll", RoutePolicy.MFA_CHALLENGE),
+    ("POST", "/api/v1/auth/totp/verify", RoutePolicy.MFA_CHALLENGE),
     ("GET", "/api/v1/catalog/enums", RoutePolicy.LEGACY_PUBLIC),
     ("GET", "/api/v1/catalog/gtfs-feeds", RoutePolicy.LEGACY_PUBLIC),
     ("GET", "/api/v1/catalog/loaders", RoutePolicy.LEGACY_PUBLIC),

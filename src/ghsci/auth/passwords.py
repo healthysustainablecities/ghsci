@@ -45,11 +45,10 @@ _ACQUIRE_TIMEOUT_S = 5.0
 def _blocklist() -> frozenset[str]:
     """The vendored §4.8 blocklist, casefolded, loaded once per process."""
 
-    text = (
-        resources.files("ghsci.auth")
-        .joinpath("data/common-passwords.txt")
-        .read_text(encoding="utf-8", errors="replace")
+    raw = (
+        resources.files("ghsci.auth").joinpath("data/common-passwords.txt").read_bytes()
     )
+    text = raw.decode("utf-8", errors="replace")
     return frozenset(line.strip().casefold() for line in text.splitlines() if line)
 
 

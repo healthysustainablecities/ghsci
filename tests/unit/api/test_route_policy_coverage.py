@@ -9,12 +9,15 @@ assertion so the message names the offending operation:
 - **missing** — a route shipped without a policy entry;
 - **stale** — the registry names an operation that no longer exists;
 - **duplicate** — two entries claim the same (method, path);
-- **conflict** — the declared policy disagrees with the attached dependencies
-  (a public route carrying ``require_session``, or — from phase 2 — a
-  protected route missing it).
+- **conflict** — the declared policy disagrees with the attached
+  dependencies (a public route carrying a session dependency, or a
+  protected class missing the dependency ``POLICY_DEPENDENCIES`` names
+  for it).
 
-The walk goes through the live app's routing table, not ``openapi.json``, so
-``include_in_schema=False`` routes cannot hide from it.
+The walk goes over the **canonical enforced app** (the §4.0 documentation
+factory) so the auth surface is present, and through the live routing table
+rather than ``openapi.json``, so ``include_in_schema=False`` routes cannot
+hide from it.
 """
 
 from __future__ import annotations
@@ -26,34 +29,33 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
-from ghsci.api import create_app
-from ghsci.api.route_policy import ROUTE_POLICIES, RoutePolicy
-from tests._support.duckdb_backend import duckdb_backend
+from ghsci.api.docs_app import build_documentation_app
+from ghsci.api.route_policy import (
+    POLICY_DEPENDENCIES,
+    ROUTE_POLICIES,
+    RoutePolicy,
+)
 
 pytestmark = pytest.mark.unit
 
-#: Dependency callables that mean "this route authenticates" — matched by name
-#: so the check works before ghsci.api.auth_dependencies exists (phase 1) and
-#: keeps working after.
-_AUTH_DEPENDENCY_NAMES = frozenset({"require_session", "require_admin"})
+#: Dependency callables that gate a session. A PUBLIC / LEGACY_PUBLIC route
+#: must carry none of these; each protected class must carry its own.
+_SESSION_GATES = frozenset(POLICY_DEPENDENCIES.values())
 
-#: Policies whose routes must NOT authenticate. Everything else must, once the
-#: auth dependencies exist; LEGACY_PUBLIC is the phase-0/1 transitional state.
 _UNAUTHENTICATED_POLICIES = frozenset({RoutePolicy.PUBLIC, RoutePolicy.LEGACY_PUBLIC})
 
 
 @pytest.fixture(scope="module")
 def app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[FastAPI]:
-    with duckdb_backend(tmp_path_factory.mktemp("db")) as backend:
-        yield create_app(backend)
+    yield build_documentation_app(tmp_path_factory.mktemp("docs-app"))
 
 
 def _iter_operations(app: FastAPI) -> Iterator[tuple[str, str, APIRoute]]:
     """Yield (method, path, route) for every /api/v1 operation on the app.
 
-    FastAPI 0.141 keeps included routers as lazy ``_IncludedRouter`` entries on
-    ``app.routes``; their ``original_router`` holds the real ``APIRoute``s.
-    Matched via ``getattr`` rather than the private class.
+    FastAPI 0.141 keeps included routers as lazy ``_IncludedRouter`` entries
+    on ``app.routes``; their ``original_router`` holds the real
+    ``APIRoute``s. Matched via ``getattr`` rather than the private class.
     """
     for entry in app.routes:
         inner = getattr(entry, "original_router", None)
@@ -102,26 +104,30 @@ def test_policies_agree_with_attached_dependencies(app: FastAPI) -> None:
     conflicts: list[str] = []
     for method, path, route in _iter_operations(app):
         policy = policy_by_op[(method, path)]
-        auth_deps = _dependency_names(route) & _AUTH_DEPENDENCY_NAMES
-        if policy in _UNAUTHENTICATED_POLICIES and auth_deps:
+        gates = _dependency_names(route) & _SESSION_GATES
+        if policy in _UNAUTHENTICATED_POLICIES and gates:
             conflicts.append(
-                f"{method} {path}: declared {policy.value} but carries {auth_deps}"
+                f"{method} {path}: declared {policy.value} but carries {gates}"
             )
-        if policy not in _UNAUTHENTICATED_POLICIES and not auth_deps:
+        expected = POLICY_DEPENDENCIES.get(policy)
+        if expected is not None and expected not in gates:
             conflicts.append(
-                f"{method} {path}: declared {policy.value} but no auth dependency"
+                f"{method} {path}: declared {policy.value} but its gate "
+                f"{expected!r} is not attached (found {gates or 'none'})"
             )
     assert not conflicts, "policy/dependency conflicts:\n" + "\n".join(conflicts)
 
 
 def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
-    """PUBLIC is a closed list; growth is a reviewed decision, not a drive-by.
+    """PUBLIC is a closed list; growth is a reviewed decision, not a
+    drive-by. LEGACY_PUBLIC is transitional and tracked separately — phase 2
+    asserts it is extinct."""
 
-    LEGACY_PUBLIC is transitional and tracked separately — phase 2 asserts it
-    is extinct.
-    """
     public = sorted((m, p) for m, p, pol in ROUTE_POLICIES if pol is RoutePolicy.PUBLIC)
     assert public == [
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/ready"),
+        ("POST", "/api/v1/auth/invites/accept"),
+        ("POST", "/api/v1/auth/invites/probe"),
+        ("POST", "/api/v1/auth/login"),
     ]

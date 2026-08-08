@@ -4,6 +4,174 @@
  */
 
 export interface paths {
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login */
+        post: operations["login_api_v1_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout
+         * @description Idempotent (§9.4): no valid session still answers 204 + a cleared
+         *     cookie.
+         */
+        post: operations["logout_api_v1_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Me
+         * @description The SPA's session probe — cheap, 401-never-redirect, and accepts a
+         *     ``pending_mfa`` session so a refresh mid-challenge can resume (§9.4).
+         */
+        get: operations["me_api_v1_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/invites/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Probe Invite
+         * @description Validate a token (arriving from the URL fragment via POST — §4.5) and
+         *     set the one-time invite-flow cookie that later carries the association
+         *     into an OAuth start without a token in any URL.
+         */
+        post: operations["probe_invite_api_v1_auth_invites_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/invites/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Invite
+         * @description Create the account — or, for an existing account, reset its password
+         *     (§4.5 recovery) — then establish a session. One transaction; the invite
+         *     can be redeemed exactly once.
+         */
+        post: operations["accept_invite_api_v1_auth_invites_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Password
+         * @description Active session only; rotates it and revokes every other one (§9.4).
+         *     ``current_password`` is required iff a hash exists — an OAuth-only user
+         *     sets their first password without one.
+         */
+        post: operations["change_password_api_v1_auth_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/totp/enroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Totp Enroll
+         * @description Provisioning URI + recovery codes, exactly once, ``no-store`` (§4.9).
+         *     Re-enrolling before confirmation replaces the secret (fresh QR); after
+         *     confirmation it is a 409 — recovery is an admin re-invite.
+         */
+        post: operations["totp_enroll_api_v1_auth_totp_enroll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/totp/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Totp Verify
+         * @description Complete an admin login (``pending_mfa`` → rotated active session), or
+         *     refresh the recent-MFA window on an already-active session (§4.9).
+         */
+        post: operations["totp_verify_api_v1_auth_totp_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/workflow-state": {
         parameters: {
             query?: never;
@@ -1150,6 +1318,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AcceptRequest */
+        AcceptRequest: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
+        };
         /**
          * AdmissionState
          * @description ``GET /system/admission`` — the deploy drain's view of this process.
@@ -1906,6 +2081,16 @@ export interface components {
             data_state: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             last_run?: components["schemas"]["LastRun"] | null;
         };
+        /** LoginRequest */
+        LoginRequest: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Password */
+            password: string;
+        };
         /** PageEnvelope[IncidentResponse] */
         PageEnvelope_IncidentResponse_: {
             /** Items */
@@ -1929,6 +2114,13 @@ export interface components {
              * @description Optional; backends that cannot compute cheaply omit. The frontend treats it as a hint, not a contract.
              */
             total_estimate?: number | null;
+        };
+        /** PasswordChangeRequest */
+        PasswordChangeRequest: {
+            /** Current Password */
+            current_password?: string | null;
+            /** New Password */
+            new_password: string;
         };
         /** PhaseSummary */
         PhaseSummary: {
@@ -2013,6 +2205,25 @@ export interface components {
             region: {
                 [key: string]: unknown;
             };
+        };
+        /** ProbeRequest */
+        ProbeRequest: {
+            /** Token */
+            token: string;
+        };
+        /** ProbeResponse */
+        ProbeResponse: {
+            /** Email */
+            email: string;
+            /** Role */
+            role: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Existing Account */
+            existing_account: boolean;
         };
         /**
          * ProjectSummary
@@ -2207,6 +2418,46 @@ export interface components {
             warnings: string[];
         };
         /**
+         * TaskPerformanceMetrics
+         * @description Versioned metrics persisted with one terminal workflow task.
+         */
+        TaskPerformanceMetrics: {
+            /**
+             * Schema Version
+             * @default 2
+             */
+            schema_version: number;
+            /** Wall Seconds */
+            wall_seconds: number;
+            /** Phases */
+            phases?: {
+                [key: string]: number;
+            };
+            /**
+             * Db Wait Seconds
+             * @default 0
+             */
+            db_wait_seconds: number;
+            /**
+             * Db Execute Seconds
+             * @default 0
+             */
+            db_execute_seconds: number;
+            /**
+             * Db Statement Count
+             * @default 0
+             */
+            db_statement_count: number;
+            /** Counters */
+            counters?: {
+                [key: string]: number;
+            };
+            /** Memory */
+            memory?: {
+                [key: string]: number;
+            };
+        };
+        /**
          * TaskSummary
          * @description One durable task row for the on-demand workflow detail view.
          */
@@ -2234,6 +2485,7 @@ export interface components {
             completed_at?: string | null;
             /** Error */
             error?: string | null;
+            performance_json?: components["schemas"]["TaskPerformanceMetrics"] | null;
         };
         /**
          * TimeOfDayWindow
@@ -2262,6 +2514,20 @@ export interface components {
             /** End */
             end: string;
         };
+        /** TotpEnrollResponse */
+        TotpEnrollResponse: {
+            /** Provisioning Uri */
+            provisioning_uri: string;
+            /** Recovery Codes */
+            recovery_codes: string[];
+        };
+        /** TotpVerifyRequest */
+        TotpVerifyRequest: {
+            /** Code */
+            code?: string | null;
+            /** Recovery Code */
+            recovery_code?: string | null;
+        };
         /**
          * UploadProfileInfo
          * @description Read-only profile shape returned to the browser — `accept` is the HTML
@@ -2283,6 +2549,25 @@ export interface components {
             size_bytes: number;
             /** Kind */
             kind: string;
+        };
+        /** UserOut */
+        UserOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string | null;
+            /** Role */
+            role: string;
+            /**
+             * Mfa Required
+             * @default false
+             */
+            mfa_required: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -2329,6 +2614,227 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    login_api_v1_auth_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_api_v1_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    me_api_v1_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+        };
+    };
+    probe_invite_api_v1_auth_invites_probe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_invite_api_v1_auth_invites_accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_password_api_v1_auth_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    totp_enroll_api_v1_auth_totp_enroll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollResponse"];
+                };
+            };
+        };
+    };
+    totp_verify_api_v1_auth_totp_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_project_workflow_state_api_v1_projects__project_id__workflow_state_get: {
         parameters: {
             query?: never;
