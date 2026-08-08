@@ -169,6 +169,9 @@ def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
 
     public = sorted((m, p) for m, p, pol in ROUTE_POLICIES if pol is RoutePolicy.PUBLIC)
     assert public == [
+        ("GET", "/api/v1/auth/oauth/{provider}/callback"),
+        ("GET", "/api/v1/auth/oauth/{provider}/start"),
+        ("GET", "/api/v1/auth/providers"),
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/ready"),
         ("POST", "/api/v1/auth/invites/accept"),

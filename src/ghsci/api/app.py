@@ -95,6 +95,7 @@ from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
 from ghsci.auth.activation import check_startup_invariants, check_store_marker
+from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter
 from ghsci.auth.sessions import SessionService
@@ -426,6 +427,13 @@ def create_app(
                 "create_app: auth.mode != 'disabled' requires secret_key and "
                 "totp_encryption_keys"
             )
+        # A provider needs BOTH credentials and public_base_url to be usable:
+        # redirect_uri comes from config and must match the registered value
+        # byte-for-byte (§4.4). A half-configured provider is treated as
+        # absent rather than offered and then failing at the callback.
+        oauth_service = OAuthService(auth) if auth.public_base_url else None
+        if oauth_service is not None and not oauth_service.configured_providers():
+            oauth_service = None
         app.state.auth_runtime = AuthRuntime(
             settings=auth,
             store=auth_store,
@@ -440,6 +448,7 @@ def create_app(
                 max_failures=auth.login_rate_limit_source_attempts,
                 window_s=auth.login_rate_limit_window_s,
             ),
+            oauth=oauth_service,
         )
         app.add_middleware(
             OriginGuardMiddleware,

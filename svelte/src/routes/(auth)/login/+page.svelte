@@ -11,6 +11,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import ProviderButtons from '$lib/components/auth/ProviderButtons.svelte';
 
 	let email = $state('');
 	let password = $state('');
@@ -118,6 +119,7 @@
 			</div>
 			<Button type="submit" class="w-full" disabled={busy}>Sign in</Button>
 		</form>
+		<ProviderButtons next={nextTarget()} />
 	{:else}
 		{#if enrollSecret}
 			<!-- First sign-in for this administrator: the authenticator secret and

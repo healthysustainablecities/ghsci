@@ -29,6 +29,7 @@ from ghsci.api.auth_errors import (
     NotPermittedProblem,
     ProjectApisUnavailableProblem,
 )
+from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter
 from ghsci.auth.sessions import SessionService, utcnow
@@ -56,6 +57,9 @@ class AuthRuntime:
     passwords: PasswordService
     limiter_account: LoginRateLimiter
     limiter_source: LoginRateLimiter
+    #: ``None`` when no provider is fully configured — the OAuth routes then
+    #: answer 503 and /auth/providers reports an empty list (§4.6a).
+    oauth: OAuthService | None = None
 
 
 @dataclass(frozen=True)
