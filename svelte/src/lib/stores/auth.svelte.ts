@@ -1,0 +1,75 @@
+// The client-side authentication surface (21_MULTI_USER.md §2.5, §9.3).
+//
+// Deliberately tiny: the session lives in an HttpOnly cookie the browser
+// attaches on its own, so there is no token for JavaScript to hold. This store
+// only mirrors "who am I" for the UI, and owns the identity-generation counter
+// that makes a late response from user A unable to populate user B's view after
+// a sign-out/sign-in on the same tab.
+//
+// NO import-time fetch: the constructor must not probe `/me` (an unauthenticated
+// GET fired before the app decides what to do). The root layout calls
+// `hydrate()` once the app is mounted.
+
+import { api } from '$lib/api/client';
+
+// Mirrors the API's UserOut. `role` is a plain string (the server is the
+// authority on privilege; the UI only reads it for presentation and the
+// admin-link hint), so it stays `string` to match the generated schema.
+export type AuthUser = {
+	id: string;
+	email: string;
+	display_name: string | null;
+	role: string;
+	mfa_required: boolean;
+};
+
+export type AuthPhase = 'unknown' | 'anonymous' | 'pending_mfa' | 'authenticated';
+
+class AuthStore {
+	/** `unknown` until the first `/me` resolves; drives the app's boot gate. */
+	phase = $state<AuthPhase>('unknown');
+	user = $state<AuthUser | null>(null);
+
+	/** Bumped on every identity change. A fetch started under one generation
+	 *  whose response arrives after the generation moved on is discarded — the
+	 *  cross-identity late-response guard the review asked for. */
+	private generation = 0;
+
+	get isAdmin(): boolean {
+		return this.user?.role === 'admin';
+	}
+
+	/** Resolve the current session. Safe to call repeatedly (visibility change,
+	 *  periodic revalidation). A 401 is the anonymous transition, never a
+	 *  redirect — the client middleware excludes `/auth/*` from its redirect. */
+	async hydrate(): Promise<void> {
+		const gen = ++this.generation;
+		const { data, response } = await api.GET('/api/v1/auth/me');
+		if (gen !== this.generation) return; // superseded by a newer identity change
+		if (response.status === 401 || !data) {
+			this.user = null;
+			this.phase = 'anonymous';
+			return;
+		}
+		this.user = data as AuthUser;
+		this.phase = data.mfa_required ? 'pending_mfa' : 'authenticated';
+	}
+
+	/** Called after a successful login/accept/verify so the UI updates without a
+	 *  round-trip; still bumps the generation so stale fetches drop. */
+	setUser(user: AuthUser): void {
+		this.generation++;
+		this.user = user;
+		this.phase = user.mfa_required ? 'pending_mfa' : 'authenticated';
+	}
+
+	/** Local sign-out state; the cookie is cleared by the server on
+	 *  `POST /auth/logout`. */
+	clear(): void {
+		this.generation++;
+		this.user = null;
+		this.phase = 'anonymous';
+	}
+}
+
+export const authStore = new AuthStore();

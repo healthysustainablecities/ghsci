@@ -16,6 +16,7 @@
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '$lib/api/workflow';
 	import HelpMenu from '$lib/components/nav/HelpMenu.svelte';
+	import AccountMenu from '$lib/components/nav/AccountMenu.svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { projectPath, projectRouteOf } from '$lib/nav/paths';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -215,5 +216,6 @@
 			</a>
 		{/if}
 		<HelpMenu />
+		<AccountMenu />
 	</div>
 </header>
