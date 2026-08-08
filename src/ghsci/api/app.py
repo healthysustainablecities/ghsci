@@ -234,10 +234,12 @@ def create_app(
         # `/docs/oauth2-redirect` along with `docs_url`.
         docs_url="/docs" if enable_docs else None,
         redoc_url="/redoc" if enable_docs else None,
-        # App-wide: every mutating request takes a shared maintenance lease so a
-        # factory reset's exclusive lease drains + blocks them (new mutations → 503).
-        # Reads and the factory-reset route itself are exempted inside the dependency.
-        dependencies=[Depends(require_shared_maintenance_lease)],
+        # NEVER add dependencies=[...] here: app.frontend() builds a
+        # _FrontendRouteGroup that inherits the app router's dependency list and
+        # solves it on every match — an app-wide auth dependency would gate the
+        # SPA shell itself and make /login unreachable (21_MULTI_USER.md §4.1).
+        # Cross-cutting dependencies attach per-router at the include_router
+        # calls below.
     )
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
@@ -378,25 +380,34 @@ def create_app(
     app.add_exception_handler(StorageError, storage_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
-    app.include_router(workflow_router)
-    app.include_router(workflow_runs_router)
+    # Every mutating request on these routers takes a shared maintenance lease so
+    # a factory reset's exclusive lease drains + blocks them (new mutations → 503).
+    # Reads and the factory-reset route itself are exempted inside the dependency.
+    # Per-router rather than FastAPI(dependencies=...) so the SPA/static routes
+    # never solve it (§4.1 above); phase 2 prepends require_session to this list,
+    # in that order, so an unauthenticated mutating request is 401'd before it
+    # ever takes a lease. health_router stays bare — it must answer while a
+    # reset holds the exclusive lease.
+    protected = [Depends(require_shared_maintenance_lease)]
+    app.include_router(workflow_router, dependencies=protected)
+    app.include_router(workflow_runs_router, dependencies=protected)
     app.include_router(health_router)
-    app.include_router(projects_router)
-    app.include_router(regions_router)
-    app.include_router(project_regions_router)
-    app.include_router(run_incidents_router)
-    app.include_router(project_incidents_router)
-    app.include_router(incidents_router)
-    app.include_router(catalog_router)
-    app.include_router(config_router)
-    app.include_router(gtfs_router)
-    app.include_router(uploads_router)
-    app.include_router(indicators_router)
-    app.include_router(indicator_results_router)
-    app.include_router(assets_router)
-    app.include_router(analysis_router)
-    app.include_router(layers_router)
-    app.include_router(system_router)
+    app.include_router(projects_router, dependencies=protected)
+    app.include_router(regions_router, dependencies=protected)
+    app.include_router(project_regions_router, dependencies=protected)
+    app.include_router(run_incidents_router, dependencies=protected)
+    app.include_router(project_incidents_router, dependencies=protected)
+    app.include_router(incidents_router, dependencies=protected)
+    app.include_router(catalog_router, dependencies=protected)
+    app.include_router(config_router, dependencies=protected)
+    app.include_router(gtfs_router, dependencies=protected)
+    app.include_router(uploads_router, dependencies=protected)
+    app.include_router(indicators_router, dependencies=protected)
+    app.include_router(indicator_results_router, dependencies=protected)
+    app.include_router(assets_router, dependencies=protected)
+    app.include_router(analysis_router, dependencies=protected)
+    app.include_router(layers_router, dependencies=protected)
+    app.include_router(system_router, dependencies=protected)
 
     # KEEP LAST among normal routes. Any router included below this point would be
     # shadowed by the catch-all, which matches every unclaimed /api path.

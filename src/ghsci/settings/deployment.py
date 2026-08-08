@@ -406,6 +406,24 @@ class GtfsSettings(BaseModel):
     transitland_api_key: str | None = None
 
 
+class AuthSettings(BaseModel):
+    """Multi-user authentication (docs/architecture/21_MULTI_USER.md).
+
+    ``mode`` is deliberately a tristate, not a boolean (§4.0): ``disabled`` is
+    today's shared single-workspace behaviour with the auth routers unmounted;
+    ``bootstrap`` exists only for the cutover maintenance window (auth surfaces
+    live, project APIs answer 503); ``enforced`` requires a session and
+    ownership everywhere. Production reaches ``enforced`` only through
+    ``python -m ghsci.auth.activate`` — the startup sentinel check is symmetric,
+    so editing this value cannot skip the cutover validations. Phase 1 adds the
+    secret/TTL/provider fields beside it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["disabled", "bootstrap", "enforced"] = "disabled"
+
+
 class SpatialServingSettings(BaseModel):
     """Build-once spatial serving artifacts."""
 
@@ -442,6 +460,7 @@ class DeploymentConfig(BaseSettings):
     geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
     gtfs: GtfsSettings = Field(default_factory=GtfsSettings)
+    auth: AuthSettings = Field(default_factory=AuthSettings)
     spatial_serving: SpatialServingSettings = Field(
         default_factory=SpatialServingSettings
     )
