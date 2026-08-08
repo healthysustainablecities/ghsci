@@ -31,6 +31,7 @@ from fastapi.routing import APIRoute
 
 from ghsci.api.docs_app import build_documentation_app
 from ghsci.api.route_policy import (
+    _ALL_GATES,
     POLICY_DEPENDENCIES,
     ROUTE_POLICIES,
     RoutePolicy,
@@ -38,11 +39,14 @@ from ghsci.api.route_policy import (
 
 pytestmark = pytest.mark.unit
 
-#: Dependency callables that gate a session. A PUBLIC / LEGACY_PUBLIC route
-#: must carry none of these; each protected class must carry its own.
-_SESSION_GATES = frozenset(POLICY_DEPENDENCIES.values())
-
 _UNAUTHENTICATED_POLICIES = frozenset({RoutePolicy.PUBLIC, RoutePolicy.LEGACY_PUBLIC})
+
+#: The one project route that cannot carry the ownership gate (§5.1): the
+#: create path must NOT 404 an absent project, so it enforces ownership
+#: in-body instead. The gate check is waived here — and only here — because a
+#: gate would break creation. A test in ``test_project_isolation`` verifies the
+#: in-body enforcement behaviourally.
+_IN_BODY_OWNERSHIP = frozenset({("PUT", "/api/v1/projects/{project_id}/draft")})
 
 
 @pytest.fixture(scope="module")
@@ -50,27 +54,41 @@ def app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[FastAPI]:
     yield build_documentation_app(tmp_path_factory.mktemp("docs-app"))
 
 
-def _iter_operations(app: FastAPI) -> Iterator[tuple[str, str, APIRoute]]:
-    """Yield (method, path, route) for every /api/v1 operation on the app.
+def _iter_operations(
+    app: FastAPI,
+) -> Iterator[tuple[str, str, APIRoute, frozenset[str]]]:
+    """Yield (method, path, route, gate_names) for every /api/v1 operation.
 
     FastAPI 0.141 keeps included routers as lazy ``_IncludedRouter`` entries
-    on ``app.routes``; their ``original_router`` holds the real
-    ``APIRoute``s. Matched via ``getattr`` rather than the private class.
+    on ``app.routes``; their ``original_router`` holds the real ``APIRoute``s
+    and the **router-level** dependencies (from ``include_router(...,
+    dependencies=[...])``) live on ``include_context.dependencies`` — NOT in
+    each route's own ``dependant`` tree. Both must be inspected, or a
+    router-level guard reads as absent.
     """
     for entry in app.routes:
         inner = getattr(entry, "original_router", None)
-        routes = inner.routes if inner is not None else [entry]
-        for route in routes:
+        if inner is None:
+            if isinstance(entry, APIRoute) and entry.path.startswith("/api/v1"):
+                names = _route_dependency_names(entry)
+                for method in sorted(entry.methods - {"HEAD", "OPTIONS"}):
+                    yield method, entry.path, entry, names
+            continue
+        context = getattr(entry, "include_context", None)
+        router_names = _include_dependency_names(context)
+        for route in inner.routes:
             if not isinstance(route, APIRoute):
                 continue
             if not route.path.startswith("/api/v1"):
                 continue
+            names = _route_dependency_names(route) | router_names
             for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
-                yield method, route.path, route
+                yield method, route.path, route, names
 
 
-def _dependency_names(route: APIRoute) -> frozenset[str]:
-    """Names of every dependency callable in the route's solved tree."""
+def _route_dependency_names(route: APIRoute) -> frozenset[str]:
+    """Names of every dependency callable in the route's own solved tree
+    (per-route decorator dependencies + parameter dependencies)."""
     names: set[str] = set()
     stack = [route.dependant]
     while stack:
@@ -82,8 +100,20 @@ def _dependency_names(route: APIRoute) -> frozenset[str]:
     return frozenset(names)
 
 
+def _include_dependency_names(context: object) -> frozenset[str]:
+    """Router-level dependency names from an ``_IncludedRouter``'s context."""
+    if context is None:
+        return frozenset()
+    names: set[str] = set()
+    for dep in getattr(context, "dependencies", []) or []:
+        call = getattr(dep, "dependency", None)
+        if call is not None:
+            names.add(getattr(call, "__name__", repr(call)))
+    return frozenset(names)
+
+
 def test_every_operation_has_exactly_one_policy(app: FastAPI) -> None:
-    live = {(m, p) for m, p, _ in _iter_operations(app)}
+    live = {(m, p) for m, p, _, _ in _iter_operations(app)}
     registered = [(m, p) for m, p, _ in ROUTE_POLICIES]
 
     duplicates = [op for op, n in Counter(registered).items() if n > 1]
@@ -102,20 +132,34 @@ def test_every_operation_has_exactly_one_policy(app: FastAPI) -> None:
 def test_policies_agree_with_attached_dependencies(app: FastAPI) -> None:
     policy_by_op = {(m, p): pol for m, p, pol in ROUTE_POLICIES}
     conflicts: list[str] = []
-    for method, path, route in _iter_operations(app):
+    for method, path, _route, dep_names in _iter_operations(app):
         policy = policy_by_op[(method, path)]
-        gates = _dependency_names(route) & _SESSION_GATES
+        gates = dep_names & _ALL_GATES
         if policy in _UNAUTHENTICATED_POLICIES and gates:
             conflicts.append(
                 f"{method} {path}: declared {policy.value} but carries {gates}"
             )
-        expected = POLICY_DEPENDENCIES.get(policy)
-        if expected is not None and expected not in gates:
+        acceptable = POLICY_DEPENDENCIES.get(policy)
+        if (
+            acceptable is not None
+            and (method, path) not in _IN_BODY_OWNERSHIP
+            and not (gates & acceptable)
+        ):
             conflicts.append(
-                f"{method} {path}: declared {policy.value} but its gate "
-                f"{expected!r} is not attached (found {gates or 'none'})"
+                f"{method} {path}: declared {policy.value} but none of its "
+                f"gates {set(acceptable)} is attached (found {gates or 'none'})"
             )
     assert not conflicts, "policy/dependency conflicts:\n" + "\n".join(conflicts)
+
+
+def test_no_legacy_public_survives_phase_2() -> None:
+    """The phase 2 gate: every route is reclassified into a real policy; the
+    transitional ``LEGACY_PUBLIC`` marker must be extinct in the registry."""
+
+    legacy = [
+        (m, p) for m, p, pol in ROUTE_POLICIES if pol is RoutePolicy.LEGACY_PUBLIC
+    ]
+    assert not legacy, f"still LEGACY_PUBLIC (reclassify in §5.1a): {legacy}"
 
 
 def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
@@ -131,3 +175,14 @@ def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
         ("POST", "/api/v1/auth/invites/probe"),
         ("POST", "/api/v1/auth/login"),
     ]
+
+
+def test_admin_routes_are_classified(app: FastAPI) -> None:
+    """The admin router's routes each carry an ADMIN policy entry — added when
+    the router mounts (PR 2), so it cannot slip in unclassified."""
+
+    admin_ops = sorted((m, p) for m, p, _, _ in _iter_operations(app) if "/admin/" in p)
+    assert admin_ops  # the router mounted
+    policy_by_op = {(m, p): pol for m, p, pol in ROUTE_POLICIES}
+    for op in admin_ops:
+        assert policy_by_op[op] is RoutePolicy.ADMIN, op

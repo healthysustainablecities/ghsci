@@ -38,6 +38,9 @@ class RoutePolicy(Enum):
     PROJECT_READ = "project_read"
     #: Project owner, via AuthorizedProjectDep("write").
     PROJECT_WRITE = "project_write"
+    #: Owner of the project an indirect resource (incident/run/workflow-run)
+    #: belongs to, resolved through a typed dependency.
+    INDIRECT_OWNER = "indirect_owner"
     #: Administrator; the /system surface (factory reset et al.).
     SYSTEM_ADMIN = "system_admin"
     #: Pre-auth behaviour, awaiting phase 2 reclassification. Must not survive
@@ -45,19 +48,37 @@ class RoutePolicy(Enum):
     LEGACY_PUBLIC = "legacy_public"
 
 
-#: Which dependency callable (by name) implements each policy class. The
-#: structural test verifies the route's dependant tree agrees: a class listed
-#: here must carry its dependency; PUBLIC/LEGACY_PUBLIC must carry none of
-#: them. OPTIONAL_SESSION is unconstrained (its dependency never rejects).
-POLICY_DEPENDENCIES: Final[dict[RoutePolicy, str]] = {
-    RoutePolicy.SESSION_ANY: "current_identity_any",
-    RoutePolicy.MFA_CHALLENGE: "current_identity_pending",
-    RoutePolicy.AUTHENTICATED: "current_user",
-    RoutePolicy.ADMIN: "require_admin",
-    RoutePolicy.PROJECT_READ: "require_session",
-    RoutePolicy.PROJECT_WRITE: "require_session",
-    RoutePolicy.SYSTEM_ADMIN: "require_admin",
+#: Which dependency callable name(s) satisfy each policy class. The structural
+#: test verifies the route's dependant tree carries at least one; PUBLIC /
+#: LEGACY_PUBLIC must carry none of the session gates. OPTIONAL_SESSION is
+#: unconstrained (its dependency never rejects). Project classes accept the
+#: per-route ``require_project`` guard OR either ownership-enforcing loader
+#: (all three now 404 a non-owner); indirect classes name their resolver.
+POLICY_DEPENDENCIES: Final[dict[RoutePolicy, frozenset[str]]] = {
+    RoutePolicy.SESSION_ANY: frozenset({"current_identity_any"}),
+    RoutePolicy.MFA_CHALLENGE: frozenset({"current_identity_pending"}),
+    RoutePolicy.AUTHENTICATED: frozenset({"require_session", "current_user"}),
+    RoutePolicy.ADMIN: frozenset({"require_admin"}),
+    RoutePolicy.PROJECT_READ: frozenset(
+        {"require_project", "load_project_or_404", "open_readable_project_backend"}
+    ),
+    RoutePolicy.PROJECT_WRITE: frozenset(
+        {"require_project", "load_project_or_404", "open_readable_project_backend"}
+    ),
+    RoutePolicy.INDIRECT_OWNER: frozenset(
+        {
+            "require_incident_owner",
+            "require_workflow_run_owner",
+            "require_run_owner",
+        }
+    ),
+    RoutePolicy.SYSTEM_ADMIN: frozenset({"require_admin_gate"}),
 }
+
+#: All session-gate names — a PUBLIC/LEGACY_PUBLIC route must carry none.
+_ALL_GATES: Final[frozenset[str]] = frozenset(
+    name for names in POLICY_DEPENDENCIES.values() for name in names
+)
 
 #: (method, path template) → policy. One entry per operation; the structural
 #: test fails on a missing, stale or duplicate entry and on a policy that
@@ -73,93 +94,99 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/auth/password", RoutePolicy.AUTHENTICATED),
     ("POST", "/api/v1/auth/totp/enroll", RoutePolicy.MFA_CHALLENGE),
     ("POST", "/api/v1/auth/totp/verify", RoutePolicy.MFA_CHALLENGE),
-    ("GET", "/api/v1/catalog/enums", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/catalog/gtfs-feeds", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/catalog/loaders", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/catalog/metrics", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/catalog/presets", RoutePolicy.LEGACY_PUBLIC),
-    ("POST", "/api/v1/config/annotate", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/config/example", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/config/schema", RoutePolicy.LEGACY_PUBLIC),
-    ("POST", "/api/v1/config/validate", RoutePolicy.LEGACY_PUBLIC),
-    ("POST", "/api/v1/gtfs/discover-verified", RoutePolicy.LEGACY_PUBLIC),
-    ("POST", "/api/v1/gtfs/preflight", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/incidents/{incident_id}", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/projects", RoutePolicy.LEGACY_PUBLIC),
-    ("DELETE", "/api/v1/projects/{project_id}", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/projects/{project_id}/analysis/state", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/projects/{project_id}/assets", RoutePolicy.LEGACY_PUBLIC),
+    ("POST", "/api/v1/admin/invites", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/invites", RoutePolicy.ADMIN),
+    ("DELETE", "/api/v1/admin/invites/{invite_id}", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/users", RoutePolicy.ADMIN),
+    ("PATCH", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
+    ("DELETE", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/catalog/enums", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/catalog/gtfs-feeds", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/catalog/loaders", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/catalog/metrics", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/catalog/presets", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/config/annotate", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/config/example", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/config/schema", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/config/validate", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/gtfs/discover-verified", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/gtfs/preflight", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/incidents/{incident_id}", RoutePolicy.INDIRECT_OWNER),
+    ("GET", "/api/v1/projects", RoutePolicy.AUTHENTICATED),
+    ("DELETE", "/api/v1/projects/{project_id}", RoutePolicy.PROJECT_WRITE),
+    ("GET", "/api/v1/projects/{project_id}/analysis/state", RoutePolicy.PROJECT_READ),
+    ("GET", "/api/v1/projects/{project_id}/assets", RoutePolicy.PROJECT_READ),
     (
         "GET",
         "/api/v1/projects/{project_id}/curated-integrity",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.PROJECT_READ,
     ),
     (
         "POST",
         "/api/v1/projects/{project_id}/curated-integrity/repair",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.PROJECT_WRITE,
     ),
-    ("GET", "/api/v1/projects/{project_id}/draft", RoutePolicy.LEGACY_PUBLIC),
-    ("PUT", "/api/v1/projects/{project_id}/draft", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/projects/{project_id}/incidents", RoutePolicy.LEGACY_PUBLIC),
+    ("GET", "/api/v1/projects/{project_id}/draft", RoutePolicy.PROJECT_READ),
+    ("PUT", "/api/v1/projects/{project_id}/draft", RoutePolicy.PROJECT_WRITE),
+    ("GET", "/api/v1/projects/{project_id}/incidents", RoutePolicy.PROJECT_READ),
     (
         "DELETE",
         "/api/v1/projects/{project_id}/indicator-results",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.PROJECT_WRITE,
     ),
     (
         "GET",
         "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/export",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.PROJECT_READ,
     ),
     (
         "GET",
         "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.PROJECT_READ,
     ),
-    ("GET", "/api/v1/projects/{project_id}/indicators", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/projects/{project_id}/layers", RoutePolicy.LEGACY_PUBLIC),
+    ("GET", "/api/v1/projects/{project_id}/indicators", RoutePolicy.PROJECT_READ),
+    ("GET", "/api/v1/projects/{project_id}/layers", RoutePolicy.PROJECT_READ),
     (
         "GET",
         "/api/v1/projects/{project_id}/layers/{type_slug}/geojson",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.PROJECT_READ,
     ),
-    ("GET", "/api/v1/projects/{project_id}/region", RoutePolicy.LEGACY_PUBLIC),
-    ("POST", "/api/v1/projects/{project_id}/reset", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/projects/{project_id}/snapshots", RoutePolicy.LEGACY_PUBLIC),
+    ("GET", "/api/v1/projects/{project_id}/region", RoutePolicy.PROJECT_READ),
+    ("POST", "/api/v1/projects/{project_id}/reset", RoutePolicy.PROJECT_WRITE),
+    ("GET", "/api/v1/projects/{project_id}/snapshots", RoutePolicy.PROJECT_READ),
     (
         "GET",
         "/api/v1/projects/{project_id}/snapshots/{snapshot_id}",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.PROJECT_READ,
     ),
     (
         "GET",
         "/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.PROJECT_READ,
     ),
     (
         "GET",
         "/api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.PROJECT_READ,
     ),
-    ("POST", "/api/v1/projects/{project_id}/workflow-runs", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/projects/{project_id}/workflow-state", RoutePolicy.LEGACY_PUBLIC),
-    ("POST", "/api/v1/regions/place/resolve", RoutePolicy.LEGACY_PUBLIC),
-    ("POST", "/api/v1/regions/preview", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/runs/{run_id}/diagnostics", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/runs/{run_id}/incidents", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/system/admission", RoutePolicy.LEGACY_PUBLIC),
-    ("DELETE", "/api/v1/system/cache", RoutePolicy.LEGACY_PUBLIC),
-    ("DELETE", "/api/v1/system/indicator-results", RoutePolicy.LEGACY_PUBLIC),
-    ("POST", "/api/v1/system/reset", RoutePolicy.LEGACY_PUBLIC),
-    ("DELETE", "/api/v1/system/scratch", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/system/storage", RoutePolicy.LEGACY_PUBLIC),
-    ("POST", "/api/v1/uploads", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/uploads/profiles", RoutePolicy.LEGACY_PUBLIC),
-    ("GET", "/api/v1/workflow-runs/{workflow_run_id}", RoutePolicy.LEGACY_PUBLIC),
+    ("POST", "/api/v1/projects/{project_id}/workflow-runs", RoutePolicy.PROJECT_WRITE),
+    ("GET", "/api/v1/projects/{project_id}/workflow-state", RoutePolicy.PROJECT_READ),
+    ("POST", "/api/v1/regions/place/resolve", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/regions/preview", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/runs/{run_id}/diagnostics", RoutePolicy.INDIRECT_OWNER),
+    ("GET", "/api/v1/runs/{run_id}/incidents", RoutePolicy.INDIRECT_OWNER),
+    ("GET", "/api/v1/system/admission", RoutePolicy.SYSTEM_ADMIN),
+    ("DELETE", "/api/v1/system/cache", RoutePolicy.SYSTEM_ADMIN),
+    ("DELETE", "/api/v1/system/indicator-results", RoutePolicy.SYSTEM_ADMIN),
+    ("POST", "/api/v1/system/reset", RoutePolicy.SYSTEM_ADMIN),
+    ("DELETE", "/api/v1/system/scratch", RoutePolicy.SYSTEM_ADMIN),
+    ("GET", "/api/v1/system/storage", RoutePolicy.SYSTEM_ADMIN),
+    ("POST", "/api/v1/uploads", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/uploads/profiles", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/workflow-runs/{workflow_run_id}", RoutePolicy.INDIRECT_OWNER),
     (
         "POST",
         "/api/v1/workflow-runs/{workflow_run_id}/cancel",
-        RoutePolicy.LEGACY_PUBLIC,
+        RoutePolicy.INDIRECT_OWNER,
     ),
 )

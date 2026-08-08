@@ -124,8 +124,21 @@ class ProjectConfigRepository(Protocol):
         ...
 
     def list_projects(self) -> list[ProjectRecord]:
-        """All projects, newest-first. Powers the web project
-        selector (``GET /api/v1/projects``)."""
+        """All projects, newest-first. Used by admin surfaces and the
+        legacy (``disabled``-mode) selector."""
+        ...
+
+    def list_projects_for_owner(self, owner_id: str) -> list[ProjectRecord]:
+        """Projects owned by ``owner_id``, newest-first — the enforced-mode
+        selector (21_MULTI_USER.md §5.1). Owner scoping is in the query so a
+        caller's list can never contain another user's rows."""
+        ...
+
+    def adopt_unowned_projects(self, owner_id: str) -> int:
+        """Assign every ``owner_id IS NULL`` project to ``owner_id``; return the
+        count. The cutover backfill (§7.1) — run once, on the box, after the
+        first administrator is confirmed. Not a migration (a migration would
+        freeze a user id that does not exist when it runs into a checksum)."""
         ...
 
     def save_draft(
@@ -136,8 +149,14 @@ class ProjectConfigRepository(Protocol):
         codename: str,
         config: dict[str, object],
         create_if_absent: bool = False,
+        owner_id: str | None = None,
     ) -> ProjectRecord:
         """Save the project's **work-in-progress draft** config.
+
+        ``owner_id`` is stamped on INSERT only (21_MULTI_USER.md §5.1) and
+        never rewritten by a later autosave. The route passes the
+        authenticated user in enforced mode (so a create can never mint an
+        unowned project) and ``None`` in ``disabled`` mode (legacy).
 
         Unlike ``save_intent`` (which takes a fully-validated
         ``ProjectConfig``), the draft is **permissive**: ``config`` is

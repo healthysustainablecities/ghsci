@@ -97,7 +97,19 @@ def _resolve_identity(request: Request, runtime: AuthRuntime) -> Identity | None
             return None
         session, user = pair
         runtime.sessions.touch_if_stale(repo, session, user, now=now)
-    return Identity(user=user, session=session, raw_token=raw)
+    identity = Identity(user=user, session=session, raw_token=raw)
+    # Stash so the project loaders (api/dependencies.py) can enforce ownership
+    # without re-resolving the session on every project-scoped request.
+    request.state.identity = identity
+    return identity
+
+
+def request_identity(request: Request) -> Identity | None:
+    """The identity resolved earlier this request by ``require_session`` (or a
+    sibling session dependency), or ``None`` in ``disabled`` mode / before
+    resolution. The ownership guard reads this rather than re-resolving."""
+
+    return getattr(request.state, "identity", None)
 
 
 # --- route-class dependencies (§5.1a) --------------------------------
@@ -176,6 +188,23 @@ def require_admin(
         if not checked.totp.is_confirmed(repo, identity.user.id):
             raise NotPermittedProblem()
     return identity
+
+
+def require_admin_gate(
+    request: Request,
+    runtime: AuthRuntimeDep,
+    _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
+) -> Identity | None:
+    """The mode-aware admin gate for the ``/system`` router, attached at router
+    level (§4.0). ``disabled`` (no runtime) → ``None``: legacy shared access,
+    zero behaviour change. ``bootstrap``/``enforced`` → a real, TOTP-confirmed
+    administrator or the generic 401/403 — factory reset must never run
+    unauthenticated once auth is on. Distinct from :func:`require_admin` (which
+    always requires an admin, for the admin router's own routes)."""
+
+    if runtime is None:
+        return None
+    return require_admin(request, runtime, _scheme)
 
 
 def require_session(

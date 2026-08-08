@@ -266,6 +266,28 @@ class SqliteProjectConfigRepository:
         )
         return [_to_project(r) for r in rows]
 
+    def list_projects_for_owner(self, owner_id: str) -> list[ProjectRecord]:
+        rows = fetch_all(
+            self._con,
+            "SELECT id, codename, name, created_at, owner_id FROM projects "
+            "WHERE owner_id = ? ORDER BY created_at DESC",
+            (owner_id,),
+        )
+        return [_to_project(r) for r in rows]
+
+    def adopt_unowned_projects(self, owner_id: str) -> int:
+        # The SQLite table is the lazy mirror (DuckDB is authoritative); this
+        # keeps a mirror row's owner in step where one exists.
+        with atomic(self._con):
+            before = fetch_one(
+                self._con, "SELECT COUNT(*) AS n FROM projects WHERE owner_id IS NULL"
+            )
+            self._con.execute(
+                "UPDATE projects SET owner_id = ? WHERE owner_id IS NULL",
+                (owner_id,),
+            )
+            return int(before["n"]) if before is not None else 0
+
     def save_draft(
         self,
         project_id: ProjectId,
@@ -274,6 +296,7 @@ class SqliteProjectConfigRepository:
         codename: str,
         config: dict[str, object],
         create_if_absent: bool = False,
+        owner_id: str | None = None,
     ) -> ProjectRecord:
         # ``json.dumps`` rather than the canonical form: the draft is stored
         # verbatim as the user authored it, and canonicalising would reorder
@@ -298,20 +321,28 @@ class SqliteProjectConfigRepository:
                     codename,
                     is_taken=lambda c: self._codename_taken_by_other(c, project_id),
                 )
+                # owner_id stamped on INSERT only (§5.1) — this SQLite table is
+                # the lazy mirror; DuckDB is authoritative (routes carry
+                # owner_id through both).
                 self._con.execute(
                     "INSERT INTO projects "
-                    "(id, codename, name, created_at, draft_config_json) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "(id, codename, name, created_at, draft_config_json, owner_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
                     (
                         to_uuid_text(project_id),
                         codename,
                         name,
                         to_timestamp_text(now),
                         payload,
+                        owner_id,
                     ),
                 )
                 return ProjectRecord(
-                    id=project_id, codename=codename, name=name, created_at=now
+                    id=project_id,
+                    codename=codename,
+                    name=name,
+                    created_at=now,
+                    owner_id=owner_id,
                 )
             # Adopt a changed codename only when it is free; otherwise keep the
             # existing one. The user's intended codename still rides in the
