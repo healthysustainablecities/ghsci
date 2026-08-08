@@ -114,6 +114,42 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  lockfiles:
+    name: Lockfiles resolve (deploy parity)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-lock-${{ hashFiles('*.lock.txt') }}
+          restore-keys: ${{ runner.os }}-pip-lock-
+
+      # The rest of CI installs with `pip install -e .[test]`, which resolves
+      # fresh from pyproject.toml and never reads these files — so a lockfile
+      # that cannot resolve passes every other job and fails in deploy's venv
+      # step instead. That is exactly how pydantic-core 2.47.0 shipped against
+      # pydantic 2.13.4 (which pins ==2.46.4) and broke the 2026-08-08 deploy.
+      #
+      # Same venv, same order, same --require-hashes as deploy/release.sh 2/9,
+      # so a conflict BETWEEN the two files fails here too. Installing for real
+      # rather than --dry-run: a dry run of each file separately cannot see the
+      # other, which is the half of deploy parity that matters.
+      - name: Install both lockfiles exactly as deploy does
+        run: |
+          python -m venv /tmp/lockcheck
+          /tmp/lockcheck/bin/python -m pip install --upgrade pip
+          /tmp/lockcheck/bin/pip install --require-hashes -r build-requirements.lock.txt
+          /tmp/lockcheck/bin/pip install --require-hashes -r requirements.lock.txt
+
   lint-and-type-check:
     name: Lint + type-check (every PR)
     runs-on: ubuntu-latest
