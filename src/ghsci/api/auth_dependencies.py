@@ -1,0 +1,210 @@
+"""Who is calling — session dependencies + the CSRF origin check.
+
+Authentication only (21_MULTI_USER.md §9.1): *what they may touch* stays in
+``api/dependencies.py``. Every dependency here is a plain ``def`` — FastAPI
+threadpools them, keeping SQLite reads and Argon2 off the event loop — and
+none goes anywhere near ``DbExecutionGate``, which exists to bound DuckDB.
+
+Route classes (§5.1a) map onto dependencies:
+
+- ``session_any``   → :func:`current_identity_any` (active or ``pending_mfa``)
+- ``authenticated`` → :func:`current_user` (active only)
+- ``mfa_challenge`` → :func:`current_identity_pending` (pending, or active
+  for the recent-MFA re-verification path)
+- ``admin``         → :func:`require_admin` (active + confirmed TOTP)
+- project classes   → :func:`require_session`, the mode-aware gate that
+  phase 2 attaches to the protected routers.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Annotated
+
+from fastapi import Depends, Request
+from fastapi.security import APIKeyCookie
+
+from ghsci.api.auth_errors import (
+    AuthRequiredProblem,
+    NotPermittedProblem,
+    ProjectApisUnavailableProblem,
+)
+from ghsci.auth.passwords import PasswordService
+from ghsci.auth.ratelimit import LoginRateLimiter
+from ghsci.auth.sessions import SessionService, utcnow
+from ghsci.auth.totp import TotpService
+from ghsci.settings.deployment import AuthSettings
+from ghsci.storage.interfaces.identity import AuthSession, AuthUser
+from ghsci.storage.sqlite.auth_store import AuthStore
+
+# The OpenAPI security scheme (§2.6): auto_error=False so the 401 is our RFC
+# 9457 problem, not FastAPI's bare HTTPException. The schema always carries
+# the dev cookie name — production renames it to __Host-ghsci_session via
+# settings, which cannot be expressed in a static schema; the canonical
+# documentation app pins this name deliberately (§4.0).
+session_cookie_scheme = APIKeyCookie(name="ghsci_session", auto_error=False)
+
+
+@dataclass(frozen=True)
+class AuthRuntime:
+    """Everything the auth surface needs, built once by the app factory."""
+
+    settings: AuthSettings
+    store: AuthStore
+    sessions: SessionService
+    totp: TotpService
+    passwords: PasswordService
+    limiter_account: LoginRateLimiter
+    limiter_source: LoginRateLimiter
+
+
+@dataclass(frozen=True)
+class Identity:
+    """A resolved caller. ``raw_token`` lives for the request only — rotation
+    and logout need it; it is never logged or stored."""
+
+    user: AuthUser
+    session: AuthSession
+    raw_token: str
+
+
+def get_auth_runtime(request: Request) -> AuthRuntime | None:
+    """``None`` in ``disabled`` mode and in bare test apps."""
+
+    runtime: AuthRuntime | None = getattr(request.app.state, "auth_runtime", None)
+    return runtime
+
+
+AuthRuntimeDep = Annotated[AuthRuntime | None, Depends(get_auth_runtime)]
+
+
+def _require_runtime(runtime: AuthRuntime | None) -> AuthRuntime:
+    if runtime is None:
+        # Auth routes are only mounted when mode != disabled, so reaching an
+        # auth dependency with no runtime is a wiring bug, not a user error.
+        raise AuthRequiredProblem()
+    return runtime
+
+
+def _resolve_identity(request: Request, runtime: AuthRuntime) -> Identity | None:
+    raw = request.cookies.get(runtime.settings.cookie_name)
+    if raw is None:
+        return None
+    now = utcnow()
+    with runtime.store.repository() as repo:
+        pair = runtime.sessions.resolve(repo, raw, now=now)
+        if pair is None:
+            return None
+        session, user = pair
+        runtime.sessions.touch_if_stale(repo, session, user, now=now)
+    return Identity(user=user, session=session, raw_token=raw)
+
+
+# --- route-class dependencies (§5.1a) --------------------------------
+
+
+def current_identity_any(
+    request: Request,
+    runtime: AuthRuntimeDep,
+    _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
+) -> Identity:
+    """``session_any`` — ``/me``: active or pending, so a refresh mid-MFA
+    can resume the challenge."""
+
+    identity = _resolve_identity(request, _require_runtime(runtime))
+    if identity is None:
+        raise AuthRequiredProblem()
+    return identity
+
+
+def current_user(
+    request: Request,
+    runtime: AuthRuntimeDep,
+    _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
+) -> Identity:
+    """``authenticated`` — a fully active session; ``pending_mfa`` is not
+    logged in (§4.9)."""
+
+    identity = _resolve_identity(request, _require_runtime(runtime))
+    if identity is None or identity.session.state != "active":
+        raise AuthRequiredProblem()
+    return identity
+
+
+def current_identity_pending(
+    request: Request,
+    runtime: AuthRuntimeDep,
+    _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
+) -> Identity:
+    """``mfa_challenge`` — the TOTP endpoints: a pending session mid-login,
+    or an active one re-verifying for the recent-MFA window."""
+
+    identity = _resolve_identity(request, _require_runtime(runtime))
+    if identity is None:
+        raise AuthRequiredProblem()
+    return identity
+
+
+def optional_identity(
+    request: Request,
+    runtime: AuthRuntimeDep,
+    _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
+) -> Identity | None:
+    """``optional_session`` — idempotent logout."""
+
+    if runtime is None:
+        return None
+    return _resolve_identity(request, runtime)
+
+
+def require_admin(
+    request: Request,
+    runtime: AuthRuntimeDep,
+    _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
+) -> Identity:
+    """``admin`` — active session + admin role + **confirmed TOTP** (§4.9:
+    an administrator without a confirmed authenticator has no administrator
+    privileges, in every mode)."""
+
+    checked = _require_runtime(runtime)
+    identity = _resolve_identity(request, checked)
+    if identity is None or identity.session.state != "active":
+        raise AuthRequiredProblem()
+    if identity.user.role != "admin":
+        raise NotPermittedProblem()
+    with checked.store.repository() as repo:
+        if not checked.totp.is_confirmed(repo, identity.user.id):
+            raise NotPermittedProblem()
+    return identity
+
+
+def require_session(
+    request: Request,
+    runtime: AuthRuntimeDep,
+    _scheme: Annotated[str | None, Depends(session_cookie_scheme)] = None,
+) -> Identity | None:
+    """The mode-aware project-surface gate (§4.0), attached per-router in
+    phase 2:
+
+    - ``disabled`` (no runtime) → ``None``: legacy shared behaviour.
+    - ``bootstrap`` → **503** for the whole project surface, reads and
+      writes — nothing may be created unowned or edited mid-adoption.
+    - ``enforced`` → an active session or the generic 401.
+    """
+
+    if runtime is None:
+        return None
+    if runtime.settings.mode == "bootstrap":
+        raise ProjectApisUnavailableProblem()
+    identity = _resolve_identity(request, runtime)
+    if identity is None or identity.session.state != "active":
+        raise AuthRequiredProblem()
+    return identity
+
+
+IdentityAnyDep = Annotated[Identity, Depends(current_identity_any)]
+CurrentUserDep = Annotated[Identity, Depends(current_user)]
+PendingIdentityDep = Annotated[Identity, Depends(current_identity_pending)]
+OptionalIdentityDep = Annotated[Identity | None, Depends(optional_identity)]
+AdminDep = Annotated[Identity, Depends(require_admin)]
+SessionDep = Annotated[Identity | None, Depends(require_session)]

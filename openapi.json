@@ -5,6 +5,302 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Login",
+        "operationId": "login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Logout",
+        "description": "Idempotent (\u00a79.4): no valid session still answers 204 + a cleared\ncookie.",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Me",
+        "description": "The SPA's session probe \u2014 cheap, 401-never-redirect, and accepts a\n``pending_mfa`` session so a refresh mid-challenge can resume (\u00a79.4).",
+        "operationId": "me_api_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/invites/probe": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Probe Invite",
+        "description": "Validate a token (arriving from the URL fragment via POST \u2014 \u00a74.5) and\nset the one-time invite-flow cookie that later carries the association\ninto an OAuth start without a token in any URL.",
+        "operationId": "probe_invite_api_v1_auth_invites_probe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/invites/accept": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Accept Invite",
+        "description": "Create the account \u2014 or, for an existing account, reset its password\n(\u00a74.5 recovery) \u2014 then establish a session. One transaction; the invite\ncan be redeemed exactly once.",
+        "operationId": "accept_invite_api_v1_auth_invites_accept_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change Password",
+        "description": "Active session only; rotates it and revokes every other one (\u00a79.4).\n``current_password`` is required iff a hash exists \u2014 an OAuth-only user\nsets their first password without one.",
+        "operationId": "change_password_api_v1_auth_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/totp/enroll": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Totp Enroll",
+        "description": "Provisioning URI + recovery codes, exactly once, ``no-store`` (\u00a74.9).\nRe-enrolling before confirmation replaces the secret (fresh QR); after\nconfirmation it is a 409 \u2014 recovery is an admin re-invite.",
+        "operationId": "totp_enroll_api_v1_auth_totp_enroll_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/totp/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Totp Verify",
+        "description": "Complete an admin login (``pending_mfa`` \u2192 rotated active session), or\nrefresh the recent-MFA window on an already-active session (\u00a74.9).",
+        "operationId": "totp_verify_api_v1_auth_totp_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/workflow-state": {
       "get": {
         "tags": [
@@ -2173,6 +2469,25 @@
   },
   "components": {
     "schemas": {
+      "AcceptRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token",
+          "password"
+        ],
+        "title": "AcceptRequest"
+      },
       "AdmissionState": {
         "properties": {
           "blocked": {
@@ -4307,6 +4622,26 @@
         ],
         "title": "LayersManifestResponse"
       },
+      "LoginRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "LoginRequest"
+      },
       "PageEnvelope_IncidentResponse_": {
         "properties": {
           "items": {
@@ -4386,6 +4721,31 @@
           "items"
         ],
         "title": "PageEnvelope[SnapshotSummary]"
+      },
+      "PasswordChangeRequest": {
+        "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "title": "New Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "new_password"
+        ],
+        "title": "PasswordChangeRequest"
       },
       "PhaseSummary": {
         "properties": {
@@ -4611,6 +4971,50 @@
           "region"
         ],
         "title": "PlaceResolveResponse"
+      },
+      "ProbeRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "ProbeRequest"
+      },
+      "ProbeResponse": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "existing_account": {
+            "type": "boolean",
+            "title": "Existing Account"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "role",
+          "expires_at",
+          "existing_account"
+        ],
+        "title": "ProbeResponse"
       },
       "ProjectSummary": {
         "properties": {
@@ -5064,6 +5468,66 @@
         "title": "StorageUsage",
         "description": "Disk footprint per category \u2014 powers Settings \u2192 Maintenance \"Storage\"."
       },
+      "TaskPerformanceMetrics": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "title": "Schema Version",
+            "default": 2
+          },
+          "wall_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Wall Seconds"
+          },
+          "phases": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Phases"
+          },
+          "db_wait_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Db Wait Seconds",
+            "default": 0
+          },
+          "db_execute_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Db Execute Seconds",
+            "default": 0
+          },
+          "db_statement_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Db Statement Count",
+            "default": 0
+          },
+          "counters": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counters"
+          },
+          "memory": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Memory"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "wall_seconds"
+        ],
+        "title": "TaskPerformanceMetrics",
+        "description": "Versioned metrics persisted with one terminal workflow task."
+      },
       "TaskSummary": {
         "properties": {
           "id": {
@@ -5129,6 +5593,16 @@
               }
             ],
             "title": "Error"
+          },
+          "performance_json": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskPerformanceMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -5163,6 +5637,57 @@
         ],
         "title": "TimeOfDayWindow",
         "description": "An explicit ``HH:MM:SS`` measurement band \u2014 for every window TCQSM does\nnot name (e.g. a 06:30\u201320:00 service day).\n\nTwo rules, both enforced by the validator, both there because breaking either\nyields **null headways and 0% frequent-service access with no error**:\n\n1. ``HH:MM:SS`` only \u2014 the grammar gtfs-kit's ``compute_stop_stats`` actually reads.\n   ``end`` may exceed 24 h (GTFS encodes a post-midnight departure on the previous\n   service day as ``25:30:00``), but nothing looser parses.\n2. **A window crossing midnight uses that >24h notation** (``22:00:00`` \u2192\n   ``30:00:00``, as ``weekday_night`` does), **never a wrap-around**\n   (``22:00:00`` \u2192 ``06:00:00``).\n\nNOTE for future edits: do NOT validate these with ``pd.to_timedelta``. The rest of\nthe GTFS path parses *feed* times with pandas, and it is tempting to reuse it here \u2014\nbut pandas' grammar is strictly wider than the engine's, and that gap is a silent\ndata-loss bug (it accepts ``\"7h\"``, ``\"0\"``, ``\"07:00:00.5\"``). The bounds must be\nparsed by whatever computes the headway."
+      },
+      "TotpEnrollResponse": {
+        "properties": {
+          "provisioning_uri": {
+            "type": "string",
+            "title": "Provisioning Uri"
+          },
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recovery Codes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provisioning_uri",
+          "recovery_codes"
+        ],
+        "title": "TotpEnrollResponse"
+      },
+      "TotpVerifyRequest": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "recovery_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TotpVerifyRequest"
       },
       "UploadProfileInfo": {
         "properties": {
@@ -5212,6 +5737,48 @@
           "kind"
         ],
         "title": "UploadResponse"
+      },
+      "UserOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "mfa_required": {
+            "type": "boolean",
+            "title": "Mfa Required",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "role"
+        ],
+        "title": "UserOut"
       },
       "ValidationError": {
         "properties": {
@@ -5300,6 +5867,13 @@
         ],
         "title": "WorkflowStateResponse",
         "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases measure different things (tasks\nfor data preparation, indicators for computation), so one bar spanning both\nwould be a fiction."
+      }
+    },
+    "securitySchemes": {
+      "APIKeyCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ghsci_session"
       }
     }
   }

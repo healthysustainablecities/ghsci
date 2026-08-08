@@ -28,6 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 
+from ghsci.api.auth_dependencies import AuthRuntime
 from ghsci.api.body import JsonParseError
 from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.dependencies import require_shared_maintenance_lease
@@ -55,12 +56,14 @@ from ghsci.api.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
+from ghsci.api.origin_guard import OriginGuardMiddleware
 from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
 from ghsci.api.routes.analysis import router as analysis_router
 from ghsci.api.routes.assets import router as assets_router
+from ghsci.api.routes.auth import router as auth_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.gtfs import router as gtfs_router
@@ -80,6 +83,11 @@ from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
+from ghsci.auth.activation import check_startup_invariants, check_store_marker
+from ghsci.auth.passwords import PasswordService
+from ghsci.auth.ratelimit import LoginRateLimiter
+from ghsci.auth.sessions import SessionService
+from ghsci.auth.totp import TotpService
 from ghsci.caching import get_cache
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.observability import configure_logging
@@ -91,7 +99,7 @@ from ghsci.orchestration import (
 )
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.redaction import Redactor
-from ghsci.settings.deployment import CorsSettings, DeploymentConfig
+from ghsci.settings.deployment import AuthSettings, CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage import project_lease
 from ghsci.storage.duckdb.backend import _resolve_project_path
@@ -105,6 +113,7 @@ from ghsci.storage.interfaces.project_config import (
     UnknownSnapshotError,
 )
 from ghsci.storage.manager import StorageManager
+from ghsci.storage.sqlite.auth_store import AuthStore
 
 _log = logging.getLogger("ghsci.api.app")
 
@@ -210,6 +219,8 @@ def create_app(
     admission_marker_path: Path | None = None,
     frontend_dir: Path | None = None,
     enable_docs: bool = True,
+    auth: AuthSettings | None = None,
+    auth_store: AuthStore | None = None,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -388,6 +399,45 @@ def create_app(
     # in that order, so an unauthenticated mutating request is 401'd before it
     # ever takes a lease. health_router stays bare — it must answer while a
     # reset holds the exclusive lease.
+    # ---- Multi-user auth (21_MULTI_USER.md §4.0) ------------------------
+    #
+    # Mounted only when mode != disabled: in `disabled` the deployment is the
+    # legacy shared workspace and no auth surface exists at all. The runtime
+    # bundle is built here so every dependency resolves it off app.state; the
+    # cross-field startup validation (secret/keys/sentinel) belongs to
+    # create_app_from_deployment — this factory trusts its inputs so tests
+    # can compose freely.
+    if auth is not None and auth.mode != "disabled":
+        if auth_store is None:
+            raise ValueError("create_app: auth.mode != 'disabled' requires auth_store")
+        if auth.secret_key is None or auth.totp_encryption_keys is None:
+            raise ValueError(
+                "create_app: auth.mode != 'disabled' requires secret_key and "
+                "totp_encryption_keys"
+            )
+        app.state.auth_runtime = AuthRuntime(
+            settings=auth,
+            store=auth_store,
+            sessions=SessionService(auth),
+            totp=TotpService(auth.totp_encryption_keys),
+            passwords=PasswordService(max_concurrency=auth.argon2_max_concurrency),
+            limiter_account=LoginRateLimiter(
+                max_failures=auth.login_rate_limit_account_attempts,
+                window_s=auth.login_rate_limit_window_s,
+            ),
+            limiter_source=LoginRateLimiter(
+                max_failures=auth.login_rate_limit_source_attempts,
+                window_s=auth.login_rate_limit_window_s,
+            ),
+        )
+        app.add_middleware(
+            OriginGuardMiddleware,
+            public_base_url=(
+                str(auth.public_base_url) if auth.public_base_url else None
+            ),
+        )
+        app.include_router(auth_router)
+
     protected = [Depends(require_shared_maintenance_lease)]
     app.include_router(workflow_router, dependencies=protected)
     app.include_router(workflow_runs_router, dependencies=protected)
@@ -501,8 +551,42 @@ def create_app_from_deployment(
                 "readable index.html. Expected the adapter-static build output; "
                 "run `npm run build` in svelte/ or correct the path."
             )
+    # ---- Multi-user auth startup invariants (21_MULTI_USER.md §4.0) -----
+    #
+    # The symmetric sentinel check runs in EVERY mode — `disabled` after the
+    # cutover must refuse just as `enforced` before it does — and the
+    # cross-field requirements (secret ≥32 bytes, TOTP key ring) are
+    # startup failures, not silent downgrades.
+    auth_settings = deployment.auth
+    check_startup_invariants(auth_settings)
+    if auth_settings.mode != "disabled":
+        if (
+            auth_settings.secret_key is None
+            or len(auth_settings.secret_key.encode("utf-8")) < 32
+        ):
+            raise ValueError(
+                "GHSCI_AUTH__SECRET_KEY must be set (>=32 bytes) whenever "
+                "GHSCI_AUTH__MODE is not 'disabled'. Generate one with: "
+                'python -c "import secrets;print(secrets.token_urlsafe(48))"'
+            )
+        if auth_settings.totp_encryption_keys is None:
+            raise ValueError(
+                "GHSCI_AUTH__TOTP_ENCRYPTION_KEYS must be set whenever "
+                "GHSCI_AUTH__MODE is not 'disabled' (format: "
+                "'v1:<urlsafe-b64 32-byte key>[,older...]'). Generate one "
+                'with: python -c "import base64,secrets;'
+                "print('v1:'+base64.urlsafe_b64encode(secrets.token_bytes(32))"
+                '.decode())"'
+            )
+
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
+    auth_store = manager.open_auth_store() if auth_settings.mode != "disabled" else None
+    if auth_store is not None and auth_settings.mode == "enforced":
+        # Sentinel present + no database marker = a restored pre-activation
+        # backup; fail closed with the repair instruction (§4.0).
+        with auth_store.repository() as _auth_repo:
+            check_store_marker(auth_settings, _auth_repo)
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -574,6 +658,7 @@ def create_app_from_deployment(
             control = getattr(_app.state, "control_plane", None)
             if control is not None:
                 control.close()
+            manager.close_auth_store()
             close = getattr(backend, "close", None)
             if callable(close):
                 close()
@@ -606,6 +691,8 @@ def create_app_from_deployment(
         admission_marker_path=deployment.executor.admission_marker_path,
         frontend_dir=frontend_dir,
         enable_docs=deployment.server.enable_docs,
+        auth=auth_settings,
+        auth_store=auth_store,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment

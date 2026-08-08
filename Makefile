@@ -226,8 +226,11 @@ stop:
 	@echo "Stopped ghsci dev stack + apply workers."
 
 # Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
+# The canonical ENFORCED surface (21_MULTI_USER.md §4.0): auth routes are
+# conditionally mounted, so the published schema comes from the hermetic
+# documentation app, never from whatever mode the developer's env is in.
 dump-openapi:
-	.venv/bin/python -c "import json,sys,tempfile; from ghsci.api.app import create_app; from ghsci.settings import DeploymentConfig; from ghsci.storage.duckdb import DuckdbBackend; _d=tempfile.mkdtemp(); _dep=DeploymentConfig.model_validate({'storage':{'data_dir':_d,'global_db_path':_d+'/g.duckdb','project_db_dir':_d+'/p'}}); sys.stdout.write(json.dumps(create_app(DuckdbBackend(_dep)).openapi(), indent=2)+chr(10))" > openapi.json
+	.venv/bin/python -c "import json,sys; from ghsci.api.docs_app import build_documentation_app; sys.stdout.write(json.dumps(build_documentation_app().openapi(), indent=2)+chr(10))" > openapi.json
 
 # Regenerate the committed contract + the frontend typed client from it.
 generate-api: dump-openapi
