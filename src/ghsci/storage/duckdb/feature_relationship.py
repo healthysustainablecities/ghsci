@@ -820,6 +820,32 @@ class DuckdbFeatureRelationshipRepository:
             and r.distance_m <= max_distance_m
         ]
 
+    def digest_current_relationship_lineage(
+        self,
+        *,
+        relationship_kind: RelationshipKind,
+        child_type_slug: str,
+    ) -> str:
+        """Order-independent identity of the current relationship lineage —
+        the ``(id, derived_from_ingestion_run_id)`` pairs the fingerprint
+        hashes, with ``list_relationship_lineage_by_kind``'s exact predicate
+        (both endpoint currency joins, baseline ``scenario_id IS NULL``).
+        Backs the indicators' cheap reuse key."""
+        row = self._con.execute(
+            "SELECT count(*), COALESCE(md5(string_agg("
+            "  r.id || ':' || r.derived_from_ingestion_run_id, '|' ORDER BY r.id)),"
+            "  'empty') "
+            "FROM curated.feature_relationship r "
+            "JOIN curated.feature pf "
+            "  ON pf.id = r.parent_feature_id AND pf.is_current = TRUE "
+            "JOIN curated.feature cf "
+            "  ON cf.id = r.child_feature_id AND cf.is_current = TRUE "
+            "WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
+            "AND r.relationship_kind = ? AND cf.type_slug = ?",
+            [relationship_kind, child_type_slug],
+        ).fetchone()
+        return f"{row[0]}|{row[1]}"
+
     def list_relationship_lineage_by_kind(
         self,
         *,

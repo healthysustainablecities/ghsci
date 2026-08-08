@@ -28,6 +28,7 @@ from ghsci._params import validate_params
 from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._result_writer import iter_persisted_rows
+from ghsci.indicators._reuse_key import compute_reuse_key
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorContext
@@ -71,7 +72,10 @@ class IndicatorWorker:
         self._code_version = code_version
         # ``input_cache`` (RunScopedInputCache) shares canonical reads across
         # the indicators of one dispatch — see _input_cache.py for the safety
-        # model. None keeps per-call resolution (direct use, tests).
+        # model. None keeps per-call resolution (direct use, tests). The
+        # reuse-key digests share the same cache so each distinct digest runs
+        # once per phase.
+        self._input_cache = input_cache
         self._resolver = InputResolver(
             project_backend, registry, input_cache=input_cache
         )
@@ -109,18 +113,41 @@ class IndicatorWorker:
                 if hasattr(params, "model_dump")
                 else dict(params)
             )
-        with task_performance_phase("resolve_inputs"):
-            resolved_inputs = self._resolver.resolve(
+        # Cheap structural reuse key FIRST: the same change signals as the
+        # detailed fingerprint, derived from per-alias SQL digests without
+        # materialising any input rows. ``None`` (scenario runs, undigestable
+        # shapes, any derivation error) falls back to the full
+        # resolve-then-fingerprint path unchanged — a None costs time, never
+        # correctness. When a key exists it IS the persisted
+        # input_fingerprint (same column, same guard); the detailed row-level
+        # fingerprint is still computed on every real compute and stored in
+        # the result set's lineage for auditing.
+        with task_performance_phase("reuse_check"):
+            fingerprint = compute_reuse_key(
                 spec,
+                params_json,
+                backend=self._backend,
+                registry=self._registry,
                 scenario_id=scenario_id,
                 network_mode=network_mode,
                 unavailable_upstreams=unavailable_upstreams,
+                input_cache=self._input_cache,
             )
-        with task_performance_phase("fingerprint_inputs"):
-            fingerprint = compute_input_fingerprint(
-                spec, params_json, resolved_inputs, scenario_id, network_mode
-            )
-            params_hash = canonical_digest(params_json)
+        reuse_key_used = fingerprint is not None
+        resolved_inputs: dict[str, Any] | None = None
+        if fingerprint is None:
+            with task_performance_phase("resolve_inputs"):
+                resolved_inputs = self._resolver.resolve(
+                    spec,
+                    scenario_id=scenario_id,
+                    network_mode=network_mode,
+                    unavailable_upstreams=unavailable_upstreams,
+                )
+            with task_performance_phase("fingerprint_inputs"):
+                fingerprint = compute_input_fingerprint(
+                    spec, params_json, resolved_inputs, scenario_id, network_mode
+                )
+        params_hash = canonical_digest(params_json)
 
         # Duplicate-run guard: reuse an existing result_set for this
         # (slug, fingerprint, scenario_id, network_mode) instead of re-running.
@@ -146,6 +173,17 @@ class IndicatorWorker:
                 completed_at=datetime.now(UTC),
                 lineage_json={"reason": "stale_running_duplicate_recomputed"},
             )
+
+        # Reuse-key hit missed: a real compute is needed, so resolve now (the
+        # fallback path resolved already, before fingerprinting).
+        if resolved_inputs is None:
+            with task_performance_phase("resolve_inputs"):
+                resolved_inputs = self._resolver.resolve(
+                    spec,
+                    scenario_id=scenario_id,
+                    network_mode=network_mode,
+                    unavailable_upstreams=unavailable_upstreams,
+                )
 
         with task_performance_phase("open_result_set"):
             rs = self._backend.indicator_result.open_result_set(
@@ -181,12 +219,29 @@ class IndicatorWorker:
             with task_performance_phase("kernel"):
                 kernel_rows = list(kernel(ctx, kernel_inputs, params))
             phase = "persist_results"
+            # Audit trail: on the reuse-key path the persisted
+            # input_fingerprint is the structural key, so record the detailed
+            # row-level fingerprint alongside the results (compute-path only —
+            # cache hits never pay it).
+            completion_lineage: dict[str, Any] | None = None
+            if reuse_key_used:
+                with task_performance_phase("fingerprint_inputs"):
+                    completion_lineage = {
+                        "audit_row_fingerprint": compute_input_fingerprint(
+                            spec,
+                            params_json,
+                            resolved_inputs,
+                            scenario_id,
+                            network_mode,
+                        )
+                    }
             with task_performance_phase("persist_results"):
                 persisted_rows = iter_persisted_rows(spec, rs.id, kernel_rows)
                 return self._backend.indicator_result.write_results_and_complete(
                     rs.id,
                     persisted_rows,
                     completed_at=datetime.now(UTC),
+                    lineage_json=completion_lineage,
                 )
         except Exception as exc:
             # Best-effort: a failure marking the set failed must not replace

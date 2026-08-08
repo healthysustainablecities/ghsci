@@ -238,6 +238,49 @@ class DuckdbObservationRepository:
             ).fetchall()
         ]
 
+    def digest_current_observations(
+        self, *, attribute_key: str, feature_type_slug: str
+    ) -> str:
+        """Order-independent identity of the current observation rows'
+        ``(id, ingestion_run_id)`` lineage — the same pairs the fingerprint's
+        row branch hashes, with the same currency predicate (including the
+        feature-currency gate) as ``list_current_observations``. Baseline
+        only. Backs the indicators' cheap reuse key."""
+        row = self._con.execute(
+            "SELECT count(*), COALESCE(md5(string_agg("
+            "  o.id || ':' || o.ingestion_run_id, '|' ORDER BY o.id)), 'empty') "
+            "FROM curated.observation o "
+            "JOIN curated.feature f ON f.id = o.feature_id "
+            "WHERE o.is_current = TRUE AND f.is_current = TRUE "
+            "AND o.attribute_key = ? AND f.type_slug = ?",
+            [attribute_key, feature_type_slug],
+        ).fetchone()
+        return f"{row[0]}|{row[1]}"
+
+    def digest_current_values(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        include_nulls: bool = False,
+    ) -> str:
+        """Identity of the projected ``(feature_id, value_numeric)`` items —
+        exactly what the fingerprint's values branch hashes, with
+        ``list_current_values``'s baseline predicate (feature-currency gate,
+        optional NULL filter). NULL kept distinct from 0.0."""
+        null_filter = "" if include_nulls else " AND o.value_numeric IS NOT NULL"
+        row = self._con.execute(
+            "SELECT count(*), COALESCE(md5(string_agg("
+            "  o.feature_id || ':' || COALESCE(CAST(o.value_numeric AS VARCHAR),"
+            "    'null'), '|' ORDER BY o.feature_id)), 'empty') "
+            "FROM curated.observation o "
+            "JOIN curated.feature f ON f.id = o.feature_id "
+            "WHERE o.is_current = TRUE AND f.is_current = TRUE "
+            f"AND o.attribute_key = ? AND f.type_slug = ?{null_filter}",
+            [attribute_key, feature_type_slug],
+        ).fetchone()
+        return f"{row[0]}|{row[1]}"
+
     def list_current_observations(
         self,
         *,
