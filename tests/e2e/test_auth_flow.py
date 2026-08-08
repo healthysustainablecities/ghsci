@@ -79,8 +79,19 @@ def test_bootstrap_invite_accept_totp_me_logout(
     accepted = accept_invite(client, token)
     assert accepted["mfa_required"] is True  # §4.9: admins always challenge
 
+    # The login page's onMount reads /me to decide whether to skip the password
+    # step; a pending_mfa session must resolve there (session_any) and still
+    # report mfa_required, or a first-time admin is stranded retyping the
+    # password they just set.
+    pending = client.get("/api/v1/auth/me")
+    assert pending.status_code == 200 and pending.json()["mfa_required"] is True
+
     secret, recovery_codes = enroll_and_verify_totp(client)
     assert len(recovery_codes) == 10
+
+    # Re-enrolling once confirmed is refused; the login page relies on this 409
+    # to tell "show the setup key" from "just ask for a code".
+    assert client.post("/api/v1/auth/totp/enroll").status_code == 409
 
     me = client.get("/api/v1/auth/me")
     assert me.status_code == 200 and me.json()["mfa_required"] is False
