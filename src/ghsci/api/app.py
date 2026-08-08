@@ -28,10 +28,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 
-from ghsci.api.auth_dependencies import AuthRuntime
+from ghsci.api.auth_dependencies import (
+    AuthRuntime,
+    require_admin_gate,
+    require_session,
+)
 from ghsci.api.body import JsonParseError
 from ghsci.api.db_gate import DbExecutionGate
-from ghsci.api.dependencies import require_shared_maintenance_lease
+from ghsci.api.dependencies import (
+    require_incident_owner,
+    require_project,
+    require_run_owner,
+    require_shared_maintenance_lease,
+    require_workflow_run_owner,
+)
 from ghsci.api.errors import (
     ApiRouteNotFoundError,
     ProblemError,
@@ -61,6 +71,7 @@ from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
+from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
 from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.auth import router as auth_router
@@ -437,27 +448,56 @@ def create_app(
             ),
         )
         app.include_router(auth_router)
+        app.include_router(admin_router)
 
-    protected = [Depends(require_shared_maintenance_lease)]
-    app.include_router(workflow_router, dependencies=protected)
-    app.include_router(workflow_runs_router, dependencies=protected)
+    # require_session FIRST, then the maintenance lease (§4.1 ordering): an
+    # unauthenticated mutating request must be 401'd before it takes a shared
+    # lease. In `disabled` mode require_session is a no-op pass-through, so
+    # this list is behaviourally identical to today until the flag flips.
+    # require_session also stashes the resolved identity on request.state, which
+    # the per-route require_project guard and the project loaders read to
+    # enforce ownership without re-resolving the session.
+    protected = [
+        Depends(require_session),
+        Depends(require_shared_maintenance_lease),
+    ]
+    # Wholly project-scoped routers (every route carries {project_id}): the
+    # ownership gate rides at router level. read/write is the same owner-only
+    # rule today (§5.1), so one guard covers both.
+    project_scoped = protected + [Depends(require_project("write"))]
+    # Indirect-resource routers resolve the resource → its project → owner.
+    workflow_run_scoped = protected + [Depends(require_workflow_run_owner)]
+    run_scoped = protected + [Depends(require_run_owner)]
+    incident_scoped = protected + [Depends(require_incident_owner)]
+    # /system/* is admin-only (system_admin): factory reset wipes every project.
+    # The mode-aware gate passes through in disabled mode (legacy) and requires
+    # a confirmed admin once auth is on — always mounted, so it must not 401 a
+    # disabled-mode deployment.
+    system_protected = [
+        Depends(require_admin_gate),
+        Depends(require_shared_maintenance_lease),
+    ]
+    # projects_router is MIXED (GET /projects is authenticated-not-owned); its
+    # {project_id} routes attach require_project per-route in the decorator.
+    app.include_router(workflow_router, dependencies=project_scoped)
+    app.include_router(workflow_runs_router, dependencies=workflow_run_scoped)
     app.include_router(health_router)
     app.include_router(projects_router, dependencies=protected)
     app.include_router(regions_router, dependencies=protected)
-    app.include_router(project_regions_router, dependencies=protected)
-    app.include_router(run_incidents_router, dependencies=protected)
-    app.include_router(project_incidents_router, dependencies=protected)
-    app.include_router(incidents_router, dependencies=protected)
+    app.include_router(project_regions_router, dependencies=project_scoped)
+    app.include_router(run_incidents_router, dependencies=run_scoped)
+    app.include_router(project_incidents_router, dependencies=project_scoped)
+    app.include_router(incidents_router, dependencies=incident_scoped)
     app.include_router(catalog_router, dependencies=protected)
     app.include_router(config_router, dependencies=protected)
     app.include_router(gtfs_router, dependencies=protected)
     app.include_router(uploads_router, dependencies=protected)
-    app.include_router(indicators_router, dependencies=protected)
-    app.include_router(indicator_results_router, dependencies=protected)
-    app.include_router(assets_router, dependencies=protected)
-    app.include_router(analysis_router, dependencies=protected)
-    app.include_router(layers_router, dependencies=protected)
-    app.include_router(system_router, dependencies=protected)
+    app.include_router(indicators_router, dependencies=project_scoped)
+    app.include_router(indicator_results_router, dependencies=project_scoped)
+    app.include_router(assets_router, dependencies=project_scoped)
+    app.include_router(analysis_router, dependencies=project_scoped)
+    app.include_router(layers_router, dependencies=project_scoped)
+    app.include_router(system_router, dependencies=system_protected)
 
     # KEEP LAST among normal routes. Any router included below this point would be
     # shadowed by the catch-all, which matches every unclaimed /api path.

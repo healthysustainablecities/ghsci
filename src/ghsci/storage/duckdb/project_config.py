@@ -215,6 +215,38 @@ class DuckdbProjectConfigRepository:
             for r in rows
         ]
 
+    def list_projects_for_owner(self, owner_id: str) -> list[ProjectRecord]:
+        # Owner scoping in the QUERY (21_MULTI_USER.md §5.1): records the caller
+        # may not see never leave storage, rather than being loaded and filtered
+        # in the route.
+        rows = self._con.execute(
+            "SELECT id, codename, name, created_at, owner_id FROM projects "
+            "WHERE owner_id = ? ORDER BY created_at DESC",
+            [owner_id],
+        ).fetchall()
+        return [
+            ProjectRecord(
+                id=ProjectId(r[0]),
+                codename=r[1],
+                name=r[2],
+                created_at=r[3],
+                owner_id=r[4],
+            )
+            for r in rows
+        ]
+
+    def adopt_unowned_projects(self, owner_id: str) -> int:
+        with atomic(self._con):
+            row = self._con.execute(
+                "SELECT COUNT(*) FROM projects WHERE owner_id IS NULL"
+            ).fetchone()
+            before = 0 if row is None else int(row[0])
+            self._con.execute(
+                "UPDATE projects SET owner_id = ? WHERE owner_id IS NULL",
+                [owner_id],
+            )
+            return before
+
     def save_draft(
         self,
         project_id: ProjectId,
@@ -223,6 +255,7 @@ class DuckdbProjectConfigRepository:
         codename: str,
         config: dict[str, object],
         create_if_absent: bool = False,
+        owner_id: str | None = None,
     ) -> ProjectRecord:
         existing = self._get_project_record(project_id)
         payload = json.dumps(config)
@@ -247,17 +280,24 @@ class DuckdbProjectConfigRepository:
                     codename,
                     is_taken=lambda c: self._codename_taken_by_other(c, project_id),
                 )
+                # owner_id is stamped on INSERT only (21_MULTI_USER.md §5.1):
+                # never rewritten by a later autosave, so ownership cannot be
+                # silently reassigned through the draft path. In `disabled`
+                # mode the route passes None (legacy unowned); in enforced mode
+                # it always passes the authenticated user, so a create can
+                # never mint an unowned — invisible — project.
                 self._con.execute(
                     "INSERT INTO projects "
-                    "(id, codename, name, created_at, draft_config_json) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    [str(project_id), codename, name, now, payload],
+                    "(id, codename, name, created_at, draft_config_json, owner_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    [str(project_id), codename, name, now, payload, owner_id],
                 )
             return ProjectRecord(
                 id=project_id,
                 codename=codename,
                 name=name,
                 created_at=now,
+                owner_id=owner_id,
             )
         # Authoring phase: name + config are freely editable. ``codename`` is a
         # UNIQUE identity column, so a permissive draft autosave must NEVER 500

@@ -59,36 +59,69 @@ def main(argv: list[str] | None = None) -> int:
         now = datetime.now(UTC)
         email = args.email.strip().lower()
         with store.repository() as repo:
-            if repo.count_active_admins() > 0:
-                print("an admin already exists; nothing to do")
+            admin_exists = repo.count_active_admins() > 0
+            owner = repo.get_user_by_email(email)
+            if not admin_exists:
+                raw = new_token()
+                repo.create_invite(
+                    invite_id=AuthInviteId(uuid.uuid4()),
+                    email_normalized=email,
+                    token_hash=hash_token(raw),
+                    role="admin",
+                    purpose="invite",
+                    invited_by=None,
+                    created_at=now,
+                    expires_at=now + timedelta(seconds=deployment.auth.invite_ttl_s),
+                )
+                print("first-admin invite created; open this URL once:")
+                print(f"  {_invite_url(deployment, raw)}")
+                if deployment.auth.public_base_url is None:
+                    print(
+                        "  (auth.public_base_url is unset — prefix the path with "
+                        "the deployment's origin)"
+                    )
+                if args.adopt_unowned:
+                    print(
+                        "--adopt-unowned deferred: no confirmed administrator "
+                        "exists yet. Re-run with --adopt-unowned AFTER the invite "
+                        "is accepted and TOTP confirmed, so projects adopt a real "
+                        "identity."
+                    )
                 return 0
-            raw = new_token()
-            repo.create_invite(
-                invite_id=AuthInviteId(uuid.uuid4()),
-                email_normalized=email,
-                token_hash=hash_token(raw),
-                role="admin",
-                purpose="invite",
-                invited_by=None,
-                created_at=now,
-                expires_at=now + timedelta(seconds=deployment.auth.invite_ttl_s),
-            )
-        print("first-admin invite created; open this URL once:")
-        print(f"  {_invite_url(deployment, raw)}")
-        if deployment.auth.public_base_url is None:
+        print("an admin already exists; no invite created")
+        if not args.adopt_unowned:
+            return 0
+        if owner is None or owner.role != "admin" or owner.status != "active":
             print(
-                "  (auth.public_base_url is unset — prefix the path with the "
-                "deployment's origin)"
+                f"--adopt-unowned: no active administrator with address {email!r};"
+                " nothing adopted"
             )
-        if args.adopt_unowned:
-            print(
-                "--adopt-unowned: recorded intent; the backfill runs in the "
-                "cutover sequence AFTER this administrator has accepted the "
-                "invite and confirmed TOTP (phase 2 wiring)."
-            )
-        return 0
+            return 1
+        return _adopt_unowned(deployment, str(owner.id))
     finally:
         store.close()
+
+
+def _adopt_unowned(deployment: DeploymentConfig, owner_id: str) -> int:
+    """Assign every unowned project to ``owner_id`` (§7.1). Opens the DuckDB
+    global tier directly, so it must not run while the API holds it — run it
+    inside the cutover maintenance window with the API stopped."""
+
+    from ghsci.storage.manager import StorageManager
+
+    manager = StorageManager(deployment=deployment)
+    backend = manager.open_global_backend()
+    try:
+        count = backend.project_config.adopt_unowned_projects(owner_id)
+        # Keep the lazy SQLite mirror in step where mirror rows exist.
+        manager.open_control_plane().project_config.adopt_unowned_projects(owner_id)
+    finally:
+        manager.close_control_plane()
+        close = getattr(backend, "close", None)
+        if callable(close):
+            close()
+    print(f"adopted {count} unowned project(s) to administrator {owner_id}")
+    return 0
 
 
 if __name__ == "__main__":

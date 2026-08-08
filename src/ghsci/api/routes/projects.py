@@ -18,11 +18,12 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
-from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
+from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep, require_project
 from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
 from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
@@ -40,10 +41,17 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     ProjectRecord,
+    UnknownProjectError,
     UnknownSnapshotError,
 )
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
+
+# One shared ownership guard for this router's {project_id} routes (§5.1).
+# read/write is the same owner-only rule today; attached per-route because
+# GET /projects (the list) is authenticated-not-owned. Owner-scoped listing
+# and the create path live in the route bodies below.
+_OWN = Depends(require_project("write"))
 
 RunStatus = Literal[
     "pending",
@@ -107,19 +115,32 @@ class DataPreparationRunResponse(BaseModel):
 
 @router.get("", status_code=status.HTTP_200_OK)
 async def list_projects(
-    repo: ProjectConfigRepoDep, gate: DbGateDep
+    request: Request, repo: ProjectConfigRepoDep, gate: DbGateDep
 ) -> list[ProjectSummary]:
-    """All projects, newest-first — powers the web project selector."""
-    return await gate.run(
-        lambda: [ProjectSummary.from_record(r) for r in repo.list_projects()],
-        label="projects:list",
-    )
+    """The caller's projects, newest-first — powers the web project selector.
+
+    In enforced mode the query is owner-scoped in storage (§5.1), so another
+    user's projects never reach this handler. In ``disabled`` mode there is
+    no identity and the legacy full list is returned."""
+
+    identity = request_identity(request)
+
+    def _list() -> list[ProjectSummary]:
+        records = (
+            repo.list_projects()
+            if identity is None
+            else repo.list_projects_for_owner(str(identity.user.id))
+        )
+        return [ProjectSummary.from_record(r) for r in records]
+
+    return await gate.run(_list, label="projects:list")
 
 
 @router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
 async def save_draft(
     project_id: UUID,
     draft: DraftBody,
+    request: Request,
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
     create_if_absent: bool = False,
@@ -141,22 +162,40 @@ async def save_draft(
 
     A **query parameter**, deliberately not a body field: ``DraftBody`` is
     ``extra="allow"`` and the whole body is stored verbatim as the draft
-    config, so a flag in the body would be persisted as project config."""
+    config, so a flag in the body would be persisted as project config.
+
+    This is the one project route the ownership guard cannot ride (§5.1): the
+    create path must NOT 404 an absent project. Ownership is enforced in-body
+    instead — an existing project owned by someone else is 404 (fail-closed),
+    and a create stamps the authenticated owner on INSERT."""
+
+    identity = request_identity(request)
+    owner_id = None if identity is None else str(identity.user.id)
 
     def _save() -> ProjectSummary:
+        if identity is not None:
+            try:
+                existing = repo.get_project(ProjectId(project_id))
+            except UnknownProjectError:
+                existing = None
+            if existing is not None and existing.owner_id != owner_id:
+                # Editing a project the caller does not own — 404, never 403
+                # (§5.1). An absent project falls through to the create path.
+                raise UnknownProjectError(str(project_id))
         record = repo.save_draft(
             ProjectId(project_id),
             name=draft.name,
             codename=draft.codename,
             config=draft.model_dump(),
             create_if_absent=create_if_absent,
+            owner_id=owner_id,
         )
         return ProjectSummary.from_record(record)
 
     return await gate.run(_save, label="projects:save-draft")
 
 
-@router.get("/{project_id}/draft", status_code=status.HTTP_200_OK)
+@router.get("/{project_id}/draft", status_code=status.HTTP_200_OK, dependencies=[_OWN])
 async def get_draft(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
@@ -179,7 +218,9 @@ async def get_draft(
     return await gate.run(_get, label="projects:get-draft")
 
 
-@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{project_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_OWN]
+)
 async def delete_project(
     project_id: UUID, request: Request, repo: ProjectConfigRepoDep
 ) -> Response:
@@ -210,7 +251,11 @@ async def delete_project(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/{project_id}/reset", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/{project_id}/reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_OWN],
+)
 async def reset_project(project_id: UUID, request: Request) -> Response:
     """Reset a project's DATA but KEEP its config — wipes features/observations/
     indicator results + derived artifacts and the project's runs/tasks, leaving
@@ -241,6 +286,7 @@ async def reset_project(project_id: UUID, request: Request) -> Response:
     "/{project_id}/curated-integrity",
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
+    dependencies=[_OWN],
 )
 async def audit_project_curated_integrity(
     project_id: UUID, request: Request, gate: DbGateDep
@@ -267,6 +313,7 @@ async def audit_project_curated_integrity(
     "/{project_id}/curated-integrity/repair",
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
+    dependencies=[_OWN],
 )
 async def repair_project_curated_integrity(
     project_id: UUID, request: Request, gate: DbGateDep
@@ -319,7 +366,9 @@ class SnapshotSummary(BaseModel):
         )
 
 
-@router.get("/{project_id}/snapshots", status_code=status.HTTP_200_OK)
+@router.get(
+    "/{project_id}/snapshots", status_code=status.HTTP_200_OK, dependencies=[_OWN]
+)
 async def list_snapshots(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
@@ -363,6 +412,7 @@ async def list_snapshots(
 @router.get(
     "/{project_id}/snapshots/{snapshot_id}",
     status_code=status.HTTP_200_OK,
+    dependencies=[_OWN],
 )
 async def get_snapshot(
     project_id: UUID,

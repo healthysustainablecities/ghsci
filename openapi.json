@@ -28,7 +28,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserOut"
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
                 }
               }
             }
@@ -85,7 +85,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserOut"
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
                 }
               }
             }
@@ -164,7 +164,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserOut"
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
                 }
               }
             }
@@ -278,7 +278,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserOut"
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
                 }
               }
             }
@@ -301,6 +301,248 @@
         ]
       }
     },
+    "/api/v1/admin/invites": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Invites",
+        "operationId": "list_invites_api_v1_admin_invites_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InviteOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Invites Api V1 Admin Invites Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create Invite",
+        "operationId": "create_invite_api_v1_admin_invites_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/invites/{invite_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke Invite",
+        "operationId": "revoke_invite_api_v1_admin_invites__invite_id__delete",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Users",
+        "operationId": "list_users_api_v1_admin_users_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ghsci__api__routes__admin__UserOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Users Api V1 Admin Users Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}": {
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Patch User",
+        "operationId": "patch_user_api_v1_admin_users__user_id__patch",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ghsci__api__routes__admin__UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete User",
+        "operationId": "delete_user_api_v1_admin_users__user_id__delete",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/workflow-state": {
       "get": {
         "tags": [
@@ -309,6 +551,11 @@
         "summary": "Get Project Workflow State",
         "description": "The project's active workflow, or its latest terminal workflow.\n\nReturning terminal state keeps the phase timeline useful after completion;\na reload must not erase the user's execution history from the Analysis UI.\n\nThis is the always-on summary poll: task *counts* per phase, no task rows\n\u2014 the per-run detail endpoint carries those for the opened inspector.",
         "operationId": "get_project_workflow_state_api_v1_projects__project_id__workflow_state_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -316,6 +563,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "format": "uuid",
               "title": "Project Id"
             }
           }
@@ -360,6 +608,11 @@
         "summary": "Create Workflow Run",
         "description": "Plan and start a workflow.\n\n202, not 201: the workflow is durably planned when this returns, but the\nwork it describes has barely begun. A 201 would imply the thing the client\nasked for exists, and what exists is the intention to produce it.",
         "operationId": "create_workflow_run_api_v1_projects__project_id__workflow_runs_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -367,6 +620,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "format": "uuid",
               "title": "Project Id"
             }
           },
@@ -429,6 +683,11 @@
         "summary": "Get Workflow Run",
         "description": "The durable state of one workflow, with full per-task detail.\n\nRead from the control plane, not from process memory, so a client that\nreconnects after a restart \u2014 or one that was never connected \u2014 sees the same\nanswer as one that watched the whole thing. Polled only while the task\ninspector is open, which is why the task rows ride here and not on the\nproject summary.",
         "operationId": "get_workflow_run_api_v1_workflow_runs__workflow_run_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "workflow_run_id",
@@ -472,6 +731,11 @@
         "summary": "Cancel Workflow Run",
         "description": "Request cancellation of the workflow's currently executing phase.",
         "operationId": "cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "workflow_run_id",
@@ -563,7 +827,7 @@
           "projects"
         ],
         "summary": "List Projects",
-        "description": "All projects, newest-first \u2014 powers the web project selector.",
+        "description": "The caller's projects, newest-first \u2014 powers the web project selector.\n\nIn enforced mode the query is owner-scoped in storage (\u00a75.1), so another\nuser's projects never reach this handler. In ``disabled`` mode there is\nno identity and the legacy full list is returned.",
         "operationId": "list_projects_api_v1_projects_get",
         "responses": {
           "200": {
@@ -580,7 +844,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{project_id}/draft": {
@@ -589,8 +858,13 @@
           "projects"
         ],
         "summary": "Save Draft",
-        "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.\n\nUpdate-only by default: an unknown ``project_id`` is ``404``. Pass\n``create_if_absent=true`` to create, which is the one call the client\nmakes when the user actually asks for a new project. This used to\nupsert unconditionally, so any writer could conjure a project from any\nid \u2014 a save against a deleted project brought it back under the blank\ndefault name, which is what a stale resume pointer and a tab left open\nacross a delete both did.\n\nA **query parameter**, deliberately not a body field: ``DraftBody`` is\n``extra=\"allow\"`` and the whole body is stored verbatim as the draft\nconfig, so a flag in the body would be persisted as project config.",
+        "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.\n\nUpdate-only by default: an unknown ``project_id`` is ``404``. Pass\n``create_if_absent=true`` to create, which is the one call the client\nmakes when the user actually asks for a new project. This used to\nupsert unconditionally, so any writer could conjure a project from any\nid \u2014 a save against a deleted project brought it back under the blank\ndefault name, which is what a stale resume pointer and a tab left open\nacross a delete both did.\n\nA **query parameter**, deliberately not a body field: ``DraftBody`` is\n``extra=\"allow\"`` and the whole body is stored verbatim as the draft\nconfig, so a flag in the body would be persisted as project config.\n\nThis is the one project route the ownership guard cannot ride (\u00a75.1): the\ncreate path must NOT 404 an absent project. Ownership is enforced in-body\ninstead \u2014 an existing project owned by someone else is 404 (fail-closed),\nand a create stamps the authenticated owner on INSERT.",
         "operationId": "save_draft_api_v1_projects__project_id__draft_put",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -653,6 +927,11 @@
         "summary": "Get Draft",
         "description": "The project's current draft config. 404s distinguish an unknown\nproject (``not_found``) from a project that has no draft yet\n(``no_draft``); the web store hydrates from defaults on either.\n\nYAML rendering is served by the stateless ``POST /api/v1/config/annotate``\n(which renders the *current* client config, not the persisted draft).",
         "operationId": "get_draft_api_v1_projects__project_id__draft_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -699,6 +978,11 @@
         "summary": "Delete Project",
         "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database, ``403`` if it is a\nbuilt-in example fixture (those are seeded + reconciled by the server and\ncan't be removed). The backend orchestrates the cross-tier + filesystem\ncleanup.\n\nThe fixture guard lives HERE, not in ``backend.delete_project`` \u2014 the startup\nreconcile's dedupe calls the backend method directly and MUST still be able\nto remove the example.",
         "operationId": "delete_project_api_v1_projects__project_id__delete",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -736,6 +1020,11 @@
         "summary": "Reset Project",
         "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts and the project's runs/tasks, leaving\nthe project identity, draft, and config snapshots so a re-apply rebuilds it\nfrom scratch. The data-only counterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database. The backend\norchestrates the cross-tier + filesystem wipe.",
         "operationId": "reset_project_api_v1_projects__project_id__reset_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -773,6 +1062,11 @@
         "summary": "Audit Project Curated Integrity",
         "description": "Audit current curated dependent rows for one project.\n\nThis is the production diagnostic for stale canonical attachments: current\nobservations on retired features, current relationships with retired\nendpoints, and choropleth layers whose current features lack current values.",
         "operationId": "audit_project_curated_integrity_api_v1_projects__project_id__curated_integrity_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -817,6 +1111,11 @@
         "summary": "Repair Project Curated Integrity",
         "description": "Retire invalid current dependent rows and invalidate layer cache.\n\nThe repair is intentionally conservative: it does not guess-remap values.\nAffected projects should be re-applied afterwards so loaders re-emit\nauthoritative observations against current feature row IDs.",
         "operationId": "repair_project_curated_integrity_api_v1_projects__project_id__curated_integrity_repair_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -860,6 +1159,11 @@
         ],
         "summary": "List Snapshots",
         "operationId": "list_snapshots_api_v1_projects__project_id__snapshots_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -931,6 +1235,11 @@
         ],
         "summary": "Get Snapshot",
         "operationId": "get_snapshot_api_v1_projects__project_id__snapshots__snapshot_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -993,7 +1302,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/regions/place/resolve": {
@@ -1014,7 +1328,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{project_id}/region": {
@@ -1024,6 +1343,11 @@
         ],
         "summary": "Get Current Region",
         "operationId": "get_current_region_api_v1_projects__project_id__region_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1078,6 +1402,11 @@
         "summary": "List Run Incidents",
         "description": "Newest first. Does **not** touch the ``runs`` table \u2014 see the module\ndocstring; a reset removes the run and keeps the incidents.",
         "operationId": "list_run_incidents_api_v1_runs__run_id__incidents_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -1085,7 +1414,6 @@
             "required": true,
             "schema": {
               "type": "string",
-              "format": "uuid",
               "title": "Run Id"
             }
           }
@@ -1122,6 +1450,11 @@
         "summary": "Get Run Diagnostics",
         "description": "The failure view for one run: root cause plus per-failed-step detail.\n\nDual-read by id. A workflow phase's incidents and task rows live in the\nSQLite control plane (recorded against the phase run id); the legacy\nledger's live in DuckDB. The id says which \u2014 a phase run never has a\nDuckDB run row \u2014 so one endpoint serves both and ``RunFailure`` keeps\nexplaining failures across the cutover. Degrades rather than 404s when\nneither knows the id: the incidents are the durable part.",
         "operationId": "get_run_diagnostics_api_v1_runs__run_id__diagnostics_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -1129,7 +1462,6 @@
             "required": true,
             "schema": {
               "type": "string",
-              "format": "uuid",
               "title": "Run Id"
             }
           }
@@ -1166,6 +1498,11 @@
         "summary": "List Project Incidents",
         "description": "Newest first, keyset-paged.\n\nKeyset rather than OFFSET because incidents arrive while a user is reading:\nan OFFSET page silently shifts under a new row, showing one incident twice\nand hiding another. The cursor compares the whole\n``(occurred_at, created_at, id)`` tuple, matching ``ORDER BY`` exactly.\n\nDecode failures propagate as ``InvalidCursorError`` /\n``UnsupportedCursorVersionError``, which the central handlers in\n``ghsci.api.errors`` render as ``invalid_cursor`` /\n``cursor_version_unsupported``.",
         "operationId": "list_project_incidents_api_v1_projects__project_id__incidents_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1237,6 +1574,11 @@
         ],
         "summary": "Get Incident",
         "operationId": "get_incident_api_v1_incidents__incident_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "incident_id",
@@ -1244,7 +1586,6 @@
             "required": true,
             "schema": {
               "type": "string",
-              "format": "uuid",
               "title": "Incident Id"
             }
           }
@@ -1280,6 +1621,11 @@
         ],
         "summary": "List Presets",
         "operationId": "list_presets_api_v1_catalog_presets_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "loader",
@@ -1336,7 +1682,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/catalog/enums": {
@@ -1355,7 +1706,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/catalog/metrics": {
@@ -1377,7 +1733,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/catalog/gtfs-feeds": {
@@ -1388,6 +1749,11 @@
         "summary": "Discover Gtfs Feeds",
         "description": "GTFS feeds whose coverage intersects the AOI, from an aggregator.\n\nRead-only discovery for the settings feed selector; the chosen feed is\ndownloaded at apply (``GtfsLoader.resolve_runtime_params``). ``mobilitydatabase``\nis keyless; ``transitland`` needs ``DeploymentConfig.gtfs.transitland_api_key``.",
         "operationId": "discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "bbox",
@@ -1450,7 +1816,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/config/annotate": {
@@ -1470,7 +1841,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/config/schema": {
@@ -1490,7 +1866,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/config/example": {
@@ -1510,7 +1891,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/gtfs/preflight": {
@@ -1552,7 +1938,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/gtfs/discover-verified": {
@@ -1594,7 +1985,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/uploads/profiles": {
@@ -1620,7 +2016,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/uploads": {
@@ -1630,6 +2031,11 @@
         ],
         "summary": "Upload",
         "operationId": "upload_api_v1_uploads_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "kind",
@@ -1685,6 +2091,11 @@
         "summary": "List Indicators",
         "description": "The project's indicator catalog joined with computed status.\n\nThe catalog is the in-process indicator registry, so the list is ALWAYS\nreadable \u2014 including while an indicator run holds the project DB. ``computed``\nreflects a current succeeded result_set under the last ingest's travel mode;\nthat status is read from the (per-project) DB only when no run is in flight.\nDuring a run the DB is locked, so ``computed`` reads ``false`` and the run's\nlive task progress conveys status instead \u2014 the listing never 409s (reading\nthe catalog must not depend on the compute being idle).",
         "operationId": "list_indicators_api_v1_projects__project_id__indicators_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1729,6 +2140,11 @@
         "summary": "Delete Indicator Results",
         "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u2192 Maintenance).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running. No-op (still ``204``) when the project has no results.",
         "operationId": "delete_indicator_results_api_v1_projects__project_id__indicator_results_delete",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1766,6 +2182,11 @@
         "summary": "Get Indicator Result Values",
         "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.",
         "operationId": "get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1830,6 +2251,11 @@
         "summary": "Export Indicator Result",
         "description": "Download one computed result_set as CSV (``feature_id,value``) or GeoJSON\n(the values joined onto each feature's geometry).\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
         "operationId": "export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1896,6 +2322,11 @@
         "summary": "List Assets",
         "description": "The project's file-asset inventory, newest-first; ``zone`` filters to\none medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
         "operationId": "list_assets_api_v1_projects__project_id__assets_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1962,6 +2393,11 @@
         ],
         "summary": "Get Analysis State",
         "operationId": "get_analysis_state_api_v1_projects__project_id__analysis_state_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2005,6 +2441,11 @@
         ],
         "summary": "Get Layers Manifest",
         "operationId": "get_layers_manifest_api_v1_projects__project_id__layers_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2065,6 +2506,11 @@
         ],
         "summary": "Get Layer Geojson",
         "operationId": "get_layer_geojson_api_v1_projects__project_id__layers__type_slug__geojson_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2167,6 +2613,11 @@
         "summary": "Get Layer Pmtiles",
         "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.",
         "operationId": "get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2227,6 +2678,11 @@
         ],
         "summary": "Get Layer Tile",
         "operationId": "get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2354,7 +2810,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/storage": {
@@ -2376,7 +2837,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/cache": {
@@ -2391,7 +2857,12 @@
           "204": {
             "description": "Successful Response"
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/scratch": {
@@ -2406,7 +2877,12 @@
           "204": {
             "description": "Successful Response"
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/indicator-results": {
@@ -2421,7 +2897,12 @@
           "204": {
             "description": "Successful Response"
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/reset": {
@@ -2463,7 +2944,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     }
   },
@@ -4366,6 +4852,127 @@
         "title": "IndicatorValuesResponse",
         "description": "Per-feature numeric values of one computed indicator result_set."
       },
+      "InviteCreate": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "member"
+            ],
+            "title": "Role",
+            "default": "member"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "invite",
+              "account_recovery"
+            ],
+            "title": "Purpose",
+            "default": "invite"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "InviteCreate"
+      },
+      "InviteCreated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "invite_url": {
+            "type": "string",
+            "title": "Invite Url"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "invite_url",
+          "expires_at"
+        ],
+        "title": "InviteCreated"
+      },
+      "InviteOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "purpose": {
+            "type": "string",
+            "title": "Purpose"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "accepted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "role",
+          "purpose",
+          "expires_at",
+          "accepted_at",
+          "revoked_at"
+        ],
+        "title": "InviteOut"
+      },
       "LastRun": {
         "properties": {
           "run_id": {
@@ -5738,47 +6345,42 @@
         ],
         "title": "UploadResponse"
       },
-      "UserOut": {
+      "UserPatch": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "email": {
-            "type": "string",
-            "title": "Email"
-          },
-          "display_name": {
+          "role": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "member"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Display Name"
-          },
-          "role": {
-            "type": "string",
             "title": "Role"
           },
-          "mfa_required": {
-            "type": "boolean",
-            "title": "Mfa Required",
-            "default": false
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "disabled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "id",
-          "email",
-          "display_name",
-          "role"
-        ],
-        "title": "UserOut"
+        "title": "UserPatch"
       },
       "ValidationError": {
         "properties": {
@@ -5867,6 +6469,109 @@
         ],
         "title": "WorkflowStateResponse",
         "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases measure different things (tasks\nfor data preparation, indicators for computation), so one bar spanning both\nwould be a fiction."
+      },
+      "ghsci__api__routes__admin__UserOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "role",
+          "status",
+          "created_at",
+          "last_login_at"
+        ],
+        "title": "UserOut"
+      },
+      "ghsci__api__routes__auth__UserOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "mfa_required": {
+            "type": "boolean",
+            "title": "Mfa Required",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "role"
+        ],
+        "title": "UserOut"
       }
     },
     "securitySchemes": {
