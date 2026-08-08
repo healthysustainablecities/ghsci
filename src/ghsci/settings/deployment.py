@@ -78,18 +78,26 @@ class StorageSettings(BaseModel):
     shredding on. Re-enable with
     ``GHSCI_STORAGE__GEOMETRY_SHREDDING_MIN_ROWS=30000``; no code change."""
 
+    auth_db_path: Path | None = None
+    """The identity database (21_MULTI_USER.md §3 D1). ``None`` derives
+    ``<data_dir>/auth.sqlite``. Its own file so it survives every reset by
+    construction; never listed in any reset target."""
+
     @model_validator(mode="after")
     def _derive_db_paths_from_data_dir(self) -> "StorageSettings":
         """Make ``data_dir`` the single knob for storage location: derive
-        ``global_db_path`` / ``project_db_dir`` from it unless they were set
-        explicitly. Setting only ``GHSCI_STORAGE__DATA_DIR`` then relocates the
-        whole tree (otherwise the DB silently stays at ``data/`` regardless).
-        ``uploads_dir`` is intentionally NOT derived — it's a security gate that
-        must be chosen explicitly."""
+        ``global_db_path`` / ``project_db_dir`` / ``auth_db_path`` from it
+        unless they were set explicitly. Setting only
+        ``GHSCI_STORAGE__DATA_DIR`` then relocates the whole tree (otherwise
+        the DB silently stays at ``data/`` regardless). ``uploads_dir`` is
+        intentionally NOT derived — it's a security gate that must be chosen
+        explicitly."""
         if "global_db_path" not in self.model_fields_set:
             self.global_db_path = self.data_dir / "global.duckdb"
         if "project_db_dir" not in self.model_fields_set:
             self.project_db_dir = self.data_dir / "projects"
+        if "auth_db_path" not in self.model_fields_set:
+            self.auth_db_path = self.data_dir / "auth.sqlite"
         return self
 
 
@@ -415,13 +423,73 @@ class AuthSettings(BaseModel):
     live, project APIs answer 503); ``enforced`` requires a session and
     ownership everywhere. Production reaches ``enforced`` only through
     ``python -m ghsci.auth.activate`` — the startup sentinel check is symmetric,
-    so editing this value cannot skip the cutover validations. Phase 1 adds the
-    secret/TTL/provider fields beside it.
+    so editing this value cannot skip the cutover validations.
+
+    Validation of the cross-field startup requirements (secret present and
+    ≥32 bytes when ``mode != "disabled"``, TOTP keys present, sentinel state)
+    lives in ``create_app_from_deployment`` — constructing a config object
+    stays side-effect-free so tests can build partial ones freely.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     mode: Literal["disabled", "bootstrap", "enforced"] = "disabled"
+
+    secret_key: str | None = None
+    """≥32 bytes. HMACs ip/user-agent hashes, OAuth browser bindings and
+    invite-flow cookies (§4.8). Rotating it never logs anyone out."""
+
+    totp_encryption_keys: str | None = None
+    """Versioned AEAD key ring for TOTP secrets (§4.9), distinct from
+    ``secret_key`` so the two rotate independently. Format:
+    ``version:urlsafe-b64,version:urlsafe-b64,...`` — first entry is the
+    active write key, the rest stay readable for decrypt-old/encrypt-new
+    rotation."""
+
+    sentinel_path: Path = Path("/opt/ghsci/.auth-enforced")
+    """The activation sentinel (§4.0) — outside data_dir, resets and backups
+    by design. Written only by ``ghsci.auth.activate``."""
+
+    cookie_name: str = "ghsci_session"
+    """Production sets ``__Host-ghsci_session`` (browser-enforced Secure +
+    Path=/ + no Domain); dev keeps a plain name because ``__Host-`` requires
+    Secure, which http://localhost cannot carry (§4.2)."""
+
+    cookie_secure: bool = True
+    """Off only for http://localhost development."""
+
+    session_idle_ttl_s: int = 7 * 24 * 3600
+    session_absolute_ttl_s: int = 30 * 24 * 3600
+    admin_session_idle_ttl_s: int = 12 * 3600
+    admin_session_absolute_ttl_s: int = 7 * 24 * 3600
+    recent_mfa_window_s: int = 15 * 60
+    """How fresh a password/TOTP verification must be for sensitive admin
+    mutations (§4.9)."""
+
+    invite_ttl_s: int = 7 * 24 * 3600
+
+    public_base_url: AnyUrl | None = None
+    """The deployment's canonical origin. Required when any OAuth provider is
+    configured — ``redirect_uri`` derives from config, never from request
+    headers (§4.4)."""
+
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    github_client_id: str | None = None
+    github_client_secret: str | None = None
+
+    allowed_email_domains: list[str] = Field(default_factory=list)
+    """Empty = no restriction. Non-empty: invites and OAuth identities must
+    match one of these domains (§4.7)."""
+
+    login_rate_limit_account_attempts: int = 10
+    login_rate_limit_source_attempts: int = 50
+    login_rate_limit_window_s: int = 15 * 60
+
+    argon2_max_concurrency: int = 3
+    """Permits on the process-wide Argon2 semaphore (§4.8): each verify costs
+    ~46 MiB, so this bounds hashing memory at ~140 MiB. Benchmark on the
+    production host before raising."""
 
 
 class SpatialServingSettings(BaseModel):

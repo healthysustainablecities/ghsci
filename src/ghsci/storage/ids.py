@@ -38,6 +38,12 @@ ScenarioDeltaId = NewType("ScenarioDeltaId", UUID)
 IndicatorResultSetId = NewType("IndicatorResultSetId", UUID)
 ReportRunId = NewType("ReportRunId", UUID)
 
+# Identity tier (21_MULTI_USER.md). AuthSessionId is deliberately NOT here:
+# a session is keyed by the SHA-256 of its random value — a str, never a UUID,
+# and never held as the raw value outside the cookie.
+AuthUserId = NewType("AuthUserId", UUID)
+AuthInviteId = NewType("AuthInviteId", UUID)
+
 
 __all__ = [
     "ConfigSnapshotId",
