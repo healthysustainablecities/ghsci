@@ -13,9 +13,12 @@ it without an import cycle.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ghsci.storage.errors import UnresolvableConfigError
+
+if TYPE_CHECKING:  # annotations only — the module imports Path lazily by convention
+    from pathlib import Path
 
 # Production uploads mode accepts single-file vector datasets only (no
 # Shapefile/sidecar sets). The allowlist the upload gate and apply staging
@@ -35,6 +38,36 @@ def ensure_single_file_vector_upload(path: Any, *, field_label: str) -> None:
             f"mode accepts single-file vector formats only ({allowed}). Convert "
             "Shapefile/sidecar datasets to GeoPackage before upload."
         )
+
+
+def user_uploads_root(uploads_dir: Any, owner_id: str | None) -> Path:
+    """The per-user upload root under ``uploads_dir`` (21_MULTI_USER.md §6.1).
+
+    Uploads used to land in ONE flat shared directory, with the absolute
+    server path handed back to the client — so any user who learned a path
+    could reference another user's file. Isolation is a per-user *root*, not
+    a new mechanism: the existing sandbox validator already walks
+    subdirectories component-by-component with ``O_NOFOLLOW``, so a path
+    copied from another user simply fails ``relative_to`` and raises the
+    already-hardened ``UnresolvableConfigError``.
+
+    ``owner_id`` is ``None`` in ``disabled`` mode (and for pre-cutover data),
+    which keeps the legacy flat root — the cutover migration is what moves
+    those files under per-user roots.
+
+    Deliberately lives here, beside the sandbox validator it parameterises,
+    NOT in ``auth/``: uploads is the lower layer, and importing auth from it
+    would invert the dependency (§9.1).
+    """
+
+    from pathlib import Path as _Path
+
+    root = _Path(uploads_dir)
+    if owner_id is None:
+        return root
+    # `u/` namespaces per-user roots so they cannot collide with the legacy
+    # flat files sitting beside them during and after the cutover.
+    return root / "u" / owner_id
 
 
 def stage_source_file(
@@ -324,4 +357,5 @@ __all__ = [
     "SINGLE_FILE_VECTOR_EXTENSIONS",
     "ensure_single_file_vector_upload",
     "stage_source_file",
+    "user_uploads_root",
 ]

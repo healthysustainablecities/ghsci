@@ -21,6 +21,7 @@ from ghsci.storage.sqlite.migrations import MigrationRunner
 from ghsci.storage.sqlite.repositories import (
     SqliteCacheCatalogRepository,
     SqliteIncidentRepository,
+    SqliteIsolationRepository,
     SqlitePhaseOutputRepository,
     SqliteProjectConfigRepository,
     SqliteProjectLayersManifestRepository,
@@ -68,6 +69,7 @@ class SqliteControlPlane:
         self.project_config = SqliteProjectConfigRepository(self._con)
         self.cache_catalog = SqliteCacheCatalogRepository(self._con)
         self.incident = SqliteIncidentRepository(self._con)
+        self.isolation = SqliteIsolationRepository(self._con)
         self.project_layers_manifest = SqliteProjectLayersManifestRepository(self._con)
         self.workflow = SqliteWorkflowRepository(self._con)
         self.phase_output = SqlitePhaseOutputRepository(self._con)

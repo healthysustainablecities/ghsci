@@ -98,6 +98,10 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "cache_leases",
             # 0004 — one-to-one task telemetry extension
             "task_run_performance",
+            # 0005 — multi-user project isolation (21_MULTI_USER.md §7.2)
+            "legacy_upload_mapping",
+            "ownership_transfer_operation",
+            "ownership_transfer_asset",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.

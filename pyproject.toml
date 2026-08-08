@@ -168,6 +168,7 @@ ignore = [
 # stdout is the interface — the bootstrap invite URL is deliberately printed,
 # never logged (21_MULTI_USER.md §4.5).
 "src/ghsci/auth/bootstrap.py" = ["T20"]
+"src/ghsci/auth/migrate_uploads.py" = ["T20"]
 # Operator tools shipped inside the wheel (so a release gate can run them from
 # the installed artifact rather than a source tree). Same contract as scripts/:
 # stdout IS the interface — the geometry probe emits one JSON line per cell.

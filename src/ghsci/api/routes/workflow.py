@@ -22,6 +22,7 @@ from fastapi import APIRouter, Header, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.dependencies import (
     BackendDep,
     DbGateDep,
@@ -54,10 +55,18 @@ from ghsci.workflow.creation import NothingToDoError, WorkflowRequest, create_wo
 from ghsci.workflow.freshness import desired_fingerprints, phase_states
 from ghsci.workflow.scope import PrerequisiteStaleError, derive_freshness
 
+
 # Same prefix as every other project-scoped router. Declared here rather
 # than at include time because that is where the others declare it, and a
 # route that mounted at /projects/... instead of /api/v1/projects/... would
 # be reachable but invisible to any client following the convention.
+def _actor(request: Request) -> str:
+    """The authenticated user id, or ``"api"`` when auth is disabled (§6.2)."""
+
+    identity = request_identity(request)
+    return str(identity.user.id) if identity is not None else "api"
+
+
 router = APIRouter(prefix="/api/v1/projects", tags=["workflow"])
 # Workflow runs are not project-scoped in the URL once they exist — the id
 # identifies them — so they get their own router rather than a nested path
@@ -524,12 +533,17 @@ def create_workflow_run(
     # conditional source check is a read/revalidation command, not a new project
     # version. Every actual phase still reads this exact immutable snapshot even
     # if the draft changes while an earlier phase runs.
+    # Attribution (§6.2): the authenticated user, not the literal "api". This
+    # is what makes `workflow.created_by == project.owner_id` a real invariant
+    # and lets the worker derive the owner's upload sandbox from it. Falls back
+    # to "api" in `disabled` mode, where there is no identity.
+    actor = _actor(request)
     snapshot = backend.project_config.create_snapshot(
         project_pid,
         config,
         source="api",
         code_version=code_version(),
-        created_by="api",
+        created_by=actor,
     )
     plane.project_config.mirror_snapshot(snapshot)
 
@@ -552,7 +566,7 @@ def create_workflow_run(
                     config_snapshot_id=str(snapshot.id),
                     idempotency_key=idempotency_key,
                     request_fingerprint=_fingerprint(body),
-                    created_by="api",
+                    created_by=actor,
                     trace_context=request.headers.get("traceparent"),
                 ),
                 workflows=plane.workflow,
