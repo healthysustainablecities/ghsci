@@ -99,17 +99,18 @@ class ExecutorSettings(BaseModel):
     cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
     io_concurrency: int = 16
     apply_concurrency_per_project: int = 1
-    indicator_workers: int = Field(
-        default_factory=lambda: max(1, min(4, (os.cpu_count() or 2) - 1))
-    )
+    indicator_workers: int = 1
     """Max indicator kernels computed concurrently within one indicator run
-    (the orchestrator's thread pool). Kernels are CPU-bound (rustworkx Dijkstra,
-    geopandas) and share one read-only network graph; project-DB statements are
-    serialized by ``ThreadSafeConnection`` regardless, so this parallelizes
-    compute, not storage. ``1`` restores strictly sequential dispatch. Capped at
-    4 by default — per-kernel routing structures (rustworkx graph + KDTree +
-    edge index) are rebuilt per task, so peak memory grows with each concurrent
-    worker."""
+    (the orchestrator's thread pool). ``1`` (sequential) is the measured
+    optimum, not a conservative fallback: after shared input resolution,
+    shared routing preparation and the digest-based reuse check landed, a
+    full 55-indicator Turin recompute walls at 84-87 s at EVERY worker count
+    in {1, 2, 4, 8} (reports/benchmarks/indicator_workers_20260808.md). The
+    phase is bound by the single-flight density computation plus the
+    process-wide DuckDB serialization lock, so extra workers only queue on
+    the lock (accumulated db_wait 0 s at 1 worker vs 314 s at 8) and raise
+    peak RSS (3.76 GB vs 4.56 GB). Raise only for workloads whose kernels
+    are proven lock-light."""
     run_timeout_s: int = 7200
     """Wall-clock ceiling on one data-preparation subprocess.
 
