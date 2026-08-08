@@ -12,6 +12,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import ProviderButtons from '$lib/components/auth/ProviderButtons.svelte';
 
 	let token = $state<string | null>(null);
 	let email = $state('');
@@ -116,5 +117,8 @@
 				{existingAccount ? 'Reset password' : 'Create account'}
 			</Button>
 		</form>
+		<!-- The probe above set the one-time invite-flow cookie; OAuth start
+			 consumes it, so the provider link carries no invite token (§4.5). -->
+		<ProviderButtons />
 	{/if}
 </div>

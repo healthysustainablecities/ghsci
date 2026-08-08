@@ -14,10 +14,12 @@ bucket cost are the same whether or not the account exists.
 
 from __future__ import annotations
 
+import secrets
 import uuid
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Request, Response
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, EmailStr
 
 from ghsci.api.auth_dependencies import (
@@ -38,13 +40,26 @@ from ghsci.api.auth_errors import (
     translate_auth_errors,
 )
 from ghsci.auth.cookies import (
+    INVITE_FLOW_COOKIE,
+    OAUTH_BINDING_COOKIE,
     CookieSpec,
     clear_invite_flow_cookie,
+    clear_oauth_binding_cookie,
     clear_session_cookie,
     invite_flow_cookie,
+    oauth_binding_cookie,
     session_cookie,
 )
 from ghsci.auth.errors import InvalidCredentialsError
+from ghsci.auth.linking import (
+    CreateFromInvite,
+    LinkContext,
+    LinkToExisting,
+    LoginExisting,
+    Refuse,
+    decide,
+)
+from ghsci.auth.oauth import OAuthFlowError
 from ghsci.auth.passwords import hash_token, new_token, validate_new_password
 from ghsci.auth.sessions import utcnow
 from ghsci.storage.ids import AuthUserId
@@ -53,6 +68,7 @@ from ghsci.storage.interfaces.identity import (
     AuthUser,
     IdentityRepository,
     InviteFlow,
+    OAuthAccount,
     SessionState,
 )
 
@@ -328,7 +344,12 @@ def probe_invite(
             raw_flow = new_token()
             repo.create_invite_flow(
                 InviteFlow(
-                    id=str(uuid.uuid4()),
+                    # Keyed by the HASH of the cookie value, exactly like a
+                    # session: the cookie alone locates the row, and the raw
+                    # value never exists at rest. `flow_hmac` is then the
+                    # second factor — forging a row id is not enough without
+                    # the server secret.
+                    id=hash_token(raw_flow),
                     invite_id=invite.id,
                     flow_hmac=runtime.sessions.fingerprint(raw_flow) or "",
                     created_at=now,
@@ -524,3 +545,227 @@ def totp_verify(
                 repo.record_mfa_verified(identity.session.id_hash, now)
     _no_store(response)
     return _user_out(identity.user, mfa_required=False)
+
+
+# --- OAuth (§4.4, §4.6a, §4.7) ---------------------------------------
+
+
+class ProvidersResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    providers: list[str]
+
+
+def _validated_next(raw: str | None) -> str | None:
+    """An application-relative path, or ``None`` (§4.6a).
+
+    Rejects absolute URLs, scheme-relative ``//host`` and anything pointing
+    back at the auth pages — an open redirect here would let a phishing link
+    bounce a freshly authenticated user off-site.
+    """
+
+    if not raw or not raw.startswith("/") or raw.startswith("//"):
+        return None
+    if raw.startswith(("/login", "/invite")):
+        return None
+    return raw
+
+
+def _oauth_failure(runtime: AuthRuntime, slug: str) -> RedirectResponse:
+    """Every OAuth failure is a redirect: the browser is mid-navigation, and a
+    JSON problem document would strand it on a blank page (§9.4)."""
+
+    response = RedirectResponse(f"/login?error={slug}", status_code=302)
+    _apply_cookie(response, clear_oauth_binding_cookie(runtime.settings))
+    _apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
+    return response
+
+
+@router.get("/providers", response_model=ProvidersResponse)
+def list_providers(request: Request, response: Response) -> ProvidersResponse:
+    """Which providers are usable — a half-configured one is treated as absent
+    (§4.6a), so the login page never offers a button that cannot work."""
+
+    runtime = get_auth_runtime(request)
+    _no_store(response)
+    if runtime is None or runtime.oauth is None:
+        return ProvidersResponse(providers=[])
+    return ProvidersResponse(providers=runtime.oauth.configured_providers())
+
+
+@router.get("/oauth/{provider}/start")
+def oauth_start(
+    provider: str, request: Request, next: str | None = None
+) -> RedirectResponse:
+    """Begin a provider flow. A **link**, never a form POST (§4.4): top-level
+    navigation is governed by no shipping CSP directive, while ``form-action``
+    would block the redirect chain."""
+
+    runtime = _runtime_or_503(request)
+    if runtime.oauth is None:
+        raise AuthUnavailableProblem()
+
+    # A cross-site navigation must not be able to start a flow on someone's
+    # behalf (§4.6a).
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None and fetch_site.lower() not in ("same-origin", "none"):
+        return _oauth_failure(runtime, "cross_site_start")
+
+    now = utcnow()
+    invite_id = None
+    with runtime.store.repository() as repo:
+        # The invite association arrives via the one-time cookie set by
+        # /invites/probe — never as a token in this URL (§4.5).
+        raw_flow = request.cookies.get(INVITE_FLOW_COOKIE)
+        if raw_flow is not None:
+            flow = repo.consume_invite_flow(hash_token(raw_flow), now=now)
+            if flow is not None and secrets.compare_digest(
+                flow.flow_hmac, runtime.sessions.fingerprint(raw_flow) or ""
+            ):
+                invite_id = flow.invite_id
+        try:
+            started = runtime.oauth.start(
+                repo,
+                provider,
+                invite_id=invite_id,
+                next_path=_validated_next(next),
+                now=now,
+            )
+        except OAuthFlowError as exc:
+            return _oauth_failure(runtime, exc.code)
+
+    redirect = RedirectResponse(started.authorize_url, status_code=302)
+    _apply_cookie(
+        redirect, oauth_binding_cookie(runtime.settings, started.binding_value)
+    )
+    _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
+    redirect.headers["Cache-Control"] = NO_STORE
+    return redirect
+
+
+@router.get("/oauth/{provider}/callback")
+def oauth_callback(
+    provider: str,
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+) -> RedirectResponse:
+    """Complete a provider flow: consume the transaction, exchange the code,
+    resolve a verified identity, then apply the §4.7 linking rules."""
+
+    runtime = _runtime_or_503(request)
+    if runtime.oauth is None:
+        raise AuthUnavailableProblem()
+    if not code or not state:
+        return _oauth_failure(runtime, "invalid_state")
+
+    now = utcnow()
+    binding = request.cookies.get(OAUTH_BINDING_COOKIE)
+    try:
+        with runtime.store.repository() as repo:
+            # Consumes + commits, THEN performs provider I/O with no database
+            # transaction open (§4.6a).
+            result = runtime.oauth.callback(
+                repo, provider, state=state, code=code, binding_value=binding, now=now
+            )
+            identity = result.identity
+            invite = (
+                repo.get_invite(result.invite_id)
+                if result.invite_id is not None
+                else None
+            )
+            context = LinkContext(
+                linked_user_id=(
+                    account.user_id
+                    if (
+                        account := repo.get_oauth_account(
+                            identity.provider, identity.provider_account_id
+                        )
+                    )
+                    is not None
+                    else None
+                ),
+                user_id_by_email=(
+                    user.id
+                    if identity.email_normalized
+                    and (user := repo.get_user_by_email(identity.email_normalized))
+                    is not None
+                    else None
+                ),
+                invite=invite,
+                allowed_email_domains=tuple(runtime.settings.allowed_email_domains),
+            )
+            decision = decide(identity, context, now=now)
+            if isinstance(decision, Refuse):
+                return _oauth_failure(runtime, decision.code)
+
+            # One transaction for link / create / redeem / session.
+            with repo.transaction():
+                if isinstance(decision, LoginExisting):
+                    user = repo.get_user(decision.user_id)
+                elif isinstance(decision, LinkToExisting):
+                    user = repo.get_user(decision.user_id)
+                    repo.link_oauth_account(
+                        OAuthAccount(
+                            provider=identity.provider,
+                            provider_account_id=identity.provider_account_id,
+                            user_id=user.id,
+                            email_at_link=decision.email_normalized,
+                            linked_at=now,
+                        )
+                    )
+                else:
+                    assert isinstance(decision, CreateFromInvite)
+                    live = repo.get_invite(decision.invite_id)
+                    user = repo.create_user(
+                        user_id=AuthUserId(uuid.uuid4()),
+                        email=decision.email_normalized,
+                        email_normalized=decision.email_normalized,
+                        # The provider asserted a VERIFIED address (§4.7).
+                        email_verified=True,
+                        display_name=identity.display_name,
+                        # No password: an OAuth-only account. `POST /password`
+                        # lets them set a first one without a current password.
+                        password_hash=None,
+                        role=live.role,
+                        created_at=now,
+                    )
+                    repo.link_oauth_account(
+                        OAuthAccount(
+                            provider=identity.provider,
+                            provider_account_id=identity.provider_account_id,
+                            user_id=user.id,
+                            email_at_link=decision.email_normalized,
+                            linked_at=now,
+                        )
+                    )
+                    if not repo.redeem_invite(
+                        decision.invite_id, accepted_user_id=user.id, at=now
+                    ):
+                        return _oauth_failure(runtime, "invite_required")
+
+                if user.status != "active":
+                    return _oauth_failure(runtime, "account_disabled")
+                repo.record_login(user.id, now)
+                target = result.next_path or "/"
+                redirect = RedirectResponse(target, status_code=302)
+                _establish_session(
+                    runtime,
+                    repo,
+                    redirect,
+                    user,
+                    old=None,
+                    now=now,
+                    request=request,
+                    # An administrator signing in with a provider still faces
+                    # the TOTP challenge (§4.9) — every admin primary
+                    # authentication yields pending_mfa.
+                    state=_session_state_for(user),
+                )
+    except OAuthFlowError as exc:
+        return _oauth_failure(runtime, exc.code)
+
+    _apply_cookie(redirect, clear_oauth_binding_cookie(runtime.settings))
+    _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
+    redirect.headers["Cache-Control"] = NO_STORE
+    return redirect

@@ -261,5 +261,8 @@ module = [
     # exactextract ships no py.typed. It is a hard dependency of the off-frame allocation
     # path (pinned >=0.3.0,<0.4 above), not an optional extra.
     "exactextract.*",
+    # authlib ships no py.typed. Used only for the OAuth protocol pieces
+    # (auth/oauth.py); joserfc, which it pulls in for JWT work, IS typed.
+    "authlib.*",
 ]
 ignore_missing_imports = true
