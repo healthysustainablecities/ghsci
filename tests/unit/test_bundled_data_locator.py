@@ -1,0 +1,65 @@
+"""Tier 2 — ``package://`` bundled-asset locator resolution.
+
+The locator is the stable form configs store instead of a release-local
+absolute path (which changes every deploy and churned the example's freshness
+fingerprint — false "results are out of date" after every merge to main).
+Resolution is a trust boundary: config-supplied text must only ever resolve to
+the exact allowlisted example assets.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ghsci.bundled_data import (
+    LAS_PALMAS_POP_TIF,
+    PACKAGE_LOCATOR_PREFIX,
+    bundled_data_locator,
+    example_asset_paths,
+    is_package_locator,
+    resolve_source_locator,
+)
+
+
+@pytest.mark.unit
+def test_locator_resolves_to_allowlisted_file() -> None:
+    locator = bundled_data_locator(LAS_PALMAS_POP_TIF)
+    assert locator == f"{PACKAGE_LOCATOR_PREFIX}{LAS_PALMAS_POP_TIF}"
+    resolved = resolve_source_locator(locator)
+    assert isinstance(resolved, str)
+    assert Path(resolved).resolve() in example_asset_paths()
+
+
+@pytest.mark.unit
+def test_non_locator_values_pass_through_unchanged() -> None:
+    for value in ("/uploads/user.tif", "relative.zip", None, 7, Path("/x")):
+        assert resolve_source_locator(value) is value
+    assert not is_package_locator("/uploads/user.tif")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad",
+    [
+        f"{PACKAGE_LOCATOR_PREFIX}../../etc/passwd",
+        f"{PACKAGE_LOCATOR_PREFIX}nope.tif",
+        f"{PACKAGE_LOCATOR_PREFIX}",
+        # provenance-only shipped files are NOT locator-addressable
+        f"{PACKAGE_LOCATOR_PREFIX}las_palmas_region_boundary.geojson",
+    ],
+)
+def test_malformed_or_unlisted_locator_errors_instead_of_passthrough(
+    bad: str,
+) -> None:
+    # Erroring beats passthrough: a literal ``package://`` string reaching
+    # fiona/rasterio would fail far away with a baffling message.
+    with pytest.raises(ValueError, match="bundled-asset locator"):
+        resolve_source_locator(bad)
+
+
+@pytest.mark.unit
+def test_locator_factory_rejects_non_allowlisted_names() -> None:
+    with pytest.raises(ValueError):
+        bundled_data_locator("las_palmas_osm_20230221.pbf")

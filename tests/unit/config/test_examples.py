@@ -13,11 +13,32 @@ from pathlib import Path
 
 import pytest
 
+from ghsci.bundled_data import resolve_source_locator
 from ghsci.settings.examples import (
     LAS_PALMAS_EXAMPLE_CODENAME,
     las_palmas_example_config,
 )
 from ghsci.settings.project_config import ProjectConfig
+
+
+@pytest.mark.unit
+def test_example_config_carries_no_install_absolute_path() -> None:
+    """THE deploy-stability invariant: the serialized example must not embed
+    the install directory anywhere. An absolute install path changes with
+    every immutable release, which made the example's freshness fingerprint
+    churn per deploy — a false "results are out of date" after every merge
+    to main. Locators (``package://ghsci.loaders.data/<name>``) are the
+    stable form; resolution happens at the apply/read boundary."""
+    import json
+    import sysconfig
+
+    import ghsci
+
+    dump = json.dumps(las_palmas_example_config().model_dump(mode="json"))
+    install_root = str(Path(ghsci.__file__).resolve().parent)
+    assert install_root not in dump
+    assert (sysconfig.get_paths()["purelib"] or "site-packages") not in dump
+    assert dump.count("package://ghsci.loaders.data/") == 3
 
 
 @pytest.mark.unit
@@ -35,10 +56,16 @@ def test_las_palmas_example_is_apply_ready() -> None:
     provider PBF for the canonical network path."""
     cfg = las_palmas_example_config()
     assert cfg.codename == LAS_PALMAS_EXAMPLE_CODENAME
-    # Exact legacy urban_study_region polygon, shipped as package data.
+    # Exact legacy urban_study_region polygon, shipped as package data —
+    # referenced by its STABLE locator, not the release-local absolute path
+    # (an absolute path churns the config fingerprint every deploy → false
+    # "results out of date").
     assert cfg.region.kind == "file"
-    assert cfg.region.path.is_file()
-    assert cfg.region.path.name == "las_palmas_urban_study_region.geojson"
+    assert (
+        cfg.region.path
+        == "package://ghsci.loaders.data/las_palmas_urban_study_region.geojson"
+    )
+    assert Path(str(resolve_source_locator(cfg.region.path))).is_file()
     # 5000 m — the buffered analysis extent of the legacy run this example
     # reproduces. Edge-effect only: origins are clipped back to the unbuffered
     # region, and the in-region network is buffer-invariant (verified by
@@ -61,7 +88,7 @@ def test_las_palmas_example_is_apply_ready() -> None:
     # published table because legacy lost population to resampling).
     pop_path = cfg.sources.population.params["source_path"]
     assert pop_path.endswith("las_palmas_ghs_pop_e2020_r2022a.tif")
-    assert Path(pop_path).is_file()
+    assert Path(str(resolve_source_locator(pop_path))).is_file()
     assert "fetch" not in cfg.sources.population.params
     assert cfg.sources.population.preset is None
     # OSM is mandatory: Mode B resolves a complete Geofabrik extract.
@@ -73,7 +100,7 @@ def test_las_palmas_example_is_apply_ready() -> None:
     assert len(cfg.sources.gtfs) == 1
     gtfs_path = cfg.sources.gtfs[0].params["source_path"]
     assert gtfs_path.endswith("las_palmas_gtfs_guaguas_20230222.zip")
-    assert Path(gtfs_path).is_file()
+    assert Path(str(resolve_source_locator(gtfs_path))).is_file()
     assert cfg.sources.gtfs[0].params["representative_date"] == "20230419"
     # Same TEMPORAL REDUCTION as the legacy run: headway averaged over the
     # weekdays of the legacy config's 20230405-20230605 window (end-exclusive),
@@ -102,10 +129,14 @@ def test_example_assets_are_the_sandbox_allowlist() -> None:
 
     cfg = las_palmas_example_config()
     allowlist = example_asset_paths()
-    assert cfg.region.path.resolve() in allowlist
+
+    def resolved(locator: str) -> Path:
+        return Path(str(resolve_source_locator(locator))).resolve()
+
+    assert resolved(cfg.region.path) in allowlist
     assert cfg.sources.osm.params == {"osm_extract_source": "Geofabrik"}
-    assert Path(cfg.sources.population.params["source_path"]).resolve() in allowlist
-    assert Path(cfg.sources.gtfs[0].params["source_path"]).resolve() in allowlist
+    assert resolved(cfg.sources.population.params["source_path"]) in allowlist
+    assert resolved(cfg.sources.gtfs[0].params["source_path"]) in allowlist
     assert len(allowlist) == 3
 
 

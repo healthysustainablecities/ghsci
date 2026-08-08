@@ -148,6 +148,44 @@ def test_preflight_source_path_respects_uploads_dir_sandbox(
     assert "uploaded GTFS file" in resp.json()["detail"]
 
 
+def test_preflight_accepts_bundled_example_locator_in_uploads_mode(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """The example's feed is referenced by its ``package://`` locator and lives
+    outside ``uploads_dir`` — the same exact-file allowlist the apply path uses
+    must admit it here, or preflight rejects a feed the apply accepts."""
+    from ghsci.bundled_data import LAS_PALMAS_GTFS_ZIP, bundled_data_locator
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    client.app.state.deployment = DeploymentConfig.model_validate(
+        {"storage": {"uploads_dir": str(uploads)}}
+    )
+
+    resp = client.post(
+        "/api/v1/gtfs/preflight",
+        json={
+            "source_path": bundled_data_locator(LAS_PALMAS_GTFS_ZIP),
+            "representative_date": "20230419",
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+
+
+def test_preflight_rejects_malformed_locator(client: TestClient) -> None:
+    resp = client.post(
+        "/api/v1/gtfs/preflight",
+        json={
+            "source_path": "package://ghsci.loaders.data/../../etc/passwd",
+            "representative_date": "20240117",
+        },
+    )
+
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["code"] == "invalid_gtfs_preflight_request"
+
+
 def test_preflight_provider_error_does_not_leak_api_key(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
