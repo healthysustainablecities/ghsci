@@ -287,8 +287,36 @@ def _workflow_state_response(
                 ),
             )
     stats = plane.workflow.count_task_stats(workflow.id)
+    rows = list(plane.workflow.list_phases(workflow.id))
+    # A phase-only run plans rows for its own phases and nothing else, so
+    # serving just the run's rows erased every sibling phase from the client
+    # timeline — no start time in the bar, no task list in the inspector —
+    # even though the run that last executed the phase is durably recorded.
+    # Backfill each absent registry phase from the run that produced its
+    # current output. No output (never ran, or reset away) stays absent, and
+    # the client keeps its freshness-only placeholder for that phase.
+    present = {row.phase_key for row in rows}
+    for phase_key in registry.keys():
+        if phase_key in present:
+            continue
+        state = plane.phase_output.get_current(
+            str(workflow.project_id), workflow.scenario_key, phase_key
+        )
+        output = (
+            plane.phase_output.get_output(state.current_output_id) if state else None
+        )
+        row = plane.workflow.get_phase(str(output.phase_run_id)) if output else None
+        if row is None:
+            continue
+        rows.append(row)
+        # The backfilled phase's task counts live under its own workflow run.
+        stats.update(plane.workflow.count_task_stats(row.workflow_run_id))
+    # Registry order, not row position: positions are run-relative (always
+    # 100, 200, … within a run), so rows drawn from different runs collide.
+    order = {key: index for index, key in enumerate(registry.keys())}
+    rows.sort(key=lambda row: order.get(row.phase_key, len(order)))
     phases: list[PhaseSummary] = []
-    for phase in plane.workflow.list_phases(workflow.id):
+    for phase in rows:
         total, succeeded = stats.get(phase.id, (0, 0))
         # The full task rows ride only on the per-run detail endpoint, polled
         # while the inspector is open. The always-on summary poll pays for two
