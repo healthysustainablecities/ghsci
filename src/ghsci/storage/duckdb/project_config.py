@@ -285,10 +285,23 @@ class DuckdbProjectConfigRepository:
             # the FastAPI threadpool (its process-wide lock) so two concurrent
             # creates can't both claim the same free candidate.
             with atomic(self._con):
-                codename = free_codename(
+                assigned = free_codename(
                     codename,
                     is_taken=lambda c: self._codename_taken_by_other(c, project_id),
                 )
+                # Keep the DRAFT's codename in step with the column we just
+                # assigned. Divergence here is not cosmetic: the apply path
+                # treats codename/name as immutable post-creation and compares
+                # the stored row against the config being applied, so a project
+                # whose draft says `x` while its row says `x_2` is refused on
+                # EVERY run, forever, with an "already exists" error naming a
+                # codename the user never chose. Owner scoping made this
+                # routine — the colliding project now belongs to someone else
+                # and is invisible, so the user cannot even see what they
+                # collided with.
+                if assigned != codename:
+                    payload = json.dumps({**config, "codename": assigned})
+                codename = assigned
                 # owner_id is stamped on INSERT only (21_MULTI_USER.md §5.1):
                 # never rewritten by a later autosave, so ownership cannot be
                 # silently reassigned through the draft path. In `disabled`

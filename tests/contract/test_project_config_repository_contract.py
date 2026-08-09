@@ -417,3 +417,59 @@ def test_save_draft_refuses_again_after_the_project_is_deleted(repo: Any) -> Non
             pid, name="Atlas", codename="atlas", config={"target_year": 2032}
         )
     assert all(p.id != pid for p in repo.list_projects())
+
+
+@pytest.mark.contract
+def test_a_uniquified_codename_is_written_into_the_draft_too(repo: Any) -> None:
+    """The column and the draft must agree, or the project can never be applied.
+
+    ``free_codename`` uniquifies the UNIQUE column when a codename is taken —
+    ``turin`` becomes ``turin_2``. It used to leave the caller's draft saying
+    ``turin`` while the row said ``turin_2``, and the apply path treats
+    codename/name as immutable post-creation: it compares the stored row
+    against the config being applied and refuses. So the project failed on
+    EVERY run, permanently, with an "already exists" error naming a codename
+    the user never chose and could not find.
+
+    Latent while collisions were rare. Owner scoping made it routine — the
+    project you collide with now belongs to someone else and is invisible to
+    you, so there is nothing on screen to explain the suffix.
+    """
+
+    first, second = uuid4(), uuid4()
+    repo.save_draft(
+        first,
+        name="Turin",
+        codename="turin",
+        config={"codename": "turin"},
+        create_if_absent=True,
+    )
+
+    record = repo.save_draft(
+        second,
+        name="Turin",
+        codename="turin",
+        config={"codename": "turin"},
+        create_if_absent=True,
+    )
+
+    assert record.codename == "turin_2"
+    assert repo.get_draft(second)["codename"] == "turin_2"
+
+
+@pytest.mark.contract
+def test_an_uncontested_codename_leaves_the_draft_untouched(repo: Any) -> None:
+    """No collision, no rewrite — the draft is the user's document."""
+
+    pid = uuid4()
+    repo.save_draft(
+        pid,
+        name="Turin",
+        codename="turin",
+        config={"codename": "turin", "description": "mine"},
+        create_if_absent=True,
+    )
+
+    draft = repo.get_draft(pid)
+    assert draft["codename"] == "turin"
+    assert draft["description"] == "mine"
