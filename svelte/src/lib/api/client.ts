@@ -1,5 +1,6 @@
 import createClient from 'openapi-fetch';
 import type { paths } from './schema';
+import { loginUrl } from '$lib/nav/authPaths';
 
 // Typed GHSCI API client (generated SDK only — see `npm run generate:api`).
 //
@@ -39,7 +40,7 @@ api.use({
 
 		redirecting = true;
 		const next = safeNext(window.location.pathname, window.location.search);
-		window.location.assign(`/login?next=${encodeURIComponent(next)}`);
+		window.location.assign(loginUrl(next));
 		return response;
 	}
 });

@@ -31,6 +31,7 @@ from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
 from ghsci.api.errors import ProblemError
 from ghsci.api.transfer_service import OwnershipTransferService, TransferRefused
 from ghsci.auth.audit import audit
+from ghsci.auth.linking import domain_allowed
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.auth.sessions import utcnow
 from ghsci.storage.ids import AuthInviteId, AuthUserId
@@ -214,10 +215,10 @@ def _invite_url(request: Request, raw_token: str) -> str:
 
 
 def _domain_allowed(runtime: AuthRuntime, email_normalized: str) -> bool:
-    allowed = runtime.settings.allowed_email_domains
-    if not allowed:
-        return True
-    return email_normalized.rsplit("@", 1)[-1] in allowed
+    """The §4.7 rule, applied to an invite. Shared with OAuth sign-in so the
+    two doors into this deployment cannot disagree about who may come in."""
+
+    return domain_allowed(email_normalized, runtime.settings.allowed_email_domains)
 
 
 # --- invites ---------------------------------------------------------

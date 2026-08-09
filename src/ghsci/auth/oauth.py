@@ -54,6 +54,29 @@ from ghsci.storage.interfaces.identity import (
 TRANSACTION_TTL = timedelta(minutes=10)
 
 
+def _unverifiable(cause: Exception | None = None) -> OAuthFlowError:
+    """Every way an ID token can fail verification reports the SAME thing.
+
+    A bad signature, a wrong issuer, a wrong audience, a replayed nonce and an
+    unreachable JWKS are five different diagnoses, and telling them apart is
+    exactly the oracle an attacker probing the endpoint wants. Built here so
+    the sameness survives someone later "improving" one message.
+    """
+
+    error = OAuthFlowError("invalid_id_token", "Could not verify the sign-in.")
+    if cause is not None:
+        error.__cause__ = cause
+    return error
+
+
+def _exchange_failed(
+    detail: str = "The provider rejected the sign-in.",
+) -> OAuthFlowError:
+    """A token exchange or profile read that did not yield a usable identity."""
+
+    return OAuthFlowError("exchange_failed", detail)
+
+
 class OAuthFlowError(AuthError):
     """Terminal OAuth failure. ``code`` becomes the ``/login?error=<code>``
     slug — the browser is mid-navigation, so every failure is a redirect."""
@@ -145,20 +168,26 @@ class OAuthService:
         A half-configured provider is treated as absent (§4.6a) — it must not
         appear in the capability list nor accept a start request."""
 
-        pairs = {
-            "google": (
-                self._settings.google_client_id,
-                self._settings.google_client_secret,
-            ),
-            "github": (
-                self._settings.github_client_id,
-                self._settings.github_client_secret,
-            ),
-        }
-        pair = pairs.get(provider)
-        if pair is None or pair[0] is None or pair[1] is None:
+        settings = self._settings
+        if provider == "google":
+            pair = (settings.google_client_id, settings.google_client_secret)
+        elif provider == "github":
+            pair = (settings.github_client_id, settings.github_client_secret)
+        else:
+            return None
+        if pair[0] is None or pair[1] is None:
             return None
         return pair[0], pair[1]
+
+    def _require_credentials(self, provider: str) -> tuple[str, str]:
+        """Credentials, or the terminal error. Keeps the Optional unwrapping in
+        ONE place instead of a ``type: ignore`` at each use, so a future caller
+        that skips the check fails loudly rather than on ``None``."""
+
+        credentials = self.credentials(provider)
+        if credentials is None:
+            raise OAuthFlowError("unknown_provider", f"{provider} is not configured")
+        return credentials
 
     def configured_providers(self) -> list[str]:
         return [p for p in sorted(_DEFAULT_METADATA) if self.credentials(p) is not None]
@@ -181,10 +210,7 @@ class OAuthService:
         next_path: str | None,
         now: datetime,
     ) -> StartedFlow:
-        credentials = self.credentials(provider)
-        if credentials is None:
-            raise OAuthFlowError("unknown_provider", f"{provider} is not configured")
-        client_id, _ = credentials
+        client_id, _ = self._require_credentials(provider)
         meta = self._metadata[provider]
 
         state = new_token()
@@ -234,9 +260,7 @@ class OAuthService:
         binding_value: str | None,
         now: datetime,
     ) -> CallbackResult:
-        credentials = self.credentials(provider)
-        if credentials is None:
-            raise OAuthFlowError("unknown_provider", f"{provider} is not configured")
+        self._require_credentials(provider)
 
         # (1) Consume + commit. Everything below this line is network I/O with
         #     NO database transaction open.
@@ -269,7 +293,7 @@ class OAuthService:
     # --- provider I/O --------------------------------------------------
 
     def _exchange(self, provider: str, code: str, verifier: str) -> dict[str, Any]:
-        client_id, client_secret = self.credentials(provider)  # type: ignore[misc]
+        client_id, client_secret = self._require_credentials(provider)
         meta = self._metadata[provider]
         response = self._client.post(
             meta.token_url,
@@ -284,12 +308,10 @@ class OAuthService:
             headers={"Accept": "application/json"},
         )
         if response.status_code != 200:
-            raise OAuthFlowError(
-                "exchange_failed", "The provider rejected the sign-in."
-            )
+            raise _exchange_failed()
         payload: dict[str, Any] = response.json()
         if "access_token" not in payload and "id_token" not in payload:
-            raise OAuthFlowError("exchange_failed", "The provider returned no token.")
+            raise _exchange_failed("The provider returned no token.")
         return payload
 
     def _resolve_identity(
@@ -305,18 +327,14 @@ class OAuthService:
     ) -> ProviderIdentity:
         raw = tokens.get("id_token")
         if not raw:
-            raise OAuthFlowError(
-                "exchange_failed", "The provider returned no ID token."
-            )
-        client_id, _ = self.credentials(meta.name)  # type: ignore[misc]
+            raise _exchange_failed("The provider returned no ID token.")
+        client_id, _ = self._require_credentials(meta.name)
         try:
             token = jwt.decode(
                 raw, self._jwks(meta), algorithms=list(meta.id_token_algorithms)
             )
         except Exception as exc:  # noqa: BLE001 — any JOSE failure is terminal
-            raise OAuthFlowError(
-                "invalid_id_token", "Could not verify the sign-in."
-            ) from exc
+            raise _unverifiable(exc) from exc
         claims = token.claims
         # `issuer` is non-None for every OIDC provider (checked by the caller
         # branch), but narrow it explicitly so the claim is never validated
@@ -331,16 +349,14 @@ class OAuthService:
         try:
             registry.validate(claims)
         except Exception as exc:  # noqa: BLE001
-            raise OAuthFlowError(
-                "invalid_id_token", "Could not verify the sign-in."
-            ) from exc
+            raise _unverifiable(exc) from exc
         # The nonce binds this ID token to the transaction we started.
         if nonce is not None and claims.get("nonce") != nonce:
-            raise OAuthFlowError("invalid_id_token", "Could not verify the sign-in.")
+            raise _unverifiable()
 
         subject = claims.get("sub")
         if not subject:
-            raise OAuthFlowError("invalid_id_token", "Could not verify the sign-in.")
+            raise _unverifiable()
         # §4.7 rule 2: an unverified address is not an identity.
         email = claims.get("email")
         verified = bool(claims.get("email_verified"))
@@ -358,22 +374,18 @@ class OAuthService:
     ) -> ProviderIdentity:
         access_token = tokens.get("access_token")
         if not access_token:
-            raise OAuthFlowError("exchange_failed", "The provider returned no token.")
+            raise _exchange_failed("The provider returned no token.")
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/vnd.github+json",
         }
         user = self._client.get(str(meta.user_url), headers=headers)
         if user.status_code != 200:
-            raise OAuthFlowError(
-                "exchange_failed", "The provider rejected the sign-in."
-            )
+            raise _exchange_failed()
         profile = user.json()
         subject = profile.get("id")
         if subject is None:
-            raise OAuthFlowError(
-                "exchange_failed", "The provider returned no account id."
-            )
+            raise _exchange_failed("The provider returned no account id.")
 
         # /user requires no scope and its `email` may be null (private) or
         # unverified, so it is NEVER trusted for identity. Only a primary +
@@ -403,7 +415,7 @@ class OAuthService:
             return cached
         response = self._client.get(url)
         if response.status_code != 200:
-            raise OAuthFlowError("invalid_id_token", "Could not verify the sign-in.")
+            raise _unverifiable()
         key_set = KeySet.import_key_set(response.json())
         self._jwks_cache[url] = key_set
         return key_set

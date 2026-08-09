@@ -9,3 +9,12 @@ export const AUTH_PATHS = ['/login', '/invite'] as const;
 export function isAuthPath(pathname: string): boolean {
 	return AUTH_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
+
+// The sign-in URL, built in one place. Two callers reach it by different
+// mechanisms — the API client's 401 middleware uses `window.location` because
+// it runs outside the router, the root layout uses `goto` — but the URL
+// CONTRACT is one thing, and renaming `next` in only one of them would send a
+// user back to `/` after signing in with no clue why.
+export function loginUrl(next: string): string {
+	return `/login?next=${encodeURIComponent(next)}`;
+}

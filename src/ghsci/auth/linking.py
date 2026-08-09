@@ -28,6 +28,7 @@ The rules, in order:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -101,7 +102,14 @@ class Refuse:
 Decision = LoginExisting | LinkToExisting | CreateFromInvite | Refuse
 
 
-def _domain_allowed(email_normalized: str, allowed: tuple[str, ...]) -> bool:
+def domain_allowed(email_normalized: str, allowed: Sequence[str]) -> bool:
+    """Rule 6, shared with the admin invite surface.
+
+    Public and shared deliberately: invite creation and OAuth sign-in are two
+    doors into the same deployment, and two copies of this is one of them
+    quietly gaining (or losing) a rule the other does not have.
+    """
+
     if not allowed:
         return True
     return email_normalized.rsplit("@", 1)[-1] in allowed
@@ -135,7 +143,7 @@ def decide(
         )
     email = identity.email_normalized
 
-    if not _domain_allowed(email, context.allowed_email_domains):
+    if not domain_allowed(email, context.allowed_email_domains):
         return Refuse(
             "domain_not_allowed",
             "That email domain is not permitted for this deployment.",

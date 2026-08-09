@@ -15,7 +15,7 @@
 	import '$lib/api/client';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { resetAllClientState } from '$lib/stores/resetAll';
-	import { isAuthPath } from '$lib/nav/authPaths';
+	import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 
@@ -106,7 +106,7 @@
 		if (onAuthRoute) return;
 		if (authStore.phase === 'anonymous' || authStore.phase === 'pending_mfa') {
 			const next = page.url.pathname + page.url.search;
-			void goto(`/login?next=${encodeURIComponent(next)}`, { replaceState: true });
+			void goto(loginUrl(next), { replaceState: true });
 		}
 	});
 </script>
