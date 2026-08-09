@@ -79,6 +79,27 @@ class SqliteControlPlane:
     def for_deployment(cls, deployment: DeploymentConfig) -> SqliteControlPlane:
         return cls(default_control_db_path(deployment))
 
+    def delete_project_records(self, project_id: str) -> bool:
+        """Remove everything this control plane holds for one project.
+
+        The mirror row plus its whole cascade, and the isolation records — one
+        call, idempotent, absent-is-success. Callers get a single seam instead
+        of remembering two repositories in the right order, which is how the
+        isolation records ended up being deleted on the project route while
+        the mirror row was not.
+
+        Returns whether a mirror row was actually removed.
+        """
+
+        from uuid import UUID
+
+        from ghsci.storage.ids import ProjectId
+
+        self.isolation.delete_isolation_records_for_project(project_id)
+        return self.project_config.delete_project_if_present(
+            ProjectId(UUID(project_id))
+        )
+
     @property
     def path(self) -> Path:
         return self._path

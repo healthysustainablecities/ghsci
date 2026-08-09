@@ -253,10 +253,15 @@ async def delete_project(
         #
         # Not left to the FK cascade: that keys off the control plane's MIRROR
         # projects row, and deletion removes the authoritative DuckDB row while
-        # the mirror stays — so the cascade never fires on this path.
+        # the mirror stays — so the cascade never fires on this path. The
+        # mirror row is therefore deleted explicitly, in dependency order,
+        # along with everything hanging off it (workflow and phase history,
+        # tasks, attempts, incidents, cache bindings, transfer ledger and
+        # upload mappings). Without this the control plane grew a permanent
+        # record of every project ever deleted.
         plane = getattr(request.app.state, "control_plane", None)
         if plane is not None:
-            plane.isolation.delete_isolation_records_for_project(str(project_id))
+            plane.delete_project_records(str(project_id))
 
     await request.app.state.db_gate.run(_delete, label="projects:delete")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
