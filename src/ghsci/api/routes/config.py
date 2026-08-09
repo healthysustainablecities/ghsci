@@ -18,7 +18,7 @@ from fastapi.responses import Response
 
 from ghsci.api.body import JsonParseError, parse_project_config
 from ghsci.api.etag import etagged_json
-from ghsci.settings.examples import las_palmas_example_config
+from ghsci.settings.examples import las_palmas_template
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.serialization import (
     project_config_to_annotated_yaml,
@@ -100,7 +100,7 @@ def example_config(request: Request) -> Response:
     ETag-cached like ``/schema``."""
 
     return etagged_json(
-        las_palmas_example_config().model_dump(mode="json", by_alias=True),
+        las_palmas_template().model_dump(mode="json", by_alias=True),
         request,
         cache_control=_SCHEMA_CACHE_CONTROL,
     )

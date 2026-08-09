@@ -64,13 +64,28 @@ class DuckdbProjectConfigRepository:
             owner_id=row[4],
         )
 
-    def _codename_taken_by_other(self, codename: str, project_id: ProjectId) -> bool:
-        """True when a DIFFERENT project already holds ``codename`` (the UNIQUE
-        column). The single audit point for codename-collision decisions."""
+    def _codename_taken_by_other(
+        self, codename: str, project_id: ProjectId, owner_id: str | None
+    ) -> bool:
+        """True when a DIFFERENT project **of the same owner** already holds
+        ``codename``. The single audit point for codename-collision decisions.
+
+        Owner-scoped since 21_MULTI_USER.md §6.3: codenames are unique per
+        owner, not globally, so two users may each hold ``las-palmas``. Passing
+        the owner is not optional — a check that ignored it would still refuse
+        the second user, and the caller would rename them to ``las-palmas_2``
+        over a project they cannot see.
+
+        ``IS NOT DISTINCT FROM`` rather than ``=``: unowned legacy rows have a
+        NULL owner, and ``NULL = NULL`` is NULL, so an equality test would find
+        no collision among them and let two share a codename. The SQLite
+        adapter spells the same thing ``IS``.
+        """
         return (
             self._con.execute(
-                "SELECT 1 FROM projects WHERE codename = ? AND id <> ?",
-                [codename, str(project_id)],
+                "SELECT 1 FROM projects WHERE codename = ? AND id <> ? "
+                "AND owner_id IS NOT DISTINCT FROM ?",
+                [codename, str(project_id), owner_id],
             ).fetchone()
             is not None
         )
@@ -97,7 +112,10 @@ class DuckdbProjectConfigRepository:
             # collision with another project is a typed 409, not a raw DuckDB
             # UNIQUE 500 — and inside ``open_apply_atomic`` the raise rolls back
             # the whole apply (no orphan project/snapshot/run).
-            if self._codename_taken_by_other(config.codename, project_id):
+            # The INSERT below stamps no owner, so the collision to check for
+            # is one in the unowned namespace — the same namespace the row
+            # lands in.
+            if self._codename_taken_by_other(config.codename, project_id, None):
                 raise codename_conflict(config.codename)
             self._con.execute(
                 "INSERT INTO projects (id, codename, name, created_at) "
@@ -122,7 +140,7 @@ class DuckdbProjectConfigRepository:
         if existing.codename == config.codename and existing.name == config.name:
             return existing
         if config.codename != existing.codename and self._codename_taken_by_other(
-            config.codename, project_id
+            config.codename, project_id, existing.owner_id
         ):
             raise codename_conflict(config.codename)
         self._con.execute(
@@ -287,7 +305,9 @@ class DuckdbProjectConfigRepository:
             with atomic(self._con):
                 assigned = free_codename(
                     codename,
-                    is_taken=lambda c: self._codename_taken_by_other(c, project_id),
+                    is_taken=lambda c: self._codename_taken_by_other(
+                        c, project_id, owner_id
+                    ),
                 )
                 # Keep the DRAFT's codename in step with the column we just
                 # assigned. Divergence here is not cosmetic: the apply path
@@ -321,16 +341,17 @@ class DuckdbProjectConfigRepository:
                 created_at=now,
                 owner_id=owner_id,
             )
-        # Authoring phase: name + config are freely editable. ``codename`` is a
-        # UNIQUE identity column, so a permissive draft autosave must NEVER 500
-        # on a clash with another project (the prior bug). Adopt a *changed*
-        # codename only when it's free; otherwise keep the existing one — the
-        # user's intended codename still rides in ``draft_config_json`` and is
-        # resolved authoritatively at apply. (Immutability after the first
-        # snapshot is enforced in routes/projects.py apply Phase 2a.)
+        # Authoring phase: name + config are freely editable. ``codename`` is
+        # unique per owner, so a permissive draft autosave must NEVER 500 on a
+        # clash with another of this owner's projects (the prior bug). Adopt a
+        # *changed* codename only when it is free; otherwise keep the existing
+        # one, and rewrite the draft to match below — the row and the draft
+        # diverging is what makes a project permanently unrunnable. (Immutability
+        # after the first snapshot is enforced in routes/projects.py apply
+        # Phase 2a.)
         new_codename = codename
         if codename != existing.codename and self._codename_taken_by_other(
-            codename, project_id
+            codename, project_id, existing.owner_id
         ):
             new_codename = existing.codename
         self._con.execute(

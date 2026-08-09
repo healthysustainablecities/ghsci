@@ -26,13 +26,40 @@
 
 CREATE TABLE projects (
     id          UUID     PRIMARY KEY,
-    codename    TEXT     NOT NULL UNIQUE,
+    -- NOT globally UNIQUE: codenames are unique per OWNER (21_MULTI_USER.md
+    -- §6.3), enforced by the expression index below.
+    codename    TEXT     NOT NULL,
     name        TEXT     NOT NULL,
     created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    -- v2 multi-tenancy reservation; nullable in v1.
-    owner_id    TEXT,
-    draft_config_json JSON
+    -- NULL means an unowned legacy row. The length CHECK is not cosmetic: the
+    -- index below folds unowned rows into the '' namespace via COALESCE, so an
+    -- owner_id of '' would occupy the slot a genuine unowned row needs and the
+    -- first writer would win. A real owner id is a UUID, so requiring the
+    -- canonical 36-character form makes that collision unrepresentable.
+    owner_id    TEXT     CHECK (owner_id IS NULL OR length(owner_id) = 36),
+    draft_config_json JSON,
+    -- Template provenance and instantiation idempotency (§6.4); see the
+    -- control-plane baseline for what each column means.
+    origin_template_id            TEXT,
+    origin_template_version       TEXT,
+    origin_template_hash          TEXT,
+    creation_idempotency_key      TEXT,
+    creation_request_fingerprint  TEXT
 );
+
+-- The SQLite control plane states this rule as two partial indexes. DuckDB
+-- 1.5.5 cannot: `CREATE UNIQUE INDEX ... WHERE ...` raises
+-- `NotImplementedException: Creating partial indexes is not supported`.
+-- Verified against the pinned version, along with the three behaviours that
+-- matter: a same-owner duplicate is rejected, two unowned rows sharing a
+-- codename are rejected, and two different owners may hold the same codename.
+CREATE UNIQUE INDEX ux_projects_owner_codename
+    ON projects (COALESCE(owner_id, ''), codename);
+
+CREATE UNIQUE INDEX ux_projects_owner_idempotency
+    ON projects (COALESCE(owner_id, ''), creation_idempotency_key);
+
+CREATE INDEX ix_projects_owner ON projects (owner_id);
 
 -- ---- Immutable config snapshot ------------------------------------
 

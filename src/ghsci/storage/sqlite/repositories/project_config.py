@@ -71,14 +71,24 @@ class SqliteProjectConfigRepository:
             return None
         return _to_project(row)
 
-    def _codename_taken_by_other(self, codename: str, project_id: ProjectId) -> bool:
-        """True when a DIFFERENT project already holds ``codename``."""
+    def _codename_taken_by_other(
+        self, codename: str, project_id: ProjectId, owner_id: str | None
+    ) -> bool:
+        """True when a DIFFERENT project **of the same owner** already holds
+        ``codename`` (21_MULTI_USER.md §6.3).
+
+        ``owner_id IS ?`` rather than ``=``: SQLite's ``IS`` is the NULL-safe
+        comparison, and unowned legacy rows have a NULL owner — an equality
+        test would find no collision among them and let two share a codename.
+        The DuckDB adapter spells the same thing ``IS NOT DISTINCT FROM``.
+        """
 
         return (
             fetch_one(
                 self._con,
-                "SELECT 1 FROM projects WHERE codename = ? AND id <> ?",
-                (codename, to_uuid_text(project_id)),
+                "SELECT 1 FROM projects WHERE codename = ? AND id <> ? "
+                "AND owner_id IS ?",
+                (codename, to_uuid_text(project_id), owner_id),
             )
             is not None
         )
@@ -105,7 +115,9 @@ class SqliteProjectConfigRepository:
                 # typed 409 rather than a raw UNIQUE 500 — and raising inside
                 # the enclosing transaction rolls back the whole apply, leaving
                 # no orphan project/snapshot/run behind.
-                if self._codename_taken_by_other(config.codename, project_id):
+                # The INSERT below stamps no owner, so the collision to check
+                # for is one in the unowned namespace.
+                if self._codename_taken_by_other(config.codename, project_id, None):
                     raise codename_conflict(config.codename)
                 self._con.execute(
                     "INSERT INTO projects (id, codename, name, created_at) "
@@ -126,7 +138,7 @@ class SqliteProjectConfigRepository:
             if existing.codename == config.codename and existing.name == config.name:
                 return existing
             if config.codename != existing.codename and self._codename_taken_by_other(
-                config.codename, project_id
+                config.codename, project_id, existing.owner_id
             ):
                 raise codename_conflict(config.codename)
             self._con.execute(
@@ -331,7 +343,9 @@ class SqliteProjectConfigRepository:
                 # both claim the same free candidate.
                 assigned = free_codename(
                     codename,
-                    is_taken=lambda c: self._codename_taken_by_other(c, project_id),
+                    is_taken=lambda c: self._codename_taken_by_other(
+                        c, project_id, owner_id
+                    ),
                 )
                 # Keep the DRAFT's codename in step with the column we just
                 # assigned. Divergence here is not cosmetic: the apply path
@@ -369,12 +383,13 @@ class SqliteProjectConfigRepository:
                     created_at=now,
                     owner_id=owner_id,
                 )
-            # Adopt a changed codename only when it is free; otherwise keep the
-            # existing one. The user's intended codename still rides in the
-            # draft JSON and is resolved authoritatively at apply.
+            # Adopt a changed codename only when it is free for THIS owner;
+            # otherwise keep the existing one, and keep the draft in step with
+            # it below — a row and draft that disagree make the project
+            # permanently unrunnable at apply.
             new_codename = codename
             if codename != existing.codename and self._codename_taken_by_other(
-                codename, project_id
+                codename, project_id, existing.owner_id
             ):
                 new_codename = existing.codename
             self._con.execute(
