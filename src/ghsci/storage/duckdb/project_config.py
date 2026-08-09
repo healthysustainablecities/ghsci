@@ -419,5 +419,19 @@ class DuckdbProjectConfigRepository:
                 [str(project_id)],
             )
 
+    def delete_project_if_present(self, project_id: ProjectId) -> bool:
+        """``delete_project``, but an absent project is success.
+
+        The resumable deletion service re-runs every stage after a crash, and
+        the authoritative row is the FIRST thing a project deletion removes —
+        so on a retry this is the normal case, not an error. ``delete_project``
+        keeps raising because its port contract and 404 mapping depend on it.
+        """
+
+        if self._get_project_record(project_id) is None:
+            return False
+        self.delete_project(project_id)
+        return True
+
 
 __all__ = ["DuckdbProjectConfigRepository"]

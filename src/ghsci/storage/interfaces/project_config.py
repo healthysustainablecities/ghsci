@@ -141,6 +141,16 @@ class ProjectConfigRepository(Protocol):
         freeze a user id that does not exist when it runs into a checksum)."""
         ...
 
+    def delete_project_if_present(self, project_id: ProjectId) -> bool:
+        """``delete_project`` where an absent project is success, not a 404.
+
+        Every stage of a resumable deletion must re-run cleanly, and the
+        authoritative row is the first thing removed — so on a retry "already
+        gone" is the normal case. ``delete_project`` keeps raising because the
+        route's 404 depends on it; resumable callers use this. Returns whether
+        a row was actually removed."""
+        ...
+
     def set_project_owner(self, project_id: ProjectId, owner_id: str) -> None:
         """Re-point one project at a new owner — the ownership transfer (§6.5).
 
