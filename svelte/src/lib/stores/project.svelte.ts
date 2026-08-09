@@ -110,12 +110,43 @@ export class ProjectStore {
 	// one create/open (idempotency guard).
 	private _examplePending: Promise<ProjectOpenResult> | null = null;
 
+	private resumed = false;
+
 	constructor() {
 		// SSR render: keep static defaults; all persistence is browser-only.
 		if (typeof window === 'undefined') return;
 
-		// Resume the last-open project if there is one. No pointer = no
-		// current project → the root route shows the ProjectSelector.
+		// Autosave only — NOT the resume, which is the half that talked to the
+		// server. This class is a module singleton, so the constructor runs at
+		// IMPORT time, before the app knows who (or whether) anyone is signed
+		// in. Resuming here meant an anonymous browser immediately issued
+		// `GET /projects/{id}/draft` for the PREVIOUS user's project and could
+		// fire a `PUT` of the cached document, in a retry loop, against a
+		// session that does not exist. The server refused all of it (401), so
+		// nothing leaked — but a signed-out page hammering a write endpoint is
+		// not something to leave running, and the cached paint also put that
+		// user's project name in the shell.
+		//
+		// The autosave effect is inert until `this.id` is set, and the only
+		// things that set it are resume, open and create — all of which now
+		// happen behind the session gate or a deliberate user action. Arming it
+		// here costs one registration and keeps `create()` working without
+		// making every caller remember to prime the store.
+		this.setupAutosave();
+	}
+
+	/** Resume the last-open project, once the session is known (§9.3).
+	 *
+	 *  Called from the root layout when the auth phase settles to
+	 *  `authenticated` (or `disabled`, where there are no sessions at all).
+	 *  Idempotent: the layout re-runs this effect on every revalidation, and a
+	 *  second resume would re-fetch the draft over the user's local edits.
+	 */
+	resumeIfAuthenticated(): void {
+		if (typeof window === 'undefined' || this.resumed) return;
+		this.resumed = true;
+
+		// No pointer = no current project → the root route shows the selector.
 		const pointer = readPointer();
 		if (pointer) {
 			this.id = pointer;
@@ -131,8 +162,6 @@ export class ProjectStore {
 			this.lastSavedJson = JSON.stringify(this.config);
 			void this.hydrate();
 		}
-
-		this.setupAutosave();
 	}
 
 	/** Cancel any queued/in-flight save (on project switch / forget) so a stale
@@ -148,6 +177,9 @@ export class ProjectStore {
 	 *  resume pointer + offline cache + any queued save. */
 	close(): void {
 		this.cancelSave();
+		// Allow the next identity to resume; the layout calls this when the
+		// signed-in user changes.
+		this.resumed = false;
 		this.id = '';
 		this.config = defaultProjectDraft();
 		this.lastSavedJson = JSON.stringify(this.config);
