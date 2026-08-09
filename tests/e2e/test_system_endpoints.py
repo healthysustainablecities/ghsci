@@ -236,29 +236,34 @@ def test_factory_reset_without_reseed_removes_all_projects(tmp_path: Path) -> No
 
 
 @pytest.mark.e2e
-def test_factory_reset_default_reseeds_builtin_example(tmp_path: Path) -> None:
+def test_factory_reset_leaves_an_empty_project_list(tmp_path: Path) -> None:
+    """First-run state is now genuinely empty.
+
+    Reset used to recreate the Las Palmas fixture, because a missing shared row
+    would have disappeared from every list until the next restart. The catalog
+    is packaged code, so there is nothing to re-seed — and nothing unowned to
+    recreate.
+    """
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(create_app(backend))
         client.put(
             f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
             json={"name": "Turin", "codename": "turin"},
         )
-        # Omitted body ⇒ reseed defaults true → the built-in example is recreated.
         resp = client.post("/api/v1/system/reset")
         assert resp.status_code == 204, resp.text
-        codenames = {p["codename"] for p in client.get("/api/v1/projects").json()}
-        assert "turin" not in codenames  # the user project was purged
-        assert codenames == {"las-palmas-example"}  # only the built-in example remains
+        assert client.get("/api/v1/projects").json() == []
+        # The catalog is unaffected by a reset: it is not stored anywhere.
+        assert client.get("/api/v1/templates").json()
 
 
 @pytest.mark.e2e
-def test_factory_reset_rejects_unknown_body_field(tmp_path: Path) -> None:
+def test_factory_reset_takes_no_body(tmp_path: Path) -> None:
+    """The only option it ever had was `reseed_builtin_examples`, and there is
+    nothing left to re-seed."""
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(create_app(backend))
-        resp = client.post("/api/v1/system/reset", json={"bogus": True})
-        # extra="forbid" → the repo's request-validation handler maps to 400.
-        assert resp.status_code == 400, resp.text
-        assert resp.json()["code"] == "request_validation_failed"
+        assert client.post("/api/v1/system/reset").status_code == 204
 
 
 @pytest.mark.e2e

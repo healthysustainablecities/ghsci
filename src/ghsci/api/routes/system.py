@@ -17,18 +17,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
 import anyio
-from fastapi import APIRouter, Body, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api import maintenance_service
 from ghsci.api.dependencies import exclusive_maintenance_endpoint, get_db_gate
-from ghsci.api.errors import MaintenanceCleanupError
 from ghsci.api.maintenance_service import StorageUsage
 from ghsci.api.project_db import assert_not_busy
-from ghsci.storage.interfaces.backend import GlobalBackend
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
@@ -163,36 +161,27 @@ async def clear_all_indicator_results(request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-class FactoryResetRequest(BaseModel):
-    """Optional body for ``POST /system/reset``. An omitted body means
-    ``reseed_builtin_examples=True`` (back-compat with body-less callers)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    reseed_builtin_examples: bool = True
-
-
 @router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
 @exclusive_maintenance_endpoint
-async def factory_reset(
-    request: Request,
-    body: Annotated[FactoryResetRequest | None, Body()] = None,
-) -> Response:
+async def factory_reset(request: Request) -> Response:
     """**Online factory reset** — logically reset the running deployment to first-run
     state: purge all global rows (schema + the global DB *file* retained), strictly
     clear the managed filesystem roots (downloads, scratch, staging, artifacts, project
-    DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
-    Physical deletion of the global DB file is the separate offline command.
+    DBs, uploads, lineage). Physical deletion of the global DB file is the separate
+    offline command.
+
+    Nothing is re-seeded. Templates are packaged code rather than project rows, so a
+    reset deployment offers the same catalog it always did — there is no fixture to
+    restore, and no unowned row to recreate.
 
     ``204`` on success; ``409`` if any workflow is live; ``409``
     ``maintenance_unsafe_configuration`` if a target fails path validation (no state
-    changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
+    changed); ``500`` ``maintenance_cleanup_failed`` if cleanup didn't converge
     (partially complete, safe to retry). Idempotent.
 
     The route owns coordination: it holds the **exclusive** maintenance lease for the
     whole operation (new mutations → 503) and phases the DB gate so the minutes-long
     filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live)."""
-    reseed = True if body is None else body.reseed_builtin_examples
     backend = request.app.state.backend
     deployment = _deployment(request)
     gate = get_db_gate(request)
@@ -240,21 +229,4 @@ async def factory_reset(
             # mapping is a statement that some owner may read a path.
             plane.isolation.purge_all_isolation_records()
 
-        # Phase 3 — DB gate: optional strict example reseed.
-        if reseed:
-            await gate.run(
-                lambda: _strict_reseed(backend), label="system:reseed-examples"
-            )
-
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-def _strict_reseed(backend: GlobalBackend, plane: Any | None = None) -> None:
-    """Strictly re-seed built-in examples; a failure to converge is reported as a
-    cleanup failure (the reset is safe to retry)."""
-    from ghsci.api.builtin_examples import reconcile_builtin_examples
-
-    try:
-        reconcile_builtin_examples(backend, plane, strict=True)
-    except Exception as exc:  # noqa: BLE001 - surface as a clean, retryable problem
-        raise MaintenanceCleanupError(["examples"]) from exc

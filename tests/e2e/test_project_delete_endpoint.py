@@ -9,7 +9,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.settings.examples import LAS_PALMAS_EXAMPLE_CODENAME
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
@@ -34,29 +33,6 @@ def test_delete_project_returns_204_and_removes_it(tmp_path: Path) -> None:
         assert resp.status_code == 204, resp.text
         assert resp.content == b""
         assert pid not in {
-            p["project_id"] for p in client.get("/api/v1/projects").json()
-        }
-
-
-@pytest.mark.e2e
-def test_delete_builtin_example_returns_403(tmp_path: Path) -> None:
-    """The seeded Las Palmas fixture is protected — the DELETE route refuses it
-    (403) even though ``backend.delete_project`` itself would remove it (that's
-    what factory reset relies on). Also confirms ``seed_builtin_examples=True``
-    actually seeds via ``create_app``."""
-    with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend, seed_builtin_examples=True))
-        example = next(
-            p
-            for p in client.get("/api/v1/projects").json()
-            if p["codename"] == LAS_PALMAS_EXAMPLE_CODENAME
-        )
-
-        resp = client.delete(f"/api/v1/projects/{example['project_id']}")
-        assert resp.status_code == 403, resp.text
-        assert resp.json()["code"] == "protected_project"
-        # Still present after the refused delete.
-        assert example["project_id"] in {
             p["project_id"] for p in client.get("/api/v1/projects").json()
         }
 

@@ -178,6 +178,9 @@ ignore = [
 # TID251: the probe measures DuckDB itself, so it must import it; it is
 # deliberately standalone and imports nothing from ghsci, which is what lets a
 # throwaway virtualenv run it by file path.
+# Offline operator command: its machine-readable report IS its output, so an
+# operator can pipe it. Same terms as the other operator CLIs.
+"src/ghsci/templates/remove_legacy_example.py" = ["T20"]
 "src/ghsci/tools/**" = ["T20", "TID251"]
 # v2 DuckDB adapter (M3 migration runner + M4 storage adapter) — the
 # only legal importer of duckdb in the v2 architecture per

@@ -77,9 +77,12 @@ GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
 POST   /api/v1/projects/{project_id}/data-preparation/run            # ingest-only → {run_id}
 GET    /api/v1/config/schema                          # ProjectConfig JSON Schema (drives SJSF forms)
-GET    /api/v1/config/example                         # bundled Las Palmas example config
 POST   /api/v1/config/validate
 POST   /api/v1/config/annotate
+# Templates — PUBLIC catalog (packaged code, never project rows). §6.4
+GET    /api/v1/templates                              # catalog listing
+GET    /api/v1/templates/{template_id}                # one template + inspectable settings
+POST   /api/v1/templates/{template_id}/instantiate    # AUTHENTICATED → a private project
 # Indicators (ingest/indicator split) + results
 GET    /api/v1/projects/{project_id}/indicators       # per-project indicator listing
 POST   /api/v1/projects/{project_id}/indicators/run   # indicator_computation run → 202
@@ -671,7 +674,6 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |
 | `GET` | `/api/v1/config/schema` | `04_CONFIGURATION_MANAGEMENT.md` (live `ProjectConfig` JSON Schema; drives the SJSF forms) |
-| `GET` | `/api/v1/config/example` | `04_CONFIGURATION_MANAGEMENT.md` (bundled Las Palmas example config; seeds the web "Open example" draft) |
 | `POST` | `/api/v1/projects/{id}/workflow-runs` | `adr/0003-server-owned-project-workflow.md` (the one analysis command; the server derives which phases the request implies). **Replaced** the removed `POST …/data-preparation/run` and `POST …/indicators/run`. |
 | `GET` | `/api/v1/projects/{id}/workflow-state` | `adr/0003-…` (per-phase status + task counts; the always-on progress poll) |
 | `GET` | `/api/v1/projects/{id}/snapshots` | `04_CONFIGURATION_MANAGEMENT.md` |

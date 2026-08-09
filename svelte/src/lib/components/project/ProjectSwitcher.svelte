@@ -3,7 +3,6 @@
 	import { Button } from '$lib/components/ui/button';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { LoadingState } from '$lib/components/ui/loading-state';
-	import { LAS_PALMAS_CODENAME } from '$lib/stores/project.svelte';
 
 	export type ProjectRow = {
 		project_id: string;
@@ -73,12 +72,6 @@
 									>current</span
 								>
 							{/if}
-							{#if p.codename === LAS_PALMAS_CODENAME}
-								<span
-									class="bg-muted text-muted-foreground ml-2 rounded-full px-2 py-0.5 text-xs font-semibold"
-									>built-in</span
-								>
-							{/if}
 						</p>
 						<p class="text-muted-foreground truncate text-xs">{fmtDate(p.created_at)}</p>
 					</div>
@@ -89,24 +82,24 @@
 						>
 							Open
 						</Button>
-						<!-- Slot is always rendered (size-7 = icon-sm) so the built-in row, which has
-							 no delete, keeps Open and the trash column aligned with every other row. -->
+						<!-- Every project is deletable. A project instantiated from a template
+							 is an ordinary user-owned project; the old "built-in" row was a
+							 server-seeded fixture the server then had to defend from its own
+							 users, and there is no such row any more. -->
 						<div class="size-7">
-							{#if p.codename !== LAS_PALMAS_CODENAME}
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									class="text-muted-foreground hover:text-destructive"
-									aria-label={`Delete ${p.name}`}
-									title="Delete project"
-									onclick={() => {
-										deleteTarget = { id: p.project_id, name: p.name };
-										confirmOpen = true;
-									}}
-								>
-									<Trash2 class="size-4" />
-								</Button>
-							{/if}
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								class="text-muted-foreground hover:text-destructive"
+								aria-label={`Delete ${p.name}`}
+								title="Delete project"
+								onclick={() => {
+									deleteTarget = { id: p.project_id, name: p.name };
+									confirmOpen = true;
+								}}
+							>
+								<Trash2 class="size-4" />
+							</Button>
 						</div>
 					</div>
 				</li>

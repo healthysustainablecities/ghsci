@@ -387,7 +387,6 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `reconcile_orphaned_at_startup` | `bool` | `True` | Run orphan reconciliation pass during app construction. **Set `False`** for multi-worker uvicorn deployments to avoid split-brain. |
 | `apply_in_subprocess` | `bool` | `True` | Run each apply in a separate OS process rather than a thread in the API process. The apply loads a heavy native stack (DuckDB-spatial, GDAL, GEOS, PROJ, osmium/OSMnx, rasterio, Arrow); in-process alongside concurrent reads it caused native heap corruption that crashed the server. The worker owns the project DB exclusively for the run (DuckDB is single-writer per file), so Explore for that project is briefly unavailable. `False` is for tests that stub the loader chain in-process. |
 | `admission_marker_path` | `Path \| None` | `None` | Deploy-time drain barrier. While this file exists the API refuses **new** mutating work with `503` while existing leases drain to zero; reads are unaffected. Unset (default) the barrier is inert. Production sets `/opt/ghsci/.apply-blocked` — deliberately **outside** `data_dir`, so a factory reset cannot clear it. Assumes single-worker uvicorn (the lease count lives in one process's memory). See `docs/DEPLOY.md`. |
-| `seed_builtin_examples` | `bool` | `False` | Reconcile the built-in Las Palmas example against its frozen definition on app construction — seed if absent, heal a drifted draft, wipe data built from a superseded config. `False` by default so constructing an app leaves the global tier untouched (tests assert on exact project lists). **Production and the Docker image set `True`.** |
 
 ### 4.4 `ServerSettings`
 
@@ -832,7 +831,6 @@ delimiter `__`. Examples:
 | `GHSCI_EXECUTOR__CPU_WORKERS` | `executor.cpu_workers` |
 | `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `executor.indicator_workers` |
 | `GHSCI_EXECUTOR__RUN_TIMEOUT_S` | `executor.run_timeout_s` |
-| `GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES` | `executor.seed_builtin_examples` |
 | `GHSCI_EXECUTOR__ADMISSION_MARKER_PATH` | `executor.admission_marker_path` (deploy drain barrier) |
 | `GHSCI_SERVER__BODY_SIZE_LIMIT_MB` | `server.body_size_limit_mb` |
 | `GHSCI_SERVER__ENABLE_DOCS` | `server.enable_docs` |
@@ -964,7 +962,6 @@ The matching deployment env (`.env`):
 GHSCI_STORAGE__DATA_DIR=/var/lib/ghsci
 GHSCI_STORAGE__UPLOADS_DIR=/var/lib/ghsci/uploads
 GHSCI_EXECUTOR__RECONCILE_ORPHANED_AT_STARTUP=true
-GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=true
 # Absolute: the default is relative and fails under an immutable release.
 GHSCI_LINEAGE__TRANSPORT=file
 GHSCI_LINEAGE__FILE_PATH=/var/log/ghsci/openlineage

@@ -204,17 +204,6 @@ class ExecutorSettings(BaseModel):
     coordinator, and this one's lease count would describe only half the system.
     """
 
-    seed_builtin_examples: bool = False
-    """Reconcile the built-in example fixtures (Las Palmas) against their frozen
-    definitions on app construction — seeding an absent example, healing a drifted
-    draft, and wiping data built from a superseded config. See
-    ``ghsci.api.builtin_examples.reconcile_builtin_examples``.
-
-    Default ``False`` so that constructing an app leaves the global tier untouched
-    (tests boot ``create_app_from_deployment`` directly and assert on empty/exact
-    project lists). **Production deployments set this ``True``** so the example is
-    always present and self-heals when its code definition changes."""
-
 
 class ServerSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")

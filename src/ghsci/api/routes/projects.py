@@ -22,14 +22,9 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.api.auth_dependencies import request_identity
-from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep, require_project
-from ghsci.api.errors import (
-    DraftNotFoundError,
-    ProjectDeletionFailedError,
-    ProtectedProjectError,
-)
+from ghsci.api.errors import DraftNotFoundError, ProjectDeletionFailedError
 from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
     audit_curated_integrity,
@@ -234,9 +229,12 @@ async def delete_project(
     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
 
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
-    is running or another process owns the project's database, ``403`` if it is a
-    built-in example fixture (those are seeded + reconciled by the server and
-    can't be removed).
+    is running or another process owns the project's database.
+
+    No fixture is protected any more: a project instantiated from a template is an
+    ordinary user-owned project, and must be as deletable as any other. The
+    protected-fixture guard existed only because the server seeded and reconciled a
+    shared row it then had to defend from its own users.
 
     The work runs through ``ProjectDeletionService``, so every stage is recorded
     in a durable ledger: a crash after the authoritative row is gone — the point
@@ -246,18 +244,14 @@ async def delete_project(
     delete and the caller wants the 404/409 answer, not a handle to poll; the
     durability is underneath it either way.
 
-    The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
-    reconcile's dedupe calls the backend method directly and MUST still be able
-    to remove the example."""
+    """
 
     def _delete() -> None:
         # Before anything is mutated, and before an operation is opened: a
         # project that is busy or unknown should get its answer without a ledger
         # row being created for work that is not going to start.
         assert_not_busy(request, project_id)
-        record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
-        if record.codename in BUILTIN_EXAMPLE_CODENAMES:
-            raise ProtectedProjectError(record.codename)
+        repo.get_project(ProjectId(project_id))  # -> 404 if unknown
         # The service owns the stage order, including the two parts that are
         # easy to get wrong: the lock sidecars survive the storage wipe because
         # the claim is still held, and the control-plane mirror rows go LAST so

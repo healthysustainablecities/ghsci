@@ -627,9 +627,12 @@ export interface paths {
          *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
          *
          *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
-         *     is running or another process owns the project's database, ``403`` if it is a
-         *     built-in example fixture (those are seeded + reconciled by the server and
-         *     can't be removed).
+         *     is running or another process owns the project's database.
+         *
+         *     No fixture is protected any more: a project instantiated from a template is an
+         *     ordinary user-owned project, and must be as deletable as any other. The
+         *     protected-fixture guard existed only because the server seeded and reconciled a
+         *     shared row it then had to defend from its own users.
          *
          *     The work runs through ``ProjectDeletionService``, so every stage is recorded
          *     in a durable ledger: a crash after the authoritative row is gone — the point
@@ -638,10 +641,6 @@ export interface paths {
          *     forever. The response stays synchronous because this is an interactive
          *     delete and the caller wants the 404/409 answer, not a handle to poll; the
          *     durability is underneath it either way.
-         *
-         *     The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
-         *     reconcile's dedupe calls the backend method directly and MUST still be able
-         *     to remove the example.
          */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
@@ -1069,30 +1068,6 @@ export interface paths {
          *     (per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.
          */
         get: operations["config_schema_api_v1_config_schema_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/config/example": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Example Config
-         * @description The canonical bundled Las Palmas example config — the single source of
-         *     truth the web "Open example" flow seeds its draft from. A real,
-         *     current-schema ``ProjectConfig`` by construction (``extra="forbid"``), so it
-         *     can never drift from the model the way the former duplicated TS factory did.
-         *     ETag-cached like ``/schema``.
-         */
-        get: operations["example_config_api_v1_config_example_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1536,12 +1511,16 @@ export interface paths {
          * @description **Online factory reset** — logically reset the running deployment to first-run
          *     state: purge all global rows (schema + the global DB *file* retained), strictly
          *     clear the managed filesystem roots (downloads, scratch, staging, artifacts, project
-         *     DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
-         *     Physical deletion of the global DB file is the separate offline command.
+         *     DBs, uploads, lineage). Physical deletion of the global DB file is the separate
+         *     offline command.
+         *
+         *     Nothing is re-seeded. Templates are packaged code rather than project rows, so a
+         *     reset deployment offers the same catalog it always did — there is no fixture to
+         *     restore, and no unowned row to recreate.
          *
          *     ``204`` on success; ``409`` if any workflow is live; ``409``
          *     ``maintenance_unsafe_configuration`` if a target fails path validation (no state
-         *     changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
+         *     changed); ``500`` ``maintenance_cleanup_failed`` if cleanup didn't converge
          *     (partially complete, safe to retry). Idempotent.
          *
          *     The route owns coordination: it holds the **exclusive** maintenance lease for the
@@ -1971,18 +1950,6 @@ export interface components {
             codename: string;
         } & {
             [key: string]: unknown;
-        };
-        /**
-         * FactoryResetRequest
-         * @description Optional body for ``POST /system/reset``. An omitted body means
-         *     ``reseed_builtin_examples=True`` (back-compat with body-less callers).
-         */
-        FactoryResetRequest: {
-            /**
-             * Reseed Builtin Examples
-             * @default true
-             */
-            reseed_builtin_examples: boolean;
         };
         /**
          * FailedStep
@@ -4486,26 +4453,6 @@ export interface operations {
             };
         };
     };
-    example_config_api_v1_config_example_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
     preflight_gtfs_api_v1_gtfs_preflight_post: {
         parameters: {
             query?: never;
@@ -5064,11 +5011,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["FactoryResetRequest"] | null;
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             204: {
@@ -5076,15 +5019,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
             };
         };
     };
