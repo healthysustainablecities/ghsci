@@ -5,6 +5,9 @@ from __future__ import annotations
 from ghsci.storage.sqlite.repositories.cache_catalog import (
     SqliteCacheCatalogRepository,
 )
+from ghsci.storage.sqlite.repositories.deletion import (
+    SqliteProjectDeletionRepository,
+)
 from ghsci.storage.sqlite.repositories.identity import SqliteIdentityRepository
 from ghsci.storage.sqlite.repositories.incident import SqliteIncidentRepository
 from ghsci.storage.sqlite.repositories.isolation import SqliteIsolationRepository
@@ -27,6 +30,7 @@ __all__ = [
     "SqliteIsolationRepository",
     "SqlitePhaseOutputRepository",
     "SqliteProjectConfigRepository",
+    "SqliteProjectDeletionRepository",
     "SqliteProjectLayersManifestRepository",
     "SqliteWorkflowEventRepository",
     "SqliteWorkflowRepository",

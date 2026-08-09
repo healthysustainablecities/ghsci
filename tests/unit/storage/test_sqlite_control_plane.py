@@ -102,6 +102,9 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "legacy_upload_mapping",
             "ownership_transfer_operation",
             "ownership_transfer_asset",
+            # 0006 — resumable project deletion (21_MULTI_USER.md §7.2)
+            "project_deletion_operation",
+            "project_deletion_stage",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.

@@ -363,6 +363,29 @@ class ProtectedProjectError(ProblemError):
         return {"codename": self.codename}
 
 
+class ProjectDeletionFailedError(ProblemError):
+    """``DELETE /projects/{id}`` stopped before the project was fully removed.
+
+    Deletion is durable and resumable, so this is "not finished yet", not "lost":
+    the operation stays in the ledger with the stage it stopped at, and the
+    background reconciler keeps advancing it. The operation id is carried so an
+    operator can look up exactly which stage is stuck and why. Maps to RFC 9457
+    500 — a 4xx would imply the caller did something wrong.
+    """
+
+    http_status = 500
+    problem_code = "project_deletion_failed"
+    problem_title = "Project deletion did not complete"
+
+    def __init__(self, operation_id: str, stage: str, detail: str | None) -> None:
+        self.operation_id = operation_id
+        self.stage = stage
+        super().__init__(detail or f"deletion stopped at stage {stage!r}")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"operation_id": self.operation_id, "stage": self.stage}
+
+
 class UploadRejectedError(ProblemError):
     """A file upload was rejected before/at storage — uploads disabled (no
     ``uploads_dir``), unknown profile ``kind``, or a disallowed file type.

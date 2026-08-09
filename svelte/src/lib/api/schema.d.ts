@@ -563,8 +563,15 @@ export interface paths {
          *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
          *     is running or another process owns the project's database, ``403`` if it is a
          *     built-in example fixture (those are seeded + reconciled by the server and
-         *     can't be removed). The backend orchestrates the cross-tier + filesystem
-         *     cleanup.
+         *     can't be removed).
+         *
+         *     The work runs through ``ProjectDeletionService``, so every stage is recorded
+         *     in a durable ledger: a crash after the authoritative row is gone — the point
+         *     past which nothing is left to enumerate the remaining files from — resumes
+         *     from the ledger instead of orphaning the project database and artifacts
+         *     forever. The response stays synchronous because this is an interactive
+         *     delete and the caller wants the 404/409 answer, not a handle to poll; the
+         *     durability is underneath it either way.
          *
          *     The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
          *     reconcile's dedupe calls the backend method directly and MUST still be able

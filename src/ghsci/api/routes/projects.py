@@ -23,8 +23,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
+from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep, require_project
-from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
+from ghsci.api.errors import (
+    DraftNotFoundError,
+    ProjectDeletionFailedError,
+    ProtectedProjectError,
+)
 from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
     audit_curated_integrity,
@@ -40,6 +45,7 @@ from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
+    ProjectInUseError,
     ProjectRecord,
     UnknownProjectError,
     UnknownSnapshotError,
@@ -230,38 +236,61 @@ async def delete_project(
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
     is running or another process owns the project's database, ``403`` if it is a
     built-in example fixture (those are seeded + reconciled by the server and
-    can't be removed). The backend orchestrates the cross-tier + filesystem
-    cleanup.
+    can't be removed).
+
+    The work runs through ``ProjectDeletionService``, so every stage is recorded
+    in a durable ledger: a crash after the authoritative row is gone — the point
+    past which nothing is left to enumerate the remaining files from — resumes
+    from the ledger instead of orphaning the project database and artifacts
+    forever. The response stays synchronous because this is an interactive
+    delete and the caller wants the 404/409 answer, not a handle to poll; the
+    durability is underneath it either way.
 
     The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
     reconcile's dedupe calls the backend method directly and MUST still be able
     to remove the example."""
 
     def _delete() -> None:
-        # Before anything is mutated. The backend deletes global rows and the
-        # project row before it reaches the file lease, so a guard that fired
-        # down there would refuse a project it had already half-deleted.
+        # Before anything is mutated, and before an operation is opened: a
+        # project that is busy or unknown should get its answer without a ledger
+        # row being created for work that is not going to start.
         assert_not_busy(request, project_id)
         record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
         if record.codename in BUILTIN_EXAMPLE_CODENAMES:
             raise ProtectedProjectError(record.codename)
-        request.app.state.backend.delete_project(ProjectId(project_id))
-        # AFTER the delete succeeds (21_MULTI_USER.md §7.2): a mapping that
-        # outlived its project is a path this deployment still believes some
-        # owner may read, and a project id is reusable in principle. Doing it
-        # first would orphan the catalog whenever the delete then failed.
-        #
-        # Not left to the FK cascade: that keys off the control plane's MIRROR
-        # projects row, and deletion removes the authoritative DuckDB row while
-        # the mirror stays — so the cascade never fires on this path. The
-        # mirror row is therefore deleted explicitly, in dependency order,
-        # along with everything hanging off it (workflow and phase history,
-        # tasks, attempts, incidents, cache bindings, transfer ledger and
-        # upload mappings). Without this the control plane grew a permanent
-        # record of every project ever deleted.
-        plane = getattr(request.app.state, "control_plane", None)
-        if plane is not None:
-            plane.delete_project_records(str(project_id))
+        # The service owns the stage order, including the two parts that are
+        # easy to get wrong: the lock sidecars survive the storage wipe because
+        # the claim is still held, and the control-plane mirror rows go LAST so
+        # a project with files still on disk keeps reading as busy. Deleting
+        # the mirror is not left to the FK cascade — that keys off the mirror
+        # row itself, and deletion removes the authoritative DuckDB row, so the
+        # cascade never fires on this path.
+        service = service_for_app(request.app)
+        if service is None:
+            # No control plane, so nowhere durable to record stages and no
+            # mirror rows to clean — an app built by `create_app` without a
+            # workflow plane. The primitives are the same ones the service
+            # drives; what is missing is only the ledger over them.
+            backend = request.app.state.backend
+            pid = ProjectId(project_id)
+            with backend.exclusive_project_files(pid):
+                backend.delete_project_records_if_present(pid)
+                backend.remove_project_storage_if_present(pid)
+            backend.remove_project_directory_if_present(pid)
+            return
+        operation = service.run_to_completion(str(project_id))
+        if operation.stage == "done":
+            return
+        if operation.error_category == "blocked":
+            # Something acquired the project between `assert_not_busy` and the
+            # claim. Same 409 the caller would have got a moment earlier, and
+            # it names the holder.
+            raise ProjectInUseError(
+                str(project_id), reason=operation.error_message or "project is in use"
+            )
+        raise ProjectDeletionFailedError(
+            operation.id, operation.stage, operation.error_message
+        )
 
     await request.app.state.db_gate.run(_delete, label="projects:delete")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
