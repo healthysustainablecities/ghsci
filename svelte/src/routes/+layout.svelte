@@ -102,6 +102,15 @@
 	// than drawing the chrome and waiting for some later request to 401.
 	const showShell = $derived(authStore.phase === 'disabled' || authStore.phase === 'authenticated');
 
+	// Resume the last-open project only once we know who is asking. The store
+	// is a module singleton, so doing this in its constructor ran at import
+	// time — an anonymous browser then fetched, and autosaved, the PREVIOUS
+	// user's project in a 401 loop. Idempotent, so the revalidation this effect
+	// re-runs on costs nothing.
+	$effect(() => {
+		if (showShell) projectStore.resumeIfAuthenticated();
+	});
+
 	$effect(() => {
 		if (onAuthRoute) return;
 		if (authStore.phase === 'anonymous' || authStore.phase === 'pending_mfa') {

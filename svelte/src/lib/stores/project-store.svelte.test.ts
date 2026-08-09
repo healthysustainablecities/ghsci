@@ -381,6 +381,7 @@ describe('ProjectStore autosave resilience', () => {
 		localStorage.setItem('ghsci_current_project_id', 'resume-1');
 
 		const store = new ProjectStore();
+		store.resumeIfAuthenticated(); // was the constructor before §9.3
 		flushSync(); // autosave effect's first pass (config is still the blank default)
 		await vi.advanceTimersByTimeAsync(0); // hydrate() resolves and applies the draft
 		flushSync();
@@ -405,6 +406,7 @@ describe('ProjectStore autosave resilience', () => {
 		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
 		localStorage.setItem('ghsci_current_project_id', 'slow-hydrate-1');
 		const store = new ProjectStore();
+		store.resumeIfAuthenticated(); // was the constructor before §9.3
 		flushSync(); // effect's first pass: config === lastSaved → no save
 
 		// Local config changes while the backend draft is still in flight.
@@ -511,5 +513,75 @@ describe('create intent is explicit on the draft PUT', () => {
 
 		expect(put).toHaveBeenCalled();
 		expect(putCreateFlags().every((f) => f === undefined)).toBe(true);
+	});
+});
+
+describe('resumption waits for the session (21_MULTI_USER.md §9.3)', () => {
+	beforeEach(() => {
+		localStorage.clear();
+		put.mockReset();
+		get.mockReset();
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('constructing the store touches the network for nothing', async () => {
+		// The defect this pins was visible only in the server log: a signed-out
+		// browser issuing `GET /projects/{id}/draft` and `PUT .../draft` for the
+		// PREVIOUS user's project, in a 401 retry loop, because the store is a
+		// module singleton and resumed from localStorage at IMPORT time — before
+		// /me had resolved. The server refused it all, but a signed-out page must
+		// not be hammering a write endpoint at all.
+		localStorage.setItem('ghsci_current_project_id', 'previous-users-project');
+
+		const store = new ProjectStore();
+		flushSync();
+		await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS + 100);
+
+		expect(get).not.toHaveBeenCalled();
+		expect(put).not.toHaveBeenCalled();
+		expect(store.id).toBe('');
+	});
+
+	it('resumes once the session is known', async () => {
+		get.mockResolvedValue({
+			data: { config: { ...EXAMPLE, name: 'Resumed' } },
+			error: undefined,
+			response: { status: 200 }
+		});
+		localStorage.setItem('ghsci_current_project_id', 'mine-1');
+
+		const store = new ProjectStore();
+		store.resumeIfAuthenticated();
+		flushSync();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(get).toHaveBeenCalled();
+		expect(store.id).toBe('mine-1');
+	});
+
+	it('a second call does not re-fetch over local edits', async () => {
+		// The layout re-runs its effect on every /me revalidation — on tab focus,
+		// for instance — and a resume that fired each time would pull the backend
+		// draft back over whatever the user had just typed.
+		get.mockResolvedValue({
+			data: { config: EXAMPLE },
+			error: undefined,
+			response: { status: 200 }
+		});
+		localStorage.setItem('ghsci_current_project_id', 'mine-1');
+
+		const store = new ProjectStore();
+		store.resumeIfAuthenticated();
+		await vi.advanceTimersByTimeAsync(0);
+		const calls = get.mock.calls.length;
+
+		store.resumeIfAuthenticated();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(get.mock.calls.length).toBe(calls);
 	});
 });
