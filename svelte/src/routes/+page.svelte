@@ -11,15 +11,11 @@
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
 	import { queryKeys } from '$lib/api/queryKeys';
-	import { projectsQueryOptions } from '$lib/api/queries';
+	import { instantiateTemplate, projectsQueryOptions } from '$lib/api/queries';
 	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
 	import { projectPath } from '$lib/nav/paths';
 	import { readPointer } from '$lib/stores/project/persistence';
-	import {
-		LAS_PALMAS_CODENAME,
-		projectStore,
-		type ProjectCreateInput
-	} from '$lib/stores/project.svelte';
+	import { projectStore, type ProjectCreateInput } from '$lib/stores/project.svelte';
 
 	let selectorError = $state<string | null>(null);
 	let deleteError = $state<string | null>(null);
@@ -76,11 +72,11 @@
 			projectSelectorMode = 'switch';
 			replaceState('/', {});
 		} else if (page.url.searchParams.has('example')) {
-			// The welcome dialog lands here to open the example directly (an action,
-			// not a view). Consume the one-shot before opening so a reload can't
-			// re-trigger it.
+			// Legacy one-shot from the welcome dialog. Templates materialize nothing
+			// on open, so this now lands on the picker with the catalog showing
+			// rather than creating a project the user never confirmed.
 			replaceState('/', {});
-			void openExampleSafely();
+			projectSelectorMode = 'switch';
 		}
 	});
 
@@ -110,28 +106,40 @@
 		} else selectorError = res.message;
 	}
 
-	// The single "open the example" operation every entry point funnels to. Load the
-	// projects list FIRST (ensureQueryData → cached-or-fetch) so we resolve the
-	// server-seeded row instead of minting a duplicate — codename is UNIQUE, so a
-	// fresh uuid would become `las-palmas-example_2`. A miss (dev with seeding off)
-	// correctly mints it.
-	async function openExample() {
+	// Instantiating a template is a SERVER operation: it creates the project,
+	// stamps the owner, and records an idempotency key so a retry after a timeout
+	// resolves to the same project instead of a second one. The client no longer
+	// finds-or-creates a shared example row — there is no shared row, and the
+	// client guessing at one is what produced `las-palmas-example_2`.
+	//
+	// It starts NO workflow. We navigate into the new project, where running it is
+	// its own confirmation.
+	async function instantiate(input: {
+		templateId: string;
+		templateVersion: string;
+		templateHash: string;
+		projectName: string;
+		idempotencyKey: string;
+	}) {
 		selectorError = null;
-		const list = await queryClient.ensureQueryData(projectsQueryOptions());
-		const row = list.find((p) => p.codename === LAS_PALMAS_CODENAME);
-		const existing = row
-			? { id: row.project_id, name: row.name, codename: row.codename }
-			: undefined;
-		const res = await projectStore.ensureExampleProject(existing);
-		if (res.ok) {
-			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
-			await goto(projectPath(projectStore.id));
-		} else selectorError = res.message;
+		const created = await instantiateTemplate(input);
+		await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
+		await projectStore.open(created.project_id, {
+			name: created.name,
+			codename: created.codename
+		});
+		await goto(projectPath(created.project_id));
 	}
 
-	async function openExampleSafely() {
+	async function instantiateSafely(input: {
+		templateId: string;
+		templateVersion: string;
+		templateHash: string;
+		projectName: string;
+		idempotencyKey: string;
+	}) {
 		try {
-			await openExample();
+			await instantiate(input);
 		} catch (error) {
 			selectorError = error instanceof Error ? error.message : String(error);
 		}
@@ -155,7 +163,7 @@
 	error={selectorError}
 	onOpenProject={openProject}
 	onCreateProject={createProject}
-	onOpenExample={openExampleSafely}
+	onInstantiateTemplate={instantiateSafely}
 	onDeleteProject={deleteProject}
 />
 

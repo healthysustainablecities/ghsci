@@ -16,6 +16,17 @@ const mocks = vi.hoisted(() => ({
 			{ code: 'ES', name: 'Spain' }
 		]
 	},
+	templates: [
+		{
+			id: 'las-palmas',
+			version: '1',
+			name: 'Las Palmas de Gran Canaria',
+			description: 'A complete worked example.',
+			config_hash: 'abc123',
+			estimated_runtime_minutes: 45,
+			estimated_storage_gb: 3
+		}
+	],
 	queryLoading: false,
 	queryError: false,
 	queryFetching: false,
@@ -36,6 +47,16 @@ vi.mock('$lib/api/queries', () => ({
 		data: mocks.enums,
 		isLoading: false,
 		isError: false
+	}),
+	templatesQuery: () => ({
+		data: mocks.templates,
+		isLoading: false,
+		isError: false
+	}),
+	templateDetailQuery: () => ({
+		data: { settings: { country: 'Spain', year: '2023' } },
+		isLoading: false,
+		isError: false
 	})
 }));
 
@@ -48,33 +69,29 @@ beforeEach(() => {
 	mocks.refetch.mockReset();
 });
 
-const EXAMPLE_ONLY = [
-	{
-		project_id: 'example',
-		codename: 'las-palmas-example',
-		name: 'Las Palmas (example)',
-		created_at: '2026-06-06T00:00:00Z'
-	}
-];
+// No projects at all. Templates are code rather than seeded rows, so a first run
+// really is an empty list — there is no built-in example row to discount.
+const NO_PROJECTS: typeof mocks.projects = [];
 
 function mount(onDeleteProject = vi.fn()) {
 	const onCreateProject = vi.fn();
+	const onInstantiateTemplate = vi.fn();
 	const screen = render(ProjectSelector, {
 		currentId: '',
 		onOpenProject: vi.fn(),
 		onCreateProject,
-		onOpenExample: vi.fn(),
+		onInstantiateTemplate,
 		onDeleteProject
 	});
-	return { screen, onDeleteProject, onCreateProject };
+	return { screen, onDeleteProject, onCreateProject, onInstantiateTemplate };
 }
 
-test('first run (only the example): leads with the hero and no Switch/New tabs', async () => {
-	// A single built-in example needs no Switch/New segmented control — lead with the
-	// example hero instead.
-	mocks.projects = EXAMPLE_ONLY;
+test('first run: leads with the template catalog and no Switch/New tabs', async () => {
+	mocks.projects = NO_PROJECTS;
 	const { screen } = mount();
-	await expect.element(screen.getByRole('button', { name: 'Open example' })).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }))
+		.toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('radio', { name: 'Switch project' }))
 		.not.toBeInTheDocument();
@@ -82,12 +99,33 @@ test('first run (only the example): leads with the hero and no Switch/New tabs',
 });
 
 test('first run: "Create your own project" reveals the wizard, and Back returns', async () => {
-	mocks.projects = EXAMPLE_ONLY;
+	mocks.projects = NO_PROJECTS;
 	const { screen } = mount();
 	await screen.getByRole('button', { name: 'Create your own project' }).click();
 	await expect.element(screen.getByLabelText('Project name')).toBeInTheDocument();
 	await screen.getByRole('button', { name: 'Back' }).click();
-	await expect.element(screen.getByRole('button', { name: 'Open example' })).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }))
+		.toBeInTheDocument();
+});
+
+test('selecting a template shows its settings and creates NOTHING until confirmed', async () => {
+	// Clone-on-open was rejected: deletion is durable and uncancellable, so a
+	// stray click must not leave a project behind.
+	mocks.projects = NO_PROJECTS;
+	const { screen, onInstantiateTemplate } = mount();
+	await screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }).click();
+	await expect.element(screen.getByLabelText('Name your project')).toBeInTheDocument();
+	expect(onInstantiateTemplate).not.toHaveBeenCalled();
+
+	await screen.getByRole('button', { name: 'Create my copy' }).click();
+	expect(onInstantiateTemplate).toHaveBeenCalledTimes(1);
+	expect(onInstantiateTemplate.mock.calls[0][0]).toMatchObject({
+		templateId: 'las-palmas',
+		templateVersion: '1',
+		templateHash: 'abc123',
+		projectName: 'Las Palmas de Gran Canaria'
+	});
 });
 
 test('trash → confirm fires onDeleteProject with the project id + name', async () => {
@@ -114,7 +152,7 @@ test('shows an inline error when the parent reports a failed open/create', async
 		error: 'Could not open the project.',
 		onOpenProject: vi.fn(),
 		onCreateProject: vi.fn(),
-		onOpenExample: vi.fn(),
+		onInstantiateTemplate: vi.fn(),
 		onDeleteProject: vi.fn()
 	});
 	await expect.element(screen.getByRole('alert')).toHaveTextContent('Could not open the project.');
@@ -175,10 +213,12 @@ test('does not expose internal codenames in the creation flow', async () => {
 	await expect.element(screen.getByRole('button', { name: 'Review' })).not.toBeInTheDocument();
 });
 
-test('disables the example CTA while opening is in flight (one click only)', async () => {
-	mocks.projects = EXAMPLE_ONLY;
+test('disables the create CTA while instantiation is in flight (one click only)', async () => {
+	// A second click would send a second request. The idempotency key makes the
+	// server return the same project, but the UI should not need rescuing.
+	mocks.projects = NO_PROJECTS;
 	let release: () => void = () => {};
-	const onOpenExample = vi.fn(
+	const onInstantiateTemplate = vi.fn(
 		(): Promise<void> =>
 			new Promise((resolve) => {
 				release = () => resolve();
@@ -188,13 +228,13 @@ test('disables the example CTA while opening is in flight (one click only)', asy
 		currentId: '',
 		onOpenProject: vi.fn(),
 		onCreateProject: vi.fn(),
-		onOpenExample,
+		onInstantiateTemplate,
 		onDeleteProject: vi.fn()
 	});
-	await screen.getByRole('button', { name: 'Open example' }).click();
-	// Pending: label flips + button disabled, so a double-click can't re-fire it.
-	await expect.element(screen.getByRole('button', { name: 'Opening…' })).toBeDisabled();
-	expect(onOpenExample).toHaveBeenCalledTimes(1);
+	await screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }).click();
+	await screen.getByRole('button', { name: 'Create my copy' }).click();
+	await expect.element(screen.getByRole('button', { name: 'Creating…' })).toBeDisabled();
+	expect(onInstantiateTemplate).toHaveBeenCalledTimes(1);
 	release();
 });
 
