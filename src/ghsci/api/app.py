@@ -35,6 +35,7 @@ from ghsci.api.auth_dependencies import (
 )
 from ghsci.api.body import JsonParseError
 from ghsci.api.db_gate import DbExecutionGate
+from ghsci.api.deletion_service import DeletionReconciler, ProjectDeletionService
 from ghsci.api.dependencies import (
     require_incident_owner,
     require_project,
@@ -44,6 +45,7 @@ from ghsci.api.dependencies import (
 )
 from ghsci.api.errors import (
     ApiRouteNotFoundError,
+    MaintenanceInProgressError,
     ProblemError,
     invalid_cursor_handler,
     json_parse_error_handler,
@@ -722,10 +724,64 @@ def create_app_from_deployment(
                                 asyncio.get_running_loop().time() + 900.0
                             )
 
+        async def _reconcile_deletions() -> None:
+            """Durable deletion, on its own task rather than the workflow loop.
+
+            A multi-gigabyte ``rmtree`` inside ``_reconcile_workflows`` would
+            delay workflow recovery and every slow-lane task queued behind it,
+            so this is a sibling task under the same ``TaskGroup`` — still no
+            new scheduler.
+
+            One durable stage per pass, under a **shared** maintenance lease so
+            an exclusive operation (a factory reset) drains it rather than
+            racing it. The claim is released every pass, so a crash leaves work
+            claimable by the next boot instead of held by a dead process.
+            """
+
+            reconciler = getattr(_app.state, "deletion_reconciler", None)
+            if reconciler is None:  # a backend without a deletion ledger
+                return
+            try:
+                recovered = await asyncio.to_thread(reconciler.on_startup)
+                if recovered:
+                    logging.getLogger("ghsci.deletion").info(
+                        "released %d deletion claim(s) from a previous boot",
+                        recovered,
+                    )
+            except Exception:  # noqa: BLE001 - recovery must not stop the task
+                logging.getLogger("ghsci.deletion").exception(
+                    "startup deletion claim recovery failed"
+                )
+            while not stop_reconciliation.is_set():
+                try:
+                    await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
+                except TimeoutError:
+                    coordinator = getattr(_app.state, "maintenance", None)
+                    try:
+                        if coordinator is None:
+                            await asyncio.to_thread(reconciler.run_once)
+                        else:
+                            async with coordinator.shared():
+                                await asyncio.to_thread(reconciler.run_once)
+                    except MaintenanceInProgressError:
+                        # A reset or deploy owns the box. Skip this pass; the
+                        # ledger is durable and the next one picks it up.
+                        continue
+                    except Exception:
+                        # Deletion is durable and retried from the ledger. A
+                        # transient failure is recorded there and must not tear
+                        # down the API process.
+                        logging.getLogger("ghsci.deletion").exception(
+                            "deletion reconciliation pass failed"
+                        )
+
         try:
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(
                     _reconcile_workflows(), name="workflow-reconciliation"
+                )
+                tasks.create_task(
+                    _reconcile_deletions(), name="deletion-reconciliation"
                 )
                 try:
                     yield
@@ -1045,6 +1101,19 @@ def create_app_from_deployment(
         publisher=publisher,
         boot_id=app.state.process_boot_id,
         is_project_busy=_project_db_owned_elsewhere,
+    )
+    # Durable project deletion. The service is also the route's front door, so
+    # an HTTP DELETE and the offline cleanup command drive the same stage
+    # engine — one returning 202, the other running it to completion.
+    app.state.deletion_service = ProjectDeletionService(
+        backend=backend,
+        control_plane=control_plane,
+        boot_id=app.state.process_boot_id,
+    )
+    app.state.deletion_reconciler = DeletionReconciler(
+        projects=app.state.deletion_service,
+        ledger=control_plane.project_deletion,
+        boot_id=app.state.process_boot_id,
     )
     _warn_about_foreign_project_leases(app, deployment, control_plane)
     # Deployment preflight: never resume a pinned workflow with a different
