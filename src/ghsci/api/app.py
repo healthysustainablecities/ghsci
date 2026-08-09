@@ -127,6 +127,14 @@ from ghsci.storage.interfaces.project_config import (
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.sqlite.auth_store import AuthStore
 
+# NEVER re-import `logging` inside a function in this module. A local `import
+# logging` — even one guarded by an `if` that is usually false — makes the name
+# FUNCTION-LOCAL for the whole factory, and `_lifespan` is a closure over it.
+# Two such imports existed, both in branches that rarely fire, so every error
+# handler inside the lifespan loop raised `NameError` instead of logging. The
+# periodic auth sweep then killed the lifespan task, whose teardown closed the
+# identity store: authentication returned 503 for every request, permanently,
+# about fifteen minutes after each start.
 _log = logging.getLogger("ghsci.api.app")
 
 
@@ -327,8 +335,6 @@ def create_app(
         run_count = backend.run.reconcile_orphaned()
         task_count = backend.task.reconcile_orphaned()
         if run_count or task_count:
-            import logging
-
             logging.getLogger("ghsci.api").warning(
                 "startup reconciliation marked %d runs and %d tasks "
                 "as orphaned; assuming previous process died with "
@@ -749,8 +755,6 @@ def create_app_from_deployment(
     # local single-tenant dev box (the v1 model), but surface it so it isn't
     # silently shipped to a networked deployment.
     if "*" in cors_settings.allow_origins:
-        import logging
-
         logging.getLogger("ghsci.api").warning(
             "CORS allow_origins includes '*' — any origin can call the API. "
             "Set DeploymentConfig.cors.allow_origins explicitly for any "
