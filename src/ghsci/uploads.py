@@ -70,6 +70,47 @@ def user_uploads_root(uploads_dir: Any, owner_id: str | None) -> Path:
     return root / "u" / owner_id
 
 
+#: Draft-config keys whose values are filesystem paths. Kept explicit rather
+#: than "anything that looks like a path": a heuristic that guesses wrong either
+#: misses a file (breaking a project) or moves something unrelated. Shared by
+#: the uploads cutover and the ownership transfer, which must agree about what
+#: counts as a referenced upload or one of them strands a file the other moved.
+CONFIG_PATH_FIELDS = ("path", "source_path", "gtfs_path", "feed_path")
+
+
+def iter_config_paths(node: Any) -> list[tuple[Any, str, str]]:
+    """Every ``(container, key, value)`` in a draft whose key names a path.
+
+    Returns the containing dict so a caller can rewrite in place — which is
+    what both the cutover and a transfer do after copying the file.
+    """
+
+    found: list[tuple[Any, str, str]] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in CONFIG_PATH_FIELDS and isinstance(value, str) and value:
+                found.append((node, key, value))
+            else:
+                found.extend(iter_config_paths(value))
+    elif isinstance(node, list):
+        for item in node:
+            found.extend(iter_config_paths(item))
+    return found
+
+
+def sha256_file(path: Any) -> str:
+    """Streaming digest — upload payloads are routinely larger than memory."""
+
+    import hashlib
+    from pathlib import Path as _Path
+
+    digest = hashlib.sha256()
+    with _Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def stage_source_file(
     source_path: Any,
     *,
@@ -354,8 +395,11 @@ def stage_source_file(
 
 
 __all__ = [
+    "CONFIG_PATH_FIELDS",
     "SINGLE_FILE_VECTOR_EXTENSIONS",
     "ensure_single_file_vector_upload",
+    "iter_config_paths",
+    "sha256_file",
     "stage_source_file",
     "user_uploads_root",
 ]

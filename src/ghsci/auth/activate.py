@@ -40,7 +40,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ghsci.auth.activation import SENTINEL_CONTENT
 from ghsci.auth.audit import audit
@@ -48,6 +48,9 @@ from ghsci.settings import DeploymentConfig
 from ghsci.storage.interfaces.identity import META_ACTIVATION
 from ghsci.storage.sqlite.backup import BackupVerificationError
 from ghsci.storage.sqlite.backup import verify as verify_sqlite
+
+if TYPE_CHECKING:  # annotations only — the lock is imported lazily below
+    from ghsci.storage.lifecycle_lock import LifecycleLock
 
 #: The release manifest key that says a build understands enforcement. A
 #: rollback to a release without it would serve every project unauthenticated,
@@ -251,11 +254,7 @@ def _check_uploads_migrated(
     """
 
     uploads = deployment.storage.uploads_dir
-    if uploads is None:
-        report.record("uploads cutover complete", True, "no uploads directory")
-        return
-    root = Path(uploads)
-    if not root.is_dir():
+    if uploads is None or not (root := Path(uploads)).is_dir():
         report.record("uploads cutover complete", True, "no uploads directory")
         return
     stray = [entry.name for entry in root.iterdir() if entry.is_file()]
@@ -316,7 +315,6 @@ def _write_ownership_snapshot(path: Path, projects: list[Any]) -> None:
             key=lambda row: str(row["id"]),
         ),
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write(path, json.dumps(doc, indent=2) + "\n", mode=0o600)
 
 
@@ -346,7 +344,9 @@ def _atomic_write(path: Path, content: str, *, mode: int) -> None:
         os.close(dir_fd)
 
 
-def _exclusive(deployment: DeploymentConfig, report: ActivationReport, label: str):  # type: ignore[no-untyped-def]
+def _exclusive(
+    deployment: DeploymentConfig, report: ActivationReport, label: str
+) -> LifecycleLock | None:
     """Take the exclusive lifecycle lock, or record why we could not.
 
     Returns the held lock, or ``None`` after recording the failure. The API
@@ -358,7 +358,7 @@ def _exclusive(deployment: DeploymentConfig, report: ActivationReport, label: st
 
     from ghsci.storage.lifecycle_lock import LifecycleLock
 
-    lock = LifecycleLock.for_global_db(deployment.storage.global_db_path)
+    lock: LifecycleLock = LifecycleLock.for_global_db(deployment.storage.global_db_path)
     try:
         lock.acquire_exclusive()
     except Exception as exc:  # noqa: BLE001 - reported, not raised

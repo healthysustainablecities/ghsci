@@ -24,6 +24,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+import pyotp
 import pytest
 from fastapi.testclient import TestClient
 
@@ -82,8 +83,6 @@ def test_the_flow_is_audited_and_leaks_nothing(
         enrolled = client.post("/api/v1/auth/totp/enroll", json={})
         assert enrolled.status_code == 200
         body = enrolled.json()
-        import pyotp
-
         secret = pyotp.parse_uri(body["provisioning_uri"]).secret
         assert secret is not None
         recovery_codes = list(body["recovery_codes"])

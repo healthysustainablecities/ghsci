@@ -29,23 +29,16 @@ Runs with the API stopped — it opens the DuckDB global tier directly.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import shutil
 import sys
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.interfaces.isolation import LegacyUploadMapping
-from ghsci.uploads import user_uploads_root
-
-#: Draft config keys whose values are filesystem paths. Kept explicit rather
-#: than "anything that looks like a path": a heuristic that guesses wrong
-#: either misses a file (breaking a project) or moves something unrelated.
-_PATH_FIELDS = ("path", "source_path", "gtfs_path", "feed_path")
+from ghsci.uploads import iter_config_paths, sha256_file, user_uploads_root
 
 QUARANTINE_DIRNAME = "_quarantined"
 
@@ -77,30 +70,6 @@ class MigrationReport:
         return "\n".join(lines)
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _iter_paths(node: Any) -> list[tuple[Any, str, str]]:
-    """Every (container, key, value) in a draft whose key names a path."""
-
-    found: list[tuple[Any, str, str]] = []
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key in _PATH_FIELDS and isinstance(value, str) and value:
-                found.append((node, key, value))
-            else:
-                found.extend(_iter_paths(value))
-    elif isinstance(node, list):
-        for item in node:
-            found.extend(_iter_paths(item))
-    return found
-
-
 def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> MigrationReport:
     """Perform (or rehearse) the cutover. Returns a report; ``ok`` is False
     when any referenced path could not be attributed."""
@@ -128,7 +97,7 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
             owner_root = Path(user_uploads_root(flat_root, owner_id)).resolve()
             changed = False
 
-            for container, key, raw in _iter_paths(draft):
+            for container, key, raw in iter_config_paths(draft):
                 source = Path(raw)
                 if not source.is_absolute():
                     continue
@@ -173,7 +142,7 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
                             owner_id=owner_id,
                             canonical_path=str(source.resolve()),
                             resolved_path=str(destination),
-                            content_sha256=_sha256(source),
+                            content_sha256=sha256_file(source),
                             created_at=now,
                         )
                     )

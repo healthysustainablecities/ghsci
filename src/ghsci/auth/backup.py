@@ -43,6 +43,13 @@ from ghsci.storage.sqlite.backup import verify as _verify
 #: ``global.sqlite`` is here for the mapping catalog — see the module docstring.
 BACKUP_MEMBERS = ("auth.sqlite", "global.sqlite")
 
+#: Outside ``data_dir`` so a factory reset cannot take the backups with it.
+#: Shared with ``ghsci.auth.restore`` — two copies of this path is two places
+#: to change it and one place to forget.
+DEFAULT_ARCHIVE_DIR = Path(
+    os.environ.get("GHSCI_BACKUP_DIR", "/opt/ghsci/backups/auth")
+)
+
 _STAMP = "%Y%m%dT%H%M%SZ"
 #: Matches exactly what ``_STAMP`` produces. A bare ``f"{name}.*"`` glob also
 #: matches the ``-wal`` / ``-shm`` sidecars SQLite creates beside a file it
@@ -86,15 +93,11 @@ def _members(deployment: DeploymentConfig) -> list[tuple[str, Path]]:
     ]
 
 
-def _fsync_dir(path: Path) -> None:
-    fd = os.open(str(path), os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+def _fsync(path: Path) -> None:
+    """Flush ``path`` to disk. Works for a file or a directory — fsyncing the
+    containing directory is what makes the rename itself durable, and it is the
+    half most often forgotten."""
 
-
-def _fsync_file(path: Path) -> None:
     fd = os.open(str(path), os.O_RDONLY)
     try:
         os.fsync(fd)
@@ -129,9 +132,9 @@ def backup(
         # leaves one behind under the final name.
         _drop_sidecars(staging)
         os.chmod(staging, 0o600)
-        _fsync_file(staging)
+        _fsync(staging)
         os.replace(staging, final)
-        _fsync_dir(directory)
+        _fsync(directory)
         written.append(final)
 
     _prune(directory, keep=keep)
@@ -183,12 +186,12 @@ def restore(deployment: DeploymentConfig, *, directory: Path, stamp: str) -> lis
             _verify(staging)
             _drop_sidecars(staging)
             os.chmod(staging, 0o600)
-            _fsync_file(staging)
+            _fsync(staging)
             # WAL/SHM belong to the file being replaced; leaving them would let
             # SQLite replay a journal against a database it no longer describes.
             _drop_sidecars(destination)
             os.replace(staging, destination)
-            _fsync_dir(destination.parent)
+            _fsync(destination.parent)
             notes.append(f"restored {name} from {source.name}")
 
         from ghsci.storage.sqlite.auth_store import AuthStore, default_auth_db_path
@@ -229,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--directory",
         type=Path,
-        default=Path(os.environ.get("GHSCI_BACKUP_DIR", "/opt/ghsci/backups/auth")),
+        default=DEFAULT_ARCHIVE_DIR,
         help="archive directory (outside data_dir; survives factory reset)",
     )
     parser.add_argument(
