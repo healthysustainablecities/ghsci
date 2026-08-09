@@ -98,6 +98,35 @@ def iter_config_paths(node: Any) -> list[tuple[Any, str, str]]:
     return found
 
 
+def rewrite_legacy_upload_paths(config: Any, aliases: Any) -> int:
+    """Re-point a config's pre-cutover upload paths at their migrated copies.
+
+    ``aliases`` maps a canonical pre-cutover path to where the uploads cutover
+    copied it under its owner's root (21_MULTI_USER.md §6.1a). Mutates
+    ``config`` in place; returns how many values changed.
+
+    **Exact match only, never a prefix.** The whole point of the catalog is
+    that "the path is under the old uploads root" is not authorization — it was
+    true for every user's files. Only a path this owner's project is recorded
+    as having referenced resolves, and a path with no entry is left alone so
+    the sandbox refuses it exactly as it refuses any other outsider.
+
+    Immutable snapshots are why this exists at all: the cutover rewrites the
+    mutable draft, but a pinned snapshot is an audit record and its bytes are
+    never edited — so the translation has to happen when the snapshot is read.
+    """
+
+    if not aliases:
+        return 0
+    changed = 0
+    for container, key, raw in iter_config_paths(config):
+        replacement = aliases.get(raw)
+        if replacement is not None and replacement != raw:
+            container[key] = replacement
+            changed += 1
+    return changed
+
+
 def sha256_file(path: Any) -> str:
     """Streaming digest — upload payloads are routinely larger than memory."""
 
@@ -399,6 +428,7 @@ __all__ = [
     "SINGLE_FILE_VECTOR_EXTENSIONS",
     "ensure_single_file_vector_upload",
     "iter_config_paths",
+    "rewrite_legacy_upload_paths",
     "sha256_file",
     "stage_source_file",
     "user_uploads_root",
