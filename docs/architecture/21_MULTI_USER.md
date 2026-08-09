@@ -573,7 +573,9 @@ Re-rooting the resolver breaks every adopted project whose draft or snapshot ref
 1. Inventory every uploaded path referenced by adopted projects' drafts and snapshots.
 2. Assign each file to the adopting owner and **copy it into that owner's root**.
 3. Rewrite mutable drafts to the new paths.
-4. Immutable historical snapshots keep their recorded paths, but the resolver honours such a path **only via an exact hit in the `legacy_upload_mapping` catalog** (§7.2) — a row binding that canonical path to that owner *and* that project. Never "any path under the old root".
+4. Immutable historical snapshots keep their recorded paths, but the resolver honours such a path **only via an exact hit in the `legacy_upload_mapping` catalog** (§7.2) — a row binding that canonical path to that owner *and* that project. Never "any path under the old root". The translation happens where the snapshot is *read*: `workflow/phase_thunks.py` `_config_for` looks the workflow's owner+project up in the catalog and rewrites through `uploads.rewrite_legacy_upload_paths` before the config is validated. A miss leaves the path alone, so the sandbox refuses it exactly as it refuses any other outsider — the catalog can only ever *widen* access by an exact recorded row, never by a prefix.
+
+   The inventory in step 1 therefore has to cover snapshots as well as drafts, and that is not symmetry for its own sake: a file referenced *only* by an old snapshot would otherwise be copied nowhere, catalogued nowhere, and then quarantined by step 6 as unreferenced — silently breaking every historical snapshot naming it, which is the one case this catalog exists to serve.
 5. A file referenced by projects of **different** owners is **duplicated** into each owner's root — shared files that are successfully attributable are not an error; the migration **fails** only on a path whose ownership is ambiguous or unresolved, and says which.
 6. Unreferenced flat files are **quarantined** outside every worker allowlist.
 7. Workers receive only the migrated per-owner path — never the quarantine or legacy root — regardless of what a mapping row says.

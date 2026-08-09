@@ -246,6 +246,17 @@ async def delete_project(
         if record.codename in BUILTIN_EXAMPLE_CODENAMES:
             raise ProtectedProjectError(record.codename)
         request.app.state.backend.delete_project(ProjectId(project_id))
+        # AFTER the delete succeeds (21_MULTI_USER.md §7.2): a mapping that
+        # outlived its project is a path this deployment still believes some
+        # owner may read, and a project id is reusable in principle. Doing it
+        # first would orphan the catalog whenever the delete then failed.
+        #
+        # Not left to the FK cascade: that keys off the control plane's MIRROR
+        # projects row, and deletion removes the authoritative DuckDB row while
+        # the mirror stays — so the cascade never fires on this path.
+        plane = getattr(request.app.state, "control_plane", None)
+        if plane is not None:
+            plane.isolation.delete_isolation_records_for_project(str(project_id))
 
     await request.app.state.db_gate.run(_delete, label="projects:delete")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

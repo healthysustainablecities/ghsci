@@ -84,12 +84,20 @@ class SqliteIsolationRepository:
         )
         return [_to_mapping(row) for row in rows]
 
-    def delete_legacy_mappings_for_project(self, project_id: str) -> int:
-        return execute(
-            self._con,
-            "DELETE FROM legacy_upload_mapping WHERE project_id = ?",
-            (project_id,),
-        )
+    def delete_isolation_records_for_project(self, project_id: str) -> int:
+        with atomic(self._con):
+            removed = execute(
+                self._con,
+                "DELETE FROM legacy_upload_mapping WHERE project_id = ?",
+                (project_id,),
+            )
+            # Assets cascade from their operation.
+            removed += execute(
+                self._con,
+                "DELETE FROM ownership_transfer_operation WHERE project_id = ?",
+                (project_id,),
+            )
+            return removed
 
     def reassign_legacy_mappings(
         self, project_id: str, *, dst_owner_id: str, resolved_paths: dict[str, str]

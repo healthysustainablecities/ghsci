@@ -232,6 +232,13 @@ async def factory_reset(
             plane.cache_catalog.forget_payloads_under(
                 str(Path(deployment.cache.dir).resolve())
             )
+        if plane is not None:
+            # The isolation records live in the control plane, which this
+            # ONLINE reset keeps as a file (only the offline reset removes it),
+            # so they need an explicit logical purge (§7.2). Left behind they
+            # would describe projects that no longer exist — and a legacy
+            # mapping is a statement that some owner may read a path.
+            plane.isolation.purge_all_isolation_records()
 
         # Phase 3 — DB gate: optional strict example reseed.
         if reseed:
