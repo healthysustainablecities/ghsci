@@ -12,6 +12,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import ProviderButtons from '$lib/components/auth/ProviderButtons.svelte';
+	import { encode } from 'uqr';
 
 	let email = $state('');
 	let password = $state('');
@@ -25,6 +26,7 @@
 	// Enrollment material, shown exactly once when this administrator has no
 	// authenticator yet (§4.9). `null` means "already enrolled — just verify".
 	let enrollSecret = $state<string | null>(null);
+	let enrollQr = $state<{ size: number; data: boolean[][] } | null>(null);
 	let recoveryCodes = $state<string[]>([]);
 
 	// Arriving already mid-challenge — e.g. straight from accepting an invite,
@@ -45,6 +47,12 @@
 			// (rather than pulling in a QR dependency) keeps this to zero new
 			// packages — every authenticator app accepts manual entry.
 			enrollSecret = new URL(data.provisioning_uri).searchParams.get('secret');
+			// Scanning is the flow every authenticator app is built around;
+			// typing a 32-character base32 key by hand is the fallback, not the
+			// instruction. Rendered from the SAME provisioning URI the server
+			// issued, in the browser — the secret is never sent anywhere to be
+			// turned into an image.
+			enrollQr = encode(data.provisioning_uri, { border: 2 });
 			recoveryCodes = data.recovery_codes;
 		}
 	}
@@ -127,11 +135,37 @@
 			<div class="space-y-3 rounded-md border p-3">
 				<p class="text-sm font-medium">Set up your authenticator</p>
 				<p class="text-muted-foreground text-xs">
-					Add this key to your authenticator app, then enter the 6-digit code it shows.
+					Scan this with your authenticator app (1Password, Apple Passwords, Bitwarden, Google
+					Authenticator…), then enter the 6-digit code it shows.
 				</p>
-				<code class="bg-muted block rounded px-2 py-1 font-mono text-xs break-all">
-					{enrollSecret}
-				</code>
+				{#if enrollQr}
+					<!-- Drawn from uqr's module matrix rather than its SVG string, so
+					     there is no `{@html}` here to justify. Always black on white,
+					     never themed: a QR needs real contrast in the light the camera
+					     sees, and a dark-mode inversion is a scan that silently fails. -->
+					<svg
+						class="mx-auto block h-40 w-40 rounded bg-white p-2"
+						viewBox="0 0 {enrollQr.size} {enrollQr.size}"
+						role="img"
+						aria-label="Authenticator setup QR code"
+					>
+						{#each enrollQr.data as row, y (y)}
+							{#each row as filled, x (x)}
+								{#if filled}
+									<rect {x} {y} width="1" height="1" fill="#000" />
+								{/if}
+							{/each}
+						{/each}
+					</svg>
+				{/if}
+				<details class="text-xs">
+					<summary class="text-muted-foreground cursor-pointer">
+						Can't scan? Enter this key by hand
+					</summary>
+					<code class="bg-muted mt-2 block rounded px-2 py-1 font-mono text-xs break-all">
+						{enrollSecret}
+					</code>
+				</details>
 				{#if recoveryCodes.length}
 					<p class="text-xs font-medium">Recovery codes — save these now, shown once:</p>
 					<code class="bg-muted block rounded px-2 py-1 font-mono text-xs break-all">
