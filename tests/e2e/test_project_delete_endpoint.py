@@ -94,3 +94,50 @@ def test_delete_in_flight_project_returns_409(tmp_path: Path) -> None:
         assert "workflow" in resp.json()["detail"]
         # Refused before anything was mutated, so the retry is a retry.
         assert backend.project_config.get_project(pid).id == pid
+
+
+@pytest.mark.e2e
+def test_delete_project_empties_the_control_plane(tmp_path: Path) -> None:
+    """The route must not leave workflow history behind.
+
+    `SqliteProjectConfigRepository.delete_project` had no production caller, so
+    the mirror `projects` row survived every deletion — and every
+    `ON DELETE CASCADE` in the workflow schema keys off that row. The control
+    plane therefore accumulated a permanent record of every project ever
+    deleted: workflow runs, phase runs, task runs, attempts, incidents, cache
+    bindings. This asserts through the real route, because the route is where
+    the two tiers are sequenced.
+    """
+
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(create_app(backend), tmp_path)
+        client = TestClient(app)
+        plane = app.state.control_plane
+        pid = str(uuid4())
+        client.put(
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json={"name": "Atlas", "codename": "atlas"},
+        )
+        from uuid import UUID
+
+        open_running_data_preparation(plane, ProjectId(UUID(pid)))
+        # Settle it: a RUNNING workflow is refused by `assert_not_busy` (409),
+        # and the history that leaks is precisely the history of finished work.
+        plane._con.execute(  # noqa: SLF001
+            "UPDATE workflow_runs SET status = 'succeeded'"
+        )
+        plane._con.execute("UPDATE phase_runs SET status = 'succeeded'")  # noqa: SLF001
+        plane._con.commit()  # noqa: SLF001
+
+        def rows(table: str) -> int:
+            return plane._con.execute(  # noqa: SLF001 - inspecting the tables
+                f"SELECT count(*) FROM {table}"
+            ).fetchone()[0]
+
+        assert rows("workflow_runs") == 1, "fixture must seed real history"
+
+        assert client.delete(f"/api/v1/projects/{pid}").status_code == 204
+
+        assert rows("projects") == 0
+        assert rows("workflow_runs") == 0
+        assert rows("phase_runs") == 0

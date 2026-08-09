@@ -31,6 +31,7 @@ from ghsci.storage.errors import NotFoundError, codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
+    ProjectInUseError,
     ProjectRecord,
     SnapshotSource,
     UnknownProjectError,
@@ -417,17 +418,102 @@ class SqliteProjectConfigRepository:
         with atomic(self._con):
             if self._project_record(project_id) is None:
                 raise UnknownProjectError(str(project_id))
-            # The snapshot DELETE is redundant under ON DELETE CASCADE and kept
-            # deliberately: it states the intent at the call site, and it keeps
-            # the two backends' observable behaviour identical if foreign keys
-            # are ever disabled on a connection.
-            self._con.execute(
-                "DELETE FROM project_config_snapshot WHERE project_id = ?",
-                (to_uuid_text(project_id),),
-            )
+            self._delete_project_children(project_id)
             self._con.execute(
                 "DELETE FROM projects WHERE id = ?", (to_uuid_text(project_id),)
             )
+
+    def delete_project_if_present(self, project_id: ProjectId) -> bool:
+        """The same deletion, but an absent project is success, not an error.
+
+        Every stage of a resumable deletion must be safe to re-run: a crash
+        between tiers leaves the mirror row already gone, and a retry that
+        raised ``UnknownProjectError`` there would strand the operation with
+        real rows still behind it. ``delete_project`` keeps raising because the
+        port contract and its contract test say so; resumable callers use this.
+        """
+
+        with atomic(self._con):
+            if self._project_record(project_id) is None:
+                return False
+            self._delete_project_children(project_id)
+            self._con.execute(
+                "DELETE FROM projects WHERE id = ?", (to_uuid_text(project_id),)
+            )
+            return True
+
+    def _delete_project_children(self, project_id: ProjectId) -> None:
+        """Delete every row hanging off one project, in dependency order.
+
+        Explicit rather than left to ``ON DELETE CASCADE``, because the cascade
+        cannot express this graph. Three ``RESTRICT`` edges sit inside it, and
+        SQLite fires RESTRICT **immediately even under
+        ``PRAGMA defer_foreign_keys``** — so a bare ``DELETE FROM projects``
+        aborts on any project that ever ran a workflow.
+
+        Two of those edges form a genuine cycle:
+        ``phase_outputs.phase_run_id -> phase_runs`` RESTRICT, and
+        ``phase_runs.reused_output_id -> phase_outputs`` RESTRICT. Neither side
+        can go first, so the nullable reuse pointer is cleared before either is
+        touched. A phase run that reused an earlier phase's output — the
+        ordinary case for an unchanged data-preparation phase — is exactly what
+        makes this necessary, and exactly what a fixture-free test misses.
+
+        Caller holds the transaction; this is not atomic on its own.
+        """
+
+        pid = to_uuid_text(project_id)
+
+        # 1. Break the reuse cycle.
+        #
+        # The direction that matters is OUTWARD: another project's phase run
+        # pointing at an output of THIS project is what makes deleting our
+        # phase_outputs fail on RESTRICT, and nulling our own pointers cannot
+        # clear it. (Our runs pointing at their outputs is harmless — we null
+        # those below and their rows are untouched.) Reuse is resolved within
+        # one project by construction, so if this ever fires the right answer
+        # is to refuse rather than strand the neighbour's phase run.
+        crossing = fetch_one(
+            self._con,
+            "SELECT count(*) AS n FROM phase_runs pr "
+            "JOIN workflow_runs wr ON wr.id = pr.workflow_run_id "
+            "JOIN phase_outputs po ON po.id = pr.reused_output_id "
+            "WHERE po.project_id = ? AND wr.project_id <> ?",
+            (pid, pid),
+        )
+        if crossing is not None and int(crossing["n"]):
+            raise ProjectInUseError(
+                f"project {project_id} has phase outputs reused by another "
+                "project; refusing to delete"
+            )
+
+        # Our own pointers: cleared so phase_outputs can go before phase_runs.
+        execute(
+            self._con,
+            "UPDATE phase_runs SET reused_output_id = NULL WHERE workflow_run_id IN "
+            "(SELECT id FROM workflow_runs WHERE project_id = ?)",
+            (pid,),
+        )
+
+        # 2. The RESTRICT chain, innermost first.
+        for statement in (
+            "DELETE FROM workflow_phase_invalidations WHERE project_id = ?",
+            "DELETE FROM project_phase_state WHERE project_id = ?",
+            "DELETE FROM phase_outputs WHERE project_id = ?",
+            # Cascades phase_runs, task_runs, task_dependencies, task_attempts
+            # and workflow_events.
+            "DELETE FROM workflow_runs WHERE project_id = ?",
+            "DELETE FROM incidents WHERE project_id = ?",
+            "DELETE FROM cache_project_sources WHERE project_id = ?",
+            # Assets cascade from their operation.
+            "DELETE FROM ownership_transfer_operation WHERE project_id = ?",
+            "DELETE FROM legacy_upload_mapping WHERE project_id = ?",
+            "DELETE FROM project_layers_manifest WHERE project_id = ?",
+            # Last of the children: workflow_runs.config_snapshot_id is a
+            # RESTRICT reference into this table.
+            "DELETE FROM project_config_snapshot WHERE project_id = ?",
+        ):
+            execute(self._con, statement, (pid,))
 
 
 def _to_project(row: Any) -> ProjectRecord:
