@@ -28,7 +28,6 @@ mid-run produces a half-ingested project.
 
 from __future__ import annotations
 
-import hashlib
 import shutil
 import uuid
 from datetime import UTC, datetime
@@ -36,19 +35,13 @@ from pathlib import Path
 from typing import Any
 
 from ghsci.auth.audit import audit
-from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.isolation import (
     IsolationRepository,
     TransferAsset,
     TransferOperation,
     TransferState,
 )
-from ghsci.uploads import user_uploads_root
-
-#: Draft keys whose values are filesystem paths — the same explicit list the
-#: uploads cutover uses, for the same reason: guessing wrong either strands a
-#: file or moves something unrelated.
-_PATH_FIELDS = ("path", "source_path", "gtfs_path", "feed_path")
+from ghsci.uploads import iter_config_paths, sha256_file, user_uploads_root
 
 
 class TransferRefused(RuntimeError):
@@ -58,28 +51,6 @@ class TransferRefused(RuntimeError):
         super().__init__(detail)
         self.code = code
         self.detail = detail
-
-
-def _iter_paths(node: Any) -> list[tuple[Any, str, str]]:
-    found: list[tuple[Any, str, str]] = []
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key in _PATH_FIELDS and isinstance(value, str) and value:
-                found.append((node, key, value))
-            else:
-                found.extend(_iter_paths(value))
-    elif isinstance(node, list):
-        for item in node:
-            found.extend(_iter_paths(item))
-    return found
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 class OwnershipTransferService:
@@ -219,10 +190,7 @@ class OwnershipTransferService:
             # leaves the mirror stale (repaired by the next step or a resume)
             # rather than leaving the authority stale, which nothing repairs.
             self._backend.project_config.set_project_owner(
-                ProjectId(record.id)
-                if not isinstance(record.id, uuid.UUID)
-                else record.id,
-                operation.dst_owner_id,
+                record.id, operation.dst_owner_id
             )
             state = self._advance(operation.id, "duck_updated")
         if state == "duck_updated":
@@ -230,11 +198,11 @@ class OwnershipTransferService:
             self._isolation.reassign_legacy_mappings(
                 operation.project_id,
                 dst_owner_id=operation.dst_owner_id,
-                resolved_paths={src: dst for src, dst in moves},
+                resolved_paths=dict(moves),
             )
             state = self._advance(operation.id, "mirrored")
         if state == "mirrored":
-            self._verify(operation, record, moves)
+            self._verify(operation, moves)
             state = self._advance(operation.id, "verified")
         if state == "verified":
             state = self._advance(operation.id, "done")
@@ -268,7 +236,7 @@ class OwnershipTransferService:
             return []
         old_root = Path(user_uploads_root(self._uploads_dir, src_owner)).resolve()
         moves: list[tuple[str, str]] = []
-        for _container, _key, raw in _iter_paths(draft):
+        for _container, _key, raw in iter_config_paths(draft):
             source = Path(raw)
             if not source.is_absolute():
                 continue
@@ -305,7 +273,7 @@ class OwnershipTransferService:
                     operation_id=operation.id,
                     src_path=src,
                     dst_path=dst,
-                    content_sha256=_sha256(destination),
+                    content_sha256=sha256_file(destination),
                     copied_at=self._now(),
                 )
             )
@@ -317,7 +285,7 @@ class OwnershipTransferService:
             return
         replacement = dict(moves)
         changed = False
-        for container, key, raw in _iter_paths(draft):
+        for container, key, raw in iter_config_paths(draft):
             if raw in replacement:
                 container[key] = replacement[raw]
                 changed = True
@@ -331,7 +299,7 @@ class OwnershipTransferService:
         )
 
     def _verify(
-        self, operation: TransferOperation, record: Any, moves: list[tuple[str, str]]
+        self, operation: TransferOperation, moves: list[tuple[str, str]]
     ) -> None:
         """The invariants a caller is entitled to assume once this returns.
 

@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ghsci.api.docs_app import build_documentation_app
@@ -39,15 +40,24 @@ def app_root(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def admin(app_root: Path) -> Iterator[TestClient]:
-    yield TestClient(build_documentation_app(app_root))
+def app(app_root: Path) -> FastAPI:
+    return build_documentation_app(app_root)
 
 
 @pytest.fixture
-def member(app_root: Path) -> Iterator[TestClient]:
-    """A second client against the SAME app — two browsers, one deployment."""
+def admin(app: FastAPI) -> Iterator[TestClient]:
+    yield TestClient(app)
 
-    yield TestClient(build_documentation_app(app_root))
+
+@pytest.fixture
+def member(app: FastAPI) -> Iterator[TestClient]:
+    """A second client against the SAME app — two browsers, one deployment.
+
+    ``TestClient`` carries its own cookie jar, so one app is enough; two apps
+    over one data directory would be two deployments, which is not the claim.
+    """
+
+    yield TestClient(app)
 
 
 def _sign_in_admin(

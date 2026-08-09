@@ -17,11 +17,15 @@ stay consistent with; this module is the command surface.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
-from ghsci.auth.backup import BACKUP_MEMBERS, _generations_of, restore
+from ghsci.auth.backup import (
+    BACKUP_MEMBERS,
+    DEFAULT_ARCHIVE_DIR,
+    _generations_of,
+    restore,
+)
 from ghsci.settings import DeploymentConfig
 
 
@@ -49,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--directory",
         type=Path,
-        default=Path(os.environ.get("GHSCI_BACKUP_DIR", "/opt/ghsci/backups/auth")),
+        default=DEFAULT_ARCHIVE_DIR,
     )
     parser.add_argument(
         "--stamp", help="generation to restore; default the newest complete one"
