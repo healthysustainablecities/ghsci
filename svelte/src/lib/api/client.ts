@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch';
 import type { paths } from './schema';
-import { loginUrl } from '$lib/nav/authPaths';
+import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
 
 // Typed GHSCI API client (generated SDK only — see `npm run generate:api`).
 //
@@ -34,9 +34,16 @@ api.use({
 		const url = new URL(request.url);
 		// Auth endpoints render their own errors; never redirect on them.
 		if (url.pathname.startsWith(AUTH_PREFIX)) return response;
-		// Already on the login page, or a redirect is already in flight — exactly
-		// once, no loop.
-		if (redirecting || window.location.pathname.startsWith('/login')) return response;
+		// Never navigate away from a pre-session page, and never twice.
+		//
+		// `isAuthPath`, not a bare '/login' check: /invite is mid-signup, and a
+		// 401 from ANY other request — the project store resuming the previous
+		// user's draft, say — used to throw the user off the invite page to the
+		// sign-in form before they could create their account. They then had a
+		// perfectly good invite link that appeared to "go to login", and asking
+		// for a new token reproduced it exactly. These pages render their own
+		// errors; nothing here should move them.
+		if (redirecting || isAuthPath(window.location.pathname)) return response;
 
 		redirecting = true;
 		const next = safeNext(window.location.pathname, window.location.search);
