@@ -19,7 +19,7 @@ from ghsci.api.builtin_examples import (
 from ghsci.catalog.resolution import hash_project_config
 from ghsci.settings.examples import (
     LAS_PALMAS_EXAMPLE_CODENAME,
-    las_palmas_example_config,
+    las_palmas_template,
 )
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ProjectId
@@ -27,11 +27,11 @@ from tests._support.duckdb_backend import duckdb_backend
 
 
 def _example_hash() -> str:
-    return hash_project_config(las_palmas_example_config())[1]
+    return hash_project_config(las_palmas_template())[1]
 
 
 def test_example_fixture_hash_ignores_immutable_release_prefix() -> None:
-    current = las_palmas_example_config()
+    current = las_palmas_template()
     relocated = current.model_dump(mode="json", by_alias=True)
     old_root = "/opt/ghsci/releases/old/venv/lib/python3.13/site-packages"
     relocated["region"]["path"] = (  # type: ignore[index]
@@ -50,7 +50,7 @@ def test_example_fixture_hash_ignores_immutable_release_prefix() -> None:
 
 
 def test_example_fixture_hash_preserves_non_package_paths() -> None:
-    current = las_palmas_example_config()
+    current = las_palmas_template()
     changed = current.model_dump(mode="json", by_alias=True)
     changed["region"]["path"] = (  # type: ignore[index]
         "/uploads/las_palmas_urban_study_region.geojson"
@@ -105,7 +105,7 @@ def test_reconcile_seeds_example_when_absent(tmp_path: Path) -> None:
 
 def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        pid = _seed_applied_project(backend, las_palmas_example_config())
+        pid = _seed_applied_project(backend, las_palmas_template())
 
         reconcile_builtin_examples(backend)
 
@@ -135,7 +135,7 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
     )
     from ghsci.storage.sqlite.backend import SqliteControlPlane
 
-    old = las_palmas_example_config().model_copy(update={"target_year": 2020})
+    old = las_palmas_template().model_copy(update={"target_year": 2020})
     assert hash_project_config(old)[1] != _example_hash()
 
     with duckdb_backend(tmp_path) as backend:

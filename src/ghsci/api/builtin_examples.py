@@ -2,7 +2,7 @@
 
 A built-in example (currently just Las Palmas) is a **fixture**: it must always
 exist in a running install, and the user cannot remove or persistently modify it.
-Its definition lives in one place — the frozen ``las_palmas_example_config()``
+Its definition lives in one place — the frozen ``las_palmas_template()``
 factory (``ghsci.settings.examples``). When that definition changes *in code*, the
 running app must notice and self-heal: wipe the stale materialized data and
 re-seed the current config.
@@ -28,7 +28,7 @@ from ghsci.bundled_data import (
     LAS_PALMAS_POP_TIF,
     LAS_PALMAS_REGION_GEOJSON,
 )
-from ghsci.settings.examples import las_palmas_example_config
+from ghsci.settings.examples import las_palmas_template
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
@@ -39,7 +39,7 @@ _log = logging.getLogger(__name__)
 #: The built-in example fixtures, as zero-arg factories returning a frozen
 #: ``ProjectConfig``. Extension point: append a factory and it is seeded,
 #: drift-reconciled, and delete-protected automatically.
-BUILTIN_EXAMPLES: list[Callable[[], ProjectConfig]] = [las_palmas_example_config]
+BUILTIN_EXAMPLES: list[Callable[[], ProjectConfig]] = [las_palmas_template]
 
 #: Codenames of the built-in fixtures — the delete-protection set (a fixture
 #: can't be removed via ``DELETE /projects/{id}``). Computed once at import;

@@ -204,6 +204,12 @@ ignore = [
 # by exercising the driver directly — asking a repository port instead would
 # prove something about our code rather than about the engine the design assumes.
 "tests/e2e/test_duckdb_lock_semantics.py" = ["TID251"]
+# The owner-scoped codename rule is enforced by the SCHEMA, differently on each
+# engine (partial indexes on SQLite, a COALESCE expression index on DuckDB,
+# which rejects partial ones). Proving it means catching each driver's own
+# constraint error; a repository-level assertion would only prove our checks
+# ran, not that the database refuses the write.
+"tests/integration/test_owner_scoped_codename_migration.py" = ["TID251"]
 "tests/integration/test_project_lease_gate.py" = ["TID251"]
 "tests/integration/test_handoff_does_not_500_inflight_reads.py" = ["TID251"]
 

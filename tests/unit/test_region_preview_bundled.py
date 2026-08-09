@@ -18,7 +18,7 @@ from ghsci.api.region_service import (
     preview_region,
 )
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.settings.examples import las_palmas_example_config
+from ghsci.settings.examples import las_palmas_template
 
 
 def _deployment(uploads_dir: Path) -> DeploymentConfig:
@@ -33,7 +33,7 @@ def test_preview_stages_bundled_example_region_in_uploads_mode(
 ) -> None:
     uploads_dir = tmp_path / "uploads"
     uploads_dir.mkdir()
-    cfg = las_palmas_example_config()
+    cfg = las_palmas_template()
     request = RegionPreviewRequest.model_validate(
         {
             "region": cfg.region.model_dump(mode="json"),

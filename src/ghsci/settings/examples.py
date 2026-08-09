@@ -39,7 +39,7 @@ from ghsci.settings.street_network import StreetNetworkConfig
 LAS_PALMAS_EXAMPLE_CODENAME = "las-palmas-example"
 
 
-def las_palmas_example_config(
+def las_palmas_template(
     *, codename: str = LAS_PALMAS_EXAMPLE_CODENAME
 ) -> ProjectConfig:
     """The bundled, apply-ready Las Palmas web example — a frozen snapshot.
