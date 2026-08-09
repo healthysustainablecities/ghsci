@@ -93,6 +93,7 @@ from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.system import router as system_router
+from ghsci.api.routes.templates import router as templates_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
@@ -499,6 +500,11 @@ def create_app(
     app.include_router(workflow_router, dependencies=project_scoped)
     app.include_router(workflow_runs_router, dependencies=workflow_run_scoped)
     app.include_router(health_router)
+    # Bare, like health_router: the catalog is public, so an app-level auth
+    # dependency here would gate the one surface a logged-out visitor is meant
+    # to reach. The instantiate route carries its own `require_session` in the
+    # decorator rather than inheriting one from the mount.
+    app.include_router(templates_router)
     app.include_router(projects_router, dependencies=protected)
     app.include_router(regions_router, dependencies=protected)
     app.include_router(project_regions_router, dependencies=project_scoped)

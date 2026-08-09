@@ -97,6 +97,18 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/auth/providers", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/auth/oauth/{provider}/start", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/auth/oauth/{provider}/callback", RoutePolicy.PUBLIC),
+    # The template catalog is code, not project data (21_MULTI_USER.md §6.4).
+    # These two are the only PUBLIC routes that are not auth or health, and
+    # they serve packaged definitions — no project, result, tile, layer or
+    # workflow endpoint becomes public, and anonymous computation stays
+    # forbidden. Instantiation, which creates a private project, is not public.
+    ("GET", "/api/v1/templates", RoutePolicy.PUBLIC),
+    ("GET", "/api/v1/templates/{template_id}", RoutePolicy.PUBLIC),
+    (
+        "POST",
+        "/api/v1/templates/{template_id}/instantiate",
+        RoutePolicy.AUTHENTICATED,
+    ),
     ("POST", "/api/v1/admin/invites", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/invites", RoutePolicy.ADMIN),
     ("DELETE", "/api/v1/admin/invites/{invite_id}", RoutePolicy.ADMIN),

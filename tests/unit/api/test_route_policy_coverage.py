@@ -174,6 +174,11 @@ def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
         ("GET", "/api/v1/auth/providers"),
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/ready"),
+        # Templates are packaged code. Adding these was the reviewed decision
+        # that anonymous visitors may READ the catalog; running one still
+        # requires authentication and creates a private project.
+        ("GET", "/api/v1/templates"),
+        ("GET", "/api/v1/templates/{template_id}"),
         ("POST", "/api/v1/auth/invites/accept"),
         ("POST", "/api/v1/auth/invites/probe"),
         ("POST", "/api/v1/auth/login"),

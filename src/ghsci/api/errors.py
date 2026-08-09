@@ -363,6 +363,93 @@ class ProtectedProjectError(ProblemError):
         return {"codename": self.codename}
 
 
+class InstantiationRequiresIdentityError(ProblemError):
+    """Instantiation was attempted with no authenticated identity.
+
+    Only reachable in ``disabled`` mode, where there is no identity to own the
+    result. An unowned project is invisible to every user once authentication
+    is enabled — the seeded Las Palmas row proved that the hard way — so this
+    refuses rather than creating one. Maps to RFC 9457 409.
+    """
+
+    http_status = 409
+    problem_code = "instantiation_requires_identity"
+    problem_title = "Templates need an account to instantiate into"
+    problem_detail = (
+        "A project created from a template belongs to the user who created it, "
+        "so instantiation is unavailable while authentication is disabled."
+    )
+
+
+class TemplateChangedError(ProblemError):
+    """The client approved one version of a template and instantiated against
+    another. The estimates, settings and preview they were shown all belong to
+    the version they approved, so substituting silently would run something
+    they never agreed to. Maps to RFC 9457 409."""
+
+    http_status = 409
+    problem_code = "template_changed"
+    problem_title = "Template changed since it was shown"
+
+    def __init__(self, template_id: str, live_version: str) -> None:
+        self.template_id = template_id
+        self.live_version = live_version
+        super().__init__(
+            f"template {template_id!r} is now version {live_version}; "
+            "review it again before instantiating"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"template_id": self.template_id, "live_version": self.live_version}
+
+
+class IdempotencyConflictError(ProblemError):
+    """An idempotency key was reused for a DIFFERENT request. Returning the
+    original project would tell the caller their new request succeeded when
+    nothing of the sort happened. Maps to RFC 9457 409."""
+
+    http_status = 409
+    problem_code = "idempotency_conflict"
+    problem_title = "Idempotency key reused for a different request"
+
+    def __init__(self, idempotency_key: str) -> None:
+        self.idempotency_key = idempotency_key
+        super().__init__(
+            f"idempotency key {idempotency_key!r} was already used for a "
+            "different instantiation; use a new key"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"idempotency_key": self.idempotency_key}
+
+
+class MirrorReconciliationError(ProblemError):
+    """The authoritative project was created but the control-plane mirror could
+    not be brought into line.
+
+    Deliberately retryable rather than a failure: the project EXISTS, and
+    replaying the same idempotency key finds it and repairs the mirror. Telling
+    the caller it failed would invite them to create a second one.
+    """
+
+    http_status = 503
+    problem_code = "mirror_reconciliation_failed"
+    problem_title = "Project created, mirror not yet consistent"
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(
+            f"project {project_id} was created but its control-plane mirror is "
+            "not yet consistent; retry the same request"
+        )
+
+    def problem_headers(self) -> dict[str, str] | None:
+        return {"Retry-After": "2"}
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"project_id": self.project_id}
+
+
 class ProjectDeletionFailedError(ProblemError):
     """``DELETE /projects/{id}`` stopped before the project was fully removed.
 

@@ -31,9 +31,11 @@ from ghsci.storage.errors import NotFoundError, codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
+    InstantiatedProject,
     ProjectInUseError,
     ProjectRecord,
     SnapshotSource,
+    TemplateOrigin,
     UnknownProjectError,
     UnknownSnapshotError,
 )
@@ -148,6 +150,85 @@ class SqliteProjectConfigRepository:
             return existing.model_copy(
                 update={"codename": config.codename, "name": config.name}
             )
+
+    def create_from_template(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+        owner_id: str,
+        origin: TemplateOrigin,
+    ) -> ProjectRecord:
+        """Mirror side. Idempotent by project id, because this is reconciliation
+        after the authoritative insert already committed — a retry must repair
+        the mirror, never fail because it succeeded last time.
+
+        Takes the codename verbatim and does NOT uniquify: DuckDB already chose
+        it, and a mirror that invented a different one would be a mirror of
+        nothing. A collision here means the two tiers have diverged, which is a
+        repair problem, not something to paper over with a suffix.
+        """
+
+        now = datetime.now(UTC)
+        with atomic(self._con):
+            existing = self._project_record(project_id)
+            if existing is not None:
+                return existing
+            if self._codename_taken_by_other(codename, project_id, owner_id):
+                raise codename_conflict(codename)
+            self._con.execute(
+                "INSERT INTO projects (id, codename, name, created_at, owner_id, "
+                "draft_config_json, origin_template_id, origin_template_version, "
+                "origin_template_hash, creation_idempotency_key, "
+                "creation_request_fingerprint) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    to_uuid_text(project_id),
+                    codename,
+                    name,
+                    to_timestamp_text(now),
+                    owner_id,
+                    to_json_text(config),
+                    origin.template_id,
+                    origin.template_version,
+                    origin.template_hash,
+                    origin.idempotency_key,
+                    origin.request_fingerprint,
+                ),
+            )
+        return ProjectRecord(
+            id=project_id,
+            codename=codename,
+            name=name,
+            created_at=now,
+            owner_id=owner_id,
+        )
+
+    def find_instantiation(
+        self, owner_id: str, idempotency_key: str
+    ) -> InstantiatedProject | None:
+        row = fetch_one(
+            self._con,
+            "SELECT id, codename, name, created_at, owner_id, origin_template_id, "
+            "origin_template_version, origin_template_hash, "
+            "creation_idempotency_key, creation_request_fingerprint "
+            "FROM projects WHERE owner_id = ? AND creation_idempotency_key = ?",
+            (owner_id, idempotency_key),
+        )
+        if row is None:
+            return None
+        return InstantiatedProject(
+            record=_to_project(row),
+            origin=TemplateOrigin(
+                template_id=row["origin_template_id"],
+                template_version=row["origin_template_version"],
+                template_hash=row["origin_template_hash"],
+                idempotency_key=row["creation_idempotency_key"],
+                request_fingerprint=row["creation_request_fingerprint"],
+            ),
+        )
 
     def create_snapshot(
         self,
