@@ -695,6 +695,65 @@
         }
       }
     },
+    "/api/v1/admin/projects/{project_id}/transfer": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Transfer Project",
+        "description": "Move a project and its referenced uploads to another account.\n\nSynchronous by design: the operation is durable and resumable, so a client\nthat times out retries with the same ``idempotency_key`` and picks up where\nthis left off. A background job would need its own status surface to say\nthe same thing.",
+        "operationId": "transfer_project_api_v1_admin_projects__project_id__transfer_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/workflow-state": {
       "get": {
         "tags": [
@@ -6464,6 +6523,55 @@
         "additionalProperties": false,
         "type": "object",
         "title": "TotpVerifyRequest"
+      },
+      "TransferOut": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "dst_owner_id": {
+            "type": "string",
+            "title": "Dst Owner Id"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "project_id",
+          "dst_owner_id",
+          "state"
+        ],
+        "title": "TransferOut"
+      },
+      "TransferRequest": {
+        "properties": {
+          "dst_owner_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dst Owner Id"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "title": "Idempotency Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dst_owner_id",
+          "idempotency_key"
+        ],
+        "title": "TransferRequest"
       },
       "UploadProfileInfo": {
         "properties": {

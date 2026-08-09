@@ -122,7 +122,8 @@ The web app authors **one current project at a time**. `projectStore` is a runes
 
 - **Source of truth**: backend `openapi.json` (committed to the monorepo per `17_API_DESIGN.md`).
 - **Generator**: `openapi-typescript` + a thin typed `fetch` wrapper. Already configured: `npm run generate:api` produces typed clients under `src/lib/api/`.
-- **Hand-written API code is forbidden.** The thin wrapper (`src/lib/api/client.ts` or similar) handles base URL, auth header injection, idempotency-key generation per `17_API_DESIGN.md`, and error parsing (RFC 9457 problem+json → typed error objects).
+- **Hand-written API code is forbidden.** The thin wrapper (`src/lib/api/client.ts` or similar) handles base URL, idempotency-key generation per `17_API_DESIGN.md`, and error parsing (RFC 9457 problem+json → typed error objects).
+- **Authentication rides on a cookie, so the wrapper injects no header.** The session is `HttpOnly` (`21_MULTI_USER.md`) — deliberately unreadable from JavaScript, which is exactly what makes an XSS unable to exfiltrate it. What the wrapper does own is the **401 policy**: a 401 from a normal route redirects to `/login?next=<validated app-relative path>` exactly once, while a 401 from `/api/v1/auth/*` is passed through — `/me` answering 401 means "anonymous", and redirecting on it would loop the login page against itself.
 - **Errors are typed** by mapping `code` field per `17_API_DESIGN.md`'s error vocabulary to TypeScript discriminated union types. Components match on `error.code === "duplicate_run"` to render context-aware UI.
 - **Retry semantics**: idempotent reads retry on 5xx; non-idempotent writes retry only with the same `Idempotency-Key` (handled centrally in the wrapper).
 

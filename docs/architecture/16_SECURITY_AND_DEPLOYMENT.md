@@ -36,7 +36,7 @@ A future hosted deployment serving 1000 cities — the long-term mission — is 
 | `project.owner_id` (column on the `projects` table) | Reserved nullable in v1; never populated. | Required, references identity-provider subject. |
 | `project.acl_json` (column on the `projects` table) | Reserved nullable in v1. | Per-project access control list (read/write/admin per identity). |
 | `runs.created_by` and `runs.api_credential_id` | Free text + reserved nullable | Authenticated identity + credential token used to trigger the apply. |
-| API surface (`/api/v1/...`) | All endpoints accept any caller. OpenAPI spec is unauthenticated. | Add an `Authorization: Bearer <token>` requirement; OpenAPI security scheme published. |
+| API surface (`/api/v1/...`) | In `disabled` mode all endpoints accept any caller. | **Shipped** (`21_MULTI_USER.md`): opaque session cookie, structural route-policy registry, owner-scoped projects, published cookie security scheme. Reached only via `python -m ghsci.auth.activate`. |
 
 ### Reserved capabilities (architecturally compatible; not built in v1)
 

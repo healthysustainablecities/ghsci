@@ -247,6 +247,15 @@ class DuckdbProjectConfigRepository:
             )
             return before
 
+    def set_project_owner(self, project_id: ProjectId, owner_id: str) -> None:
+        with atomic(self._con):
+            row = self._con.execute(
+                "UPDATE projects SET owner_id = ? WHERE id = ? RETURNING id",
+                [owner_id, str(project_id)],
+            ).fetchone()
+            if row is None:
+                raise UnknownProjectError(str(project_id))
+
     def save_draft(
         self,
         project_id: ProjectId,

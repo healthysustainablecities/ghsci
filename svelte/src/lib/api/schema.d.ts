@@ -306,6 +306,31 @@ export interface paths {
         patch: operations["patch_user_api_v1_admin_users__user_id__patch"];
         trace?: never;
     };
+    "/api/v1/admin/projects/{project_id}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer Project
+         * @description Move a project and its referenced uploads to another account.
+         *
+         *     Synchronous by design: the operation is durable and resumable, so a client
+         *     that times out retries with the same ``idempotency_key`` and picks up where
+         *     this left off. A background job would need its own status surface to say
+         *     the same thing.
+         */
+        post: operations["transfer_project_api_v1_admin_projects__project_id__transfer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/workflow-state": {
         parameters: {
             query?: never;
@@ -2734,6 +2759,27 @@ export interface components {
             /** Recovery Code */
             recovery_code?: string | null;
         };
+        /** TransferOut */
+        TransferOut: {
+            /** Operation Id */
+            operation_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Dst Owner Id */
+            dst_owner_id: string;
+            /** State */
+            state: string;
+        };
+        /** TransferRequest */
+        TransferRequest: {
+            /**
+             * Dst Owner Id
+             * Format: uuid
+             */
+            dst_owner_id: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
         /**
          * UploadProfileInfo
          * @description Read-only profile shape returned to the browser — `accept` is the HTML
@@ -3311,6 +3357,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ghsci__api__routes__admin__UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transfer_project_api_v1_admin_projects__project_id__transfer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferOut"];
                 };
             };
             /** @description Validation Error */

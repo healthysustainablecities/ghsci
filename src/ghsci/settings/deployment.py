@@ -107,6 +107,23 @@ class ExecutorSettings(BaseModel):
     cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
     io_concurrency: int = 16
     apply_concurrency_per_project: int = 1
+    max_concurrent_applies: int = Field(default=3, ge=1)
+    """Box-wide ceiling on simultaneously executing apply workers (§8.4).
+
+    ``apply_concurrency_per_project`` bounds one project; nothing bounded the
+    *host*. That was tolerable while one shared unauthenticated instance meant
+    one person at a keyboard, and stops being tolerable the moment several
+    users each start a workflow: every apply loads GDAL/GEOS/PROJ/OSMnx and
+    peaks around 4 GB resident, so N simultaneous applies is N × 4 GB and the
+    OOM killer picks the victim — usually the API.
+
+    Over the cap a phase **queues rather than fails**: the engine declines to
+    promote it, leaving it ``pending`` with the workflow's own status
+    unchanged, and the reconciliation sweep (every 2 s) advances it as soon as
+    a slot frees. Nothing is rejected and nothing parks a thread.
+
+    Counted against live apply *subprocesses*, which is the resource that
+    actually costs memory — in-process phases (tests, dev) are not capped."""
     indicator_workers: int = 1
     """Max indicator kernels computed concurrently within one indicator run
     (the orchestrator's thread pool). ``1`` (sequential) is the measured
