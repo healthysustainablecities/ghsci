@@ -26,17 +26,6 @@ TransferState = Literal[
     "compensated",
 ]
 
-#: The forward order; a resume replays from whatever state it finds.
-TRANSFER_SEQUENCE: tuple[TransferState, ...] = (
-    "pending",
-    "uploads_copied",
-    "config_updated",
-    "duck_updated",
-    "mirrored",
-    "verified",
-    "done",
-)
-
 
 class LegacyUploadMapping(BaseModel):
     """One pre-cutover path, bound to the owner AND project allowed to use it."""

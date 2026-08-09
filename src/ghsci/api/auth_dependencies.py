@@ -116,6 +116,19 @@ def request_identity(request: Request) -> Identity | None:
     return getattr(request.state, "identity", None)
 
 
+def request_owner_id(request: Request) -> str | None:
+    """The acting user's id as an owner value, or ``None`` in ``disabled`` mode.
+
+    One place, because this is what roots the upload sandbox (§6.1): every
+    caller that derives an upload directory needs exactly this value, and three
+    hand-rolled copies of it were three chances for one endpoint to read from
+    the wrong user's root.
+    """
+
+    identity = request_identity(request)
+    return None if identity is None else str(identity.user.id)
+
+
 # --- route-class dependencies (§5.1a) --------------------------------
 
 

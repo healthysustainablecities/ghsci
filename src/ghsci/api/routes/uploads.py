@@ -24,7 +24,7 @@ from pathlib import Path
 from fastapi import APIRouter, Query, Request, UploadFile, status
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.auth_dependencies import request_identity
+from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.errors import PayloadTooLargeError, UploadRejectedError
 from ghsci.api.upload_profiles import (
     UPLOAD_PROFILES,
@@ -86,10 +86,7 @@ async def upload(
     # shared directory whose absolute path was handed to the client, so any
     # user who learned a path could reference another user's file. In
     # `disabled` mode there is no identity and this stays the legacy flat root.
-    identity = request_identity(request)
-    root = Path(
-        user_uploads_root(uploads_dir, str(identity.user.id) if identity else None)
-    ).resolve()
+    root = Path(user_uploads_root(uploads_dir, request_owner_id(request))).resolve()
     root.mkdir(parents=True, exist_ok=True)
     dest = root / f"{uuid.uuid4().hex}{ext}"
 
