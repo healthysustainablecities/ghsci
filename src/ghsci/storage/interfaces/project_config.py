@@ -29,6 +29,37 @@ class ProjectRecord(BaseModel):
     owner_id: str | None = None
 
 
+class TemplateOrigin(BaseModel):
+    """Where an instantiated project came from, and what request made it.
+
+    ``template_hash`` is the template BEFORE personalization: the created
+    project's config differs by name and codename, and its own hash is recorded
+    when its first snapshot is frozen.
+
+    ``request_fingerprint`` is what separates a genuine replay from a different
+    request that happens to reuse an idempotency key. Without it, a client that
+    reused a key with a new project name would silently receive the *old*
+    project and be told it succeeded.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    template_id: str
+    template_version: str
+    template_hash: str
+    idempotency_key: str
+    request_fingerprint: str
+
+
+class InstantiatedProject(BaseModel):
+    """A project plus the instantiation record that created it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    record: ProjectRecord
+    origin: TemplateOrigin
+
+
 class ConfigSnapshot(BaseModel):
     """Immutable, reproducible record of one validated ``ProjectConfig``.
 
@@ -159,6 +190,37 @@ class ProjectConfigRepository(Protocol):
         and folding it into the draft writer is how a routine config save ends
         up silently reassigning a project. Raises ``UnknownProjectError`` if the
         project does not exist."""
+        ...
+
+    def create_from_template(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+        owner_id: str,
+        origin: TemplateOrigin,
+    ) -> ProjectRecord:
+        """Create a project and its instantiation record as ONE unit.
+
+        Not `save_draft` followed by an update: a crash between the two would
+        leave a project no replay can find, so the client's retry would create
+        a second one. Owner is required — instantiation is authenticated, and
+        an unowned project is invisible to everyone.
+
+        Raises ``codename_conflict`` if this owner already holds ``codename``.
+        """
+        ...
+
+    def find_instantiation(
+        self, owner_id: str, idempotency_key: str
+    ) -> InstantiatedProject | None:
+        """The project a previous instantiation created under this key, if any.
+
+        The caller compares fingerprints: equal means replay (return the same
+        project), different means the key was reused for different work (409).
+        """
         ...
 
     def save_draft(

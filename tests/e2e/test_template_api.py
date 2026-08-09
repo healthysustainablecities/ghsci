@@ -1,0 +1,122 @@
+"""Tier 5 — the public template catalog and authenticated instantiation.
+
+The catalog is the only non-health public surface, so what it does NOT expose
+matters as much as what it does: no project data, no computation, and no way to
+create anything without a session.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api import create_app
+from ghsci.templates import PROJECT_TEMPLATES
+from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import attach_workflow_plane
+
+_TEMPLATE = PROJECT_TEMPLATES[0]
+
+
+@pytest.fixture
+def client(tmp_path: Path):
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend)
+        attach_workflow_plane(app, tmp_path)
+        yield TestClient(app)
+
+
+@pytest.mark.e2e
+def test_the_catalog_is_readable_without_a_session(client: TestClient) -> None:
+    response = client.get("/api/v1/templates")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [entry["id"] for entry in body] == [t.id for t in PROJECT_TEMPLATES]
+    entry = body[0]
+    assert entry["version"] == _TEMPLATE.version
+    assert entry["config_hash"] == _TEMPLATE.config_hash
+    assert entry["estimated_runtime_minutes"] > 0
+
+
+@pytest.mark.e2e
+def test_the_public_dto_never_leaks_the_project_config(client: TestClient) -> None:
+    """A template's config names bundled locators and dataset provenance. The
+    catalog page needs none of it, and this is an anonymous endpoint."""
+
+    detail = client.get(f"/api/v1/templates/{_TEMPLATE.id}").json()
+
+    assert "config" not in detail
+    assert "sources" not in detail
+    serialized = repr(detail)
+    assert "package://" not in serialized
+    assert _TEMPLATE.config.region.path not in serialized
+
+
+@pytest.mark.e2e
+def test_detail_is_conditionally_cacheable(client: TestClient) -> None:
+    response = client.get(f"/api/v1/templates/{_TEMPLATE.id}")
+
+    assert response.status_code == 200
+    assert response.headers["ETag"].startswith('W/"las-palmas-')
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.e2e
+def test_an_unknown_template_is_404(client: TestClient) -> None:
+    assert client.get("/api/v1/templates/not-a-template").status_code == 404
+
+
+@pytest.mark.e2e
+def test_instantiating_without_a_session_creates_nothing(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """The whole point of splitting read from run: anonymous visitors may look,
+    and looking must not be able to turn into compute."""
+
+    before = client.get("/api/v1/projects")
+
+    response = client.post(
+        f"/api/v1/templates/{_TEMPLATE.id}/instantiate",
+        json={
+            "project_name": "Mine",
+            "template_version": _TEMPLATE.version,
+            "template_hash": _TEMPLATE.config_hash,
+            "idempotency_key": "key-0001-abcd",
+        },
+    )
+
+    # This app runs in `disabled` mode, where `require_session` yields no
+    # identity rather than 401. Either way nothing is created: there is no
+    # owner to stamp, and an unowned project would be invisible to every user
+    # once auth is enabled.
+    assert response.status_code == 409
+    assert response.json()["code"] == "instantiation_requires_identity"
+    assert client.get("/api/v1/projects").json() == before.json()
+
+
+@pytest.mark.e2e
+def test_no_project_endpoint_became_public(client: TestClient) -> None:
+    """Guards the invariant the template model exists to preserve."""
+
+    for path in (
+        "/api/v1/templates",
+        f"/api/v1/templates/{_TEMPLATE.id}",
+    ):
+        assert client.get(path).status_code == 200
+
+    # ...and nothing project-shaped rides along with them.
+    detail = client.get(f"/api/v1/templates/{_TEMPLATE.id}").json()
+    assert set(detail) == {
+        "id",
+        "version",
+        "name",
+        "description",
+        "config_hash",
+        "estimated_runtime_minutes",
+        "estimated_storage_gb",
+        "preview",
+        "settings",
+    }

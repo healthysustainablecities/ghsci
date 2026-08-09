@@ -29,8 +29,10 @@ from ghsci.storage.errors import NotFoundError, codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
+    InstantiatedProject,
     ProjectRecord,
     SnapshotSource,
+    TemplateOrigin,
     UnknownProjectError,
     UnknownSnapshotError,
 )
@@ -149,6 +151,95 @@ class DuckdbProjectConfigRepository:
         )
         return existing.model_copy(
             update={"codename": config.codename, "name": config.name}
+        )
+
+    def create_from_template(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+        owner_id: str,
+        origin: TemplateOrigin,
+    ) -> ProjectRecord:
+        """Authoritative tier. One transaction, so a replay can always find it.
+
+        The codename is uniquified **within this owner**. A user instantiating
+        the same template twice legitimately wants two projects, and they never
+        chose the codename, so refusing the second would be a 409 they cannot
+        act on. Owner scoping is what keeps the suffix rare: it now means "you
+        already have one of these", not "somebody you cannot see does".
+
+        The assigned codename is written into the draft as well as the column —
+        a row and draft that disagree make the project permanently unrunnable
+        at apply.
+        """
+
+        now = datetime.now(UTC)
+        with atomic(self._con):
+            codename = free_codename(
+                codename,
+                is_taken=lambda c: self._codename_taken_by_other(
+                    c, project_id, owner_id
+                ),
+            )
+            config = {**config, "codename": codename}
+            self._con.execute(
+                "INSERT INTO projects (id, codename, name, created_at, owner_id, "
+                "draft_config_json, origin_template_id, origin_template_version, "
+                "origin_template_hash, creation_idempotency_key, "
+                "creation_request_fingerprint) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    str(project_id),
+                    codename,
+                    name,
+                    now,
+                    owner_id,
+                    json.dumps(config),
+                    origin.template_id,
+                    origin.template_version,
+                    origin.template_hash,
+                    origin.idempotency_key,
+                    origin.request_fingerprint,
+                ],
+            )
+        return ProjectRecord(
+            id=project_id,
+            codename=codename,
+            name=name,
+            created_at=now,
+            owner_id=owner_id,
+        )
+
+    def find_instantiation(
+        self, owner_id: str, idempotency_key: str
+    ) -> InstantiatedProject | None:
+        row = self._con.execute(
+            "SELECT id, codename, name, created_at, owner_id, origin_template_id, "
+            "origin_template_version, origin_template_hash, "
+            "creation_idempotency_key, creation_request_fingerprint "
+            "FROM projects WHERE owner_id = ? AND creation_idempotency_key = ?",
+            [owner_id, idempotency_key],
+        ).fetchone()
+        if row is None:
+            return None
+        return InstantiatedProject(
+            record=ProjectRecord(
+                id=ProjectId(row[0]),
+                codename=row[1],
+                name=row[2],
+                created_at=row[3],
+                owner_id=row[4],
+            ),
+            origin=TemplateOrigin(
+                template_id=row[5],
+                template_version=row[6],
+                template_hash=row[7],
+                idempotency_key=row[8],
+                request_fingerprint=row[9],
+            ),
         )
 
     def create_snapshot(

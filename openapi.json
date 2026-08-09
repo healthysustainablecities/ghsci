@@ -1032,6 +1032,133 @@
         }
       }
     },
+    "/api/v1/templates": {
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "List Templates",
+        "description": "PUBLIC. The catalog, computed from code \u2014 never read from a database.\n\nThat is why an existing member sees a new template on the next page load\nwith no seeding step, and why no row can squat a codename.",
+        "operationId": "list_templates_api_v1_templates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TemplateSummary"
+                  },
+                  "type": "array",
+                  "title": "Response List Templates Api V1 Templates Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/templates/{template_id}": {
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Get Template Detail",
+        "description": "PUBLIC. Inspecting a template creates nothing and computes nothing.",
+        "operationId": "get_template_detail_api_v1_templates__template_id__get",
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/templates/{template_id}/instantiate": {
+      "post": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Instantiate Template",
+        "description": "AUTHENTICATED. Create a private project from a template.\n\nStarts no workflow: the user confirms instantiation, opens the project they\nnow own, and confirms again to run it.",
+        "operationId": "instantiate_template_api_v1_templates__template_id__instantiate_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstantiateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstantiateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects": {
       "get": {
         "tags": [
@@ -5063,6 +5190,67 @@
         "title": "IndicatorValuesResponse",
         "description": "Per-feature numeric values of one computed indicator result_set."
       },
+      "InstantiateBody": {
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Project Name"
+          },
+          "template_version": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Template Version"
+          },
+          "template_hash": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Template Hash"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 8,
+            "title": "Idempotency Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_name",
+          "template_version",
+          "template_hash",
+          "idempotency_key"
+        ],
+        "title": "InstantiateBody"
+      },
+      "InstantiateResponse": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "codename": {
+            "type": "string",
+            "title": "Codename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "codename",
+          "name"
+        ],
+        "title": "InstantiateResponse"
+      },
       "InviteCreate": {
         "properties": {
           "email": {
@@ -6452,6 +6640,160 @@
         ],
         "title": "TaskSummary",
         "description": "One durable task row for the on-demand workflow detail view."
+      },
+      "TemplateDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "config_hash": {
+            "type": "string",
+            "title": "Config Hash"
+          },
+          "estimated_runtime_minutes": {
+            "type": "integer",
+            "title": "Estimated Runtime Minutes"
+          },
+          "estimated_storage_gb": {
+            "type": "number",
+            "title": "Estimated Storage Gb"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplatePreviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Settings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "description",
+          "config_hash",
+          "estimated_runtime_minutes",
+          "estimated_storage_gb",
+          "settings"
+        ],
+        "title": "TemplateDetail",
+        "description": "The summary plus the settings a visitor may inspect before running.\n\nSettings are presented, not handed over as config: a flat, display-oriented\nprojection, so adding a field to ``ProjectConfig`` cannot silently widen\nwhat an anonymous caller sees."
+      },
+      "TemplatePreviewOut": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "alt": {
+            "type": "string",
+            "title": "Alt"
+          },
+          "headline_indicators": {
+            "items": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Headline Indicators"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "image",
+          "alt"
+        ],
+        "title": "TemplatePreviewOut"
+      },
+      "TemplateSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "config_hash": {
+            "type": "string",
+            "title": "Config Hash"
+          },
+          "estimated_runtime_minutes": {
+            "type": "integer",
+            "title": "Estimated Runtime Minutes"
+          },
+          "estimated_storage_gb": {
+            "type": "number",
+            "title": "Estimated Storage Gb"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplatePreviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "description",
+          "config_hash",
+          "estimated_runtime_minutes",
+          "estimated_storage_gb"
+        ],
+        "title": "TemplateSummary",
+        "description": "Public DTO. Deliberately NOT a serialized ``ProjectConfig``.\n\nA template's config names bundled data locators and dataset provenance; the\ncatalog page needs none of it, and an anonymous endpoint should hand out\nexactly what it needs to. ``version`` and ``config_hash`` are here because\nthe client must send them back to instantiate \u2014 that round trip is what\nturns \"the template changed while you were reading it\" into a 409 instead\nof a silent substitution."
       },
       "TimeOfDayWindow": {
         "properties": {

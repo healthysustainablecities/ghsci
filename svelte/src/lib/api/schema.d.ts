@@ -470,6 +470,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Templates
+         * @description PUBLIC. The catalog, computed from code — never read from a database.
+         *
+         *     That is why an existing member sees a new template on the next page load
+         *     with no seeding step, and why no row can squat a codename.
+         */
+        get: operations["list_templates_api_v1_templates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Template Detail
+         * @description PUBLIC. Inspecting a template creates nothing and computes nothing.
+         */
+        get: operations["get_template_detail_api_v1_templates__template_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/templates/{template_id}/instantiate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Instantiate Template
+         * @description AUTHENTICATED. Create a private project from a template.
+         *
+         *     Starts no workflow: the user confirms instantiation, opens the project they
+         *     now own, and confirms again to run it.
+         */
+        post: operations["instantiate_template_api_v1_templates__template_id__instantiate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -2172,6 +2238,26 @@ export interface components {
                 [key: string]: number | null;
             };
         };
+        /** InstantiateBody */
+        InstantiateBody: {
+            /** Project Name */
+            project_name: string;
+            /** Template Version */
+            template_version: string;
+            /** Template Hash */
+            template_hash: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
+        /** InstantiateResponse */
+        InstantiateResponse: {
+            /** Project Id */
+            project_id: string;
+            /** Codename */
+            codename: string;
+            /** Name */
+            name: string;
+        };
         /** InviteCreate */
         InviteCreate: {
             /**
@@ -2724,6 +2810,74 @@ export interface components {
             /** Error */
             error?: string | null;
             performance_json?: components["schemas"]["TaskPerformanceMetrics"] | null;
+        };
+        /**
+         * TemplateDetail
+         * @description The summary plus the settings a visitor may inspect before running.
+         *
+         *     Settings are presented, not handed over as config: a flat, display-oriented
+         *     projection, so adding a field to ``ProjectConfig`` cannot silently widen
+         *     what an anonymous caller sees.
+         */
+        TemplateDetail: {
+            /** Id */
+            id: string;
+            /** Version */
+            version: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Config Hash */
+            config_hash: string;
+            /** Estimated Runtime Minutes */
+            estimated_runtime_minutes: number;
+            /** Estimated Storage Gb */
+            estimated_storage_gb: number;
+            preview?: components["schemas"]["TemplatePreviewOut"] | null;
+            /** Settings */
+            settings: {
+                [key: string]: string;
+            };
+        };
+        /** TemplatePreviewOut */
+        TemplatePreviewOut: {
+            /** Image */
+            image: string;
+            /** Alt */
+            alt: string;
+            /** Headline Indicators */
+            headline_indicators?: {
+                [key: string]: string | null;
+            }[];
+        };
+        /**
+         * TemplateSummary
+         * @description Public DTO. Deliberately NOT a serialized ``ProjectConfig``.
+         *
+         *     A template's config names bundled data locators and dataset provenance; the
+         *     catalog page needs none of it, and an anonymous endpoint should hand out
+         *     exactly what it needs to. ``version`` and ``config_hash`` are here because
+         *     the client must send them back to instantiate — that round trip is what
+         *     turns "the template changed while you were reading it" into a 409 instead
+         *     of a silent substitution.
+         */
+        TemplateSummary: {
+            /** Id */
+            id: string;
+            /** Version */
+            version: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Config Hash */
+            config_hash: string;
+            /** Estimated Runtime Minutes */
+            estimated_runtime_minutes: number;
+            /** Estimated Storage Gb */
+            estimated_storage_gb: number;
+            preview?: components["schemas"]["TemplatePreviewOut"] | null;
         };
         /**
          * TimeOfDayWindow
@@ -3582,6 +3736,92 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_templates_api_v1_templates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateSummary"][];
+                };
+            };
+        };
+    };
+    get_template_detail_api_v1_templates__template_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    instantiate_template_api_v1_templates__template_id__instantiate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstantiateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstantiateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
