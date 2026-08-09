@@ -36,42 +36,6 @@ const EXAMPLE = {
 	}
 };
 
-describe('Open example uses the canonical backend example (single source of truth)', () => {
-	beforeEach(() => {
-		localStorage.clear();
-		put.mockReset();
-		get.mockReset();
-		projectStore.close();
-	});
-
-	it('seeds + persists the example from GET /config/example (no hand-built TS copy)', async () => {
-		get.mockResolvedValueOnce({ data: EXAMPLE, error: null }); // /config/example
-		put.mockResolvedValueOnce({ error: null }); // draft upsert
-		const result = await projectStore.ensureExampleProject();
-		expect(result.ok).toBe(true);
-		expect(get).toHaveBeenCalledWith('/api/v1/config/example');
-		// Persisted as the draft, and metric_crs stays null (backend auto-picks UTM).
-		expect(put.mock.calls[0][1].body.codename).toBe('las-palmas-example');
-		expect(put.mock.calls[0][1].body.metric_crs).toBeNull();
-		expect(projectStore.config.metric_crs).toBeNull();
-	});
-
-	it('heals an EXISTING example by re-seeding the canonical draft, not reusing its stale one', async () => {
-		get.mockResolvedValueOnce({ data: EXAMPLE, error: null });
-		put.mockResolvedValueOnce({ error: null });
-		const result = await projectStore.ensureExampleProject({
-			id: 'existing-id',
-			name: 'Las Palmas (example)',
-			codename: 'las-palmas-example'
-		});
-		expect(result.ok).toBe(true);
-		// It fetched the canonical config and upserted it onto the existing row —
-		// it did NOT just open() the (possibly stale) stored draft.
-		expect(get).toHaveBeenCalledWith('/api/v1/config/example');
-		expect(put.mock.calls[0][1].params.path.project_id).toBe('existing-id');
-	});
-});
-
 describe('ProjectStore autosave resilience', () => {
 	beforeEach(() => {
 		localStorage.clear();
@@ -156,68 +120,6 @@ describe('ProjectStore autosave resilience', () => {
 				targetYear: 2040
 			})
 		).toBe('br_sao_paulo_mobility_2040_prj');
-	});
-
-	it('ensureExampleProject() failure returns {ok:false} and does not create a local-only example', async () => {
-		// Canonical config fetch succeeds; the draft SAVE fails (backend down).
-		get.mockResolvedValue({ data: EXAMPLE, error: undefined, response: { status: 200 } });
-		put.mockResolvedValue({ error: { detail: 'down' }, response: { status: 503 } });
-
-		const res = await projectStore.ensureExampleProject();
-
-		expect(res.ok).toBe(false);
-		expect(projectStore.id).toBe('');
-		expect(projectStore.config.codename).toBe('untitled-project');
-		expect(localStorage.getItem('ghsci_current_project_id')).toBeNull();
-	});
-
-	it('ensureExampleProject seeds an apply-ready Las Palmas config (auto-fetch, no upload)', async () => {
-		get.mockResolvedValue({ data: EXAMPLE, error: undefined, response: { status: 200 } });
-		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
-
-		const res = await projectStore.ensureExampleProject();
-		expect(res).toEqual({ ok: true });
-		expect(put).toHaveBeenCalledTimes(1);
-		expect(projectStore.syncStatus).toBe('synced');
-		expect(projectStore.config.codename).toBe('las-palmas-example');
-		// Real region (explicit bbox) so it validates out of the box.
-		expect(projectStore.config.region.bbox).toBeDefined();
-		// Apply-ready: population AUTO-FETCHES (GHSL) with NO uploaded source_path,
-		// so "Open example → Explore" builds with zero setup.
-		const pop = projectStore.config.sources.population;
-		expect((pop.params as { fetch?: { provider?: string } }).fetch?.provider).toBe('ghsl');
-		expect((pop.params as { source_path?: string }).source_path).toBeUndefined();
-	});
-
-	it('ensureExampleProject is idempotent: a double-click does ONE create', async () => {
-		get.mockResolvedValue({ data: EXAMPLE, error: undefined, response: { status: 200 } });
-		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
-
-		// Fire twice without awaiting the first — the in-flight guard shares the promise.
-		const [a, b] = await Promise.all([
-			projectStore.ensureExampleProject(),
-			projectStore.ensureExampleProject()
-		]);
-		expect(a).toEqual({ ok: true });
-		expect(b).toEqual({ ok: true });
-		expect(put).toHaveBeenCalledTimes(1); // one create/save, not two
-	});
-
-	it('ensureExampleProject(existing) heals the row in place (reuses id, re-seeds canonical)', async () => {
-		// The existing row's stored draft may be STALE (older schema). Opening the
-		// example re-seeds the canonical config onto the SAME id rather than reusing
-		// the stale draft — that is the self-heal that fixes the removed-section bug.
-		get.mockResolvedValue({ data: EXAMPLE, error: undefined, response: { status: 200 } });
-		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
-		const res = await projectStore.ensureExampleProject({
-			id: 'example-1',
-			name: 'Las Palmas (example)',
-			codename: 'las-palmas-example'
-		});
-		expect(res).toEqual({ ok: true });
-		expect(projectStore.id).toBe('example-1'); // reused, not a fresh UUID
-		expect(put).toHaveBeenCalledTimes(1); // canonical config upserted onto the row
-		expect(put.mock.calls[0][1].params.path.project_id).toBe('example-1');
 	});
 
 	it('open() returns ok and adopts the draft on success', async () => {

@@ -234,7 +234,6 @@ def create_app(
     *,
     cors: CorsSettings | None = None,
     reconcile_at_startup: bool = True,
-    seed_builtin_examples: bool = False,
     max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
     db_max_pending_requests: int = 16,
     db_admission_timeout_s: float = 2.0,
@@ -345,19 +344,6 @@ def create_app(
                 run_count,
                 task_count,
             )
-
-    # Built-in example fixtures (Las Palmas) — seed if absent, heal the draft to
-    # the frozen definition, and wipe data built from a superseded config. Runs
-    # AFTER the orphan reconcile above so no stale in-flight row blocks a
-    # ``reset_project``. Off by default (see DeploymentConfig.executor
-    # .seed_builtin_examples); production turns it on.
-    if seed_builtin_examples:
-        from ghsci.api.builtin_examples import reconcile_builtin_examples
-
-        # No control plane exists yet at this point in assembly, so this pass
-        # seeds/heals drafts only; the from-deployment factory re-runs it with
-        # the plane so drifted fixtures also get their stale data wiped.
-        reconcile_builtin_examples(backend, None)
 
     # Starlette runs the *last-added* middleware outermost, so order is:
     #   0. GZipMiddleware (compresses large JSON/MVT responses; skips SSE)
@@ -830,7 +816,6 @@ def create_app_from_deployment(
         backend,
         cors=cors_settings,
         reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
-        seed_builtin_examples=deployment.executor.seed_builtin_examples,
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
         db_max_pending_requests=deployment.server.db_max_pending_requests,
         db_admission_timeout_s=deployment.server.db_admission_timeout_s,
@@ -897,13 +882,6 @@ def create_app_from_deployment(
             logging.getLogger("ghsci.cache").exception(
                 "startup cache retention failed; continuing without pruning"
             )
-    if deployment.executor.seed_builtin_examples:
-        from ghsci.api.builtin_examples import reconcile_builtin_examples
-
-        # Second pass, with provenance: wipe a fixture's materialized data when
-        # its current build's pinned snapshot no longer matches the frozen
-        # definition. Idempotent over the draft-healing pass above.
-        reconcile_builtin_examples(backend, control_plane)
     # One id per process, so recovery can tell attempts abandoned by a dead
     # process from ones this process is still running.
     app.state.process_boot_id = str(uuid4())

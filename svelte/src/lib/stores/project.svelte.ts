@@ -9,7 +9,6 @@ import {
 	SAVE_DEBOUNCE_MS,
 	slugify
 } from './project/defaults';
-import { fetchExampleDraft } from './project/example';
 import {
 	clearPersistence,
 	readCachedConfig,
@@ -44,7 +43,6 @@ export {
 	defaultStreetNetwork,
 	defaultOriginThreshold,
 	disabledThreshold,
-	LAS_PALMAS_CODENAME,
 	projectCodenameFrom,
 	SAVE_DEBOUNCE_MS
 } from './project/defaults';
@@ -106,10 +104,6 @@ export class ProjectStore {
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 	private pending: { id: string; json: string } | null = null;
 	private retryDelay = RETRY_BASE_MS;
-	// Shared in-flight promise for `ensureExampleProject` so a double-click does
-	// one create/open (idempotency guard).
-	private _examplePending: Promise<ProjectOpenResult> | null = null;
-
 	private resumed = false;
 
 	constructor() {
@@ -275,43 +269,6 @@ export class ProjectStore {
 		if (!result.ok) return result;
 		this.commitSavedDraft(id, draft);
 		return { ok: true };
-	}
-
-	/** Open the bundled Las Palmas example, creating it once if needed
-	 *  (find-or-create). Idempotent: an in-flight call is shared, so a rapid
-	 *  double-click does ONE create/open. Pass the example's identity (the
-	 *  selector already knows it from the project list) to reuse the existing row
-	 *  instead of minting a duplicate; the unique `codename` is the DB backstop.
-	 *
-	 *  CONTRACT: as with create(), callers must invalidate the `['projects']`
-	 *  query when this creates a new row. */
-	ensureExampleProject(existing?: {
-		id: string;
-		name: string;
-		codename: string;
-	}): Promise<ProjectOpenResult> {
-		if (this._examplePending) return this._examplePending;
-		const run = async (): Promise<ProjectOpenResult> => {
-			// Always (re)seed from the canonical backend example, whether the row
-			// exists or not. An example project created against an OLDER schema is
-			// HEALED — its stale draft (e.g. a now-removed `open_space` section) is
-			// replaced — rather than reused. The example is a canonical demo, so
-			// refresh-on-open is the intended "reset to example" semantic.
-			const draft = await fetchExampleDraft();
-			if (!draft) return { ok: false, message: 'Could not load the example project.' };
-			const id = existing?.id ?? crypto.randomUUID();
-			// Create-or-heal: the example is minted when its row is absent and
-			// re-seeded when it exists, so this one genuinely carries create intent.
-			const result = await this.saveInitialDraft(id, draft, true);
-			if (!result.ok) return result;
-			this.commitSavedDraft(id, draft);
-			return { ok: true };
-		};
-		const pending = run().finally(() => {
-			this._examplePending = null;
-		});
-		this._examplePending = pending;
-		return pending;
 	}
 
 	/** Autosave the whole document on change (debounced). No-op until a

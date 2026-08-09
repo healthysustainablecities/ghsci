@@ -344,25 +344,6 @@ class ApiRouteNotFoundError(ProblemError):
     problem_title = "Resource not found"
 
 
-class ProtectedProjectError(ProblemError):
-    """``DELETE /projects/{id}`` targeted a built-in example fixture. Fixtures
-    are seeded + reconciled by the server and can't be removed via the API (a
-    fresh startup would re-seed them anyway). Maps to RFC 9457 403."""
-
-    http_status = 403
-    problem_code = "protected_project"
-    problem_title = "Built-in example cannot be deleted"
-
-    def __init__(self, codename: str) -> None:
-        self.codename = codename
-        super().__init__(
-            f"project {codename!r} is a built-in example fixture and cannot be deleted"
-        )
-
-    def problem_context(self) -> dict[str, Any] | None:
-        return {"codename": self.codename}
-
-
 class InstantiationRequiresIdentityError(ProblemError):
     """Instantiation was attempted with no authenticated identity.
 

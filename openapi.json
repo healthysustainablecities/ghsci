@@ -1314,7 +1314,7 @@
           "projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database, ``403`` if it is a\nbuilt-in example fixture (those are seeded + reconciled by the server and\ncan't be removed).\n\nThe work runs through ``ProjectDeletionService``, so every stage is recorded\nin a durable ledger: a crash after the authoritative row is gone \u2014 the point\npast which nothing is left to enumerate the remaining files from \u2014 resumes\nfrom the ledger instead of orphaning the project database and artifacts\nforever. The response stays synchronous because this is an interactive\ndelete and the caller wants the 404/409 answer, not a handle to poll; the\ndurability is underneath it either way.\n\nThe fixture guard lives HERE, not in ``backend.delete_project`` \u2014 the startup\nreconcile's dedupe calls the backend method directly and MUST still be able\nto remove the example.",
+        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database.\n\nNo fixture is protected any more: a project instantiated from a template is an\nordinary user-owned project, and must be as deletable as any other. The\nprotected-fixture guard existed only because the server seeded and reconciled a\nshared row it then had to defend from its own users.\n\nThe work runs through ``ProjectDeletionService``, so every stage is recorded\nin a durable ledger: a crash after the authoritative row is gone \u2014 the point\npast which nothing is left to enumerate the remaining files from \u2014 resumes\nfrom the ledger instead of orphaning the project database and artifacts\nforever. The response stays synchronous because this is an interactive\ndelete and the caller wants the 404/409 answer, not a handle to poll; the\ndurability is underneath it either way.",
         "operationId": "delete_project_api_v1_projects__project_id__delete",
         "security": [
           {
@@ -2195,31 +2195,6 @@
         "summary": "Config Schema",
         "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the single UI\ncontract for the YAML editor (validation/autocomplete) and future\nschema-driven forms. Generated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
         "operationId": "config_schema_api_v1_config_schema_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
-      }
-    },
-    "/api/v1/config/example": {
-      "get": {
-        "tags": [
-          "config"
-        ],
-        "summary": "Example Config",
-        "description": "The canonical bundled Las Palmas example config \u2014 the single source of\ntruth the web \"Open example\" flow seeds its draft from. A real,\ncurrent-schema ``ProjectConfig`` by construction (``extra=\"forbid\"``), so it\ncan never drift from the model the way the former duplicated TS factory did.\nETag-cached like ``/schema``.",
-        "operationId": "example_config_api_v1_config_example_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3249,38 +3224,11 @@
           "system"
         ],
         "summary": "Factory Reset",
-        "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage), and re-seed built-in examples unless the body opts out.\nPhysical deletion of the global DB file is the separate offline command.\n\n``204`` on success; ``409`` if any workflow is live; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).",
+        "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage). Physical deletion of the global DB file is the separate\noffline command.\n\nNothing is re-seeded. Templates are packaged code rather than project rows, so a\nreset deployment offers the same catalog it always did \u2014 there is no fixture to\nrestore, and no unowned row to recreate.\n\n``204`` on success; ``409`` if any workflow is live; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).",
         "operationId": "factory_reset_api_v1_system_reset_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/FactoryResetRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
         "responses": {
           "204": {
             "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -4404,19 +4352,6 @@
         ],
         "title": "DraftBody",
         "description": "Permissive validation for ``PUT \u2026/draft``. The draft is a\nwork-in-progress, possibly-incomplete config (see\n``04_CONFIGURATION_MANAGEMENT.md`` \"Draft vs snapshot\"), so the\nonly hard requirement is the identity needed for the ``projects``\nrow; every other section is optional and passes through via\n``extra=\"allow\"``. Full ``ProjectConfig`` validation is deferred\nto apply."
-      },
-      "FactoryResetRequest": {
-        "properties": {
-          "reseed_builtin_examples": {
-            "type": "boolean",
-            "title": "Reseed Builtin Examples",
-            "default": true
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "FactoryResetRequest",
-        "description": "Optional body for ``POST /system/reset``. An omitted body means\n``reseed_builtin_examples=True`` (back-compat with body-less callers)."
       },
       "FailedStep": {
         "properties": {

@@ -37,7 +37,6 @@
 	let busy = $state(false);
 	// Factory reset re-seeds the built-in example by default (a from-scratch nuke can
 	// opt out by unchecking).
-	let reseedExamples = $state(true);
 	// Curated-integrity audit for the current project (loaded on demand).
 	let integrity = $state<IntegrityAudit | null>(null);
 	let integrityLoading = $state(false);
@@ -219,24 +218,17 @@
 	function factoryReset() {
 		ask({
 			title: 'Factory reset — delete everything?',
-			description: reseedExamples
-				? 'Permanently deletes ALL projects, caches, downloads, uploads, staging and lineage files, and logically empties the global database (its file is retained — use the offline reset command to remove it). The built-in Las Palmas example is recreated. This cannot be undone.'
-				: 'Permanently deletes ALL projects, caches, downloads, uploads, staging and lineage files, and logically empties the global database (its file is retained — use the offline reset command to remove it), leaving an empty system. This cannot be undone.',
+			description:
+				'Permanently deletes ALL projects, caches, downloads, uploads, staging and lineage files, and logically empties the global database (its file is retained — use the offline reset command to remove it), leaving an empty system. Templates are unaffected — they are packaged code, not projects. This cannot be undone.',
 			confirmLabel: 'Delete everything',
 			requireText: 'DELETE EVERYTHING',
 			run: async () => {
-				const { error } = await api.POST('/api/v1/system/reset', {
-					body: { reseed_builtin_examples: reseedExamples }
-				});
+				const { error } = await api.POST('/api/v1/system/reset');
 				if (error) throw new Error(problemMessage(error, 'Could not complete the factory reset.'));
 				if (projectStore.id) projectStore.close();
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 				// Same dead address as delete above — every project is gone now.
-				toast.success(
-					reseedExamples
-						? 'System reset to first-run state (built-in example recreated).'
-						: 'System reset to an empty state.'
-				);
+				toast.success('System reset to an empty state.');
 				await goto('/');
 			}
 		});
@@ -550,10 +542,6 @@
 						empties the global database (its file is retained). Removing the database file itself is
 						the offline reset command.
 					</p>
-					<label class="text-muted-foreground flex items-center gap-2 text-xs">
-						<input type="checkbox" bind:checked={reseedExamples} />
-						Re-seed the built-in Las Palmas example
-					</label>
 				</div>
 				<Button variant="destructive" size="sm" onclick={factoryReset} disabled={busy}>
 					<Trash2 class="size-4" />

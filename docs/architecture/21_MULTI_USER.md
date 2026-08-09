@@ -592,19 +592,32 @@ Requires the invariant **`workflow.created_by == project.owner_id`**, which hold
 
 ### 6.3 The `codename` leak
 
-`codename` is globally `UNIQUE` in both `projects` tables and `free_codename()` (`storage/codenames.py:15-28`) appends `_2`, `_3` — so a user learns *someone* holds `dublin`. Making codenames per-owner-unique means dropping a `UNIQUE` constraint in DuckDB (awkward, and it is the key the built-in-example dedupe and `BUILTIN_EXAMPLE_CODENAMES` guard rely on).
+**Resolved: codenames are unique per OWNER.** `codename` was globally `UNIQUE` in both `projects` tables, so `free_codename()` appended `_2`, `_3` and a user learned *someone* holds `dublin` — and, worse, wore a permanent suffix over a project they could not see.
 
-Cheap mitigation: a short random suffix instead of a predictable ordinal, degrading the oracle from "yours is the second `dublin`" to "some `dublin` exists". ~5 lines, no migration. Check `tests/` and the comment at `svelte/src/routes/+page.svelte:117` for assertions on the `_2` form first. **Optional. Residual leak is a global codename-existence oracle — acceptable at 5–20 seats; document it.**
+Each tier now enforces per-owner uniqueness differently, because they must. SQLite takes two partial indexes (`owner_id IS NOT NULL` / `IS NULL`, the second because SQL NULLs do not compare equal and unowned legacy rows must still be unique among themselves). DuckDB 1.5.5 **rejects partial indexes** (`NotImplementedException`), so the authoritative tier uses `UNIQUE (COALESCE(owner_id, ''), codename)` plus a length `CHECK` on `owner_id` — without it an `owner_id` of `''` would occupy the slot a genuine unowned row needs, and the first writer would win.
 
-### 6.4 The built-in Las Palmas example
+All eight collision call sites — four per adapter, covering `save_intent` and `save_draft` create AND rename — run through the one owner-scoped `_codename_taken_by_other`. The suffix now means "you already have one of these", not "somebody invisible does". Transferring a project into an owner who already holds that codename is `409 destination_codename_conflict`, never a silent rename.
 
-`EXECUTOR__SEED_BUILTIN_EXAMPLES=true` in production seeds one `las-palmas-example`. With fail-closed ownership it becomes invisible to everyone and the welcome dialog's "open the example" path (`+page.svelte:118-130`) breaks.
+### 6.4 Templates replace the built-in example
 
-**Recommended: per-user example, cloned at invite acceptance.** The example ships *configured, not computed*, so cloning is a draft-JSON copy — cheap, no data. `free_codename` handles the collision. Set `SEED_BUILTIN_EXAMPLES=false` on this deployment. Only the first copy keeps the protected codename, so a user's own copy is deletable — which is what you want.
+**Resolved: Las Palmas is a template in packaged code, not a project row.**
 
-Rejected alternative: a read-only global-example exception in the authz gate. It yields a project you can see but cannot run, which is worse than not seeing it.
+The old model seeded one `las-palmas-example` row and reconciled it on every boot. Under fail-closed ownership that row has no owner, so it 404s for every user — visible to nobody, deletable by nobody, and still holding the codename that made the second user's project `las-palmas-example_2`. That is not a bug in the seeding; it is what a shared row means once projects belong to people.
 
-**Decide before the ownership backfill runs** — it changes what `--adopt-unowned` does with the example row.
+`ghsci.templates` holds the catalog: a frozen `ProjectConfig` plus the name, description, runtime and storage estimates a visitor needs in order to decide. Consequences, all of them the point:
+
+- nothing squats a codename;
+- the catalog cannot drift from the code, because it *is* the code;
+- the list is **computed, never seeded** — an existing member sees a new template on the next page load, with no backfill and no migration;
+- there is no unowned row for `--adopt-unowned` to have an opinion about.
+
+`GET /api/v1/templates` and `GET /api/v1/templates/{id}` are PUBLIC and serve dedicated DTOs, never a serialized `ProjectConfig`. **No project, result, tile, layer or workflow endpoint becomes public, and anonymous computation stays forbidden.** `POST /{id}/instantiate` is authenticated and creates a private, owner-stamped project; it starts no workflow.
+
+Opening a template materializes nothing. Instantiation and execution are two separate explicit confirmations. Clone-on-open — the shape Snowflake and Databricks use — was considered and rejected here: deletion is durable and uncancellable, so a stray click must not leave real cleanup work behind.
+
+Rejected alternatives: a read-only global-example exception in the authz gate (a project you can see but cannot run is worse than not seeing it), and a per-user clone at invite acceptance (it still mints project rows nobody asked for, and does not fix the `_2` collision *between* users).
+
+The row a pre-template deployment already seeded is removed by `python -m ghsci.templates.remove_legacy_example --apply`, offline, matching the complete registered fixture identity rather than the codename alone.
 
 ### 6.5 Ownership transfer moves the uploads too
 
