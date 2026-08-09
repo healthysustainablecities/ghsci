@@ -105,6 +105,69 @@ export function projectsQuery() {
 	}));
 }
 
+/** The project-template catalog — PUBLIC, so it loads for a logged-out visitor.
+ *
+ *  Computed from packaged code rather than read from a database, which is why a
+ *  new template appears on the next load with no seeding step and why nothing
+ *  in this list can be a project row. */
+export function templatesQueryOptions() {
+	return queryOptions({
+		queryKey: queryKeys.templates(),
+		// Changes only on release, and the server sets its own cache headers.
+		staleTime: 60 * 60_000,
+		queryFn: async () => unwrap(await api.GET('/api/v1/templates'))
+	});
+}
+
+export function templatesQuery() {
+	return createQuery(() => ({
+		...templatesQueryOptions(),
+		enabled: browser
+	}));
+}
+
+/** One template's detail: the settings a visitor may inspect before running.
+ *  Fetched only when a template is selected — opening one must not create or
+ *  compute anything, so this is a plain read. */
+export function templateDetailQuery(templateId: () => string | null) {
+	return createQuery(() => ({
+		queryKey: queryKeys.template(templateId() ?? ''),
+		enabled: browser && !!templateId(),
+		staleTime: 60 * 60_000,
+		queryFn: async () =>
+			unwrap(
+				await api.GET('/api/v1/templates/{template_id}', {
+					params: { path: { template_id: templateId() as string } }
+				})
+			)
+	}));
+}
+
+/** Instantiate a template into a private project the caller owns.
+ *
+ *  `version` + `config_hash` are echoed back from what the user was shown, so a
+ *  template that changed while they were reading is a 409 rather than a silent
+ *  substitution of settings and estimates they never saw. Starts NO workflow. */
+export async function instantiateTemplate(input: {
+	templateId: string;
+	projectName: string;
+	templateVersion: string;
+	templateHash: string;
+	idempotencyKey: string;
+}) {
+	return unwrap(
+		await api.POST('/api/v1/templates/{template_id}/instantiate', {
+			params: { path: { template_id: input.templateId } },
+			body: {
+				project_name: input.projectName,
+				template_version: input.templateVersion,
+				template_hash: input.templateHash,
+				idempotency_key: input.idempotencyKey
+			} as never
+		})
+	);
+}
+
 /** Catalog enums (countries, CRS, …) — rarely change, so cache them long. */
 export function catalogEnumsQuery() {
 	return createQuery(() => ({
