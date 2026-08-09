@@ -43,7 +43,7 @@ from ghsci.storage.sqlite._serde import (
     to_timestamp_text,
     to_uuid_text,
 )
-from ghsci.storage.sqlite.transaction import atomic, fetch_all, fetch_one
+from ghsci.storage.sqlite.transaction import atomic, execute, fetch_all, fetch_one
 
 _SNAPSHOT_COLUMNS = (
     "id, project_id, config_version, config_hash, config_json, "
@@ -287,6 +287,17 @@ class SqliteProjectConfigRepository:
                 (owner_id,),
             )
             return int(before["n"]) if before is not None else 0
+
+    def set_project_owner(self, project_id: ProjectId, owner_id: str) -> None:
+        # Mirror-only: DuckDB is authoritative for ownership, and a mirror row
+        # may legitimately not exist yet. Silence on zero rows is therefore
+        # correct here and would be a bug in the DuckDB adapter.
+        with atomic(self._con):
+            execute(
+                self._con,
+                "UPDATE projects SET owner_id = ? WHERE id = ?",
+                (owner_id, str(project_id)),
+            )
 
     def save_draft(
         self,

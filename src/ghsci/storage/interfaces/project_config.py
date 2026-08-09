@@ -141,6 +141,16 @@ class ProjectConfigRepository(Protocol):
         freeze a user id that does not exist when it runs into a checksum)."""
         ...
 
+    def set_project_owner(self, project_id: ProjectId, owner_id: str) -> None:
+        """Re-point one project at a new owner — the ownership transfer (§6.5).
+
+        Deliberately narrow and separate from ``save_draft``: transfer is an
+        administrative act with its own durable ledger and its own audit event,
+        and folding it into the draft writer is how a routine config save ends
+        up silently reassigning a project. Raises ``UnknownProjectError`` if the
+        project does not exist."""
+        ...
+
     def save_draft(
         self,
         project_id: ProjectId,

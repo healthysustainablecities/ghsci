@@ -797,6 +797,22 @@ class WorkerSupervisor:
         with self._lock:
             return self._workers.get(run_id)
 
+    def live_count(self) -> int:
+        """How many apply subprocesses this box is currently carrying.
+
+        Registered + reserved + mid-spawn, because all three already own (or
+        are about to own) a worker's memory footprint: counting only the
+        registered map would let a burst of concurrent launches all pass an
+        admission check before any of them appeared in it.
+
+        Used by the workflow engine's admission check
+        (``executor.max_concurrent_applies``), which is why it is a count
+        rather than a semaphore — the caller must be able to *decline without
+        blocking* and retry on the next sweep.
+        """
+        with self._lock:
+            return len(self._workers) + len(self._reserved) + self._spawning
+
     def is_tracked(self, run_id: RunId) -> bool:
         """Whether a live worker for ``run_id`` owns the project DB read-write —
         either registered, or reserved because it is mid-launch (see

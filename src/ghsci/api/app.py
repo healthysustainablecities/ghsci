@@ -637,6 +637,16 @@ def create_app_from_deployment(
         with auth_store.repository() as _auth_repo:
             check_store_marker(auth_settings, _auth_repo)
 
+    def _sweep_auth_store(store: Any) -> None:
+        from ghsci.auth.sessions import utcnow
+
+        with store.repository() as repo:
+            removed = repo.sweep_expired(utcnow())
+        if removed:
+            logging.getLogger("ghsci.auth").info(
+                "auth sweep removed %d expired records", removed
+            )
+
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         stop_reconciliation = asyncio.Event()
@@ -645,6 +655,7 @@ def create_app_from_deployment(
             """Periodic safety sweep; callbacks remain the fast path."""
 
             next_cache_maintenance = asyncio.get_running_loop().time() + 900.0
+            next_session_sweep = asyncio.get_running_loop().time() + 900.0
             while not stop_reconciliation.is_set():
                 try:
                     await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
@@ -681,6 +692,27 @@ def create_app_from_deployment(
                             )
                         finally:
                             next_cache_maintenance = (
+                                asyncio.get_running_loop().time() + 900.0
+                            )
+                    if (
+                        auth_store is not None
+                        and asyncio.get_running_loop().time() >= next_session_sweep
+                    ):
+                        # Expired sessions, consumed OAuth transactions and
+                        # spent invite flows accumulate forever otherwise:
+                        # nothing else deletes them, and every one of them is a
+                        # row that once carried a credential fingerprint.
+                        # Expiry is enforced on read, so this is hygiene rather
+                        # than a security control — hence fail-open, on the
+                        # same loop, in a thread (the store is sync).
+                        try:
+                            await asyncio.to_thread(_sweep_auth_store, auth_store)
+                        except Exception:  # noqa: BLE001 - hygiene is fail-open
+                            logging.getLogger("ghsci.auth").exception(
+                                "periodic auth session sweep failed"
+                            )
+                        finally:
+                            next_session_sweep = (
                                 asyncio.get_running_loop().time() + 900.0
                             )
 
@@ -815,6 +847,18 @@ def create_app_from_deployment(
         phase = control_plane.workflow.get_phase(phase_run_id)
         if phase is not None:
             app.state.workflow_engine.advance(phase.workflow_run_id)
+
+    def _apply_capacity_available() -> bool:
+        """Whether another apply worker fits under ``max_concurrent_applies``.
+
+        The engine calls this before promoting a phase; a False leaves the
+        phase queued for the next reconciliation sweep. Deliberately reads the
+        supervisor rather than counting ``running`` phase rows: the memory
+        belongs to the subprocess, and an in-process phase (tests, dev) costs
+        none of it.
+        """
+        live: int = app.state.worker_supervisor.live_count()
+        return live < deployment.executor.max_concurrent_applies
 
     # Both phases are wired, so a `required` workflow runs the whole chain
     # server-side. The callables are placeholders for the registry's own
@@ -968,6 +1012,7 @@ def create_app_from_deployment(
         boot_id=app.state.process_boot_id,
         outputs=control_plane.phase_output,
         publish=_publish_phase,
+        admit=_apply_capacity_available,
     )
 
     def _project_db_owned_elsewhere(project_id: str) -> bool:

@@ -39,6 +39,7 @@ from ghsci.api.auth_errors import (
     TotpAlreadyEnrolledProblem,
     translate_auth_errors,
 )
+from ghsci.auth.audit import audit
 from ghsci.auth.cookies import (
     INVITE_FLOW_COOKIE,
     OAUTH_BINDING_COOKIE,
@@ -268,11 +269,20 @@ def login(
                 runtime.passwords.dummy_verify()
                 runtime.limiter_account.record_failure(email, now)
                 runtime.limiter_source.record_failure(source, now)
+                # No actor id: there may be no account, and inventing one
+                # would let the audit trail confirm which emails exist.
+                audit("auth.login", outcome="failure", request=request)
                 raise InvalidCredentialsError()
             assert user is not None and user.password_hash is not None
             if not runtime.passwords.verify(user.password_hash, body.password):
                 runtime.limiter_account.record_failure(email, now)
                 runtime.limiter_source.record_failure(source, now)
+                audit(
+                    "auth.login",
+                    outcome="failure",
+                    request=request,
+                    actor_id=str(user.id),
+                )
                 raise InvalidCredentialsError()
             runtime.limiter_account.record_success(email)
             if runtime.passwords.needs_rehash(user.password_hash):
@@ -291,6 +301,12 @@ def login(
                 request=request,
                 state=state,
             )
+    audit(
+        "auth.login",
+        request=request,
+        actor_id=str(user.id),
+        reason="pending_mfa" if state == "pending_mfa" else None,
+    )
     _no_store(response)
     return _user_out(user, mfa_required=state == "pending_mfa")
 
@@ -306,6 +322,7 @@ def logout(
     if runtime is not None and identity is not None:
         with runtime.store.repository() as repo:
             runtime.sessions.revoke(repo, identity.raw_token, now=utcnow())
+        audit("auth.logout", request=request, actor_id=str(identity.user.id))
     if runtime is not None:
         _apply_cookie(response, clear_session_cookie(runtime.settings))
     _no_store(response)
@@ -425,6 +442,13 @@ def accept_invite(
                     request=request,
                     state=state,
                 )
+    audit(
+        "auth.invite.accept",
+        request=request,
+        actor_id=str(user.id),
+        purpose=live.purpose,
+        reason="recovery" if existing is not None else "created",
+    )
     _apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
     _no_store(response)
     return _user_out(user, mfa_required=state == "pending_mfa")
@@ -467,6 +491,7 @@ def change_password(
                     state="active",
                     mfa_verified_at=identity_any.session.mfa_verified_at,
                 )
+    audit("auth.password.change", request=request, actor_id=str(user.id))
     _no_store(response)
     response.status_code = 204
     return response
@@ -488,6 +513,7 @@ def totp_enroll(
             material = runtime.totp.enroll(
                 repo, identity.user.id, identity.user.email, now=utcnow()
             )
+    audit("auth.totp.enroll", request=request, actor_id=str(identity.user.id))
     _no_store(response)
     return TotpEnrollResponse(
         provisioning_uri=material.provisioning_uri,
@@ -527,6 +553,12 @@ def totp_verify(
                     identity.user.email_normalized, now
                 )
                 runtime.limiter_source.record_failure(source, now)
+                audit(
+                    "auth.totp.verify",
+                    outcome="failure",
+                    request=request,
+                    actor_id=str(identity.user.id),
+                )
                 raise InvalidCredentialsError()
             runtime.limiter_account.record_success(identity.user.email_normalized)
             if pending:
@@ -543,6 +575,12 @@ def totp_verify(
                 )
             else:
                 repo.record_mfa_verified(identity.session.id_hash, now)
+    audit(
+        "auth.totp.verify",
+        request=request,
+        actor_id=str(identity.user.id),
+        reason="recovery_code" if body.recovery_code is not None else None,
+    )
     _no_store(response)
     return _user_out(identity.user, mfa_required=False)
 
@@ -763,8 +801,24 @@ def oauth_callback(
                     state=_session_state_for(user),
                 )
     except OAuthFlowError as exc:
+        # `exc.code` is a fixed slug from a closed set (never provider text),
+        # so this cannot leak a token or a state value into the log.
+        audit(
+            "auth.oauth.callback",
+            outcome="failure",
+            request=request,
+            provider=provider,
+            reason=exc.code,
+        )
         return _oauth_failure(runtime, exc.code)
 
+    audit(
+        "auth.oauth.callback",
+        request=request,
+        provider=provider,
+        actor_id=str(user.id),
+        reason=type(decision).__name__,
+    )
     _apply_cookie(redirect, clear_oauth_binding_cookie(runtime.settings))
     _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
     redirect.headers["Cache-Control"] = NO_STORE

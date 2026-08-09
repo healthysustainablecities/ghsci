@@ -103,6 +103,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/admin/users", RoutePolicy.ADMIN),
     ("PATCH", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
     ("DELETE", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/projects/{project_id}/transfer", RoutePolicy.ADMIN),
     ("GET", "/api/v1/catalog/enums", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/gtfs-feeds", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/loaders", RoutePolicy.AUTHENTICATED),

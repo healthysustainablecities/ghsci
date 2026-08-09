@@ -109,6 +109,15 @@ PhaseLauncherFn = Callable[[LaunchRequest], None]
 # which means opening project databases — something the engine has no business
 # knowing how to do.
 PhasePublishFn = Callable[[WorkflowRunRow, PhaseRunRow], None]
+# Whether the box has capacity for another executor right now
+# (``executor.max_concurrent_applies``). Consulted BEFORE a phase is promoted
+# to ``ready``, so a declined phase stays ``pending`` and is retried by the
+# reconciliation sweep — queued, not failed, and no thread parked waiting.
+AdmitPhaseFn = Callable[[], bool]
+
+
+def _always_admit() -> bool:
+    return True
 
 
 class WorkflowExecutionEngine:
@@ -124,12 +133,14 @@ class WorkflowExecutionEngine:
         boot_id: str,
         outputs: PhaseOutputRepository | None = None,
         publish: PhasePublishFn | None = None,
+        admit: AdmitPhaseFn | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._workflows = workflows
         self._events = events
         self._registry = registry
         self._launch = launch
+        self._admit = admit if admit is not None else _always_admit
         self._publish = publish
         self._boot_id = boot_id
         self._outputs = outputs
@@ -212,6 +223,11 @@ class WorkflowExecutionEngine:
             if len(ready) != 1:
                 return False
             phase = ready[0]
+            if not self._admit():
+                # At the ceiling. Checked before the attempt counter is
+                # incremented, so a phase waiting for capacity does not spend
+                # its three durable relaunches queueing.
+                return False
             attempts = self._workflows.increment_relaunch_attempts(phase.id)
             if attempts > MAX_RELAUNCH_ATTEMPTS:
                 _log.error(
@@ -502,6 +518,21 @@ class WorkflowExecutionEngine:
             )
             self._event(workflow.id, "phase_skipped", phase_run_id=phase.id)
             self._advance_claimed(workflow.id)
+            return
+
+        if not self._admit():
+            # The box is already carrying its ceiling of apply workers. Leave
+            # the phase exactly as it is — pending, workflow status untouched,
+            # no durable trace — and let the reconciliation sweep promote it
+            # when a slot frees. Deliberately BEFORE set_phase_ready: a phase
+            # promoted and then not launched is the "durably ready with no
+            # executor" state, which burns relaunch attempts and eventually
+            # fails a workflow that was only ever waiting its turn.
+            _log.debug(
+                "deferring phase %s of workflow %s: apply concurrency ceiling",
+                phase.phase_key,
+                workflow.id,
+            )
             return
 
         if not self._workflows.set_phase_ready(phase.id):

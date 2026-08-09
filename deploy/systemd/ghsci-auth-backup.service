@@ -1,0 +1,30 @@
+[Unit]
+# Identity backups (21_MULTI_USER.md §9.5). Deliberately OUT of the API
+# process: an in-process backup shares the API's failure modes and its memory
+# limits, and the one time you need the backup is the time the API is the thing
+# that broke.
+#
+# Takes auth.sqlite AND global.sqlite. The second is not optional — it holds the
+# legacy upload mapping catalog, which is the only record that can tell whether
+# a path referenced by a historical snapshot belongs to the user asking for it.
+# Restoring identity without it leaves those snapshots either unreadable or
+# resolvable by the wrong person.
+Description=GHSCI identity backup (auth.sqlite + global.sqlite)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ghsci
+EnvironmentFile=-/opt/ghsci/.env
+# The archive lives outside data_dir so a factory reset cannot take it, and is
+# 0700/0600 so neither the web tier nor an apply worker can read a file that
+# contains every session fingerprint and password hash in the deployment.
+Environment=GHSCI_BACKUP_DIR=/opt/ghsci/backups/auth
+ExecStart=/opt/ghsci/current/venv/bin/python -m ghsci.auth.backup --keep 14
+
+# The backup process reads the databases and writes one directory. Nothing else.
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+ReadWritePaths=/opt/ghsci/backups/auth

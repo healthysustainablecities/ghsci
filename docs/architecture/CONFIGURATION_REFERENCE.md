@@ -486,10 +486,45 @@ Build-once spatial serving artifacts (PMTiles), materialized after a successful 
 | `tippecanoe_path` | `str` | `"tippecanoe"` | Resolved on `PATH` by default; override only for a non-standard install. |
 | `materialization_timeout_s` | `int` (≥1) | `600` | Ceiling on one materialization. |
 
-> **No `auth` section.** v1 ships no authentication (`16_SECURITY_AND_DEPLOYMENT.md`);
-> `DeploymentConfig` carries only sections the code consumes. Because an unknown
-> top-level section is *ignored* rather than rejected, setting `GHSCI_AUTH__*`
-> fails silently instead of telling you it does nothing.
+### 4.11 `auth` — multi-user authentication (`AuthSettings`)
+
+`21_MULTI_USER.md`. Ships **disabled** by default; a deployment reaches
+`enforced` only through `python -m ghsci.auth.activate`, never by editing this
+section (see the mode table below).
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `mode` | `"disabled" \| "bootstrap" \| "enforced"` | `"disabled"` | Tristate, not a boolean. `disabled` = pre-auth shared behaviour; `bootstrap` = auth routes mounted, project APIs `503`, used only during the cutover window; `enforced` = owner-scoped. |
+| `secret_key` | `str \| None` | `None` | ≥32 bytes; required when `mode != "disabled"`. Rotating it invalidates every session. |
+| `totp_encryption_keys` | `str \| None` | `None` | Key ring for the TOTP secret AEAD: `v1:<base64>,v2:<base64>`, first entry writes, the rest decrypt. Separate from `secret_key` so the two rotate independently. |
+| `sentinel_path` | `Path` | `/opt/ghsci/.auth-enforced` | The activation marker. **Outside `data_dir`**, so it survives a factory reset and a database restore — a restored pre-activation backup can never re-expose the deployment. |
+| `cookie_name` | `str` | `"ghsci_session"` | `__Host-`-prefixed in production. |
+| `cookie_secure` | `bool` | `True` | Off only for a plain-HTTP local box. |
+| `session_idle_ttl_s` / `session_absolute_ttl_s` | `int` | `7d` / `30d` | Members. |
+| `admin_session_idle_ttl_s` / `admin_session_absolute_ttl_s` | `int` | `12h` / `7d` | Administrators, deliberately shorter. |
+| `recent_mfa_window_s` | `int` | `900` | How recently an admin must have verified TOTP for a sensitive mutation. |
+| `invite_ttl_s` | `int` | `7d` | |
+| `public_base_url` | `AnyUrl \| None` | `None` | Required when any OAuth provider is configured — it builds the callback URL. |
+| `google_client_id` / `google_client_secret` | `str \| None` | `None` | A provider configured **partially** fails startup rather than half-appearing. |
+| `github_client_id` / `github_client_secret` | `str \| None` | `None` | |
+| `allowed_email_domains` | `list[str]` | `[]` | Empty = no restriction. |
+| `login_rate_limit_account_attempts` | `int` | `10` | Per account, per window. |
+| `login_rate_limit_source_attempts` | `int` | `50` | Per source address, per window. |
+| `login_rate_limit_window_s` | `int` | `900` | |
+| `argon2_max_concurrency` | `int` | `3` | Permits on the process-wide Argon2 semaphore; each verify costs ~46 MB. |
+
+The mode and the sentinel are checked **against each other** at startup, in both
+directions:
+
+| Mode | Sentinel absent | Sentinel present |
+|---|---|---|
+| `disabled` | start | **refuse** |
+| `bootstrap` | start | **refuse** |
+| `enforced` | **refuse** | start |
+
+The symmetry is the point: an operator cannot reach enforcement by editing an
+env var (skipping the cutover validations), and cannot fall back to pre-auth
+semantics after real multi-user data exists (exposing every project).
 
 ---
 
@@ -823,9 +858,8 @@ Two failure modes, and they differ:
 - **Unknown field in a known section** — e.g. `GHSCI_CACHE__IDEMPOTENCY_TTL_S`,
   `GHSCI_STORAGE__DSN` — is a `ValidationError` at startup. Loud, which is the
   point: a typo cannot silently un-set a security knob.
-- **Unknown top-level section** — e.g. `GHSCI_LOG__*` (the section is `logging`),
-  `GHSCI_AUTH__*` (no such section) — is **silently ignored**. Nothing fails and
-  nothing is configured.
+- **Unknown top-level section** — e.g. `GHSCI_LOG__*` (the section is `logging`)
+  — is **silently ignored**. Nothing fails and nothing is configured.
 
 A `.env` file at the working directory is loaded automatically.
 
