@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any
 
 from ghsci.auth.activation import SENTINEL_CONTENT
 from ghsci.auth.audit import audit
+from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.interfaces.identity import META_ACTIVATION
 from ghsci.storage.sqlite.backup import BackupVerificationError
@@ -480,10 +481,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--release-manifest",
         type=Path,
-        default=Path(os.environ.get("GHSCI_APP_DIR", "/opt/ghsci"))
-        / "current"
-        / "release-manifest.json",
-        help="path to the serving release's manifest",
+        default=None,
+        help=(
+            "path to the serving release's manifest "
+            "(default: $GHSCI_APP_DIR/current/release-manifest.json)"
+        ),
     )
     parser.add_argument(
         "--backup", type=Path, help="verified pre-cutover auth.sqlite backup"
@@ -498,11 +500,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="run every validation and write nothing",
     )
+    add_env_file_argument(parser)
     args = parser.parse_args(argv)
+    # The manifest default lives under $GHSCI_APP_DIR, which the .env may set,
+    # so it is resolved from the loaded context rather than from argparse.
+    context = load_cli_context(args.env_file)
+    print(context.describe())
+    manifest = args.release_manifest or (
+        context.app_dir / "current" / "release-manifest.json"
+    )
 
     report = activate(
-        DeploymentConfig(),
-        manifest_path=args.release_manifest,
+        context.deployment,
+        manifest_path=manifest,
         expected_manifest_sha256=args.expected_release_manifest,
         backup=args.backup,
         ownership_snapshot=args.ownership_snapshot,

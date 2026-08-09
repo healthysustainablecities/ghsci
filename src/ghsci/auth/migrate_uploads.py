@@ -38,6 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.interfaces.isolation import LegacyUploadMapping
 from ghsci.uploads import iter_config_paths, sha256_file, user_uploads_root
@@ -239,9 +240,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="report without copying, rewriting or quarantining anything",
     )
+    add_env_file_argument(parser)
     args = parser.parse_args(argv)
-
-    report = migrate(DeploymentConfig(), dry_run=args.dry_run)
+    report = migrate(load_cli_context(args.env_file).deployment, dry_run=args.dry_run)
     print("DRY RUN — nothing was changed" if args.dry_run else "uploads cutover")
     print(report.render())
     if not report.ok:

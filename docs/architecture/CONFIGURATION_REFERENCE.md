@@ -861,7 +861,9 @@ Two failure modes, and they differ:
 - **Unknown top-level section** — e.g. `GHSCI_LOG__*` (the section is `logging`)
   — is **silently ignored**. Nothing fails and nothing is configured.
 
-A `.env` file at the working directory is loaded automatically.
+**`DeploymentConfig` reads environment variables only — it does not read a `.env` file.** That is deliberate: a settings class that auto-read a file from the working directory would let a developer's `.env` leak into every test run and make results depend on where pytest was launched. Whoever starts the process supplies the environment — `make dev` sources `.env` into it, and the systemd unit uses `EnvironmentFile=`.
+
+The operator CLIs (`python -m ghsci.auth.*`) are the exception, because nothing sources a file for them: each loads `$GHSCI_APP_DIR/.env`, then `./.env`, before reading configuration, and takes `--env-file` to override. Only `GHSCI_`-prefixed keys are applied (a real `.env` carries unrelated entries, and this model forbids extras), and a value already exported wins — the same precedence as `EnvironmentFile=`.
 
 `ProjectConfig` is **never** populated from env vars; it is loaded from
 YAML/JSON or the API.

@@ -22,11 +22,11 @@ from pathlib import Path
 
 from ghsci.auth.backup import (
     BACKUP_MEMBERS,
-    DEFAULT_ARCHIVE_DIR,
     _generations_of,
+    default_archive_dir,
     restore,
 )
-from ghsci.settings import DeploymentConfig
+from ghsci.auth.env import add_env_file_argument, load_cli_context
 
 
 def _generations(directory: Path) -> list[str]:
@@ -50,30 +50,29 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m ghsci.auth.restore",
         description="Restore an identity backup (API and workers must be stopped).",
     )
-    parser.add_argument(
-        "--directory",
-        type=Path,
-        default=DEFAULT_ARCHIVE_DIR,
-    )
+    parser.add_argument("--directory", type=Path, default=None)
     parser.add_argument(
         "--stamp", help="generation to restore; default the newest complete one"
     )
     parser.add_argument(
         "--list", action="store_true", help="list restorable generations and exit"
     )
+    add_env_file_argument(parser)
     args = parser.parse_args(argv)
+    deployment = load_cli_context(args.env_file).deployment
 
-    available = _generations(args.directory)
+    directory: Path = args.directory or default_archive_dir()
+    available = _generations(directory)
     if args.list:
         for candidate in available:
             print(candidate)
         return 0
     stamp: str | None = args.stamp or (available[0] if available else None)
     if stamp is None:
-        print(f"no complete backup generation in {args.directory}")
+        print(f"no complete backup generation in {directory}")
         return 1
 
-    for note in restore(DeploymentConfig(), directory=args.directory, stamp=stamp):
+    for note in restore(deployment, directory=directory, stamp=stamp):
         print(note)
     return 0
 
