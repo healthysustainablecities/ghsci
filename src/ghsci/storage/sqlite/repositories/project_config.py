@@ -328,10 +328,23 @@ class SqliteProjectConfigRepository:
                 # creation must not fail on a name clash. The transaction
                 # serializes check-then-insert so two concurrent creates cannot
                 # both claim the same free candidate.
-                codename = free_codename(
+                assigned = free_codename(
                     codename,
                     is_taken=lambda c: self._codename_taken_by_other(c, project_id),
                 )
+                # Keep the DRAFT's codename in step with the column we just
+                # assigned. Divergence here is not cosmetic: the apply path
+                # treats codename/name as immutable post-creation and compares
+                # the stored row against the config being applied, so a project
+                # whose draft says `x` while its row says `x_2` is refused on
+                # EVERY run, forever, with an "already exists" error naming a
+                # codename the user never chose. Owner scoping made this
+                # routine — the colliding project now belongs to someone else
+                # and is invisible, so the user cannot even see what they
+                # collided with.
+                if assigned != codename:
+                    payload = to_json_text({**config, "codename": assigned})
+                codename = assigned
                 # owner_id stamped on INSERT only (§5.1) — this SQLite table is
                 # the lazy mirror; DuckDB is authoritative (routes carry
                 # owner_id through both).
