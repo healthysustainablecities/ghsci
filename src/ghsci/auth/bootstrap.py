@@ -23,6 +23,7 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.ids import AuthInviteId
@@ -51,9 +52,9 @@ def main(argv: list[str] | None = None) -> int:
             "(runs after the admin has accepted and confirmed TOTP)"
         ),
     )
+    add_env_file_argument(parser)
     args = parser.parse_args(argv)
-
-    deployment = DeploymentConfig()
+    deployment = load_cli_context(args.env_file).deployment
     store = AuthStore(default_auth_db_path(deployment))
     try:
         now = datetime.now(UTC)
@@ -62,6 +63,23 @@ def main(argv: list[str] | None = None) -> int:
             admin_exists = repo.count_active_admins() > 0
             owner = repo.get_user_by_email(email)
             if not admin_exists:
+                # Re-running before the first invite is accepted is the normal
+                # case, not an error: the operator lost the terminal, or the
+                # URL scrolled away. Only the token's HASH is stored, so a
+                # pending invite whose URL nobody has is unusable — revoking it
+                # costs nothing and is the only way to mint a replacement past
+                # the one-live-invite-per-address index.
+                for pending in repo.list_invites():
+                    if (
+                        pending.email_normalized == email
+                        and pending.accepted_at is None
+                        and pending.revoked_at is None
+                    ):
+                        repo.revoke_invite(pending.id, now)
+                        print(
+                            "revoked the previous unaccepted invite for this "
+                            "address (its URL can no longer be recovered)"
+                        )
                 raw = new_token()
                 repo.create_invite(
                     invite_id=AuthInviteId(uuid.uuid4()),
@@ -75,10 +93,20 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 print("first-admin invite created; open this URL once:")
                 print(f"  {_invite_url(deployment, raw)}")
+                # The token rides in the FRAGMENT so it never reaches a server
+                # log — which also means it is the part a terminal or chat
+                # client is most likely to drop when it linkifies the line.
+                # Say so, because a truncated link lands on the sign-in page
+                # with no account, and looks like the invite failed.
+                print(
+                    "  (copy the WHOLE line including the #token=... part; "
+                    "clicking a linkified version may drop it)"
+                )
                 if deployment.auth.public_base_url is None:
                     print(
                         "  (auth.public_base_url is unset — prefix the path with "
-                        "the deployment's origin)"
+                        "the deployment's origin, and use exactly that origin in "
+                        "the browser: the server refuses requests from any other)"
                     )
                 if args.adopt_unowned:
                     print(

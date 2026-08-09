@@ -13,6 +13,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import ProviderButtons from '$lib/components/auth/ProviderButtons.svelte';
+	import { inviteFailureMessage } from '$lib/auth/inviteErrors';
 
 	let token = $state<string | null>(null);
 	let email = $state('');
@@ -23,28 +24,53 @@
 	let loading = $state(true);
 	let busy = $state(false);
 
-	onMount(async () => {
-		const hash = window.location.hash;
-		const match = /token=([^&]+)/.exec(hash);
-		// Strip the fragment from the visible URL + history immediately.
+	/** Read the token out of the fragment and probe it.
+	 *
+	 *  Called on mount AND on `hashchange`, and the second one is not
+	 *  theoretical: pasting a fresh invite URL into a tab already sitting on
+	 *  /invite changes only the fragment, so the browser does not reload and
+	 *  `onMount` never runs again. Because the first visit already stripped the
+	 *  fragment with replaceState, the page would then report "missing its
+	 *  token" for a link that is perfectly good — and the user's obvious next
+	 *  move, asking for another invite, reproduces it exactly.
+	 */
+	async function readInviteFromFragment() {
+		loading = true;
+		error = null;
+		const match = /token=([^&]+)/.exec(window.location.hash);
+		// Strip the fragment from the visible URL + history immediately, so the
+		// token cannot be shoulder-surfed out of the address bar or recovered
+		// from history. Done before any await.
 		history.replaceState(null, '', window.location.pathname + window.location.search);
 		if (!match) {
 			error = 'This invite link is missing its token. Ask an administrator for a new one.';
+			token = null;
 			loading = false;
 			return;
 		}
 		token = decodeURIComponent(match[1]);
-		const { data, error: err } = await api.POST('/api/v1/auth/invites/probe', {
+		const {
+			data,
+			error: err,
+			response
+		} = await api.POST('/api/v1/auth/invites/probe', {
 			body: { token }
 		});
 		loading = false;
 		if (err || !data) {
-			error = 'This invite is not valid. It may have expired or already been used.';
+			error = inviteFailureMessage(response?.status, window.location.origin);
 			token = null;
 			return;
 		}
 		email = data.email;
 		existingAccount = data.existing_account;
+	}
+
+	onMount(() => {
+		void readInviteFromFragment();
+		const onHashChange = () => void readInviteFromFragment();
+		window.addEventListener('hashchange', onHashChange);
+		return () => window.removeEventListener('hashchange', onHashChange);
 	});
 
 	async function accept(event: SubmitEvent) {
@@ -59,12 +85,21 @@
 			return;
 		}
 		busy = true;
-		const { data, error: err } = await api.POST('/api/v1/auth/invites/accept', {
+		const {
+			data,
+			error: err,
+			response
+		} = await api.POST('/api/v1/auth/invites/accept', {
 			body: { token: token as string, password }
 		});
 		busy = false;
 		if (err || !data) {
-			error = 'Could not complete sign-up. The invite may have expired; ask for a new one.';
+			// Same three cases as the probe: a refused origin or an unreachable
+			// store must not be reported as a spent invitation.
+			error =
+				response?.status === 403 || response?.status === 503
+					? inviteFailureMessage(response.status, window.location.origin)
+					: 'Could not complete sign-up. The invite may have expired; ask for a new one.';
 			return;
 		}
 		authStore.setUser(data);

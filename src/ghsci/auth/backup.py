@@ -34,6 +34,7 @@ from pathlib import Path
 
 from ghsci.auth.activation import sentinel_present
 from ghsci.auth.audit import audit
+from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.interfaces.identity import META_ACTIVATION
 from ghsci.storage.sqlite.backup import online_backup as _online_backup
@@ -43,12 +44,18 @@ from ghsci.storage.sqlite.backup import verify as _verify
 #: ``global.sqlite`` is here for the mapping catalog — see the module docstring.
 BACKUP_MEMBERS = ("auth.sqlite", "global.sqlite")
 
-#: Outside ``data_dir`` so a factory reset cannot take the backups with it.
-#: Shared with ``ghsci.auth.restore`` — two copies of this path is two places
-#: to change it and one place to forget.
-DEFAULT_ARCHIVE_DIR = Path(
-    os.environ.get("GHSCI_BACKUP_DIR", "/opt/ghsci/backups/auth")
-)
+
+def default_archive_dir() -> Path:
+    """Outside ``data_dir`` so a factory reset cannot take the backups with it.
+
+    A function, not a constant: ``GHSCI_BACKUP_DIR`` may arrive from the
+    deployment's ``.env``, which the CLI loads *after* argparse is built — an
+    import-time constant would freeze the pre-``.env`` default and quietly
+    write backups somewhere nobody looks. Shared with ``ghsci.auth.restore``.
+    """
+
+    return Path(os.environ.get("GHSCI_BACKUP_DIR", "/opt/ghsci/backups/auth"))
+
 
 _STAMP = "%Y%m%dT%H%M%SZ"
 #: Matches exactly what ``_STAMP`` produces. A bare ``f"{name}.*"`` glob also
@@ -232,17 +239,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--directory",
         type=Path,
-        default=DEFAULT_ARCHIVE_DIR,
+        default=None,
         help="archive directory (outside data_dir; survives factory reset)",
     )
     parser.add_argument(
         "--keep", type=int, default=14, help="generations to retain per member"
     )
+    add_env_file_argument(parser)
     args = parser.parse_args(argv)
+    context = load_cli_context(args.env_file)
 
     written = backup(
-        DeploymentConfig(),
-        directory=args.directory,
+        context.deployment,
+        directory=args.directory or default_archive_dir(),
         keep=args.keep,
         now=datetime.now(UTC),
     )
