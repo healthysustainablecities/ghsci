@@ -486,10 +486,15 @@ def remove_offline_targets(
 # ---- Storage usage --------------------------------------------------
 
 
-def _dir_size(path: Path) -> int:
+def dir_size(path: Path) -> int:
     """Total size in bytes of ``path`` (a file or directory tree). Missing paths and
     unreadable entries contribute 0 — sizing is best-effort and must never raise (it
-    powers a GET). Symlinks are not followed (avoid double counting / escaping)."""
+    powers a GET). Symlinks are not followed (avoid double counting / escaping).
+
+    Two callers: ``storage_usage`` below, and the administration console's
+    per-account sweep in ``api.admin_usage``. Public for the second one — an
+    underscore-private name imported across modules is a worse signal than a
+    plain one."""
     if not path.exists():
         return 0
     if path.is_file():
@@ -505,6 +510,29 @@ def _dir_size(path: Path) -> int:
         except OSError:
             continue
     return total
+
+
+def overlapping_roots(labelled: list[tuple[str, Path]]) -> list[tuple[str, str]]:
+    """Which of these roots contain one another, as label pairs.
+
+    Extracted so the deployment-wide report and the per-account sweep share ONE
+    rule: overlapping roots make any sum a double-count, and two surfaces
+    disagreeing about whether that has happened is worse than either answer.
+
+    Returns the pairs rather than a bool because ``storage_usage`` names them in
+    its warnings, and a caller that only needs the yes/no can take ``bool(...)``.
+    """
+
+    collisions: list[tuple[str, str]] = []
+    for index, (label_a, path_a) in enumerate(labelled):
+        for label_b, path_b in labelled[index + 1 :]:
+            if (
+                path_a == path_b
+                or _is_ancestor(path_a, path_b)
+                or _is_ancestor(path_b, path_a)
+            ):
+                collisions.append((label_a, label_b))
+    return collisions
 
 
 def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
@@ -523,7 +551,7 @@ def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
             StorageCategory(
                 key=target.key,
                 label=_CATEGORY_LABELS.get(target.key, target.key),
-                bytes=_dir_size(target.path),
+                bytes=dir_size(target.path),
                 cleanup_actions=sorted(target.cleanup_actions),
                 factory_reset_effect=target.online_action,
                 offline_reset_effect=target.offline_action,
@@ -531,14 +559,9 @@ def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
         )
         resolved.append((target.key, target.path.resolve(strict=False)))
 
-    warnings: list[str] = []
-    overlap = False
-    for i, (k1, p1) in enumerate(resolved):
-        for k2, p2 in resolved[i + 1 :]:
-            if p1 == p2 or _is_ancestor(p1, p2) or _is_ancestor(p2, p1):
-                overlap = True
-                warnings.append(f"configured storage paths overlap: {k1} and {k2}")
-    total = None if overlap else sum(c.bytes for c in categories)
+    collisions = overlapping_roots(resolved)
+    warnings = [f"configured storage paths overlap: {a} and {b}" for a, b in collisions]
+    total = None if collisions else sum(c.bytes for c in categories)
     return StorageUsage(categories=categories, total_bytes=total, warnings=warnings)
 
 

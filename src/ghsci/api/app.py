@@ -99,6 +99,7 @@ from ghsci.api.routes.templates import router as templates_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
+from ghsci.api.usage_sweep import SweepState, sweep_forever
 from ghsci.auth.activation import check_startup_invariants, check_store_marker
 from ghsci.auth.mail import build_invitation_delivery
 from ghsci.auth.oauth import OAuthService
@@ -297,6 +298,10 @@ def create_app(
             admission_marker_path is not None and admission_marker_path.exists()
         )
     )
+    # The storage sweep's status and its request signal. Constructed here, not in
+    # the lifespan, so the routes can read the status on an app whose lifespan
+    # never ran (a documentation or test app) instead of raising.
+    app.state.usage_sweep = SweepState()
     # Live apply-worker subprocesses, owned by a WorkerSupervisor keyed by run_id
     # so cancel can signal the right process and lifespan shutdown can reap any
     # survivors. Unused on the in-process path (a test app with no bound
@@ -810,6 +815,12 @@ def create_app_from_deployment(
                 )
                 tasks.create_task(
                     _reconcile_deletions(), name="deletion-reconciliation"
+                )
+                # Third child, same shape: it races `stop_reconciliation` rather
+                # than parking on its request event, because TaskGroup.__aexit__
+                # awaits children and a task blocked forever would hang shutdown.
+                tasks.create_task(
+                    sweep_forever(_app, stop_reconciliation), name="usage-sweep"
                 )
                 try:
                     yield

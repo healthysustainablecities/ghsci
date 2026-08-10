@@ -26,7 +26,11 @@ from ghsci.api.docs_app import build_documentation_app
 from ghsci.auth.bootstrap import main as bootstrap_main
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import UserDeletionOperation
-from tests._support.auth_http import accept_invite, enroll_and_verify_totp
+from tests._support.auth_http import (
+    DEFAULT_PASSWORD,
+    accept_invite,
+    enroll_and_verify_totp,
+)
 
 _USERS = "/api/v1/admin/users"
 _INVITES = "/api/v1/admin/invites"
@@ -175,6 +179,8 @@ def test_patch_returns_the_full_user_shape(admin_client: TestClient) -> None:
         "projects_owned": None,
         "workflow_runs": None,
         "last_run_at": None,
+        "storage_bytes": None,
+        "storage_measured_at": None,
     }
 
 
@@ -387,6 +393,56 @@ def test_the_detail_page_for_an_unknown_user_is_404(admin_client: TestClient) ->
     response = admin_client.get(f"{_USERS}/{unknown}")
     assert response.status_code == 404
     assert response.json()["code"] == "user_not_found"
+
+
+@pytest.mark.e2e
+def test_storage_is_unmeasured_until_a_sweep_runs(admin_client: TestClient) -> None:
+    """Null, not zero. An account nobody has measured may well hold gigabytes,
+    and reporting 0 B would be a confident wrong answer rather than an absent
+    one — which is why the column renders an em dash and sorts last."""
+
+    row = _find(admin_client, "admin@example.org")
+    assert row["usage"]["storage_bytes"] is None
+    assert row["usage"]["storage_measured_at"] is None
+
+    summary = admin_client.get(_USERS).json()["summary"]
+    assert summary["storage_bytes"] is None
+    assert summary["storage_measured_at"] is None
+
+
+@pytest.mark.e2e
+def test_storage_measurement_says_so_when_there_is_no_deployment(
+    admin_client: TestClient,
+) -> None:
+    """This file's app is built by the documentation factory, which wires no
+    deployment — so there is nothing to measure and the route says that rather
+    than failing obscurely. The working path is exercised against a real
+    deployment in tests/e2e/test_admin_storage_usage.py.
+
+    It also proves the route is reachable at all: two path segments after
+    `/users`, so `GET /users/{user_id}` cannot capture it.
+    """
+
+    status = admin_client.get(f"{_USERS}/usage/refresh")
+    assert status.status_code == 503
+    assert status.json()["code"] == "usage_refresh_unavailable"
+
+
+@pytest.mark.e2e
+def test_a_member_cannot_start_a_sweep(admin_client: TestClient) -> None:
+    """It is the one endpoint that lets a session pin the box's I/O for
+    minutes."""
+
+    _add_member(admin_client, "ada@example.org")
+    member = TestClient(admin_client.app)
+    signed_in = member.post(
+        "/api/v1/auth/login",
+        json={"email": "ada@example.org", "password": DEFAULT_PASSWORD},
+    )
+    assert signed_in.status_code in (200, 202), signed_in.text
+
+    refused = member.post(f"{_USERS}/usage/refresh")
+    assert refused.status_code in (401, 403)
 
 
 @pytest.mark.e2e

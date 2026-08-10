@@ -131,6 +131,8 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("PATCH", "/api/v1/admin/access-requests/{request_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users", RoutePolicy.ADMIN),
     ("POST", "/api/v1/admin/users/export", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/users/usage/refresh", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/users/usage/refresh", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users/{user_id}/projects", RoutePolicy.ADMIN),
     ("PATCH", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
@@ -260,6 +262,10 @@ NO_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
         # The admin router carries no router-level lease, so a POST in neither
         # maintenance set would default to SHARED and fail the structural test.
         ("POST", "/api/v1/admin/users/export"),
+        # Returns before any work happens; the SWEEP takes the shared lease
+        # itself, per account, so a deploy drains between accounts instead of
+        # waiting out the whole walk.
+        ("POST", "/api/v1/admin/users/usage/refresh"),
         ("POST", "/api/v1/admin/user-deletions/{operation_id}/resume"),
     }
 )

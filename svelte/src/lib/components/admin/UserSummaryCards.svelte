@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { UserSummary } from '$lib/admin/usersTable';
+	import { formatBytes } from '$lib/utils';
 
 	// Always GLOBAL and unfiltered — labelled as such, because four numbers over
 	// a filtered table otherwise look like they contradict it. The table's own
@@ -63,6 +64,17 @@
 				// question, and there is nothing to filter projects down to.
 				patch: { sort: 'projects', order: 'desc' },
 				hint: 'Sort by projects owned'
+			},
+			{
+				label: 'Storage',
+				// Em dash until a sweep has run: nobody has measured, which is not
+				// the same as nobody holding anything.
+				value: s.storage_bytes === null ? '—' : formatBytes(s.storage_bytes),
+				// The sum of MEASURED accounts only — unowned projects and legacy
+				// flat uploads belong to nobody and are counted by System > Storage.
+				note: s.storage_bytes === null ? 'not measured' : 'measured accounts only',
+				patch: { sort: 'storage', order: 'desc' },
+				hint: 'Sort by storage used'
 			}
 		];
 	}
@@ -78,7 +90,7 @@
 			Across all accounts
 			<span class="sr-only">— these totals ignore the filters below</span>
 		</h3>
-		<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+		<div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
 			{#each tiles as tile (tile.label)}
 				<button
 					type="button"

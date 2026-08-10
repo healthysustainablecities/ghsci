@@ -341,6 +341,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/users/usage/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Usage Refresh
+         * @description Poll the sweep. Two segments after `/users`, so `GET /users/{user_id}`
+         *     cannot capture this path and declaration order is free.
+         */
+        get: operations["get_usage_refresh_api_v1_admin_users_usage_refresh_get"];
+        put?: never;
+        /**
+         * Refresh Usage
+         * @description Start a storage sweep. 202 — the walk takes minutes.
+         *
+         *     Recent MFA because this is the only endpoint in the surface that lets an
+         *     unattended administrator session pin the box's I/O for that long.
+         *
+         *     Single-flight WITHOUT a lock: this deployment runs one uvicorn worker, and
+         *     the check-and-set below has no `await` between the read and the write, so
+         *     nothing can interleave on the event loop. A lock would be worse than
+         *     unnecessary — `anyio.Lock` can only be released by the task that acquired
+         *     it, so a handler-acquires / sweep-releases design wedges permanently on the
+         *     first refresh.
+         */
+        post: operations["refresh_usage_api_v1_admin_users_usage_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users/{user_id}": {
         parameters: {
             query?: never;
@@ -3116,6 +3151,26 @@ export interface components {
             created_at: string;
         };
         /**
+         * StorageBreakdown
+         * @description Where one account's bytes actually are, so "uploaded one huge file" and
+         *     "runs a lot of analyses" are distinguishable.
+         */
+        StorageBreakdown: {
+            /** Total Bytes */
+            total_bytes: number;
+            /** Uploads Bytes */
+            uploads_bytes: number;
+            /** Project Data Bytes */
+            project_data_bytes: number;
+            /** Artifacts Bytes */
+            artifacts_bytes: number;
+            /**
+             * Measured At
+             * Format: date-time
+             */
+            measured_at: string;
+        };
+        /**
          * StorageCategory
          * @description One on-disk category in the storage-usage overview.
          */
@@ -3391,6 +3446,32 @@ export interface components {
             kind: string;
         };
         /**
+         * UsageRefreshStatus
+         * @description In-memory and therefore lost on restart — by design: the results are
+         *     written in one atomic swap at the end, so a killed sweep leaves the previous
+         *     cache intact and nothing half-applied to explain.
+         */
+        UsageRefreshStatus: {
+            /** Running */
+            running: boolean;
+            /** Started At */
+            started_at?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /**
+             * Accounts Done
+             * @default 0
+             */
+            accounts_done: number;
+            /**
+             * Accounts Total
+             * @default 0
+             */
+            accounts_total: number;
+            /** Error */
+            error?: string | null;
+        };
+        /**
          * UserDeleteBody
          * @description Typed confirmation. The address is asked for because a user id in a URL
          *     is not something an administrator can sanity-check, and this is the one
@@ -3442,6 +3523,7 @@ export interface components {
              * @default false
              */
             projects_partial: boolean;
+            storage?: components["schemas"]["StorageBreakdown"] | null;
         };
         /**
          * UserExportBody
@@ -3518,6 +3600,10 @@ export interface components {
             projects_owned?: number | null;
             /** Projects Unattributed */
             projects_unattributed?: number | null;
+            /** Storage Bytes */
+            storage_bytes?: number | null;
+            /** Storage Measured At */
+            storage_measured_at?: string | null;
         };
         /**
          * UserUsage
@@ -3535,6 +3621,10 @@ export interface components {
             workflow_runs?: number | null;
             /** Last Run At */
             last_run_at?: string | null;
+            /** Storage Bytes */
+            storage_bytes?: number | null;
+            /** Storage Measured At */
+            storage_measured_at?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -4089,6 +4179,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserPage"];
+                };
+            };
+        };
+    };
+    get_usage_refresh_api_v1_admin_users_usage_refresh_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageRefreshStatus"];
+                };
+            };
+        };
+    };
+    refresh_usage_api_v1_admin_users_usage_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageRefreshStatus"];
                 };
             };
         };

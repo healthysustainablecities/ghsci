@@ -27,7 +27,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Select } from '$lib/components/ui/select';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { formatDateTime } from '$lib/utils';
+	import { formatBytes, formatDateTime } from '$lib/utils';
 	import SortableHeader from '$lib/components/admin/SortableHeader.svelte';
 	import UserDeletionProgress from '$lib/components/admin/UserDeletionProgress.svelte';
 	import UserProjects from '$lib/components/admin/UserProjects.svelte';
@@ -56,6 +56,58 @@
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
 	let exporting = $state(false);
+
+	// --- storage sweep -----------------------------------------------
+	//
+	// A byte count is NEVER rendered without its measurement time. The walk that
+	// produces it takes minutes, so a figure can easily be weeks old, and an
+	// undated number invites reading it as current.
+	let sweep = $state<{
+		running: boolean;
+		accounts_done: number;
+		accounts_total: number;
+		error: string | null;
+	} | null>(null);
+	let sweepPoll: ReturnType<typeof setInterval> | null = null;
+
+	const measuredAt = $derived(summary?.storage_measured_at ?? null);
+
+	async function pollSweep() {
+		const { data } = await api.GET('/api/v1/admin/users/usage/refresh', {});
+		if (!data) return;
+		const status = data as typeof sweep & { running: boolean };
+		const wasRunning = sweep?.running ?? false;
+		sweep = status;
+		if (wasRunning && !status.running) {
+			stopPolling();
+			// The results land in one atomic swap at the end, so there is nothing
+			// worth showing until it finishes.
+			await load();
+		}
+	}
+
+	function stopPolling() {
+		if (sweepPoll !== null) {
+			clearInterval(sweepPoll);
+			sweepPoll = null;
+		}
+	}
+
+	async function startSweep() {
+		error = null;
+		const { error: err } = await withRecentMfa(() =>
+			api.POST('/api/v1/admin/users/usage/refresh', {})
+		);
+		if (err) {
+			error = problemMessage(err, 'Could not start the storage measurement.');
+			return;
+		}
+		sweep = { running: true, accounts_done: 0, accounts_total: 0, error: null };
+		stopPolling();
+		sweepPoll = setInterval(() => void pollSweep(), 2000);
+	}
+
+	$effect(() => stopPolling);
 
 	//: Which row has its project list open. One at a time: the list is a query
 	//: per user, and an administrator is looking at one account, not all of them.
@@ -363,6 +415,26 @@
 		</Button>
 	</div>
 
+	<div class="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
+		<span>
+			{#if sweep?.running}
+				Measuring storage… {sweep.accounts_done} of {sweep.accounts_total} accounts
+			{:else if measuredAt}
+				Storage measured {formatDateTime(measuredAt)}
+			{:else}
+				Storage not measured yet
+			{/if}
+		</span>
+		<!-- "all", because there is one deployment-wide sweep and no per-account
+			 measure: a row-level "Measure" would lie about its scope. -->
+		<Button variant="ghost" size="sm" disabled={sweep?.running} onclick={startSweep}>
+			{measuredAt ? 'Refresh all' : 'Measure all'}
+		</Button>
+		{#if sweep?.error}
+			<span class="text-destructive">{sweep.error}</span>
+		{/if}
+	</div>
+
 	{#if sortHidden}
 		<div class="text-muted-foreground flex items-center gap-2 text-xs">
 			Sorted by {sortColumn?.label}
@@ -497,16 +569,27 @@
 							<td class="px-3 py-2 text-right tabular-nums {COLUMNS[4].responsive}">
 								{user.usage.workflow_runs ?? '—'}
 							</td>
-							<td class="text-muted-foreground px-3 py-2 {COLUMNS[5].responsive}">
+							<td
+								class="px-3 py-2 text-right tabular-nums {COLUMNS[5].responsive}"
+								title={user.usage.storage_measured_at
+									? `Measured ${formatDateTime(user.usage.storage_measured_at)}`
+									: 'Not measured'}
+							>
+								<!-- Never `0 B` for an unmeasured account: it may hold gigabytes
+									 nobody has walked yet, and a confident zero is a worse answer
+									 than an absent one. -->
+								{user.usage.storage_bytes === null ? '—' : formatBytes(user.usage.storage_bytes)}
+							</td>
+							<td class="text-muted-foreground px-3 py-2 {COLUMNS[6].responsive}">
 								{formatDateTime(user.last_login_at)}
 							</td>
 							<td
-								class="text-muted-foreground px-3 py-2 {COLUMNS[6].responsive}"
+								class="text-muted-foreground px-3 py-2 {COLUMNS[7].responsive}"
 								title="Runs on projects that still exist. Deleting a project removes its run history."
 							>
 								{formatDateTime(user.usage.last_run_at)}
 							</td>
-							<td class="text-muted-foreground px-3 py-2 {COLUMNS[7].responsive}">
+							<td class="text-muted-foreground px-3 py-2 {COLUMNS[8].responsive}">
 								{formatDateTime(user.created_at)}
 							</td>
 							<td class="px-3 py-2">

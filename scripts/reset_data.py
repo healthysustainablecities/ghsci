@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     removable = [(t, p) for t, p in resolved if t.offline_action == "remove"]
     print("Offline physical reset — the following will be REMOVED:")
     for target, path in removable:
-        print(f"  [{target.key}] {path}  ({_human(svc._dir_size(path))})")
+        print(f"  [{target.key}] {path}  ({_human(svc.dir_size(path))})")
 
     if not args.yes:
         print(
