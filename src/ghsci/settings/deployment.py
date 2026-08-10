@@ -488,9 +488,15 @@ class AuthSettings(BaseModel):
     session_absolute_ttl_s: int = 30 * 24 * 3600
     admin_session_idle_ttl_s: int = 12 * 3600
     admin_session_absolute_ttl_s: int = 7 * 24 * 3600
-    recent_mfa_window_s: int = 15 * 60
+    recent_mfa_window_s: int = 60 * 60
     """How fresh a password/TOTP verification must be for sensitive admin
-    mutations (§4.9)."""
+    mutations (§4.9).
+
+    An hour, not the quarter it was. The control is against a walk-away
+    session, and an hour is still well inside that; fifteen minutes made an
+    ordinary administration session — work through the invite queue, look at
+    who owns what, close an account — re-verify several times over, which
+    trains the habit of typing a TOTP code at any prompt that asks."""
 
     invite_ttl_s: int = 7 * 24 * 3600
 

@@ -1,0 +1,96 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({ post: vi.fn() }));
+
+vi.mock('$lib/api/client', () => ({ api: { POST: mocks.post } }));
+
+import { isRecentMfaProblem, recentMfa, withRecentMfa } from './recentMfa.svelte';
+
+const REFUSED = { error: { code: 'recent_mfa_required', title: 'Recent authentication required' } };
+const OK = { data: { ok: true }, error: undefined };
+
+beforeEach(() => {
+	mocks.post.mockReset().mockResolvedValue(OK);
+	recentMfa.cancel(); // no dialog left open from a previous test
+	recentMfa.error = null;
+});
+
+test('a call that succeeds is never prompted', async () => {
+	const call = vi.fn().mockResolvedValue(OK);
+
+	expect(await withRecentMfa(call)).toBe(OK);
+	expect(call).toHaveBeenCalledTimes(1);
+	expect(recentMfa.open).toBe(false);
+});
+
+test('any other failure passes straight through', async () => {
+	// Only `recent_mfa_required` opens the dialog. Prompting for a 409 would ask
+	// the administrator to authenticate their way past a refusal that is not
+	// about authentication.
+	const conflict = { error: { code: 'last_active_admin' } };
+	const call = vi.fn().mockResolvedValue(conflict);
+
+	expect(await withRecentMfa(call)).toBe(conflict);
+	expect(call).toHaveBeenCalledTimes(1);
+	expect(recentMfa.open).toBe(false);
+});
+
+test('the refusal prompts, and the action retries itself once verified', async () => {
+	// The whole point: the administrator does not sign out, and does not have to
+	// remember what they were doing.
+	const call = vi.fn().mockResolvedValueOnce(REFUSED).mockResolvedValueOnce(OK);
+
+	const inflight = withRecentMfa(call);
+	await vi.waitFor(() => expect(recentMfa.open).toBe(true));
+	await recentMfa.verify('123456');
+
+	expect(await inflight).toBe(OK);
+	expect(call).toHaveBeenCalledTimes(2);
+	expect(recentMfa.open).toBe(false);
+});
+
+test('cancelling returns the original refusal, so the caller still explains itself', async () => {
+	const call = vi.fn().mockResolvedValue(REFUSED);
+
+	const inflight = withRecentMfa(call);
+	await vi.waitFor(() => expect(recentMfa.open).toBe(true));
+	recentMfa.cancel();
+
+	expect(await inflight).toBe(REFUSED);
+	expect(call).toHaveBeenCalledTimes(1);
+});
+
+test('a wrong code keeps the dialog open rather than dropping the action', async () => {
+	mocks.post.mockResolvedValueOnce({ data: undefined, error: { code: 'totp_invalid' } });
+	const call = vi.fn().mockResolvedValueOnce(REFUSED).mockResolvedValueOnce(OK);
+
+	const inflight = withRecentMfa(call);
+	await vi.waitFor(() => expect(recentMfa.open).toBe(true));
+
+	await recentMfa.verify('000000');
+	expect(recentMfa.open).toBe(true);
+	expect(recentMfa.error).toMatch(/not valid/);
+
+	await recentMfa.verify('123456');
+	expect(await inflight).toBe(OK);
+});
+
+test('a recovery code is sent as one, not as a TOTP code', async () => {
+	const call = vi.fn().mockResolvedValueOnce(REFUSED).mockResolvedValueOnce(OK);
+	const inflight = withRecentMfa(call);
+	await vi.waitFor(() => expect(recentMfa.open).toBe(true));
+
+	await recentMfa.verify('abcd-efgh', { recovery: true });
+
+	expect(mocks.post.mock.calls[0][1].body).toEqual({ recovery_code: 'abcd-efgh' });
+	await inflight;
+});
+
+test('isRecentMfaProblem keys on the code, not the wording', () => {
+	// The message is for humans and will be reworded. Matching on it would
+	// disable the prompt silently the first time someone improves it.
+	expect(isRecentMfaProblem({ code: 'recent_mfa_required' })).toBe(true);
+	expect(isRecentMfaProblem({ title: 'Recent authentication required' })).toBe(false);
+	expect(isRecentMfaProblem(undefined)).toBe(false);
+	expect(isRecentMfaProblem(null)).toBe(false);
+});

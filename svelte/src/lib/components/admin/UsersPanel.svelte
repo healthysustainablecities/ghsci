@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { authStore } from '$lib/stores/auth.svelte';
@@ -65,10 +66,14 @@
 	async function patch(user: UserRow, body: Record<string, string>) {
 		error = null;
 		busy = user.id;
-		const { error: err } = await api.PATCH('/api/v1/admin/users/{user_id}', {
-			params: { path: { user_id: user.id } },
-			body: body as never
-		});
+		// Role and status changes need recent MFA (§4.9). `withRecentMfa` prompts
+		// and retries rather than making the administrator sign out and back in.
+		const { error: err } = await withRecentMfa(() =>
+			api.PATCH('/api/v1/admin/users/{user_id}', {
+				params: { path: { user_id: user.id } },
+				body: body as never
+			})
+		);
 		busy = null;
 		if (err) {
 			// Typed RFC 9457, not a catch-all string: "you cannot demote the last
@@ -89,10 +94,12 @@
 		if (!user) return;
 		error = null;
 		busy = user.id;
-		const { data, error: err } = await api.DELETE('/api/v1/admin/users/{user_id}', {
-			params: { path: { user_id: user.id } },
-			body: { confirm_email: user.email } as never
-		});
+		const { data, error: err } = await withRecentMfa(() =>
+			api.DELETE('/api/v1/admin/users/{user_id}', {
+				params: { path: { user_id: user.id } },
+				body: { confirm_email: user.email } as never
+			})
+		);
 		busy = null;
 		if (err || !data) {
 			error = problemMessage(err, 'Could not start that deletion.');

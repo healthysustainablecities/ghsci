@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
 	import { formatDateTime } from '$lib/utils';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
@@ -61,9 +62,11 @@
 	async function invite(request: AccessRequest) {
 		error = null;
 		busy = request.id;
-		const { data, error: err } = await api.POST(
-			'/api/v1/admin/access-requests/{request_id}/invite',
-			{ params: { path: { request_id: request.id } } }
+		// Conversion mints an invite, so it needs recent MFA (§4.9).
+		const { data, error: err } = await withRecentMfa(() =>
+			api.POST('/api/v1/admin/access-requests/{request_id}/invite', {
+				params: { path: { request_id: request.id } }
+			})
 		);
 		busy = null;
 		if (err || !data) {

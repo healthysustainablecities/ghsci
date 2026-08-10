@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { Button } from '$lib/components/ui/button';
@@ -54,13 +55,18 @@
 		if (!to) return;
 		error = null;
 		busy = project.id;
-		const { error: err } = await api.POST('/api/v1/admin/projects/{project_id}/transfer', {
-			params: { path: { project_id: project.id } },
-			// The key is ours to choose and must be STABLE for this pair: a retry
-			// after a timeout has to resume the same operation, not start a second
-			// one copying the same files again.
-			body: { dst_owner_id: to, idempotency_key: `admin-transfer:${project.id}:${to}` } as never
-		});
+		// Transfer needs recent MFA (§4.9) — it moves a project between accounts.
+		// The retry is safe precisely because the key is stable: a re-run after
+		// the prompt resumes the same operation rather than starting a second.
+		const { error: err } = await withRecentMfa(() =>
+			api.POST('/api/v1/admin/projects/{project_id}/transfer', {
+				params: { path: { project_id: project.id } },
+				// The key is ours to choose and must be STABLE for this pair: a retry
+				// after a timeout has to resume the same operation, not start a second
+				// one copying the same files again.
+				body: { dst_owner_id: to, idempotency_key: `admin-transfer:${project.id}:${to}` } as never
+			})
+		);
 		busy = null;
 		if (err) {
 			// 409 `destination_codename_conflict` when the destination already owns a

@@ -5,6 +5,7 @@
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { adminHref, adminSections } from '$lib/admin/sections';
+	import RecentMfaDialog from '$lib/components/admin/RecentMfaDialog.svelte';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { cn } from '$lib/utils';
@@ -47,3 +48,7 @@
 		{/if}
 	</div>
 </div>
+
+<!-- Once, for the whole console. The recent-MFA window is a property of the
+	 session, not of whichever panel happened to hit the refusal. -->
+<RecentMfaDialog />

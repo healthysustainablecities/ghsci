@@ -40,7 +40,10 @@ def admin_client(
     match = re.search(r"#token=([A-Za-z0-9_\-]+)", capsys.readouterr().out)
     assert match
     accept_invite(client, match.group(1))
-    enroll_and_verify_totp(client)
+    _, recovery_codes = enroll_and_verify_totp(client)
+    # Stashed rather than threaded through every test as a tuple: only the
+    # re-verification test needs them.
+    client.recovery_codes = recovery_codes  # type: ignore[attr-defined]
     yield client
 
 
@@ -154,3 +157,49 @@ def test_invitations_page_the_same_way(admin_client: TestClient) -> None:
         "admin@example.org",
     }
     assert rest["next_cursor"] is None
+
+
+@pytest.mark.e2e
+def test_an_active_session_can_refresh_its_recent_mfa_window(
+    admin_client: TestClient,
+) -> None:
+    """The way back from `recent_mfa_required`, without signing out.
+
+    `POST /auth/totp/verify` accepts an ACTIVE session precisely so it can
+    refresh the stamp — `current_identity_pending` says so in as many words,
+    and the route branches on `state == "pending_mfa"` to `record_mfa_verified`
+    rather than establishing a new session. The admin console's re-verify
+    prompt is built on that, so if this route ever stopped accepting an active
+    session the only remedy on offer would silently go back to
+    sign-out-and-sign-in-again.
+
+    A RECOVERY code, not a TOTP one, and not for variety: the fixture just
+    verified with the current time step, and the replay guard claims that step
+    (and N-1 with it), so the same code cannot verify twice. That is the guard
+    working. A recovery code is single-use and unaffected — and it is the other
+    branch the prompt offers.
+    """
+
+    before = admin_client.get("/api/v1/auth/me").json()
+    assert before["role"] == "admin"
+
+    # Recent MFA is still live from the fixture's enrollment, so a sensitive
+    # mutation works before we touch anything.
+    assert (
+        admin_client.post(_INVITES, json={"email": "before@example.org"}).status_code
+        == 201
+    )
+
+    refreshed = admin_client.post(
+        "/api/v1/auth/totp/verify",
+        json={"recovery_code": admin_client.recovery_codes[0]},  # type: ignore[attr-defined]
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["mfa_required"] is False
+
+    # Still the same session, still signed in, and still able to act.
+    assert admin_client.get("/api/v1/auth/me").json()["id"] == before["id"]
+    assert (
+        admin_client.post(_INVITES, json={"email": "after@example.org"}).status_code
+        == 201
+    )
