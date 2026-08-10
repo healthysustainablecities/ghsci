@@ -50,6 +50,16 @@ class LastAdminProblem(ProblemError):
     problem_title = "Cannot remove the last active administrator"
 
 
+class AccountDeletionInProgressProblem(ProblemError):
+    http_status = 409
+    problem_code = "account_deletion_in_progress"
+    problem_title = "Account deletion is in progress"
+    problem_detail = (
+        "This account is permanently frozen until its existing deletion "
+        "operation completes or is resumed by an administrator."
+    )
+
+
 class UserNotFoundProblem(ProblemError):
     http_status = 404
     problem_code = "user_not_found"
