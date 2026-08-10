@@ -28,6 +28,7 @@ decide would be worse than an empty panel.
 
 from __future__ import annotations
 
+from functools import cache
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -170,6 +171,7 @@ def manifest_path(template_id: str) -> Path:
     return Path(str(resources.files(PREVIEW_PACKAGE))) / template_id / "manifest.json"
 
 
+@cache
 def load_manifest(template_id: str) -> PreviewManifest | None:
     path = manifest_path(template_id)
     if not path.is_file():
@@ -177,12 +179,29 @@ def load_manifest(template_id: str) -> PreviewManifest | None:
     return PreviewManifest.model_validate_json(path.read_text())
 
 
+@cache
 def load_image(template_id: str) -> str | None:
+    """The checked-in SVG. Cached: it is a packaged, immutable asset, and the
+    route serving it is public — reading and decoding it from disk on every
+    request is filesystem IO on the event loop for a file that cannot change
+    while the process runs.
+
+    ``build_previews`` calls :func:`forget_previews` after writing, which is
+    the only thing in the tree that invalidates them.
+    """
+
     manifest = load_manifest(template_id)
     if manifest is None:
         return None
     path = manifest_path(template_id).parent / manifest.image
     return path.read_text() if path.is_file() else None
+
+
+def forget_previews() -> None:
+    """Drop the cached assets — for the generator, which writes then re-reads."""
+
+    load_manifest.cache_clear()
+    load_image.cache_clear()
 
 
 def preview_drift(template: ProjectTemplate) -> str | None:
@@ -221,6 +240,7 @@ __all__ = [
     "PREVIEW_WIDTH",
     "RENDERER_VERSION",
     "PreviewManifest",
+    "forget_previews",
     "load_image",
     "load_manifest",
     "manifest_path",

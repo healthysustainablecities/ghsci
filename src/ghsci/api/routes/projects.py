@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep, require_project
-from ghsci.api.errors import DraftNotFoundError, ProjectDeletionFailedError
+from ghsci.api.errors import DraftNotFoundError
 from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
     audit_curated_integrity,
@@ -36,11 +36,14 @@ from ghsci.api.pagination import (
     encode_cursor,
 )
 from ghsci.api.project_db import assert_not_busy
+from ghsci.api.routes.project_deletions import (
+    ProjectDeletionOut,
+    project_deletion_out,
+)
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
-    ProjectInUseError,
     ProjectRecord,
     UnknownProjectError,
     UnknownSnapshotError,
@@ -220,33 +223,37 @@ async def get_draft(
 
 
 @router.delete(
-    "/{project_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_OWN]
+    "/{project_id}", status_code=status.HTTP_202_ACCEPTED, dependencies=[_OWN]
 )
 async def delete_project(
-    project_id: UUID, request: Request, repo: ProjectConfigRepoDep
-) -> Response:
+    project_id: UUID, request: Request, repo: ProjectConfigRepoDep, gate: DbGateDep
+) -> ProjectDeletionOut:
     """Delete a project and ALL its state — global rows (snapshots/runs/tasks),
-    the per-project spatial DB, and on-disk artifacts. **Irreversible.**
+    the per-project spatial DB, and on-disk artifacts. **Irreversible, and once
+    started, uncancellable.**
 
-    ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
-    is running or another process owns the project's database.
+    ``202`` with an operation to follow, ``404`` if the project is unknown,
+    ``409`` if a workflow is running or another process owns the project's
+    database. Both refusals are answered *before* a ledger row exists, so the
+    interactive caller still gets its interactive answer.
+
+    202 rather than 204 for the same reason account deletion is: the work spans
+    DuckDB, the filesystem and the control plane, it is recorded in a durable
+    ledger, and it survives a restart. A 204 claimed the whole thing had
+    finished when the caller's connection happened to outlive it — and gave a
+    deletion that *did* stop half-way no surface at all to see or resume from.
+    ``GET /api/v1/project-deletions/{operation_id}`` is that surface.
 
     No fixture is protected any more: a project instantiated from a template is an
     ordinary user-owned project, and must be as deletable as any other. The
     protected-fixture guard existed only because the server seeded and reconciled a
     shared row it then had to defend from its own users.
-
-    The work runs through ``ProjectDeletionService``, so every stage is recorded
-    in a durable ledger: a crash after the authoritative row is gone — the point
-    past which nothing is left to enumerate the remaining files from — resumes
-    from the ledger instead of orphaning the project database and artifacts
-    forever. The response stays synchronous because this is an interactive
-    delete and the caller wants the 404/409 answer, not a handle to poll; the
-    durability is underneath it either way.
-
     """
 
-    def _delete() -> None:
+    identity = request_identity(request)
+    requested_by = None if identity is None else str(identity.user.id)
+
+    def _start() -> ProjectDeletionOut:
         # Before anything is mutated, and before an operation is opened: a
         # project that is busy or unknown should get its answer without a ledger
         # row being created for work that is not going to start.
@@ -264,30 +271,22 @@ async def delete_project(
             # No control plane, so nowhere durable to record stages and no
             # mirror rows to clean — an app built by `create_app` without a
             # workflow plane. The primitives are the same ones the service
-            # drives; what is missing is only the ledger over them.
+            # drives; what is missing is only the ledger over them, so this
+            # path finishes inline and reports itself as already done.
             backend = request.app.state.backend
             pid = ProjectId(project_id)
             with backend.exclusive_project_files(pid):
                 backend.delete_project_records_if_present(pid)
                 backend.remove_project_storage_if_present(pid)
             backend.remove_project_directory_if_present(pid)
-            return
-        operation = service.run_to_completion(str(project_id))
-        if operation.stage == "done":
-            return
-        if operation.error_category == "blocked":
-            # Something acquired the project between `assert_not_busy` and the
-            # claim. Same 409 the caller would have got a moment earlier, and
-            # it names the holder.
-            raise ProjectInUseError(
-                str(project_id), reason=operation.error_message or "project is in use"
+            return ProjectDeletionOut(
+                operation_id="", project_id=str(project_id), status="done"
             )
-        raise ProjectDeletionFailedError(
-            operation.id, operation.stage, operation.error_message
+        return project_deletion_out(
+            service.request_and_start(str(project_id), requested_by=requested_by)
         )
 
-    await request.app.state.db_gate.run(_delete, label="projects:delete")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return await gate.run(_start, label="projects:delete")
 
 
 @router.post(

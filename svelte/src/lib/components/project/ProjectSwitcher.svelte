@@ -3,6 +3,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { LoadingState } from '$lib/components/ui/loading-state';
+	import { formatDate } from '$lib/utils';
 
 	export type ProjectRow = {
 		project_id: string;
@@ -31,13 +32,6 @@
 	$effect(() => {
 		if (!confirmOpen && deleteTarget !== null) deleteTarget = null;
 	});
-
-	const fmtDate = (iso: string) =>
-		new Date(iso).toLocaleDateString(undefined, {
-			year: 'numeric',
-			month: 'short',
-			day: 'numeric'
-		});
 </script>
 
 <section class="bg-card text-card-foreground space-y-4 rounded-2xl border p-6 shadow-sm">
@@ -73,7 +67,7 @@
 								>
 							{/if}
 						</p>
-						<p class="text-muted-foreground truncate text-xs">{fmtDate(p.created_at)}</p>
+						<p class="text-muted-foreground truncate text-xs">{formatDate(p.created_at)}</p>
 					</div>
 					<div class="flex shrink-0 items-center gap-2">
 						<Button

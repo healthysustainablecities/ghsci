@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { formatDateTime } from '$lib/admin/datetime';
+	import { formatDateTime } from '$lib/utils';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { Button } from '$lib/components/ui/button';
@@ -27,12 +27,19 @@
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
 
+	// Two fast tab clicks are two overlapping requests, and the network decides
+	// which lands last — which is how the "dismissed" tab ends up showing the
+	// pending rows. Every load takes a ticket; only the newest one may write.
+	let generation = 0;
+
 	async function load(append = false, status: typeof filter = filter) {
+		const ticket = ++generation;
 		const { data, error: err } = await api.GET('/api/v1/admin/access-requests', {
 			params: {
 				query: { status, ...(append && cursor ? { cursor } : {}) } as never
 			}
 		});
+		if (ticket !== generation) return; // a newer load already owns the panel
 		if (err) {
 			error = problemMessage(err, 'Could not load access requests.');
 			return;

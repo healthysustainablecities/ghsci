@@ -33,7 +33,6 @@
 			frozen: 'Deleting projects',
 			projects_deleted: 'Removing uploads',
 			uploads_removed: 'Removing the account',
-			identity_deleted: 'Finishing',
 			done: 'Deleted',
 			failed: 'Stopped'
 		}[deletion?.status ?? ''] ?? deletion?.status

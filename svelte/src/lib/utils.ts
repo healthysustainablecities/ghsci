@@ -21,6 +21,42 @@ export function formatBytes(size: number | null | undefined): string {
 	return `${value.toFixed(value >= 100 ? 0 : 1)} ${unit}`;
 }
 
+/** An instant as a date and a TIME. `—` for nullish or unparseable.
+ *
+ *  Administration timestamps use this one: a bare date is not enough when
+ *  somebody is asking why their invite link does not work ("invited today"
+ *  versus "invited five minutes ago"), and a deletion's progress is measured in
+ *  minutes. */
+export function formatDateTime(value: string | null | undefined): string {
+	const parsed = value == null ? null : new Date(value);
+	return parsed && !Number.isNaN(parsed.getTime())
+		? parsed.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+		: '—';
+}
+
+/** An instant as a date only — when the time of day is noise (a project's
+ *  creation date in the switcher). Same parsing rules as {@link formatDateTime}. */
+export function formatDate(value: string | null | undefined): string {
+	const parsed = value == null ? null : new Date(value);
+	return parsed && !Number.isNaN(parsed.getTime())
+		? parsed.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+		: '—';
+}
+
+/** A CALENDAR date (`1975-01-01`) — not an instant, and that is the whole point.
+ *  `new Date('1975-01-01')` parses as UTC midnight, which renders as the
+ *  PREVIOUS day everywhere west of Greenwich. Built as a local date instead. */
+export function formatCalendarDate(value: string | null | undefined): string {
+	if (!value) return '—';
+	const [y, m, d] = value.split('-').map(Number);
+	if (!y || !m || !d) return value;
+	return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+		year: 'numeric',
+		month: 'short',
+		day: 'numeric'
+	});
+}
+
 /** Compact number format for axis/legend/badge labels: `1.2M`, `3.4k`, else a
  *  thousands-grouped integer. The single copy — used by the graduated legend, the
  *  distribution chart, and the benchmark card. */

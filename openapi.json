@@ -500,49 +500,26 @@
       }
     },
     "/api/v1/admin/invites": {
-      "get": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "List Invites",
-        "operationId": "list_invites_api_v1_admin_invites_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/InviteOut"
-                  },
-                  "type": "array",
-                  "title": "Response List Invites Api V1 Admin Invites Get"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
-      },
       "post": {
         "tags": [
           "admin"
         ],
         "summary": "Create Invite",
         "operationId": "create_invite_api_v1_admin_invites_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/InviteCreate"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -565,12 +542,72 @@
               }
             }
           }
-        },
+        }
+      },
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Invites",
+        "description": "Newest first, keyset-paged on ``(created_at, id)``.\n\nPaged for the same reason the access-request queue is, only more so:\nreissuing is revoke-and-create, so one address accumulates a row per\nattempt and this table outgrows the user table it describes.",
+        "operationId": "list_invites_api_v1_admin_invites_get",
         "security": [
           {
             "APIKeyCookie": []
           }
-        ]
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/admin/invites/{invite_id}": {
@@ -620,28 +657,118 @@
           "admin"
         ],
         "summary": "List Users",
+        "description": "Newest first, keyset-paged on ``(created_at, id)`` \u2014 the same shape as\nthe invitation and access-request lists, so all three page alike.",
         "operationId": "list_users_api_v1_admin_users_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ghsci__api__routes__admin__UserOut"
-                  },
-                  "type": "array",
-                  "title": "Response List Users Api V1 Admin Users Get"
+                  "$ref": "#/components/schemas/UserPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
           }
-        },
+        }
+      }
+    },
+    "/api/v1/admin/users/{user_id}/projects": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List User Projects",
+        "description": "What this account owns \u2014 what an administrator needs before choosing\nbetween transferring the projects out and deleting them with the account.",
+        "operationId": "list_user_projects_api_v1_admin_users__user_id__projects_get",
         "security": [
           {
             "APIKeyCookie": []
           }
-        ]
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OwnedProject"
+                  },
+                  "title": "Response List User Projects Api V1 Admin Users  User Id  Projects Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/admin/users/{user_id}": {
@@ -684,7 +811,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ghsci__api__routes__admin__UserOut"
+                  "$ref": "#/components/schemas/ghsci__api__routes__admin__users__UserOut"
                 }
               }
             }
@@ -1709,7 +1836,7 @@
           "projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database.\n\nNo fixture is protected any more: a project instantiated from a template is an\nordinary user-owned project, and must be as deletable as any other. The\nprotected-fixture guard existed only because the server seeded and reconciled a\nshared row it then had to defend from its own users.\n\nThe work runs through ``ProjectDeletionService``, so every stage is recorded\nin a durable ledger: a crash after the authoritative row is gone \u2014 the point\npast which nothing is left to enumerate the remaining files from \u2014 resumes\nfrom the ledger instead of orphaning the project database and artifacts\nforever. The response stays synchronous because this is an interactive\ndelete and the caller wants the 404/409 answer, not a handle to poll; the\ndurability is underneath it either way.",
+        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible, and once\nstarted, uncancellable.**\n\n``202`` with an operation to follow, ``404`` if the project is unknown,\n``409`` if a workflow is running or another process owns the project's\ndatabase. Both refusals are answered *before* a ledger row exists, so the\ninteractive caller still gets its interactive answer.\n\n202 rather than 204 for the same reason account deletion is: the work spans\nDuckDB, the filesystem and the control plane, it is recorded in a durable\nledger, and it survives a restart. A 204 claimed the whole thing had\nfinished when the caller's connection happened to outlive it \u2014 and gave a\ndeletion that *did* stop half-way no surface at all to see or resume from.\n``GET /api/v1/project-deletions/{operation_id}`` is that surface.\n\nNo fixture is protected any more: a project instantiated from a template is an\nordinary user-owned project, and must be as deletable as any other. The\nprotected-fixture guard existed only because the server seeded and reconciled a\nshared row it then had to defend from its own users.",
         "operationId": "delete_project_api_v1_projects__project_id__delete",
         "security": [
           {
@@ -1729,8 +1856,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Successful Response"
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeletionOut"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -2001,6 +2135,102 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/project-deletions/{operation_id}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Get Project Deletion",
+        "description": "Follow a project deletion. Readable AFTER the project is gone \u2014 that is\nthe whole reason the ledger exists.",
+        "operationId": "get_project_deletion_api_v1_project_deletions__operation_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeletionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/project-deletions/{operation_id}/resume": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Resume Project Deletion",
+        "description": "Clear a terminal failure so the reconciler picks it up again.\n\nDeliberately explicit: a `terminal` error stopped retrying because\nsomething needs a human \u2014 a permanent EACCES does not fix itself, and\nretrying it forever hides it. Replaying from the first stage is safe\nbecause every deletion primitive treats an absent target as success.",
+        "operationId": "resume_project_deletion_api_v1_project_deletions__operation_id__resume_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeletionOut"
+                }
               }
             }
           },
@@ -5860,6 +6090,11 @@
             "type": "string",
             "title": "Purpose"
           },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
           "expires_at": {
             "type": "string",
             "format": "date-time",
@@ -5897,11 +6132,40 @@
           "email",
           "role",
           "purpose",
+          "created_at",
           "expires_at",
           "accepted_at",
           "revoked_at"
         ],
         "title": "InviteOut"
+      },
+      "InvitePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InviteOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "InvitePage"
       },
       "LastRun": {
         "properties": {
@@ -6178,6 +6442,31 @@
           "password"
         ],
         "title": "LoginRequest"
+      },
+      "OwnedProject": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "codename": {
+            "type": "string",
+            "title": "Codename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "codename",
+          "name"
+        ],
+        "title": "OwnedProject",
+        "description": "One project this account owns, for the per-user list an administrator\nreads before deciding between transfer and deletion."
       },
       "PageEnvelope_IncidentResponse_": {
         "properties": {
@@ -6552,6 +6841,58 @@
           "existing_account"
         ],
         "title": "ProbeResponse"
+      },
+      "ProjectDeletionOut": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "error_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Category"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "cancellable": {
+            "type": "boolean",
+            "title": "Cancellable",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "project_id",
+          "status"
+        ],
+        "title": "ProjectDeletionOut",
+        "description": "What the caller of ``DELETE /projects/{id}`` gets, and what polling\nreturns. Deliberately the same fields as ``UserDeletionOut``."
       },
       "ProjectSummary": {
         "properties": {
@@ -7581,6 +7922,34 @@
         ],
         "title": "UserDeletionOut"
       },
+      "UserPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ghsci__api__routes__admin__users__UserOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "UserPage"
+      },
       "UserPatch": {
         "properties": {
           "role": {
@@ -7706,7 +8075,7 @@
         "title": "WorkflowStateResponse",
         "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases measure different things (tasks\nfor data preparation, indicators for computation), so one bar spanning both\nwould be a fiction."
       },
-      "ghsci__api__routes__admin__UserOut": {
+      "ghsci__api__routes__admin__users__UserOut": {
         "properties": {
           "id": {
             "type": "string",
@@ -7752,6 +8121,11 @@
               }
             ],
             "title": "Last Login At"
+          },
+          "totp_confirmed": {
+            "type": "boolean",
+            "title": "Totp Confirmed",
+            "default": false
           }
         },
         "additionalProperties": false,

@@ -23,7 +23,7 @@ hide from it.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 import pytest
 from fastapi import FastAPI
@@ -65,25 +65,40 @@ def _iter_operations(
     dependencies=[...])``) live on ``include_context.dependencies`` — NOT in
     each route's own ``dependant`` tree. Both must be inspected, or a
     router-level guard reads as absent.
+
+    RECURSIVE, because a router may include a router: ``/api/v1/admin`` is one
+    prefixed parent over a module per resource. A walker that descended exactly
+    one level saw an empty admin surface and passed — every admin route
+    unclassified and nothing to say so. The prefix accumulates on the way down
+    for the same reason: a nested router's routes carry only their own relative
+    path, so ``/invites`` is what the leaf says and ``/api/v1/admin/invites``
+    is what it serves.
     """
-    for entry in app.routes:
+
+    yield from _walk_routes(app.routes, prefix="", inherited=frozenset())
+
+
+def _walk_routes(
+    routes: Iterable[object], *, prefix: str, inherited: frozenset[str]
+) -> Iterator[tuple[str, str, APIRoute, frozenset[str]]]:
+    for entry in routes:
         inner = getattr(entry, "original_router", None)
         if inner is None:
-            if isinstance(entry, APIRoute) and entry.path.startswith("/api/v1"):
-                names = _route_dependency_names(entry)
-                for method in sorted(entry.methods - {"HEAD", "OPTIONS"}):
-                    yield method, entry.path, entry, names
+            if not isinstance(entry, APIRoute):
+                continue
+            path = f"{prefix}{entry.path}"
+            if not path.startswith("/api/v1"):
+                continue
+            names = _route_dependency_names(entry) | inherited
+            for method in sorted(entry.methods - {"HEAD", "OPTIONS"}):
+                yield method, path, entry, names
             continue
         context = getattr(entry, "include_context", None)
-        router_names = _include_dependency_names(context)
-        for route in inner.routes:
-            if not isinstance(route, APIRoute):
-                continue
-            if not route.path.startswith("/api/v1"):
-                continue
-            names = _route_dependency_names(route) | router_names
-            for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
-                yield method, route.path, route, names
+        yield from _walk_routes(
+            inner.routes,
+            prefix=f"{prefix}{getattr(context, 'prefix', '') or ''}",
+            inherited=inherited | _include_dependency_names(context),
+        )
 
 
 def _route_dependency_names(route: APIRoute) -> frozenset[str]:

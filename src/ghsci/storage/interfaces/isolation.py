@@ -123,6 +123,16 @@ class IsolationRepository(Protocol):
         request resume rather than race."""
         ...
 
+    def active_transfer_for_owner(self, owner_id: str) -> TransferOperation | None:
+        """A non-terminal operation in EITHER direction for this owner.
+
+        Its own query rather than a scan of every project asking
+        ``active_transfer_for_project``: account deletion asks this question
+        once per request, and the scan cost grows with the whole installation
+        rather than with the transfers there actually are.
+        """
+        ...
+
     def advance_transfer(
         self, operation_id: str, state: TransferState, *, at: datetime
     ) -> None: ...

@@ -63,6 +63,9 @@ class ProjectDeletionOperation(BaseModel):
     id: str
     project_id: str
     idempotency_key: str
+    #: The session that asked, so the status resource stays authorizable after
+    #: the project is gone. ``None`` for the offline cleanup command.
+    requested_by: str | None = None
     stage: DeletionStage = "pending"
     attempts: int = 0
     next_attempt_at: datetime | None = None
@@ -94,6 +97,15 @@ class ProjectDeletionRepository(Protocol):
         ...
 
     def get_deletion(self, operation_id: str) -> ProjectDeletionOperation | None: ...
+
+    def reopen_deletion(self, operation_id: str, *, at: datetime) -> bool:
+        """Clear a terminal failure so the reconciler picks it up again.
+
+        Explicit, because ``terminal`` stopped retrying for a reason: a
+        permanent ``EACCES`` does not fix itself, and retrying it forever hides
+        it from the person who could. Never reopens a completed deletion.
+        """
+        ...
 
     def active_deletion_for_project(
         self, project_id: str

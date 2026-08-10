@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { formatDateTime } from '$lib/admin/datetime';
+	import { formatDateTime } from '$lib/utils';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { Button } from '$lib/components/ui/button';
@@ -19,12 +19,14 @@
 		email: string;
 		role: string;
 		purpose: string;
+		created_at: string;
 		expires_at: string;
 		accepted_at: string | null;
 		revoked_at: string | null;
 	};
 
 	let invites = $state<Invite[]>([]);
+	let cursor = $state<string | null>(null);
 	// Off by default. Reissuing is revoke-and-create, so one address accumulates
 	// a row per attempt — and a list where the same person appears four times
 	// hides the one line that says what is true NOW.
@@ -35,20 +37,24 @@
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 
-	async function load() {
-		const { data, error: err } = await api.GET('/api/v1/admin/invites');
+	async function load(append = false) {
+		const { data, error: err } = await api.GET('/api/v1/admin/invites', {
+			params: { query: (append && cursor ? { cursor } : {}) as never }
+		});
 		if (err) {
 			error = problemMessage(err, 'Could not load invitations.');
 			return;
 		}
-		invites = (data ?? []) as Invite[];
+		const page = data as { items: Invite[]; next_cursor: string | null };
+		invites = append ? [...invites, ...page.items] : page.items;
+		cursor = page.next_cursor;
 	}
 
 	$effect(() => {
 		void load();
 	});
 
-	async function create(target = email, targetRole = role) {
+	async function create(target = email, targetRole = role, reload = true) {
 		error = null;
 		created = null;
 		busy = true;
@@ -58,16 +64,17 @@
 		busy = false;
 		if (err || !data) {
 			error = problemMessage(err, 'Could not create that invitation.');
-			return;
+			return false;
 		}
 		// `invite_url` comes back whatever delivery did — including `failed`,
 		// where the invite exists and only the email did not arrive.
 		created = { url: data.invite_url, delivery: data.delivery };
 		email = '';
-		await load();
+		if (reload) await load();
+		return true;
 	}
 
-	async function revoke(invite: Invite) {
+	async function revoke(invite: Invite, reload = true) {
 		error = null;
 		busy = true;
 		const { error: err } = await api.DELETE('/api/v1/admin/invites/{invite_id}', {
@@ -76,16 +83,27 @@
 		busy = false;
 		if (err) {
 			error = problemMessage(err, 'Could not revoke that invitation.');
-			return;
+			return false;
 		}
-		await load();
+		if (reload) await load();
+		return true;
 	}
 
 	async function reissue(invite: Invite) {
 		// Revoke first: two live invites for one address is a second usable
 		// credential, and the pending-invite index would refuse the create anyway.
-		await revoke(invite);
-		await create(invite.email, invite.role as 'member' | 'admin');
+		//
+		// STOP if the revoke failed. Carrying on regardless was worse than
+		// useless: the create then 409s on the pending-invite index and the
+		// administrator is told the wrong thing about the wrong step.
+		if (!(await revoke(invite, false))) return;
+		if (!(await create(invite.email, invite.role as 'member' | 'admin', false))) {
+			// The old link is already dead and no new one exists. Say so plainly —
+			// this address now has no way in until someone invites it again.
+			error = `${error} The previous link for ${invite.email} was already revoked, so that address now has no working invitation.`;
+		}
+		// One reload for the pair, not one per step.
+		await load();
 	}
 
 	async function copy(url: string) {
@@ -118,7 +136,11 @@
 		const byEmail: Record<string, Invite> = {};
 		for (const invite of invites) {
 			const held = byEmail[invite.email];
-			if (!held || isLive(invite) || (!isLive(held) && invite.expires_at > held.expires_at)) {
+			// `created_at`, not `expires_at`. The question is which attempt is the
+			// most RECENT one, and expiry is only a proxy for that while every
+			// invite shares a TTL — change the TTL and an old invite with a long
+			// life outranks the one that replaced it.
+			if (!held || isLive(invite) || (!isLive(held) && invite.created_at > held.created_at)) {
 				byEmail[invite.email] = invite;
 			}
 		}
@@ -235,5 +257,8 @@
 				</tbody>
 			</table>
 		</div>
+		{#if cursor}
+			<Button variant="outline" size="sm" onclick={() => load(true)}>Load more</Button>
+		{/if}
 	{/if}
 </section>

@@ -8,7 +8,12 @@ row is what an enumeration would key off, and the last stage deletes it.
 So the captured project-id set is written down at freeze time, before anything
 is destroyed:
 
-    frozen → projects_deleted → uploads_removed → identity_deleted → done
+    frozen → projects_deleted → uploads_removed → done
+
+The identity is deleted BY the transition to ``done``, in the same
+``auth.sqlite`` transaction that records it — there is no separate
+``identity_deleted`` stage, because a stage recorded one pass before the work it
+names would be a durable record that is false.
 
 **Uncancellable.** A half-deleted account cannot be un-deleted, so a cancel
 affordance would be a lie. The ledger records progress, never intent to stop.
@@ -33,6 +38,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ghsci.api.deletion_service import (
+    BLOCKED_POLL_SECONDS,
     MAX_ATTEMPTS,
     backoff_delay,
     safe_message,
@@ -42,9 +48,6 @@ from ghsci.storage.interfaces.identity import (
     UserDeletionOperation,
     UserDeletionStage,
 )
-
-#: A busy project polls slowly and does not consume the retry budget.
-_BLOCKED_POLL_SECONDS = 60.0
 
 
 class AccountDeletionService:
@@ -142,60 +145,66 @@ class AccountDeletionService:
 
     def _perform(self, operation: UserDeletionOperation) -> UserDeletionStage | None:
         if operation.stage == "frozen":
-            self._delete_projects(operation)
-            return "projects_deleted"
+            # `None` while projects remain: the pass deleted one, recorded it on
+            # its captured row, and the stage does not move until the set drains.
+            return "projects_deleted" if self._delete_next_project(operation) else None
         if operation.stage == "projects_deleted":
             self._remove_uploads(operation)
             return "uploads_removed"
         if operation.stage == "uploads_removed":
             # The identity itself, plus completion, in one auth transaction.
-            return "identity_deleted"
-        if operation.stage == "identity_deleted":
             return "done"
         return None
 
-    def _delete_projects(self, operation: UserDeletionOperation) -> None:
-        """Each captured project through the project service, then verified.
+    def _delete_next_project(self, operation: UserDeletionOperation) -> bool:
+        """Delete ONE captured project. ``True`` once every one is verified gone.
 
-        A project whose workflow is still running BLOCKS the whole operation
-        rather than being skipped: skipping would let finalization delete the
-        identity while a project it owns is still being written.
+        One per pass, not all of them. The reconciler runs at concurrency 1, so
+        a loop over every captured project would hold the only runner through N
+        multi-gigabyte ``rmtree`` calls and starve every queued project
+        deletion behind it. The captured rows are the durable progress, so
+        stopping after one loses nothing.
+
+        A project whose workflow is still running BLOCKS the operation rather
+        than being skipped: skipping would let finalization delete the identity
+        while a project it owns is still being written.
+
+        ponytail: one project per pass still runs that project's whole deletion
+        synchronously. Drive the child ledger from the reconciler's project
+        queue instead if a single project's cleanup ever becomes the long pole.
         """
 
         with self._auth.repository() as repo:
             captured = repo.captured_projects(operation.id)
-        for entry in captured:
-            if entry.state == "deleted":
-                continue
-            child = self._projects.request_deletion(entry.project_id)
-            result = self._projects.run_to_completion(entry.project_id)
-            now = self._now()
-            if result.error_category == "blocked":
-                with self._auth.repository() as repo:
-                    repo.record_captured_project(
-                        operation.id,
-                        entry.project_id,
-                        state="pending",
-                        at=now,
-                        project_deletion_operation_id=child.id,
-                    )
-                raise _Blocked(result.error_message or "a workflow is running")
-            remainder = self._backend.verify_project_absent(
-                _project_id(entry.project_id)
-            )
+        entry = next((row for row in captured if row.state != "deleted"), None)
+        if entry is None:
+            return True
+        child = self._projects.request_deletion(entry.project_id)
+        result = self._projects.run_to_completion(entry.project_id)
+        now = self._now()
+        if result.error_category == "blocked":
             with self._auth.repository() as repo:
                 repo.record_captured_project(
                     operation.id,
                     entry.project_id,
-                    state="deleted" if not remainder else "failed",
+                    state="pending",
                     at=now,
                     project_deletion_operation_id=child.id,
-                    remainder=", ".join(remainder) or None,
                 )
-            if remainder:
-                raise RuntimeError(
-                    f"project {entry.project_id} still holds {remainder}"
-                )
+            raise _Blocked(result.error_message or "a workflow is running")
+        remainder = self._backend.verify_project_absent(_project_id(entry.project_id))
+        with self._auth.repository() as repo:
+            repo.record_captured_project(
+                operation.id,
+                entry.project_id,
+                state="deleted" if not remainder else "failed",
+                at=now,
+                project_deletion_operation_id=child.id,
+                remainder=", ".join(remainder) or None,
+            )
+        if remainder:
+            raise RuntimeError(f"project {entry.project_id} still holds {remainder}")
+        return False
 
     def _remove_uploads(self, operation: UserDeletionOperation) -> None:
         """The user's upload root, and only theirs.
@@ -223,7 +232,7 @@ class AccountDeletionService:
                 operation.id,
                 category="blocked",
                 message=message,
-                next_attempt_at=now + timedelta(seconds=_BLOCKED_POLL_SECONDS),
+                next_attempt_at=now + timedelta(seconds=BLOCKED_POLL_SECONDS),
                 at=now,
                 # Waiting on somebody else's workflow is not a failing
                 # deletion, and must not reach the terminal cap.

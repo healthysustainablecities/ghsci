@@ -28,9 +28,9 @@ from ghsci.storage.sqlite._serde import (
 from ghsci.storage.sqlite.transaction import atomic, execute, fetch_one
 
 _COLUMNS = (
-    "id, project_id, idempotency_key, stage, attempts, next_attempt_at, "
-    "error_category, error_message, claim_token, boot_id, claimed_at, "
-    "created_at, updated_at, completed_at"
+    "id, project_id, idempotency_key, requested_by, stage, attempts, "
+    "next_attempt_at, error_category, error_message, claim_token, boot_id, "
+    "claimed_at, created_at, updated_at, completed_at"
 )
 
 _ACTIVE = ",".join(["?"] * len(ACTIVE_DELETION_STAGES))
@@ -59,11 +59,12 @@ class SqliteProjectDeletionRepository:
             execute(
                 self._con,
                 f"INSERT INTO project_deletion_operation ({_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     operation.id,
                     operation.project_id,
                     operation.idempotency_key,
+                    operation.requested_by,
                     operation.stage,
                     operation.attempts,
                     to_timestamp_text(operation.next_attempt_at),
@@ -86,6 +87,25 @@ class SqliteProjectDeletionRepository:
             (operation_id,),
         )
         return None if row is None else _to_operation(row)
+
+    def reopen_deletion(self, operation_id: str, *, at: datetime) -> bool:
+        """Back to the stage before the one that failed, so the reconciler
+        retries it. `failed` is the only stage that moves — an operation that
+        merely backed off is already eligible, and `done` has nothing left."""
+
+        return (
+            execute(
+                self._con,
+                "UPDATE project_deletion_operation SET stage = CASE "
+                "WHEN stage = 'failed' THEN 'pending' ELSE stage END, "
+                "attempts = 0, next_attempt_at = NULL, error_category = NULL, "
+                "error_message = NULL, claim_token = NULL, boot_id = NULL, "
+                "claimed_at = NULL, updated_at = ? "
+                "WHERE id = ? AND stage <> 'done'",
+                (to_timestamp_text(at), operation_id),
+            )
+            == 1
+        )
 
     def active_deletion_for_project(
         self, project_id: str
@@ -309,6 +329,7 @@ def _to_operation(row: sqlite3.Row) -> ProjectDeletionOperation:
         id=row["id"],
         project_id=row["project_id"],
         idempotency_key=row["idempotency_key"],
+        requested_by=row["requested_by"],
         stage=row["stage"],
         attempts=row["attempts"],
         next_attempt_at=from_timestamp_text(row["next_attempt_at"]),

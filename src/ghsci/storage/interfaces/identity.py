@@ -99,11 +99,12 @@ class AccessRequest(BaseModel):
     invite_id: AuthInviteId | None = None
 
 
+#: No `identity_deleted` between `uploads_removed` and `done`: the identity is
+#: deleted BY the transition to `done`, inside the transaction that records it.
 UserDeletionStage = Literal[
     "frozen",
     "projects_deleted",
     "uploads_removed",
-    "identity_deleted",
     "done",
     "failed",
 ]
@@ -325,8 +326,15 @@ class IdentityRepository(Protocol):
         """Lookup by the normalized address — the linking and login key."""
         ...
 
-    def list_users(self) -> list[AuthUser]:
-        """All users, newest-first. Powers ``GET /admin/users``."""
+    def list_users(
+        self, *, after: tuple[datetime, str] | None = None, limit: int | None = None
+    ) -> list[AuthUser]:
+        """Users, newest-first, keyset-paged on ``(created_at, id)``.
+
+        ``limit=None`` returns every row — for the offline ownership audit,
+        which must not silently see a truncated installation. HTTP routes
+        always pass a bound.
+        """
         ...
 
     def set_password(
@@ -388,8 +396,11 @@ class IdentityRepository(Protocol):
         """Raises ``UnknownInviteError``."""
         ...
 
-    def list_invites(self) -> list[AuthInvite]:
-        """Newest-first; hashes never leave the DB, so this is metadata only."""
+    def list_invites(
+        self, *, after: tuple[datetime, str] | None = None, limit: int | None = None
+    ) -> list[AuthInvite]:
+        """Newest-first, keyset-paged on ``(created_at, id)``; hashes never
+        leave the DB, so this is metadata only. ``limit=None`` returns all."""
         ...
 
     def revoke_invite(self, invite_id: AuthInviteId, at: datetime) -> None:

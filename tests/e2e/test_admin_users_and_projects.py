@@ -1,0 +1,156 @@
+"""Tier 5 — the paged user table, TOTP status, and the per-user project list.
+
+These are the three things an administrator needs before deciding what to do
+about an account, and each exists because its absence is silently misleading:
+
+* an unpaginated table serializes the whole installation into one response;
+* an administrator with no confirmed TOTP is refused by ``require_admin`` on
+  every admin route, so without the flag that row looks like a working
+  administrator and is not one;
+* "close this account" and "close this account and its four projects" are
+  different decisions, and the user table alone cannot tell them apart.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api.docs_app import build_documentation_app
+from ghsci.auth.bootstrap import main as bootstrap_main
+from tests._support.auth_http import accept_invite, enroll_and_verify_totp
+
+_USERS = "/api/v1/admin/users"
+_INVITES = "/api/v1/admin/invites"
+
+
+@pytest.fixture
+def admin_client(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[TestClient]:
+    monkeypatch.setenv("GHSCI_STORAGE__DATA_DIR", str(tmp_path))
+    client = TestClient(build_documentation_app(tmp_path))
+    assert bootstrap_main(["--email", "admin@example.org"]) == 0
+    match = re.search(r"#token=([A-Za-z0-9_\-]+)", capsys.readouterr().out)
+    assert match
+    accept_invite(client, match.group(1))
+    enroll_and_verify_totp(client)
+    yield client
+
+
+def _add_member(admin_client: TestClient, email: str) -> None:
+    """Invite and accept, so a real ACCOUNT exists. On its own client: accepting
+    sets a session cookie, and doing it on the administrator's client would sign
+    the administrator out halfway through the test."""
+
+    created = admin_client.post(_INVITES, json={"email": email})
+    assert created.status_code == 201, created.text
+    token = created.json()["invite_url"].split("#token=", 1)[1]
+    invitee = TestClient(admin_client.app)
+    accept_invite(invitee, token)
+
+
+@pytest.mark.e2e
+def test_the_user_table_pages_with_a_keyset_cursor(admin_client: TestClient) -> None:
+    """Every row exactly once across the pages, and no row twice.
+
+    The point of a keyset cursor rather than an offset: accounts are created
+    and deleted while the table is being read, and an offset skips or repeats
+    exactly then.
+    """
+
+    for name in ("ada", "grace", "alan"):
+        _add_member(admin_client, f"{name}@example.org")
+
+    first = admin_client.get(_USERS, params={"limit": 1}).json()
+    assert len(first["items"]) == 1
+    assert first["next_cursor"]
+
+    seen = [row["email"] for row in first["items"]]
+    cursor = first["next_cursor"]
+    while cursor:
+        page = admin_client.get(_USERS, params={"limit": 1, "cursor": cursor}).json()
+        seen.extend(row["email"] for row in page["items"])
+        cursor = page["next_cursor"]
+
+    assert sorted(seen) == [
+        "ada@example.org",
+        "admin@example.org",
+        "alan@example.org",
+        "grace@example.org",
+    ]
+    assert len(seen) == len(set(seen)), "a row appeared on two pages"
+
+
+@pytest.mark.e2e
+def test_the_page_size_is_capped(admin_client: TestClient) -> None:
+    """A cursor endpoint with no ceiling is a way to ask the server to
+    serialize the whole table in one response. 400, not 422 — the app maps
+    validation failures to RFC 9457 problem documents."""
+
+    refused = admin_client.get(_USERS, params={"limit": 5_000})
+    assert refused.status_code == 400, refused.text
+
+
+@pytest.mark.e2e
+def test_totp_status_is_reported(admin_client: TestClient) -> None:
+    page = admin_client.get(_USERS).json()
+    admin = next(row for row in page["items"] if row["email"] == "admin@example.org")
+    assert admin["totp_confirmed"] is True
+
+
+@pytest.mark.e2e
+def test_a_user_with_no_projects_says_so(admin_client: TestClient) -> None:
+    """The empty answer is the useful one: it says deleting this account
+    destroys no project data."""
+
+    page = admin_client.get(_USERS).json()
+    admin_id = next(
+        row["id"] for row in page["items"] if row["email"] == "admin@example.org"
+    )
+
+    owned = admin_client.get(f"{_USERS}/{admin_id}/projects")
+    assert owned.status_code == 200
+    assert owned.json() == []
+
+
+@pytest.mark.e2e
+def test_projects_for_an_unknown_user_is_404(admin_client: TestClient) -> None:
+    unknown = "11111111-1111-4111-8111-111111111111"
+    response = admin_client.get(f"{_USERS}/{unknown}/projects")
+    assert response.status_code == 404
+    assert response.json()["code"] == "user_not_found"
+
+
+@pytest.mark.e2e
+def test_invitations_page_the_same_way(admin_client: TestClient) -> None:
+    """Reissuing is revoke-and-create, so one address accumulates a row per
+    attempt — this table outgrows the user table it describes."""
+
+    for name in ("ada", "grace", "alan"):
+        admin_client.post(_INVITES, json={"email": f"{name}@example.org"})
+
+    first = admin_client.get(_INVITES, params={"limit": 2}).json()
+    assert len(first["items"]) == 2
+    assert first["next_cursor"]
+
+    seen = {row["email"] for row in first["items"]}
+    rest = admin_client.get(
+        _INVITES, params={"limit": 50, "cursor": first["next_cursor"]}
+    ).json()
+    seen |= {row["email"] for row in rest["items"]}
+
+    # Three invited plus the bootstrap admin's own accepted invite.
+    assert seen == {
+        "ada@example.org",
+        "grace@example.org",
+        "alan@example.org",
+        "admin@example.org",
+    }
+    assert rest["next_cursor"] is None

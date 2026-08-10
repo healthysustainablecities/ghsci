@@ -277,6 +277,51 @@ def test_a_second_delete_returns_the_same_operation(
     assert first.id == second.id
 
 
+@pytest.mark.integration
+def test_a_pass_deletes_exactly_one_project(
+    service: AccountDeletionService, backend: DuckdbBackend, auth: AuthStore
+) -> None:
+    """The reconciler runs at concurrency 1, so an account with three projects
+    must not hold the only runner through three full deletions. Each is its own
+    pass, recorded on its captured row, and the stage does not move until the
+    set drains — which is also what lets every other queued deletion interleave.
+    """
+
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    owned = sorted(_project(backend, str(ada)) for _ in range(3))
+
+    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+
+    deleted_after_each_pass = []
+    for _ in range(3):
+        token = _claim(auth, operation.id)
+        try:
+            service.advance_once(_reload(auth, operation.id), token=token)
+        finally:
+            with auth.repository() as repo:
+                repo.release_user_deletion(operation.id, token=token)
+        with auth.repository() as repo:
+            captured = repo.captured_projects(operation.id)
+        deleted_after_each_pass.append(
+            sum(1 for entry in captured if entry.state == "deleted")
+        )
+        # Still `frozen`: the stage advances only once nothing is left.
+        assert _reload(auth, operation.id).stage == "frozen"
+
+    assert deleted_after_each_pass == [1, 2, 3]
+    assert sorted(service.owned_project_ids(str(ada))) == []
+    assert (
+        sorted(str(record.id) for record in backend.project_config.list_projects())
+        == []
+    )
+    assert owned  # the fixture really did create three
+
+    # And the pass after the last one is what moves the stage on.
+    _drive(service, auth, operation.id)
+    assert _reload(auth, operation.id).stage == "done"
+
+
 def _drive(service: AccountDeletionService, auth: AuthStore, operation_id: str) -> None:
     """Claim, advance one stage, RELEASE — the loop the reconciler runs.
 

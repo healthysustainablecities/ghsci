@@ -23,6 +23,7 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from ghsci.auth.emails import normalize_email
 from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.settings import DeploymentConfig
@@ -58,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     store = AuthStore(default_auth_db_path(deployment))
     try:
         now = datetime.now(UTC)
-        email = args.email.strip().lower()
+        email = normalize_email(args.email)
         with store.repository() as repo:
             admin_exists = repo.count_active_admins() > 0
             owner = repo.get_user_by_email(email)

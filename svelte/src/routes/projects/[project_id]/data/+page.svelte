@@ -15,7 +15,7 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectAssetsQuery, type AssetItem } from '$lib/api/assets';
 	import { projectPath } from '$lib/nav/paths';
-	import { cn, formatBytes, rankIn } from '$lib/utils';
+	import { cn, formatBytes, formatCalendarDate, formatDateTime, rankIn } from '$lib/utils';
 	import { isValidBbox } from '$lib/components/map/mapCamera';
 	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
 	import type { Condition } from '$lib/workflow/vocabulary';
@@ -115,27 +115,11 @@
 		unknown: { condition: 'none', label: 'No cadence declared' }
 	};
 
-	function fmtWhen(iso: string | null | undefined): string {
-		if (!iso) return '—';
-		return new Date(iso).toLocaleString();
-	}
-
-	function fmtDate(value: string | null | undefined): string {
-		if (!value) return '—';
-		// Date-only values (`1975-01-01`) parse as UTC midnight, which renders as
-		// the PREVIOUS day west of Greenwich. Build a local date instead.
-		const [y, m, d] = value.split('-').map(Number);
-		if (!y || !m || !d) return value;
-		return new Date(y, m - 1, d).toLocaleDateString(undefined, {
-			year: 'numeric',
-			month: 'short',
-			day: 'numeric'
-		});
-	}
-
 	function coverageSpan(source: AssetSource | null): string {
 		if (!source?.coverage_temporal_from && !source?.coverage_temporal_to) return '—';
-		return `${fmtDate(source?.coverage_temporal_from)} – ${fmtDate(source?.coverage_temporal_to)}`;
+		// Calendar dates, not instants: `1975-01-01` is a day, and parsing it as an
+		// instant renders the previous one west of Greenwich.
+		return `${formatCalendarDate(source?.coverage_temporal_from)} – ${formatCalendarDate(source?.coverage_temporal_to)}`;
 	}
 
 	/** Six decimals ≈ 0.1 m — past that a footprint is noise, and loader-supplied
@@ -292,7 +276,7 @@
 									Retrieved
 								</dt>
 								<dd class="mt-0.5 text-sm tabular-nums">
-									{fmtWhen(group.files[0]?.retrieved_at)}
+									{formatDateTime(group.files[0]?.retrieved_at)}
 								</dd>
 							</div>
 							<div class="min-w-0">
@@ -424,7 +408,7 @@
 							{@const ingest = group.files[0].ingest}
 							<p class="text-muted-foreground text-xs">
 								Ingest {ingest.status}
-								{#if ingest.completed_at}· {fmtWhen(ingest.completed_at)}{/if}
+								{#if ingest.completed_at}· {formatDateTime(ingest.completed_at)}{/if}
 								· code {ingest.code_version}
 								{#if ingest.error}
 									<span class="text-destructive">· {ingest.error}</span>

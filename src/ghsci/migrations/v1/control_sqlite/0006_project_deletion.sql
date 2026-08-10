@@ -23,6 +23,12 @@ CREATE TABLE project_deletion_operation (
     -- Retrying a DELETE must return the SAME operation, never open a second
     -- one: two ledgers over one project would each believe they owned it.
     idempotency_key  TEXT NOT NULL UNIQUE,
+    -- Who asked, so the status resource can be authorized after the project it
+    -- names no longer exists. NOT a foreign key and NULL for the offline
+    -- cleanup command, which runs with no session at all. The owner check on
+    -- `DELETE` already happened; this is only what makes the follow-up
+    -- readable by the same person and nobody else.
+    requested_by     TEXT,
     -- Advancement order. `directory` runs with the project claim RELEASED —
     -- `remove_project_storage_if_present` leaves the two flock sidecars
     -- because the caller is holding them, and unlinking a locked file leaves

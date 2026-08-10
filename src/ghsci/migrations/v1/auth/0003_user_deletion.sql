@@ -30,13 +30,17 @@ CREATE TABLE auth_user_deletion_operation (
     -- The administrator who asked. SET NULL rather than CASCADE: deleting an
     -- admin must not erase the record of accounts they closed.
     actor_user_id    TEXT REFERENCES auth_user(id) ON DELETE SET NULL,
-    -- frozen → projects_deleted → uploads_removed → identity_deleted → done;
-    -- plus failed. `frozen` is already destructive to sessions and invites,
-    -- which is why it is the first recorded state rather than `pending`.
+    -- frozen → projects_deleted → uploads_removed → done; plus failed.
+    -- `frozen` is already destructive to sessions and invites, which is why it
+    -- is the first recorded state rather than `pending`.
+    --
+    -- There is deliberately no `identity_deleted` between `uploads_removed` and
+    -- `done`: the identity is deleted BY the transition to `done`, in the same
+    -- auth.sqlite transaction that records it. A stage recorded before the work
+    -- it names would be a durable record that is false.
     stage            TEXT NOT NULL DEFAULT 'frozen'
         CHECK (stage IN (
-            'frozen', 'projects_deleted', 'uploads_removed',
-            'identity_deleted', 'done', 'failed'
+            'frozen', 'projects_deleted', 'uploads_removed', 'done', 'failed'
         )),
     attempts         INTEGER NOT NULL DEFAULT 0,
     next_attempt_at  TEXT,
