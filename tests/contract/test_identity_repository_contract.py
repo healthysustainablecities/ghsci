@@ -15,14 +15,17 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from pydantic import ValidationError
 
 from ghsci.storage.ids import AuthInviteId, AuthUserId
 from ghsci.storage.interfaces.identity import (
+    AccessRequest,
     AuthSession,
     DuplicatePendingInviteError,
     DuplicateUserError,
@@ -79,6 +82,15 @@ def _invite(
         expires_at=expires_at or (_T0 + timedelta(days=7)),
     )
     return invite_id
+
+
+def _access_request(email: str) -> AccessRequest:
+    return AccessRequest(
+        id=str(uuid.uuid4()),
+        email=email,
+        email_normalized=email,
+        created_at=_T0,
+    )
 
 
 def test_dtos_are_frozen_and_closed() -> None:
@@ -174,6 +186,48 @@ def test_consumables_have_one_winner(repo: IdentityRepository) -> None:
         )
     )
     assert repo.consume_oauth_transaction("sh-2", now=_T0) is None
+
+
+def test_access_request_admission_deduplicates_and_caps_atomically(
+    repo: IdentityRepository,
+) -> None:
+    assert (
+        repo.admit_access_request(_access_request("a@example.org"), max_pending=2)
+        == "stored"
+    )
+    assert (
+        repo.admit_access_request(_access_request("a@example.org"), max_pending=2)
+        == "duplicate"
+    )
+    assert (
+        repo.admit_access_request(_access_request("b@example.org"), max_pending=2)
+        == "stored"
+    )
+    assert (
+        repo.admit_access_request(_access_request("c@example.org"), max_pending=2)
+        == "full"
+    )
+
+
+def test_concurrent_access_requests_have_one_capacity_winner(tmp_path: Path) -> None:
+    """Two connections racing for the final slot cannot both insert."""
+
+    with auth_store(tmp_path) as store:
+        barrier = Barrier(2)
+
+        def admit(email: str) -> str:
+            barrier.wait()
+            with store.repository() as repository:
+                return repository.admit_access_request(
+                    _access_request(email), max_pending=1
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(
+                pool.map(admit, ("race-a@example.org", "race-b@example.org"))
+            )
+
+    assert sorted(outcomes) == ["full", "stored"]
 
 
 def test_delete_user_cascades_credentials(repo: IdentityRepository) -> None:

@@ -945,22 +945,21 @@ def request_access(
         note = None
 
     with runtime.store.repository() as repo:
-        if repo.count_pending_access_requests() >= (
-            runtime.settings.access_request_max_pending
-        ):
-            # Dropped, and still 202. Saying "full" tells a flooder it worked.
-            _log.warning(
-                "access request dropped: pending queue is full",
-                extra={"event": "access_request_dropped", "component": "auth"},
-            )
-            return accepted
-        repo.record_access_request(
+        outcome = repo.admit_access_request(
             AccessRequest(
                 id=str(uuid.uuid4()),
                 email=body.email,
                 email_normalized=normalized,
                 note=note,
                 created_at=now,
-            )
+            ),
+            max_pending=runtime.settings.access_request_max_pending,
         )
+        if outcome == "full":
+            # Dropped, and still 202. Saying "full" tells a flooder it worked.
+            _log.warning(
+                "access request dropped: pending queue is full",
+                extra={"event": "access_request_dropped", "component": "auth"},
+            )
+            return accepted
     return accepted

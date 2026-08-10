@@ -457,7 +457,7 @@ class AuthSettings(BaseModel):
     """Serve the public "request access" form (§4.5). Off leaves the endpoint
     returning 404, for a deployment whose members are provisioned elsewhere."""
 
-    access_request_max_pending: int = 500
+    access_request_max_pending: int = Field(default=500, ge=1)
     """Queue capacity. Past it a submission is DROPPED and still answered with
     the same generic 202 — telling a stranger the queue is full is telling them
     the flood worked. An admin metric records the drop."""

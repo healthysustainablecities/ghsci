@@ -64,6 +64,28 @@ def test_the_queue_lists_pending_requests_oldest_first(
 
 
 @pytest.mark.e2e
+def test_public_queue_capacity_is_enforced_without_an_oracle(
+    admin_client: TestClient,
+) -> None:
+    state = admin_client.app.state  # type: ignore[attr-defined]
+    state.auth_runtime = replace(
+        state.auth_runtime,
+        settings=state.auth_runtime.settings.model_copy(
+            update={"access_request_max_pending": 1}
+        ),
+    )
+
+    first = admin_client.post(_PUBLIC, json={"email": "first@example.org"})
+    dropped = admin_client.post(_PUBLIC, json={"email": "second@example.org"})
+
+    # Capacity is private: stored and dropped submissions are indistinguishable.
+    assert first.status_code == dropped.status_code == 202
+    assert first.json() == dropped.json() == {"status": "accepted"}
+    items = admin_client.get(_QUEUE, params={"status": "pending"}).json()["items"]
+    assert [item["email"] for item in items] == ["first@example.org"]
+
+
+@pytest.mark.e2e
 def test_converting_a_request_creates_an_invite_and_closes_it(
     admin_client: TestClient,
 ) -> None:
