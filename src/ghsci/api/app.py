@@ -442,6 +442,10 @@ def create_app(
         # absent rather than offered and then failing at the callback.
         oauth_service = OAuthService(auth) if auth.public_base_url else None
         if oauth_service is not None and not oauth_service.configured_providers():
+            # Construction owns an httpx pool. A canonical base URL without a
+            # complete provider is valid configuration, but discarding the
+            # unusable service must not discard its open sockets with it.
+            oauth_service.close()
             oauth_service = None
         app.state.auth_runtime = AuthRuntime(
             settings=auth,
@@ -846,6 +850,15 @@ def create_app_from_deployment(
             from ghsci.cache import close_cache_services
 
             close_cache_services()
+            auth_runtime = getattr(_app.state, "auth_runtime", None)
+            oauth = getattr(auth_runtime, "oauth", None)
+            if oauth is not None:
+                try:
+                    oauth.close()
+                except Exception:  # noqa: BLE001 - continue closing local stores
+                    logging.getLogger("ghsci.auth").exception(
+                        "failed to close OAuth HTTP client"
+                    )
             control = getattr(_app.state, "control_plane", None)
             if control is not None:
                 control.close()
