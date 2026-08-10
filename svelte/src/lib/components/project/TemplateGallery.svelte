@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { ArrowLeft, ArrowRight, Compass, Clock, HardDrive } from '@lucide/svelte';
 	import { templateDetailQuery, templatesQuery } from '$lib/api/queries';
+	import { takeTemplateIntent } from '$lib/stores/templateIntent';
 	import { buttonVariants } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -68,6 +69,22 @@
 	// Generated once per selection and REUSED across retries, so a double-click or
 	// a retry after a timeout resolves to the same project instead of a second one.
 	let idempotencyKey = $state('');
+
+	// "I clicked Run before signing in." Restoring the intent re-opens the
+	// CONFIRMATION, never the instantiation: the explicit confirm still has to
+	// happen. One-shot by construction — `takeTemplateIntent` clears as it reads,
+	// so it cannot re-offer the same project on every later visit.
+	$effect(() => {
+		if (selectedId !== null || templates.length === 0) return;
+		const intent = takeTemplateIntent();
+		if (!intent) return;
+		const remembered = templates.find((t) => t.id === intent.templateId);
+		// A template that vanished or moved on while they signed in: drop the
+		// intent and show the catalog rather than confirming something stale.
+		if (remembered && remembered.version === intent.templateVersion) {
+			select(remembered);
+		}
+	});
 
 	function select(template: TemplateSummary) {
 		selectedId = template.id;

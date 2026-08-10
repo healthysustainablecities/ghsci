@@ -127,11 +127,16 @@
 		{@render children()}
 	{:else if !showShell}
 		<!-- Boot gate: hold the shell until /me resolves, so no query fires (and no
-			 401 flashes the login redirect) before we know the user. Also covers the
-			 moment between "anonymous" and the redirect landing. -->
-		<div class="bg-background fixed inset-0 flex items-center justify-center">
-			<Spinner />
-		</div>
+			 401 flashes the login redirect) before we know the user.
+			 A spinner is right for `unknown` — we are genuinely waiting on /me. It is
+			 NOT right once we know the answer is `anonymous`: the redirect below is
+			 already in flight, and a spinner that outlives it is the indefinite one a
+			 logged-out visitor used to sit in front of. Render nothing then. -->
+		{#if authStore.phase === 'unknown'}
+			<div class="bg-background fixed inset-0 flex items-center justify-center">
+				<Spinner />
+			</div>
+		{/if}
 	{:else}
 		<!-- App shell: a fixed top bar over a single scroll/fill region. The content
 			 wrapper is `flex-1 min-h-0 overflow-auto` so full-viewport map pages (root
