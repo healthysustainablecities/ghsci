@@ -182,14 +182,24 @@ class ProjectConfigRepository(Protocol):
         a row was actually removed."""
         ...
 
-    def set_project_owner(self, project_id: ProjectId, owner_id: str) -> None:
-        """Re-point one project at a new owner — the ownership transfer (§6.5).
+    def transfer_owner_and_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        owner_id: str,
+        config: dict[str, object],
+    ) -> None:
+        """Atomically publish ownership and rewritten upload paths.
 
-        Deliberately narrow and separate from ``save_draft``: transfer is an
-        administrative act with its own durable ledger and its own audit event,
-        and folding it into the draft writer is how a routine config save ends
-        up silently reassigning a project. Raises ``UnknownProjectError`` if the
-        project does not exist."""
+        Transfer cannot save the destination paths and then update ``owner_id``
+        as two writes: a destination-codename conflict on the second statement
+        would leave the source owner's project pointing outside its sandbox.
+        Implementations update both columns in one transaction. The SQLite
+        control-plane adapter is a lazy mirror and therefore treats an absent
+        row as a no-op; the authoritative adapter raises
+        ``UnknownProjectError``.
+        """
+
         ...
 
     def create_from_template(

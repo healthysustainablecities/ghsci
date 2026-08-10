@@ -115,7 +115,9 @@ def test_the_upload_moves_into_the_destination_root(
     )
 
     bob_root = Path(user_uploads_root(deployment.storage.uploads_dir, BOB))
-    assert (bob_root / "boundary.gpkg").read_bytes() == boundary.read_bytes()
+    assert (
+        bob_root / "projects" / project_id / "boundary.gpkg"
+    ).read_bytes() == boundary.read_bytes()
     # Copied, never moved: a crash after a delete would destroy data nothing
     # else holds, and the source is reclaimed by a separate sweep.
     assert boundary.exists()
@@ -157,7 +159,7 @@ def test_both_ownership_records_agree_afterwards(
         str(r.id): r.owner_id
         for r in manager.open_control_plane().project_config.list_projects()
     }
-    assert mirrored.get(project_id) in (BOB, None)
+    assert mirrored.get(project_id) == BOB
 
 
 def test_a_retry_resumes_the_same_operation(
@@ -211,6 +213,7 @@ def test_an_interrupted_transfer_resumes_rather_than_restarting(
             ),
             ALICE,
             Path(user_uploads_root(deployment.storage.uploads_dir, BOB)),
+            project_id=project_id,
         ),
     )
     control.isolation.advance_transfer(operation.id, "uploads_copied", at=NOW)
@@ -271,6 +274,90 @@ def test_a_running_workflow_refuses_the_transfer(
 
     assert caught.value.code == "workflow_active"
     assert _owner(manager, project_id) == ALICE
+
+
+def test_a_destination_codename_collision_writes_nothing(
+    deployment: DeploymentConfig, manager: StorageManager
+) -> None:
+    """The refusal precedes the ledger, file copy and config rewrite.
+
+    Owner-scoped codenames make this ordinary: Alice and Bob may both have a
+    `turin`. Transferring Alice's row must not turn its draft into Bob paths
+    before the authoritative unique index refuses the owner update.
+    """
+
+    project_id, alice_boundary = _project_with_upload(deployment, manager, ALICE)
+    _bob_project, bob_boundary = _project_with_upload(deployment, manager, BOB)
+    bob_boundary.write_bytes(b"bob-original")
+    before = manager.open_global_backend().project_config.get_draft(
+        uuid.UUID(project_id)
+    )
+
+    with pytest.raises(TransferRefused) as caught:
+        _service(deployment, manager).transfer(
+            project_id, dst_owner_id=BOB, idempotency_key="collision-k1"
+        )
+
+    assert caught.value.code == "destination_codename_conflict"
+    assert _owner(manager, project_id) == ALICE
+    assert (
+        manager.open_global_backend().project_config.get_draft(uuid.UUID(project_id))
+        == before
+    )
+    assert alice_boundary.exists()
+    assert bob_boundary.read_bytes() == b"bob-original"
+    count = (
+        manager.open_control_plane()
+        ._con.execute(  # noqa: SLF001
+            "SELECT COUNT(*) FROM ownership_transfer_operation"
+        )
+        .fetchone()
+    )
+    assert count is not None and int(count[0]) == 0
+
+
+def test_a_collision_after_preflight_cannot_overwrite_or_rewrite(
+    deployment: DeploymentConfig,
+    manager: StorageManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The unique index is the race arbiter, after copies have been staged.
+
+    This simulates a destination project appearing immediately after the early
+    check. Its identically named upload remains untouched, and the atomic
+    authority publish rolls the source draft and owner back together.
+    """
+
+    project_id, _alice_boundary = _project_with_upload(deployment, manager, ALICE)
+    _bob_project, bob_boundary = _project_with_upload(deployment, manager, BOB)
+    bob_boundary.write_bytes(b"bob-must-survive")
+    service = _service(deployment, manager)
+    monkeypatch.setattr(
+        service, "_assert_destination_available", lambda record, owner: None
+    )
+    before = manager.open_global_backend().project_config.get_draft(
+        uuid.UUID(project_id)
+    )
+
+    with pytest.raises(TransferRefused) as caught:
+        service.transfer(
+            project_id, dst_owner_id=BOB, idempotency_key="late-collision-k1"
+        )
+
+    assert caught.value.code == "destination_codename_conflict"
+    assert _owner(manager, project_id) == ALICE
+    assert (
+        manager.open_global_backend().project_config.get_draft(uuid.UUID(project_id))
+        == before
+    )
+    assert bob_boundary.read_bytes() == b"bob-must-survive"
+    staged = (
+        Path(user_uploads_root(deployment.storage.uploads_dir, BOB))
+        / "projects"
+        / project_id
+        / "boundary.gpkg"
+    )
+    assert staged.read_bytes() == b"\x00gpkg-payload"
 
 
 def test_a_concurrent_transfer_with_a_different_key_is_refused(

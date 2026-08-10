@@ -382,16 +382,28 @@ class SqliteProjectConfigRepository:
             )
             return int(before["n"]) if before is not None else 0
 
-    def set_project_owner(self, project_id: ProjectId, owner_id: str) -> None:
-        # Mirror-only: DuckDB is authoritative for ownership, and a mirror row
-        # may legitimately not exist yet. Silence on zero rows is therefore
-        # correct here and would be a bug in the DuckDB adapter.
+    def transfer_owner_and_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        owner_id: str,
+        config: dict[str, object],
+    ) -> None:
+        """Mirror the authoritative transfer atomically; absent is a no-op."""
+
         with atomic(self._con):
-            execute(
-                self._con,
-                "UPDATE projects SET owner_id = ? WHERE id = ?",
-                (owner_id, str(project_id)),
-            )
+            record = self._project_record(project_id)
+            if record is None:
+                return
+            try:
+                execute(
+                    self._con,
+                    "UPDATE projects SET owner_id = ?, draft_config_json = ? "
+                    "WHERE id = ?",
+                    (owner_id, to_json_text(config), str(project_id)),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise codename_conflict(record.codename) from exc
 
     def save_draft(
         self,

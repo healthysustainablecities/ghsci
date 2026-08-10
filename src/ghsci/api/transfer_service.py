@@ -28,6 +28,7 @@ mid-run produces a half-ingested project.
 
 from __future__ import annotations
 
+import copy
 import shutil
 import uuid
 from datetime import UTC, datetime
@@ -35,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from ghsci.auth.audit import audit
+from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.interfaces.isolation import (
     IsolationRepository,
     TransferAsset,
@@ -94,6 +96,20 @@ class OwnershipTransferService:
                 "wait for them to finish or cancel them first",
             )
 
+    def _assert_destination_available(self, record: Any, dst_owner_id: str) -> None:
+        for catalog in (self._backend.project_config, self._mirror):
+            for candidate in catalog.list_projects():
+                if (
+                    candidate.id != record.id
+                    and candidate.owner_id == dst_owner_id
+                    and candidate.codename == record.codename
+                ):
+                    raise TransferRefused(
+                        "destination_codename_conflict",
+                        f"the destination already owns project codename "
+                        f"{record.codename!r}",
+                    )
+
     # -- the operation --------------------------------------------------
 
     def transfer(
@@ -108,6 +124,10 @@ class OwnershipTransferService:
 
         record = self._project(project_id)
         self._assert_quiescent(project_id)
+        # Before mirror rows, ledgers, directories or copied bytes. The unique
+        # index is re-checked by the atomic authoritative publish below, so a
+        # concurrent create is safe even after this early actionable refusal.
+        self._assert_destination_available(record, dst_owner_id)
         draft = self._backend.project_config.get_draft(record.id) or {}
         # ownership_transfer_operation.project_id is a real foreign key into the
         # control plane's own projects table, and that table is a LAZY mirror —
@@ -177,24 +197,54 @@ class OwnershipTransferService:
             user_uploads_root(self._uploads_dir or "", operation.dst_owner_id)
         )
         draft = self._backend.project_config.get_draft(record.id) or {}
-        moves = self._plan_moves(draft, src_owner, dst_root)
+        planned = self._plan_moves(
+            draft, src_owner, dst_root, project_id=operation.project_id
+        )
+        # The ledger is the durable path plan once any copy has happened. It
+        # also preserves destinations chosen by an older process across an
+        # upgrade. Merge rather than replace so a crash halfway through a
+        # multi-file pending step still plans the files not yet copied.
+        recorded = {
+            asset.src_path: asset.dst_path
+            for asset in self._isolation.assets_for_transfer(operation.id)
+        }
+        moves = [(src, recorded.get(src, dst)) for src, dst in planned]
+        planned_sources = {src for src, _dst in planned}
+        moves.extend(
+            (src, dst) for src, dst in recorded.items() if src not in planned_sources
+        )
 
         if state == "pending":
             self._copy_assets(operation, moves)
             state = self._advance(operation.id, "uploads_copied")
-        if state == "uploads_copied":
-            self._rewrite_draft(record, draft, moves)
-            state = self._advance(operation.id, "config_updated")
-        if state == "config_updated":
-            # DuckDB is authoritative — it moves first, so a crash after this
-            # leaves the mirror stale (repaired by the next step or a resume)
-            # rather than leaving the authority stale, which nothing repairs.
-            self._backend.project_config.set_project_owner(
-                record.id, operation.dst_owner_id
-            )
+        if state in ("uploads_copied", "config_updated"):
+            # New operations skip the unsafe historical `config_updated`
+            # boundary: authority and rewritten paths publish in one DuckDB
+            # transaction. Accepting that state here resumes operations created
+            # by an older process without restarting their copies.
+            rewritten = self._rewritten_draft(draft, moves)
+            try:
+                self._backend.project_config.transfer_owner_and_draft(
+                    record.id,
+                    owner_id=operation.dst_owner_id,
+                    config=rewritten,
+                )
+            except PreconditionFailedError as exc:
+                if exc.context.get("codename") == record.codename:
+                    raise TransferRefused(
+                        "destination_codename_conflict", str(exc)
+                    ) from exc
+                raise
+            draft = rewritten
             state = self._advance(operation.id, "duck_updated")
         if state == "duck_updated":
-            self._mirror.set_project_owner(record.id, operation.dst_owner_id)
+            # Mirror publication is the same all-or-nothing pair. It is a lazy
+            # row, but transfer ensured it exists before the operation began.
+            self._mirror.transfer_owner_and_draft(
+                record.id,
+                owner_id=operation.dst_owner_id,
+                config=draft,
+            )
             self._isolation.reassign_legacy_mappings(
                 operation.project_id,
                 dst_owner_id=operation.dst_owner_id,
@@ -223,7 +273,12 @@ class OwnershipTransferService:
         return state
 
     def _plan_moves(
-        self, draft: dict[str, Any], src_owner: str | None, dst_root: Path
+        self,
+        draft: dict[str, Any],
+        src_owner: str | None,
+        dst_root: Path,
+        *,
+        project_id: str,
     ) -> list[tuple[str, str]]:
         """(source, destination) for every referenced upload under the old root.
 
@@ -244,7 +299,12 @@ class OwnershipTransferService:
                 relative = source.resolve().relative_to(old_root)
             except ValueError:
                 continue
-            moves.append((str(source), str(dst_root / relative)))
+            # Two projects can legitimately reference the same relative upload
+            # name. A transfer must never overwrite the destination owner's
+            # existing file before ownership uniqueness is decided.
+            moves.append(
+                (str(source), str(dst_root / "projects" / project_id / relative))
+            )
         return moves
 
     def _copy_assets(
@@ -263,40 +323,35 @@ class OwnershipTransferService:
                     f"{src} is referenced by the project but does not exist",
                 )
             destination.parent.mkdir(parents=True, exist_ok=True)
-            if not (
-                destination.exists()
-                and destination.stat().st_size == source.stat().st_size
-            ):
+            source_hash = sha256_file(source)
+            if not destination.exists() or sha256_file(destination) != source_hash:
                 shutil.copy2(source, destination)
+            destination_hash = sha256_file(destination)
+            if destination_hash != source_hash:
+                raise RuntimeError(
+                    f"transfer copy verification failed for {destination}"
+                )
             self._isolation.record_asset(
                 TransferAsset(
                     operation_id=operation.id,
                     src_path=src,
                     dst_path=dst,
-                    content_sha256=sha256_file(destination),
+                    content_sha256=destination_hash,
                     copied_at=self._now(),
                 )
             )
 
-    def _rewrite_draft(
-        self, record: Any, draft: dict[str, Any], moves: list[tuple[str, str]]
-    ) -> None:
+    def _rewritten_draft(
+        self, draft: dict[str, Any], moves: list[tuple[str, str]]
+    ) -> dict[str, Any]:
+        rewritten = copy.deepcopy(draft)
         if not moves:
-            return
+            return rewritten
         replacement = dict(moves)
-        changed = False
-        for container, key, raw in iter_config_paths(draft):
+        for container, key, raw in iter_config_paths(rewritten):
             if raw in replacement:
                 container[key] = replacement[raw]
-                changed = True
-        if not changed:
-            return  # already rewritten by an earlier attempt
-        self._backend.project_config.save_draft(
-            record.id,
-            name=record.name,
-            codename=record.codename,
-            config=draft,
-        )
+        return rewritten
 
     def _verify(
         self, operation: TransferOperation, moves: list[tuple[str, str]]
@@ -318,6 +373,24 @@ class OwnershipTransferService:
                 "transfer verification failed: authoritative owner is "
                 f"{getattr(current, 'owner_id', None)!r}"
             )
+        current_draft = self._backend.project_config.get_draft(current.id) or {}
+        current_paths = {
+            raw for _container, _key, raw in iter_config_paths(current_draft)
+        }
+        missing_paths = [dst for _src, dst in moves if dst not in current_paths]
+        if missing_paths:
+            raise RuntimeError(
+                "transfer verification failed: authoritative draft does not "
+                f"reference {missing_paths!r}"
+            )
+        mirrored = self._mirror.get_project(current.id)
+        if getattr(mirrored, "owner_id", None) != operation.dst_owner_id:
+            raise RuntimeError(
+                "transfer verification failed: mirror owner is "
+                f"{getattr(mirrored, 'owner_id', None)!r}"
+            )
+        if (self._mirror.get_draft(current.id) or {}) != current_draft:
+            raise RuntimeError("transfer verification failed: mirror draft is stale")
 
 
 __all__ = ["OwnershipTransferService", "TransferRefused"]

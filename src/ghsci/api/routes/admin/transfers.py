@@ -35,6 +35,16 @@ class TransferRefusedProblem(ProblemError):
     problem_title = "Ownership transfer refused"
 
 
+class DestinationCodenameConflictProblem(ProblemError):
+    http_status = 409
+    problem_code = "destination_codename_conflict"
+    problem_title = "Destination already has this project codename"
+    problem_detail = (
+        "Rename one of the destination owner's projects before retrying the "
+        "transfer with the same idempotency key."
+    )
+
+
 class TransferTargetProblem(ProblemError):
     http_status = 400
     problem_code = "transfer_target_invalid"
@@ -129,6 +139,8 @@ def transfer_project(
             # problem document, so an unknown project id reads identically here
             # and on every project route.
             raise UnknownProjectError(str(project_id)) from exc
+        if exc.code == "destination_codename_conflict":
+            raise DestinationCodenameConflictProblem() from exc
         raise TransferRefusedProblem(exc.detail) from exc
     no_store(response)
     return TransferOut(
