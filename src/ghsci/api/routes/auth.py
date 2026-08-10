@@ -707,42 +707,58 @@ def oauth_callback(
                 repo, provider, state=state, code=code, binding_value=binding, now=now
             )
             identity = result.identity
-            invite = (
-                repo.get_invite(result.invite_id)
-                if result.invite_id is not None
-                else None
-            )
-            context = LinkContext(
-                linked_user_id=(
-                    account.user_id
-                    if (
-                        account := repo.get_oauth_account(
-                            identity.provider, identity.provider_account_id
-                        )
-                    )
-                    is not None
-                    else None
-                ),
-                user_id_by_email=(
-                    user.id
-                    if identity.email_normalized
-                    and (user := repo.get_user_by_email(identity.email_normalized))
-                    is not None
-                    else None
-                ),
-                invite=invite,
-                allowed_email_domains=tuple(runtime.settings.allowed_email_domains),
-            )
-            decision = decide(identity, context, now=now)
-            if isinstance(decision, Refuse):
-                return _oauth_failure(runtime, decision.code)
-
-            # One transaction for link / create / redeem / session.
+            # Resolve the linking decision INSIDE the write transaction. The
+            # provider round trip above deliberately holds no database lock,
+            # so every identity fact read before this BEGIN could have changed
+            # while the request was on the network (invite revoked/expired,
+            # account disabled, or another callback linked the subject).
+            #
+            # Every refusal raises: returning normally from this block would
+            # COMMIT any mutations already made. The outer OAuthFlowError
+            # handler translates the fixed slug only after rollback.
             with repo.transaction():
+                invite = (
+                    repo.get_invite(result.invite_id)
+                    if result.invite_id is not None
+                    else None
+                )
+                context = LinkContext(
+                    linked_user_id=(
+                        account.user_id
+                        if (
+                            account := repo.get_oauth_account(
+                                identity.provider, identity.provider_account_id
+                            )
+                        )
+                        is not None
+                        else None
+                    ),
+                    user_id_by_email=(
+                        existing.id
+                        if identity.email_normalized
+                        and (
+                            existing := repo.get_user_by_email(
+                                identity.email_normalized
+                            )
+                        )
+                        is not None
+                        else None
+                    ),
+                    invite=invite,
+                    allowed_email_domains=tuple(runtime.settings.allowed_email_domains),
+                )
+                decision = decide(identity, context, now=now)
+                if isinstance(decision, Refuse):
+                    raise OAuthFlowError(decision.code, decision.message)
+
                 if isinstance(decision, LoginExisting):
                     user = repo.get_user(decision.user_id)
                 elif isinstance(decision, LinkToExisting):
                     user = repo.get_user(decision.user_id)
+                    if user.status != "active":
+                        raise OAuthFlowError(
+                            "account_disabled", "This account is disabled."
+                        )
                     repo.link_oauth_account(
                         OAuthAccount(
                             provider=identity.provider,
@@ -780,10 +796,19 @@ def oauth_callback(
                     if not repo.redeem_invite(
                         decision.invite_id, accepted_user_id=user.id, at=now
                     ):
-                        return _oauth_failure(runtime, "invite_required")
+                        raise OAuthFlowError(
+                            "invite_required",
+                            "This invitation is no longer valid.",
+                        )
 
+                # Re-read after every possible link/create mutation. DTOs are
+                # immutable snapshots: a concurrent or nested status change
+                # is not reflected in the object loaded above.
+                user = repo.get_user(user.id)
                 if user.status != "active":
-                    return _oauth_failure(runtime, "account_disabled")
+                    raise OAuthFlowError(
+                        "account_disabled", "This account is disabled."
+                    )
                 repo.record_login(user.id, now)
                 target = result.next_path or "/"
                 redirect = RedirectResponse(target, status_code=302)
