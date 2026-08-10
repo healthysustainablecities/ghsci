@@ -1,4 +1,4 @@
-import { test, expect, suppressOnboarding } from './fixtures';
+import { API, apiAvailable, apiFetch, test, expect, suppressOnboarding } from './fixtures';
 
 // The path a first-time user actually walks: create → orient → configure → run.
 // Nothing covered it, which is how it came to dead-end. Creating a project used to
@@ -10,23 +10,13 @@ import { test, expect, suppressOnboarding } from './fixtures';
 // results are already `current`, which this spec neither needs nor produces. It
 // only needs the API to answer, so it guards on that alone.
 
-const API = process.env.GHSCI_E2E_API_URL ?? 'http://localhost:8000';
-
 /** Rows this spec created, torn down after. A create-flow test has to write. */
 const created: string[] = [];
-
-async function apiReachable(): Promise<boolean> {
-	try {
-		return (await fetch(`${API}/api/v1/projects`)).ok;
-	} catch {
-		return false;
-	}
-}
 
 test.describe('Creating a project', () => {
 	test.beforeEach(async ({ page }, testInfo) => {
 		testInfo.skip(
-			!(await apiReachable()),
+			!(await apiAvailable()),
 			`No API at ${API}. Start it with \`make dev\` — this spec creates a real project.`
 		);
 		await suppressOnboarding(page);
@@ -34,7 +24,7 @@ test.describe('Creating a project', () => {
 
 	test.afterAll(async () => {
 		for (const id of created) {
-			await fetch(`${API}/api/v1/projects/${id}`, { method: 'DELETE' }).catch(() => {});
+			await apiFetch(`/api/v1/projects/${id}`, { method: 'DELETE' }).catch(() => {});
 		}
 	});
 
