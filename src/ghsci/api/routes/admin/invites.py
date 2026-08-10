@@ -1,0 +1,208 @@
+"""``/api/v1/admin/invites`` — creating, listing and revoking invitations."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, EmailStr
+
+from ghsci.api.auth_dependencies import AdminDep
+from ghsci.api.auth_errors import AuthUnavailableProblem
+from ghsci.api.routes.admin._shared import (
+    DEFAULT_ADMIN_PAGE,
+    MAX_ADMIN_PAGE,
+    DomainNotAllowedProblem,
+    InviteNotFoundProblem,
+    PendingInviteProblem,
+    decode_cursor,
+    deliver_invite,
+    domain_is_allowed,
+    encode_cursor,
+    invite_url_for,
+    no_store,
+    require_recent_mfa,
+    runtime_for,
+)
+from ghsci.auth.audit import audit
+from ghsci.auth.emails import normalize_email
+from ghsci.auth.mail import DeliveryOutcome
+from ghsci.auth.passwords import hash_token, new_token
+from ghsci.auth.sessions import utcnow
+from ghsci.storage.ids import AuthInviteId
+from ghsci.storage.interfaces.identity import (
+    AuthInvite,
+    AuthStoreUnavailableError,
+    DuplicatePendingInviteError,
+    InvitePurpose,
+    UnknownInviteError,
+    UserRole,
+)
+
+router = APIRouter()
+
+
+class InviteCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    role: UserRole = "member"
+    purpose: InvitePurpose = "invite"
+
+
+class InviteOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    email: str
+    role: str
+    purpose: str
+    created_at: datetime
+    expires_at: datetime
+    accepted_at: datetime | None
+    revoked_at: datetime | None
+
+
+class InvitePage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[InviteOut]
+    #: Opaque continuation. Absent when this is the last page.
+    next_cursor: str | None = None
+
+
+class InviteCreated(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    #: ALWAYS returned, whatever delivery did. The invite exists either way,
+    #: and withholding the URL after a failed send would leave the
+    #: administrator with an invite they cannot pass on.
+    invite_url: str
+    #: `manual` — nothing was sent, hand it over yourself. `sent` — delivered.
+    #: `failed` — the invite EXISTS and delivery did not; use the URL.
+    delivery: DeliveryOutcome
+    expires_at: datetime
+
+
+def _out(invite: AuthInvite) -> InviteOut:
+    return InviteOut(
+        id=invite.id,
+        email=invite.email_normalized,
+        role=invite.role,
+        purpose=invite.purpose,
+        created_at=invite.created_at,
+        expires_at=invite.expires_at,
+        accepted_at=invite.accepted_at,
+        revoked_at=invite.revoked_at,
+    )
+
+
+@router.post("/invites", status_code=201, response_model=InviteCreated)
+def create_invite(
+    body: InviteCreate, request: Request, response: Response, admin: AdminDep
+) -> InviteCreated:
+    require_recent_mfa(request, admin)
+    runtime = runtime_for(request)
+    now = utcnow()
+
+    email = normalize_email(body.email)
+    if not domain_is_allowed(runtime, email):
+        raise DomainNotAllowedProblem()
+    raw = new_token()
+    try:
+        with runtime.store.repository() as repo:
+            invite = repo.create_invite(
+                invite_id=AuthInviteId(uuid.uuid4()),
+                email_normalized=email,
+                token_hash=hash_token(raw),
+                role=body.role,
+                purpose=body.purpose,
+                invited_by=admin.user.id,
+                created_at=now,
+                expires_at=now + timedelta(seconds=runtime.settings.invite_ttl_s),
+            )
+    except DuplicatePendingInviteError as exc:
+        raise PendingInviteProblem() from exc
+    except AuthStoreUnavailableError as exc:
+        raise AuthUnavailableProblem() from exc
+    audit(
+        "admin.invite.create",
+        request=request,
+        actor_id=str(admin.user.id),
+        target_id=str(invite.id),
+        target_email=email,
+        role=body.role,
+        purpose=body.purpose,
+    )
+    # AFTER the invite has committed, and after its own audit record. Delivery
+    # is a separate act with a separate outcome: an invite that exists but was
+    # not delivered is a normal, recoverable state, and rolling the creation
+    # back because a mail server was down would be the wrong repair.
+    invite_url = invite_url_for(request, raw)
+    delivery = deliver_invite(
+        runtime, request, email, invite_url, body.purpose, invite.expires_at
+    )
+    no_store(response)
+    return InviteCreated(
+        id=invite.id,
+        invite_url=invite_url,
+        expires_at=invite.expires_at,
+        delivery=delivery,
+    )
+
+
+@router.get("/invites", response_model=InvitePage)
+def list_invites(
+    request: Request,
+    response: Response,
+    admin: AdminDep,
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_ADMIN_PAGE)] = DEFAULT_ADMIN_PAGE,
+) -> InvitePage:
+    """Newest first, keyset-paged on ``(created_at, id)``.
+
+    Paged for the same reason the access-request queue is, only more so:
+    reissuing is revoke-and-create, so one address accumulates a row per
+    attempt and this table outgrows the user table it describes.
+    """
+
+    runtime = runtime_for(request)
+    after = decode_cursor(cursor)
+    with runtime.store.repository() as repo:
+        # One extra row answers "is there a next page" without a second query.
+        invites = repo.list_invites(after=after, limit=limit + 1)
+    has_more = len(invites) > limit
+    invites = invites[:limit]
+    no_store(response)
+    return InvitePage(
+        items=[_out(invite) for invite in invites],
+        next_cursor=(
+            encode_cursor(invites[-1].created_at, str(invites[-1].id))
+            if has_more and invites
+            else None
+        ),
+    )
+
+
+@router.delete("/invites/{invite_id}", status_code=204)
+def revoke_invite(
+    invite_id: uuid.UUID, request: Request, response: Response, admin: AdminDep
+) -> Response:
+    runtime = runtime_for(request)
+    try:
+        with runtime.store.repository() as repo:
+            repo.revoke_invite(AuthInviteId(invite_id), utcnow())
+    except UnknownInviteError as exc:
+        raise InviteNotFoundProblem() from exc
+    audit(
+        "admin.invite.revoke",
+        request=request,
+        actor_id=str(admin.user.id),
+        target_id=str(invite_id),
+    )
+    no_store(response)
+    response.status_code = 204
+    return response

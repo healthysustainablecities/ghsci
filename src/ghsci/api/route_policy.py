@@ -121,6 +121,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/admin/access-requests/{request_id}/invite", RoutePolicy.ADMIN),
     ("PATCH", "/api/v1/admin/access-requests/{request_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/users/{user_id}/projects", RoutePolicy.ADMIN),
     ("PATCH", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
     ("DELETE", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/user-deletions/{operation_id}", RoutePolicy.ADMIN),
@@ -139,6 +140,14 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/incidents/{incident_id}", RoutePolicy.INDIRECT_OWNER),
     ("GET", "/api/v1/projects", RoutePolicy.AUTHENTICATED),
     ("DELETE", "/api/v1/projects/{project_id}", RoutePolicy.PROJECT_WRITE),
+    # The operation outlives the project, so there is no owner row left to
+    # resolve — `requested_by` on the ledger row is the check, in the handler.
+    ("GET", "/api/v1/project-deletions/{operation_id}", RoutePolicy.AUTHENTICATED),
+    (
+        "POST",
+        "/api/v1/project-deletions/{operation_id}/resume",
+        RoutePolicy.AUTHENTICATED,
+    ),
     ("GET", "/api/v1/projects/{project_id}/analysis/state", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/assets", RoutePolicy.PROJECT_READ),
     (

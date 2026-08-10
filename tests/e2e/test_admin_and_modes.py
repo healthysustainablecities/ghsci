@@ -101,13 +101,20 @@ def test_admin_can_invite_and_list_users(
 
     users = enforced_admin_client.get("/api/v1/admin/users")
     assert users.status_code == 200
-    assert any(u["email"] == "boss@x.it" for u in users.json())
+    page = users.json()
+    assert any(u["email"] == "boss@x.it" for u in page["items"])
+    # An administrator who signed in and enrolled reads as TOTP-confirmed: a
+    # promoted account that has NOT enrolled cannot use any admin route, and
+    # without this field the two look identical in the table.
+    assert all(u["totp_confirmed"] for u in page["items"] if u["role"] == "admin")
+    # One page held everything, so there is nothing to continue to.
+    assert page["next_cursor"] is None
 
 
 def test_last_active_admin_cannot_be_demoted_or_disabled(
     enforced_admin_client: TestClient,
 ) -> None:
-    users = enforced_admin_client.get("/api/v1/admin/users").json()
+    users = enforced_admin_client.get("/api/v1/admin/users").json()["items"]
     admin_id = next(u["id"] for u in users if u["email"] == "boss@x.it")
 
     demote = enforced_admin_client.patch(

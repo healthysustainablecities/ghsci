@@ -51,8 +51,9 @@ MAX_ATTEMPTS = 8
 _BACKOFF_BASE_SECONDS = 2.0
 _BACKOFF_CAP_SECONDS = 300.0
 #: A blocked operation is waiting on someone else's work, so it polls slowly
-#: and — unlike a failure — does not consume its retry budget.
-_BLOCKED_POLL_SECONDS = 30.0
+#: and — unlike a failure — does not consume its retry budget. Shared with
+#: account deletion: two names for the same wait diverged silently once already.
+BLOCKED_POLL_SECONDS = 30.0
 
 #: Errors served to an admin UI, so a bounded summary, never a traceback.
 _MAX_ERROR_CHARS = 500
@@ -109,13 +110,19 @@ class ProjectDeletionService:
 
     # -- front doors ----------------------------------------------------
 
-    def request_deletion(self, project_id: str) -> ProjectDeletionOperation:
+    def request_deletion(
+        self, project_id: str, *, requested_by: str | None = None
+    ) -> ProjectDeletionOperation:
         """Create or reuse the operation for ``project_id``. Returns immediately.
 
         The idempotency key is derived from the project, not supplied by the
         caller: there is only ever one meaningful deletion of a given project,
         so a retried ``DELETE`` must find that one rather than open a second
         ledger over the same files.
+
+        ``requested_by`` is recorded so the status resource can still be
+        authorized once the project it names is gone. A reused operation keeps
+        the original requester — the second caller did not start this.
         """
 
         now = self._now()
@@ -124,10 +131,52 @@ class ProjectDeletionService:
                 id=str(uuid.uuid4()),
                 project_id=project_id,
                 idempotency_key=f"project-deletion:{project_id}",
+                requested_by=requested_by,
                 created_at=now,
                 updated_at=now,
             )
         )
+
+    def request_and_start(
+        self, project_id: str, *, requested_by: str | None = None
+    ) -> ProjectDeletionOperation:
+        """Open the operation and advance it exactly ONE stage — the online path.
+
+        That one stage is ``global_records``, which destroys the authoritative
+        DuckDB row. So by the time this returns the project is gone from every
+        list and every lookup 404s, which is what an interactive caller asked
+        for; the multi-gigabyte ``rmtree`` and the mirror cleanup follow on the
+        reconciler, where minutes of work belong.
+
+        The same shape as the account freeze: synchronous, immediately
+        effective, and destructive on its own — with the rest durable.
+        """
+
+        operation = self.request_deletion(project_id, requested_by=requested_by)
+        if operation.is_terminal or operation.stage != "pending":
+            # A repeat DELETE. The first one already opened this and moved it
+            # on; advancing again here would race the reconciler for no gain.
+            return operation
+        token = str(uuid.uuid4())
+        if not self._ledger.claim(
+            operation.id, token=token, boot_id=self._boot_id, now=self._now()
+        ):
+            # The reconciler got there first. Nothing to do but report it.
+            return self._reload(operation)
+        try:
+            self.advance_once(operation, token=token)
+        finally:
+            self._ledger.release(operation.id, token=token)
+        return self._reload(operation)
+
+    def get_operation(self, operation_id: str) -> ProjectDeletionOperation | None:
+        return self._ledger.get_deletion(operation_id)
+
+    def reopen(self, operation_id: str) -> bool:
+        """Clear a terminal failure. Safe to replay from the first stage
+        because every primitive treats an absent target as success."""
+
+        return self._ledger.reopen_deletion(operation_id, at=self._now())
 
     def run_to_completion(
         self, project_id: str, *, max_passes: int = 100
@@ -239,7 +288,7 @@ class ProjectDeletionService:
             self._ledger.park(
                 operation.id,
                 message=message,
-                next_attempt_at=now + timedelta(seconds=_BLOCKED_POLL_SECONDS),
+                next_attempt_at=now + timedelta(seconds=BLOCKED_POLL_SECONDS),
                 at=now,
             )
             return

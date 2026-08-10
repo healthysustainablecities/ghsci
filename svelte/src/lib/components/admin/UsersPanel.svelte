@@ -1,16 +1,17 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { formatDateTime } from '$lib/admin/datetime';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import { formatDateTime } from '$lib/utils';
 	import UserDeletionProgress from '$lib/components/admin/UserDeletionProgress.svelte';
+	import UserProjects from '$lib/components/admin/UserProjects.svelte';
 
-	// Users, and the three things an administrator does to them: enable/disable,
-	// promote/demote, and close the account.
+	// Users, and the four things an administrator does to them: enable/disable,
+	// promote/demote, move their projects to somebody else, and close the account.
 	//
 	// Every guard here is a COURTESY. The server refuses a non-admin, the last
 	// active administrator and self-deletion regardless of what this renders —
@@ -22,28 +23,39 @@
 		display_name: string | null;
 		role: string;
 		status: string;
+		created_at: string;
 		last_login_at: string | null;
+		totp_confirmed: boolean;
 	};
 
 	let users = $state<UserRow[]>([]);
+	let cursor = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
+	//: Which row has its project list open. One at a time: the list is a query
+	//: per user, and an administrator is looking at one account, not all of them.
+	let expanded = $state<string | null>(null);
 
 	// Closing an account has no undo, so it takes a typed confirmation of the
 	// address: a row in a table is not something anybody can sanity-check.
 	let confirmOpen = $state(false);
 	let target = $state<UserRow | null>(null);
-	// Operations to follow. Kept after completion — the status resource outlives
-	// the account, and whoever pressed the button should see it finish.
+	// Deletions to follow. Finished ones are dropped after they report `done`:
+	// the operation outlives the account, but a card that says "Deleted" forever
+	// just accumulates down the page over a long administration session.
 	let operations = $state<string[]>([]);
 
-	export async function load() {
-		const { data, error: err } = await api.GET('/api/v1/admin/users');
+	export async function load(append = false) {
+		const { data, error: err } = await api.GET('/api/v1/admin/users', {
+			params: { query: (append && cursor ? { cursor } : {}) as never }
+		});
 		if (err) {
 			error = problemMessage(err, 'Could not load users.');
 			return;
 		}
-		users = (data ?? []) as UserRow[];
+		const page = data as { items: UserRow[]; next_cursor: string | null };
+		users = append ? [...users, ...page.items] : page.items;
+		cursor = page.next_cursor;
 	}
 
 	$effect(() => {
@@ -92,12 +104,20 @@
 		toast.success(`Deleting ${user.email}. This cannot be undone or cancelled.`);
 		await load();
 	}
+
+	async function finished(operationId: string) {
+		operations = operations.filter((id) => id !== operationId);
+		await load();
+	}
 </script>
 
 <section class="space-y-4">
 	<div class="flex items-baseline justify-between">
 		<h2 class="text-lg font-medium">Users</h2>
-		<span class="text-muted-foreground text-xs">{users.length} total</span>
+		<span class="text-muted-foreground text-xs">
+			{users.length}
+			{cursor ? 'loaded' : 'total'}
+		</span>
 	</div>
 
 	{#if error}
@@ -105,7 +125,7 @@
 	{/if}
 
 	{#each operations as operationId (operationId)}
-		<UserDeletionProgress {operationId} onfinished={load} />
+		<UserDeletionProgress {operationId} onfinished={() => finished(operationId)} />
 	{/each}
 
 	<div class="overflow-x-auto rounded-md border">
@@ -129,7 +149,15 @@
 								<span class="text-muted-foreground ml-1 text-xs">(you)</span>
 							{/if}
 						</td>
-						<td class="px-3 py-2 capitalize">{user.role}</td>
+						<td class="px-3 py-2">
+							<span class="capitalize">{user.role}</span>
+							{#if user.role === 'admin' && !user.totp_confirmed}
+								<!-- Not decoration. An administrator without confirmed TOTP is
+									 refused by `require_admin` on every admin route, so this row
+									 looks like a working administrator and is not one. -->
+								<span class="text-destructive ml-1 text-xs">no TOTP</span>
+							{/if}
+						</td>
 						<td class="px-3 py-2">
 							<span
 								class={user.status === 'active' ? 'capitalize' : 'text-muted-foreground capitalize'}
@@ -142,6 +170,15 @@
 						</td>
 						<td class="px-3 py-2">
 							<div class="flex justify-end gap-1">
+								<Button
+									variant="ghost"
+									size="sm"
+									class="text-muted-foreground"
+									aria-expanded={expanded === user.id}
+									onclick={() => (expanded = expanded === user.id ? null : user.id)}
+								>
+									Projects
+								</Button>
 								<Button
 									variant="outline"
 									size="sm"
@@ -171,10 +208,25 @@
 							</div>
 						</td>
 					</tr>
+					{#if expanded === user.id}
+						<tr class="bg-muted/30 border-t">
+							<td colspan="5" class="px-3 py-3">
+								<UserProjects
+									userId={user.id}
+									email={user.email}
+									candidates={users.filter((u) => u.id !== user.id && u.status === 'active')}
+								/>
+							</td>
+						</tr>
+					{/if}
 				{/each}
 			</tbody>
 		</table>
 	</div>
+
+	{#if cursor}
+		<Button variant="outline" size="sm" onclick={() => load(true)}>Load more</Button>
+	{/if}
 </section>
 
 <ConfirmDialog

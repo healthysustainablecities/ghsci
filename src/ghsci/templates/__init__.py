@@ -25,6 +25,7 @@ rather than at the first instantiation.
 from __future__ import annotations
 
 import re
+from functools import cached_property
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -73,13 +74,18 @@ class ProjectTemplate(BaseModel):
     estimated_runtime_minutes: int = Field(gt=0)
     estimated_storage_gb: float = Field(gt=0)
 
-    @property
+    @cached_property
     def config_hash(self) -> str:
         """Hash of the template BEFORE personalization.
 
         The instantiated project's config differs by name and codename, so this
         is not the created project's own hash — that one is recorded when its
         first snapshot is frozen.
+
+        Cached because the model is frozen and the catalog is module-level
+        constants: as a plain property this serialized and digested the whole
+        config twice per request — once for the summary, once for the ETag — on
+        a PUBLIC unauthenticated endpoint.
         """
 
         return canonical_digest(self.config.model_dump(mode="json", by_alias=True))

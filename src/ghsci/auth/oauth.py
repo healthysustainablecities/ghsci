@@ -39,6 +39,7 @@ from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from joserfc import jwt
 from joserfc.jwk import KeySet
 
+from ghsci.auth.emails import normalize_email
 from ghsci.auth.errors import AuthError
 from ghsci.auth.linking import ProviderIdentity
 from ghsci.auth.passwords import hash_token, hmac_value, new_token
@@ -364,7 +365,7 @@ class OAuthService:
             provider=meta.name,
             provider_account_id=str(subject),
             email_normalized=(
-                str(email).strip().lower() if email and verified else None
+                normalize_email(str(email)) if email and verified else None
             ),
             display_name=claims.get("name"),
         )
@@ -399,7 +400,7 @@ class OAuthService:
                     and entry.get("verified")
                     and entry.get("email")
                 ):
-                    verified_primary = str(entry["email"]).strip().lower()
+                    verified_primary = normalize_email(str(entry["email"]))
                     break
         return ProviderIdentity(
             provider=meta.name,

@@ -298,3 +298,35 @@ def test_an_unknown_project_is_refused(
         )
 
     assert caught.value.code == "project_not_found"
+
+
+def test_an_owner_with_an_inflight_transfer_is_found_in_either_direction(
+    deployment: DeploymentConfig, manager: StorageManager
+) -> None:
+    """Account deletion asks "is a transfer involving this owner in flight?",
+    and both directions matter: a transfer INTO a user hands them a project
+    moments before the account that owns it disappears.
+
+    One query on the transfer ledger, not a scan of every project asking
+    whether it has one — the cost belongs to the transfers there are, which is
+    nearly always none, rather than to the size of the installation.
+    """
+
+    project_id, _ = _project_with_upload(deployment, manager, ALICE)
+    control = manager.open_control_plane()
+    isolation = control.isolation
+    assert isolation.active_transfer_for_owner(ALICE) is None
+
+    _service(deployment, manager).transfer(
+        project_id, dst_owner_id=BOB, idempotency_key="k1"
+    )
+    # Completed transfers are terminal and must not keep refusing deletions.
+    assert isolation.active_transfer_for_owner(ALICE) is None
+    assert isolation.active_transfer_for_owner(BOB) is None
+
+    operation = _only_operation(control)
+    isolation.advance_transfer(operation, "mirrored", at=NOW)
+
+    assert isolation.active_transfer_for_owner(ALICE) is not None
+    assert isolation.active_transfer_for_owner(BOB) is not None
+    assert isolation.active_transfer_for_owner(str(uuid.uuid4())) is None

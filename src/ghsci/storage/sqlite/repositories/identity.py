@@ -152,10 +152,27 @@ class SqliteIdentityRepository:
         )
         return None if row is None else _to_user(row)
 
-    def list_users(self) -> list[AuthUser]:
+    def list_users(
+        self, *, after: tuple[datetime, str] | None = None, limit: int | None = None
+    ) -> list[AuthUser]:
+        """Newest first, keyset-paged on ``(created_at, id)``.
+
+        Same shape as the access-request queue, and for the same reason: the id
+        breaks ties two rows can share, and an offset cursor would skip or
+        repeat as accounts are created and deleted under the reader.
+
+        ``limit=None`` means every row, which is what the offline ownership
+        audit wants and what no HTTP route may ask for. The cap belongs to the
+        route: a repository that silently truncated would make the audit wrong
+        without ever saying so.
+        """
+
+        where, params = _keyset_before(after)
         rows = fetch_all(
             self._con,
-            f"SELECT {_USER_COLUMNS} FROM auth_user ORDER BY created_at DESC, id",
+            f"SELECT {_USER_COLUMNS} FROM auth_user {where} "
+            f"ORDER BY created_at DESC, id DESC{_limit_clause(limit)}",
+            tuple(params if limit is None else [*params, limit]),
         )
         return [_to_user(row) for row in rows]
 
@@ -311,10 +328,22 @@ class SqliteIdentityRepository:
             raise UnknownInviteError(str(invite_id))
         return _to_invite(row)
 
-    def list_invites(self) -> list[AuthInvite]:
+    def list_invites(
+        self, *, after: tuple[datetime, str] | None = None, limit: int | None = None
+    ) -> list[AuthInvite]:
+        """Newest first, keyset-paged on ``(created_at, id)``.
+
+        Reissuing is revoke-and-create, so one address accumulates a row per
+        attempt — this list grows faster than the user list it describes, which
+        is exactly why the route that serves it cannot be unbounded.
+        """
+
+        where, params = _keyset_before(after)
         rows = fetch_all(
             self._con,
-            f"SELECT {_INVITE_COLUMNS} FROM auth_invite ORDER BY created_at DESC, id",
+            f"SELECT {_INVITE_COLUMNS} FROM auth_invite {where} "
+            f"ORDER BY created_at DESC, id DESC{_limit_clause(limit)}",
+            tuple(params if limit is None else [*params, limit]),
         )
         return [_to_invite(row) for row in rows]
 
@@ -1376,3 +1405,23 @@ def _to_invite_flow(row: sqlite3.Row) -> InviteFlow:
         expires_at=require_timestamp(row["expires_at"], column="expires_at"),
         consumed_at=from_timestamp_text(row["consumed_at"]),
     )
+
+
+def _keyset_before(
+    after: tuple[datetime, str] | None,
+) -> tuple[str, list[object]]:
+    """The WHERE clause for a newest-first keyset page.
+
+    ``<`` because these lists descend: the cursor names the last row of the
+    page just served, so the next page is everything strictly older. The id is
+    in the comparison because two rows can share a timestamp, and a cursor that
+    ignored the tie would drop or repeat one of them.
+    """
+
+    if after is None:
+        return "", []
+    return "WHERE (created_at, id) < (?, ?)", [to_timestamp_text(after[0]), after[1]]
+
+
+def _limit_clause(limit: int | None) -> str:
+    return "" if limit is None else " LIMIT ?"

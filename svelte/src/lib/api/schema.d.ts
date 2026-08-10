@@ -273,7 +273,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Invites */
+        /**
+         * List Invites
+         * @description Newest first, keyset-paged on ``(created_at, id)``.
+         *
+         *     Paged for the same reason the access-request queue is, only more so:
+         *     reissuing is revoke-and-create, so one address accumulates a row per
+         *     attempt and this table outgrows the user table it describes.
+         */
         get: operations["list_invites_api_v1_admin_invites_get"];
         put?: never;
         /** Create Invite */
@@ -308,8 +315,33 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Users */
+        /**
+         * List Users
+         * @description Newest first, keyset-paged on ``(created_at, id)`` — the same shape as
+         *     the invitation and access-request lists, so all three page alike.
+         */
         get: operations["list_users_api_v1_admin_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{user_id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List User Projects
+         * @description What this account owns — what an administrator needs before choosing
+         *     between transferring the projects out and deleting them with the account.
+         */
+        get: operations["list_user_projects_api_v1_admin_users__user_id__projects_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -806,23 +838,25 @@ export interface paths {
         /**
          * Delete Project
          * @description Delete a project and ALL its state — global rows (snapshots/runs/tasks),
-         *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
+         *     the per-project spatial DB, and on-disk artifacts. **Irreversible, and once
+         *     started, uncancellable.**
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
-         *     is running or another process owns the project's database.
+         *     ``202`` with an operation to follow, ``404`` if the project is unknown,
+         *     ``409`` if a workflow is running or another process owns the project's
+         *     database. Both refusals are answered *before* a ledger row exists, so the
+         *     interactive caller still gets its interactive answer.
+         *
+         *     202 rather than 204 for the same reason account deletion is: the work spans
+         *     DuckDB, the filesystem and the control plane, it is recorded in a durable
+         *     ledger, and it survives a restart. A 204 claimed the whole thing had
+         *     finished when the caller's connection happened to outlive it — and gave a
+         *     deletion that *did* stop half-way no surface at all to see or resume from.
+         *     ``GET /api/v1/project-deletions/{operation_id}`` is that surface.
          *
          *     No fixture is protected any more: a project instantiated from a template is an
          *     ordinary user-owned project, and must be as deletable as any other. The
          *     protected-fixture guard existed only because the server seeded and reconciled a
          *     shared row it then had to defend from its own users.
-         *
-         *     The work runs through ``ProjectDeletionService``, so every stage is recorded
-         *     in a durable ledger: a crash after the authoritative row is gone — the point
-         *     past which nothing is left to enumerate the remaining files from — resumes
-         *     from the ledger instead of orphaning the project database and artifacts
-         *     forever. The response stays synchronous because this is an interactive
-         *     delete and the caller wants the 404/409 answer, not a handle to poll; the
-         *     durability is underneath it either way.
          */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
@@ -933,6 +967,52 @@ export interface paths {
         get: operations["get_snapshot_api_v1_projects__project_id__snapshots__snapshot_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/project-deletions/{operation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Deletion
+         * @description Follow a project deletion. Readable AFTER the project is gone — that is
+         *     the whole reason the ledger exists.
+         */
+        get: operations["get_project_deletion_api_v1_project_deletions__operation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/project-deletions/{operation_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Project Deletion
+         * @description Clear a terminal failure so the reconciler picks it up again.
+         *
+         *     Deliberately explicit: a `terminal` error stopped retrying because
+         *     something needs a human — a permanent EACCES does not fix itself, and
+         *     retrying it forever hides it. Replaying from the first stage is safe
+         *     because every deletion primitive treats an absent target as success.
+         */
+        post: operations["resume_project_deletion_api_v1_project_deletions__operation_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2539,6 +2619,11 @@ export interface components {
             /** Purpose */
             purpose: string;
             /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
              * Expires At
              * Format: date-time
              */
@@ -2547,6 +2632,13 @@ export interface components {
             accepted_at: string | null;
             /** Revoked At */
             revoked_at: string | null;
+        };
+        /** InvitePage */
+        InvitePage: {
+            /** Items */
+            items: components["schemas"]["InviteOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** LastRun */
         LastRun: {
@@ -2641,6 +2733,19 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /**
+         * OwnedProject
+         * @description One project this account owns, for the per-user list an administrator
+         *     reads before deciding between transfer and deletion.
+         */
+        OwnedProject: {
+            /** Id */
+            id: string;
+            /** Codename */
+            codename: string;
+            /** Name */
+            name: string;
         };
         /** PageEnvelope[IncidentResponse] */
         PageEnvelope_IncidentResponse_: {
@@ -2775,6 +2880,28 @@ export interface components {
             expires_at: string;
             /** Existing Account */
             existing_account: boolean;
+        };
+        /**
+         * ProjectDeletionOut
+         * @description What the caller of ``DELETE /projects/{id}`` gets, and what polling
+         *     returns. Deliberately the same fields as ``UserDeletionOut``.
+         */
+        ProjectDeletionOut: {
+            /** Operation Id */
+            operation_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Status */
+            status: string;
+            /** Error Category */
+            error_category?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Cancellable
+             * @default false
+             */
+            cancellable: boolean;
         };
         /**
          * ProjectSummary
@@ -3245,6 +3372,13 @@ export interface components {
              */
             cancellable: boolean;
         };
+        /** UserPage */
+        UserPage: {
+            /** Items */
+            items: components["schemas"]["ghsci__api__routes__admin__users__UserOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** UserPatch */
         UserPatch: {
             /** Role */
@@ -3289,7 +3423,7 @@ export interface components {
             phases?: components["schemas"]["PhaseSummary"][];
         };
         /** UserOut */
-        ghsci__api__routes__admin__UserOut: {
+        ghsci__api__routes__admin__users__UserOut: {
             /**
              * Id
              * Format: uuid
@@ -3310,6 +3444,11 @@ export interface components {
             created_at: string;
             /** Last Login At */
             last_login_at: string | null;
+            /**
+             * Totp Confirmed
+             * @default false
+             */
+            totp_confirmed: boolean;
         };
         /** UserOut */
         ghsci__api__routes__auth__UserOut: {
@@ -3684,7 +3823,10 @@ export interface operations {
     };
     list_invites_api_v1_admin_invites_get: {
         parameters: {
-            query?: never;
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3697,7 +3839,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InviteOut"][];
+                    "application/json": components["schemas"]["InvitePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3766,7 +3917,10 @@ export interface operations {
     };
     list_users_api_v1_admin_users_get: {
         parameters: {
-            query?: never;
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3779,7 +3933,47 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ghsci__api__routes__admin__UserOut"][];
+                    "application/json": components["schemas"]["UserPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_user_projects_api_v1_admin_users__user_id__projects_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedProject"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3840,7 +4034,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ghsci__api__routes__admin__UserOut"];
+                    "application/json": components["schemas"]["ghsci__api__routes__admin__users__UserOut"];
                 };
             };
             /** @description Validation Error */
@@ -4443,11 +4637,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            204: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ProjectDeletionOut"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -4604,6 +4800,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_deletion_api_v1_project_deletions__operation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDeletionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_project_deletion_api_v1_project_deletions__operation_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDeletionOut"];
                 };
             };
             /** @description Validation Error */

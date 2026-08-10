@@ -32,6 +32,7 @@ from ghsci.templates.preview import (
     PREVIEW_WIDTH,
     RENDERER_VERSION,
     PreviewManifest,
+    forget_previews,
     manifest_path,
     preview_drift,
     render_region_svg,
@@ -90,6 +91,10 @@ def build(template: ProjectTemplate) -> Path:
         json.dumps(manifest.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+    # The loaders cache: packaged assets do not change under a running API, but
+    # they do change under this. `--check` in the same process must read what
+    # was just written, not what was there when it started.
+    forget_previews()
     return target
 
 

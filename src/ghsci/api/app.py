@@ -90,6 +90,7 @@ from ghsci.api.routes.incidents import (
 from ghsci.api.routes.indicator_results import router as indicator_results_router
 from ghsci.api.routes.indicators import router as indicators_router
 from ghsci.api.routes.layers import router as layers_router
+from ghsci.api.routes.project_deletions import router as project_deletions_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
@@ -511,6 +512,9 @@ def create_app(
     # decorator rather than inheriting one from the mount.
     app.include_router(templates_router)
     app.include_router(projects_router, dependencies=protected)
+    # NOT project_scoped: the operation outlives the project, so there is no
+    # owner row left to resolve. `requested_by` on the ledger is the check.
+    app.include_router(project_deletions_router, dependencies=protected)
     app.include_router(regions_router, dependencies=protected)
     app.include_router(project_regions_router, dependencies=project_scoped)
     app.include_router(run_incidents_router, dependencies=run_scoped)

@@ -171,6 +171,18 @@ class SqliteIsolationRepository:
         )
         return None if row is None else _to_operation(row)
 
+    def active_transfer_for_owner(self, owner_id: str) -> TransferOperation | None:
+        placeholders = ",".join(["?"] * len(_NON_TERMINAL))
+        row = fetch_one(
+            self._con,
+            f"SELECT {_OPERATION_COLUMNS} FROM ownership_transfer_operation "
+            f"WHERE (src_owner_id = ? OR dst_owner_id = ?) "
+            f"AND state IN ({placeholders}) "
+            "ORDER BY created_at DESC",
+            (owner_id, owner_id, *_NON_TERMINAL),
+        )
+        return None if row is None else _to_operation(row)
+
     def advance_transfer(
         self, operation_id: str, state: TransferState, *, at: datetime
     ) -> None:
