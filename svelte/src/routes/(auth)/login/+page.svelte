@@ -35,6 +35,10 @@
 	// tell everybody else what this is and how to get one. `panel` is which of
 	// the two the visitor is looking at.
 	let panel = $state<'sign-in' | 'request-access'>('sign-in');
+	// The card's two modes. A visitor either signs in / asks for access, or looks
+	// at the worked example — never both at once, which is what made this a
+	// two-column page competing with itself.
+	let view = $state<'auth' | 'template'>('auth');
 
 	// Arriving already mid-challenge — e.g. straight from accepting an invite,
 	// which leaves a pending_mfa session in the cookie jar. Skip the password
@@ -106,170 +110,162 @@
 	}
 </script>
 
-<div class="mx-auto grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
-	<!-- What this is, and what it would produce. A logged-out visitor can read
-		 the whole of this side and inspect a template; running one is what needs
-		 an account. -->
-	<section class="space-y-5">
-		<div class="space-y-2">
-			<h1
-				class="bg-gradient-to-r from-emerald-400 via-teal-500 to-indigo-500 bg-clip-text text-3xl font-black tracking-tight text-transparent"
-			>
-				GHSCI
-			</h1>
-			<p class="text-base font-medium">Global Healthy &amp; Sustainable City Indicators</p>
-			<p class="text-muted-foreground max-w-prose text-sm leading-relaxed">
-				Measure walkability, transit access and population exposure for a city, from published
-				boundaries, open population rasters and GTFS feeds. Projects are private to the account that
-				creates them.
-			</p>
-		</div>
+<!-- The ordinary auth-page shape: one centred column, one card. A logged-out
+	 visitor has exactly two things to do — sign in (or ask to), or look at what
+	 this produces — so the card has two modes rather than the page having two
+	 columns. -->
+<div class="mx-auto w-full max-w-md space-y-6">
+	<div class="space-y-1 text-center">
+		<h1 class="text-2xl font-bold tracking-tight">GHSCI</h1>
+		<p class="text-muted-foreground text-sm">Global Healthy &amp; Sustainable City Indicators</p>
+	</div>
 
-		<div class="border-primary/30 bg-primary/[0.04] rounded-xl border px-4 py-3">
-			<p class="text-sm font-medium">This deployment is invitation-only</p>
-			<p class="text-muted-foreground mt-0.5 text-sm">
-				You need an account to run an analysis. If you do not have one, you can ask for access — an
-				administrator reviews every request.
-			</p>
-		</div>
-
-		<TemplateShowcase />
-	</section>
-
-	<!-- First on a phone, second on a wide screen. Stacked, the pitch is a long
-		 scroll, and somebody who already has an account should not have to read
-		 it to find the form. `order-first` only until the grid kicks in. -->
-	<section
-		class="bg-card order-first space-y-5 rounded-2xl border p-5 shadow-sm lg:order-none lg:sticky lg:top-6"
-	>
-		{#if step === 'password'}
-			<div class="flex gap-1 text-sm" role="tablist" aria-label="Sign in or request access">
-				<button
-					type="button"
-					role="tab"
-					aria-selected={panel === 'sign-in'}
-					class={panel === 'sign-in'
-						? 'bg-muted rounded-md px-3 py-1.5 font-medium'
-						: 'text-muted-foreground hover:text-foreground rounded-md px-3 py-1.5'}
-					onclick={() => (panel = 'sign-in')}
-				>
-					Sign in
-				</button>
-				<button
-					type="button"
-					role="tab"
-					aria-selected={panel === 'request-access'}
-					class={panel === 'request-access'
-						? 'bg-muted rounded-md px-3 py-1.5 font-medium'
-						: 'text-muted-foreground hover:text-foreground rounded-md px-3 py-1.5'}
-					onclick={() => (panel = 'request-access')}
-				>
-					Request access
-				</button>
-			</div>
-		{/if}
-
-		{#if error}
-			<InlineMessage variant="error" title={error} />
-		{/if}
-
-		{#if step === 'password' && panel === 'request-access'}
-			<RequestAccessForm />
-		{:else if step === 'password'}
-			<form class="space-y-4" onsubmit={submitPassword}>
-				<div class="space-y-2">
-					<Label for="email">Email</Label>
-					<Input id="email" type="email" bind:value={email} autocomplete="username" required />
-				</div>
-				<div class="space-y-2">
-					<Label for="password">Password</Label>
-					<Input
-						id="password"
-						type="password"
-						bind:value={password}
-						autocomplete="current-password"
-						required
-					/>
-				</div>
-				<Button type="submit" class="w-full" disabled={busy}>Sign in</Button>
-			</form>
-			<ProviderButtons next={nextTarget()} />
+	<div class="bg-card space-y-5 rounded-xl border p-6 shadow-sm">
+		{#if view === 'template'}
+			<TemplateShowcase onBack={() => (view = 'auth')} />
 		{:else}
-			{#if enrollSecret}
-				<!-- First sign-in for this administrator: the authenticator secret and
-				 recovery codes are shown exactly once (§4.9). -->
-				<div class="space-y-3 rounded-md border p-3">
-					<p class="text-sm font-medium">Set up your authenticator</p>
-					<p class="text-muted-foreground text-xs">
-						Scan this with your authenticator app (1Password, Apple Passwords, Bitwarden, Google
-						Authenticator…), then enter the 6-digit code it shows.
-					</p>
-					{#if enrollQr}
-						<!-- Drawn from uqr's module matrix rather than its SVG string, so
-					     there is no `{@html}` here to justify. Always black on white,
-					     never themed: a QR needs real contrast in the light the camera
-					     sees, and a dark-mode inversion is a scan that silently fails. -->
-						<svg
-							class="mx-auto block h-40 w-40 rounded bg-white p-2"
-							viewBox="0 0 {enrollQr.size} {enrollQr.size}"
-							role="img"
-							aria-label="Authenticator setup QR code"
-						>
-							{#each enrollQr.data as row, y (y)}
-								{#each row as filled, x (x)}
-									{#if filled}
-										<rect {x} {y} width="1" height="1" fill="#000" />
-									{/if}
-								{/each}
-							{/each}
-						</svg>
-					{/if}
-					<details class="text-xs">
-						<summary class="text-muted-foreground cursor-pointer">
-							Can't scan? Enter this key by hand
-						</summary>
-						<code class="bg-muted mt-2 block rounded px-2 py-1 font-mono text-xs break-all">
-							{enrollSecret}
-						</code>
-					</details>
-					{#if recoveryCodes.length}
-						<p class="text-xs font-medium">Recovery codes — save these now, shown once:</p>
-						<code class="bg-muted block rounded px-2 py-1 font-mono text-xs break-all">
-							{recoveryCodes.join('  ')}
-						</code>
-					{/if}
+			{#if step === 'password'}
+				<div class="bg-muted/50 grid grid-cols-2 gap-1 rounded-lg p-1 text-sm">
+					<button
+						type="button"
+						class={panel === 'sign-in'
+							? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
+							: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
+						onclick={() => (panel = 'sign-in')}
+					>
+						Sign in
+					</button>
+					<button
+						type="button"
+						class={panel === 'request-access'
+							? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
+							: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
+						onclick={() => (panel = 'request-access')}
+					>
+						Request access
+					</button>
 				</div>
 			{/if}
-			<form class="space-y-4" onsubmit={submitTotp}>
-				{#if useRecovery}
+
+			{#if error}
+				<InlineMessage variant="error" title={error} />
+			{/if}
+
+			{#if step === 'password' && panel === 'request-access'}
+				<RequestAccessForm />
+			{:else if step === 'password'}
+				<form class="space-y-4" onsubmit={submitPassword}>
 					<div class="space-y-2">
-						<Label for="recovery">Recovery code</Label>
-						<Input id="recovery" bind:value={recoveryCode} autocomplete="one-time-code" required />
+						<Label for="email">Email</Label>
+						<Input id="email" type="email" bind:value={email} autocomplete="username" required />
 					</div>
-				{:else}
 					<div class="space-y-2">
-						<Label for="code">Authentication code</Label>
+						<Label for="password">Password</Label>
 						<Input
-							id="code"
-							inputmode="numeric"
-							bind:value={code}
-							autocomplete="one-time-code"
+							id="password"
+							type="password"
+							bind:value={password}
+							autocomplete="current-password"
 							required
 						/>
 					</div>
+					<Button type="submit" class="w-full" disabled={busy}>Sign in</Button>
+				</form>
+				<ProviderButtons next={nextTarget()} />
+			{:else}
+				{#if enrollSecret}
+					<!-- First sign-in for this administrator: the authenticator secret and
+						 recovery codes are shown exactly once (§4.9). -->
+					<div class="space-y-3 rounded-md border p-3">
+						<p class="text-sm font-medium">Set up your authenticator</p>
+						<p class="text-muted-foreground text-xs">
+							Scan this with your authenticator app, then enter the 6-digit code it shows.
+						</p>
+						{#if enrollQr}
+							<!-- Drawn from uqr's module matrix rather than its SVG string, so
+								 there is no `{@html}` to justify. Always black on white, never
+								 themed: a QR needs real contrast in the light the camera sees,
+								 and a dark-mode inversion is a scan that silently fails. -->
+							<svg
+								class="mx-auto block h-40 w-40 rounded bg-white p-2"
+								viewBox="0 0 {enrollQr.size} {enrollQr.size}"
+								role="img"
+								aria-label="Authenticator setup QR code"
+							>
+								{#each enrollQr.data as row, y (y)}
+									{#each row as filled, x (x)}
+										{#if filled}
+											<rect {x} {y} width="1" height="1" fill="#000" />
+										{/if}
+									{/each}
+								{/each}
+							</svg>
+						{/if}
+						<details class="text-xs">
+							<summary class="text-muted-foreground cursor-pointer">
+								Can't scan? Enter this key by hand
+							</summary>
+							<code class="bg-muted mt-2 block rounded px-2 py-1 font-mono text-xs break-all">
+								{enrollSecret}
+							</code>
+						</details>
+						{#if recoveryCodes.length}
+							<p class="text-xs font-medium">Recovery codes — save these now, shown once:</p>
+							<code class="bg-muted block rounded px-2 py-1 font-mono text-xs break-all">
+								{recoveryCodes.join('  ')}
+							</code>
+						{/if}
+					</div>
 				{/if}
-				<Button type="submit" class="w-full" disabled={busy}>Verify</Button>
-				<button
-					type="button"
-					class="text-muted-foreground hover:text-foreground text-xs underline"
-					onclick={() => {
-						useRecovery = !useRecovery;
-						error = null;
-					}}
-				>
-					{useRecovery ? 'Use an authenticator code' : 'Use a recovery code instead'}
-				</button>
-			</form>
+				<form class="space-y-4" onsubmit={submitTotp}>
+					{#if useRecovery}
+						<div class="space-y-2">
+							<Label for="recovery">Recovery code</Label>
+							<Input
+								id="recovery"
+								bind:value={recoveryCode}
+								autocomplete="one-time-code"
+								required
+							/>
+						</div>
+					{:else}
+						<div class="space-y-2">
+							<Label for="code">Authentication code</Label>
+							<Input
+								id="code"
+								inputmode="numeric"
+								bind:value={code}
+								autocomplete="one-time-code"
+								required
+							/>
+						</div>
+					{/if}
+					<Button type="submit" class="w-full" disabled={busy}>Verify</Button>
+					<button
+						type="button"
+						class="text-muted-foreground hover:text-foreground text-xs underline"
+						onclick={() => {
+							useRecovery = !useRecovery;
+							error = null;
+						}}
+					>
+						{useRecovery ? 'Use an authenticator code' : 'Use a recovery code instead'}
+					</button>
+				</form>
+			{/if}
 		{/if}
-	</section>
+	</div>
+
+	{#if view === 'auth' && step === 'password'}
+		<p class="text-muted-foreground text-center text-sm">
+			Invitation-only.
+			<button
+				type="button"
+				class="text-foreground underline underline-offset-4"
+				onclick={() => (view = 'template')}
+			>
+				See what it produces
+			</button>
+		</p>
+	{/if}
 </div>

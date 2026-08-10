@@ -168,9 +168,8 @@ LAS_PALMAS = ProjectTemplate(
     version="1",
     name="Las Palmas de Gran Canaria",
     description=(
-        "A complete worked example: published boundary, GHS population raster "
-        "and the city's GTFS transit feed, with OpenStreetMap resolved as a "
-        "checksum-pinned provider extract."
+        "A complete worked example — published boundary, population raster, "
+        "transit feed and street network, all bundled."
     ),
     config=las_palmas_template(),
     estimated_runtime_minutes=45,
