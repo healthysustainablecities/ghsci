@@ -62,6 +62,11 @@ export class AnalysisPanelsStore {
 		this.persist();
 	}
 
+	reset(): void {
+		this.state = { ...DEFAULTS };
+		this.persist();
+	}
+
 	private persist(): void {
 		writeJson(KEY, this.state);
 	}

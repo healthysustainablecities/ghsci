@@ -1,7 +1,7 @@
 // Wipe every scrap of the previous user's state on an identity change
-// (21_MULTI_USER.md §9.3) — six localStorage keys, five in-memory singletons,
-// and the TanStack query cache. Every one of these leaks across users on a
-// shared browser today.
+// (21_MULTI_USER.md §9.3) — six localStorage keys, every app-wide mutable
+// singleton, and the TanStack query cache. Every one of these can otherwise
+// retain the previous user's state on a shared browser.
 //
 // Query keys are NOT namespaced by user, so `queryClient.clear()` is the whole
 // cache story — equivalent to per-key eviction across ~14 factories and ~20
@@ -9,6 +9,12 @@
 // reloads on login.
 
 import type { QueryClient } from '@tanstack/svelte-query';
+import { recentMfa } from '$lib/admin/recentMfa.svelte';
+import { workflowActivity } from '$lib/workflow/activity.svelte';
+import { analysisPanels } from './analysisPanels.svelte';
+import { onboardingStore } from './onboarding.svelte';
+import { prefsStore } from './preferences.svelte';
+import { projectStore } from './project.svelte';
 
 // The persisted keys, listed explicitly so a new persisted store without a
 // reset entry fails the vitest assertion rather than silently leaking.
@@ -21,8 +27,35 @@ export const PERSISTED_KEYS = [
 	'ghsci_explore_layers_v2'
 ] as const;
 
+/** Distinguish the first observation from a real anonymous ↔ user transition.
+ * `null` cannot be the sentinel: it is itself the anonymous identity, and using
+ * it as both made every null → user login skip the reset. */
+export class IdentityBoundaryTracker {
+	#previous: string | null | undefined;
+
+	changed(identity: string | null): boolean {
+		if (this.#previous === undefined) {
+			this.#previous = identity;
+			return false;
+		}
+		const changed = identity !== this.#previous;
+		this.#previous = identity;
+		return changed;
+	}
+}
+
 /** Clear all client-held state. Call on sign-out and on any identity change. */
 export function resetAllClientState(queryClient: QueryClient): void {
+	// Reset live runes before removing persistence. Some reset methods persist
+	// their defaults; deleting all keys afterwards guarantees sign-out leaves no
+	// account-scoped browser record while mounted components immediately observe
+	// safe defaults.
+	projectStore.close();
+	prefsStore.reset();
+	onboardingStore.reset();
+	analysisPanels.reset();
+	workflowActivity.clear();
+	recentMfa.reset();
 	if (typeof window !== 'undefined') {
 		for (const key of PERSISTED_KEYS) localStorage.removeItem(key);
 	}

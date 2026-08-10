@@ -26,6 +26,14 @@ describe('authStore.hydrate', () => {
 		expect(authStore.phase).toBe('anonymous');
 	});
 
+	it('maps an auth-service failure to `unavailable`, not `anonymous`', async () => {
+		get.mockResolvedValue({ data: undefined, response: { status: 503 } });
+		await authStore.hydrate();
+		expect(authStore.phase).toBe('unavailable');
+		expect(authStore.user).toBeNull();
+		expect(authStore.hydrating).toBe(false);
+	});
+
 	it('maps an mfa_required user to `pending_mfa`', async () => {
 		get.mockResolvedValue({
 			data: { id: 'u1', email: 'a@x.it', display_name: null, role: 'admin', mfa_required: true },

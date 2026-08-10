@@ -1,7 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PERSISTED_KEYS, resetAllClientState } from './resetAll';
+import { recentMfa } from '$lib/admin/recentMfa.svelte';
+import { workflowActivity } from '$lib/workflow/activity.svelte';
+import { analysisPanels } from './analysisPanels.svelte';
+import { onboardingStore } from './onboarding.svelte';
+import { prefsStore } from './preferences.svelte';
+import { projectStore } from './project.svelte';
+import { IdentityBoundaryTracker, PERSISTED_KEYS, resetAllClientState } from './resetAll';
 
 describe('resetAllClientState', () => {
+	it('treats anonymous to authenticated as a real identity boundary', () => {
+		const tracker = new IdentityBoundaryTracker();
+		expect(tracker.changed(null)).toBe(false); // initial observation only
+		expect(tracker.changed('user-a')).toBe(true);
+		expect(tracker.changed('user-a')).toBe(false);
+		expect(tracker.changed(null)).toBe(true);
+		expect(tracker.changed('user-b')).toBe(true);
+	});
+
 	it('clears every persisted key and the query cache', () => {
 		for (const key of PERSISTED_KEYS) localStorage.setItem(key, 'leaked');
 		localStorage.setItem('unrelated', 'keep');
@@ -13,6 +28,28 @@ describe('resetAllClientState', () => {
 		// Non-ghsci keys are left alone.
 		expect(localStorage.getItem('unrelated')).toBe('keep');
 		expect(queryClient.clear).toHaveBeenCalledOnce();
+	});
+
+	it('resets every app-wide mutable singleton at the identity boundary', () => {
+		projectStore.id = 'previous-users-project';
+		prefsStore.setPalette('magma');
+		onboardingStore.welcomeSeen = true;
+		analysisPanels.setRailOpen(false);
+		analysisPanels.setActivePanel('city-summary');
+		workflowActivity.state = { status: 'running', phases: [] } as never;
+		recentMfa.open = true;
+		recentMfa.error = 'previous user error';
+
+		resetAllClientState({ clear: vi.fn() } as never);
+
+		expect(projectStore.id).toBe('');
+		expect(prefsStore.prefs.palette).not.toBe('magma');
+		expect(onboardingStore.welcomeSeen).toBe(false);
+		expect(analysisPanels.railOpen).toBe(true);
+		expect(analysisPanels.activePanelId).toBe('distribution');
+		expect(workflowActivity.state).toBeNull();
+		expect(recentMfa.open).toBe(false);
+		expect(recentMfa.error).toBeNull();
 	});
 
 	it('pins the full key list so a new persisted store without a reset entry is caught', () => {
