@@ -336,6 +336,60 @@ def test_the_user_list_never_carries_a_password_hash(
 
 
 @pytest.mark.e2e
+def test_the_detail_page_agrees_with_the_row_it_came_from(
+    admin_client: TestClient,
+) -> None:
+    """Same assembly, so the two views cannot disagree.
+
+    The cheaper-looking per-user project scan bypasses the DB gate, and a detail
+    page reporting a different number from the row an administrator clicked is
+    worse than one that degrades in the same way the list does.
+    """
+
+    _add_member(admin_client, "ada@example.org")
+    ada = _find(admin_client, "ada@example.org")
+    backend = admin_client.app.state.backend
+    backend.project_config.save_draft(
+        str(uuid.uuid4()),
+        name="Las Palmas",
+        codename="las-palmas",
+        config={},
+        create_if_absent=True,
+        owner_id=ada["id"],
+    )
+
+    row = _find(admin_client, "ada@example.org")
+    detail = admin_client.get(f"{_USERS}/{ada['id']}")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+
+    assert body["user"] == row
+    assert body["user"]["usage"]["projects_owned"] == 1
+    assert body["projects_partial"] is False
+    # Password-only until an OAuth account is linked — this is the answer to
+    # "how do I actually lock this person out".
+    assert body["oauth_providers"] == []
+
+
+@pytest.mark.e2e
+def test_the_detail_page_never_carries_a_password_hash(
+    admin_client: TestClient,
+) -> None:
+    admin = _find(admin_client, "admin@example.org")
+    body = admin_client.get(f"{_USERS}/{admin['id']}").text
+    assert "password_hash" not in body
+    assert "$argon2" not in body
+
+
+@pytest.mark.e2e
+def test_the_detail_page_for_an_unknown_user_is_404(admin_client: TestClient) -> None:
+    unknown = "11111111-1111-4111-8111-111111111111"
+    response = admin_client.get(f"{_USERS}/{unknown}")
+    assert response.status_code == 404
+    assert response.json()["code"] == "user_not_found"
+
+
+@pytest.mark.e2e
 def test_projects_for_an_unknown_user_is_404(admin_client: TestClient) -> None:
     unknown = "11111111-1111-4111-8111-111111111111"
     response = admin_client.get(f"{_USERS}/{unknown}/projects")

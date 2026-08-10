@@ -454,7 +454,11 @@
 						{@const state = displayStatus(user)}
 						<tr class="border-t">
 							<th scope="row" class="px-3 py-2 text-left font-normal">
-								{user.email}
+								<!-- Carries the current query string so Back from the detail
+									 page returns to THIS view, not to an unfiltered page one. -->
+								<a class="hover:underline" href={`/admin/users/${user.id}${page.url.search}`}>
+									{user.email}
+								</a>
 								{#if isSelf}
 									<span class="text-muted-foreground ml-1 text-xs">(you)</span>
 								{/if}

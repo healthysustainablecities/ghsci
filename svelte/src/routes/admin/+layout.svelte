@@ -4,7 +4,7 @@
 	// two, and an administrator does not learn a second layout to do a second job.
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
-	import { adminHref, adminSections } from '$lib/admin/sections';
+	import { adminHref, adminSections, isAdminSectionActive } from '$lib/admin/sections';
 	import RecentMfaDialog from '$lib/components/admin/RecentMfaDialog.svelte';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { authStore } from '$lib/stores/auth.svelte';
@@ -21,7 +21,7 @@
 		<ul class="space-y-1">
 			{#each adminSections as section (section.slug)}
 				{@const href = adminHref(section.slug)}
-				{@const active = page.url.pathname === href}
+				{@const active = isAdminSectionActive(section, page.url.pathname)}
 				<li>
 					<a
 						{href}
