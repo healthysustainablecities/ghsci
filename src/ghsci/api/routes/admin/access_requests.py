@@ -15,6 +15,7 @@ from ghsci.api.errors import ProblemError
 from ghsci.api.routes.admin._shared import (
     DEFAULT_ADMIN_PAGE,
     MAX_ADMIN_PAGE,
+    AccountDeletionInProgressProblem,
     DomainNotAllowedProblem,
     PendingInviteProblem,
     decode_cursor,
@@ -35,6 +36,7 @@ from ghsci.storage.ids import AuthInviteId
 from ghsci.storage.interfaces.identity import (
     AuthStoreUnavailableError,
     DuplicatePendingInviteError,
+    UserDeletingError,
 )
 
 router = APIRouter()
@@ -199,6 +201,8 @@ def convert_access_request(
                 raise AccessRequestNotPendingProblem("invited")
     except DuplicatePendingInviteError as exc:
         raise PendingInviteProblem() from exc
+    except UserDeletingError as exc:
+        raise AccountDeletionInProgressProblem() from exc
     except AuthStoreUnavailableError as exc:
         raise AuthUnavailableProblem() from exc
     audit(

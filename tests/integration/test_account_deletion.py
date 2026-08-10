@@ -20,7 +20,7 @@ from ghsci.api.account_deletion import AccountDeletionService
 from ghsci.api.deletion_service import ProjectDeletionService
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
-from ghsci.storage.ids import AuthUserId
+from ghsci.storage.ids import AuthInviteId, AuthUserId
 from ghsci.storage.interfaces.identity import (
     AuthSession,
     LastActiveAdminError,
@@ -139,6 +139,7 @@ def test_deleting_an_account_removes_its_projects_and_then_the_identity(
 
     final = _reload(auth, operation.id)
     assert final.stage == "done"
+    assert final.target_email_hint is None
     assert backend.project_config.list_projects() == []
     assert not (tmp_path / "projects" / project_id).exists()
     with auth.repository() as repo, pytest.raises(UnknownUserError):
@@ -275,6 +276,81 @@ def test_a_second_delete_returns_the_same_operation(
     second = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
 
     assert first.id == second.id
+
+
+@pytest.mark.integration
+def test_a_failed_deletion_remains_the_only_account_tombstone(
+    service: AccountDeletionService, auth: AuthStore
+) -> None:
+    """`failed` stops automatic retries; it does not revive the account."""
+
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+
+    with auth.repository() as repo:
+        repo.record_user_deletion_failure(
+            operation.id,
+            category="terminal",
+            message="operator intervention required",
+            next_attempt_at=None,
+            at=_NOW,
+        )
+        failed = repo.get_user_deletion(operation.id)
+        assert failed is not None
+        assert failed.stage == "failed"
+        assert failed.resume_stage == "frozen"
+        assert repo.is_user_deleting(ada) is True
+
+        with pytest.raises(UserDeletingError):
+            repo.set_status(ada, "active")
+        with pytest.raises(UserDeletingError):
+            repo.set_password(ada, "new-hash", changed_at=_NOW)
+        with pytest.raises(UserDeletingError):
+            repo.create_invite(
+                invite_id=AuthInviteId(uuid.uuid4()),
+                email_normalized="ada@example.org",
+                token_hash="t" * 64,
+                role="member",
+                purpose="account_recovery",
+                invited_by=None,
+                created_at=_NOW,
+                expires_at=_NOW.replace(year=_NOW.year + 1),
+            )
+
+    second = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    assert second.id == operation.id
+
+
+@pytest.mark.integration
+def test_reopening_a_failed_deletion_resumes_its_last_completed_stage(
+    service: AccountDeletionService, auth: AuthStore
+) -> None:
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    token = _claim(auth, operation.id)
+
+    with auth.repository() as repo:
+        assert repo.advance_user_deletion(
+            operation.id, "projects_deleted", token=token, at=_NOW
+        )
+        repo.release_user_deletion(operation.id, token=token)
+        repo.record_user_deletion_failure(
+            operation.id,
+            category="terminal",
+            message="uploads permission denied",
+            next_attempt_at=None,
+            at=_NOW,
+        )
+        failed = repo.get_user_deletion(operation.id)
+        assert failed is not None and failed.resume_stage == "projects_deleted"
+        assert repo.reopen_user_deletion(operation.id, at=_NOW)
+        reopened = repo.get_user_deletion(operation.id)
+
+    assert reopened is not None
+    assert reopened.stage == "projects_deleted"
+    assert reopened.resume_stage is None
 
 
 @pytest.mark.integration

@@ -67,9 +67,9 @@ _INVITE_COLUMNS = (
     "accepted_at, revoked_at, accepted_user_id"
 )
 _USER_DELETION_COLUMNS = (
-    "id, target_user_id, target_email_hint, actor_user_id, stage, attempts, "
-    "next_attempt_at, error_category, error_message, claim_token, boot_id, "
-    "claimed_at, created_at, updated_at"
+    "id, target_user_id, target_email_hint, actor_user_id, stage, resume_stage, "
+    "attempts, next_attempt_at, error_category, error_message, claim_token, "
+    "boot_id, claimed_at, created_at, updated_at"
 )
 _ACCESS_REQUEST_COLUMNS = (
     "id, email, email_normalized, note, status, created_at, handled_by, "
@@ -180,6 +180,7 @@ class SqliteIdentityRepository:
         self, user_id: AuthUserId, password_hash: str, *, changed_at: datetime
     ) -> None:
         with atomic(self._con):
+            self._guard_user_not_deleting(user_id)
             changed = execute(
                 self._con,
                 "UPDATE auth_user SET password_hash = ?, password_changed_at = ? "
@@ -206,6 +207,8 @@ class SqliteIdentityRepository:
         with atomic(self._con):
             if status == "disabled":
                 self._guard_last_active_admin(user_id)
+            else:
+                self._guard_user_not_deleting(user_id)
             changed = execute(
                 self._con,
                 "UPDATE auth_user SET status = ? WHERE id = ?",
@@ -263,6 +266,21 @@ class SqliteIdentityRepository:
         if others is None or int(others["n"]) == 0:
             raise LastActiveAdminError(str(user_id))
 
+    def _guard_user_not_deleting(self, user_id: AuthUserId) -> None:
+        if self.is_user_deleting(user_id):
+            raise UserDeletingError(str(user_id))
+
+    def _guard_email_not_deleting(self, email_normalized: str) -> None:
+        row = fetch_one(
+            self._con,
+            "SELECT u.id FROM auth_user AS u "
+            "JOIN auth_user_deletion_operation AS d ON d.target_user_id = u.id "
+            "WHERE u.email_normalized = ? AND d.stage <> 'done' LIMIT 1",
+            (email_normalized,),
+        )
+        if row is not None:
+            raise UserDeletingError(str(row["id"]))
+
     # --- invites -----------------------------------------------------
 
     def create_invite(
@@ -279,6 +297,7 @@ class SqliteIdentityRepository:
     ) -> AuthInvite:
         now_text = to_timestamp_text(created_at)
         with atomic(self._con):
+            self._guard_email_not_deleting(email_normalized)
             # §4.5 revoke-and-replace: an EXPIRED live invite must not block
             # its address. Fixed-width timestamps make `<=` chronological.
             execute(
@@ -556,7 +575,7 @@ class SqliteIdentityRepository:
             execute(
                 self._con,
                 f"INSERT INTO auth_user_deletion_operation ({_USER_DELETION_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     operation.id,
                     str(operation.target_user_id),
@@ -565,6 +584,7 @@ class SqliteIdentityRepository:
                     if operation.actor_user_id is None
                     else str(operation.actor_user_id),
                     operation.stage,
+                    operation.resume_stage,
                     operation.attempts,
                     to_timestamp_text(operation.next_attempt_at),
                     operation.error_category,
@@ -600,7 +620,7 @@ class SqliteIdentityRepository:
             self._con,
             f"SELECT {_USER_DELETION_COLUMNS}, completed_at "
             "FROM auth_user_deletion_operation WHERE target_user_id = ? "
-            "AND stage NOT IN ('done', 'failed')",
+            "AND stage <> 'done'",
             (str(user_id),),
         )
         return None if row is None else _to_user_deletion(row)
@@ -749,7 +769,9 @@ class SqliteIdentityRepository:
             if category == "terminal":
                 execute(
                     self._con,
-                    "UPDATE auth_user_deletion_operation SET stage = 'failed' "
+                    "UPDATE auth_user_deletion_operation SET "
+                    "resume_stage = CASE WHEN stage = 'failed' THEN resume_stage "
+                    "ELSE stage END, stage = 'failed' "
                     "WHERE id = ?",
                     (operation_id,),
                 )
@@ -797,8 +819,9 @@ class SqliteIdentityRepository:
             execute(
                 self._con,
                 "UPDATE auth_user_deletion_operation SET stage = 'done', "
-                "updated_at = ?, completed_at = ?, claim_token = NULL, "
-                "boot_id = NULL, claimed_at = NULL WHERE id = ?",
+                "resume_stage = NULL, target_email_hint = NULL, updated_at = ?, "
+                "completed_at = ?, claim_token = NULL, boot_id = NULL, "
+                "claimed_at = NULL WHERE id = ?",
                 (stamp, stamp, operation_id),
             )
             return True
@@ -816,7 +839,8 @@ class SqliteIdentityRepository:
             execute(
                 self._con,
                 "UPDATE auth_user_deletion_operation SET stage = CASE "
-                "WHEN stage = 'failed' THEN 'frozen' ELSE stage END, "
+                "WHEN stage = 'failed' THEN COALESCE(resume_stage, 'frozen') "
+                "ELSE stage END, resume_stage = NULL, "
                 "attempts = 0, next_attempt_at = NULL, error_category = NULL, "
                 "error_message = NULL, claim_token = NULL, boot_id = NULL, "
                 "claimed_at = NULL, updated_at = ? "
@@ -839,7 +863,7 @@ class SqliteIdentityRepository:
         row = fetch_one(
             self._con,
             "SELECT 1 FROM auth_user_deletion_operation "
-            "WHERE target_user_id = ? AND stage NOT IN ('done', 'failed')",
+            "WHERE target_user_id = ? AND stage <> 'done'",
             (str(user_id),),
         )
         return row is not None
@@ -861,8 +885,7 @@ class SqliteIdentityRepository:
         """
 
         with atomic(self._con):
-            if self.is_user_deleting(session.user_id):
-                raise UserDeletingError(str(session.user_id))
+            self._guard_user_not_deleting(session.user_id)
             self._insert_session(session)
 
     def _insert_session(self, session: AuthSession) -> None:
@@ -1009,18 +1032,20 @@ class SqliteIdentityRepository:
         return None if row is None else _to_oauth_account(row)
 
     def link_oauth_account(self, account: OAuthAccount) -> None:
-        execute(
-            self._con,
-            "INSERT INTO auth_oauth_account (provider, provider_account_id, "
-            "user_id, email_at_link, linked_at) VALUES (?, ?, ?, ?, ?)",
-            (
-                account.provider,
-                account.provider_account_id,
-                to_uuid_text(account.user_id),
-                account.email_at_link,
-                to_timestamp_text(account.linked_at),
-            ),
-        )
+        with atomic(self._con):
+            self._guard_user_not_deleting(account.user_id)
+            execute(
+                self._con,
+                "INSERT INTO auth_oauth_account (provider, provider_account_id, "
+                "user_id, email_at_link, linked_at) VALUES (?, ?, ?, ?, ?)",
+                (
+                    account.provider,
+                    account.provider_account_id,
+                    to_uuid_text(account.user_id),
+                    account.email_at_link,
+                    to_timestamp_text(account.linked_at),
+                ),
+            )
 
     def list_oauth_accounts_for_user(self, user_id: AuthUserId) -> list[OAuthAccount]:
         rows = fetch_all(
@@ -1104,32 +1129,37 @@ class SqliteIdentityRepository:
         key_version: str,
         created_at: datetime,
     ) -> None:
-        execute(
-            self._con,
-            "INSERT INTO auth_totp_credential (user_id, secret_ciphertext, "
-            "key_version, created_at) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT (user_id) DO UPDATE SET "
-            "secret_ciphertext = excluded.secret_ciphertext, "
-            "key_version = excluded.key_version, "
-            "confirmed_at = NULL, last_used_time_step = NULL, "
-            "created_at = excluded.created_at",
-            (
-                to_uuid_text(user_id),
-                secret_ciphertext,
-                key_version,
-                to_timestamp_text(created_at),
-            ),
-        )
+        with atomic(self._con):
+            self._guard_user_not_deleting(user_id)
+            execute(
+                self._con,
+                "INSERT INTO auth_totp_credential (user_id, secret_ciphertext, "
+                "key_version, created_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (user_id) DO UPDATE SET "
+                "secret_ciphertext = excluded.secret_ciphertext, "
+                "key_version = excluded.key_version, "
+                "confirmed_at = NULL, last_used_time_step = NULL, "
+                "created_at = excluded.created_at",
+                (
+                    to_uuid_text(user_id),
+                    secret_ciphertext,
+                    key_version,
+                    to_timestamp_text(created_at),
+                ),
+            )
 
     def confirm_totp(self, user_id: AuthUserId, at: datetime) -> None:
-        execute(
-            self._con,
-            "UPDATE auth_totp_credential SET confirmed_at = ? WHERE user_id = ?",
-            (to_timestamp_text(at), to_uuid_text(user_id)),
-        )
+        with atomic(self._con):
+            self._guard_user_not_deleting(user_id)
+            execute(
+                self._con,
+                "UPDATE auth_totp_credential SET confirmed_at = ? WHERE user_id = ?",
+                (to_timestamp_text(at), to_uuid_text(user_id)),
+            )
 
     def claim_totp_time_step(self, user_id: AuthUserId, step: int) -> bool:
         with atomic(self._con):
+            self._guard_user_not_deleting(user_id)
             changed = execute(
                 self._con,
                 "UPDATE auth_totp_credential SET last_used_time_step = ? "
@@ -1154,6 +1184,7 @@ class SqliteIdentityRepository:
         created_at: datetime,
     ) -> None:
         with atomic(self._con):
+            self._guard_user_not_deleting(user_id)
             execute(
                 self._con,
                 "DELETE FROM auth_recovery_code WHERE user_id = ?",
@@ -1175,6 +1206,7 @@ class SqliteIdentityRepository:
         self, user_id: AuthUserId, code_hash: str, at: datetime
     ) -> bool:
         with atomic(self._con):
+            self._guard_user_not_deleting(user_id)
             changed = execute(
                 self._con,
                 "UPDATE auth_recovery_code SET used_at = ? "
@@ -1365,6 +1397,7 @@ def _to_user_deletion(row: sqlite3.Row) -> UserDeletionOperation:
             None if row["actor_user_id"] is None else AuthUserId(row["actor_user_id"])
         ),
         stage=row["stage"],
+        resume_stage=row["resume_stage"],
         attempts=row["attempts"],
         next_attempt_at=from_timestamp_text(row["next_attempt_at"]),
         error_category=row["error_category"],

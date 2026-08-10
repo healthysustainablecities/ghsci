@@ -140,6 +140,9 @@ class UserDeletionOperation(BaseModel):
     target_email_hint: str | None = None
     actor_user_id: AuthUserId | None = None
     stage: UserDeletionStage = "frozen"
+    resume_stage: UserDeletionStage | None = None
+    """Last successfully persisted stage when ``stage='failed'``. A manual
+    reopen resumes here instead of replaying already completed destruction."""
     attempts: int = 0
     next_attempt_at: datetime | None = None
     error_category: DeletionErrorCategory | None = None
@@ -153,6 +156,12 @@ class UserDeletionOperation(BaseModel):
 
     @property
     def is_terminal(self) -> bool:
+        """Terminal for the automatic reconciler, not for account isolation.
+
+        ``failed`` requires operator intervention but remains an unfinished
+        deletion tombstone. Only ``done`` releases the account identity.
+        """
+
         return self.stage in ("done", "failed")
 
 

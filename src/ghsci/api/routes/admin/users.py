@@ -26,6 +26,7 @@ from ghsci.api.errors import ProblemError
 from ghsci.api.routes.admin._shared import (
     DEFAULT_ADMIN_PAGE,
     MAX_ADMIN_PAGE,
+    AccountDeletionInProgressProblem,
     LastAdminProblem,
     UserNotFoundProblem,
     decode_cursor,
@@ -42,6 +43,7 @@ from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import (
     LastActiveAdminError,
     UnknownUserError,
+    UserDeletingError,
     UserRole,
     UserStatus,
 )
@@ -321,6 +323,8 @@ def patch_user(
         raise UserNotFoundProblem() from exc
     except LastActiveAdminError as exc:
         raise LastAdminProblem() from exc
+    except UserDeletingError as exc:
+        raise AccountDeletionInProgressProblem() from exc
     audit(
         "admin.user.update",
         request=request,

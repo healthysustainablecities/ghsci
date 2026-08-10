@@ -14,6 +14,7 @@ from ghsci.api.auth_errors import AuthUnavailableProblem
 from ghsci.api.routes.admin._shared import (
     DEFAULT_ADMIN_PAGE,
     MAX_ADMIN_PAGE,
+    AccountDeletionInProgressProblem,
     DomainNotAllowedProblem,
     InviteNotFoundProblem,
     PendingInviteProblem,
@@ -38,6 +39,7 @@ from ghsci.storage.interfaces.identity import (
     DuplicatePendingInviteError,
     InvitePurpose,
     UnknownInviteError,
+    UserDeletingError,
     UserRole,
 )
 
@@ -126,6 +128,8 @@ def create_invite(
             )
     except DuplicatePendingInviteError as exc:
         raise PendingInviteProblem() from exc
+    except UserDeletingError as exc:
+        raise AccountDeletionInProgressProblem() from exc
     except AuthStoreUnavailableError as exc:
         raise AuthUnavailableProblem() from exc
     audit(

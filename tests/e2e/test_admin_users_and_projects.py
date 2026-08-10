@@ -14,7 +14,9 @@ about an account, and each exists because its absence is silently misleading:
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,8 @@ from fastapi.testclient import TestClient
 
 from ghsci.api.docs_app import build_documentation_app
 from ghsci.auth.bootstrap import main as bootstrap_main
+from ghsci.storage.ids import AuthUserId
+from ghsci.storage.interfaces.identity import UserDeletionOperation
 from tests._support.auth_http import accept_invite, enroll_and_verify_totp
 
 _USERS = "/api/v1/admin/users"
@@ -203,3 +207,46 @@ def test_an_active_session_can_refresh_its_recent_mfa_window(
         admin_client.post(_INVITES, json={"email": "after@example.org"}).status_code
         == 201
     )
+
+
+@pytest.mark.e2e
+def test_a_failed_deletion_refuses_reactivation_and_reinvite(
+    admin_client: TestClient,
+) -> None:
+    """A terminal worker failure freezes credentials until that SAME operation
+    is explicitly resumed; it must not reopen normal account administration."""
+
+    email = "deleting@example.org"
+    _add_member(admin_client, email)
+    users = admin_client.get(_USERS).json()["items"]
+    user_id = next(row["id"] for row in users if row["email"] == email)
+    now = datetime.now(UTC)
+    operation_id = str(uuid.uuid4())
+    store = admin_client.app.state.auth_runtime.store
+    with store.repository() as repo:
+        repo.freeze_user_for_deletion(
+            UserDeletionOperation(
+                id=operation_id,
+                target_user_id=AuthUserId(user_id),
+                target_email_hint=email,
+                created_at=now,
+                updated_at=now,
+            ),
+            [],
+            at=now,
+        )
+        repo.record_user_deletion_failure(
+            operation_id,
+            category="terminal",
+            message="manual repair required",
+            next_attempt_at=None,
+            at=now,
+        )
+
+    enabled = admin_client.patch(f"{_USERS}/{user_id}", json={"status": "active"})
+    assert enabled.status_code == 409
+    assert enabled.json()["code"] == "account_deletion_in_progress"
+
+    reinvited = admin_client.post(_INVITES, json={"email": email})
+    assert reinvited.status_code == 409
+    assert reinvited.json()["code"] == "account_deletion_in_progress"

@@ -19,7 +19,10 @@ from ghsci.auth.errors import (
     PasswordPolicyError,
     RateLimitedError,
 )
-from ghsci.storage.interfaces.identity import AuthStoreUnavailableError
+from ghsci.storage.interfaces.identity import (
+    AuthStoreUnavailableError,
+    UserDeletingError,
+)
 
 #: §4.9 — every response that can carry a secret, a session transition or
 #: account state gets this header. Browsers and shared caches must never
@@ -135,6 +138,10 @@ def translate_auth_errors() -> Iterator[None]:
     try:
         yield
     except InvalidCredentialsError as exc:
+        raise AuthRequiredProblem() from exc
+    except UserDeletingError as exc:
+        # From a public credential path the frozen account is indistinguishable
+        # from an absent/disabled one. Administration gets a separate 409.
         raise AuthRequiredProblem() from exc
     except RateLimitedError as exc:
         raise RateLimitedProblem(exc.retry_after_s) from exc
