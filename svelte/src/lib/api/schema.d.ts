@@ -361,6 +361,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Access Requests
+         * @description The queue, oldest first. Keyset-paged on ``(created_at, id)`` — an
+         *     offset cursor would skip or repeat rows as the queue is worked through.
+         */
+        get: operations["list_access_requests_api_v1_admin_access_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/access-requests/{request_id}/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert Access Request
+         * @description Turn a pending request into an invite, in ONE transaction.
+         *
+         *     Both rows live in ``auth.sqlite``, so this is genuinely atomic: there is no
+         *     state where the invite exists and the request still reads as pending, which
+         *     would show the address twice in the queue and invite a second invite.
+         *
+         *     The transition is a conditional UPDATE on ``status = 'pending'``, so two
+         *     administrators acting at once resolve by row count — the loser is told,
+         *     rather than silently creating a duplicate invite.
+         */
+        post: operations["convert_access_request_api_v1_admin_access_requests__request_id__invite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/access-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Access Request
+         * @description Dismiss a request. PATCH rather than DELETE: the decision is the record.
+         */
+        patch: operations["update_access_request_api_v1_admin_access_requests__request_id__patch"];
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/workflow-state": {
         parameters: {
             query?: never;
@@ -1618,6 +1687,66 @@ export interface components {
             note?: string | null;
             /** Company */
             company?: string | null;
+        };
+        /** AccessRequestInvited */
+        AccessRequestInvited: {
+            /** Request Id */
+            request_id: string;
+            /** Invite Id */
+            invite_id: string;
+            /** Invite Url */
+            invite_url: string;
+            /**
+             * Delivery
+             * @default manual
+             * @constant
+             */
+            delivery: "manual";
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /** AccessRequestOut */
+        AccessRequestOut: {
+            /** Id */
+            id: string;
+            /** Email */
+            email: string;
+            /** Note */
+            note: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Handled At */
+            handled_at: string | null;
+            /** Invite Id */
+            invite_id: string | null;
+        };
+        /** AccessRequestPage */
+        AccessRequestPage: {
+            /** Items */
+            items: components["schemas"]["AccessRequestOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * AccessRequestPatch
+         * @description PATCH, not DELETE. Dismissing is a decision worth keeping: it is what
+         *     stops the same address cycling back through the queue unexplained, and it
+         *     is what an administrator looks at when the person emails to ask.
+         */
+        AccessRequestPatch: {
+            /**
+             * Status
+             * @constant
+             */
+            status: "dismissed";
         };
         /**
          * AdmissionState
@@ -3643,6 +3772,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TransferOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_access_requests_api_v1_admin_access_requests_get: {
+        parameters: {
+            query?: {
+                status?: ("pending" | "invited" | "dismissed") | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    convert_access_request_api_v1_admin_access_requests__request_id__invite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestInvited"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_access_request_api_v1_admin_access_requests__request_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestOut"];
                 };
             };
             /** @description Validation Error */
