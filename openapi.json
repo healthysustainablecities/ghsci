@@ -657,43 +657,8 @@
           "admin"
         ],
         "summary": "List Users",
-        "description": "Newest first, keyset-paged on ``(created_at, id)`` \u2014 the same shape as\nthe invitation and access-request lists, so all three page alike.",
+        "description": "Every account, in one response, newest first.\n\nNo `q`, `role`, `sort`, `offset` or `limit`: search, sorting, filtering and\npagination all happen in the browser over the loaded set. Server-side search\nwould re-run the DuckDB project scan on every keystroke, and every DuckDB\nstatement takes a process-wide lock \u2014 an administrator typing while an apply\nruns would interleave a full scan between that apply's statements several\ntimes a second. Sorting on project counts is impossible in SQL here anyway:\nthey live in a different database file.\n\nDeliberately NOT audited. It would emit a line per mount and per refetch\nafter every PATCH and DELETE, competing for the same journald retention as\nthe login failures an intrusion investigation actually needs. The file that\nleaves the machine is the recordable event, and that is the export.",
         "operationId": "list_users_api_v1_admin_users_get",
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 200,
-              "minimum": 1,
-              "default": 50,
-              "title": "Limit"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -702,6 +667,41 @@
                 "schema": {
                   "$ref": "#/components/schemas/UserPage"
                 }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/users/export": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Export Users",
+        "description": "The rows the administrator is looking at, as CSV.\n\nIds in, not filter parameters: search and sorting run in the browser over\nthe whole loaded set, so re-deriving them here would be a second\nimplementation of the same predicates, free to drift from the first. The\nserver formats, escapes and audits.\n\nRecent MFA, like every other consequential admin action \u2014 this is the one\nroute that puts the entire member register into a file that then leaves the\nmanaged device.",
+        "operationId": "export_users_api_v1_admin_users_export_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserExportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -715,7 +715,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/admin/users/{user_id}/projects": {
@@ -7922,6 +7927,26 @@
         ],
         "title": "UserDeletionOut"
       },
+      "UserExportBody": {
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "User Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user_ids"
+        ],
+        "title": "UserExportBody",
+        "description": "The ids the browser is currently showing, in its current sort order.\n\nIds rather than filter parameters: search and sorting happen in the browser\nover the whole loaded set, and re-deriving them here would be a second\nimplementation of the same predicates that could drift from the first."
+      },
       "UserPage": {
         "properties": {
           "items": {
@@ -7931,22 +7956,30 @@
             "type": "array",
             "title": "Items"
           },
+          "summary": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "projects_partial": {
+            "type": "boolean",
+            "title": "Projects Partial",
+            "default": false
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
           "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
+            "type": "null",
+            "title": "Next Cursor",
+            "deprecated": true
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "summary"
         ],
         "title": "UserPage"
       },
@@ -7986,6 +8019,120 @@
         "additionalProperties": false,
         "type": "object",
         "title": "UserPatch"
+      },
+      "UserSummary": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "total_new_30d": {
+            "type": "integer",
+            "title": "Total New 30D"
+          },
+          "active": {
+            "type": "integer",
+            "title": "Active"
+          },
+          "disabled": {
+            "type": "integer",
+            "title": "Disabled"
+          },
+          "deleting": {
+            "type": "integer",
+            "title": "Deleting"
+          },
+          "deletion_failed": {
+            "type": "integer",
+            "title": "Deletion Failed"
+          },
+          "admins": {
+            "type": "integer",
+            "title": "Admins"
+          },
+          "admins_without_totp": {
+            "type": "integer",
+            "title": "Admins Without Totp"
+          },
+          "projects_owned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects Owned"
+          },
+          "projects_unattributed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects Unattributed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total",
+          "total_new_30d",
+          "active",
+          "disabled",
+          "deleting",
+          "deletion_failed",
+          "admins",
+          "admins_without_totp"
+        ],
+        "title": "UserSummary",
+        "description": "ALWAYS global and unfiltered, and always over every account even when\n``items`` was truncated.\n\nThe two things it drives are alerts, not vanity metrics: ``admins_without_totp``\ncounts admin accounts that ``require_admin`` refuses on every admin route,\nand ``deletion_failed`` counts frozen accounts whose data is still present.\nA summary over the newest N would report \"none of either\" on precisely the\nlargest deployment.\n\n``total == active + disabled + deleting + deletion_failed`` holds by\nconstruction, so the buckets visibly close."
+      },
+      "UserUsage": {
+        "properties": {
+          "projects_owned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects Owned"
+          },
+          "workflow_runs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Runs"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UserUsage",
+        "description": "What one account is HOLDING. Not a quota: there is no limit anywhere in\nthis model, and nothing refuses anything on the strength of it.\n\n``None`` means NOT MEASURED / NOT AVAILABLE, never zero \u2014 no field defaults\nto 0, so a construction path that omits one cannot claim the account owns\nnothing."
       },
       "ValidationError": {
         "properties": {
@@ -8105,6 +8252,11 @@
             "type": "string",
             "title": "Status"
           },
+          "email_verified": {
+            "type": "boolean",
+            "title": "Email Verified",
+            "default": false
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -8126,6 +8278,20 @@
             "type": "boolean",
             "title": "Totp Confirmed",
             "default": false
+          },
+          "deletion_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletion Stage"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UserUsage"
           }
         },
         "additionalProperties": false,

@@ -341,8 +341,32 @@ class IdentityRepository(Protocol):
         """Users, newest-first, keyset-paged on ``(created_at, id)``.
 
         ``limit=None`` returns every row — for the offline ownership audit,
-        which must not silently see a truncated installation. HTTP routes
-        always pass a bound.
+        which must not silently see a truncated installation, and for the
+        administration console, which sorts on columns held in other databases
+        and so pages the merged result rather than the query. The cap belongs
+        to the route.
+        """
+        ...
+
+    def confirmed_totp_user_ids(self) -> set[AuthUserId]:
+        """Every account whose TOTP enrollment is confirmed.
+
+        The set form exists because the per-user read is ``get_totp_credential``,
+        which ``SELECT``s ``secret_ciphertext`` to answer a boolean about a
+        different column. Asking it once per row would pull every TOTP secret
+        in the installation into process memory to render a table.
+        """
+        ...
+
+    def deletion_stages(self) -> dict[AuthUserId, UserDeletionStage]:
+        """The raw stage of every deletion operation that has not reached
+        ``done``, keyed by target.
+
+        Returns the stage rather than a boolean because ``is_user_deleting``
+        tests ``stage <> 'done'`` — the fail-closed *freeze* predicate, which
+        counts ``failed`` as deleting. A console needs to tell a deletion in
+        progress from one that is stuck and needs
+        ``POST /admin/user-deletions/{id}/resume``.
         """
         ...
 

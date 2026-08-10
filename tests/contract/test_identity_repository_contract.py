@@ -29,6 +29,7 @@ from ghsci.storage.interfaces.identity import (
     IdentityRepository,
     LastActiveAdminError,
     UnknownUserError,
+    UserDeletionOperation,
     iter_dto_types,
 )
 from tests._support.identity import auth_store
@@ -213,3 +214,81 @@ def test_frozen_dto_rejects_mutation(repo: IdentityRepository) -> None:
     user = repo.get_user(_user(repo, "f@x.it"))
     with pytest.raises(ValidationError):
         user.role = "admin"  # type: ignore[misc]
+
+
+# --- console aggregates -----------------------------------------------
+
+
+def test_confirmed_totp_user_ids_returns_only_confirmed(
+    repo: IdentityRepository,
+) -> None:
+    """The set form exists so the administration console does not ask per row.
+
+    ``get_totp_credential`` selects ``secret_ciphertext`` to answer a boolean
+    about ``confirmed_at``; calling it once per account would pull every TOTP
+    secret in the installation into process memory to render a table.
+    """
+
+    confirmed = _user(repo, "confirmed@example.org")
+    pending = _user(repo, "pending@example.org")
+    _user(repo, "none@example.org")
+
+    for user_id in (confirmed, pending):
+        repo.upsert_totp_credential(
+            user_id=user_id,
+            secret_ciphertext=b"x",
+            key_version="v1",
+            created_at=_T0,
+        )
+    repo.confirm_totp(confirmed, at=_T0)
+
+    assert repo.confirmed_totp_user_ids() == {confirmed}
+
+
+def test_deletion_stages_tells_stuck_from_in_progress(
+    repo: IdentityRepository,
+) -> None:
+    """The stage, not a boolean.
+
+    ``is_user_deleting`` tests ``stage <> 'done'`` because it is the
+    fail-closed freeze predicate — it counts a FAILED deletion as one still
+    running. A console that inherited that would hide the single account
+    needing an administrator to resume the operation.
+    """
+
+    running = _user(repo, "running@example.org")
+    stuck = _user(repo, "stuck@example.org")
+    _user(repo, "untouched@example.org")
+
+    operations = {}
+    for user_id, email in (
+        (running, "running@example.org"),
+        (stuck, "stuck@example.org"),
+    ):
+        operations[user_id] = str(uuid.uuid4())
+        repo.freeze_user_for_deletion(
+            UserDeletionOperation(
+                id=operations[user_id],
+                target_user_id=user_id,
+                target_email_hint=email,
+                created_at=_T0,
+                updated_at=_T0,
+            ),
+            [],
+            at=_T0,
+        )
+    repo.record_user_deletion_failure(
+        operations[stuck],
+        category="terminal",
+        message="manual repair required",
+        next_attempt_at=None,
+        at=_T0,
+    )
+
+    stages = repo.deletion_stages()
+
+    assert stages[stuck] == "failed"
+    assert stages[running] != "failed"
+    assert repo.is_user_deleting(stuck), (
+        "still frozen — the freeze predicate is coarser"
+    )

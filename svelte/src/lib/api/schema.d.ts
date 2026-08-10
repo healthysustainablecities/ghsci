@@ -317,12 +317,53 @@ export interface paths {
         };
         /**
          * List Users
-         * @description Newest first, keyset-paged on ``(created_at, id)`` — the same shape as
-         *     the invitation and access-request lists, so all three page alike.
+         * @description Every account, in one response, newest first.
+         *
+         *     No `q`, `role`, `sort`, `offset` or `limit`: search, sorting, filtering and
+         *     pagination all happen in the browser over the loaded set. Server-side search
+         *     would re-run the DuckDB project scan on every keystroke, and every DuckDB
+         *     statement takes a process-wide lock — an administrator typing while an apply
+         *     runs would interleave a full scan between that apply's statements several
+         *     times a second. Sorting on project counts is impossible in SQL here anyway:
+         *     they live in a different database file.
+         *
+         *     Deliberately NOT audited. It would emit a line per mount and per refetch
+         *     after every PATCH and DELETE, competing for the same journald retention as
+         *     the login failures an intrusion investigation actually needs. The file that
+         *     leaves the machine is the recordable event, and that is the export.
          */
         get: operations["list_users_api_v1_admin_users_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Users
+         * @description The rows the administrator is looking at, as CSV.
+         *
+         *     Ids in, not filter parameters: search and sorting run in the browser over
+         *     the whole loaded set, so re-deriving them here would be a second
+         *     implementation of the same predicates, free to drift from the first. The
+         *     server formats, escapes and audits.
+         *
+         *     Recent MFA, like every other consequential admin action — this is the one
+         *     route that puts the entire member register into a file that then leaves the
+         *     managed device.
+         */
+        post: operations["export_users_api_v1_admin_users_export_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3372,12 +3413,38 @@ export interface components {
              */
             cancellable: boolean;
         };
+        /**
+         * UserExportBody
+         * @description The ids the browser is currently showing, in its current sort order.
+         *
+         *     Ids rather than filter parameters: search and sorting happen in the browser
+         *     over the whole loaded set, and re-deriving them here would be a second
+         *     implementation of the same predicates that could drift from the first.
+         */
+        UserExportBody: {
+            /** User Ids */
+            user_ids: string[];
+        };
         /** UserPage */
         UserPage: {
             /** Items */
             items: components["schemas"]["ghsci__api__routes__admin__users__UserOut"][];
-            /** Next Cursor */
-            next_cursor?: string | null;
+            summary: components["schemas"]["UserSummary"];
+            /**
+             * Projects Partial
+             * @default false
+             */
+            projects_partial: boolean;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Next Cursor
+             * @deprecated
+             */
+            next_cursor?: null;
         };
         /** UserPatch */
         UserPatch: {
@@ -3385,6 +3452,59 @@ export interface components {
             role?: ("admin" | "member") | null;
             /** Status */
             status?: ("active" | "disabled") | null;
+        };
+        /**
+         * UserSummary
+         * @description ALWAYS global and unfiltered, and always over every account even when
+         *     ``items`` was truncated.
+         *
+         *     The two things it drives are alerts, not vanity metrics: ``admins_without_totp``
+         *     counts admin accounts that ``require_admin`` refuses on every admin route,
+         *     and ``deletion_failed`` counts frozen accounts whose data is still present.
+         *     A summary over the newest N would report "none of either" on precisely the
+         *     largest deployment.
+         *
+         *     ``total == active + disabled + deleting + deletion_failed`` holds by
+         *     construction, so the buckets visibly close.
+         */
+        UserSummary: {
+            /** Total */
+            total: number;
+            /** Total New 30D */
+            total_new_30d: number;
+            /** Active */
+            active: number;
+            /** Disabled */
+            disabled: number;
+            /** Deleting */
+            deleting: number;
+            /** Deletion Failed */
+            deletion_failed: number;
+            /** Admins */
+            admins: number;
+            /** Admins Without Totp */
+            admins_without_totp: number;
+            /** Projects Owned */
+            projects_owned?: number | null;
+            /** Projects Unattributed */
+            projects_unattributed?: number | null;
+        };
+        /**
+         * UserUsage
+         * @description What one account is HOLDING. Not a quota: there is no limit anywhere in
+         *     this model, and nothing refuses anything on the strength of it.
+         *
+         *     ``None`` means NOT MEASURED / NOT AVAILABLE, never zero — no field defaults
+         *     to 0, so a construction path that omits one cannot claim the account owns
+         *     nothing.
+         */
+        UserUsage: {
+            /** Projects Owned */
+            projects_owned?: number | null;
+            /** Workflow Runs */
+            workflow_runs?: number | null;
+            /** Last Run At */
+            last_run_at?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -3438,6 +3558,11 @@ export interface components {
             /** Status */
             status: string;
             /**
+             * Email Verified
+             * @default false
+             */
+            email_verified: boolean;
+            /**
              * Created At
              * Format: date-time
              */
@@ -3449,6 +3574,9 @@ export interface components {
              * @default false
              */
             totp_confirmed: boolean;
+            /** Deletion Stage */
+            deletion_stage?: string | null;
+            usage?: components["schemas"]["UserUsage"];
         };
         /** UserOut */
         ghsci__api__routes__auth__UserOut: {
@@ -3917,10 +4045,7 @@ export interface operations {
     };
     list_users_api_v1_admin_users_get: {
         parameters: {
-            query?: {
-                cursor?: string | null;
-                limit?: number;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -3934,6 +4059,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserPage"];
+                };
+            };
+        };
+    };
+    export_users_api_v1_admin_users_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserExportBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

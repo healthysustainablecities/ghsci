@@ -11,26 +11,35 @@ disabled — and everything after it runs on the durable ledger.
 
 from __future__ import annotations
 
+import csv
+import io
 import uuid
+from collections import Counter
 from datetime import datetime
+from hashlib import sha256
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from ghsci.api.admin_usage import (
+    MAX_CONSOLE_ACCOUNTS,
+    AuthSnapshot,
+    activity_by_actor,
+    assemble,
+    project_counts,
+    select_ids,
+)
 from ghsci.api.auth_dependencies import AdminDep
-from ghsci.api.auth_errors import AuthUnavailableProblem
+from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
+from ghsci.api.db_gate import DbAdmissionError
 from ghsci.api.dependencies import exclusive_maintenance_endpoint
 from ghsci.api.errors import ProblemError
 from ghsci.api.routes.admin._shared import (
-    DEFAULT_ADMIN_PAGE,
-    MAX_ADMIN_PAGE,
     AccountDeletionInProgressProblem,
     LastAdminProblem,
     UserNotFoundProblem,
-    decode_cursor,
-    encode_cursor,
     no_store,
     require_recent_mfa,
     runtime_for,
@@ -97,6 +106,27 @@ class NotResumableProblem(ProblemError):
 # --- wire models -----------------------------------------------------
 
 
+class UserUsage(BaseModel):
+    """What one account is HOLDING. Not a quota: there is no limit anywhere in
+    this model, and nothing refuses anything on the strength of it.
+
+    ``None`` means NOT MEASURED / NOT AVAILABLE, never zero — no field defaults
+    to 0, so a construction path that omits one cannot claim the account owns
+    nothing.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Null when the DuckDB gate rejected the scan, or when the page was
+    #: truncated and the scan was skipped.
+    projects_owned: int | None = None
+    #: Runs on projects that STILL EXIST: `workflow_runs` cascades from
+    #: `projects`, so deleting a project takes its run history. Activity on
+    #: live projects, not a lifetime total — the console labels it so.
+    workflow_runs: int | None = None
+    last_run_at: datetime | None = None
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -105,6 +135,8 @@ class UserOut(BaseModel):
     display_name: str | None
     role: str
     status: str
+    #: Already on `AuthUser` and never surfaced before this.
+    email_verified: bool = False
     created_at: datetime
     last_login_at: datetime | None
     #: Whether the account has completed TOTP enrollment. An administrator
@@ -112,13 +144,74 @@ class UserOut(BaseModel):
     #: denies until they enroll), so a promoted account that has not enrolled
     #: yet looks identical to a working one without this.
     totp_confirmed: bool = False
+    #: None | "in_progress" | "failed". A stuck deletion is its own state
+    #: because it is the one that needs an administrator to resume it.
+    deletion_stage: str | None = None
+    #: Defaulted because PATCH returns a UserOut built from an AuthUser alone,
+    #: with no usage read behind it.
+    usage: UserUsage = Field(default_factory=UserUsage)
+
+
+class UserSummary(BaseModel):
+    """ALWAYS global and unfiltered, and always over every account even when
+    ``items`` was truncated.
+
+    The two things it drives are alerts, not vanity metrics: ``admins_without_totp``
+    counts admin accounts that ``require_admin`` refuses on every admin route,
+    and ``deletion_failed`` counts frozen accounts whose data is still present.
+    A summary over the newest N would report "none of either" on precisely the
+    largest deployment.
+
+    ``total == active + disabled + deleting + deletion_failed`` holds by
+    construction, so the buckets visibly close.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    total: int
+    total_new_30d: int
+    active: int
+    disabled: int
+    deleting: int
+    deletion_failed: int
+    admins: int
+    admins_without_totp: int
+    #: Null under degradation, alongside every row's `projects_owned`.
+    projects_owned: int | None = None
+    #: Projects with no owner, or an owner that no longer exists. Without it
+    #: the per-account counts silently fail to sum to the project total.
+    projects_unattributed: int | None = None
 
 
 class UserPage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[UserOut]
-    next_cursor: str | None = None
+    summary: UserSummary
+    #: The DuckDB project scan was rejected by the gate, or skipped because the
+    #: page was truncated. Project fields are null; run activity is unaffected.
+    projects_partial: bool = False
+    #: More accounts than the console ships in one response. `items` is the
+    #: newest MAX_CONSOLE_ACCOUNTS; `summary` still counts everything.
+    truncated: bool = False
+    #: Deprecated, permanently null, kept for one release: assets survive 14
+    #: days, so a cached old bundle still reads this and gates "Load more" on
+    #: its truthiness. Removing it now would make that button re-fetch page one
+    #: and append duplicate rows.
+    next_cursor: None = Field(default=None, deprecated=True)
+
+
+class UserExportBody(BaseModel):
+    """The ids the browser is currently showing, in its current sort order.
+
+    Ids rather than filter parameters: search and sorting happen in the browser
+    over the whole loaded set, and re-deriving them here would be a second
+    implementation of the same predicates that could drift from the first.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_ids: Annotated[list[uuid.UUID], Field(max_length=MAX_CONSOLE_ACCOUNTS)]
 
 
 class UserPatch(BaseModel):
@@ -169,12 +262,17 @@ class UserDeletionOut(BaseModel):
 
 
 def _user_out(user: Any, *, totp_confirmed: bool) -> UserOut:
+    """One account's IDENTITY. `deletion_stage` and `usage` take their defaults:
+    PATCH answers "what is this account now", not "what is it holding", and has
+    no usage read behind it."""
+
     return UserOut(
         id=user.id,
         email=user.email,
         display_name=user.display_name,
         role=user.role,
         status=user.status,
+        email_verified=user.email_verified,
         created_at=user.created_at,
         last_login_at=user.last_login_at,
         totp_confirmed=totp_confirmed,
@@ -236,36 +334,228 @@ def _deletion_out(runtime: Any, operation: Any) -> UserDeletionOut:
 # --- routes ----------------------------------------------------------
 
 
-@router.get("/users", response_model=UserPage)
-def list_users(
-    request: Request,
-    response: Response,
-    admin: AdminDep,
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=MAX_ADMIN_PAGE)] = DEFAULT_ADMIN_PAGE,
-) -> UserPage:
-    """Newest first, keyset-paged on ``(created_at, id)`` — the same shape as
-    the invitation and access-request lists, so all three page alike."""
+def _read_auth(request: Request) -> AuthSnapshot:
+    """Everything auth.sqlite contributes, in one hop. Three queries, not one
+    per row: the per-user TOTP read selects `secret_ciphertext` to answer a
+    boolean, and asking it per account would pull every secret into memory."""
 
     runtime = runtime_for(request)
-    after = decode_cursor(cursor)
     with runtime.store.repository() as repo:
-        # One extra row answers "is there a next page" without a second query.
-        users = repo.list_users(after=after, limit=limit + 1)
-        has_more = len(users) > limit
-        users = users[:limit]
-        items = [
-            _user_out(user, totp_confirmed=_totp_confirmed(repo, user.id))
-            for user in users
-        ]
+        return AuthSnapshot(
+            users=repo.list_users(),
+            confirmed_totp=repo.confirmed_totp_user_ids(),
+            deletion_stages=repo.deletion_stages(),
+        )
+
+
+def _read_activity(request: Request) -> dict[str, Any] | None:
+    """Runs per actor, from the control plane.
+
+    `None` when there is no plane — an app built by `create_app` rather than
+    `create_app_from_deployment`, which is a doc/test shape, not an error. It
+    has to stay distinguishable from an empty result: an account missing from a
+    plane that WAS read has started nothing, but with no plane at all the
+    number is unknown, and reporting 0 for every account would be a lie.
+    """
+
+    plane = getattr(request.app.state, "control_plane", None)
+    if plane is None:
+        return None
+    return activity_by_actor(plane.workflow.list_actor_activity())
+
+
+def _scan_projects(request: Request) -> tuple[Counter[str], int]:
+    """The AUTHORITATIVE project set, from DuckDB rather than the lazy mirror:
+    a project that never ran a workflow has no control-plane row, and omitting
+    it would tell an administrator an account is empty when it is not."""
+
+    backend = getattr(request.app.state, "backend", None)
+    if backend is None:
+        return Counter(), 0
+    return project_counts(list(backend.project_config.list_projects()))
+
+
+async def _assemble_page(request: Request) -> tuple[UserPage, list[dict[str, Any]]]:
+    """The whole console in one response, plus the raw rows the export reuses.
+
+    `async def`, not `def`, because `gate.run` must be awaited. Every database
+    read happens inside a nested sync function handed to `run_in_threadpool` or
+    to the gate — `assemble` itself touches nothing, which is what makes it safe
+    to call from here.
+    """
+
+    gate = request.app.state.db_gate
+    snapshot = await run_in_threadpool(_read_auth, request)
+    activity = await run_in_threadpool(_read_activity, request)
+
+    truncated = len(snapshot.users) > MAX_CONSOLE_ACCOUNTS
+    counts: Counter[str] | None = None
+    unattributed: int | None = None
+    projects_partial = True
+    if not truncated:
+        # Skipped when truncated: per-account counts for a page that omits
+        # accounts are not worth a scan that takes DuckDB's process-wide lock.
+        try:
+            counts, unattributed = await gate.run(
+                _scan_projects, request, label="admin-users:project-counts"
+            )
+            projects_partial = False
+        except DbAdmissionError:
+            # The gate is full. Degrade rather than 503: an administrator who
+            # cannot load the user table cannot disable a compromised account,
+            # and the account list itself never depended on DuckDB.
+            pass
+
+    items, summary, _ = assemble(snapshot, activity, counts, unattributed, now=utcnow())
+    page = UserPage(
+        items=[UserOut.model_validate(row) for row in items],
+        summary=UserSummary.model_validate(summary),
+        projects_partial=projects_partial,
+        truncated=truncated,
+    )
+    return page, items
+
+
+@router.get("/users", response_model=UserPage)
+async def list_users(request: Request, response: Response, admin: AdminDep) -> UserPage:
+    """Every account, in one response, newest first.
+
+    No `q`, `role`, `sort`, `offset` or `limit`: search, sorting, filtering and
+    pagination all happen in the browser over the loaded set. Server-side search
+    would re-run the DuckDB project scan on every keystroke, and every DuckDB
+    statement takes a process-wide lock — an administrator typing while an apply
+    runs would interleave a full scan between that apply's statements several
+    times a second. Sorting on project counts is impossible in SQL here anyway:
+    they live in a different database file.
+
+    Deliberately NOT audited. It would emit a line per mount and per refetch
+    after every PATCH and DELETE, competing for the same journald retention as
+    the login failures an intrusion investigation actually needs. The file that
+    leaves the machine is the recordable event, and that is the export.
+    """
+
+    page, _ = await _assemble_page(request)
     no_store(response)
-    return UserPage(
-        items=items,
-        next_cursor=(
-            encode_cursor(users[-1].created_at, str(users[-1].id))
-            if has_more and users
-            else None
-        ),
+    return page
+
+
+#: Leading characters that make a spreadsheet treat a cell as a formula.
+_FORMULA_LEAD = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_cell(value: Any) -> str:
+    """One cell, safe to open in Excel or LibreOffice.
+
+    `display_name` is free text a member sets themselves, so a value like
+    ``=HYPERLINK(...)`` or ``=cmd|'/c calc'!A1`` executes on open. Quoting does
+    not prevent that — the formula parser runs after the CSV parser — so a
+    leading formula character is escaped with a single quote. `csv.writer` still
+    handles embedded commas, quotes and newlines.
+    """
+
+    if value is None:
+        return ""
+    text = str(value)
+    return f"'{text}" if text.startswith(_FORMULA_LEAD) else text
+
+
+def _iso(value: Any) -> str:
+    return "" if value is None else value.isoformat()
+
+
+@router.post("/users/export")
+async def export_users(
+    body: UserExportBody, request: Request, admin: AdminDep
+) -> Response:
+    """The rows the administrator is looking at, as CSV.
+
+    Ids in, not filter parameters: search and sorting run in the browser over
+    the whole loaded set, so re-deriving them here would be a second
+    implementation of the same predicates, free to drift from the first. The
+    server formats, escapes and audits.
+
+    Recent MFA, like every other consequential admin action — this is the one
+    route that puts the entire member register into a file that then leaves the
+    managed device.
+    """
+
+    require_recent_mfa(request, admin)
+    _, page_rows = await _assemble_page(request)
+    picked = select_ids(page_rows, body.user_ids)
+    generated_at = utcnow()
+
+    buf = io.StringIO()
+    # A BOM, or Excel on Windows mangles every non-ASCII display name — and
+    # this is a global research consortium.
+    buf.write("﻿")
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "id",
+            "email",
+            "display_name",
+            "role",
+            "status",
+            "deletion_stage",
+            "email_verified",
+            "totp_confirmed",
+            "created_at",
+            "last_login_at",
+            "projects_owned",
+            "workflow_runs",
+            "last_run_at",
+            "generated_at",
+        ]
+    )
+    projects_unavailable = False
+    for row in picked:
+        usage = row["usage"]
+        projects = usage["projects_owned"]
+        if projects is None:
+            projects_unavailable = True
+        writer.writerow(
+            [
+                _csv_cell(row["id"]),
+                _csv_cell(row["email"]),
+                _csv_cell(row["display_name"]),
+                _csv_cell(row["role"]),
+                _csv_cell(row["status"]),
+                _csv_cell(row["deletion_stage"]),
+                "true" if row["email_verified"] else "false",
+                "true" if row["totp_confirmed"] else "false",
+                _iso(row["created_at"]),
+                _iso(row["last_login_at"]),
+                # `unavailable`, never silently blank: the gate is DuckDB-only,
+                # so runs keep their values and only this column degrades.
+                "unavailable" if projects is None else projects,
+                usage["workflow_runs"],
+                _iso(usage["last_run_at"]),
+                generated_at.isoformat(),
+            ]
+        )
+    if projects_unavailable:
+        writer.writerow([f"# project counts unavailable at {generated_at.isoformat()}"])
+
+    digest = sha256(
+        ",".join(sorted(str(row["id"]) for row in picked)).encode()
+    ).hexdigest()[:16]
+    audit(
+        "admin.users.exported",
+        request=request,
+        outcome="success",
+        reason=f"rows={len(picked)} full={len(picked) == len(page_rows)} ids={digest}",
+    )
+
+    stem = f"ghsci-users-{generated_at.strftime('%Y%m%dT%H%MZ')}"
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{stem}.csv"',
+            # A directly-returned Response does not pick up the injected
+            # response's headers the way a model return does.
+            "Cache-Control": NO_STORE,
+        },
     )
 
 

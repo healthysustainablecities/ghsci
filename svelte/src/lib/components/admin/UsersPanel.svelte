@@ -54,9 +54,13 @@
 			error = problemMessage(err, 'Could not load users.');
 			return;
 		}
-		const page = data as { items: UserRow[]; next_cursor: string | null };
+		// `next_cursor` is optional and permanently null: this list is no longer
+		// paged, it arrives whole. The field survives one release so a cached
+		// bundle of THIS file keeps gating "Load more" on a falsy value instead
+		// of re-fetching page one and appending duplicate rows.
+		const page = data as { items: UserRow[]; next_cursor?: string | null };
 		users = append ? [...users, ...page.items] : page.items;
-		cursor = page.next_cursor;
+		cursor = page.next_cursor ?? null;
 	}
 
 	$effect(() => {
