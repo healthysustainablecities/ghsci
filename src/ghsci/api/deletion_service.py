@@ -311,27 +311,45 @@ class DeletionReconciler:
         projects: ProjectDeletionService,
         ledger: ProjectDeletionRepository,
         boot_id: str,
+        accounts: Any = None,
+        auth_store: Any = None,
         now: Any = lambda: datetime.now(UTC),
     ) -> None:
         self._projects = projects
         self._ledger = ledger
+        #: ``None`` on a deployment with no identity store — the account kind
+        #: then simply has no work, rather than the runner needing a mode.
+        self._accounts = accounts
+        self._auth = auth_store
         self._boot_id = boot_id
         self._now = now
 
     def on_startup(self) -> int:
         """Release claims left by a dead process — one would wedge its
-        operation forever. Returns how many were recovered."""
+        operation forever. Both ledgers, one sweep."""
 
-        return int(self._ledger.clear_stale_claims(current_boot_id=self._boot_id))
+        recovered = int(self._ledger.clear_stale_claims(current_boot_id=self._boot_id))
+        if self._auth is not None:
+            with self._auth.repository() as repo:
+                recovered += int(
+                    repo.clear_stale_user_deletion_claims(current_boot_id=self._boot_id)
+                )
+        return recovered
 
     def run_once(self) -> bool:
         """Claim one operation and advance it one stage. ``False`` if idle.
 
+        Projects first, then accounts. The order is not arbitrary: an account
+        deletion's own first stage drives project deletions, so draining the
+        project queue first is the shorter path to a finished account.
+
         The claim is released at the end of every pass, so a crash leaves the
-        operation claimable by the next boot rather than held by a process that
-        no longer exists.
+        operation claimable by the next boot rather than held by a dead process.
         """
 
+        return self._run_project() or self._run_account()
+
+    def _run_project(self) -> bool:
         token = str(uuid.uuid4())
         operation = self._ledger.claim_next(
             token=token, boot_id=self._boot_id, now=self._now()
@@ -342,6 +360,26 @@ class DeletionReconciler:
             self._projects.advance_once(operation, token=token)
         finally:
             self._ledger.release(operation.id, token=token)
+        return True
+
+    def _run_account(self) -> bool:
+        """The second operation kind. One runner owns both, so there is one
+        claim, backoff and stale-recovery implementation rather than two."""
+
+        if self._accounts is None or self._auth is None:
+            return False
+        token = str(uuid.uuid4())
+        with self._auth.repository() as repo:
+            operation = repo.claim_user_deletion(
+                token=token, boot_id=self._boot_id, now=self._now()
+            )
+        if operation is None:
+            return False
+        try:
+            self._accounts.advance_once(operation, token=token)
+        finally:
+            with self._auth.repository() as repo:
+                repo.release_user_deletion(operation.id, token=token)
         return True
 
 

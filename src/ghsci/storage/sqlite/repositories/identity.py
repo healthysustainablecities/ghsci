@@ -27,6 +27,9 @@ from ghsci.storage.interfaces.identity import (
     AuthInvite,
     AuthSession,
     AuthUser,
+    CapturedProject,
+    CapturedProjectState,
+    DeletionErrorCategory,
     DuplicatePendingInviteError,
     DuplicateUserError,
     InviteFlow,
@@ -39,6 +42,9 @@ from ghsci.storage.interfaces.identity import (
     TotpCredential,
     UnknownInviteError,
     UnknownUserError,
+    UserDeletingError,
+    UserDeletionOperation,
+    UserDeletionStage,
     UserRole,
     UserStatus,
 )
@@ -59,6 +65,11 @@ _USER_COLUMNS = (
 _INVITE_COLUMNS = (
     "id, email_normalized, role, purpose, invited_by, created_at, expires_at, "
     "accepted_at, revoked_at, accepted_user_id"
+)
+_USER_DELETION_COLUMNS = (
+    "id, target_user_id, target_email_hint, actor_user_id, stage, attempts, "
+    "next_attempt_at, error_category, error_message, claim_token, boot_id, "
+    "claimed_at, created_at, updated_at"
 )
 _ACCESS_REQUEST_COLUMNS = (
     "id, email, email_normalized, note, status, created_at, handled_by, "
@@ -473,7 +484,359 @@ class SqliteIdentityRepository:
             (f"deleted:{uuid4()}", email_normalized),
         )
 
+    # --- account deletion (§7.2) ---------------------------------------
+
+    def freeze_user_for_deletion(
+        self,
+        operation: UserDeletionOperation,
+        captured_project_ids: list[str],
+        *,
+        at: datetime,
+    ) -> UserDeletionOperation:
+        """ONE auth.sqlite transaction: disable, revoke, capture.
+
+        Everything here lives in this database, so this really is atomic —
+        unlike the enumeration that produced ``captured_project_ids``, which
+        read the authoritative DuckDB tier and is therefore a *snapshot* taken
+        under the exclusive maintenance lease. The caller must not imply
+        cross-database atomicity it does not have.
+
+        Live invites are revoked HERE rather than at the end: an
+        ``account_recovery`` invite is a credential that would mint a fresh
+        admin account at this address halfway through its own deletion.
+
+        ``set_status`` is used rather than ``delete_user`` because its
+        last-active-admin guard fires NOW, with zero resources destroyed —
+        ``delete_user`` checks far too late to be a safe refusal.
+        """
+
+        with atomic(self._con):
+            existing = self.active_user_deletion(operation.target_user_id)
+            if existing is not None:
+                return existing
+            # Raises LastActiveAdminError before anything is destroyed.
+            self.set_status(operation.target_user_id, "disabled")
+            self.revoke_sessions_for_user(operation.target_user_id, at=at)
+            execute(
+                self._con,
+                "UPDATE auth_invite SET revoked_at = ? "
+                "WHERE email_normalized = ? AND accepted_at IS NULL "
+                "AND revoked_at IS NULL",
+                (to_timestamp_text(at), operation.target_email_hint or ""),
+            )
+            execute(
+                self._con,
+                f"INSERT INTO auth_user_deletion_operation ({_USER_DELETION_COLUMNS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    operation.id,
+                    str(operation.target_user_id),
+                    operation.target_email_hint,
+                    None
+                    if operation.actor_user_id is None
+                    else str(operation.actor_user_id),
+                    operation.stage,
+                    operation.attempts,
+                    to_timestamp_text(operation.next_attempt_at),
+                    operation.error_category,
+                    operation.error_message,
+                    operation.claim_token,
+                    operation.boot_id,
+                    to_timestamp_text(operation.claimed_at),
+                    to_timestamp_text(operation.created_at),
+                    to_timestamp_text(operation.updated_at),
+                ),
+            )
+            for project_id in captured_project_ids:
+                execute(
+                    self._con,
+                    "INSERT INTO auth_user_deletion_project "
+                    "(operation_id, project_id, state, updated_at) "
+                    "VALUES (?, ?, 'pending', ?)",
+                    (operation.id, project_id, to_timestamp_text(at)),
+                )
+            return operation
+
+    def get_user_deletion(self, operation_id: str) -> UserDeletionOperation | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_USER_DELETION_COLUMNS}, completed_at "
+            "FROM auth_user_deletion_operation WHERE id = ?",
+            (operation_id,),
+        )
+        return None if row is None else _to_user_deletion(row)
+
+    def active_user_deletion(self, user_id: AuthUserId) -> UserDeletionOperation | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_USER_DELETION_COLUMNS}, completed_at "
+            "FROM auth_user_deletion_operation WHERE target_user_id = ? "
+            "AND stage NOT IN ('done', 'failed')",
+            (str(user_id),),
+        )
+        return None if row is None else _to_user_deletion(row)
+
+    def captured_projects(self, operation_id: str) -> list[CapturedProject]:
+        rows = fetch_all(
+            self._con,
+            "SELECT project_id, state, project_deletion_operation_id, remainder "
+            "FROM auth_user_deletion_project WHERE operation_id = ? "
+            "ORDER BY project_id",
+            (operation_id,),
+        )
+        return [
+            CapturedProject(
+                project_id=row["project_id"],
+                state=row["state"],
+                project_deletion_operation_id=row["project_deletion_operation_id"],
+                remainder=row["remainder"],
+            )
+            for row in rows
+        ]
+
+    def record_captured_project(
+        self,
+        operation_id: str,
+        project_id: str,
+        *,
+        state: CapturedProjectState,
+        at: datetime,
+        project_deletion_operation_id: str | None = None,
+        remainder: str | None = None,
+    ) -> None:
+        execute(
+            self._con,
+            "UPDATE auth_user_deletion_project SET state = ?, updated_at = ?, "
+            "project_deletion_operation_id = COALESCE(?, "
+            "project_deletion_operation_id), remainder = ? "
+            "WHERE operation_id = ? AND project_id = ?",
+            (
+                state,
+                to_timestamp_text(at),
+                project_deletion_operation_id,
+                remainder,
+                operation_id,
+                project_id,
+            ),
+        )
+
+    def claim_user_deletion(
+        self, *, token: str, boot_id: str, now: datetime
+    ) -> UserDeletionOperation | None:
+        stamp = to_timestamp_text(now)
+        with atomic(self._con):
+            row = fetch_one(
+                self._con,
+                f"SELECT {_USER_DELETION_COLUMNS}, completed_at "
+                "FROM auth_user_deletion_operation "
+                "WHERE stage NOT IN ('done', 'failed') AND claim_token IS NULL "
+                "AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
+                "ORDER BY created_at",
+                (stamp,),
+            )
+            if row is None:
+                return None
+            claimed = execute(
+                self._con,
+                "UPDATE auth_user_deletion_operation SET claim_token = ?, "
+                "boot_id = ?, claimed_at = ? WHERE id = ? AND claim_token IS NULL",
+                (token, boot_id, stamp, row["id"]),
+            )
+            if claimed != 1:
+                return None
+            return _to_user_deletion(row).model_copy(
+                update={"claim_token": token, "boot_id": boot_id, "claimed_at": now}
+            )
+
+    def release_user_deletion(self, operation_id: str, *, token: str) -> bool:
+        return (
+            execute(
+                self._con,
+                "UPDATE auth_user_deletion_operation SET claim_token = NULL, "
+                "boot_id = NULL, claimed_at = NULL WHERE id = ? AND claim_token = ?",
+                (operation_id, token),
+            )
+            == 1
+        )
+
+    def clear_stale_user_deletion_claims(self, *, current_boot_id: str) -> int:
+        """The NULL arm is not redundant — ``NULL <> 'boot'`` is NULL, not
+        true, so a claim with no boot id would wedge its operation forever."""
+
+        return execute(
+            self._con,
+            "UPDATE auth_user_deletion_operation SET claim_token = NULL, "
+            "boot_id = NULL, claimed_at = NULL WHERE claim_token IS NOT NULL "
+            "AND (boot_id IS NULL OR boot_id <> ?)",
+            (current_boot_id,),
+        )
+
+    def advance_user_deletion(
+        self, operation_id: str, stage: UserDeletionStage, *, token: str, at: datetime
+    ) -> bool:
+        stamp = to_timestamp_text(at)
+        return (
+            execute(
+                self._con,
+                "UPDATE auth_user_deletion_operation SET stage = ?, attempts = 0, "
+                "next_attempt_at = NULL, error_category = NULL, "
+                "error_message = NULL, updated_at = ?, "
+                "completed_at = CASE WHEN ? = 'done' THEN ? ELSE completed_at END "
+                "WHERE id = ? AND claim_token = ?",
+                (stage, stamp, stage, stamp, operation_id, token),
+            )
+            == 1
+        )
+
+    def record_user_deletion_failure(
+        self,
+        operation_id: str,
+        *,
+        category: DeletionErrorCategory,
+        message: str,
+        next_attempt_at: datetime | None,
+        at: datetime,
+        bump_attempts: bool = True,
+    ) -> None:
+        """``bump_attempts=False`` for ``blocked``: waiting on somebody else's
+        workflow is not a failing deletion, and must not walk a healthy
+        operation into the terminal cap."""
+
+        with atomic(self._con):
+            execute(
+                self._con,
+                "UPDATE auth_user_deletion_operation SET "
+                f"attempts = attempts + {1 if bump_attempts else 0}, "
+                "error_category = ?, error_message = ?, next_attempt_at = ?, "
+                "updated_at = ? WHERE id = ?",
+                (
+                    category,
+                    message,
+                    to_timestamp_text(next_attempt_at),
+                    to_timestamp_text(at),
+                    operation_id,
+                ),
+            )
+            if category == "terminal":
+                execute(
+                    self._con,
+                    "UPDATE auth_user_deletion_operation SET stage = 'failed' "
+                    "WHERE id = ?",
+                    (operation_id,),
+                )
+
+    def finalize_user_deletion(
+        self, operation_id: str, *, token: str, at: datetime
+    ) -> bool:
+        """ONE auth.sqlite transaction: verify, delete the identity, complete.
+
+        The verification reads the PERSISTED per-project state written by the
+        reconciler. It must NOT query the control database from in here: that
+        would hold an auth.sqlite write transaction while taking a lock in
+        another store, which is the lock-order hazard the freeze design also
+        avoids.
+
+        The ledger and the identity share this database, so there is no crash
+        window between deleting the account and recording that it is gone.
+        """
+
+        with atomic(self._con):
+            operation = self.get_user_deletion(operation_id)
+            if operation is None or operation.claim_token != token:
+                return False
+            outstanding = fetch_one(
+                self._con,
+                "SELECT COUNT(*) AS n FROM auth_user_deletion_project "
+                "WHERE operation_id = ? AND state <> 'deleted'",
+                (operation_id,),
+            )
+            if outstanding is not None and int(outstanding["n"]):
+                return False
+            # Access requests for the address survive as anonymized rows: the
+            # queue keeps its shape, the address goes.
+            if operation.target_email_hint:
+                self.anonymize_access_requests_for_email(operation.target_email_hint)
+            # Invites this account ISSUED to other people are retained with
+            # invited_by NULL — revoking them would lock out third parties who
+            # did nothing wrong. The FK already does this on delete.
+            execute(
+                self._con,
+                "DELETE FROM auth_user WHERE id = ?",
+                (str(operation.target_user_id),),
+            )
+            stamp = to_timestamp_text(at)
+            execute(
+                self._con,
+                "UPDATE auth_user_deletion_operation SET stage = 'done', "
+                "updated_at = ?, completed_at = ?, claim_token = NULL, "
+                "boot_id = NULL, claimed_at = NULL WHERE id = ?",
+                (stamp, stamp, operation_id),
+            )
+            return True
+
+    def reopen_user_deletion(self, operation_id: str, *, at: datetime) -> bool:
+        """Clear a terminal failure so the reconciler picks it up again.
+
+        Explicit, because `terminal` stopped retrying for a reason: a permanent
+        EACCES does not fix itself, and retrying it forever hides it from the
+        person who could. Never reopens a COMPLETED deletion — the identity is
+        already gone, and there is nothing to resume.
+        """
+
+        return (
+            execute(
+                self._con,
+                "UPDATE auth_user_deletion_operation SET stage = CASE "
+                "WHEN stage = 'failed' THEN 'frozen' ELSE stage END, "
+                "attempts = 0, next_attempt_at = NULL, error_category = NULL, "
+                "error_message = NULL, claim_token = NULL, boot_id = NULL, "
+                "claimed_at = NULL, updated_at = ? "
+                "WHERE id = ? AND stage <> 'done'",
+                (to_timestamp_text(at), operation_id),
+            )
+            == 1
+        )
+
+    def is_user_deleting(self, user_id: AuthUserId) -> bool:
+        """Read INSIDE a credential-finalizing transaction (§7.2).
+
+        The exclusive maintenance lease drains admitted PROJECT mutations, but
+        it does not cover login, an OAuth callback or an invite acceptance —
+        those are auth.sqlite operations, and one already in flight could issue
+        a session around the freeze. Whichever transaction wins SQLite's write
+        serialization wins; one that sees a deletion refuses to issue anything.
+        """
+
+        row = fetch_one(
+            self._con,
+            "SELECT 1 FROM auth_user_deletion_operation "
+            "WHERE target_user_id = ? AND stage NOT IN ('done', 'failed')",
+            (str(user_id),),
+        )
+        return row is not None
+
     def issue_session(self, session: AuthSession) -> None:
+        """Every path that mints a session ends here, so the deletion check
+        goes here (§7.2).
+
+        The exclusive maintenance lease drains admitted PROJECT mutations. It
+        does not cover a login, an OAuth callback or an invite acceptance
+        already in flight — those are auth.sqlite operations, and one could
+        otherwise issue a session *around* the freeze. Re-read inside this
+        transaction, so whichever side wins SQLite's write serialization wins:
+        a transaction that observes a deletion refuses to issue credentials.
+
+        Guarding here rather than at each caller is deliberate — a new
+        credential path added later inherits the check instead of having to
+        remember it.
+        """
+
+        with atomic(self._con):
+            if self.is_user_deleting(session.user_id):
+                raise UserDeletingError(str(session.user_id))
+            self._insert_session(session)
+
+    def _insert_session(self, session: AuthSession) -> None:
         execute(
             self._con,
             f"INSERT INTO auth_session ({_SESSION_COLUMNS}) "
@@ -961,6 +1324,28 @@ def _to_totp(row: sqlite3.Row) -> TotpCredential:
         confirmed_at=from_timestamp_text(row["confirmed_at"]),
         last_used_time_step=None if step is None else int(step),
         created_at=require_timestamp(row["created_at"], column="created_at"),
+    )
+
+
+def _to_user_deletion(row: sqlite3.Row) -> UserDeletionOperation:
+    return UserDeletionOperation(
+        id=row["id"],
+        target_user_id=AuthUserId(row["target_user_id"]),
+        target_email_hint=row["target_email_hint"],
+        actor_user_id=(
+            None if row["actor_user_id"] is None else AuthUserId(row["actor_user_id"])
+        ),
+        stage=row["stage"],
+        attempts=row["attempts"],
+        next_attempt_at=from_timestamp_text(row["next_attempt_at"]),
+        error_category=row["error_category"],
+        error_message=row["error_message"],
+        claim_token=row["claim_token"],
+        boot_id=row["boot_id"],
+        claimed_at=from_timestamp_text(row["claimed_at"]),
+        created_at=require_timestamp(row["created_at"], column="created_at"),
+        updated_at=require_timestamp(row["updated_at"], column="updated_at"),
+        completed_at=from_timestamp_text(row["completed_at"]),
     )
 
 

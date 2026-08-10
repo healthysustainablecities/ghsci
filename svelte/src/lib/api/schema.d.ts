@@ -328,12 +328,70 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete User */
+        /**
+         * Delete User
+         * @description Close an account and everything it owns. **202, and uncancellable.**
+         *
+         *     Asynchronous because it deletes projects, project databases, artifacts and
+         *     uploads before the identity — minutes of work that must survive a restart.
+         *     The freeze is synchronous and destructive on its own: sessions are revoked,
+         *     live invites for the address are revoked, and the account is disabled
+         *     before this returns.
+         *
+         *     ``409`` for the last active administrator, for self-deletion, and for an
+         *     in-flight ownership transfer — including one transferring a project TO this
+         *     user, which would hand them a project moments before their account goes.
+         */
         delete: operations["delete_user_api_v1_admin_users__user_id__delete"];
         options?: never;
         head?: never;
         /** Patch User */
         patch: operations["patch_user_api_v1_admin_users__user_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/user-deletions/{operation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get User Deletion
+         * @description Follow an account deletion. Readable AFTER the user and their projects
+         *     are gone — the operation outlives its target by design.
+         */
+        get: operations["get_user_deletion_api_v1_admin_user_deletions__operation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/user-deletions/{operation_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume User Deletion
+         * @description Clear a terminal failure so the reconciler picks it up again.
+         *
+         *     Deliberately explicit: a `terminal` error stopped retrying because
+         *     something needs a human — a permanent EACCES does not fix itself, and
+         *     retrying it forever hides it.
+         */
+        post: operations["resume_user_deletion_api_v1_admin_user_deletions__operation_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/admin/projects/{project_id}/transfer": {
@@ -3151,6 +3209,42 @@ export interface components {
             /** Kind */
             kind: string;
         };
+        /**
+         * UserDeleteBody
+         * @description Typed confirmation. The address is asked for because a user id in a URL
+         *     is not something an administrator can sanity-check, and this is the one
+         *     action in the API with no undo.
+         */
+        UserDeleteBody: {
+            /** Confirm Email */
+            confirm_email: string;
+        };
+        /** UserDeletionOut */
+        UserDeletionOut: {
+            /** Operation Id */
+            operation_id: string;
+            /** Status */
+            status: string;
+            /** Error Category */
+            error_category?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Projects Total
+             * @default 0
+             */
+            projects_total: number;
+            /**
+             * Projects Deleted
+             * @default 0
+             */
+            projects_deleted: number;
+            /**
+             * Cancellable
+             * @default false
+             */
+            cancellable: boolean;
+        };
         /** UserPatch */
         UserPatch: {
             /** Role */
@@ -3699,14 +3793,20 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserDeleteBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
-            204: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["UserDeletionOut"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -3741,6 +3841,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ghsci__api__routes__admin__UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_user_deletion_api_v1_admin_user_deletions__operation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeletionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_user_deletion_api_v1_admin_user_deletions__operation_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeletionOut"];
                 };
             };
             /** @description Validation Error */
