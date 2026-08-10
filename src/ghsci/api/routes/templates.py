@@ -137,11 +137,21 @@ def _summary_fields(template: ProjectTemplate) -> dict[str, Any]:
 
 
 def _settings(template: ProjectTemplate) -> dict[str, str]:
-    config = template.config
+    """A small, display-oriented projection of the config.
+
+    Read from the SERIALIZED config, not from attributes: `getattr` guessing at
+    field names silently produced `code='ES'` — a stringified pydantic model —
+    for the country, and empty strings for two fields that do not exist under
+    those names. Anything missing is omitted rather than shown blank.
+    """
+
+    config = template.config.model_dump(mode="json", by_alias=True)
+    region = config.get("region") or {}
+    buffer_m = region.get("buffer_m")
     settings = {
-        "country": str(getattr(config, "country", "") or ""),
-        "year": str(getattr(config, "year", "") or ""),
-        "crs": str(getattr(getattr(config, "crs", None), "srid", "") or ""),
+        "Country": str((config.get("country") or {}).get("code") or ""),
+        "Target year": str(config.get("target_year") or ""),
+        "Study area buffer": f"{int(buffer_m):,} m" if buffer_m else "",
     }
     return {key: value for key, value in settings.items() if value}
 

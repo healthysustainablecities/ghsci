@@ -145,6 +145,22 @@ test('an out-of-order draft response is re-opened, not left stranded', async () 
 	expect(projectStore.id).toBe('p3');
 });
 
+test('closing the project does not re-open it from the address', async () => {
+	// "Close project" clears the store and THEN navigates to `/`. Between those two
+	// the address still names the project, so a layout that re-opens on any
+	// store/address mismatch undid the close — it rewrote the resume pointer, `/`
+	// resumed from it, and the first click appeared to do nothing.
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
+
+	get.mockClear();
+	projectStore.close();
+	await vi.waitFor(() => expect(screen.getByTestId('project-body').query()).toBeNull());
+
+	expect(projectStore.id).toBe('');
+	expect(get).not.toHaveBeenCalled();
+});
+
 test('an id that is not in the project list is refused, never recreated', async () => {
 	// The regression this pins: open() falls back to PUT /draft, which is an
 	// upsert. Opening an id that no longer exists therefore RESURRECTED it from
