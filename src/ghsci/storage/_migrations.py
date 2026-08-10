@@ -28,8 +28,16 @@ class MigrationError(Exception):
 class MigrationChecksumMismatch(MigrationError):
     """A migration file's checksum changed since it was applied.
 
-    Recovery: the migration is already in production. Author a new
-    migration that performs the additive change you intended.
+    Two different situations, and the message says both, because only the
+    reader knows which one this is:
+
+    * **The migration is in production.** Author a new numbered migration that
+      performs the additive change you intended. Never edit the applied file.
+    * **You edited a baseline before release**, which is how schema changes are
+      made in this project (§ final-state baselines). The local database is
+      simply behind. ``make rebaseline`` reconciles it — verifying the schema
+      against what the files now produce, and refusing outright if a table it
+      would rebuild holds rows.
     """
 
     def __init__(
@@ -41,7 +49,10 @@ class MigrationChecksumMismatch(MigrationError):
     ) -> None:
         super().__init__(
             f"checksum drift on already-applied migration {migration_id!r}: "
-            f"applied={applied_checksum} file={file_checksum}"
+            f"applied={applied_checksum} file={file_checksum}. "
+            "If this migration has shipped, author a new numbered one. "
+            "If you edited a pre-release baseline, run `make rebaseline` "
+            "(reports first; refuses to rebuild a table that holds rows)."
         )
         self.migration_id = migration_id
         self.applied_checksum = applied_checksum
