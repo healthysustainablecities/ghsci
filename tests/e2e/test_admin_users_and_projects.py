@@ -63,28 +63,32 @@ def _add_member(admin_client: TestClient, email: str) -> None:
     accept_invite(invitee, token)
 
 
-@pytest.mark.e2e
-def test_the_user_table_pages_with_a_keyset_cursor(admin_client: TestClient) -> None:
-    """Every row exactly once across the pages, and no row twice.
+def _find(admin_client: TestClient, email: str) -> dict:
+    """One row from the table, by address. The list is unpaged, so this sees
+    every account rather than whichever page happened to be fetched."""
 
-    The point of a keyset cursor rather than an offset: accounts are created
-    and deleted while the table is being read, and an offset skips or repeats
-    exactly then.
+    page = admin_client.get(_USERS).json()
+    return next(row for row in page["items"] if row["email"] == email)
+
+
+@pytest.mark.e2e
+def test_the_user_table_arrives_in_one_response(admin_client: TestClient) -> None:
+    """Every account, once, with no paging.
+
+    This list used to be keyset-paged like the invitation and access-request
+    queues. It is not one: those are worked through *while* being read, which is
+    what an offset skips or repeats over. This table is searched and sorted in
+    the browser, on columns — project counts, storage bytes — that live in other
+    database files and cannot be reached by any ORDER BY over auth.sqlite. So it
+    ships whole, and the cursor helpers stay where they are for the two lists
+    that still need them.
     """
 
     for name in ("ada", "grace", "alan"):
         _add_member(admin_client, f"{name}@example.org")
 
-    first = admin_client.get(_USERS, params={"limit": 1}).json()
-    assert len(first["items"]) == 1
-    assert first["next_cursor"]
-
-    seen = [row["email"] for row in first["items"]]
-    cursor = first["next_cursor"]
-    while cursor:
-        page = admin_client.get(_USERS, params={"limit": 1, "cursor": cursor}).json()
-        seen.extend(row["email"] for row in page["items"])
-        cursor = page["next_cursor"]
+    page = admin_client.get(_USERS).json()
+    seen = [row["email"] for row in page["items"]]
 
     assert sorted(seen) == [
         "ada@example.org",
@@ -92,17 +96,86 @@ def test_the_user_table_pages_with_a_keyset_cursor(admin_client: TestClient) -> 
         "alan@example.org",
         "grace@example.org",
     ]
-    assert len(seen) == len(set(seen)), "a row appeared on two pages"
+    assert len(seen) == len(set(seen)), "a row appeared twice"
+    assert page["truncated"] is False
+    # Deprecated, permanently null: a cached old bundle gates "Load more" on
+    # its truthiness, and removing it would make that button append duplicates.
+    assert page["next_cursor"] is None
 
 
 @pytest.mark.e2e
-def test_the_page_size_is_capped(admin_client: TestClient) -> None:
-    """A cursor endpoint with no ceiling is a way to ask the server to
-    serialize the whole table in one response. 400, not 422 — the app maps
-    validation failures to RFC 9457 problem documents."""
+def test_the_summary_counts_every_account_and_the_buckets_close(
+    admin_client: TestClient,
+) -> None:
+    """The summary is global, and each account lands in exactly one bucket.
 
-    refused = admin_client.get(_USERS, params={"limit": 5_000})
-    assert refused.status_code == 400, refused.text
+    An administrator has to be able to see that the numbers close; the two
+    alerts this summary drives — administrators without TOTP, and stuck
+    deletions — are worthless if some accounts are in no bucket at all.
+    """
+
+    for name in ("ada", "grace"):
+        _add_member(admin_client, f"{name}@example.org")
+
+    body = admin_client.get(_USERS).json()
+    summary = body["summary"]
+
+    assert summary["total"] == len(body["items"]) == 3
+    assert (
+        summary["total"]
+        == summary["active"]
+        + summary["disabled"]
+        + summary["deleting"]
+        + summary["deletion_failed"]
+    )
+    assert summary["admins"] == 1
+    assert summary["admins_without_totp"] == 0
+
+
+@pytest.mark.e2e
+def test_a_disabled_account_moves_between_summary_buckets(
+    admin_client: TestClient,
+) -> None:
+    _add_member(admin_client, "ada@example.org")
+    ada = _find(admin_client, "ada@example.org")
+
+    before = admin_client.get(_USERS).json()["summary"]
+    patched = admin_client.patch(f"{_USERS}/{ada['id']}", json={"status": "disabled"})
+    assert patched.status_code == 200, patched.text
+    after = admin_client.get(_USERS).json()["summary"]
+
+    assert after["active"] == before["active"] - 1
+    assert after["disabled"] == before["disabled"] + 1
+    assert after["total"] == before["total"]
+
+
+@pytest.mark.e2e
+def test_patch_returns_the_full_user_shape(admin_client: TestClient) -> None:
+    """The one PATCH assertion on a 2xx body.
+
+    `_user_out` builds a `UserOut` from an `AuthUser` alone, so any field added
+    to the model without a default — or without a source on that path — turns
+    every successful role and status change into a 500. Nothing else in the
+    suite would catch it: the other PATCH tests assert 409s or discard the body.
+    """
+
+    _add_member(admin_client, "ada@example.org")
+    ada = _find(admin_client, "ada@example.org")
+
+    promoted = admin_client.patch(f"{_USERS}/{ada['id']}", json={"role": "admin"})
+    assert promoted.status_code == 200, promoted.text
+    body = promoted.json()
+
+    assert body["role"] == "admin"
+    assert body["email_verified"] is True
+    assert body["deletion_stage"] is None
+    # Identity, not usage: PATCH has no usage read behind it, and reporting a
+    # confident zero would be a lie about what the account holds.
+    assert body["usage"] == {
+        "projects_owned": None,
+        "workflow_runs": None,
+        "last_run_at": None,
+    }
 
 
 @pytest.mark.e2e
@@ -125,6 +198,141 @@ def test_a_user_with_no_projects_says_so(admin_client: TestClient) -> None:
     owned = admin_client.get(f"{_USERS}/{admin_id}/projects")
     assert owned.status_code == 200
     assert owned.json() == []
+
+
+@pytest.mark.e2e
+def test_project_counts_come_from_the_authoritative_tier(
+    admin_client: TestClient,
+) -> None:
+    """Counted from DuckDB, not the lazy control-plane mirror.
+
+    A project that never ran a workflow has no mirror row, so counting there
+    would tell an administrator an account is empty when it is not — the same
+    reason the per-user project list reads DuckDB.
+    """
+
+    _add_member(admin_client, "ada@example.org")
+    ada = _find(admin_client, "ada@example.org")
+    backend = admin_client.app.state.backend
+    for codename in ("las-palmas", "valencia"):
+        backend.project_config.save_draft(
+            str(uuid.uuid4()),
+            name=codename.title(),
+            codename=codename,
+            config={},
+            create_if_absent=True,
+            owner_id=ada["id"],
+        )
+
+    body = admin_client.get(_USERS).json()
+    assert body["projects_partial"] is False
+    assert _find(admin_client, "ada@example.org")["usage"]["projects_owned"] == 2
+    assert (
+        next(row for row in body["items"] if row["email"] == "admin@example.org")[
+            "usage"
+        ]["projects_owned"]
+        == 0
+    ), "measured and empty, not unmeasured"
+    assert body["summary"]["projects_owned"] == 2
+
+
+@pytest.mark.e2e
+def test_an_unowned_project_is_reconciled_not_dropped(
+    admin_client: TestClient,
+) -> None:
+    """``owner_id IS NULL`` is reachable — ``adopt_unowned_projects`` exists to
+    fix it — so per-account counts cannot sum to the project total on their own.
+
+    Without this number an administrator cross-checking against the project list
+    sees a smaller figure, no explanation, and no way to find the difference.
+    """
+
+    backend = admin_client.app.state.backend
+    backend.project_config.save_draft(
+        str(uuid.uuid4()),
+        name="Orphan",
+        codename="orphan",
+        config={},
+        create_if_absent=True,
+        owner_id=None,
+    )
+
+    summary = admin_client.get(_USERS).json()["summary"]
+    assert summary["projects_owned"] == 0
+    assert summary["projects_unattributed"] == 1
+
+
+@pytest.mark.e2e
+def test_the_export_is_a_csv_of_the_rows_that_were_asked_for(
+    admin_client: TestClient,
+) -> None:
+    """Ids in, rows out, in the order asked for.
+
+    The client sends what it is showing rather than a filter, because search and
+    sorting run in the browser: re-deriving them here would be a second
+    implementation of the same predicates, free to drift from the first.
+    """
+
+    for name in ("ada", "grace"):
+        _add_member(admin_client, f"{name}@example.org")
+    ada = _find(admin_client, "ada@example.org")
+    grace = _find(admin_client, "grace@example.org")
+
+    exported = admin_client.post(
+        f"{_USERS}/export", json={"user_ids": [grace["id"], ada["id"]]}
+    )
+    assert exported.status_code == 200, exported.text
+    assert exported.headers["content-type"].startswith("text/csv")
+    assert "ghsci-users-" in exported.headers["content-disposition"]
+    assert exported.headers["cache-control"] == "no-store"
+
+    text = exported.text
+    # Without the BOM, Excel on Windows mangles every non-ASCII display name.
+    assert text.startswith("﻿")
+    rows = [line.split(",") for line in text.splitlines()]
+    assert rows[0][1] == "email"
+    assert [row[1] for row in rows[1:]] == ["grace@example.org", "ada@example.org"]
+
+
+@pytest.mark.e2e
+def test_the_export_never_carries_a_password_hash(admin_client: TestClient) -> None:
+    """`AuthUser` carries the Argon2 hash and is read to build every row. The
+    CSV is a second serialization path, governed by neither `UserOut`'s field
+    list nor its `extra="forbid"` — so it gets its own assertion."""
+
+    admin = _find(admin_client, "admin@example.org")
+    exported = admin_client.post(f"{_USERS}/export", json={"user_ids": [admin["id"]]})
+    assert exported.status_code == 200, exported.text
+    assert "password_hash" not in exported.text
+    assert "$argon2" not in exported.text
+
+
+@pytest.mark.e2e
+def test_the_export_skips_an_unknown_id(admin_client: TestClient) -> None:
+    """The list a browser holds can go stale between load and export, and a 404
+    for a just-deleted account is a worse outcome than one fewer row."""
+
+    admin = _find(admin_client, "admin@example.org")
+    unknown = "11111111-1111-4111-8111-111111111111"
+
+    exported = admin_client.post(
+        f"{_USERS}/export", json={"user_ids": [unknown, admin["id"], admin["id"]]}
+    )
+    assert exported.status_code == 200, exported.text
+    body = [line for line in exported.text.splitlines() if "@example.org" in line]
+    assert len(body) == 1
+
+
+@pytest.mark.e2e
+def test_the_user_list_never_carries_a_password_hash(
+    admin_client: TestClient,
+) -> None:
+    """The fence that matters most. `AuthUser` carries the Argon2 hash and is
+    read to build every row; only `UserOut` may leave the assembly."""
+
+    raw = admin_client.get(_USERS).text
+    assert "password_hash" not in raw
+    assert "$argon2" not in raw
 
 
 @pytest.mark.e2e
@@ -242,6 +450,18 @@ def test_a_failed_deletion_refuses_reactivation_and_reinvite(
             next_attempt_at=None,
             at=now,
         )
+
+    # The console must show this as FAILED, not as a deletion in progress: the
+    # account is frozen, its data is undeleted, and only an administrator
+    # resuming that same operation clears it. The repository's own
+    # `is_user_deleting` cannot make this distinction — it tests
+    # `stage <> 'done'`, the fail-closed freeze predicate, which counts a stuck
+    # deletion as one still running.
+    row = _find(admin_client, email)
+    assert row["deletion_stage"] == "failed"
+    summary = admin_client.get(_USERS).json()["summary"]
+    assert summary["deletion_failed"] == 1
+    assert summary["deleting"] == 0
 
     enabled = admin_client.patch(f"{_USERS}/{user_id}", json={"status": "active"})
     assert enabled.status_code == 409

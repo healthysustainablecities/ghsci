@@ -161,9 +161,14 @@ class SqliteIdentityRepository:
         breaks ties two rows can share, and an offset cursor would skip or
         repeat as accounts are created and deleted under the reader.
 
-        ``limit=None`` means every row, which is what the offline ownership
-        audit wants and what no HTTP route may ask for. The cap belongs to the
-        route: a repository that silently truncated would make the audit wrong
+        ``limit=None`` means every row. Two callers want that: the offline
+        ownership audit, which must not silently see a truncated installation,
+        and the administration console, which sorts its table on columns that
+        do not live in this database — project counts and storage bytes — and
+        therefore pages the merged result rather than the query.
+
+        The cap belongs to the route either way. A repository that silently
+        truncated would make the audit wrong, and the console's summary wrong,
         without ever saying so.
         """
 
@@ -175,6 +180,38 @@ class SqliteIdentityRepository:
             tuple(params if limit is None else [*params, limit]),
         )
         return [_to_user(row) for row in rows]
+
+    def confirmed_totp_user_ids(self) -> set[AuthUserId]:
+        """Every account whose TOTP enrollment is confirmed.
+
+        One query for the whole table. The per-user read is
+        ``get_totp_credential``, which selects ``secret_ciphertext`` to answer
+        a boolean about ``confirmed_at`` — calling it per row to render the
+        administration console would pull every TOTP secret in the
+        installation into process memory.
+        """
+
+        rows = fetch_all(
+            self._con,
+            "SELECT user_id FROM auth_totp_credential WHERE confirmed_at IS NOT NULL",
+        )
+        return {AuthUserId(UUID(row["user_id"])) for row in rows}
+
+    def deletion_stages(self) -> dict[AuthUserId, UserDeletionStage]:
+        """The stage of every deletion that has not reached ``done``.
+
+        The stage, not a boolean: ``is_user_deleting`` tests ``stage <> 'done'``
+        because it is the fail-closed freeze predicate, which counts ``failed``
+        as deleting. A console has to tell a deletion in progress from one that
+        is stuck and needs an administrator to resume it.
+        """
+
+        rows = fetch_all(
+            self._con,
+            "SELECT target_user_id, stage FROM auth_user_deletion_operation "
+            "WHERE stage <> 'done'",
+        )
+        return {AuthUserId(UUID(row["target_user_id"])): row["stage"] for row in rows}
 
     def set_password(
         self, user_id: AuthUserId, password_hash: str, *, changed_at: datetime

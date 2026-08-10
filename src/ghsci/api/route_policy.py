@@ -130,6 +130,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/admin/access-requests/{request_id}/invite", RoutePolicy.ADMIN),
     ("PATCH", "/api/v1/admin/access-requests/{request_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/users/export", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users/{user_id}/projects", RoutePolicy.ADMIN),
     ("PATCH", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
     ("DELETE", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
@@ -254,6 +255,10 @@ NO_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
         ("POST", "/api/v1/admin/access-requests/{request_id}/invite"),
         ("PATCH", "/api/v1/admin/access-requests/{request_id}"),
         ("PATCH", "/api/v1/admin/users/{user_id}"),
+        # A POST that mutates nothing: it reads the console and returns a file.
+        # The admin router carries no router-level lease, so a POST in neither
+        # maintenance set would default to SHARED and fail the structural test.
+        ("POST", "/api/v1/admin/users/export"),
         ("POST", "/api/v1/admin/user-deletions/{operation_id}/resume"),
     }
 )

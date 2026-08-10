@@ -19,6 +19,7 @@ from uuid import uuid4
 from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
+    ActorActivity,
     AttemptStatus,
     DuplicateIdempotencyKeyError,
     PhaseOutputRow,
@@ -203,6 +204,30 @@ class SqliteWorkflowRepository:
             "ORDER BY created_at",
         )
         return [_to_workflow(r) for r in rows]
+
+    def list_actor_activity(self) -> list[ActorActivity]:
+        """One ``GROUP BY`` for the whole plane — see the Protocol.
+
+        No index on ``(created_by, created_at)``: this is a full aggregate read
+        by an administrator, not a hot path, and the table is bounded by how
+        many workflows the deployment has ever run on live projects. Add one if
+        that stops being true.
+        """
+
+        rows = fetch_all(
+            self._con,
+            "SELECT created_by, COUNT(*) AS workflow_runs, "
+            "MAX(created_at) AS last_run_at FROM workflow_runs "
+            "GROUP BY created_by",
+        )
+        return [
+            ActorActivity(
+                created_by=row["created_by"],
+                workflow_runs=row["workflow_runs"],
+                last_run_at=from_timestamp_text(row["last_run_at"]),
+            )
+            for row in rows
+        ]
 
     def get_latest_workflow(
         self, project_id: str, scenario_key: str

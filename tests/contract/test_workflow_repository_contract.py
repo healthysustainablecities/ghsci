@@ -68,13 +68,16 @@ def _workflow(
     status: str = "running",
     idempotency_key: str | None = None,
     request_fingerprint: str | None = None,
+    created_by: str = "tester",
+    created_at: datetime = NOW,
+    scenario_key: str = "",
 ) -> WorkflowRunRow:
     return plane.workflow.create_workflow(
         WorkflowRunRow(
             id=str(uuid4()),
             project_id=project_id,
             scenario_id=None,
-            scenario_key="",
+            scenario_key=scenario_key,
             scope="required",
             start_phase=None,
             target_phase="indicator_computation",
@@ -86,10 +89,10 @@ def _workflow(
             workflow_definition_hash="hash",
             idempotency_key=idempotency_key,
             request_fingerprint=request_fingerprint,
-            created_by="tester",
+            created_by=created_by,
             code_version="v1",
             trace_context=None,
-            created_at=NOW,
+            created_at=created_at,
         )
     )
 
@@ -989,3 +992,38 @@ def test_a_terminal_task_row_is_immutable(
     stored = plane.workflow.list_tasks(phase.id)[0]
     assert stored.status == "failed"
     assert stored.error == "exhausted"
+
+
+# --- Actor activity ---------------------------------------------------
+
+
+@pytest.mark.contract
+def test_actor_activity_aggregates_per_actor(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """One GROUP BY for the whole plane, not a query per row of the
+    administration console's user table.
+
+    ``created_by`` is the auth user id, so this is what attributes run activity
+    to an account without a join the storage layout cannot express.
+    """
+    later = NOW + timedelta(hours=3)
+    # Terminal, so the partial unique index on active workflows allows several
+    # per project — the aggregate is about history, not what is in flight.
+    _workflow(plane, project, created_by="ada", status="succeeded")
+    _workflow(plane, project, created_by="ada", status="succeeded", created_at=later)
+    _workflow(plane, project, created_by="grace", status="succeeded")
+
+    by_actor = {row.created_by: row for row in plane.workflow.list_actor_activity()}
+
+    assert by_actor["ada"].workflow_runs == 2
+    assert by_actor["grace"].workflow_runs == 1
+    assert by_actor["ada"].last_run_at == later, "the LATEST run, not the first"
+
+
+@pytest.mark.contract
+def test_actor_activity_is_empty_before_any_run(plane: SqliteControlPlane) -> None:
+    """An installation nobody has run anything on. The console renders zero,
+    not a missing key it has to guess about."""
+
+    assert plane.workflow.list_actor_activity() == []
