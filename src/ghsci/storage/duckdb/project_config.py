@@ -356,12 +356,29 @@ class DuckdbProjectConfigRepository:
             )
             return before
 
-    def set_project_owner(self, project_id: ProjectId, owner_id: str) -> None:
+    def transfer_owner_and_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        owner_id: str,
+        config: dict[str, object],
+    ) -> None:
+        """Publish the transfer's authority + paths as one DuckDB commit."""
+
         with atomic(self._con):
-            row = self._con.execute(
-                "UPDATE projects SET owner_id = ? WHERE id = ? RETURNING id",
-                [owner_id, str(project_id)],
-            ).fetchone()
+            record = self._get_project_record(project_id)
+            if record is None:
+                raise UnknownProjectError(str(project_id))
+            try:
+                row = self._con.execute(
+                    "UPDATE projects SET owner_id = ?, draft_config_json = ? "
+                    "WHERE id = ? RETURNING id",
+                    [owner_id, json.dumps(config), str(project_id)],
+                ).fetchone()
+            except duckdb.ConstraintException as exc:
+                # The owner-scoped unique index is the final race arbiter. The
+                # whole transaction rolls back, including the path rewrite.
+                raise codename_conflict(record.codename) from exc
             if row is None:
                 raise UnknownProjectError(str(project_id))
 
