@@ -42,6 +42,13 @@ CREATE TABLE auth_user_deletion_operation (
         CHECK (stage IN (
             'frozen', 'projects_deleted', 'uploads_removed', 'done', 'failed'
         )),
+    -- A terminal failure is an operational stop, not permission to recreate
+    -- or reactivate a partly deleted identity. Keep the last safe stage so an
+    -- explicit retry can resume without repeating completed destruction.
+    resume_stage     TEXT
+        CHECK (resume_stage IS NULL OR resume_stage IN (
+            'frozen', 'projects_deleted', 'uploads_removed'
+        )),
     attempts         INTEGER NOT NULL DEFAULT 0,
     next_attempt_at  TEXT,
     -- `blocked` means a workflow is still running on one of the captured
@@ -60,12 +67,12 @@ CREATE TABLE auth_user_deletion_operation (
     completed_at     TEXT
 ) STRICT;
 
--- One live deletion per account. A second DELETE returns the same operation
--- rather than starting a rival one; terminal rows drop out of the index so the
--- history is retained without blocking anything.
-CREATE UNIQUE INDEX ux_auth_user_deletion_active
+-- One unfinished deletion per account. `failed` deliberately remains in the
+-- index: the account may already have lost projects/uploads and must stay a
+-- tombstone until the operation resumes and reaches `done`.
+CREATE UNIQUE INDEX ux_auth_user_deletion_unfinished
     ON auth_user_deletion_operation (target_user_id)
-    WHERE stage NOT IN ('done', 'failed');
+    WHERE stage <> 'done';
 
 CREATE INDEX ix_auth_user_deletion_pending
     ON auth_user_deletion_operation (stage, next_attempt_at);
