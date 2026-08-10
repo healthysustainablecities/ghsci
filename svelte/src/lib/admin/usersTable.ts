@@ -10,6 +10,8 @@ export type UserUsage = {
 	projects_owned: number | null;
 	workflow_runs: number | null;
 	last_run_at: string | null;
+	storage_bytes: number | null;
+	storage_measured_at: string | null;
 };
 
 export type UserRow = {
@@ -37,6 +39,8 @@ export type UserSummary = {
 	admins_without_totp: number;
 	projects_owned: number | null;
 	projects_unattributed: number | null;
+	storage_bytes: number | null;
+	storage_measured_at: string | null;
 };
 
 /** The single value the Status pill, the status filter and the Status sort all
@@ -69,9 +73,8 @@ type Column = {
 	responsive?: string;
 };
 
-// Nine columns. Storage joins them in PR3; it is absent here rather than
-// present-and-empty so `?sort=storage` cannot be accepted before it means
-// anything.
+// Ten columns. Storage sorts on a value that is null until a sweep has run, and
+// nulls sink in both directions — an unmeasured account is not the smallest.
 export const COLUMNS: Column[] = [
 	{ key: 'account', token: 'email', label: 'Account', sortable: true },
 	{ key: 'role', token: 'role', label: 'Role', sortable: true },
@@ -88,6 +91,14 @@ export const COLUMNS: Column[] = [
 		key: 'runs',
 		token: 'runs',
 		label: 'Runs',
+		sortable: true,
+		numeric: true,
+		responsive: 'hidden lg:table-cell'
+	},
+	{
+		key: 'storage',
+		token: 'storage',
+		label: 'Storage',
 		sortable: true,
 		numeric: true,
 		responsive: 'hidden lg:table-cell'
@@ -129,6 +140,7 @@ const SORT_KEYS: Record<string, (row: UserRow) => string | number | null> = {
 	status: (r) => displayStatus(r),
 	projects: (r) => r.usage.projects_owned,
 	runs: (r) => r.usage.workflow_runs,
+	storage: (r) => r.usage.storage_bytes,
 	last_login: (r) => r.last_login_at,
 	last_run: (r) => r.usage.last_run_at,
 	joined: (r) => r.created_at

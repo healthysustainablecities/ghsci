@@ -126,6 +126,11 @@ class UserUsage(BaseModel):
     #: live projects, not a lifetime total — the console labels it so.
     workflow_runs: int | None = None
     last_run_at: datetime | None = None
+    #: Measured bytes, cached. Null until a sweep has run — and NEVER rendered
+    #: without `storage_measured_at` beside it, because a byte count with no
+    #: timestamp invites reading a month-old figure as current.
+    storage_bytes: int | None = None
+    storage_measured_at: datetime | None = None
 
 
 class UserOut(BaseModel):
@@ -182,6 +187,11 @@ class UserSummary(BaseModel):
     #: Projects with no owner, or an owner that no longer exists. Without it
     #: the per-account counts silently fail to sum to the project total.
     projects_unattributed: int | None = None
+    #: The sum of MEASURED per-account rows — not the deployment total, which
+    #: also counts unowned projects and legacy flat uploads. The tile says so
+    #: and points at System -> Storage for the whole picture.
+    storage_bytes: int | None = None
+    storage_measured_at: datetime | None = None
 
 
 class UserPage(BaseModel):
@@ -218,6 +228,60 @@ class UserDetailOut(BaseModel):
     #: The same degradation the list reports. Without it the detail page cannot
     #: render a state the list page is required to render.
     projects_partial: bool = False
+    #: Null until a sweep has measured this account.
+    storage: StorageBreakdown | None = None
+
+
+class StorageBreakdown(BaseModel):
+    """Where one account's bytes actually are, so "uploaded one huge file" and
+    "runs a lot of analyses" are distinguishable."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    total_bytes: int
+    uploads_bytes: int
+    project_data_bytes: int
+    artifacts_bytes: int
+    measured_at: datetime
+
+
+class UsageRefreshStatus(BaseModel):
+    """In-memory and therefore lost on restart — by design: the results are
+    written in one atomic swap at the end, so a killed sweep leaves the previous
+    cache intact and nothing half-applied to explain."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    running: bool
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    accounts_done: int = 0
+    accounts_total: int = 0
+    error: str | None = None
+
+
+class UsageRefreshInProgressProblem(ProblemError):
+    """A sweep is already running. Ten clicks would otherwise be ten traversals
+    of the same tree racing to write the same table."""
+
+    http_status = 409
+    problem_code = "usage_refresh_in_progress"
+    problem_title = "A storage measurement is already running"
+
+    def __init__(self, started_at: str) -> None:
+        self.started_at = started_at
+        super().__init__(f"a sweep started at {started_at} is still running")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"started_at": self.started_at}
+
+
+class UsageUnavailableProblem(ProblemError):
+    """No deployment bound — a documentation or test app."""
+
+    http_status = 503
+    problem_code = "usage_refresh_unavailable"
+    problem_title = "Storage measurement is not available on this deployment"
 
 
 class UserExportBody(BaseModel):
@@ -383,6 +447,18 @@ def _read_activity(request: Request) -> dict[str, Any] | None:
     return activity_by_actor(plane.workflow.list_actor_activity())
 
 
+def _read_storage(request: Request) -> dict[str, Any]:
+    """The cached per-account footprint. Cheap — one whole-table read of a
+    control-plane table with one row per measured account. The WALK that fills
+    it is the expensive part, and it happens in the background sweep."""
+
+    plane = getattr(request.app.state, "control_plane", None)
+    if plane is None:
+        return {}
+    rows: dict[str, Any] = plane.user_usage.list_all()
+    return rows
+
+
 def _scan_projects(request: Request) -> tuple[Counter[str], int]:
     """The AUTHORITATIVE project set, from DuckDB rather than the lazy mirror:
     a project that never ran a workflow has no control-plane row, and omitting
@@ -403,6 +479,7 @@ class _Reads:
     activity: dict[str, Any] | None
     counts: Counter[str] | None
     unattributed: int | None
+    storage: dict[str, Any]
     projects_partial: bool
     truncated: bool
 
@@ -416,6 +493,7 @@ async def _read_all(request: Request) -> _Reads:
     gate = request.app.state.db_gate
     snapshot = await run_in_threadpool(_read_auth, request)
     activity = await run_in_threadpool(_read_activity, request)
+    storage = await run_in_threadpool(_read_storage, request)
 
     truncated = len(snapshot.users) > MAX_CONSOLE_ACCOUNTS
     counts: Counter[str] | None = None
@@ -440,6 +518,7 @@ async def _read_all(request: Request) -> _Reads:
         activity=activity,
         counts=counts,
         unattributed=unattributed,
+        storage=storage,
         projects_partial=projects_partial,
         truncated=truncated,
     )
@@ -449,7 +528,12 @@ def _page_from(reads: _Reads) -> tuple[UserPage, list[dict[str, Any]]]:
     """The whole console in one response, plus the raw rows the export reuses."""
 
     items, summary, _ = assemble(
-        reads.snapshot, reads.activity, reads.counts, reads.unattributed, now=utcnow()
+        reads.snapshot,
+        reads.activity,
+        reads.counts,
+        reads.unattributed,
+        storage=reads.storage,
+        now=utcnow(),
     )
     page = UserPage(
         items=[UserOut.model_validate(row) for row in items],
@@ -487,6 +571,67 @@ async def list_users(request: Request, response: Response, admin: AdminDep) -> U
     return page
 
 
+def _sweep_state(request: Request) -> Any:
+    state = getattr(request.app.state, "usage_sweep", None)
+    if state is None or getattr(request.app.state, "deployment", None) is None:
+        raise UsageUnavailableProblem()
+    return state
+
+
+@router.post("/users/usage/refresh", response_model=UsageRefreshStatus, status_code=202)
+def refresh_usage(
+    request: Request, response: Response, admin: AdminDep
+) -> UsageRefreshStatus:
+    """Start a storage sweep. 202 — the walk takes minutes.
+
+    Recent MFA because this is the only endpoint in the surface that lets an
+    unattended administrator session pin the box's I/O for that long.
+
+    Single-flight WITHOUT a lock: this deployment runs one uvicorn worker, and
+    the check-and-set below has no `await` between the read and the write, so
+    nothing can interleave on the event loop. A lock would be worse than
+    unnecessary — `anyio.Lock` can only be released by the task that acquired
+    it, so a handler-acquires / sweep-releases design wedges permanently on the
+    first refresh.
+    """
+
+    require_recent_mfa(request, admin)
+    state = _sweep_state(request)
+    status = state.status
+    if status.running:
+        raise UsageRefreshInProgressProblem(
+            status.started_at.isoformat() if status.started_at else ""
+        )
+    status.running = True
+    status.started_at = utcnow()
+    status.finished_at = None
+    status.error = None
+    status.accounts_done = 0
+    status.actor_id = str(admin.user.id)
+    state.requested.set()
+
+    audit(
+        "admin.users.usage_refresh",
+        request=request,
+        outcome="success",
+        actor_id=str(admin.user.id),
+    )
+    no_store(response)
+    return UsageRefreshStatus.model_validate(status.snapshot())
+
+
+@router.get("/users/usage/refresh", response_model=UsageRefreshStatus)
+def get_usage_refresh(
+    request: Request, response: Response, admin: AdminDep
+) -> UsageRefreshStatus:
+    """Poll the sweep. Two segments after `/users`, so `GET /users/{user_id}`
+    cannot capture this path and declaration order is free."""
+
+    state = _sweep_state(request)
+    no_store(response)
+    return UsageRefreshStatus.model_validate(state.status.snapshot())
+
+
 def _oauth_providers(request: Request, user_id: uuid.UUID) -> list[str]:
     runtime = runtime_for(request)
     with runtime.store.repository() as repo:
@@ -520,14 +665,19 @@ async def get_user(
         reads.activity,
         reads.counts,
         reads.unattributed,
+        storage=reads.storage,
         now=utcnow(),
     )
     providers = await run_in_threadpool(_oauth_providers, request, user_id)
+    measured = reads.storage.get(str(user_id))
     no_store(response)
     return UserDetailOut(
         user=UserOut.model_validate(items[0]),
         oauth_providers=providers,
         projects_partial=reads.projects_partial,
+        storage=None
+        if measured is None
+        else StorageBreakdown.model_validate(measured, from_attributes=True),
     )
 
 

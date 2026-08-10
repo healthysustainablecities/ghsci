@@ -23,10 +23,12 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import AuthUser, UserDeletionStage
+from ghsci.storage.interfaces.user_usage import UserStorageUsage
 from ghsci.storage.interfaces.workflow import ActorActivity
 
 #: The console loads every account in one response and filters in the browser.
@@ -135,6 +137,7 @@ def summarize(
     counts: Counter[str] | None,
     unattributed: int | None,
     now: datetime,
+    storage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Counts over **every** account, never over the sliced page.
 
@@ -174,6 +177,15 @@ def summarize(
         "admins_without_totp": admins_without_totp,
         "projects_owned": None if counts is None else sum(counts.values()),
         "projects_unattributed": unattributed,
+        # The sum of what has actually been measured, and the OLDEST of those
+        # measurements: a total is only as current as its stalest part, and
+        # claiming the newest would overstate how fresh the figure is.
+        "storage_bytes": (
+            None if not storage else sum(row.total_bytes for row in storage.values())
+        ),
+        "storage_measured_at": (
+            None if not storage else min(row.measured_at for row in storage.values())
+        ),
     }
 
 
@@ -183,6 +195,7 @@ def assemble(
     counts: Counter[str] | None,
     unattributed: int | None,
     *,
+    storage: dict[str, Any] | None = None,
     now: datetime,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], bool]:
     """``(items, summary, truncated)`` as plain dicts the route turns into wire
@@ -197,18 +210,21 @@ def assemble(
     """
 
     truncated = len(snapshot.users) > MAX_CONSOLE_ACCOUNTS
+    measured = storage or {}
     summary = summarize(
         snapshot.users,
         confirmed_totp=snapshot.confirmed_totp,
         deletion_stages=snapshot.deletion_stages,
         counts=counts,
         unattributed=unattributed,
+        storage=measured,
         now=now,
     )
 
     items: list[dict[str, Any]] = []
     for user in snapshot.users[:MAX_CONSOLE_ACCOUNTS]:
         actor = None if activity is None else activity.get(str(user.id))
+        bytes_row = measured.get(str(user.id))
         items.append(
             {
                 "id": user.id,
@@ -240,6 +256,14 @@ def assemble(
                         else (0 if actor is None else actor.workflow_runs)
                     ),
                     "last_run_at": None if actor is None else actor.last_run_at,
+                    # Absent from the cache means NOT MEASURED, never zero: an
+                    # account that has never been swept may hold gigabytes.
+                    "storage_bytes": (
+                        None if bytes_row is None else bytes_row.total_bytes
+                    ),
+                    "storage_measured_at": (
+                        None if bytes_row is None else bytes_row.measured_at
+                    ),
                 },
             }
         )
@@ -266,3 +290,92 @@ def select_ids(
             seen.add(key)
             picked.append(by_id[key])
     return picked
+
+
+# --- storage measurement (PR3) ---------------------------------------
+
+
+class StorageOverlapError(RuntimeError):
+    """The configured measurement roots contain one another.
+
+    Refusing beats measuring: any per-account sum drawn from overlapping roots
+    double-counts, and reporting one confidently while ``GET /system/storage``
+    one click away says it cannot tell would be two pages disagreeing about the
+    same disk. The deployment-wide report already declines in exactly this case.
+    """
+
+
+def measurement_roots(deployment: Any) -> list[tuple[str, Path]]:
+    """The roots a per-account measurement walks, labelled.
+
+    Deliberately NOT the reset manifest, which is a different and larger set:
+    the overlap question here is about these roots and only these.
+    """
+
+    storage = deployment.storage
+    roots: list[tuple[str, Path]] = [
+        ("project_data", Path(storage.project_db_dir).resolve(strict=False)),
+        ("artifacts", (Path(storage.data_dir) / "artifacts").resolve(strict=False)),
+    ]
+    if storage.uploads_dir is not None:
+        roots.append(("uploads", Path(storage.uploads_dir).resolve(strict=False)))
+    return roots
+
+
+def assert_roots_disjoint(deployment: Any) -> None:
+    """Checked ONCE at the start of a sweep, not per account: overlap is static
+    configuration, not a per-account question."""
+
+    from ghsci.api.maintenance_service import overlapping_roots
+
+    collisions = overlapping_roots(measurement_roots(deployment))
+    if collisions:
+        pairs = ", ".join(f"{a} and {b}" for a, b in collisions)
+        raise StorageOverlapError(f"configured storage paths overlap: {pairs}")
+
+
+def measure_one(
+    deployment: Any,
+    owner_id: str,
+    project_ids: list[str],
+    *,
+    measured_at: datetime,
+) -> UserStorageUsage:
+    """One account's footprint. Synchronous and slow — ``rglob`` plus a ``stat``
+    per file — so it runs on a thread, one account at a time, with the sweep
+    holding its maintenance lease around each call rather than the whole run.
+
+    Split by where the bytes live, so an administrator can tell "uploaded one
+    huge file" from "runs a lot of analyses".
+    """
+
+    from uuid import UUID
+
+    from ghsci.api.maintenance_service import dir_size
+    from ghsci.storage.ids import ProjectId
+    from ghsci.storage.project_lifecycle import ProjectLifecycle
+    from ghsci.uploads import user_uploads_root
+
+    uploads_dir = deployment.storage.uploads_dir
+    # `uploads_dir` is None by default. `user_uploads_root` would raise on it,
+    # and there is no GHSCI-owned uploads sandbox to attribute anyway.
+    uploads = (
+        0 if uploads_dir is None else dir_size(user_uploads_root(uploads_dir, owner_id))
+    )
+
+    lifecycle = ProjectLifecycle(deployment)
+    project_data = 0
+    artifacts = 0
+    for project_id in project_ids:
+        typed = ProjectId(UUID(project_id))
+        project_data += dir_size(lifecycle.project_dir(typed))
+        artifacts += dir_size(lifecycle.artifacts_dir(typed))
+
+    return UserStorageUsage(
+        user_id=owner_id,
+        total_bytes=uploads + project_data + artifacts,
+        uploads_bytes=uploads,
+        project_data_bytes=project_data,
+        artifacts_bytes=artifacts,
+        measured_at=measured_at,
+    )

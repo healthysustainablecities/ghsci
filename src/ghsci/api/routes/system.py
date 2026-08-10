@@ -228,5 +228,11 @@ async def factory_reset(request: Request) -> Response:
             # would describe projects that no longer exist — and a legacy
             # mapping is a statement that some owner may read a path.
             plane.isolation.purge_all_isolation_records()
+            # Same reasoning for the measured per-account footprint: the files
+            # it counted were deleted moments ago, so a surviving row would have
+            # the administration console report "4.2 GB, measured 14:32" for an
+            # account that now holds nothing. A confident wrong number carrying
+            # a plausible timestamp is worse than no number at all.
+            plane.user_usage.purge_all()
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)

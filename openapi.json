@@ -678,6 +678,58 @@
         ]
       }
     },
+    "/api/v1/admin/users/usage/refresh": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Usage Refresh",
+        "description": "Poll the sweep. Two segments after `/users`, so `GET /users/{user_id}`\ncannot capture this path and declaration order is free.",
+        "operationId": "get_usage_refresh_api_v1_admin_users_usage_refresh_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageRefreshStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Refresh Usage",
+        "description": "Start a storage sweep. 202 \u2014 the walk takes minutes.\n\nRecent MFA because this is the only endpoint in the surface that lets an\nunattended administrator session pin the box's I/O for that long.\n\nSingle-flight WITHOUT a lock: this deployment runs one uvicorn worker, and\nthe check-and-set below has no `await` between the read and the write, so\nnothing can interleave on the event loop. A lock would be worse than\nunnecessary \u2014 `anyio.Lock` can only be released by the task that acquired\nit, so a handler-acquires / sweep-releases design wedges permanently on the\nfirst refresh.",
+        "operationId": "refresh_usage_api_v1_admin_users_usage_refresh_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageRefreshStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/users/{user_id}": {
       "get": {
         "tags": [
@@ -7318,6 +7370,42 @@
         "title": "SnapshotSummary",
         "description": "Trimmed snapshot row for list endpoints \u2014 omits ``config_json``."
       },
+      "StorageBreakdown": {
+        "properties": {
+          "total_bytes": {
+            "type": "integer",
+            "title": "Total Bytes"
+          },
+          "uploads_bytes": {
+            "type": "integer",
+            "title": "Uploads Bytes"
+          },
+          "project_data_bytes": {
+            "type": "integer",
+            "title": "Project Data Bytes"
+          },
+          "artifacts_bytes": {
+            "type": "integer",
+            "title": "Artifacts Bytes"
+          },
+          "measured_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Measured At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total_bytes",
+          "uploads_bytes",
+          "project_data_bytes",
+          "artifacts_bytes",
+          "measured_at"
+        ],
+        "title": "StorageBreakdown",
+        "description": "Where one account's bytes actually are, so \"uploaded one huge file\" and\n\"runs a lot of analyses\" are distinguishable."
+      },
       "StorageCategory": {
         "properties": {
           "key": {
@@ -7903,6 +7991,66 @@
         ],
         "title": "UploadResponse"
       },
+      "UsageRefreshStatus": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "accounts_done": {
+            "type": "integer",
+            "title": "Accounts Done",
+            "default": 0
+          },
+          "accounts_total": {
+            "type": "integer",
+            "title": "Accounts Total",
+            "default": 0
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "running"
+        ],
+        "title": "UsageRefreshStatus",
+        "description": "In-memory and therefore lost on restart \u2014 by design: the results are\nwritten in one atomic swap at the end, so a killed sweep leaves the previous\ncache intact and nothing half-applied to explain."
+      },
       "UserDeleteBody": {
         "properties": {
           "confirm_email": {
@@ -7990,6 +8138,16 @@
             "type": "boolean",
             "title": "Projects Partial",
             "default": false
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorageBreakdown"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -8149,6 +8307,29 @@
               }
             ],
             "title": "Projects Unattributed"
+          },
+          "storage_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Bytes"
+          },
+          "storage_measured_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Measured At"
           }
         },
         "additionalProperties": false,
@@ -8201,6 +8382,29 @@
               }
             ],
             "title": "Last Run At"
+          },
+          "storage_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Bytes"
+          },
+          "storage_measured_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Measured At"
           }
         },
         "additionalProperties": false,

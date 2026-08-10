@@ -12,6 +12,17 @@ import {
 	type UserRow
 } from './usersTable';
 
+function usage(over: Partial<UserRow['usage']> = {}): UserRow['usage'] {
+	return {
+		projects_owned: 0,
+		workflow_runs: 0,
+		last_run_at: null,
+		storage_bytes: null,
+		storage_measured_at: null,
+		...over
+	};
+}
+
 function row(over: Partial<UserRow> = {}): UserRow {
 	return {
 		id: 'aaaaaaaa-0000-4000-8000-000000000001',
@@ -24,7 +35,7 @@ function row(over: Partial<UserRow> = {}): UserRow {
 		last_login_at: null,
 		totp_confirmed: false,
 		deletion_stage: null,
-		usage: { projects_owned: 0, workflow_runs: 0, last_run_at: null },
+		usage: usage(),
 		...over
 	};
 }
@@ -49,9 +60,9 @@ describe('sorting', () => {
 		// "Not measured" is not a small value. Reversing the sort must not float
 		// every unmeasured account to the top of the table.
 		const rows = [
-			row({ id: 'a', usage: { projects_owned: null, workflow_runs: 0, last_run_at: null } }),
-			row({ id: 'b', usage: { projects_owned: 5, workflow_runs: 0, last_run_at: null } }),
-			row({ id: 'c', usage: { projects_owned: 1, workflow_runs: 0, last_run_at: null } })
+			row({ id: 'a', usage: usage({ projects_owned: null, workflow_runs: 0 }) }),
+			row({ id: 'b', usage: usage({ projects_owned: 5, workflow_runs: 0 }) }),
+			row({ id: 'c', usage: usage({ projects_owned: 1, workflow_runs: 0 }) })
 		];
 
 		expect(sortRows(rows, 'projects', 'asc').map((r) => r.id)).toEqual(['c', 'b', 'a']);
@@ -152,11 +163,24 @@ describe('url parameters', () => {
 });
 
 describe('columns', () => {
-	test('storage is absent until the sweep that fills it exists', () => {
-		// Accepting `?sort=storage` before PR3 would sort every row by a field
-		// that is not there — silently, and identically for every account.
-		expect(COLUMNS.some((c) => c.token === 'storage')).toBe(false);
-		expect(readParams(new URL('http://x/admin?sort=storage')).sort).toBe('joined');
+	test('storage is sortable now that a sweep fills it', () => {
+		// It was deliberately absent until the sweep existed: accepting
+		// `?sort=storage` earlier would have sorted every row by a field that was
+		// not there — silently, and identically for every account.
+		expect(COLUMNS.some((c) => c.token === 'storage')).toBe(true);
+		expect(readParams(new URL('http://x/admin?sort=storage')).sort).toBe('storage');
+	});
+
+	test('unmeasured accounts sort last by storage, in both directions', () => {
+		// The whole point of null-means-unmeasured: an account nobody has walked
+		// must not lead a "largest first" list, nor a "smallest first" one.
+		const rows = [
+			row({ id: 'a', usage: usage({ storage_bytes: null }) }),
+			row({ id: 'b', usage: usage({ storage_bytes: 900 }) }),
+			row({ id: 'c', usage: usage({ storage_bytes: 100 }) })
+		];
+		expect(sortRows(rows, 'storage', 'desc').map((r) => r.id)).toEqual(['b', 'c', 'a']);
+		expect(sortRows(rows, 'storage', 'asc').map((r) => r.id)).toEqual(['c', 'b', 'a']);
 	});
 
 	test('every sortable column has a token and Actions does not', () => {

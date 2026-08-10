@@ -1,6 +1,7 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 
+import { COLUMNS } from '$lib/admin/usersTable';
 import { resetRoute, routeState } from '$lib/admin/routeMock.svelte';
 
 function row(over: Record<string, unknown> = {}) {
@@ -274,10 +275,11 @@ test('the table is navigable: scoped headers, a caption and a focusable scroll r
 	const screen = render(UsersPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	// Nine columns, every header scoped: without `scope` a screen reader gives
-	// no column context per cell, and this table is too wide to guess.
+	// Every header scoped: without `scope` a screen reader gives no column
+	// context per cell, and this table is too wide to guess. Counted against
+	// COLUMNS rather than a literal, so adding one cannot silently skip it.
 	const headers = screen.container.querySelectorAll('thead th');
-	expect(headers).toHaveLength(9);
+	expect(headers).toHaveLength(COLUMNS.length);
 	for (const header of headers) expect(header.getAttribute('scope')).toBe('col');
 
 	// The identifying cell is a row header, so each row announces its account.

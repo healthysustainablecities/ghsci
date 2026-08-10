@@ -88,6 +88,7 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "phase_outputs",
             "project_phase_state",
             "workflow_phase_invalidations",
+            "user_storage_usage",
             "workflow_events",
             # 0003 — filesystem cache metadata + coordination
             "cache_sources",
