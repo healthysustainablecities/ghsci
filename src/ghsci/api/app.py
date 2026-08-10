@@ -28,6 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 
+from ghsci.api.account_deletion import AccountDeletionService
 from ghsci.api.auth_dependencies import (
     AuthRuntime,
     require_admin_gate,
@@ -1126,10 +1127,29 @@ def create_app_from_deployment(
         control_plane=control_plane,
         boot_id=app.state.process_boot_id,
     )
+    # Account deletion delegates project work to the service above rather than
+    # reimplementing a stage order that is already load-bearing.
+    app.state.account_deletion_service = (
+        AccountDeletionService(
+            backend=backend,
+            control_plane=control_plane,
+            auth_store=auth_store,
+            deployment=deployment,
+            projects=app.state.deletion_service,
+            boot_id=app.state.process_boot_id,
+        )
+        if auth_store is not None
+        else None
+    )
+    # ONE runner, two operation kinds. PR 4 extends it rather than forking a
+    # second lifespan task: one claim, backoff and stale-recovery
+    # implementation instead of two near-identical ones across two databases.
     app.state.deletion_reconciler = DeletionReconciler(
         projects=app.state.deletion_service,
         ledger=control_plane.project_deletion,
         boot_id=app.state.process_boot_id,
+        accounts=app.state.account_deletion_service,
+        auth_store=auth_store,
     )
     _warn_about_foreign_project_leases(app, deployment, control_plane)
     # Deployment preflight: never resume a pinned workflow with a different

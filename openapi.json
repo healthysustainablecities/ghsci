@@ -706,6 +706,7 @@
           "admin"
         ],
         "summary": "Delete User",
+        "description": "Close an account and everything it owns. **202, and uncancellable.**\n\nAsynchronous because it deletes projects, project databases, artifacts and\nuploads before the identity \u2014 minutes of work that must survive a restart.\nThe freeze is synchronous and destructive on its own: sessions are revoked,\nlive invites for the address are revoked, and the account is disabled\nbefore this returns.\n\n``409`` for the last active administrator, for self-deletion, and for an\nin-flight ownership transfer \u2014 including one transferring a project TO this\nuser, which would hand them a project moments before their account goes.",
         "operationId": "delete_user_api_v1_admin_users__user_id__delete",
         "security": [
           {
@@ -724,9 +725,122 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserDeleteBody"
+              }
+            }
+          }
+        },
         "responses": {
-          "204": {
-            "description": "Successful Response"
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeletionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/user-deletions/{operation_id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get User Deletion",
+        "description": "Follow an account deletion. Readable AFTER the user and their projects\nare gone \u2014 the operation outlives its target by design.",
+        "operationId": "get_user_deletion_api_v1_admin_user_deletions__operation_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeletionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/user-deletions/{operation_id}/resume": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Resume User Deletion",
+        "description": "Clear a terminal failure so the reconciler picks it up again.\n\nDeliberately explicit: a `terminal` error stopped retrying because\nsomething needs a human \u2014 a permanent EACCES does not fix itself, and\nretrying it forever hides it.",
+        "operationId": "resume_user_deletion_api_v1_admin_user_deletions__operation_id__resume_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeletionOut"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -7395,6 +7509,77 @@
           "kind"
         ],
         "title": "UploadResponse"
+      },
+      "UserDeleteBody": {
+        "properties": {
+          "confirm_email": {
+            "type": "string",
+            "title": "Confirm Email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirm_email"
+        ],
+        "title": "UserDeleteBody",
+        "description": "Typed confirmation. The address is asked for because a user id in a URL\nis not something an administrator can sanity-check, and this is the one\naction in the API with no undo."
+      },
+      "UserDeletionOut": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "error_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Category"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "projects_total": {
+            "type": "integer",
+            "title": "Projects Total",
+            "default": 0
+          },
+          "projects_deleted": {
+            "type": "integer",
+            "title": "Projects Deleted",
+            "default": 0
+          },
+          "cancellable": {
+            "type": "boolean",
+            "title": "Cancellable",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "status"
+        ],
+        "title": "UserDeletionOut"
       },
       "UserPatch": {
         "properties": {

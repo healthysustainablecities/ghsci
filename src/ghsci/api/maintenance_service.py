@@ -26,6 +26,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
@@ -33,6 +34,7 @@ from ghsci.api.errors import MaintenanceCleanupError, MaintenanceSafetyError
 from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.uploads import user_uploads_root
 
 _log = logging.getLogger("ghsci.api.maintenance")
 
@@ -268,6 +270,58 @@ def build_reset_manifest(
                 {"offline_reset"},
             )
     return targets
+
+
+def remove_user_uploads_root(deployment: DeploymentConfig, owner_id: str) -> list[str]:
+    """Delete exactly ``<uploads_root>/u/<uuid>``. Returns problems, never raises.
+
+    Every guard here exists because the failure mode is deleting somebody
+    else's files, or everybody's:
+
+    * ``uploads_dir is None`` → nothing to remove. ``user_uploads_root(None, …)``
+      raises rather than guessing, so this is checked first.
+    * **A falsy ``owner_id`` is a hard refusal.** ``user_uploads_root(dir, None)``
+      returns the FLAT root — the shared pre-cutover directory holding every
+      user's files. A None slipping through would delete all of them.
+    * The id must parse as a UUID, so a traversal fragment cannot become a
+      path component.
+    * Canonical containment is PROVEN after resolution, not assumed from
+      construction, because a symlink can move a resolved path elsewhere.
+
+    ``validate_reset_manifest`` is deliberately NOT reused: it validates the
+    deployment's configured ROOTS by key, and this is a per-user subdirectory
+    of one of them. Its primitives are — ``_protected_anchors`` and
+    ``_strict_remove`` — plus the containment check neither makes, since
+    ``_protected_anchors`` does not include ``uploads_dir``.
+    """
+
+    if not owner_id:
+        # Not a guard against a typo — against the flat root.
+        return ["refused: remove_user_uploads_root requires an owner id"]
+    try:
+        UUID(owner_id)
+    except ValueError:
+        return [f"refused: owner id {owner_id!r} is not a UUID"]
+    uploads_dir = deployment.storage.uploads_dir
+    if uploads_dir is None:
+        return []
+
+    uploads_root = Path(uploads_dir).resolve()
+    target = user_uploads_root(uploads_dir, owner_id)
+    if not target.exists():
+        return []
+    if target.is_symlink():
+        # Removing the link would be right; following it would delete whatever
+        # it points at. Refuse and let an operator look.
+        return [f"refused: {target} is a symlink"]
+    resolved = target.resolve()
+    # Containment PROVEN after resolution: construction says nothing about
+    # where a symlinked component actually lands.
+    if resolved == uploads_root or not _is_ancestor(uploads_root, resolved):
+        return [f"refused: {resolved} is not inside the uploads root"]
+    if resolved in _protected_anchors(deployment):
+        return [f"refused: {resolved} is a protected anchor"]
+    return _strict_remove(resolved, "directory")
 
 
 def _is_ancestor(a: Path, b: Path) -> bool:

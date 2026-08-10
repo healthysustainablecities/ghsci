@@ -928,6 +928,30 @@ Then in a browser: open the printed invite URL → set a password → land on th
 
 ---
 
+## 11a. What account deletion keeps, and what it destroys
+
+The retention contract (§7.2). Deletion is durable, resumable and
+**uncancellable** — a half-deleted account cannot be un-deleted, so a cancel
+affordance would be a lie.
+
+| Data | Policy |
+|---|---|
+| Sessions | Revoked at freeze |
+| Credentials, OAuth links, TOTP, recovery codes | Removed at finalization (FK cascade from `auth_user`) |
+| Project databases, artifacts, uploads under `u/<id>` | Removed during deletion |
+| Invitations **addressed to** the target | Live ones revoked at freeze; all deleted at finalization |
+| Invitations **issued by** the target to others | Retained with `invited_by = NULL` — revoking would lock out third parties who did nothing wrong |
+| Access requests for that address | Anonymized: the queue keeps its shape, the address goes |
+| Audit events | Opaque user id and operation id only — never the raw address |
+| `created_by` on projects and workflows | Retained as opaque historical ids; the UI renders "Deleted user" |
+| Pre-cutover files in the FLAT uploads root | **Not deleted.** Another user's immutable snapshot may reference the same file through `legacy_upload_mapping`, and transfer copies rather than moves |
+| Shared cache payloads | Retained under normal cache policy once ownership references are gone |
+| Backups | Per backup retention. **The UI must not promise immediate removal from historical backups.** |
+
+The deletion operation itself outlives its target: `auth_user_deletion_operation`
+holds no foreign key to `auth_user`, so the status resource stays readable after
+the account and its projects are gone.
+
 ## 12. Operations
 
 - **Rate limits are specified in §4.8**, not here — they are a control, not an operational nicety.

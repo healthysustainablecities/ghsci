@@ -1,0 +1,312 @@
+"""Tier 4 — durable account deletion (§7.2).
+
+The riskiest operation in the system: it destroys projects, files and an
+identity across three stores, and it cannot be undone. What is asserted here is
+mostly what must NOT happen — a session issued around the freeze, an identity
+deleted while a project it owns survives, a last administrator locked out, a
+deletion that forgets what it was doing after a crash.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from ghsci.api.account_deletion import AccountDeletionService
+from ghsci.api.deletion_service import ProjectDeletionService
+from ghsci.settings import DeploymentConfig
+from ghsci.storage.duckdb import DuckdbBackend
+from ghsci.storage.ids import AuthUserId
+from ghsci.storage.interfaces.identity import (
+    AuthSession,
+    LastActiveAdminError,
+    UnknownUserError,
+    UserDeletingError,
+    UserDeletionOperation,
+)
+from ghsci.storage.sqlite.auth_store import AuthStore
+from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.testing import make_project_config
+
+_NOW = datetime.now(UTC)
+
+
+@pytest.fixture
+def deployment(tmp_path: Path) -> DeploymentConfig:
+    return DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+                "uploads_dir": str(tmp_path / "uploads"),
+            }
+        }
+    )
+
+
+@pytest.fixture
+def backend(deployment: DeploymentConfig) -> Iterator[DuckdbBackend]:
+    b = DuckdbBackend(deployment)
+    try:
+        yield b
+    finally:
+        b.close()
+
+
+@pytest.fixture
+def control(deployment: DeploymentConfig) -> Iterator[SqliteControlPlane]:
+    plane = SqliteControlPlane.for_deployment(deployment)
+    try:
+        yield plane
+    finally:
+        plane.close()
+
+
+@pytest.fixture
+def auth(tmp_path: Path) -> AuthStore:
+    return AuthStore(tmp_path / "auth.sqlite")
+
+
+@pytest.fixture
+def service(
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+    auth: AuthStore,
+    deployment: DeploymentConfig,
+) -> AccountDeletionService:
+    return AccountDeletionService(
+        backend=backend,
+        control_plane=control,
+        auth_store=auth,
+        deployment=deployment,
+        projects=ProjectDeletionService(
+            backend=backend, control_plane=control, boot_id="boot-a"
+        ),
+        boot_id="boot-a",
+    )
+
+
+def _user(auth: AuthStore, email: str, role: str = "member") -> AuthUserId:
+    uid = AuthUserId(uuid.uuid4())
+    with auth.repository() as repo:
+        repo.create_user(
+            user_id=uid,
+            email=email,
+            email_normalized=email,
+            email_verified=True,
+            display_name=None,
+            password_hash=None,
+            role=role,
+            created_at=_NOW,
+        )
+    return uid
+
+
+def _project(backend: DuckdbBackend, owner_id: str) -> str:
+    project_id = uuid.uuid4()
+    config = make_project_config()
+    backend.project_config.save_draft(
+        project_id,
+        name="Owned",
+        codename=f"owned-{project_id.hex[:8]}",
+        config=config.model_dump(mode="json", by_alias=True),
+        create_if_absent=True,
+        owner_id=owner_id,
+    )
+    backend.open_project_backend(project_id)
+    return str(project_id)
+
+
+@pytest.mark.integration
+def test_deleting_an_account_removes_its_projects_and_then_the_identity(
+    service: AccountDeletionService,
+    backend: DuckdbBackend,
+    auth: AuthStore,
+    tmp_path: Path,
+) -> None:
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    project_id = _project(backend, str(ada))
+    assert (tmp_path / "projects" / project_id).exists()
+
+    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    _drive(service, auth, operation.id)
+
+    final = _reload(auth, operation.id)
+    assert final.stage == "done"
+    assert backend.project_config.list_projects() == []
+    assert not (tmp_path / "projects" / project_id).exists()
+    with auth.repository() as repo, pytest.raises(UnknownUserError):
+        repo.get_user(ada)
+
+
+@pytest.mark.integration
+def test_the_freeze_disables_and_revokes_before_anything_is_destroyed(
+    service: AccountDeletionService, backend: DuckdbBackend, auth: AuthStore
+) -> None:
+    """`frozen` is already destructive — that is why it is the first recorded
+    state rather than `pending`."""
+
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    project_id = _project(backend, str(ada))
+
+    service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+
+    with auth.repository() as repo:
+        assert repo.get_user(ada).status == "disabled"
+        assert repo.is_user_deleting(ada) is True
+    # ...and the project is still there: the freeze captures, it does not
+    # destroy.
+    assert [str(p.id) for p in backend.project_config.list_projects()] == [project_id]
+
+
+@pytest.mark.integration
+def test_a_login_racing_the_freeze_cannot_issue_a_session(
+    service: AccountDeletionService, auth: AuthStore
+) -> None:
+    """The auth.sqlite race the maintenance lease does not cover.
+
+    The lease drains admitted PROJECT mutations; a login already in flight is
+    an auth.sqlite operation. The check lives inside the issuing transaction,
+    so whichever side wins SQLite's write serialization wins.
+    """
+
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+
+    with auth.repository() as repo, pytest.raises(UserDeletingError):
+        repo.issue_session(
+            AuthSession(
+                id_hash="h" * 64,
+                user_id=ada,
+                state="active",
+                generation=1,
+                created_at=_NOW,
+                last_used_at=_NOW,
+                expires_at=_NOW,
+                absolute_expires_at=_NOW,
+            )
+        )
+
+
+@pytest.mark.integration
+def test_the_last_active_administrator_is_refused_with_nothing_destroyed(
+    service: AccountDeletionService, backend: DuckdbBackend, auth: AuthStore
+) -> None:
+    """`set_status`'s guard fires NOW. `delete_user`'s fires far too late to be
+    a safe refusal."""
+
+    boss = _user(auth, "boss@example.org", role="admin")
+    project_id = _project(backend, str(boss))
+
+    with pytest.raises(LastActiveAdminError):
+        service.freeze(boss, email_hint="boss@example.org", actor_id=None)
+
+    with auth.repository() as repo:
+        assert repo.get_user(boss).status == "active", "not even disabled"
+        assert repo.is_user_deleting(boss) is False
+    assert [str(p.id) for p in backend.project_config.list_projects()] == [project_id]
+
+
+@pytest.mark.integration
+def test_the_captured_set_survives_a_crash_past_the_project_rows(
+    service: AccountDeletionService, backend: DuckdbBackend, auth: AuthStore
+) -> None:
+    """Why the set is written down at freeze time.
+
+    The identity row is what an enumeration would key off, and the projects are
+    destroyed before it. After a crash, only the captured set still knows what
+    the operation was working on.
+    """
+
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    project_id = _project(backend, str(ada))
+
+    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    token = _claim(auth, operation.id)
+    service.advance_once(_reload(auth, operation.id), token=token)
+    with auth.repository() as repo:
+        repo.release_user_deletion(operation.id, token=token)
+
+    # The authoritative row is gone; re-enumerating would now find nothing.
+    assert service.owned_project_ids(str(ada)) == []
+    with auth.repository() as repo:
+        captured = repo.captured_projects(operation.id)
+    assert [entry.project_id for entry in captured] == [project_id]
+    assert captured[0].state == "deleted"
+    assert captured[0].project_deletion_operation_id is not None
+
+
+@pytest.mark.integration
+def test_finalization_refuses_while_a_captured_project_is_unaccounted_for(
+    service: AccountDeletionService, backend: DuckdbBackend, auth: AuthStore
+) -> None:
+    """Otherwise the identity goes while a project it owns still exists — and
+    that project is then owned by nobody, visible to nobody, deletable by
+    nobody."""
+
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    _project(backend, str(ada))
+    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+
+    token = _claim(auth, operation.id)
+    with auth.repository() as repo:
+        assert repo.finalize_user_deletion(operation.id, token=token, at=_NOW) is False
+        assert repo.get_user(ada).status == "disabled", "still there"
+
+
+@pytest.mark.integration
+def test_a_second_delete_returns_the_same_operation(
+    service: AccountDeletionService, auth: AuthStore
+) -> None:
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+
+    first = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    second = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+
+    assert first.id == second.id
+
+
+def _drive(service: AccountDeletionService, auth: AuthStore, operation_id: str) -> None:
+    """Claim, advance one stage, RELEASE — the loop the reconciler runs.
+
+    Releasing each pass is the point: a claim held across passes is exactly the
+    stale claim a crashed process leaves, and the next claimant must be able to
+    take it.
+    """
+
+    for _ in range(8):
+        current = _reload(auth, operation_id)
+        if current.is_terminal:
+            return
+        token = _claim(auth, operation_id)
+        try:
+            service.advance_once(current, token=token)
+        finally:
+            with auth.repository() as repo:
+                repo.release_user_deletion(operation_id, token=token)
+
+
+def _claim(auth: AuthStore, operation_id: str) -> str:
+    token = str(uuid.uuid4())
+    with auth.repository() as repo:
+        claimed = repo.claim_user_deletion(token=token, boot_id="boot-a", now=_NOW)
+        assert claimed is not None and claimed.id == operation_id
+    return token
+
+
+def _reload(auth: AuthStore, operation_id: str) -> UserDeletionOperation:
+    with auth.repository() as repo:
+        operation = repo.get_user_deletion(operation_id)
+    assert operation is not None
+    return operation

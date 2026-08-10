@@ -23,6 +23,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, EmailStr
+from starlette.concurrency import run_in_threadpool
 
 from ghsci.api.auth_dependencies import (
     AdminDep,
@@ -31,6 +32,7 @@ from ghsci.api.auth_dependencies import (
     get_auth_runtime,
 )
 from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
+from ghsci.api.dependencies import exclusive_maintenance_endpoint
 from ghsci.api.errors import ProblemError
 from ghsci.api.pagination import InvalidCursorError
 from ghsci.api.transfer_service import OwnershipTransferService, TransferRefused
@@ -238,6 +240,46 @@ def _domain_allowed(runtime: AuthRuntime, email_normalized: str) -> bool:
 #: Page size ceiling for the admin queue. A cursor endpoint with no cap is a
 #: way to ask the server to serialize the whole table in one response.
 _MAX_ACCESS_REQUEST_PAGE = 200
+
+
+class SelfDeletionProblem(ProblemError):
+    """An administrator deleting their own account would revoke their own
+    session mid-operation and leave nobody able to resume it."""
+
+    http_status = 409
+    problem_code = "self_deletion"
+    problem_title = "You cannot delete your own account"
+
+
+class ConfirmationMismatchProblem(ProblemError):
+    """The typed address did not match. A user id in a URL is not something an
+    administrator can sanity-check, and this action has no undo."""
+
+    http_status = 400
+    problem_code = "confirmation_mismatch"
+    problem_title = "The confirmation address does not match that account"
+
+
+class TransferInFlightProblem(ProblemError):
+    """An ownership transfer is mid-flight in EITHER direction. Deleting now
+    would race a multi-step operation that is copying files between owners."""
+
+    http_status = 409
+    problem_code = "transfer_in_flight"
+    problem_title = "An ownership transfer involving this account is in flight"
+
+    def __init__(self, operation_id: str) -> None:
+        self.operation_id = operation_id
+        super().__init__(f"transfer {operation_id} is still in flight")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"operation_id": self.operation_id}
+
+
+class NotResumableProblem(ProblemError):
+    http_status = 409
+    problem_code = "deletion_not_resumable"
+    problem_title = "That deletion cannot be resumed"
 
 
 class AccessRequestNotPendingProblem(ProblemError):
@@ -492,22 +534,93 @@ def patch_user(
     )
 
 
-@router.delete("/users/{user_id}", status_code=204)
-def delete_user(
-    user_id: uuid.UUID, request: Request, response: Response, admin: AdminDep
-) -> Response:
+class UserDeleteBody(BaseModel):
+    """Typed confirmation. The address is asked for because a user id in a URL
+    is not something an administrator can sanity-check, and this is the one
+    action in the API with no undo."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_email: str
+
+
+class UserDeletionOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: str
+    status: str
+    #: Populated once the operation stops making progress. `blocked` means a
+    #: workflow is still running and it is WAITING, not failing.
+    error_category: str | None = None
+    detail: str | None = None
+    projects_total: int = 0
+    projects_deleted: int = 0
+    #: There is none. A half-deleted account cannot be un-deleted, so offering
+    #: a cancel would be a lie; the field exists to say so in the contract.
+    cancellable: bool = False
+
+
+@router.delete("/users/{user_id}", status_code=202, response_model=UserDeletionOut)
+@exclusive_maintenance_endpoint
+async def delete_user(
+    user_id: uuid.UUID,
+    body: UserDeleteBody,
+    request: Request,
+    response: Response,
+    admin: AdminDep,
+) -> UserDeletionOut:
+    """Close an account and everything it owns. **202, and uncancellable.**
+
+    Asynchronous because it deletes projects, project databases, artifacts and
+    uploads before the identity — minutes of work that must survive a restart.
+    The freeze is synchronous and destructive on its own: sessions are revoked,
+    live invites for the address are revoked, and the account is disabled
+    before this returns.
+
+    ``409`` for the last active administrator, for self-deletion, and for an
+    in-flight ownership transfer — including one transferring a project TO this
+    user, which would hand them a project moments before their account goes.
+    """
+
     _require_recent_mfa(request, admin)
     runtime = _runtime(request)
     uid = AuthUserId(user_id)
-    # Different files, no FK: a user row vanishing while projects still name it
-    # leaves them unreachable (§5.1). Refuse while they own any.
-    if _owns_projects(request, str(uid)):
-        raise OwnsProjectsProblem()
-    try:
+    if uid == admin.user.id:
+        raise SelfDeletionProblem()
+
+    # Every synchronous store call in this handler goes through the threadpool:
+    # the route is async so it can hold the exclusive lease across the freeze,
+    # and a sync SQLite read on the event loop blocks every other request.
+    # `test_no_sync_db_on_loop` enforces this structurally.
+    def _load_target() -> Any:
         with runtime.store.repository() as repo:
-            repo.delete_user(uid)
+            return repo.get_user(uid)
+
+    try:
+        target = await run_in_threadpool(_load_target)
     except UnknownUserError as exc:
         raise UserNotFoundProblem() from exc
+    if normalize_email(body.confirm_email) != target.email_normalized:
+        raise ConfirmationMismatchProblem()
+    await run_in_threadpool(_assert_no_inflight_transfer, request, str(uid))
+
+    service = _account_deletion_service(request)
+    if service is None:
+        raise AuthUnavailableProblem()
+    # The EXCLUSIVE lease, held across the enumeration and the write. It drains
+    # project mutations already admitted, so no new project can be created for
+    # this owner between reading the authoritative set and capturing it. It
+    # does NOT make the two databases atomic, and nothing here pretends it
+    # does: the auth.sqlite write is its own transaction, and the credential
+    # paths are covered separately by `is_user_deleting`.
+    try:
+        async with request.app.state.maintenance.exclusive():
+            operation = await run_in_threadpool(
+                service.freeze,
+                uid,
+                email_hint=target.email_normalized,
+                actor_id=admin.user.id,
+            )
     except LastActiveAdminError as exc:
         raise LastAdminProblem() from exc
     audit(
@@ -515,10 +628,92 @@ def delete_user(
         request=request,
         actor_id=str(admin.user.id),
         target_id=str(uid),
+        operation_id=operation.id,
     )
     _no_store(response)
-    response.status_code = 204
-    return response
+    return await run_in_threadpool(_deletion_out, runtime, operation)
+
+
+@router.get("/user-deletions/{operation_id}", response_model=UserDeletionOut)
+def get_user_deletion(
+    operation_id: str, request: Request, response: Response, admin: AdminDep
+) -> UserDeletionOut:
+    """Follow an account deletion. Readable AFTER the user and their projects
+    are gone — the operation outlives its target by design."""
+
+    runtime = _runtime(request)
+    with runtime.store.repository() as repo:
+        operation = repo.get_user_deletion(operation_id)
+    if operation is None:
+        raise NotFoundError(f"no deletion operation {operation_id}")
+    _no_store(response)
+    return _deletion_out(runtime, operation)
+
+
+@router.post("/user-deletions/{operation_id}/resume", response_model=UserDeletionOut)
+def resume_user_deletion(
+    operation_id: str, request: Request, response: Response, admin: AdminDep
+) -> UserDeletionOut:
+    """Clear a terminal failure so the reconciler picks it up again.
+
+    Deliberately explicit: a `terminal` error stopped retrying because
+    something needs a human — a permanent EACCES does not fix itself, and
+    retrying it forever hides it.
+    """
+
+    _require_recent_mfa(request, admin)
+    runtime = _runtime(request)
+    now = utcnow()
+    with runtime.store.repository() as repo:
+        operation = repo.get_user_deletion(operation_id)
+        if operation is None:
+            raise NotFoundError(f"no deletion operation {operation_id}")
+        if operation.stage == "done":
+            raise NotResumableProblem("the deletion already completed")
+        repo.reopen_user_deletion(operation_id, at=now)
+        operation = repo.get_user_deletion(operation_id)
+    assert operation is not None  # noqa: S101 - just written
+    audit(
+        "admin.user.delete.resume",
+        request=request,
+        actor_id=str(admin.user.id),
+        target_id=str(operation.target_user_id),
+        operation_id=operation_id,
+    )
+    _no_store(response)
+    return _deletion_out(runtime, operation)
+
+
+def _deletion_out(runtime: Any, operation: Any) -> UserDeletionOut:
+    with runtime.store.repository() as repo:
+        captured = repo.captured_projects(operation.id)
+    return UserDeletionOut(
+        operation_id=operation.id,
+        status=operation.stage,
+        error_category=operation.error_category,
+        detail=operation.error_message,
+        projects_total=len(captured),
+        projects_deleted=sum(1 for entry in captured if entry.state == "deleted"),
+    )
+
+
+def _assert_no_inflight_transfer(request: Request, user_id: str) -> None:
+    """Either direction. A transfer INTO this user would hand them a project
+    moments before the account that owns it disappears."""
+
+    plane = getattr(request.app.state, "control_plane", None)
+    if plane is None:
+        return
+    for record in plane.project_config.list_projects():
+        active = plane.isolation.active_transfer_for_project(str(record.id))
+        if active is None:
+            continue
+        if user_id in (active.src_owner_id, active.dst_owner_id):
+            raise TransferInFlightProblem(active.id)
+
+
+def _account_deletion_service(request: Request) -> Any:
+    return getattr(request.app.state, "account_deletion_service", None)
 
 
 def _owns_projects(request: Request, owner_id: str) -> bool:

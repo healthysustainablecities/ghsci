@@ -99,6 +99,62 @@ class AccessRequest(BaseModel):
     invite_id: AuthInviteId | None = None
 
 
+UserDeletionStage = Literal[
+    "frozen",
+    "projects_deleted",
+    "uploads_removed",
+    "identity_deleted",
+    "done",
+    "failed",
+]
+CapturedProjectState = Literal["pending", "deleted", "failed"]
+#: Shared with the project-deletion ledger: `retryable` backs off,
+#: `blocked` polls slowly, `terminal` stops.
+DeletionErrorCategory = Literal["retryable", "terminal", "blocked"]
+
+
+class CapturedProject(BaseModel):
+    """One project the account owned AT FREEZE TIME.
+
+    Captured before anything is destroyed, because the identity row is the
+    enumeration key and the last stage deletes it — after a crash this set is
+    the only thing that still knows what the operation was working on.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str
+    state: CapturedProjectState = "pending"
+    project_deletion_operation_id: str | None = None
+    remainder: str | None = None
+
+
+class UserDeletionOperation(BaseModel):
+    """A durable, resumable, UNCANCELLABLE account deletion (§7.2)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    target_user_id: AuthUserId
+    target_email_hint: str | None = None
+    actor_user_id: AuthUserId | None = None
+    stage: UserDeletionStage = "frozen"
+    attempts: int = 0
+    next_attempt_at: datetime | None = None
+    error_category: DeletionErrorCategory | None = None
+    error_message: str | None = None
+    claim_token: str | None = None
+    boot_id: str | None = None
+    claimed_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+    completed_at: datetime | None = None
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.stage in ("done", "failed")
+
+
 class AuthSession(BaseModel):
     """One session row. ``id_hash`` is the SHA-256 of the cookie value —
     the raw value never exists server-side past the resolving request."""
@@ -193,6 +249,17 @@ class DuplicatePendingInviteError(ValueError):
     revokes and replaces them atomically (§4.5)."""
 
     code = "invite_pending"
+
+
+class UserDeletingError(RuntimeError):
+    """A credential was requested for an account that is being deleted.
+
+    Raised INSIDE the transaction that would have issued it, so a login racing
+    a freeze cannot slip a session through the gap. Maps to 401 — from the
+    caller's side the account is already gone.
+    """
+
+    code = "user_deleting"
 
 
 class LastActiveAdminError(RuntimeError):
