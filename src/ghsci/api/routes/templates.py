@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.api.auth_dependencies import require_session
-from ghsci.api.dependencies import DbGateDep
+from ghsci.api.dependencies import DbGateDep, require_shared_maintenance_lease
 from ghsci.api.errors import (
     ApiRouteNotFoundError,
     InstantiationRequiresIdentityError,
@@ -238,7 +238,13 @@ async def get_template_preview(template_id: str) -> Response:
 @router.post(
     "/{template_id}/instantiate",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_session)],
+    # Authentication resolves first, so an anonymous request never acquires
+    # project-mutation admission. The shared lease then prevents account
+    # deletion/reset from enumerating projects while this creates a new one.
+    dependencies=[
+        Depends(require_session),
+        Depends(require_shared_maintenance_lease),
+    ],
 )
 async def instantiate_template(
     template_id: str,

@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.auth_dependencies import AdminDep
+from ghsci.api.dependencies import require_shared_maintenance_lease
 from ghsci.api.errors import ProblemError
 from ghsci.api.routes.admin._shared import (
     no_store,
@@ -62,7 +63,26 @@ class TransferOut(BaseModel):
     state: str
 
 
-@router.post("/projects/{project_id}/transfer", response_model=TransferOut)
+def _require_recent_transfer_admin(request: Request, admin: AdminDep) -> None:
+    """Resolve admin + recent MFA before the shared project-mutation lease.
+
+    FastAPI evaluates decorator dependencies in order. Keeping this explicit
+    avoids an unauthenticated or stale-MFA request occupying maintenance
+    admission before it is refused. ``admin`` is cached and reused by the
+    handler's ``AdminDep`` parameter.
+    """
+
+    require_recent_mfa(request, admin)
+
+
+@router.post(
+    "/projects/{project_id}/transfer",
+    response_model=TransferOut,
+    dependencies=[
+        Depends(_require_recent_transfer_admin),
+        Depends(require_shared_maintenance_lease),
+    ],
+)
 def transfer_project(
     project_id: uuid.UUID,
     body: TransferRequest,
@@ -78,7 +98,6 @@ def transfer_project(
     the same thing.
     """
 
-    require_recent_mfa(request, admin)
     runtime = runtime_for(request)
     dst = AuthUserId(body.dst_owner_id)
     with runtime.store.repository() as repo:

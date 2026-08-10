@@ -48,6 +48,15 @@ class RoutePolicy(Enum):
     LEGACY_PUBLIC = "legacy_public"
 
 
+@unique
+class MaintenancePolicy(Enum):
+    """Whether a mutating route participates in project maintenance."""
+
+    NONE = "none"
+    SHARED = "shared"
+    EXCLUSIVE = "exclusive"
+
+
 #: Which dependency callable name(s) satisfy each policy class. The structural
 #: test verifies the route's dependant tree carries at least one; PUBLIC /
 #: LEGACY_PUBLIC must carry none of the session gates. OPTIONAL_SESSION is
@@ -224,3 +233,48 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
         RoutePolicy.INDIRECT_OWNER,
     ),
 )
+
+# Mutations default to SHARED admission. This is deliberately fail-safe: a new
+# POST/PUT/PATCH/DELETE route must either carry the lease or be reviewed into
+# this closed set as an auth/control-only mutation. Exclusive owners are also
+# explicit because their own dependency marker makes the inherited shared
+# dependency a no-op.
+NO_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("POST", "/api/v1/auth/login"),
+        ("POST", "/api/v1/auth/logout"),
+        ("POST", "/api/v1/auth/invites/probe"),
+        ("POST", "/api/v1/auth/invites/accept"),
+        ("POST", "/api/v1/auth/password"),
+        ("POST", "/api/v1/auth/totp/enroll"),
+        ("POST", "/api/v1/auth/totp/verify"),
+        ("POST", "/api/v1/auth/access-requests"),
+        ("POST", "/api/v1/admin/invites"),
+        ("DELETE", "/api/v1/admin/invites/{invite_id}"),
+        ("POST", "/api/v1/admin/access-requests/{request_id}/invite"),
+        ("PATCH", "/api/v1/admin/access-requests/{request_id}"),
+        ("PATCH", "/api/v1/admin/users/{user_id}"),
+        ("POST", "/api/v1/admin/user-deletions/{operation_id}/resume"),
+    }
+)
+
+EXCLUSIVE_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("DELETE", "/api/v1/admin/users/{user_id}"),
+        ("DELETE", "/api/v1/system/cache"),
+        ("DELETE", "/api/v1/system/indicator-results"),
+        ("POST", "/api/v1/system/reset"),
+        ("DELETE", "/api/v1/system/scratch"),
+    }
+)
+
+
+def maintenance_policy_for(method: str, path: str) -> MaintenancePolicy:
+    """Fail-safe project-maintenance policy for one live operation."""
+
+    operation = (method, path)
+    if method in {"GET", "HEAD", "OPTIONS"} or operation in NO_MAINTENANCE_OPERATIONS:
+        return MaintenancePolicy.NONE
+    if operation in EXCLUSIVE_MAINTENANCE_OPERATIONS:
+        return MaintenancePolicy.EXCLUSIVE
+    return MaintenancePolicy.SHARED
