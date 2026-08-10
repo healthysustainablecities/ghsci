@@ -39,6 +39,7 @@ def test_production_lifespan_closes_the_owned_oauth_client(tmp_path: Path) -> No
                 "totp_encryption_keys": "v1:"
                 + base64.urlsafe_b64encode(b"t" * 32).decode(),
                 "public_base_url": "https://app.example",
+                "cookie_name": "__Host-ghsci_session",
                 "google_client_id": "client-id",
                 "google_client_secret": "client-secret",
             },
