@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatDateTime } from '$lib/admin/datetime';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { Button } from '$lib/components/ui/button';
@@ -24,6 +25,10 @@
 	};
 
 	let invites = $state<Invite[]>([]);
+	// Off by default. Reissuing is revoke-and-create, so one address accumulates
+	// a row per attempt — and a list where the same person appears four times
+	// hides the one line that says what is true NOW.
+	let showHistory = $state(false);
 	let email = $state('');
 	let role = $state<'member' | 'admin'>('member');
 	let created = $state<{ url: string; delivery: string } | null>(null);
@@ -96,6 +101,31 @@
 		if (invite.revoked_at) return 'Revoked';
 		return new Date(invite.expires_at) < new Date() ? 'Expired' : 'Pending';
 	}
+
+	function isLive(invite: Invite): boolean {
+		return !invite.accepted_at && !invite.revoked_at;
+	}
+
+	// One row per ADDRESS: the live invite if there is one, else the most recent
+	// attempt. The server already guarantees at most one live invite per address
+	// (`ux_auth_invite_pending`), so "the current one" is well defined — this is
+	// presenting that fact, not inventing it.
+	const current = $derived.by(() => {
+		// A plain object, not a Map: this is derived state rebuilt whenever
+		// `invites` changes and never mutated afterwards, so `SvelteMap`'s
+		// reactivity would buy nothing — and the lint rule is right that a
+		// mutable Map living in a component is a trap.
+		const byEmail: Record<string, Invite> = {};
+		for (const invite of invites) {
+			const held = byEmail[invite.email];
+			if (!held || isLive(invite) || (!isLive(held) && invite.expires_at > held.expires_at)) {
+				byEmail[invite.email] = invite;
+			}
+		}
+		return Object.values(byEmail);
+	});
+	const visible = $derived(showHistory ? invites : current);
+	const superseded = $derived(invites.length - current.length);
 </script>
 
 <section class="space-y-4">
@@ -152,6 +182,12 @@
 	</form>
 
 	{#if invites.length}
+		{#if superseded > 0}
+			<label class="text-muted-foreground flex items-center gap-2 text-xs">
+				<input type="checkbox" bind:checked={showHistory} />
+				Show {superseded} superseded {superseded === 1 ? 'invitation' : 'invitations'}
+			</label>
+		{/if}
 		<div class="overflow-x-auto rounded-md border">
 			<table class="w-full text-sm">
 				<thead class="bg-muted text-muted-foreground">
@@ -164,14 +200,14 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each invites as invite (invite.id)}
-						{@const live = !invite.accepted_at && !invite.revoked_at}
+					{#each visible as invite (invite.id)}
+						{@const live = isLive(invite)}
 						<tr class="border-t">
 							<td class="px-3 py-2">{invite.email}</td>
 							<td class="px-3 py-2 capitalize">{invite.role}</td>
 							<td class="px-3 py-2">{inviteState(invite)}</td>
 							<td class="text-muted-foreground px-3 py-2">
-								{new Date(invite.expires_at).toLocaleDateString()}
+								{formatDateTime(invite.expires_at)}
 							</td>
 							<td class="px-3 py-2">
 								<div class="flex justify-end gap-1">

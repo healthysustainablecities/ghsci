@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatDateTime } from '$lib/admin/datetime';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { authStore } from '$lib/stores/auth.svelte';
@@ -137,7 +138,7 @@
 							</span>
 						</td>
 						<td class="text-muted-foreground px-3 py-2">
-							{user.last_login_at ? new Date(user.last_login_at).toLocaleDateString() : '—'}
+							{formatDateTime(user.last_login_at)}
 						</td>
 						<td class="px-3 py-2">
 							<div class="flex justify-end gap-1">

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatDateTime } from '$lib/admin/datetime';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { Button } from '$lib/components/ui/button';
@@ -124,7 +125,9 @@
 							<p class="text-muted-foreground text-sm">{request.note}</p>
 						{/if}
 						<p class="text-muted-foreground text-xs">
-							{new Date(request.created_at).toLocaleDateString()}
+							{formatDateTime(request.created_at)}{request.handled_at
+								? ` · handled ${formatDateTime(request.handled_at)}`
+								: ''}
 						</p>
 					</div>
 					{#if request.status === 'pending'}
