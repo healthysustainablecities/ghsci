@@ -198,14 +198,24 @@ async def get_template_preview(template_id: str) -> Response:
     template = get_template(template_id)
     if template is None:
         raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    manifest = load_manifest(template_id)
     svg = load_image(template_id)
-    if svg is None:
+    if svg is None or manifest is None:
         raise ApiRouteNotFoundError(f"template {template_id!r} ships no preview")
+    # Keyed on the MANIFEST, not the template. Regenerating the image without
+    # touching the template — a renderer change, which is exactly what
+    # `renderer_version` exists for — leaves the template's ETag identical, and
+    # with `immutable` every client keeps the stale picture for a day. Found by
+    # looking at the page after changing the renderer and seeing the old one.
+    etag = (
+        f'"{manifest.template_id}-{manifest.template_config_hash[:16]}'
+        f'-r{manifest.renderer_version}-{manifest.bytes}"'
+    )
     return Response(
         content=svg,
         media_type="image/svg+xml",
         headers={
-            "ETag": _etag(template),
+            "ETag": etag,
             "Cache-Control": "public, max-age=86400, immutable",
             "X-Content-Type-Options": "nosniff",
             # The image is inert (no script, no external refs), but it is served

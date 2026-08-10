@@ -106,11 +106,11 @@
 	}
 </script>
 
-<div class="mx-auto grid w-full max-w-5xl gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+<div class="mx-auto grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
 	<!-- What this is, and what it would produce. A logged-out visitor can read
 		 the whole of this side and inspect a template; running one is what needs
 		 an account. -->
-	<section class="space-y-6">
+	<section class="space-y-5">
 		<div class="space-y-2">
 			<h1
 				class="bg-gradient-to-r from-emerald-400 via-teal-500 to-indigo-500 bg-clip-text text-3xl font-black tracking-tight text-transparent"
@@ -136,7 +136,12 @@
 		<TemplateShowcase />
 	</section>
 
-	<section class="space-y-6">
+	<!-- First on a phone, second on a wide screen. Stacked, the pitch is a long
+		 scroll, and somebody who already has an account should not have to read
+		 it to find the form. `order-first` only until the grid kicks in. -->
+	<section
+		class="bg-card order-first space-y-5 rounded-2xl border p-5 shadow-sm lg:order-none lg:sticky lg:top-6"
+	>
 		{#if step === 'password'}
 			<div class="flex gap-1 text-sm" role="tablist" aria-label="Sign in or request access">
 				<button
