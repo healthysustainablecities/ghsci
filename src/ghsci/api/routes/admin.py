@@ -15,10 +15,13 @@ exactly one transfer path.
 
 from __future__ import annotations
 
+import base64
+import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, EmailStr
 
 from ghsci.api.auth_dependencies import (
@@ -29,14 +32,17 @@ from ghsci.api.auth_dependencies import (
 )
 from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
 from ghsci.api.errors import ProblemError
+from ghsci.api.pagination import InvalidCursorError
 from ghsci.api.transfer_service import OwnershipTransferService, TransferRefused
 from ghsci.auth.audit import audit
 from ghsci.auth.emails import normalize_email
 from ghsci.auth.linking import domain_allowed
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.auth.sessions import utcnow
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import AuthInviteId, AuthUserId
 from ghsci.storage.interfaces.identity import (
+    AccessRequest,
     AuthStoreUnavailableError,
     DuplicatePendingInviteError,
     InvitePurpose,
@@ -220,6 +226,43 @@ def _domain_allowed(runtime: AuthRuntime, email_normalized: str) -> bool:
     two doors into this deployment cannot disagree about who may come in."""
 
     return domain_allowed(email_normalized, runtime.settings.allowed_email_domains)
+
+
+#: Page size ceiling for the admin queue. A cursor endpoint with no cap is a
+#: way to ask the server to serialize the whole table in one response.
+_MAX_ACCESS_REQUEST_PAGE = 200
+
+
+class AccessRequestNotPendingProblem(ProblemError):
+    """Two administrators worked the same row. The loser is told rather than
+    silently overwriting the winner — or, worse, issuing a second invite."""
+
+    http_status = 409
+    problem_code = "access_request_not_pending"
+    problem_title = "That access request has already been handled"
+
+    def __init__(self, current_status: str) -> None:
+        self.current_status = current_status
+        super().__init__(f"the request is already {current_status}")
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"status": self.current_status}
+
+
+def _encode_access_cursor(row: AccessRequest) -> str:
+    return base64.urlsafe_b64encode(
+        json.dumps([row.created_at.isoformat(), row.id]).encode()
+    ).decode()
+
+
+def _decode_access_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+    if not cursor:
+        return None
+    try:
+        created_at, row_id = json.loads(base64.urlsafe_b64decode(cursor))
+        return datetime.fromisoformat(created_at), str(row_id)
+    except Exception as exc:  # noqa: BLE001 - an opaque cursor is client input
+        raise InvalidCursorError("access-request cursor is not readable") from exc
 
 
 # --- invites ---------------------------------------------------------
@@ -483,4 +526,201 @@ def transfer_project(
         project_id=operation.project_id,
         dst_owner_id=operation.dst_owner_id,
         state=operation.state,
+    )
+
+
+# --- access requests (§4.5) ------------------------------------------
+
+
+class AccessRequestOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    email: str
+    note: str | None
+    status: str
+    created_at: datetime
+    handled_at: datetime | None
+    invite_id: str | None
+
+
+class AccessRequestPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[AccessRequestOut]
+    #: Opaque continuation. Absent when this is the last page.
+    next_cursor: str | None = None
+
+
+class AccessRequestPatch(BaseModel):
+    """PATCH, not DELETE. Dismissing is a decision worth keeping: it is what
+    stops the same address cycling back through the queue unexplained, and it
+    is what an administrator looks at when the person emails to ask."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["dismissed"]
+
+
+class AccessRequestInvited(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    invite_id: str
+    #: **Manual delivery for now.** Until the mail seam ships, converting a
+    #: request hands the administrator a URL to send themselves. Declared here
+    #: so the UI is not built against a `delivery` field that does not exist.
+    invite_url: str
+    delivery: Literal["manual"] = "manual"
+    expires_at: datetime
+
+
+@router.get("/access-requests", response_model=AccessRequestPage)
+def list_access_requests(
+    request: Request,
+    response: Response,
+    admin: AdminDep,
+    status_filter: Annotated[
+        Literal["pending", "invited", "dismissed"] | None, Query(alias="status")
+    ] = None,
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=_MAX_ACCESS_REQUEST_PAGE)] = 50,
+) -> AccessRequestPage:
+    """The queue, oldest first. Keyset-paged on ``(created_at, id)`` — an
+    offset cursor would skip or repeat rows as the queue is worked through."""
+
+    runtime = _runtime(request)
+    after = _decode_access_cursor(cursor)
+    with runtime.store.repository() as repo:
+        # One extra row answers "is there a next page" without a second query.
+        rows = repo.list_access_requests(
+            status=status_filter, after=after, limit=limit + 1
+        )
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    _no_store(response)
+    return AccessRequestPage(
+        items=[
+            AccessRequestOut(
+                id=row.id,
+                email=row.email_normalized,
+                note=row.note,
+                status=row.status,
+                created_at=row.created_at,
+                handled_at=row.handled_at,
+                invite_id=None if row.invite_id is None else str(row.invite_id),
+            )
+            for row in rows
+        ],
+        next_cursor=(_encode_access_cursor(rows[-1]) if has_more and rows else None),
+    )
+
+
+@router.post(
+    "/access-requests/{request_id}/invite",
+    status_code=201,
+    response_model=AccessRequestInvited,
+)
+def convert_access_request(
+    request_id: str, request: Request, response: Response, admin: AdminDep
+) -> AccessRequestInvited:
+    """Turn a pending request into an invite, in ONE transaction.
+
+    Both rows live in ``auth.sqlite``, so this is genuinely atomic: there is no
+    state where the invite exists and the request still reads as pending, which
+    would show the address twice in the queue and invite a second invite.
+
+    The transition is a conditional UPDATE on ``status = 'pending'``, so two
+    administrators acting at once resolve by row count — the loser is told,
+    rather than silently creating a duplicate invite.
+    """
+
+    _require_recent_mfa(request, admin)
+    runtime = _runtime(request)
+    now = utcnow()
+    raw = new_token()
+    try:
+        with runtime.store.repository() as repo, repo.transaction():
+            pending = repo.get_access_request(request_id)
+            if pending is None:
+                raise NotFoundError(f"no access request {request_id}")
+            if pending.status != "pending":
+                raise AccessRequestNotPendingProblem(pending.status)
+            if not _domain_allowed(runtime, pending.email_normalized):
+                raise DomainNotAllowedProblem()
+            invite = repo.create_invite(
+                invite_id=AuthInviteId(uuid.uuid4()),
+                email_normalized=pending.email_normalized,
+                token_hash=hash_token(raw),
+                role="member",
+                purpose="invite",
+                invited_by=admin.user.id,
+                created_at=now,
+                expires_at=now + timedelta(seconds=runtime.settings.invite_ttl_s),
+            )
+            if not repo.handle_access_request(
+                request_id,
+                status="invited",
+                handled_by=admin.user.id,
+                at=now,
+                invite_id=invite.id,
+            ):
+                # Someone else won the race between the read and this update.
+                raise AccessRequestNotPendingProblem("invited")
+    except DuplicatePendingInviteError as exc:
+        raise PendingInviteProblem() from exc
+    except AuthStoreUnavailableError as exc:
+        raise AuthUnavailableProblem() from exc
+    audit(
+        "admin.access_request.invite",
+        request=request,
+        actor_id=str(admin.user.id),
+        target_id=request_id,
+        target_email=pending.email_normalized,
+    )
+    _no_store(response)
+    return AccessRequestInvited(
+        request_id=request_id,
+        invite_id=str(invite.id),
+        invite_url=_invite_url(request, raw),
+        expires_at=invite.expires_at,
+    )
+
+
+@router.patch("/access-requests/{request_id}", response_model=AccessRequestOut)
+def update_access_request(
+    request_id: str,
+    body: AccessRequestPatch,
+    request: Request,
+    response: Response,
+    admin: AdminDep,
+) -> AccessRequestOut:
+    """Dismiss a request. PATCH rather than DELETE: the decision is the record."""
+
+    runtime = _runtime(request)
+    now = utcnow()
+    with runtime.store.repository() as repo:
+        if repo.get_access_request(request_id) is None:
+            raise NotFoundError(f"no access request {request_id}")
+        if not repo.handle_access_request(
+            request_id, status=body.status, handled_by=admin.user.id, at=now
+        ):
+            raise AccessRequestNotPendingProblem("already handled")
+        updated = repo.get_access_request(request_id)
+    assert updated is not None  # noqa: S101 - just written in this transaction
+    audit(
+        "admin.access_request.dismiss",
+        request=request,
+        actor_id=str(admin.user.id),
+        target_id=request_id,
+    )
+    _no_store(response)
+    return AccessRequestOut(
+        id=updated.id,
+        email=updated.email_normalized,
+        note=updated.note,
+        status=updated.status,
+        created_at=updated.created_at,
+        handled_at=updated.handled_at,
+        invite_id=None if updated.invite_id is None else str(updated.invite_id),
     )
