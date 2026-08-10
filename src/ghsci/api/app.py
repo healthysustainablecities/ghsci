@@ -100,7 +100,7 @@ from ghsci.api.routes.workflow import runs_router as workflow_runs_router
 from ghsci.auth.activation import check_startup_invariants, check_store_marker
 from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
-from ghsci.auth.ratelimit import LoginRateLimiter
+from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
 from ghsci.auth.sessions import SessionService
 from ghsci.auth.totp import TotpService
 from ghsci.caching import get_cache
@@ -443,6 +443,16 @@ def create_app(
                 max_failures=auth.login_rate_limit_source_attempts,
                 window_s=auth.login_rate_limit_window_s,
             ),
+            limiter_access_requests=RequestRateLimiter(
+                max_requests=auth.access_request_max_per_ip_per_hour,
+                window_s=3600,
+            ),
+            limiter_access_requests_global=RequestRateLimiter(
+                max_requests=auth.access_request_max_per_hour,
+                window_s=3600,
+                # One global counter, so a small map is the whole map.
+                max_keys=1,
+            ),
             oauth=oauth_service,
         )
         app.add_middleware(
@@ -638,10 +648,23 @@ def create_app_from_deployment(
             check_store_marker(auth_settings, _auth_repo)
 
     def _sweep_auth_store(store: Any) -> None:
+        from datetime import timedelta
+
         from ghsci.auth.sessions import utcnow
 
+        now = utcnow()
         with store.repository() as repo:
-            removed = repo.sweep_expired(utcnow())
+            removed = repo.sweep_expired(now)
+            # Handled access requests age out; PENDING ones never do — an
+            # unanswered request is the queue, not litter.
+            retired = repo.sweep_access_requests(
+                handled_before=now
+                - timedelta(days=deployment.auth.access_request_retention_days)
+            )
+        if retired:
+            logging.getLogger("ghsci.auth").info(
+                "auth sweep retired %d handled access request(s)", retired
+            )
         if removed:
             logging.getLogger("ghsci.auth").info(
                 "auth sweep removed %d expired records", removed

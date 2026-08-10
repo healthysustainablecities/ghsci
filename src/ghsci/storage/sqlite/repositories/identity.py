@@ -17,11 +17,13 @@ import sqlite3
 from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from ghsci.storage.ids import AuthInviteId, AuthUserId
 from ghsci.storage.interfaces.identity import (
     META_SESSION_GENERATION,
+    AccessRequest,
+    AccessRequestStatus,
     AuthInvite,
     AuthSession,
     AuthUser,
@@ -57,6 +59,10 @@ _USER_COLUMNS = (
 _INVITE_COLUMNS = (
     "id, email_normalized, role, purpose, invited_by, created_at, expires_at, "
     "accepted_at, revoked_at, accepted_user_id"
+)
+_ACCESS_REQUEST_COLUMNS = (
+    "id, email, email_normalized, note, status, created_at, handled_by, "
+    "handled_at, invite_id"
 )
 _SESSION_COLUMNS = (
     "id, user_id, state, generation, created_at, last_used_at, expires_at, "
@@ -336,6 +342,136 @@ class SqliteIdentityRepository:
             return changed == 1
 
     # --- sessions ----------------------------------------------------
+
+    # --- access requests (§4.5) ----------------------------------------
+
+    def record_access_request(self, request: AccessRequest) -> bool:
+        """Store a request, or absorb it if that address already has one pending.
+
+        Returns whether a row was written. Conflict-safe by the partial unique
+        index rather than by a read-then-write: this is an unauthenticated
+        endpoint, so two simultaneous submissions of the same address are
+        ordinary traffic, not a race worth losing to.
+
+        The caller answers 202 either way — whether an address is already in the
+        queue is not something a stranger gets to learn.
+        """
+
+        return (
+            execute(
+                self._con,
+                "INSERT INTO auth_access_request "
+                "(id, email, email_normalized, note, status, created_at) "
+                "VALUES (?, ?, ?, ?, 'pending', ?) "
+                "ON CONFLICT (email_normalized) WHERE status = 'pending' "
+                "DO NOTHING",
+                (
+                    request.id,
+                    request.email,
+                    request.email_normalized,
+                    request.note,
+                    to_timestamp_text(request.created_at),
+                ),
+            )
+            == 1
+        )
+
+    def count_pending_access_requests(self) -> int:
+        row = fetch_one(
+            self._con,
+            "SELECT count(*) AS n FROM auth_access_request WHERE status = 'pending'",
+        )
+        return int(row["n"]) if row is not None else 0
+
+    def get_access_request(self, request_id: str) -> AccessRequest | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_ACCESS_REQUEST_COLUMNS} FROM auth_access_request WHERE id = ?",
+            (request_id,),
+        )
+        return None if row is None else _to_access_request(row)
+
+    def list_access_requests(
+        self,
+        *,
+        status: AccessRequestStatus | None = None,
+        after: tuple[datetime, str] | None = None,
+        limit: int = 50,
+    ) -> list[AccessRequest]:
+        """Oldest first, keyset-paged on ``(created_at, id)``.
+
+        The id breaks ties: two requests can share a timestamp, and an offset
+        cursor would then skip or repeat one as the queue is worked through.
+        """
+
+        clauses = []
+        params: list[object] = []
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if after is not None:
+            clauses.append("(created_at, id) > (?, ?)")
+            params.extend([to_timestamp_text(after[0]), after[1]])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_ACCESS_REQUEST_COLUMNS} FROM auth_access_request {where} "
+            "ORDER BY created_at, id LIMIT ?",
+            tuple(params),
+        )
+        return [_to_access_request(row) for row in rows]
+
+    def handle_access_request(
+        self,
+        request_id: str,
+        *,
+        status: AccessRequestStatus,
+        handled_by: AuthUserId | None,
+        at: datetime,
+        invite_id: AuthInviteId | None = None,
+    ) -> bool:
+        """Move a PENDING request to a terminal state. False if it was not
+        pending — which is how two administrators acting at once resolve, with
+        the loser told rather than silently overwriting the winner."""
+
+        return (
+            execute(
+                self._con,
+                "UPDATE auth_access_request SET status = ?, handled_by = ?, "
+                "handled_at = ?, invite_id = ? "
+                "WHERE id = ? AND status = 'pending'",
+                (
+                    status,
+                    None if handled_by is None else str(handled_by),
+                    to_timestamp_text(at),
+                    None if invite_id is None else str(invite_id),
+                    request_id,
+                ),
+            )
+            == 1
+        )
+
+    def sweep_access_requests(self, *, handled_before: datetime) -> int:
+        """Retention: drop handled rows past their window. Pending rows are
+        never swept — an unanswered request is the queue, not litter."""
+
+        return execute(
+            self._con,
+            "DELETE FROM auth_access_request WHERE status <> 'pending' "
+            "AND handled_at IS NOT NULL AND handled_at < ?",
+            (to_timestamp_text(handled_before),),
+        )
+
+    def anonymize_access_requests_for_email(self, email_normalized: str) -> int:
+        """Account deletion (§7.2): the queue keeps its shape, the address goes."""
+
+        return execute(
+            self._con,
+            "UPDATE auth_access_request SET email = '', email_normalized = ?, "
+            "note = NULL WHERE email_normalized = ?",
+            (f"deleted:{uuid4()}", email_normalized),
+        )
 
     def issue_session(self, session: AuthSession) -> None:
         execute(
@@ -825,6 +961,24 @@ def _to_totp(row: sqlite3.Row) -> TotpCredential:
         confirmed_at=from_timestamp_text(row["confirmed_at"]),
         last_used_time_step=None if step is None else int(step),
         created_at=require_timestamp(row["created_at"], column="created_at"),
+    )
+
+
+def _to_access_request(row: sqlite3.Row) -> AccessRequest:
+    return AccessRequest(
+        id=row["id"],
+        email=row["email"],
+        email_normalized=row["email_normalized"],
+        note=row["note"],
+        status=row["status"],
+        created_at=require_timestamp(row["created_at"], column="created_at"),
+        handled_by=(
+            None if row["handled_by"] is None else AuthUserId(row["handled_by"])
+        ),
+        handled_at=from_timestamp_text(row["handled_at"]),
+        invite_id=(
+            None if row["invite_id"] is None else AuthInviteId(row["invite_id"])
+        ),
     )
 
 

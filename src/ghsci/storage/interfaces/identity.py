@@ -75,6 +75,30 @@ class AuthInvite(BaseModel):
     accepted_user_id: AuthUserId | None = None
 
 
+AccessRequestStatus = Literal["pending", "invited", "dismissed"]
+
+
+class AccessRequest(BaseModel):
+    """Someone asking for an account (§4.5).
+
+    Identity data, in the identity database: it is an email address a stranger
+    typed, and converting it into an invite has to share a transaction with
+    invite creation.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    email: str
+    email_normalized: str
+    note: str | None = None
+    status: AccessRequestStatus = "pending"
+    created_at: datetime
+    handled_by: AuthUserId | None = None
+    handled_at: datetime | None = None
+    invite_id: AuthInviteId | None = None
+
+
 class AuthSession(BaseModel):
     """One session row. ``id_hash`` is the SHA-256 of the cookie value —
     the raw value never exists server-side past the resolving request."""
