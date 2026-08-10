@@ -9,12 +9,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.api.docs_app import documentation_auth_settings
+from ghsci.auth.passwords import PasswordService
+from ghsci.storage.sqlite.auth_store import AuthStore
 from ghsci.templates import PROJECT_TEMPLATES
+from tests._support.auth_http import DEFAULT_PASSWORD
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.identity import seed_user
 from tests._support.workflow_plane import attach_workflow_plane
 
 _TEMPLATE = PROJECT_TEMPLATES[0]
@@ -143,3 +149,54 @@ def test_no_project_endpoint_became_public(client: TestClient) -> None:
         "preview",
         "settings",
     }
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_instantiation_authenticates_before_taking_shared_admission(
+    tmp_path: Path,
+) -> None:
+    """Anonymous is 401 even during maintenance; an authenticated mutation is
+    then refused by the exclusive lease before it can create a project."""
+
+    settings = documentation_auth_settings(tmp_path / ".sentinel")
+    store = AuthStore(tmp_path / "auth.sqlite")
+    seed_user(
+        store,
+        email="member@example.org",
+        password_hash=PasswordService(max_concurrency=1).hash(DEFAULT_PASSWORD),
+    )
+    body = {
+        "project_name": "Mine",
+        "template_version": _TEMPLATE.version,
+        "template_hash": _TEMPLATE.config_hash,
+        "idempotency_key": "key-maintenance-0001",
+    }
+    try:
+        with duckdb_backend(tmp_path / "db") as backend:
+            app = create_app(backend, auth=settings, auth_store=store)
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as http:
+                async with app.state.maintenance.exclusive():
+                    anonymous = await http.post(
+                        f"/api/v1/templates/{_TEMPLATE.id}/instantiate", json=body
+                    )
+                assert anonymous.status_code == 401
+
+                login = await http.post(
+                    "/api/v1/auth/login",
+                    json={"email": "member@example.org", "password": DEFAULT_PASSWORD},
+                )
+                assert login.status_code == 200
+
+                async with app.state.maintenance.exclusive():
+                    blocked = await http.post(
+                        f"/api/v1/templates/{_TEMPLATE.id}/instantiate", json=body
+                    )
+                assert blocked.status_code == 503
+                assert blocked.json()["code"] == "maintenance_in_progress"
+                assert blocked.headers.get("retry-after")
+    finally:
+        store.close()

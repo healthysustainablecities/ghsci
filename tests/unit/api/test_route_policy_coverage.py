@@ -32,9 +32,13 @@ from fastapi.routing import APIRoute
 from ghsci.api.docs_app import build_documentation_app
 from ghsci.api.route_policy import (
     _ALL_GATES,
+    EXCLUSIVE_MAINTENANCE_OPERATIONS,
+    NO_MAINTENANCE_OPERATIONS,
     POLICY_DEPENDENCIES,
     ROUTE_POLICIES,
+    MaintenancePolicy,
     RoutePolicy,
+    maintenance_policy_for,
 )
 
 pytestmark = pytest.mark.unit
@@ -212,3 +216,41 @@ def test_admin_routes_are_classified(app: FastAPI) -> None:
     policy_by_op = {(m, p): pol for m, p, pol in ROUTE_POLICIES}
     for op in admin_ops:
         assert policy_by_op[op] is RoutePolicy.ADMIN, op
+
+
+def test_every_mutation_has_the_declared_maintenance_admission(app: FastAPI) -> None:
+    """Maintenance coverage is structural, like authorization coverage.
+
+    New mutations default to SHARED and therefore fail here until they either
+    attach admission or are deliberately reviewed into the closed NONE set.
+    """
+
+    overlap = NO_MAINTENANCE_OPERATIONS & EXCLUSIVE_MAINTENANCE_OPERATIONS
+    assert not overlap, f"operations have two maintenance policies: {sorted(overlap)}"
+
+    conflicts: list[str] = []
+    live_mutations: set[tuple[str, str]] = set()
+    for method, path, route, dependencies in _iter_operations(app):
+        if method in {"GET", "HEAD", "OPTIONS"}:
+            continue
+        operation = (method, path)
+        live_mutations.add(operation)
+        policy = maintenance_policy_for(method, path)
+        has_shared = "require_shared_maintenance_lease" in dependencies
+        has_exclusive = bool(
+            getattr(route.endpoint, "__ghsci_exclusive_maintenance__", False)
+        )
+        if policy is MaintenancePolicy.NONE and (has_shared or has_exclusive):
+            conflicts.append(f"{method} {path}: NONE carries maintenance admission")
+        elif policy is MaintenancePolicy.SHARED and (not has_shared or has_exclusive):
+            conflicts.append(
+                f"{method} {path}: SHARED has_shared={has_shared} "
+                f"has_exclusive={has_exclusive}"
+            )
+        elif policy is MaintenancePolicy.EXCLUSIVE and not has_exclusive:
+            conflicts.append(f"{method} {path}: EXCLUSIVE lacks endpoint marker")
+
+    reviewed = NO_MAINTENANCE_OPERATIONS | EXCLUSIVE_MAINTENANCE_OPERATIONS
+    stale = sorted(reviewed - live_mutations)
+    assert not stale, f"stale explicit maintenance policies: {stale}"
+    assert not conflicts, "maintenance-policy conflicts:\n" + "\n".join(conflicts)
