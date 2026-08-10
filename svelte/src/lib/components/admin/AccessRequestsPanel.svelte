@@ -1,0 +1,154 @@
+<script lang="ts">
+	import { toast } from 'svelte-sonner';
+	import { api } from '$lib/api/client';
+	import { problemMessage } from '$lib/api/submit';
+	import { Button } from '$lib/components/ui/button';
+	import { InlineMessage } from '$lib/components/ui/inline-message';
+
+	// The queue behind the public "request access" form.
+	//
+	// Paged with the server's KEYSET cursor, not an offset: the queue is worked
+	// through while it is being read, and an offset skips or repeats rows
+	// exactly when that happens.
+
+	type AccessRequest = {
+		id: string;
+		email: string;
+		note: string | null;
+		status: string;
+		created_at: string;
+		handled_at: string | null;
+	};
+
+	let requests = $state<AccessRequest[]>([]);
+	let cursor = $state<string | null>(null);
+	let filter = $state<'pending' | 'invited' | 'dismissed'>('pending');
+	let error = $state<string | null>(null);
+	let busy = $state<string | null>(null);
+
+	async function load(append = false, status: typeof filter = filter) {
+		const { data, error: err } = await api.GET('/api/v1/admin/access-requests', {
+			params: {
+				query: { status, ...(append && cursor ? { cursor } : {}) } as never
+			}
+		});
+		if (err) {
+			error = problemMessage(err, 'Could not load access requests.');
+			return;
+		}
+		const page = data as { items: AccessRequest[]; next_cursor: string | null };
+		requests = append ? [...requests, ...page.items] : page.items;
+		cursor = page.next_cursor;
+	}
+
+	$effect(() => {
+		// Reading `filter` is what registers the dependency, so the panel reloads
+		// when the tab changes. A filter switch starts a new page run, so the
+		// cursor from the previous filter must not carry over.
+		const active = filter;
+		cursor = null;
+		void load(false, active);
+	});
+
+	async function invite(request: AccessRequest) {
+		error = null;
+		busy = request.id;
+		const { data, error: err } = await api.POST(
+			'/api/v1/admin/access-requests/{request_id}/invite',
+			{ params: { path: { request_id: request.id } } }
+		);
+		busy = null;
+		if (err || !data) {
+			// 409 when another administrator got there first — the server says so.
+			error = problemMessage(err, 'Could not invite that person.');
+			await load();
+			return;
+		}
+		if (data.delivery === 'manual' || data.delivery === 'failed') {
+			await navigator.clipboard.writeText(data.invite_url);
+			toast.success(`Invite link for ${request.email} copied — send it yourself.`);
+		} else {
+			toast.success(`Invitation emailed to ${request.email}.`);
+		}
+		await load();
+	}
+
+	async function dismiss(request: AccessRequest) {
+		error = null;
+		busy = request.id;
+		const { error: err } = await api.PATCH('/api/v1/admin/access-requests/{request_id}', {
+			params: { path: { request_id: request.id } },
+			body: { status: 'dismissed' } as never
+		});
+		busy = null;
+		if (err) {
+			error = problemMessage(err, 'Could not dismiss that request.');
+			await load();
+			return;
+		}
+		await load();
+	}
+</script>
+
+<section class="space-y-4">
+	<div class="flex items-baseline justify-between gap-4">
+		<h2 class="text-lg font-medium">Access requests</h2>
+		<div class="flex gap-1 text-sm">
+			{#each ['pending', 'invited', 'dismissed'] as value (value)}
+				<button
+					type="button"
+					class={filter === value
+						? 'bg-muted rounded-md px-2.5 py-1 font-medium capitalize'
+						: 'text-muted-foreground hover:text-foreground rounded-md px-2.5 py-1 capitalize'}
+					onclick={() => (filter = value as typeof filter)}
+				>
+					{value}
+				</button>
+			{/each}
+		</div>
+	</div>
+
+	{#if error}
+		<InlineMessage variant="error" title={error} />
+	{/if}
+
+	{#if requests.length === 0}
+		<p class="text-muted-foreground text-sm">Nothing {filter}.</p>
+	{:else}
+		<ul class="divide-y rounded-md border">
+			{#each requests as request (request.id)}
+				<li class="flex items-start justify-between gap-4 px-3 py-3">
+					<div class="min-w-0 space-y-0.5">
+						<p class="text-sm font-medium">{request.email}</p>
+						{#if request.note}
+							<p class="text-muted-foreground text-sm">{request.note}</p>
+						{/if}
+						<p class="text-muted-foreground text-xs">
+							{new Date(request.created_at).toLocaleDateString()}
+						</p>
+					</div>
+					{#if request.status === 'pending'}
+						<div class="flex shrink-0 gap-1">
+							<Button size="sm" disabled={busy === request.id} onclick={() => invite(request)}>
+								Invite
+							</Button>
+							<Button
+								variant="ghost"
+								size="sm"
+								class="text-muted-foreground"
+								disabled={busy === request.id}
+								onclick={() => dismiss(request)}
+							>
+								Dismiss
+							</Button>
+						</div>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+
+	{#if cursor}
+		<Button variant="outline" size="sm" onclick={() => load(true)}>Load more</Button>
+	{/if}
+</section>
