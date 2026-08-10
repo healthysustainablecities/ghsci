@@ -86,6 +86,27 @@ test('a recovery code is sent as one, not as a TOTP code', async () => {
 	await inflight;
 });
 
+test('a response from the previous identity cannot mutate a new challenge', async () => {
+	let release: ((value: typeof OK) => void) | undefined;
+	mocks.post.mockReturnValueOnce(
+		new Promise((resolve) => {
+			release = resolve;
+		})
+	);
+	const oldChallenge = recentMfa.challenge();
+	const oldVerify = recentMfa.verify('123456');
+
+	recentMfa.reset();
+	const newChallenge = recentMfa.challenge();
+	release?.(OK);
+	await oldVerify;
+
+	expect(await oldChallenge).toBe(false);
+	expect(recentMfa.open).toBe(true);
+	recentMfa.cancel();
+	expect(await newChallenge).toBe(false);
+});
+
 test('isRecentMfaProblem keys on the code, not the wording', () => {
 	// The message is for humans and will be reworded. Matching on it would
 	// disable the prompt silently the first time someone improves it.

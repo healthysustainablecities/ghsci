@@ -32,6 +32,7 @@ class RecentMfa {
 	/** Resolves the in-flight `challenge()`. One at a time: two dialogs would
 	 *  be two prompts for one window, and the second is always redundant. */
 	#resolve: ((verified: boolean) => void) | null = null;
+	#generation = 0;
 
 	/** Show the prompt; resolve `true` once the window is refreshed. */
 	challenge(): Promise<boolean> {
@@ -44,11 +45,16 @@ class RecentMfa {
 	}
 
 	async verify(code: string, { recovery = false } = {}): Promise<void> {
+		const generation = this.#generation;
 		this.busy = true;
 		this.error = null;
 		const { data, error } = await api.POST('/api/v1/auth/totp/verify', {
 			body: (recovery ? { recovery_code: code } : { code }) as never
 		});
+		// The identity boundary may have cancelled this challenge while the
+		// request was in flight. Never let the previous user's response mutate a
+		// new user's prompt.
+		if (generation !== this.#generation) return;
 		this.busy = false;
 		if (error || !data) {
 			// Stay open. A mistyped code is the common case, and closing would
@@ -60,6 +66,14 @@ class RecentMfa {
 	}
 
 	cancel(): void {
+		this.#settle(false);
+	}
+
+	/** Identity boundary: dismiss any prompt and forget the previous user's
+	 * validation error. Any awaiting sensitive action resolves as cancelled. */
+	reset(): void {
+		this.#generation++;
+		this.error = null;
 		this.#settle(false);
 	}
 

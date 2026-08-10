@@ -5,6 +5,7 @@
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
 	import { Toaster } from '$lib/components/ui/sonner';
 	import { Spinner } from '$lib/components/ui/spinner';
+	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import AppTopBar from '$lib/components/nav/AppTopBar.svelte';
 	import WelcomeDialog from '$lib/components/onboarding/WelcomeDialog.svelte';
 	import { onboardingStore } from '$lib/stores/onboarding.svelte';
@@ -14,7 +15,7 @@
 	// registered before any query runs (21_MULTI_USER.md §9.3).
 	import '$lib/api/client';
 	import { authStore } from '$lib/stores/auth.svelte';
-	import { resetAllClientState } from '$lib/stores/resetAll';
+	import { IdentityBoundaryTracker, resetAllClientState } from '$lib/stores/resetAll';
 	import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -69,7 +70,7 @@
 	// revalidate when the tab regains focus. `authStore.phase === 'unknown'`
 	// holds the app shell behind a spinner so no query fires (and no 401 flashes
 	// the login redirect) before we know who the user is.
-	let lastIdentity: string | null = null;
+	const identityBoundary = new IdentityBoundaryTracker();
 	onMount(() => {
 		void authStore.hydrate();
 		const onVisible = () => {
@@ -83,11 +84,7 @@
 	// query cache so nothing leaks across users on a shared browser.
 	$effect(() => {
 		const id = authStore.user?.id ?? null;
-		if (lastIdentity !== null && id !== lastIdentity) {
-			resetAllClientState(queryClient);
-			projectStore.close();
-		}
-		lastIdentity = id;
+		if (identityBoundary.changed(id)) resetAllClientState(queryClient);
 	});
 
 	// The (auth) group nests inside THIS layout (SvelteKit's root layout wraps
@@ -135,6 +132,18 @@
 		{#if authStore.phase === 'unknown'}
 			<div class="bg-background fixed inset-0 flex items-center justify-center">
 				<Spinner />
+			</div>
+		{:else if authStore.phase === 'unavailable'}
+			<div class="bg-background fixed inset-0 flex items-center justify-center p-6">
+				<InlineMessage
+					class="w-full max-w-lg"
+					variant="error"
+					title="Authentication is temporarily unavailable"
+					description="The application could not verify your session. Your project data remains hidden until the connection is restored."
+					actionLabel={authStore.hydrating ? 'Trying again…' : 'Try again'}
+					actionDisabled={authStore.hydrating}
+					onAction={() => void authStore.hydrate()}
+				/>
 			</div>
 		{/if}
 	{:else}

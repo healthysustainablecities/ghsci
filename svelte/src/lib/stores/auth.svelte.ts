@@ -28,12 +28,14 @@ export type AuthUser = {
 // 404s. Treating that as "not signed in" would send a single-tenant deployment
 // into a login redirect for a login page that cannot work. 404 ⇒ there is no
 // auth subsystem, render the legacy app; 401 ⇒ auth is on and we are anonymous.
-export type AuthPhase = 'unknown' | 'disabled' | 'anonymous' | 'pending_mfa' | 'authenticated';
+export type AuthPhase =
+	'unknown' | 'disabled' | 'unavailable' | 'anonymous' | 'pending_mfa' | 'authenticated';
 
 class AuthStore {
 	/** `unknown` until the first `/me` resolves; drives the app's boot gate. */
 	phase = $state<AuthPhase>('unknown');
 	user = $state<AuthUser | null>(null);
+	hydrating = $state(false);
 
 	/** Bumped on every identity change. A fetch started under one generation
 	 *  whose response arrives after the generation moved on is discarded — the
@@ -49,27 +51,45 @@ class AuthStore {
 	 *  redirect — the client middleware excludes `/auth/*` from its redirect. */
 	async hydrate(): Promise<void> {
 		const gen = ++this.generation;
-		const { data, response } = await api.GET('/api/v1/auth/me');
-		if (gen !== this.generation) return; // superseded by a newer identity change
-		if (response.status === 404) {
-			// No auth subsystem in this deployment (mode=disabled).
+		this.hydrating = true;
+		try {
+			const { data, response } = await api.GET('/api/v1/auth/me');
+			if (gen !== this.generation) return; // superseded by a newer identity change
+			if (response.status === 404) {
+				// No auth subsystem in this deployment (mode=disabled).
+				this.user = null;
+				this.phase = 'disabled';
+				return;
+			}
+			if (response.status === 401) {
+				this.user = null;
+				this.phase = 'anonymous';
+				return;
+			}
+			if (response.status !== 200 || !data) {
+				// A 5xx or malformed success is an unavailable identity service,
+				// never evidence that the browser is anonymous. Fail closed and
+				// offer an explicit retry instead of redirecting to login.
+				this.user = null;
+				this.phase = 'unavailable';
+				return;
+			}
+			this.user = data as AuthUser;
+			this.phase = data.mfa_required ? 'pending_mfa' : 'authenticated';
+		} catch {
+			if (gen !== this.generation) return;
 			this.user = null;
-			this.phase = 'disabled';
-			return;
+			this.phase = 'unavailable';
+		} finally {
+			if (gen === this.generation) this.hydrating = false;
 		}
-		if (response.status === 401 || !data) {
-			this.user = null;
-			this.phase = 'anonymous';
-			return;
-		}
-		this.user = data as AuthUser;
-		this.phase = data.mfa_required ? 'pending_mfa' : 'authenticated';
 	}
 
 	/** Called after a successful login/accept/verify so the UI updates without a
 	 *  round-trip; still bumps the generation so stale fetches drop. */
 	setUser(user: AuthUser): void {
 		this.generation++;
+		this.hydrating = false;
 		this.user = user;
 		this.phase = user.mfa_required ? 'pending_mfa' : 'authenticated';
 	}
@@ -78,6 +98,7 @@ class AuthStore {
 	 *  `POST /auth/logout`. */
 	clear(): void {
 		this.generation++;
+		this.hydrating = false;
 		this.user = null;
 		this.phase = 'anonymous';
 	}
