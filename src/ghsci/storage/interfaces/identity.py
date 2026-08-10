@@ -76,6 +76,7 @@ class AuthInvite(BaseModel):
 
 
 AccessRequestStatus = Literal["pending", "invited", "dismissed"]
+AccessRequestAdmission = Literal["stored", "duplicate", "full"]
 
 
 class AccessRequest(BaseModel):
@@ -453,6 +454,19 @@ class IdentityRepository(Protocol):
         password reset composes around it in one ``transaction()`` (§4.5)."""
         ...
 
+    # -- public access requests -----------------------------------------
+
+    def admit_access_request(
+        self, request: AccessRequest, *, max_pending: int
+    ) -> AccessRequestAdmission:
+        """Atomically deduplicate, enforce queue capacity, and insert.
+
+        The capacity decision and write share one ``BEGIN IMMEDIATE`` scope,
+        so concurrent distinct addresses cannot all observe the same free
+        slot. The public API deliberately maps every outcome to the same 202.
+        """
+        ...
+
     # -- sessions --------------------------------------------------------
 
     def issue_session(self, session: AuthSession) -> None: ...
@@ -606,6 +620,7 @@ def iter_dto_types() -> Iterator[type[BaseModel]]:
     yield from (
         AuthUser,
         AuthInvite,
+        AccessRequest,
         AuthSession,
         OAuthAccount,
         OAuthTransaction,

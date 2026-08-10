@@ -23,6 +23,7 @@ from ghsci.storage.ids import AuthInviteId, AuthUserId
 from ghsci.storage.interfaces.identity import (
     META_SESSION_GENERATION,
     AccessRequest,
+    AccessRequestAdmission,
     AccessRequestStatus,
     AuthInvite,
     AuthSession,
@@ -441,20 +442,32 @@ class SqliteIdentityRepository:
 
     # --- access requests (§4.5) ----------------------------------------
 
-    def record_access_request(self, request: AccessRequest) -> bool:
-        """Store a request, or absorb it if that address already has one pending.
+    def admit_access_request(
+        self, request: AccessRequest, *, max_pending: int
+    ) -> AccessRequestAdmission:
+        """One serialized admission decision for the unauthenticated queue."""
 
-        Returns whether a row was written. Conflict-safe by the partial unique
-        index rather than by a read-then-write: this is an unauthenticated
-        endpoint, so two simultaneous submissions of the same address are
-        ordinary traffic, not a race worth losing to.
+        if max_pending < 1:
+            raise ValueError("max_pending must be positive")
+        with atomic(self._con):
+            duplicate = fetch_one(
+                self._con,
+                "SELECT 1 FROM auth_access_request "
+                "WHERE email_normalized = ? AND status = 'pending'",
+                (request.email_normalized,),
+            )
+            if duplicate is not None:
+                return "duplicate"
 
-        The caller answers 202 either way — whether an address is already in the
-        queue is not something a stranger gets to learn.
-        """
+            count = fetch_one(
+                self._con,
+                "SELECT count(*) AS n FROM auth_access_request "
+                "WHERE status = 'pending'",
+            )
+            if count is not None and int(count["n"]) >= max_pending:
+                return "full"
 
-        return (
-            execute(
+            changed = execute(
                 self._con,
                 "INSERT INTO auth_access_request "
                 "(id, email, email_normalized, note, status, created_at) "
@@ -469,15 +482,11 @@ class SqliteIdentityRepository:
                     to_timestamp_text(request.created_at),
                 ),
             )
-            == 1
-        )
-
-    def count_pending_access_requests(self) -> int:
-        row = fetch_one(
-            self._con,
-            "SELECT count(*) AS n FROM auth_access_request WHERE status = 'pending'",
-        )
-        return int(row["n"]) if row is not None else 0
+            # The partial unique index is a final defensive arbiter. Under the
+            # BEGIN IMMEDIATE lock a rival writer cannot reach this point, but
+            # retaining ON CONFLICT makes the method safe when composed inside
+            # another repository transaction too.
+            return "stored" if changed == 1 else "duplicate"
 
     def get_access_request(self, request_id: str) -> AccessRequest | None:
         row = fetch_one(
