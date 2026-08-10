@@ -678,59 +678,14 @@
         ]
       }
     },
-    "/api/v1/admin/users/export": {
-      "post": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Export Users",
-        "description": "The rows the administrator is looking at, as CSV.\n\nIds in, not filter parameters: search and sorting run in the browser over\nthe whole loaded set, so re-deriving them here would be a second\nimplementation of the same predicates, free to drift from the first. The\nserver formats, escapes and audits.\n\nRecent MFA, like every other consequential admin action \u2014 this is the one\nroute that puts the entire member register into a file that then leaves the\nmanaged device.",
-        "operationId": "export_users_api_v1_admin_users_export_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UserExportBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/users/{user_id}/projects": {
+    "/api/v1/admin/users/{user_id}": {
       "get": {
         "tags": [
           "admin"
         ],
-        "summary": "List User Projects",
-        "description": "What this account owns \u2014 what an administrator needs before choosing\nbetween transferring the projects out and deleting them with the account.",
-        "operationId": "list_user_projects_api_v1_admin_users__user_id__projects_get",
+        "summary": "Get User",
+        "description": "One account, with the SAME numbers its row in the table shows.\n\nIt reuses the list's reads and assembles ONE user out of them, rather than\nthe cheaper-looking `_owned_projects` scan: that one bypasses the DB gate,\nand a detail page that disagreed with the row it was opened from would be\nworse than one that is occasionally degraded in the same way.\n\nAssembling a one-user snapshot rather than searching the list's output also\nsidesteps the console's page cap: over it the list slices, and an account\noutside that slice still has a detail page.",
+        "operationId": "get_user_api_v1_admin_users__user_id__get",
         "security": [
           {
             "APIKeyCookie": []
@@ -754,11 +709,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OwnedProject"
-                  },
-                  "title": "Response List User Projects Api V1 Admin Users  User Id  Projects Get"
+                  "$ref": "#/components/schemas/UserDetailOut"
                 }
               }
             }
@@ -774,9 +725,7 @@
             }
           }
         }
-      }
-    },
-    "/api/v1/admin/users/{user_id}": {
+      },
       "patch": {
         "tags": [
           "admin"
@@ -874,6 +823,104 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UserDeletionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/export": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Export Users",
+        "description": "The rows the administrator is looking at, as CSV.\n\nIds in, not filter parameters: search and sorting run in the browser over\nthe whole loaded set, so re-deriving them here would be a second\nimplementation of the same predicates, free to drift from the first. The\nserver formats, escapes and audits.\n\nRecent MFA, like every other consequential admin action \u2014 this is the one\nroute that puts the entire member register into a file that then leaves the\nmanaged device.",
+        "operationId": "export_users_api_v1_admin_users_export_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserExportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}/projects": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List User Projects",
+        "description": "What this account owns \u2014 what an administrator needs before choosing\nbetween transferring the projects out and deleting them with the account.",
+        "operationId": "list_user_projects_api_v1_admin_users__user_id__projects_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OwnedProject"
+                  },
+                  "title": "Response List User Projects Api V1 Admin Users  User Id  Projects Get"
                 }
               }
             }
@@ -7926,6 +7973,33 @@
           "status"
         ],
         "title": "UserDeletionOut"
+      },
+      "UserDetailOut": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/ghsci__api__routes__admin__users__UserOut"
+          },
+          "oauth_providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Oauth Providers"
+          },
+          "projects_partial": {
+            "type": "boolean",
+            "title": "Projects Partial",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user",
+          "oauth_providers"
+        ],
+        "title": "UserDetailOut",
+        "description": "One account, in full.\n\nA wrapper rather than a bare ``UserOut`` so PR3's storage breakdown lands as\na sibling field instead of reshaping the response."
       },
       "UserExportBody": {
         "properties": {

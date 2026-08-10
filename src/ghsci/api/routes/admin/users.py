@@ -15,6 +15,7 @@ import csv
 import io
 import uuid
 from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Any
@@ -201,6 +202,24 @@ class UserPage(BaseModel):
     next_cursor: None = Field(default=None, deprecated=True)
 
 
+class UserDetailOut(BaseModel):
+    """One account, in full.
+
+    A wrapper rather than a bare ``UserOut`` so PR3's storage breakdown lands as
+    a sibling field instead of reshaping the response.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    user: UserOut
+    #: Password / SSO / both. `password_hash` is nullable, so this is the answer
+    #: to "how do I actually lock this person out".
+    oauth_providers: list[str]
+    #: The same degradation the list reports. Without it the detail page cannot
+    #: render a state the list page is required to render.
+    projects_partial: bool = False
+
+
 class UserExportBody(BaseModel):
     """The ids the browser is currently showing, in its current sort order.
 
@@ -375,14 +394,24 @@ def _scan_projects(request: Request) -> tuple[Counter[str], int]:
     return project_counts(list(backend.project_config.list_projects()))
 
 
-async def _assemble_page(request: Request) -> tuple[UserPage, list[dict[str, Any]]]:
-    """The whole console in one response, plus the raw rows the export reuses.
+@dataclass(frozen=True, slots=True)
+class _Reads:
+    """The three tiers, already read. Held together so the list and the detail
+    page assemble from exactly the same material and cannot disagree."""
 
-    `async def`, not `def`, because `gate.run` must be awaited. Every database
+    snapshot: AuthSnapshot
+    activity: dict[str, Any] | None
+    counts: Counter[str] | None
+    unattributed: int | None
+    projects_partial: bool
+    truncated: bool
+
+
+async def _read_all(request: Request) -> _Reads:
+    """`async def`, not `def`, because `gate.run` must be awaited. Every database
     read happens inside a nested sync function handed to `run_in_threadpool` or
     to the gate — `assemble` itself touches nothing, which is what makes it safe
-    to call from here.
-    """
+    to call from an async body."""
 
     gate = request.app.state.db_gate
     snapshot = await run_in_threadpool(_read_auth, request)
@@ -406,14 +435,33 @@ async def _assemble_page(request: Request) -> tuple[UserPage, list[dict[str, Any
             # and the account list itself never depended on DuckDB.
             pass
 
-    items, summary, _ = assemble(snapshot, activity, counts, unattributed, now=utcnow())
-    page = UserPage(
-        items=[UserOut.model_validate(row) for row in items],
-        summary=UserSummary.model_validate(summary),
+    return _Reads(
+        snapshot=snapshot,
+        activity=activity,
+        counts=counts,
+        unattributed=unattributed,
         projects_partial=projects_partial,
         truncated=truncated,
     )
+
+
+def _page_from(reads: _Reads) -> tuple[UserPage, list[dict[str, Any]]]:
+    """The whole console in one response, plus the raw rows the export reuses."""
+
+    items, summary, _ = assemble(
+        reads.snapshot, reads.activity, reads.counts, reads.unattributed, now=utcnow()
+    )
+    page = UserPage(
+        items=[UserOut.model_validate(row) for row in items],
+        summary=UserSummary.model_validate(summary),
+        projects_partial=reads.projects_partial,
+        truncated=reads.truncated,
+    )
     return page, items
+
+
+async def _assemble_page(request: Request) -> tuple[UserPage, list[dict[str, Any]]]:
+    return _page_from(await _read_all(request))
 
 
 @router.get("/users", response_model=UserPage)
@@ -437,6 +485,50 @@ async def list_users(request: Request, response: Response, admin: AdminDep) -> U
     page, _ = await _assemble_page(request)
     no_store(response)
     return page
+
+
+def _oauth_providers(request: Request, user_id: uuid.UUID) -> list[str]:
+    runtime = runtime_for(request)
+    with runtime.store.repository() as repo:
+        accounts = repo.list_oauth_accounts_for_user(AuthUserId(user_id))
+    return sorted(account.provider for account in accounts)
+
+
+@router.get("/users/{user_id}", response_model=UserDetailOut)
+async def get_user(
+    user_id: uuid.UUID, request: Request, response: Response, admin: AdminDep
+) -> UserDetailOut:
+    """One account, with the SAME numbers its row in the table shows.
+
+    It reuses the list's reads and assembles ONE user out of them, rather than
+    the cheaper-looking `_owned_projects` scan: that one bypasses the DB gate,
+    and a detail page that disagreed with the row it was opened from would be
+    worse than one that is occasionally degraded in the same way.
+
+    Assembling a one-user snapshot rather than searching the list's output also
+    sidesteps the console's page cap: over it the list slices, and an account
+    outside that slice still has a detail page.
+    """
+
+    reads = await _read_all(request)
+    user = next((u for u in reads.snapshot.users if u.id == AuthUserId(user_id)), None)
+    if user is None:
+        raise UserNotFoundProblem()
+
+    items, _, _ = assemble(
+        replace(reads.snapshot, users=[user]),
+        reads.activity,
+        reads.counts,
+        reads.unattributed,
+        now=utcnow(),
+    )
+    providers = await run_in_threadpool(_oauth_providers, request, user_id)
+    no_store(response)
+    return UserDetailOut(
+        user=UserOut.model_validate(items[0]),
+        oauth_providers=providers,
+        projects_partial=reads.projects_partial,
+    )
 
 
 #: Leading characters that make a spreadsheet treat a cell as a formula.

@@ -131,6 +131,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("PATCH", "/api/v1/admin/access-requests/{request_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users", RoutePolicy.ADMIN),
     ("POST", "/api/v1/admin/users/export", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users/{user_id}/projects", RoutePolicy.ADMIN),
     ("PATCH", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
     ("DELETE", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),

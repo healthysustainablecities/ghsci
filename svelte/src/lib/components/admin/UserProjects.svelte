@@ -16,8 +16,24 @@
 	type Candidate = { id: string; email: string };
 	type Project = { id: string; codename: string; name: string };
 
-	let { userId, email, candidates }: { userId: string; email: string; candidates: Candidate[] } =
+	// `candidates` is optional: the users panel already holds every account, so
+	// it passes the list; the detail page has only one user and would otherwise
+	// have to fetch the whole console to render a dropdown nobody may open. When
+	// it is omitted they are loaded on first use — see `transferTargets`.
+	let { userId, email, candidates }: { userId: string; email: string; candidates?: Candidate[] } =
 		$props();
+
+	let fetchedCandidates = $state<Candidate[] | null>(null);
+	const transferTargets = $derived(candidates ?? fetchedCandidates ?? []);
+
+	async function loadCandidates() {
+		if (candidates !== undefined || fetchedCandidates !== null) return;
+		const { data } = await api.GET('/api/v1/admin/users', {});
+		const items = ((data as { items?: Candidate[] } | undefined)?.items ?? []) as (Candidate & {
+			status: string;
+		})[];
+		fetchedCandidates = items.filter((u) => u.id !== userId && u.status === 'active');
+	}
 
 	let projects = $state<Project[]>([]);
 	let loading = $state(true);
@@ -108,9 +124,11 @@
 							id={`dst-${project.id}`}
 							bind:value={destination[project.id]}
 							class="border-input bg-background h-8 rounded-md border px-2 text-sm"
+							onfocus={loadCandidates}
+							onpointerdown={loadCandidates}
 						>
 							<option value="">Transfer to…</option>
-							{#each candidates as candidate (candidate.id)}
+							{#each transferTargets as candidate (candidate.id)}
 								<option value={candidate.id}>{candidate.email}</option>
 							{/each}
 						</select>

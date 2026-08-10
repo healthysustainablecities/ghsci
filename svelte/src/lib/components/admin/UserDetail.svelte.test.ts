@@ -1,0 +1,159 @@
+import { render } from 'vitest-browser-svelte';
+import { beforeEach, expect, test, vi } from 'vitest';
+
+import { resetRoute, routeState } from '$lib/admin/routeMock.svelte';
+
+const mocks = vi.hoisted(() => ({
+	detail: {} as Record<string, unknown>,
+	getError: undefined as unknown,
+	patch: vi.fn(),
+	del: vi.fn()
+}));
+
+vi.mock('$app/state', () => ({
+	get page() {
+		return routeState;
+	}
+}));
+vi.mock('$app/navigation', async () => ({
+	goto: (await import('$lib/admin/routeMock.svelte')).gotoMock
+}));
+
+vi.mock('$lib/api/client', () => ({
+	api: {
+		GET: (path: string) =>
+			Promise.resolve(
+				path.endsWith('/projects')
+					? { data: [], error: undefined }
+					: { data: mocks.detail, error: mocks.getError }
+			),
+		PATCH: mocks.patch,
+		DELETE: mocks.del,
+		POST: vi.fn()
+	}
+}));
+
+vi.mock('$lib/stores/auth.svelte', () => ({
+	authStore: { user: { id: 'u-self' }, isAdmin: true }
+}));
+
+import UserDetail from './UserDetail.svelte';
+
+/** The <dd> paired with a given <dt>. A bare text query is useless here:
+ * "2" and "—" both occur in several cells, and which one is asserted
+ * should not depend on document order. */
+function stat(screen: ReturnType<typeof render>, label: string): string {
+	const terms = [...screen.container.querySelectorAll('dt')];
+	const term = terms.find((dt) => dt.textContent?.trim() === label);
+	expect(term, `no “${label}” term`).toBeTruthy();
+	return term!.nextElementSibling?.textContent?.trim() ?? '';
+}
+
+function user(over: Record<string, unknown> = {}) {
+	return {
+		id: 'u-ada',
+		email: 'ada@example.org',
+		display_name: 'Ada Lovelace',
+		role: 'member',
+		status: 'active',
+		email_verified: true,
+		created_at: '2026-07-02T09:00:00Z',
+		last_login_at: '2026-08-01T10:00:00Z',
+		totp_confirmed: false,
+		deletion_stage: null,
+		usage: { projects_owned: 2, workflow_runs: 7, last_run_at: '2026-08-02T10:00:00Z' },
+		...over
+	};
+}
+
+beforeEach(() => {
+	resetRoute();
+	mocks.getError = undefined;
+	mocks.detail = { user: user(), oauth_providers: [], projects_partial: false };
+	mocks.patch.mockReset().mockResolvedValue({ data: {}, error: undefined });
+	mocks.del
+		.mockReset()
+		.mockResolvedValue({ data: { operation_id: 'op-1', status: 'frozen' }, error: undefined });
+});
+
+test('the usage figures are the ones the row showed', async () => {
+	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	await expect.element(screen.getByText('Projects owned')).toBeInTheDocument();
+
+	expect(stat(screen, 'Projects owned')).toBe('2');
+	expect(stat(screen, 'Workflow runs')).toBe('7');
+});
+
+test('unavailable project counts render as unknown, never as zero', async () => {
+	mocks.detail = {
+		user: user({ usage: { projects_owned: null, workflow_runs: 7, last_run_at: null } }),
+		oauth_providers: [],
+		projects_partial: true
+	};
+	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	await expect.element(screen.getByText(/project counts are unavailable/i)).toBeInTheDocument();
+
+	// Unknown, not zero: the account may well own projects nobody could count.
+	expect(stat(screen, 'Projects owned')).toBe('—');
+	// The gate is DuckDB-only, so run activity is untouched by the degradation.
+	expect(stat(screen, 'Workflow runs')).toBe('7');
+});
+
+test('the breadcrumb carries the filters the administrator arrived with', async () => {
+	// Back has to return to the view they left, not to an unfiltered page one.
+	resetRoute('http://localhost/admin/users/u-ada?role=admin&q=ada');
+	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+
+	const crumb = screen.getByRole('link', { name: 'Users' });
+	await expect.element(crumb).toBeInTheDocument();
+	expect((await crumb.element()).getAttribute('href')).toBe('/admin?role=admin&q=ada');
+});
+
+test('the sign-in method names the linked providers', async () => {
+	// "How do I actually lock this person out" — a password reset is not enough
+	// if the account also has SSO.
+	mocks.detail = { user: user(), oauth_providers: ['google'], projects_partial: false };
+	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+
+	await expect.element(screen.getByText(/Password and google/)).toBeInTheDocument();
+});
+
+test('deleting is separated from the reversible actions and needs the typed address', async () => {
+	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	await expect.element(screen.getByText('Danger zone')).toBeInTheDocument();
+
+	await screen.getByRole('button', { name: 'Delete this account' }).click();
+	const confirm = screen.getByRole('button', { name: 'Delete account' });
+	await expect.element(confirm).toBeDisabled();
+
+	await screen.getByRole('alertdialog').getByRole('textbox').fill('ada@example.org');
+	await confirm.click();
+
+	expect(mocks.del).toHaveBeenCalledWith('/api/v1/admin/users/{user_id}', {
+		params: { path: { user_id: 'u-ada' } },
+		body: { confirm_email: 'ada@example.org' }
+	});
+});
+
+test('an administrator cannot act on their own account', async () => {
+	// Same courtesy as the table: the server refuses self-deletion regardless,
+	// but a button certain to 409 is just a worse error message.
+	mocks.detail = { user: user({ id: 'u-self' }), oauth_providers: [], projects_partial: false };
+	const screen = render(UserDetail, { props: { userId: 'u-self' } });
+
+	await expect.element(screen.getByRole('button', { name: 'Delete this account' })).toBeDisabled();
+	await expect.element(screen.getByText(/revoke your session mid-operation/)).toBeInTheDocument();
+});
+
+test('an administrator without confirmed TOTP is called out', async () => {
+	mocks.detail = {
+		user: user({ role: 'admin', totp_confirmed: false }),
+		oauth_providers: [],
+		projects_partial: false
+	};
+	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+
+	await expect
+		.element(screen.getByText(/every admin route refuses this account/))
+		.toBeInTheDocument();
+});

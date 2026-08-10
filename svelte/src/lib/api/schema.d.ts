@@ -341,6 +341,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get User
+         * @description One account, with the SAME numbers its row in the table shows.
+         *
+         *     It reuses the list's reads and assembles ONE user out of them, rather than
+         *     the cheaper-looking `_owned_projects` scan: that one bypasses the DB gate,
+         *     and a detail page that disagreed with the row it was opened from would be
+         *     worse than one that is occasionally degraded in the same way.
+         *
+         *     Assembling a one-user snapshot rather than searching the list's output also
+         *     sidesteps the console's page cap: over it the list slices, and an account
+         *     outside that slice still has a detail page.
+         */
+        get: operations["get_user_api_v1_admin_users__user_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete User
+         * @description Close an account and everything it owns. **202, and uncancellable.**
+         *
+         *     Asynchronous because it deletes projects, project databases, artifacts and
+         *     uploads before the identity — minutes of work that must survive a restart.
+         *     The freeze is synchronous and destructive on its own: sessions are revoked,
+         *     live invites for the address are revoked, and the account is disabled
+         *     before this returns.
+         *
+         *     ``409`` for the last active administrator, for self-deletion, and for an
+         *     in-flight ownership transfer — including one transferring a project TO this
+         *     user, which would hand them a project moments before their account goes.
+         */
+        delete: operations["delete_user_api_v1_admin_users__user_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch User */
+        patch: operations["patch_user_api_v1_admin_users__user_id__patch"];
+        trace?: never;
+    };
     "/api/v1/admin/users/export": {
         parameters: {
             query?: never;
@@ -389,37 +433,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/users/{user_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete User
-         * @description Close an account and everything it owns. **202, and uncancellable.**
-         *
-         *     Asynchronous because it deletes projects, project databases, artifacts and
-         *     uploads before the identity — minutes of work that must survive a restart.
-         *     The freeze is synchronous and destructive on its own: sessions are revoked,
-         *     live invites for the address are revoked, and the account is disabled
-         *     before this returns.
-         *
-         *     ``409`` for the last active administrator, for self-deletion, and for an
-         *     in-flight ownership transfer — including one transferring a project TO this
-         *     user, which would hand them a project moments before their account goes.
-         */
-        delete: operations["delete_user_api_v1_admin_users__user_id__delete"];
-        options?: never;
-        head?: never;
-        /** Patch User */
-        patch: operations["patch_user_api_v1_admin_users__user_id__patch"];
         trace?: never;
     };
     "/api/v1/admin/user-deletions/{operation_id}": {
@@ -3414,6 +3427,23 @@ export interface components {
             cancellable: boolean;
         };
         /**
+         * UserDetailOut
+         * @description One account, in full.
+         *
+         *     A wrapper rather than a bare ``UserOut`` so PR3's storage breakdown lands as
+         *     a sibling field instead of reshaping the response.
+         */
+        UserDetailOut: {
+            user: components["schemas"]["ghsci__api__routes__admin__users__UserOut"];
+            /** Oauth Providers */
+            oauth_providers: string[];
+            /**
+             * Projects Partial
+             * @default false
+             */
+            projects_partial: boolean;
+        };
+        /**
          * UserExportBody
          * @description The ids the browser is currently showing, in its current sort order.
          *
@@ -4063,40 +4093,7 @@ export interface operations {
             };
         };
     };
-    export_users_api_v1_admin_users_export_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UserExportBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_user_projects_api_v1_admin_users__user_id__projects_get: {
+    get_user_api_v1_admin_users__user_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -4113,7 +4110,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OwnedProject"][];
+                    "application/json": components["schemas"]["UserDetailOut"];
                 };
             };
             /** @description Validation Error */
@@ -4184,6 +4181,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ghsci__api__routes__admin__users__UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_users_api_v1_admin_users_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserExportBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_user_projects_api_v1_admin_users__user_id__projects_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedProject"][];
                 };
             };
             /** @description Validation Error */
