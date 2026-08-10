@@ -18,7 +18,7 @@ Route classes (§5.1a) map onto dependencies:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -29,6 +29,7 @@ from ghsci.api.auth_errors import (
     NotPermittedProblem,
     ProjectApisUnavailableProblem,
 )
+from ghsci.auth.mail import InvitationDelivery, ManualInvitationDelivery
 from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
@@ -64,6 +65,9 @@ class AuthRuntime:
     #: ``None`` when no provider is fully configured — the OAuth routes then
     #: answer 503 and /auth/providers reports an empty list (§4.6a).
     oauth: OAuthService | None = None
+    #: How an invite reaches its recipient. Never ``None``: "manual" is a real
+    #: answer, so there is no absent case for a caller to forget to handle.
+    invitations: InvitationDelivery = field(default_factory=ManualInvitationDelivery)
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -130,4 +131,39 @@ def test_the_queue_is_admin_only(tmp_path: Path) -> None:
     assert anonymous.get(_QUEUE).status_code == 401
     assert anonymous.patch(f"{_QUEUE}/x", json={"status": "dismissed"}).status_code == (
         401
+    )
+
+
+@pytest.mark.e2e
+def test_a_failed_delivery_still_leaves_a_usable_invite(
+    admin_client: TestClient,
+) -> None:
+    """The invite has already committed when delivery runs.
+
+    Reporting an error would read as "that failed, try again" and produce a
+    second invite for the same address — so the response is 201 either way, and
+    the URL is always returned for the administrator to pass on.
+    """
+
+    class _Failing:
+        def deliver(self, invitation: object) -> str:
+            return "failed"
+
+    # `AuthRuntime` is frozen, which is the point — the wiring is built once at
+    # startup and nothing reassigns a credential path at runtime. Swap the whole
+    # runtime instead.
+    state = admin_client.app.state  # type: ignore[attr-defined]
+    state.auth_runtime = replace(state.auth_runtime, invitations=_Failing())
+    admin_client.post(_PUBLIC, json={"email": "ada@example.org"})
+    request_id = admin_client.get(_QUEUE).json()["items"][0]["id"]
+
+    created = admin_client.post(f"{_QUEUE}/{request_id}/invite")
+
+    assert created.status_code == 201
+    body = created.json()
+    assert body["delivery"] == "failed"
+    assert "#token=" in body["invite_url"]
+    # ...and the request is still closed: the invite exists.
+    assert admin_client.get(f"{_QUEUE}?status=invited").json()["items"][0]["id"] == (
+        request_id
     )

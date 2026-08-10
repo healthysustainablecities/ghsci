@@ -3597,9 +3597,12 @@
           },
           "delivery": {
             "type": "string",
-            "const": "manual",
-            "title": "Delivery",
-            "default": "manual"
+            "enum": [
+              "manual",
+              "sent",
+              "failed"
+            ],
+            "title": "Delivery"
           },
           "expires_at": {
             "type": "string",
@@ -3613,6 +3616,7 @@
           "request_id",
           "invite_id",
           "invite_url",
+          "delivery",
           "expires_at"
         ],
         "title": "AccessRequestInvited"
@@ -5698,6 +5702,15 @@
             "type": "string",
             "title": "Invite Url"
           },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "sent",
+              "failed"
+            ],
+            "title": "Delivery"
+          },
           "expires_at": {
             "type": "string",
             "format": "date-time",
@@ -5709,6 +5722,7 @@
         "required": [
           "id",
           "invite_url",
+          "delivery",
           "expires_at"
         ],
         "title": "InviteCreated"

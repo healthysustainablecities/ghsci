@@ -98,6 +98,7 @@ from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
 from ghsci.auth.activation import check_startup_invariants, check_store_marker
+from ghsci.auth.mail import build_invitation_delivery
 from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
@@ -114,7 +115,12 @@ from ghsci.orchestration import (
 )
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.redaction import Redactor
-from ghsci.settings.deployment import AuthSettings, CorsSettings, DeploymentConfig
+from ghsci.settings.deployment import (
+    AuthSettings,
+    CorsSettings,
+    DeploymentConfig,
+    MailSettings,
+)
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage import project_lease
 from ghsci.storage.duckdb.backend import _resolve_project_path
@@ -243,6 +249,7 @@ def create_app(
     enable_docs: bool = True,
     auth: AuthSettings | None = None,
     auth_store: AuthStore | None = None,
+    mail: MailSettings | None = None,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -454,6 +461,7 @@ def create_app(
                 max_keys=1,
             ),
             oauth=oauth_service,
+            invitations=build_invitation_delivery(mail or MailSettings()),
         )
         app.add_middleware(
             OriginGuardMiddleware,
@@ -848,6 +856,7 @@ def create_app_from_deployment(
         enable_docs=deployment.server.enable_docs,
         auth=auth_settings,
         auth_store=auth_store,
+        mail=deployment.mail,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
