@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
 	import { formatDateTime } from '$lib/utils';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
@@ -58,9 +59,12 @@
 		error = null;
 		created = null;
 		busy = true;
-		const { data, error: err } = await api.POST('/api/v1/admin/invites', {
-			body: { email: target, role: targetRole, purpose: 'invite' } as never
-		});
+		// Creating an invite needs recent MFA (§4.9): an invite is a credential.
+		const { data, error: err } = await withRecentMfa(() =>
+			api.POST('/api/v1/admin/invites', {
+				body: { email: target, role: targetRole, purpose: 'invite' } as never
+			})
+		);
 		busy = false;
 		if (err || !data) {
 			error = problemMessage(err, 'Could not create that invitation.');

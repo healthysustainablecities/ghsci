@@ -501,7 +501,7 @@ section (see the mode table below).
 | `cookie_secure` | `bool` | `True` | Off only for a plain-HTTP local box. |
 | `session_idle_ttl_s` / `session_absolute_ttl_s` | `int` | `7d` / `30d` | Members. |
 | `admin_session_idle_ttl_s` / `admin_session_absolute_ttl_s` | `int` | `12h` / `7d` | Administrators, deliberately shorter. |
-| `recent_mfa_window_s` | `int` | `900` | How recently an admin must have verified TOTP for a sensitive mutation. |
+| `recent_mfa_window_s` | `int` | `3600` | How recently an admin must have verified TOTP for a sensitive mutation. |
 | `invite_ttl_s` | `int` | `7d` | |
 | `public_base_url` | `AnyUrl \| None` | `None` | Required when any OAuth provider is configured — it builds the callback URL. |
 | `google_client_id` / `google_client_secret` | `str \| None` | `None` | A provider configured **partially** fails startup rather than half-appearing. |

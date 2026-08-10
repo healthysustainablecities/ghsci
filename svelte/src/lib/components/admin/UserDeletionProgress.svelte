@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { Button } from '$lib/components/ui/button';
@@ -67,9 +68,14 @@
 
 	async function retry() {
 		retrying = true;
-		const { error: err } = await api.POST('/api/v1/admin/user-deletions/{operation_id}/resume', {
-			params: { path: { operation_id: operationId } }
-		});
+		// Resume needs recent MFA (§4.9), and this is the one place it is most
+		// likely to have lapsed: a terminal failure surfaces long after the
+		// deletion was started.
+		const { error: err } = await withRecentMfa(() =>
+			api.POST('/api/v1/admin/user-deletions/{operation_id}/resume', {
+				params: { path: { operation_id: operationId } }
+			})
+		);
 		retrying = false;
 		if (err) {
 			error = problemMessage(err, 'Could not resume that deletion.');
