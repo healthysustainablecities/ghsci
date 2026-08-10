@@ -109,7 +109,7 @@
 	}
 </script>
 
-<div class="space-y-6">
+<div class="mx-auto w-full max-w-sm space-y-6">
 	<div class="space-y-1">
 		<h1 class="text-xl font-semibold">
 			{existingAccount ? 'Reset your password' : 'Create your account'}

@@ -42,7 +42,10 @@ PREVIEW_PACKAGE = "ghsci.templates.previews"
 
 #: Rendering contract version. Bumped when the renderer's output would change
 #: for unchanged input — otherwise a re-render looks like template drift.
-RENDERER_VERSION = "1"
+#: 2: transparent background and theme-neutral stroke, so the asset works on
+#: both light and dark pages instead of punching a white slab through a dark
+#: one.
+RENDERER_VERSION = "2"
 
 #: Budgets, asserted at build time and in the test. A preview is the first
 #: thing a logged-out visitor downloads.
@@ -147,15 +150,18 @@ def render_region_svg(
         rest = "".join(f"L{x} {y}" for x, y in deduped[1:])
         paths.append(f"{head}{rest}Z")
 
+    # No background rect, and one colour that carries on both themes. A baked
+    # light background is a white slab on a dark page; `currentColor` would be
+    # better still, but the asset is served as an <img>, which does not inherit
+    # the page's colour. Emerald at low alpha reads on either.
     body = "".join(
-        f'<path d="{path}" fill="#10b98122" stroke="#0f766e" stroke-width="1.2" '
+        f'<path d="{path}" fill="#10b98133" stroke="#10b981" stroke-width="1.4" '
         'stroke-linejoin="round"/>'
         for path in paths
     )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
-        f'width="{width}" height="{height}" role="img">'
-        f'<rect width="{width}" height="{height}" fill="#f8fafc"/>'
+        f'width="{width}" height="{height}" role="img" fill="none">'
         f"{body}</svg>\n"
     )
 

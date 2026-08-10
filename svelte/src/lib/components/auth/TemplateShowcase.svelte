@@ -51,7 +51,7 @@
 </script>
 
 {#if featured}
-	<div class="bg-card space-y-4 rounded-2xl border p-5 shadow-sm">
+	<div class="bg-card space-y-3 rounded-2xl border p-5 shadow-sm">
 		<div class="space-y-1">
 			<p class="text-muted-foreground text-[0.7rem] font-semibold tracking-[0.18em] uppercase">
 				Worked example
@@ -63,12 +63,15 @@
 		</div>
 
 		{#if featured.preview}
+			<!-- Capped, not `w-full`: at the column's width a 640x420 asset became
+				 the tallest thing on the page and pushed the actions below the fold.
+				 It is evidence, not the headline. -->
 			<img
 				src={featured.preview.image}
 				alt={featured.preview.alt}
 				width={featured.preview.width}
 				height={featured.preview.height}
-				class="bg-muted h-auto w-full rounded-xl border"
+				class="bg-muted/40 mx-auto max-h-52 w-auto rounded-xl border object-contain p-2"
 			/>
 		{/if}
 
