@@ -503,7 +503,7 @@ section (see the mode table below).
 | `admin_session_idle_ttl_s` / `admin_session_absolute_ttl_s` | `int` | `12h` / `7d` | Administrators, deliberately shorter. |
 | `recent_mfa_window_s` | `int` | `3600` | How recently an admin must have verified TOTP for a sensitive mutation. |
 | `invite_ttl_s` | `int` | `7d` | |
-| `public_base_url` | `AnyUrl \| None` | `None` | Required when any OAuth provider is configured — it builds the callback URL. |
+| `public_base_url` | `AnyUrl \| None` | `None` | Canonical HTTP(S) origin, with no path/query/fragment. Required for OAuth or SMTP. Outside loopback it must be HTTPS. |
 | `google_client_id` / `google_client_secret` | `str \| None` | `None` | A provider configured **partially** fails startup rather than half-appearing. |
 | `github_client_id` / `github_client_secret` | `str \| None` | `None` | |
 | `allowed_email_domains` | `list[str]` | `[]` | Empty = no restriction. |

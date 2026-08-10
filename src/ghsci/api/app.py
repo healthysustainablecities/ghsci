@@ -101,6 +101,7 @@ from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
 from ghsci.api.usage_sweep import SweepState, sweep_forever
 from ghsci.auth.activation import check_startup_invariants, check_store_marker
+from ghsci.auth.deployment_security import validate_auth_deployment
 from ghsci.auth.mail import build_invitation_delivery
 from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
@@ -649,6 +650,7 @@ def create_app_from_deployment(
     # startup failures, not silent downgrades.
     auth_settings = deployment.auth
     check_startup_invariants(auth_settings)
+    validate_auth_deployment(auth_settings, deployment.mail)
     if auth_settings.mode != "disabled":
         if (
             auth_settings.secret_key is None
