@@ -179,6 +179,7 @@ def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
         # requires authentication and creates a private project.
         ("GET", "/api/v1/templates"),
         ("GET", "/api/v1/templates/{template_id}"),
+        ("GET", "/api/v1/templates/{template_id}/preview.svg"),
         ("POST", "/api/v1/auth/invites/accept"),
         ("POST", "/api/v1/auth/invites/probe"),
         ("POST", "/api/v1/auth/login"),

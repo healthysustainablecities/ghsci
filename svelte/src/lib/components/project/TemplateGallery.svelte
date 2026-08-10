@@ -13,6 +13,15 @@
 	// project page. Clone-on-open was considered and rejected: deletion is durable
 	// and uncancellable, so a stray click must not leave real cleanup work.
 
+	type TemplatePreview = {
+		image: string;
+		alt: string;
+		width: number;
+		height: number;
+		headline_indicators: Record<string, string>[];
+		basemap_attribution: string | null;
+	};
+
 	type TemplateSummary = {
 		id: string;
 		version: string;
@@ -21,6 +30,7 @@
 		config_hash: string;
 		estimated_runtime_minutes: number;
 		estimated_storage_gb: number;
+		preview: TemplatePreview | null;
 	};
 
 	let {
@@ -141,6 +151,39 @@
 					{selected.description}
 				</p>
 			</div>
+
+			{#if selected.preview}
+				<!-- Shipped with the release and served as an immutable asset — it is
+					 NOT rendered on request, because an anonymous visitor must never
+					 make the server compute. `alt` is required by the manifest. -->
+				<figure class="space-y-1">
+					<img
+						src={selected.preview.image}
+						alt={selected.preview.alt}
+						width={selected.preview.width}
+						height={selected.preview.height}
+						loading="lazy"
+						class="bg-muted h-auto w-full max-w-full rounded-xl border"
+					/>
+					{#if selected.preview.headline_indicators.length > 0}
+						<dl class="grid grid-cols-2 gap-x-6 gap-y-2 pt-2 text-sm sm:grid-cols-3">
+							{#each selected.preview.headline_indicators as indicator (indicator.label)}
+								<div class="space-y-0.5">
+									<dt class="text-muted-foreground text-xs tracking-wide uppercase">
+										{indicator.label}
+									</dt>
+									<dd class="font-medium">{indicator.value}{indicator.unit ?? ''}</dd>
+								</div>
+							{/each}
+						</dl>
+					{/if}
+					{#if selected.preview.basemap_attribution}
+						<figcaption class="text-muted-foreground text-xs">
+							{selected.preview.basemap_attribution}
+						</figcaption>
+					{/if}
+				</figure>
+			{/if}
 
 			{#if Object.keys(settings).length > 0}
 				<dl class="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
