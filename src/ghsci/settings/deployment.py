@@ -518,6 +518,16 @@ class AuthSettings(BaseModel):
     login_rate_limit_source_attempts: int = 50
     login_rate_limit_window_s: int = 15 * 60
 
+    public_auth_max_per_ip_per_hour: int = Field(default=120, ge=1)
+    public_auth_max_per_hour: int = Field(default=2000, ge=1)
+    """Request-count budgets for invite probe/accept and OAuth start/callback.
+
+    These endpoints have no reliable authentication-failure signal, so the
+    login backoff limiter cannot protect them. The per-IP budget bounds one
+    source; the global budget remains effective when a flood rotates sources.
+    An edge-proxy request limit is still the outer, multi-process control.
+    """
+
     argon2_max_concurrency: int = 3
     """Permits on the process-wide Argon2 semaphore (§4.8): each verify costs
     ~46 MiB, so this bounds hashing memory at ~140 MiB. Benchmark on the

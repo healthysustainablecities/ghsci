@@ -58,6 +58,11 @@ class AuthRuntime:
     passwords: PasswordService
     limiter_account: LoginRateLimiter
     limiter_source: LoginRateLimiter
+    #: Counts unauthenticated invite and OAuth requests before database,
+    #: Argon2, or provider work. Login's failure limiter is not suitable:
+    #: these endpoints have no trustworthy failure signal to record.
+    limiter_public_auth: RequestRateLimiter
+    limiter_public_auth_global: RequestRateLimiter
     #: Counts REQUESTS, not failures — the access-request form accepts
     #: everything it is given, so a failure-count limiter would never fire.
     limiter_access_requests: RequestRateLimiter
