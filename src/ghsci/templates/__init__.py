@@ -51,30 +51,6 @@ class TemplateValidationError(ValueError):
     import, so the process refuses to start rather than serving it."""
 
 
-class HeadlineIndicator(BaseModel):
-    """One number on the static preview. Rendered, never computed on request —
-    anonymous computation is forbidden."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    label: str
-    value: str
-    unit: str | None = None
-
-
-class TemplatePreview(BaseModel):
-    """Shipped, immutable evidence of what running the template produces."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    #: Package-relative path to the rendered map, resolved by the assets route.
-    image: str
-    #: Required, not optional: the preview is the main content of the landing
-    #: page, and a screen reader user gets nothing else.
-    alt: str
-    headline_indicators: tuple[HeadlineIndicator, ...] = ()
-
-
 class ProjectTemplate(BaseModel):
     """A catalog entry. Immutable, and identified by ``id`` + ``version``."""
 
@@ -87,11 +63,15 @@ class ProjectTemplate(BaseModel):
     name: str = Field(min_length=1)
     description: str = Field(min_length=1)
     config: ProjectConfig
+    #: The static preview is NOT a field here. It is generated, checked in and
+    #: described by its own manifest (``ghsci.templates.preview``), so a
+    #: template cannot claim a picture it does not have and the drift check has
+    #: exactly one thing to compare.
+    #:
     #: Declared, not measured — an order-of-magnitude expectation so a visitor
     #: knows this is minutes-and-gigabytes work before they start it.
     estimated_runtime_minutes: int = Field(gt=0)
     estimated_storage_gb: float = Field(gt=0)
-    preview: TemplatePreview | None = None
 
     @property
     def config_hash(self) -> str:
@@ -215,9 +195,7 @@ def get_template(template_id: str) -> ProjectTemplate | None:
 __all__ = [
     "ALLOWED_LOCATOR_PREFIX",
     "PROJECT_TEMPLATES",
-    "HeadlineIndicator",
     "ProjectTemplate",
-    "TemplatePreview",
     "TemplateValidationError",
     "get_template",
     "validate_template",

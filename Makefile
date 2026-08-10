@@ -5,7 +5,7 @@
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
-.PHONY: lint type-check install-dev py shell reseed-examples reset-data
+.PHONY: lint type-check install-dev py shell build-previews reset-data
 .PHONY: build dev run stop dump-openapi generate-api test-web-e2e check-api-port
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
@@ -38,6 +38,7 @@ help:
 	@echo ""
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
+	@echo "  build-previews   regenerate the checked-in template previews"
 	@echo "  install-dev      pip install -e .[test]"
 	@echo ""
 	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
@@ -124,6 +125,9 @@ test-all: test-pre-merge test-e2e
 lint:
 	$(PY) -m ruff check src/ tests/
 	$(PY) -m ruff format --check src/ tests/
+	@# A preview that outlived the template it depicts looks exactly like a
+	@# fresh one, so the build says so instead of the reader having to notice.
+	$(PY) -m ghsci.templates.build_preview --check
 
 type-check:
 	$(PY) -m mypy src/ghsci
@@ -146,8 +150,8 @@ shell:
 # DB — seed if absent, heal the draft to the frozen definition, wipe data built
 # from a superseded config. Run after editing the example's code. Stop any API
 # against the same data_dir first (DuckDB is single-writer per file).
-reseed-examples:
-	@$(PY) scripts/reseed_examples.py
+build-previews:
+	@$(PY) -m ghsci.templates.build_preview
 
 # Weekly closed-beta report over the SQLite control plane (see FEEDBACK.md).
 # Read-only and WAL-safe, so it runs against a live instance:

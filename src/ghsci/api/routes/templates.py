@@ -25,6 +25,7 @@ from ghsci.api.errors import (
 )
 from ghsci.api.template_instantiation import TemplateInstantiationService
 from ghsci.templates import PROJECT_TEMPLATES, ProjectTemplate, get_template
+from ghsci.templates.preview import load_image, load_manifest
 
 router = APIRouter(prefix="/api/v1/templates", tags=["templates"])
 
@@ -35,11 +36,26 @@ _MAX_TEMPLATES = 50
 
 
 class TemplatePreviewOut(BaseModel):
+    """What the client needs to show the preview, not how it was made.
+
+    ``image`` is a URL rather than inlined markup: the asset is immutable and
+    strongly cacheable, and a 29 KB SVG in every catalog response would be paid
+    for on each poll. ``alt`` is required — the preview is the main content of
+    the landing page, and a screen-reader user gets nothing else.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     image: str
     alt: str
-    headline_indicators: list[dict[str, str | None]] = Field(default_factory=list)
+    width: int
+    height: int
+    #: Empty until a real run produces real numbers. Plausible-looking figures
+    #: on the page a visitor decides from would be worse than an empty panel.
+    headline_indicators: list[dict[str, str]] = Field(default_factory=list)
+    #: Only set if a basemap is ever rendered underneath; today there is none,
+    #: which is why there is no tile provider to attribute.
+    basemap_attribution: str | None = None
 
 
 class TemplateSummary(BaseModel):
@@ -97,15 +113,16 @@ class InstantiateResponse(BaseModel):
 
 
 def _summary_fields(template: ProjectTemplate) -> dict[str, Any]:
+    manifest = load_manifest(template.id)
     preview = None
-    if template.preview is not None:
+    if manifest is not None:
         preview = TemplatePreviewOut(
-            image=template.preview.image,
-            alt=template.preview.alt,
-            headline_indicators=[
-                indicator.model_dump()
-                for indicator in template.preview.headline_indicators
-            ],
+            image=f"/api/v1/templates/{template.id}/preview.svg",
+            alt=manifest.alt,
+            width=manifest.width,
+            height=manifest.height,
+            headline_indicators=[dict(item) for item in manifest.headline_indicators],
+            basemap_attribution=manifest.basemap_attribution,
         )
     return {
         "id": template.id,
@@ -166,6 +183,36 @@ async def get_template_detail(template_id: str, response: Response) -> TemplateD
         raise ApiRouteNotFoundError(f"no template {template_id!r}")
     _cacheable(response, template)
     return TemplateDetail(**_summary_fields(template), settings=_settings(template))
+
+
+@router.get("/{template_id}/preview.svg", status_code=status.HTTP_200_OK)
+async def get_template_preview(template_id: str) -> Response:
+    """PUBLIC. The checked-in preview image.
+
+    Generated at build time and served verbatim — nothing is rendered on
+    request, because anonymous computation is forbidden. Immutable for a given
+    template version, so it carries a strong ETag and a long cache lifetime;
+    the manifest's config hash is what a regeneration changes.
+    """
+
+    template = get_template(template_id)
+    if template is None:
+        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    svg = load_image(template_id)
+    if svg is None:
+        raise ApiRouteNotFoundError(f"template {template_id!r} ships no preview")
+    return Response(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={
+            "ETag": _etag(template),
+            "Cache-Control": "public, max-age=86400, immutable",
+            "X-Content-Type-Options": "nosniff",
+            # The image is inert (no script, no external refs), but it is served
+            # from the API origin, so say so rather than relying on that.
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+        },
+    )
 
 
 @router.post(

@@ -120,6 +120,7 @@ include = ["ghsci*"]
 "ghsci" = [
     "loaders/data/*",
     "auth/data/*",
+    "templates/previews/*/*",
     "migrations/v1/auth/*.sql",
     "migrations/v1/control_sqlite/*.sql",
     "migrations/v1/global/*.sql",
@@ -181,6 +182,9 @@ ignore = [
 # Offline operator command: its machine-readable report IS its output, so an
 # operator can pipe it. Same terms as the other operator CLIs.
 "src/ghsci/templates/remove_legacy_example.py" = ["T20"]
+# Build-time command: its report to the operator IS its output, and
+# `--check` is a CI gate that has to say what is stale.
+"src/ghsci/templates/build_preview.py" = ["T20"]
 "src/ghsci/tools/**" = ["T20", "TID251"]
 # v2 DuckDB adapter (M3 migration runner + M4 storage adapter) — the
 # only legal importer of duckdb in the v2 architecture per

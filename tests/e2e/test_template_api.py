@@ -65,6 +65,29 @@ def test_detail_is_conditionally_cacheable(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
+def test_the_preview_is_served_as_an_immutable_asset(client: TestClient) -> None:
+    """Checked in and served verbatim. Nothing is rendered on request, because
+    an anonymous visitor must never be able to make the server compute."""
+
+    detail = client.get(f"/api/v1/templates/{_TEMPLATE.id}").json()
+    assert detail["preview"]["alt"].strip(), "alt text is required"
+
+    response = client.get(detail["preview"]["image"])
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/svg+xml")
+    assert "immutable" in response.headers["Cache-Control"]
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.text.startswith("<svg")
+    assert "<script" not in response.text
+
+
+@pytest.mark.e2e
+def test_a_preview_for_an_unknown_template_is_404(client: TestClient) -> None:
+    assert client.get("/api/v1/templates/nope/preview.svg").status_code == 404
+
+
+@pytest.mark.e2e
 def test_an_unknown_template_is_404(client: TestClient) -> None:
     assert client.get("/api/v1/templates/not-a-template").status_code == 404
 

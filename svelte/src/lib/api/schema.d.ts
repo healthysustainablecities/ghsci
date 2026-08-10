@@ -513,6 +513,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/templates/{template_id}/preview.svg": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Template Preview
+         * @description PUBLIC. The checked-in preview image.
+         *
+         *     Generated at build time and served verbatim — nothing is rendered on
+         *     request, because anonymous computation is forbidden. Immutable for a given
+         *     template version, so it carries a strong ETag and a long cache lifetime;
+         *     the manifest's config hash is what a regeneration changes.
+         */
+        get: operations["get_template_preview_api_v1_templates__template_id__preview_svg_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/templates/{template_id}/instantiate": {
         parameters: {
             query?: never;
@@ -2807,16 +2832,30 @@ export interface components {
                 [key: string]: string;
             };
         };
-        /** TemplatePreviewOut */
+        /**
+         * TemplatePreviewOut
+         * @description What the client needs to show the preview, not how it was made.
+         *
+         *     ``image`` is a URL rather than inlined markup: the asset is immutable and
+         *     strongly cacheable, and a 29 KB SVG in every catalog response would be paid
+         *     for on each poll. ``alt`` is required — the preview is the main content of
+         *     the landing page, and a screen-reader user gets nothing else.
+         */
         TemplatePreviewOut: {
             /** Image */
             image: string;
             /** Alt */
             alt: string;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
             /** Headline Indicators */
             headline_indicators?: {
-                [key: string]: string | null;
+                [key: string]: string;
             }[];
+            /** Basemap Attribution */
+            basemap_attribution?: string | null;
         };
         /**
          * TemplateSummary
@@ -3745,6 +3784,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TemplateDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_template_preview_api_v1_templates__template_id__preview_svg_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

@@ -1101,6 +1101,47 @@
         }
       }
     },
+    "/api/v1/templates/{template_id}/preview.svg": {
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Get Template Preview",
+        "description": "PUBLIC. The checked-in preview image.\n\nGenerated at build time and served verbatim \u2014 nothing is rendered on\nrequest, because anonymous computation is forbidden. Immutable for a given\ntemplate version, so it carries a strong ETag and a long cache lifetime;\nthe manifest's config hash is what a regeneration changes.",
+        "operationId": "get_template_preview_api_v1_templates__template_id__preview_svg_get",
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/templates/{template_id}/instantiate": {
       "post": {
         "tags": [
@@ -6649,31 +6690,46 @@
             "type": "string",
             "title": "Alt"
           },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
           "headline_indicators": {
             "items": {
               "additionalProperties": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "type": "string"
               },
               "type": "object"
             },
             "type": "array",
             "title": "Headline Indicators"
+          },
+          "basemap_attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basemap Attribution"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "image",
-          "alt"
+          "alt",
+          "width",
+          "height"
         ],
-        "title": "TemplatePreviewOut"
+        "title": "TemplatePreviewOut",
+        "description": "What the client needs to show the preview, not how it was made.\n\n``image`` is a URL rather than inlined markup: the asset is immutable and\nstrongly cacheable, and a 29 KB SVG in every catalog response would be paid\nfor on each poll. ``alt`` is required \u2014 the preview is the main content of\nthe landing page, and a screen-reader user gets nothing else."
       },
       "TemplateSummary": {
         "properties": {

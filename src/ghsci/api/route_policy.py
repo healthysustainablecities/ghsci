@@ -104,6 +104,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     # forbidden. Instantiation, which creates a private project, is not public.
     ("GET", "/api/v1/templates", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/templates/{template_id}", RoutePolicy.PUBLIC),
+    ("GET", "/api/v1/templates/{template_id}/preview.svg", RoutePolicy.PUBLIC),
     (
         "POST",
         "/api/v1/templates/{template_id}/instantiate",
