@@ -457,6 +457,15 @@ def create_app(
                 max_failures=auth.login_rate_limit_source_attempts,
                 window_s=auth.login_rate_limit_window_s,
             ),
+            limiter_public_auth=RequestRateLimiter(
+                max_requests=auth.public_auth_max_per_ip_per_hour,
+                window_s=3600,
+            ),
+            limiter_public_auth_global=RequestRateLimiter(
+                max_requests=auth.public_auth_max_per_hour,
+                window_s=3600,
+                max_keys=1,
+            ),
             limiter_access_requests=RequestRateLimiter(
                 max_requests=auth.access_request_max_per_ip_per_hour,
                 window_s=3600,

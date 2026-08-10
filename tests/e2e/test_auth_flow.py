@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api.docs_app import build_documentation_app
 from ghsci.auth.bootstrap import main as bootstrap_main
+from ghsci.auth.ratelimit import RequestRateLimiter
 from tests._support.auth_http import (
     DEFAULT_PASSWORD,
     accept_invite,
@@ -177,3 +179,43 @@ def test_invalid_and_expired_probes_share_one_shape(
     unknown_body = {k: v for k, v in unknown.json().items() if k not in volatile}
     expired_body = {k: v for k, v in expired.json().items() if k not in volatile}
     assert unknown_body == expired_body
+
+
+def test_invalid_accept_is_rejected_before_argon2(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A random token must never buy an attacker one expensive password hash."""
+
+    runtime = client.app.state.auth_runtime  # type: ignore[attr-defined]
+
+    def unexpected_hash(_password: str) -> str:
+        pytest.fail("invalid invite reached Argon2")
+
+    monkeypatch.setattr(runtime.passwords, "hash", unexpected_hash)
+    response = client.post(
+        "/api/v1/auth/invites/accept",
+        json={"token": "unknown-token", "password": DEFAULT_PASSWORD},
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_token"
+
+
+def test_public_auth_request_budget_returns_retry_after(client: TestClient) -> None:
+    """Invite endpoints count requests, rather than nonexistent auth failures."""
+
+    runtime = client.app.state.auth_runtime  # type: ignore[attr-defined]
+    client.app.state.auth_runtime = replace(
+        runtime,
+        limiter_public_auth=RequestRateLimiter(max_requests=1, window_s=3600),
+        limiter_public_auth_global=RequestRateLimiter(
+            max_requests=100, window_s=3600, max_keys=1
+        ),
+    )
+
+    first = client.post("/api/v1/auth/invites/probe", json={"token": "unknown"})
+    refused = client.post("/api/v1/auth/invites/probe", json={"token": "unknown"})
+
+    assert first.status_code == 404
+    assert refused.status_code == 429
+    assert int(refused.headers["Retry-After"]) > 0
+    assert refused.json()["code"] == "rate_limited"

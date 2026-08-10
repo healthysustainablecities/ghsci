@@ -176,6 +176,20 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client is not None else "unknown"
 
 
+def _count_public_auth_request(
+    runtime: AuthRuntime, request: Request, now: datetime
+) -> None:
+    """Charge unauthenticated invite/OAuth work before doing any of it.
+
+    Both controls count every attempt: per-source alone is weak against a
+    rotating-source flood, while a global limit alone lets one caller consume
+    the whole deployment budget.
+    """
+
+    runtime.limiter_public_auth.record(_client_ip(request), now)
+    runtime.limiter_public_auth_global.record("*", now)
+
+
 def _session_state_for(user: AuthUser) -> SessionState:
     """§4.9: EVERY admin primary authentication yields ``pending_mfa`` —
     TOTP verification is what completes an admin login."""
@@ -352,7 +366,7 @@ def probe_invite(
     runtime = _runtime_or_503(request)
     now = utcnow()
     with translate_auth_errors():
-        runtime.limiter_source.reserve(_client_ip(request), now)
+        _count_public_auth_request(runtime, request, now)
         with runtime.store.repository() as repo:
             invite = _live_invite(
                 repo.get_invite_by_token_hash(hash_token(body.token)), now
@@ -397,8 +411,21 @@ def accept_invite(
     runtime = _runtime_or_503(request)
     now = utcnow()
     with translate_auth_errors():
-        runtime.limiter_source.reserve(_client_ip(request), now)
+        _count_public_auth_request(runtime, request, now)
         password = validate_new_password(body.password)
+
+        # Reject an unknown/expired/revoked token before paying Argon2's
+        # deliberately high CPU and memory cost. The token is 256 random bits,
+        # so this lookup does not create a practical enumeration channel. The
+        # transaction re-reads it below: this first check is only an admission
+        # gate and never authorizes redemption.
+        with runtime.store.repository() as repo:
+            invite = repo.get_invite_by_token_hash(hash_token(body.token))
+            try:
+                _live_invite(invite, now)
+            except InvalidInviteProblem as exc:
+                raise InvalidInviteAcceptProblem() from exc
+
         password_hash = runtime.passwords.hash(password)
         with runtime.store.repository() as repo:
             with repo.transaction():
@@ -650,6 +677,8 @@ def oauth_start(
         return _oauth_failure(runtime, "cross_site_start")
 
     now = utcnow()
+    with translate_auth_errors():
+        _count_public_auth_request(runtime, request, now)
     invite_id = None
     with runtime.store.repository() as repo:
         # The invite association arrives via the one-time cookie set by
@@ -694,10 +723,12 @@ def oauth_callback(
     runtime = _runtime_or_503(request)
     if runtime.oauth is None:
         raise AuthUnavailableProblem()
+    now = utcnow()
+    with translate_auth_errors():
+        _count_public_auth_request(runtime, request, now)
     if not code or not state:
         return _oauth_failure(runtime, "invalid_state")
 
-    now = utcnow()
     binding = request.cookies.get(OAUTH_BINDING_COOKIE)
     try:
         with runtime.store.repository() as repo:
