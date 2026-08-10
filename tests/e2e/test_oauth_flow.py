@@ -140,6 +140,9 @@ def harness(tmp_path: Path) -> Iterator[tuple[TestClient, StubState, AuthStore]]
 
     with duckdb_backend(tmp_path / "db") as backend:
         app = create_app(backend, auth=settings, auth_store=store)
+        default_oauth = app.state.auth_runtime.oauth
+        if default_oauth is not None:
+            default_oauth.close()
         app.state.auth_runtime = type(app.state.auth_runtime)(
             **{**app.state.auth_runtime.__dict__, "oauth": oauth}
         )
@@ -156,6 +159,7 @@ def harness(tmp_path: Path) -> Iterator[tuple[TestClient, StubState, AuthStore]]
 
         oauth.start = capturing_start  # type: ignore[method-assign]
         yield client, state, store
+    service_client.close()
     store.close()
 
 

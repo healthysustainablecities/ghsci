@@ -29,8 +29,12 @@ tests can point the whole flow at a stub provider.
 from __future__ import annotations
 
 import secrets
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -53,6 +57,58 @@ from ghsci.storage.interfaces.identity import (
 
 #: A flow must complete inside this window; abandoned rows are swept.
 TRANSACTION_TTL = timedelta(minutes=10)
+_DEFAULT_JWKS_TTL_S = 5 * 60
+_MAX_JWKS_TTL_S = 24 * 60 * 60
+
+
+@dataclass(frozen=True)
+class _CachedKeySet:
+    keys: KeySet
+    expires_at: float
+
+
+def _jwks_ttl_seconds(headers: httpx.Headers) -> int:
+    """Resolve provider cache headers without ever retaining keys unboundedly."""
+
+    directives: dict[str, str | None] = {}
+    for item in headers.get("cache-control", "").split(","):
+        name, separator, value = item.strip().partition("=")
+        if name:
+            directives[name.lower()] = value.strip().strip('"') if separator else None
+    if "no-store" in directives or "no-cache" in directives:
+        return 0
+
+    ttl: int | None = None
+    raw_max_age = directives.get("max-age")
+    if raw_max_age is not None:
+        try:
+            ttl = max(0, int(raw_max_age))
+        except ValueError:
+            ttl = None
+
+    # RFC 9111 permits Expires as the older fallback. Only use it relative to
+    # an explicit Date header, avoiding dependence on a skewed local wall clock.
+    if ttl is None and headers.get("expires") and headers.get("date"):
+        try:
+            ttl = max(
+                0,
+                int(
+                    (
+                        parsedate_to_datetime(headers["expires"])
+                        - parsedate_to_datetime(headers["date"])
+                    ).total_seconds()
+                ),
+            )
+        except (TypeError, ValueError, OverflowError):
+            ttl = None
+
+    if ttl is None:
+        ttl = _DEFAULT_JWKS_TTL_S
+    try:
+        age = max(0, int(headers.get("age", "0")))
+    except ValueError:
+        age = 0
+    return min(_MAX_JWKS_TTL_S, max(0, ttl - age))
 
 
 def _unverifiable(cause: Exception | None = None) -> OAuthFlowError:
@@ -153,14 +209,24 @@ class OAuthService:
         *,
         http_client: httpx.Client | None = None,
         metadata: dict[str, ProviderMetadata] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if settings.secret_key is None:
             raise ValueError("OAuthService requires auth.secret_key")
         self._settings = settings
         self._secret = settings.secret_key
+        self._owns_client = http_client is None
         self._client = http_client or httpx.Client(timeout=10.0)
+        self._clock = clock
         self._metadata = {**_DEFAULT_METADATA, **(metadata or {})}
-        self._jwks_cache: dict[str, KeySet] = {}
+        self._jwks_cache: dict[str, _CachedKeySet] = {}
+        self._jwks_lock = threading.Lock()
+
+    def close(self) -> None:
+        """Release only the transport this service constructed itself."""
+
+        if self._owns_client:
+            self._client.close()
 
     # --- configuration -------------------------------------------------
 
@@ -330,12 +396,20 @@ class OAuthService:
         if not raw:
             raise _exchange_failed("The provider returned no ID token.")
         client_id, _ = self._require_credentials(meta.name)
+        keys = self._jwks(meta)
         try:
-            token = jwt.decode(
-                raw, self._jwks(meta), algorithms=list(meta.id_token_algorithms)
-            )
-        except Exception as exc:  # noqa: BLE001 — any JOSE failure is terminal
-            raise _unverifiable(exc) from exc
+            token = jwt.decode(raw, keys, algorithms=list(meta.id_token_algorithms))
+        except Exception:  # noqa: BLE001 — rotation retry is deliberately broad
+            # A provider can rotate keys before our cached max-age elapses.
+            # Refresh exactly once, then fail with the same non-oracular error.
+            try:
+                token = jwt.decode(
+                    raw,
+                    self._jwks(meta, force_refresh=True, previous=keys),
+                    algorithms=list(meta.id_token_algorithms),
+                )
+            except Exception as exc:  # noqa: BLE001 — any JOSE failure is terminal
+                raise _unverifiable(exc) from exc
         claims = token.claims
         # `issuer` is non-None for every OIDC provider (checked by the caller
         # branch), but narrow it explicitly so the claim is never validated
@@ -409,14 +483,37 @@ class OAuthService:
             display_name=profile.get("name") or profile.get("login"),
         )
 
-    def _jwks(self, meta: ProviderMetadata) -> KeySet:
+    def _jwks(
+        self,
+        meta: ProviderMetadata,
+        *,
+        force_refresh: bool = False,
+        previous: KeySet | None = None,
+    ) -> KeySet:
         url = str(meta.jwks_url)
-        cached = self._jwks_cache.get(url)
-        if cached is not None:
-            return cached
-        response = self._client.get(url)
-        if response.status_code != 200:
-            raise _unverifiable()
-        key_set = KeySet.import_key_set(response.json())
-        self._jwks_cache[url] = key_set
-        return key_set
+        with self._jwks_lock:
+            now = self._clock()
+            cached = self._jwks_cache.get(url)
+            # Another callback may already have refreshed while this one was
+            # waiting for the lock. Reuse that result instead of serializing a
+            # thundering herd of redundant provider requests.
+            if (
+                force_refresh
+                and previous is not None
+                and cached is not None
+                and cached.keys is not previous
+            ):
+                return cached.keys
+            if not force_refresh and cached is not None and now < cached.expires_at:
+                return cached.keys
+            try:
+                response = self._client.get(url)
+                response.raise_for_status()
+                key_set = KeySet.import_key_set(response.json())
+            except Exception as exc:  # noqa: BLE001 — one public failure shape
+                raise _unverifiable(exc) from exc
+            self._jwks_cache[url] = _CachedKeySet(
+                keys=key_set,
+                expires_at=now + _jwks_ttl_seconds(response.headers),
+            )
+            return key_set
