@@ -5,7 +5,7 @@
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
-.PHONY: lint type-check install-dev py shell build-previews reset-data
+.PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline
 .PHONY: build dev run stop dump-openapi generate-api test-web-e2e check-api-port
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
@@ -158,6 +158,15 @@ build-previews:
 #   make beta-report BETA_ARGS="--data-dir /opt/ghsci/data"
 beta-report:
 	@$(PY) -m scripts.beta_report $(BETA_ARGS)
+
+# Reconcile a local database with a migration baseline you EDITED — the normal
+# way to change schema before release, and what otherwise refuses to open with
+# `MigrationChecksumMismatch`. Reports by default; changes nothing without
+# --apply, and REFUSES outright rather than rebuild a table that holds rows:
+#   make rebaseline REBASELINE_ARGS="--apply"
+# A table with data in it means a real numbered migration, or `reset-data`.
+rebaseline:
+	@$(PY) -m ghsci.storage.sqlite.rebaseline $(REBASELINE_ARGS)
 
 # Offline PHYSICAL reset — delete ALL persisted storage (global DB file, project
 # DBs, artifacts, downloads, scratch, staging, uploads, lineage) while the API +
