@@ -831,6 +831,15 @@ delimiter `__`. Examples:
 | `GHSCI_EXECUTOR__CPU_WORKERS` | `executor.cpu_workers` |
 | `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `executor.indicator_workers` |
 | `GHSCI_EXECUTOR__RUN_TIMEOUT_S` | `executor.run_timeout_s` |
+| `GHSCI_MAIL__MODE` | `mail.mode` (`manual` \| `smtp`) |
+| `GHSCI_MAIL__TRANSPORT` | `mail.transport` (`tls` \| `starttls` \| `plain_dev`) |
+| `GHSCI_MAIL__HOST` | `mail.host` |
+| `GHSCI_MAIL__PORT` | `mail.port` |
+| `GHSCI_MAIL__USERNAME` | `mail.username` |
+| `GHSCI_MAIL__PASSWORD` | `mail.password` (secret) |
+| `GHSCI_MAIL__FROM_ADDRESS` | `mail.from_address` |
+| `GHSCI_MAIL__TIMEOUT_SECONDS` | `mail.timeout_seconds` |
+| `GHSCI_MAIL__ALLOW_PLAIN_DEV` | `mail.allow_plain_dev` |
 | `GHSCI_EXECUTOR__ADMISSION_MARKER_PATH` | `executor.admission_marker_path` (deploy drain barrier) |
 | `GHSCI_SERVER__BODY_SIZE_LIMIT_MB` | `server.body_size_limit_mb` |
 | `GHSCI_SERVER__ENABLE_DOCS` | `server.enable_docs` |

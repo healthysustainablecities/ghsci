@@ -1698,10 +1698,9 @@ export interface components {
             invite_url: string;
             /**
              * Delivery
-             * @default manual
-             * @constant
+             * @enum {string}
              */
-            delivery: "manual";
+            delivery: "manual" | "sent" | "failed";
             /**
              * Expires At
              * Format: date-time
@@ -2457,6 +2456,11 @@ export interface components {
             id: string;
             /** Invite Url */
             invite_url: string;
+            /**
+             * Delivery
+             * @enum {string}
+             */
+            delivery: "manual" | "sent" | "failed";
             /**
              * Expires At
              * Format: date-time

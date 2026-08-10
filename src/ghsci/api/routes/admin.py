@@ -37,6 +37,7 @@ from ghsci.api.transfer_service import OwnershipTransferService, TransferRefused
 from ghsci.auth.audit import audit
 from ghsci.auth.emails import normalize_email
 from ghsci.auth.linking import domain_allowed
+from ghsci.auth.mail import DeliveryOutcome, Invitation, InvitationDelivery
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.auth.sessions import utcnow
 from ghsci.storage.errors import NotFoundError
@@ -153,7 +154,13 @@ class InviteCreated(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: uuid.UUID
+    #: ALWAYS returned, whatever delivery did. The invite exists either way,
+    #: and withholding the URL after a failed send would leave the
+    #: administrator with an invite they cannot pass on.
     invite_url: str
+    #: `manual` — nothing was sent, hand it over yourself. `sent` — delivered.
+    #: `failed` — the invite EXISTS and delivery did not; use the URL.
+    delivery: DeliveryOutcome
     expires_at: datetime
 
 
@@ -265,6 +272,51 @@ def _decode_access_cursor(cursor: str | None) -> tuple[datetime, str] | None:
         raise InvalidCursorError("access-request cursor is not readable") from exc
 
 
+def _deliver_invite(
+    runtime: Any,
+    request: Request,
+    email: str,
+    invite_url: str,
+    purpose: str,
+    expires_at: datetime,
+) -> DeliveryOutcome:
+    """The ONE place an invite is handed to delivery.
+
+    No thread and no queue. A sync FastAPI handler already runs in the worker
+    threadpool, so a bounded SMTP call blocks that worker and nothing else;
+    spawning a thread per email would add an unbounded pool to save nothing.
+
+    The URL is passed in rather than rebuilt, so the address that was delivered
+    and the one returned to the administrator cannot diverge. Neither the URL
+    nor the rendered message is ever logged — the audit record says delivery
+    was attempted, to whom, and what happened.
+    """
+
+    delivery: InvitationDelivery = runtime.invitations
+    outcome = delivery.deliver(
+        Invitation(
+            email=email,
+            invite_url=invite_url,
+            purpose=purpose,
+            expires_at_text=expires_at.strftime("%d %B %Y at %H:%M UTC"),
+        )
+    )
+    if outcome != "manual":
+        # `audit`'s own vocabulary is success/failure/denied; the delivery's is
+        # manual/sent/failed. Mapped rather than overloaded, so an alerting
+        # rule matching `outcome="failure"` catches an undelivered invitation
+        # alongside every other failure, and `delivery` keeps the specific
+        # word for a human reading the record.
+        audit(
+            "admin.invite.deliver",
+            request=request,
+            outcome="success" if outcome == "sent" else "failure",
+            target_email=email,
+            delivery=outcome,
+        )
+    return outcome
+
+
 # --- invites ---------------------------------------------------------
 
 
@@ -306,11 +358,20 @@ def create_invite(
         role=body.role,
         purpose=body.purpose,
     )
+    # AFTER the invite has committed, and after its own audit record. Delivery
+    # is a separate act with a separate outcome: an invite that exists but was
+    # not delivered is a normal, recoverable state, and rolling the creation
+    # back because a mail server was down would be the wrong repair.
+    invite_url = _invite_url(request, raw)
+    delivery = _deliver_invite(
+        runtime, request, email, invite_url, body.purpose, invite.expires_at
+    )
     _no_store(response)
     return InviteCreated(
         id=invite.id,
-        invite_url=_invite_url(request, raw),
+        invite_url=invite_url,
         expires_at=invite.expires_at,
+        delivery=delivery,
     )
 
 
@@ -571,7 +632,10 @@ class AccessRequestInvited(BaseModel):
     #: request hands the administrator a URL to send themselves. Declared here
     #: so the UI is not built against a `delivery` field that does not exist.
     invite_url: str
-    delivery: Literal["manual"] = "manual"
+    #: What actually happened. `manual` means nothing was sent and the URL is
+    #: the administrator's to pass on; `failed` means the invite EXISTS and
+    #: delivery did not — the URL is still usable, so this is not an error.
+    delivery: DeliveryOutcome
     expires_at: datetime
 
 
@@ -678,12 +742,22 @@ def convert_access_request(
         target_id=request_id,
         target_email=pending.email_normalized,
     )
+    invite_url = _invite_url(request, raw)
+    delivery = _deliver_invite(
+        runtime,
+        request,
+        pending.email_normalized,
+        invite_url,
+        "invite",
+        invite.expires_at,
+    )
     _no_store(response)
     return AccessRequestInvited(
         request_id=request_id,
         invite_id=str(invite.id),
-        invite_url=_invite_url(request, raw),
+        invite_url=invite_url,
         expires_at=invite.expires_at,
+        delivery=delivery,
     )
 
 

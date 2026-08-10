@@ -752,6 +752,9 @@ Recorded in `docs/adr/0005-single-worker-api-retained.md`.
 | Path | Purpose |
 |---|---|
 | `src/ghsci/migrations/v1/auth/0001_identity.sql` | the four tables (§7), own tier, own ledger |
+| `src/ghsci/auth/mail.py` | `InvitationDelivery` Protocol + `ManualInvitationDelivery` (default) and `SmtpInvitationDelivery`. Stdlib `smtplib` — no new dependency. Injectable transport, same shape as `OAuthService`. Never raises (the invite has already committed), never logs the token, refuses CR/LF in any header. |
+| `src/ghsci/auth/emails.py` | One `normalize_email`. Uniqueness, invite lookup and "do you already have an account" must agree character for character. |
+| `src/ghsci/migrations/v1/auth/0002_access_requests.sql` | The public request queue (§4.5). A NEW file, not an edit to 0001: the identity series is already applied on running deployments. |
 | `src/ghsci/storage/interfaces/identity.py` | DTOs + `IdentityRepository` Protocol, mirroring `interfaces/project_config.py`; typed errors. Surface: users (create · get by id · get by `email_normalized` · list · set password · set role · set status), invites (create · get by token-hash · list · revoke · redeem — user-upsert and `accepted_at` in one transaction), sessions (issue · resolve · touch · revoke · revoke-all-for-user · sweep), oauth links (get · link · list-for-user) |
 | `src/ghsci/storage/sqlite/auth_store.py` | opens `data/auth.sqlite` (pre-created `chmod 600`, ownership verified), runs the `auth/` migration directory on a dedicated startup connection, then serves a **bounded pool** (4 connections, 5 s checkout, WAL + `foreign_keys=ON` each, closed at lifespan shutdown — §4.2); deliberately **not** the single-connection `SqliteControlPlane` shape |
 | `src/ghsci/storage/sqlite/repositories/identity.py` | **the only new file allowed to touch `sqlite3`** (TID251 exemption for `storage/sqlite/**` at `pyproject.toml:170`); follows `repositories/project_config.py` |

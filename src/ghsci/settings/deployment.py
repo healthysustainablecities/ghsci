@@ -17,6 +17,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SecretStr,
     field_validator,
     model_validator,
 )
@@ -527,6 +528,84 @@ class SpatialServingSettings(BaseModel):
     materialization_timeout_s: int = Field(default=600, ge=1)
 
 
+class MailSettings(BaseModel):
+    """Invitation delivery (21_MULTI_USER.md §9).
+
+    A **declared** section, not an ad-hoc one: ``DeploymentConfig`` is
+    ``extra="forbid"``, so an undeclared ``GHSCI_MAIL__*`` would be rejected at
+    startup rather than quietly ignored.
+
+    Mode and transport are ORTHOGONAL. ``mode`` answers "do we send email at
+    all"; ``transport`` answers "how", and only matters in ``smtp`` mode.
+    Collapsing them into one enum makes "manual" and "unencrypted" adjacent
+    values of the same setting, which is how somebody ends up one typo away
+    from sending credentials in clear text.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["manual", "smtp"] = "manual"
+    """``manual`` (default) hands the administrator a URL to pass on
+    themselves. Shipping SMTP off by default means a deployment cannot leak
+    invitations through a mail server nobody configured on purpose."""
+
+    transport: Literal["tls", "starttls", "plain_dev"] | None = None
+    """Required in ``smtp`` mode. ``tls`` is implicit TLS (port 465),
+    ``starttls`` upgrades an open connection (587). ``plain_dev`` encrypts
+    NOTHING and is refused outside a declared development environment."""
+
+    host: str | None = None
+    port: int = 587
+    username: str | None = None
+    password: SecretStr | None = None
+    """A secret type, so it cannot be printed by an accidental ``repr`` of the
+    config — which is exactly what a startup diagnostic does."""
+
+    from_address: str | None = None
+    timeout_seconds: float = 10.0
+    """Bounded, because a hung mail server must not hold an admin request open
+    indefinitely. Delivery happens after the invite has already committed, so a
+    timeout costs the message, never the invite."""
+
+    allow_plain_dev: bool = False
+    """Explicit opt-in for ``transport="plain_dev"``. Two settings rather than
+    one: an unencrypted transport should take a deliberate second act, not a
+    single value somebody copied from a tutorial."""
+
+    @model_validator(mode="after")
+    def _validate_smtp(self) -> "MailSettings":
+        """A half-configured mail server FAILS STARTUP.
+
+        The same convention as a half-configured OAuth provider (§4.6a), and
+        for a stronger reason: a provider that is absent simply does not
+        appear, whereas a mail server missing its host fails at the moment an
+        administrator invites somebody — long after the deploy that broke it.
+        """
+
+        if self.mode != "smtp":
+            return self
+        missing = [
+            name
+            for name, value in (
+                ("transport", self.transport),
+                ("host", self.host),
+                ("from_address", self.from_address),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError("mail.mode='smtp' requires " + ", ".join(sorted(missing)))
+        if self.transport == "plain_dev" and not self.allow_plain_dev:
+            raise ValueError(
+                "mail.transport='plain_dev' sends credentials unencrypted; set "
+                "mail.allow_plain_dev=true to confirm this is a development "
+                "deployment"
+            )
+        if (self.username is None) != (self.password is None):
+            raise ValueError("mail username and password must be set together")
+        return self
+
+
 class DeploymentConfig(BaseSettings):
     """Top-level deployment configuration.
 
@@ -554,6 +633,7 @@ class DeploymentConfig(BaseSettings):
     cache: CacheSettings = Field(default_factory=CacheSettings)
     gtfs: GtfsSettings = Field(default_factory=GtfsSettings)
     auth: AuthSettings = Field(default_factory=AuthSettings)
+    mail: MailSettings = Field(default_factory=MailSettings)
     spatial_serving: SpatialServingSettings = Field(
         default_factory=SpatialServingSettings
     )
