@@ -31,7 +31,7 @@ from ghsci.api.auth_errors import (
 )
 from ghsci.auth.oauth import OAuthService
 from ghsci.auth.passwords import PasswordService
-from ghsci.auth.ratelimit import LoginRateLimiter
+from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
 from ghsci.auth.sessions import SessionService, utcnow
 from ghsci.auth.totp import TotpService
 from ghsci.settings.deployment import AuthSettings
@@ -57,6 +57,10 @@ class AuthRuntime:
     passwords: PasswordService
     limiter_account: LoginRateLimiter
     limiter_source: LoginRateLimiter
+    #: Counts REQUESTS, not failures — the access-request form accepts
+    #: everything it is given, so a failure-count limiter would never fire.
+    limiter_access_requests: RequestRateLimiter
+    limiter_access_requests_global: RequestRateLimiter
     #: ``None`` when no provider is fully configured — the OAuth routes then
     #: answer 503 and /auth/providers reports an empty list (§4.6a).
     oauth: OAuthService | None = None

@@ -453,6 +453,52 @@
         }
       }
     },
+    "/api/v1/auth/access-requests": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Request Access",
+        "description": "PUBLIC. Ask an administrator for an account (\u00a74.5).\n\n**Always the same 202**, whatever happens: stored, already queued, honeypot\nhit, or dropped because the queue is full. A stranger must not be able to\nuse this endpoint to learn whether an address is already known \u2014 that is an\naccount-enumeration oracle, and it is exactly what distinct responses would\nhand over.\n\nRate limited by REQUEST COUNT, per IP and globally. A failure-count limiter\nwould never fire here, because a form that accepts everything never records\na failure.",
+        "operationId": "request_access_api_v1_auth_access_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Request Access Api V1 Auth Access Requests Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/invites": {
       "get": {
         "tags": [
@@ -3300,6 +3346,46 @@
           "password"
         ],
         "title": "AcceptRequest"
+      },
+      "AccessRequestBody": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "AccessRequestBody",
+        "description": "The public \"may I have an account?\" form.\n\nBounded at the edge as well as in the schema: this is the one authenticated-\nby-nobody write in the API, so every field states its ceiling rather than\ninheriting one."
       },
       "AdmissionState": {
         "properties": {

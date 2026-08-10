@@ -236,6 +236,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Access
+         * @description PUBLIC. Ask an administrator for an account (§4.5).
+         *
+         *     **Always the same 202**, whatever happens: stored, already queued, honeypot
+         *     hit, or dropped because the queue is full. A stranger must not be able to
+         *     use this endpoint to learn whether an address is already known — that is an
+         *     account-enumeration oracle, and it is exactly what distinct responses would
+         *     hand over.
+         *
+         *     Rate limited by REQUEST COUNT, per IP and globally. A failure-count limiter
+         *     would never fire here, because a form that accepts everything never records
+         *     a failure.
+         */
+        post: operations["request_access_api_v1_auth_access_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/invites": {
         parameters: {
             query?: never;
@@ -1569,6 +1599,25 @@ export interface components {
             token: string;
             /** Password */
             password: string;
+        };
+        /**
+         * AccessRequestBody
+         * @description The public "may I have an account?" form.
+         *
+         *     Bounded at the edge as well as in the schema: this is the one authenticated-
+         *     by-nobody write in the API, so every field states its ceiling rather than
+         *     inheriting one.
+         */
+        AccessRequestBody: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Note */
+            note?: string | null;
+            /** Company */
+            company?: string | null;
         };
         /**
          * AdmissionState
@@ -3358,6 +3407,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_access_api_v1_auth_access_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

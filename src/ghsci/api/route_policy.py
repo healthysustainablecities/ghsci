@@ -95,6 +95,10 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/auth/totp/enroll", RoutePolicy.MFA_CHALLENGE),
     ("POST", "/api/v1/auth/totp/verify", RoutePolicy.MFA_CHALLENGE),
     ("GET", "/api/v1/auth/providers", RoutePolicy.PUBLIC),
+    # "May I have an account?" — public by necessity: the people who need it
+    # have no account yet. It answers one generic 202 to every outcome, so it
+    # is not an enumeration oracle (§4.5).
+    ("POST", "/api/v1/auth/access-requests", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/auth/oauth/{provider}/start", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/auth/oauth/{provider}/callback", RoutePolicy.PUBLIC),
     # The template catalog is code, not project data (21_MULTI_USER.md §6.4).

@@ -452,6 +452,25 @@ class AuthSettings(BaseModel):
     active write key, the rest stay readable for decrypt-old/encrypt-new
     rotation."""
 
+    access_requests_enabled: bool = True
+    """Serve the public "request access" form (§4.5). Off leaves the endpoint
+    returning 404, for a deployment whose members are provisioned elsewhere."""
+
+    access_request_max_pending: int = 500
+    """Queue capacity. Past it a submission is DROPPED and still answered with
+    the same generic 202 — telling a stranger the queue is full is telling them
+    the flood worked. An admin metric records the drop."""
+
+    access_request_max_per_ip_per_hour: int = 5
+    access_request_max_per_hour: int = 200
+    """Two counters, and the global one is the one that matters under a
+    botnet: per-IP alone is defeated by using more IPs. Both count EVERY
+    request, duplicates and honeypot hits included."""
+
+    access_request_retention_days: int = 90
+    """How long a handled (invited/dismissed) request is kept. Pending rows are
+    never swept — an unanswered request is the queue, not litter."""
+
     sentinel_path: Path = Path("/opt/ghsci/.auth-enforced")
     """The activation sentinel (§4.0) — outside data_dir, resets and backups
     by design. Written only by ``ghsci.auth.activate``."""

@@ -31,6 +31,7 @@ from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
 from ghsci.api.errors import ProblemError
 from ghsci.api.transfer_service import OwnershipTransferService, TransferRefused
 from ghsci.auth.audit import audit
+from ghsci.auth.emails import normalize_email
 from ghsci.auth.linking import domain_allowed
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.auth.sessions import utcnow
@@ -233,7 +234,7 @@ def create_invite(
     now = utcnow()
     from datetime import timedelta
 
-    email = body.email.strip().lower()
+    email = normalize_email(body.email)
     if not _domain_allowed(runtime, email):
         raise DomainNotAllowedProblem()
     raw = new_token()

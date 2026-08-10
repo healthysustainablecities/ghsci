@@ -180,6 +180,8 @@ def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
         ("GET", "/api/v1/templates"),
         ("GET", "/api/v1/templates/{template_id}"),
         ("GET", "/api/v1/templates/{template_id}/preview.svg"),
+        # Public by necessity: the people who need it have no account yet.
+        ("POST", "/api/v1/auth/access-requests"),
         ("POST", "/api/v1/auth/invites/accept"),
         ("POST", "/api/v1/auth/invites/probe"),
         ("POST", "/api/v1/auth/login"),

@@ -14,13 +14,14 @@ bucket cost are the same whether or not the account exists.
 
 from __future__ import annotations
 
+import logging
 import secrets
 import uuid
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from ghsci.api.auth_dependencies import (
     AuthRuntime,
@@ -39,6 +40,7 @@ from ghsci.api.auth_errors import (
     TotpAlreadyEnrolledProblem,
     translate_auth_errors,
 )
+from ghsci.api.errors import ApiRouteNotFoundError
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import (
     INVITE_FLOW_COOKIE,
@@ -51,6 +53,7 @@ from ghsci.auth.cookies import (
     oauth_binding_cookie,
     session_cookie,
 )
+from ghsci.auth.emails import normalize_email
 from ghsci.auth.errors import InvalidCredentialsError
 from ghsci.auth.linking import (
     CreateFromInvite,
@@ -65,6 +68,7 @@ from ghsci.auth.passwords import hash_token, new_token, validate_new_password
 from ghsci.auth.sessions import utcnow
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import (
+    AccessRequest,
     AuthInvite,
     AuthUser,
     IdentityRepository,
@@ -142,11 +146,7 @@ class TotpVerifyRequest(BaseModel):
 # --- helpers ---------------------------------------------------------
 
 
-def _normalize_email(email: str) -> str:
-    """§7: EmailStr validation (done by pydantic) then strip().lower() on the
-    whole string — deliberately no plus-address folding or dot-stripping."""
-
-    return email.strip().lower()
+_log = logging.getLogger("ghsci.auth")
 
 
 def _runtime_or_503(request: Request) -> AuthRuntime:
@@ -253,7 +253,7 @@ def login(
 ) -> UserOut:
     runtime = _runtime_or_503(request)
     now = utcnow()
-    email = _normalize_email(body.email)
+    email = normalize_email(body.email)
     source = _client_ip(request)
     with translate_auth_errors():
         runtime.limiter_account.reserve(email, now)
@@ -823,3 +823,88 @@ def oauth_callback(
     _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
     redirect.headers["Cache-Control"] = NO_STORE
     return redirect
+
+
+class AccessRequestBody(BaseModel):
+    """The public "may I have an account?" form.
+
+    Bounded at the edge as well as in the schema: this is the one authenticated-
+    by-nobody write in the API, so every field states its ceiling rather than
+    inheriting one.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    note: str | None = Field(default=None, max_length=1000)
+    #: Honeypot. A real browser leaves it empty because it is hidden; a bot
+    #: fills every field it finds. Named plausibly on purpose — `honeypot`
+    #: would be skipped by anything that reads the markup.
+    company: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/access-requests", status_code=202)
+def request_access(
+    body: AccessRequestBody, request: Request, response: Response
+) -> dict[str, str]:
+    """PUBLIC. Ask an administrator for an account (§4.5).
+
+    **Always the same 202**, whatever happens: stored, already queued, honeypot
+    hit, or dropped because the queue is full. A stranger must not be able to
+    use this endpoint to learn whether an address is already known — that is an
+    account-enumeration oracle, and it is exactly what distinct responses would
+    hand over.
+
+    Rate limited by REQUEST COUNT, per IP and globally. A failure-count limiter
+    would never fire here, because a form that accepts everything never records
+    a failure.
+    """
+
+    runtime = _runtime_or_503(request)
+    if not runtime.settings.access_requests_enabled:
+        raise ApiRouteNotFoundError("access requests are not enabled")
+
+    now = utcnow()
+    _no_store(response)
+    accepted = {"status": "accepted"}
+
+    # Counted BEFORE any work, and counting every request — duplicates and
+    # honeypot hits included. Excluding the cheap paths would let a flood pick
+    # one and stay under the limit.
+    with translate_auth_errors():
+        runtime.limiter_access_requests.record(_client_ip(request), now)
+        runtime.limiter_access_requests_global.record("*", now)
+
+    if body.company:
+        # A bot. Accepted and discarded: refusing would tell it which field
+        # gave it away, and it would stop filling that one.
+        _log.info("access request discarded (honeypot)", extra={"event": "honeypot"})
+        return accepted
+
+    normalized = normalize_email(body.email)
+    note = (body.note or "").strip() or None
+    if note is not None and len(note.encode("utf-8")) > 4000:
+        # The character limit above is not a byte limit; the column enforces
+        # both, and reaching it should be a quiet drop rather than a 500.
+        note = None
+
+    with runtime.store.repository() as repo:
+        if repo.count_pending_access_requests() >= (
+            runtime.settings.access_request_max_pending
+        ):
+            # Dropped, and still 202. Saying "full" tells a flooder it worked.
+            _log.warning(
+                "access request dropped: pending queue is full",
+                extra={"event": "access_request_dropped", "component": "auth"},
+            )
+            return accepted
+        repo.record_access_request(
+            AccessRequest(
+                id=str(uuid.uuid4()),
+                email=body.email,
+                email_normalized=normalized,
+                note=note,
+                created_at=now,
+            )
+        )
+    return accepted
