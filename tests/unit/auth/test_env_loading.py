@@ -22,6 +22,7 @@ Four properties, each of which was wrong or would have gone wrong:
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -33,12 +34,28 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These mutate ``os.environ`` by design; keep it out of sibling tests."""
+def _clean_env() -> Iterator[None]:
+    """Restore every GHSCI variable, including ones loaded outside monkeypatch.
 
+    ``load_env_file`` necessarily writes directly to ``os.environ``.  Merely
+    deleting variables with ``monkeypatch`` at setup does not track variables
+    the loader creates later, so those additions used to survive teardown and
+    reconfigure the next test in the process.
+    """
+
+    original = {
+        name: value for name, value in os.environ.items() if name.startswith("GHSCI_")
+    }
     for name in list(os.environ):
         if name.startswith("GHSCI_"):
-            monkeypatch.delenv(name, raising=False)
+            os.environ.pop(name)
+    try:
+        yield
+    finally:
+        for name in list(os.environ):
+            if name.startswith("GHSCI_"):
+                os.environ.pop(name)
+        os.environ.update(original)
 
 
 def _env_file(tmp_path: Path, body: str) -> Path:
