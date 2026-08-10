@@ -32,7 +32,9 @@ from ghsci.auth.oauth import OAuthService, ProviderMetadata
 from ghsci.auth.passwords import hash_token
 from ghsci.storage.ids import AuthInviteId
 from ghsci.storage.sqlite.auth_store import AuthStore
+from ghsci.storage.sqlite.repositories.identity import SqliteIdentityRepository
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.identity import seed_user
 
 pytestmark = pytest.mark.e2e
 
@@ -369,3 +371,63 @@ def test_signup_without_an_invite_is_refused(
     state.email = "stranger@x.it"
     refused = _callback(client, _start(client))
     assert "error=invite_required" in refused.headers["location"]
+
+
+def test_failed_invite_redemption_rolls_back_user_link_and_session(
+    harness: tuple[TestClient, StubState, AuthStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A conditional redemption loser must abort the whole identity commit.
+
+    This models revocation/expiry at the transaction boundary. Returning a
+    redirect from inside the transaction used to commit both the user and the
+    provider link, allowing the next callback to log in without an invite.
+    """
+
+    client, state, store = harness
+    state.email = "revoked-at-commit@x.it"
+    _seed_invite(store, state.email, "tok")
+    client.post("/api/v1/auth/invites/probe", json={"token": "tok"})
+    started = _start(client)
+
+    monkeypatch.setattr(
+        SqliteIdentityRepository,
+        "redeem_invite",
+        lambda self, invite_id, *, accepted_user_id, at: False,
+    )
+    refused = _callback(client, started)
+
+    assert refused.status_code == 302
+    assert "error=invite_required" in refused.headers["location"]
+    with store.repository() as repo:
+        assert repo.get_user_by_email(state.email) is None
+        assert repo.get_oauth_account("google", state.subject) is None
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_account_disabled_while_linking_rolls_back_the_provider_link(
+    harness: tuple[TestClient, StubState, AuthStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The status re-check and link are one all-or-nothing transaction."""
+
+    client, state, store = harness
+    state.email = "disabled-at-commit@x.it"
+    user = seed_user(store, email=state.email)
+    original = SqliteIdentityRepository.link_oauth_account
+
+    def _link_then_disable(repo: SqliteIdentityRepository, account: Any) -> None:
+        original(repo, account)
+        repo.set_status(account.user_id, "disabled")
+
+    monkeypatch.setattr(
+        SqliteIdentityRepository, "link_oauth_account", _link_then_disable
+    )
+    refused = _callback(client, _start(client))
+
+    assert refused.status_code == 302
+    assert "error=account_disabled" in refused.headers["location"]
+    with store.repository() as repo:
+        assert repo.get_user(user.id).status == "active"
+        assert repo.get_oauth_account("google", state.subject) is None
+    assert client.get("/api/v1/auth/me").status_code == 401
