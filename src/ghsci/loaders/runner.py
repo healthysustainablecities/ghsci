@@ -18,6 +18,11 @@ input fingerprint so a re-apply with unchanged inputs reuses the prior run.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ghsci.loaders.columnar import ColumnarCuratedBatch
+
 import gc
 import logging
 import os
@@ -425,11 +430,11 @@ class LoaderRunner:
             t2 = time.perf_counter()
             applied = self._backend.apply_curated_write_batch(batch)
             t3 = time.perf_counter()
+            n_feat, n_obs, n_rel = _batch_counts(batch)
             if recorder is not None:
                 recorder.add_phase("derive_and_filter", max(0.0, (t1 - t0) - (p1 - p0)))
                 recorder.add_phase("validate", t2 - t1)
                 recorder.add_phase("persist_curated", t3 - t2)
-                n_feat, n_obs, n_rel = _batch_counts(batch)
                 recorder.increment("features", n_feat)
                 recorder.increment("observations", n_obs)
                 recorder.increment("relationships", n_rel)
@@ -440,9 +445,9 @@ class LoaderRunner:
                     f"derive={(t1 - t0):.1f}s "
                     f"expect={(t2 - t1):.2f}s "
                     f"apply={(t3 - t2):.1f}s "
-                    f"feats={_batch_counts(batch)[0]:,} "
-                    f"obs={_batch_counts(batch)[1]:,} "
-                    f"rels={_batch_counts(batch)[2]:,}",
+                    f"feats={n_feat:,} "
+                    f"obs={n_obs:,} "
+                    f"rels={n_rel:,}",
                     flush=True,
                 )
             if not reused:
@@ -712,8 +717,11 @@ class LoaderRunner:
             return None
 
     def _apply_filter_phase(
-        self, cls: type, ctx: LoaderContext, batch: CuratedWriteBatch
-    ) -> CuratedWriteBatch:
+        self,
+        cls: type,
+        ctx: LoaderContext,
+        batch: CuratedWriteBatch | ColumnarCuratedBatch,
+    ) -> CuratedWriteBatch | ColumnarCuratedBatch:
         """The Filter phase: apply the layer's configured filters to the built
         batch. A loader declares them via the optional ``build_filters(params)``
         classmethod; loaders without it are unfiltered (the common case)."""
@@ -755,7 +763,7 @@ class LoaderRunner:
     def _evaluate_expectations(
         self,
         spec: LoaderSpec,
-        batch: CuratedWriteBatch,
+        batch: CuratedWriteBatch | ColumnarCuratedBatch,
         ingestion_run_id: IngestionRunId,
     ) -> None:
         """Suite-level validation gate per ``05_DATA_PIPELINE.md``
@@ -904,7 +912,7 @@ class LoaderRunner:
         spec: LoaderSpec,
         ctx: LoaderContext,
         results: dict[str, LoaderRunResult],
-    ) -> tuple[CuratedWriteBatch, Any | None, Any | None]:
+    ) -> tuple[CuratedWriteBatch | ColumnarCuratedBatch, Any | None, Any | None]:
         """Construct the loader instance and dispatch on provider.
 
         Two paths:

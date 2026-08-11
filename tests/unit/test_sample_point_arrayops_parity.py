@@ -226,7 +226,7 @@ def test_dispatcher_env_flag_never_enters_arrayops(
     def _boom(*a: Any, **k: Any):
         raise AssertionError("array-ops walk entered under GHSCI_LEGACY_EMIT=1")
 
-    monkeypatch.setattr(SamplePointLoader, "_derive_street_arrayops", _boom)
+    monkeypatch.setattr(SamplePointLoader, "_derive_street_arrayops_columnar", _boom)
     monkeypatch.setenv("GHSCI_LEGACY_EMIT", "1")
     upstreams = {
         "network": _make_network_upstream(_build_synthetic_graph(), tmp_path),

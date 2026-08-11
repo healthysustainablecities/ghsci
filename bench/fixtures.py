@@ -139,21 +139,6 @@ def fishnet_cells_4326(
     return cells
 
 
-def cells_from_features(features: list[Any]) -> list[SimpleNamespace]:
-    """Adapt RasterGridLoader FeatureWrite output into sample-point upstream
-    fixtures (drops pydantic weight; keeps the read attributes)."""
-    return [
-        SimpleNamespace(
-            id=f.id,
-            type_slug=f.type_slug,
-            source_record_ref=f.source_record_ref,
-            geometry_wkb_hex=f.geometry_wkb_hex,
-            attributes_json=f.attributes_json,
-        )
-        for f in features
-    ]
-
-
 def network_result(
     nodes_path: str, edges_path: str, target_crs: str, sha: str = "bench"
 ) -> SimpleNamespace:
