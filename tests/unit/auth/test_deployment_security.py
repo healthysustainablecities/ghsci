@@ -165,3 +165,11 @@ def test_disabled_auth_does_not_reject_dormant_transport_settings() -> None:
     validate_auth_deployment(
         AuthSettings(public_base_url="http://app.example.org"), _smtp()
     )
+
+
+def test_catastrophic_mfa_window_cannot_be_weaker_than_the_admin_window() -> None:
+    with pytest.raises(ValueError, match="catastrophic_recent_mfa_window_s"):
+        _auth(recent_mfa_window_s=300, catastrophic_recent_mfa_window_s=600)
+
+    settings = _auth(recent_mfa_window_s=3600, catastrophic_recent_mfa_window_s=600)
+    assert settings.catastrophic_recent_mfa_window_s == 600

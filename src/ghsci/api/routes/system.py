@@ -17,18 +17,21 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
-from fastapi import APIRouter, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api import maintenance_service
+from ghsci.api.auth_dependencies import require_recent_admin_gate
 from ghsci.api.dependencies import exclusive_maintenance_endpoint, get_db_gate
 from ghsci.api.maintenance_service import StorageUsage
 from ghsci.api.project_db import assert_not_busy
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
+
+_RECENT_ADMIN = Depends(require_recent_admin_gate)
 
 
 def _deployment(request: Request) -> Any:
@@ -96,7 +99,11 @@ def get_storage_usage(request: Request) -> StorageUsage:
     return maintenance_service.storage_usage(_deployment(request))
 
 
-@router.delete("/cache", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/cache",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_RECENT_ADMIN],
+)
 @exclusive_maintenance_endpoint
 async def clear_download_cache(request: Request) -> Response:
     """Clear the cross-project Tier-1 download cache (OSM extracts, population
@@ -120,7 +127,11 @@ async def clear_download_cache(request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.delete("/scratch", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/scratch",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_RECENT_ADMIN],
+)
 @exclusive_maintenance_endpoint
 async def clear_scratch(request: Request) -> Response:
     """Clear temporary/scratch files (orphaned run staging + worker logs). No
@@ -133,7 +144,11 @@ async def clear_scratch(request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.delete("/indicator-results", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/indicator-results",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_RECENT_ADMIN],
+)
 @exclusive_maintenance_endpoint
 async def clear_all_indicator_results(request: Request) -> Response:
     """Delete ALL indicator results across every project (features + config kept).
@@ -161,9 +176,21 @@ async def clear_all_indicator_results(request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
+class FactoryResetRequest(BaseModel):
+    """Server-enforced acknowledgement for the deployment-wide data wipe."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: Literal["DELETE EVERYTHING"]
+
+
+@router.post(
+    "/reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_RECENT_ADMIN],
+)
 @exclusive_maintenance_endpoint
-async def factory_reset(request: Request) -> Response:
+async def factory_reset(body: FactoryResetRequest, request: Request) -> Response:
     """**Online factory reset** — logically reset the running deployment to first-run
     state: purge all global rows (schema + the global DB *file* retained), strictly
     clear the managed filesystem roots (downloads, scratch, staging, artifacts, project
@@ -181,7 +208,11 @@ async def factory_reset(request: Request) -> Response:
 
     The route owns coordination: it holds the **exclusive** maintenance lease for the
     whole operation (new mutations → 503) and phases the DB gate so the minutes-long
-    filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live)."""
+    filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).
+
+    The exact confirmation phrase is validated by this API, not only by the SPA:
+    direct HTTP clients face the same irreversible-action boundary."""
+    del body  # validation is the control; the phrase must never enter logs
     backend = request.app.state.backend
     deployment = _deployment(request)
     gate = get_db_gate(request)

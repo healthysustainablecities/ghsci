@@ -5,9 +5,10 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 
-	// Mounted once, by the admin layout. Not per-panel, because the thing it
-	// refreshes is per-SESSION: two dialogs would be two prompts for one window,
-	// and the second is always redundant.
+	// Mounted once per route surface that can start a challenge: by the admin
+	// layout for its panels, and by the project maintenance page for the global
+	// operations exposed there. Those surfaces never coexist in one route tree,
+	// so there remains exactly one dialog for the session challenge.
 	//
 	// `AlertDialog`, the same primitive `ConfirmDialog` uses, rather than a
 	// second dialog dependency. It is also the right one: this interrupts an

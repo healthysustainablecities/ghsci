@@ -189,7 +189,7 @@ def test_factory_reset_deletes_all_projects_and_clears_fs(
     app.state.deployment = deployment
     response = TestClient(app).post(
         "/api/v1/system/reset",
-        json={"reseed_builtin_examples": False},
+        json={"confirm": "DELETE EVERYTHING"},
     )
     assert response.status_code == 204, response.text
 
@@ -227,7 +227,9 @@ def test_factory_reset_leaves_no_projects_and_re_seeds_nothing(tmp_path: Path) -
         _seed_applied_project(b, tmp_path, codename="alpha")
         app = create_app(b)
         app.state.deployment = dep
-        response = TestClient(app).post("/api/v1/system/reset")
+        response = TestClient(app).post(
+            "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+        )
         assert response.status_code == 204, response.text
         assert b.project_config.list_projects() == []
     finally:
@@ -257,7 +259,9 @@ def test_factory_reset_blocked_by_live_workflow(
     attach_workflow_plane(app, tmp_path)
     open_running_data_preparation(app.state.control_plane, pid)
 
-    response = TestClient(app).post("/api/v1/system/reset")
+    response = TestClient(app).post(
+        "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+    )
     assert response.status_code == 409, response.text
     # The 409 names the workflow rather than claiming "a run is in progress".
     assert "workflow" in response.json()["detail"]

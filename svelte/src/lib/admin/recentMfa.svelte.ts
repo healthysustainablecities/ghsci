@@ -2,8 +2,9 @@ import { api } from '$lib/api/client';
 
 // Re-verification for the recent-MFA window (§4.9).
 //
-// Sensitive admin actions require a recent TOTP verification (an hour by
-// default, `recent_mfa_window_s`), so a walk-away session cannot be used to
+// Sensitive admin actions require a recent TOTP verification. Ordinary admin
+// work uses `recent_mfa_window_s`; global system mutations use the stricter
+// `catastrophic_recent_mfa_window_s`, so a walk-away session cannot be used to
 // take the application over. That is the right rule and it stays. What was
 // missing is the way back: the server refused with `recent_mfa_required` and
 // the only remedy the UI offered was to sign out and sign in again.

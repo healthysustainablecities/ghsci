@@ -28,6 +28,7 @@ from ghsci.api.auth_errors import (
     AuthRequiredProblem,
     NotPermittedProblem,
     ProjectApisUnavailableProblem,
+    RecentMfaRequiredProblem,
 )
 from ghsci.auth.mail import InvitationDelivery, ManualInvitationDelivery
 from ghsci.auth.oauth import OAuthService
@@ -235,6 +236,36 @@ def require_admin_gate(
     if runtime is None:
         return None
     return require_admin(request, runtime, _scheme)
+
+
+AdminGateDep = Annotated[Identity | None, Depends(require_admin_gate)]
+
+
+def require_recent_admin_gate(
+    request: Request,
+    admin: AdminGateDep,
+    runtime: AuthRuntimeDep,
+) -> Identity | None:
+    """Mode-aware step-up gate for catastrophic ``/system`` mutations.
+
+    ``disabled`` retains the legacy deployment behavior. Once authentication is
+    enabled, the inherited :func:`require_admin_gate` establishes a real,
+    TOTP-confirmed administrator and this dependency additionally requires the
+    stricter catastrophic freshness window. Keeping this as a named dependency
+    lets the route-policy structural test prove every sensitive system operation
+    carries it.
+    """
+
+    if admin is None:
+        return None
+    checked = _require_runtime(runtime)
+    if not checked.sessions.has_recent_mfa(
+        admin.session,
+        now=utcnow(),
+        max_age_s=checked.settings.catastrophic_recent_mfa_window_s,
+    ):
+        raise RecentMfaRequiredProblem()
+    return admin
 
 
 def require_session(

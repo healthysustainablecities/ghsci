@@ -170,10 +170,22 @@ class SessionService:
 
     # --- policy questions --------------------------------------------
 
-    def has_recent_mfa(self, session: AuthSession, *, now: datetime) -> bool:
-        """The §4.9 recent-authentication check for sensitive admin ops."""
+    def has_recent_mfa(
+        self,
+        session: AuthSession,
+        *,
+        now: datetime,
+        max_age_s: int | None = None,
+    ) -> bool:
+        """The §4.9 recent-authentication check for sensitive admin ops.
 
+        ``max_age_s`` lets a catastrophic operation demand a tighter window
+        than ordinary administration without minting a second kind of session
+        or duplicating timestamp arithmetic in route dependencies.
+        """
+
+        window = self._recent_mfa if max_age_s is None else timedelta(seconds=max_age_s)
         return (
             session.mfa_verified_at is not None
-            and now - session.mfa_verified_at <= self._recent_mfa
+            and now - session.mfa_verified_at <= window
         )

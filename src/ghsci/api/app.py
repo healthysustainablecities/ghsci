@@ -512,8 +512,9 @@ def create_app(
     workflow_run_scoped = protected + [Depends(require_workflow_run_owner)]
     run_scoped = protected + [Depends(require_run_owner)]
     incident_scoped = protected + [Depends(require_incident_owner)]
-    # /system/* is admin-only (system_admin): factory reset wipes every project.
-    # The mode-aware gate passes through in disabled mode (legacy) and requires
+    # /system/* reads are admin-only (system_admin); each mutation additionally
+    # carries the named system_admin_recent dependency at route level. The
+    # mode-aware base gate passes through in disabled mode (legacy) and requires
     # a confirmed admin once auth is on — always mounted, so it must not 401 a
     # disabled-mode deployment.
     system_protected = [
