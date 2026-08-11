@@ -137,7 +137,7 @@ kept. Legacy body preserved as `_iterate_pixels_legacy` (oracle + fallback).
 perf suite; `nodata_policy="error"` first-pixel determinism test;
 sweep corpus green; measured ≥2× at 20 km recorded in the PR.
 
-**P3 — sample-point vectorized derive (stage-1 emit). [DONE]**
+**P3 — sample-point vectorized derive (stage-1 emit). [DONE — commit 2ba4f50]**
 `SamplePointLoader.derive` walks the network GeoParquet directly (drop
 `_load_network_graph` from this loader; the graph cache still serves
 indicators). Reciprocal rule, exact-multiple distances, bulk interpolate/
@@ -151,7 +151,7 @@ network fixture; `dedup_coincident` / `clip_to_grid_cells` /
 green; Turin-fixture indicator sentinels exact (the three value-parity
 sentinels from the 2026-08-08 optimization discipline).
 
-**P4 — pre-emit threshold (D4).**
+**P4 — pre-emit threshold (D4). [DONE — commit 1a8ecbd]**
 Numpy mirror of `ThresholdFilter` inside the raster path when enabled; same
 for the sample-point origin threshold only if profiling still shows it
 mattering after P3 (it likely doesn't — points are already cheap to skip at
