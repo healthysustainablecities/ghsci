@@ -117,7 +117,7 @@ boundary delta our geodesic-fraction code already handles better.
 
 ## 4. Phases (one PR each, independently revertable)
 
-**P1 — scaffolding + test substrate.**
+**P1 — scaffolding + test substrate. [DONE — commit cca7a8c]**
 `impl_version` in `LoaderSpec` + idempotency key (all loaders default `"1"`,
 no behaviour change); port the bench parity harness into
 `tests/perf_parity/`: micro-raster fixtures (tiny synthetic 4326 GeoTIFFs
@@ -128,7 +128,7 @@ into `tests/perf/` per BENCHMARKS.md.
 *Gate:* full suite green; key change proven inert (same fingerprints for
 `impl_version="1"`).
 
-**P2 — raster vectorized derive (stage-1 emit).**
+**P2 — raster vectorized derive (stage-1 emit). [DONE — commit cca7a8c]**
 `iterate_pixels_vectorized` gains the array-op core from
 `bench/proto_raster.py` (bulk predicates, row-cached geodesic areas, bulk WKB,
 boundary-only geodesic intersections), D6 dispatch, D7 policies. Pydantic emit
@@ -137,7 +137,7 @@ kept. Legacy body preserved as `_iterate_pixels_legacy` (oracle + fallback).
 perf suite; `nodata_policy="error"` first-pixel determinism test;
 sweep corpus green; measured ≥2× at 20 km recorded in the PR.
 
-**P3 — sample-point vectorized derive (stage-1 emit).**
+**P3 — sample-point vectorized derive (stage-1 emit). [DONE]**
 `SamplePointLoader.derive` walks the network GeoParquet directly (drop
 `_load_network_graph` from this loader; the graph cache still serves
 indicators). Reciprocal rule, exact-multiple distances, bulk interpolate/

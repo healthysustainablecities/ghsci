@@ -33,9 +33,9 @@ GHS_TILE = (
 
 LAS_PALMAS_NET = (
     "/Users/rschifan/Desktop/projects/ghsci/data/artifacts/"
-    "9c92613a-1703-4d35-aee8-a8b360d5056f/network/graph/"
-    "951e46d0872ad2934c056792e10ab9dd927f862157e59ed713c3168d5d93307a/"
-    "67dc4015-54da-4feb-a819-14f6925a9931"
+    "1ea2cea0-c603-4df4-9c1e-3e89542d6693/network/graph/"
+    "1dcf69732eb6d9b8a0d059a47ee00374dbacd3c53c86909d73489c2186fb811a/"
+    "f7fd8aaa-af97-41d7-ae76-008ad9191a0f"
 )
 
 
