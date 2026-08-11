@@ -29,12 +29,24 @@ export const PERSISTED_KEYS = [
 
 /** Distinguish the first observation from a real anonymous ↔ user transition.
  * `null` cannot be the sentinel: it is itself the anonymous identity, and using
- * it as both made every null → user login skip the reset. */
+ * it as both made every null → user login skip the reset. A separate flag marks
+ * "nothing observed yet" instead.
+ *
+ * `undefined` means the identity is NOT KNOWN YET — `/me` is still outstanding.
+ * It is ignored entirely rather than treated as anonymous. Every page load
+ * starts there and resolves to the signed-in user a moment later, and reading
+ * that as anonymous → user made a plain reload look like an identity change:
+ * the signed-in user's own project, preferences, panels and query cache were
+ * wiped on every refresh, and the first-run welcome dialog reappeared each time.
+ */
 export class IdentityBoundaryTracker {
-	#previous: string | null | undefined;
+	#previous: string | null = null;
+	#observed = false;
 
-	changed(identity: string | null): boolean {
-		if (this.#previous === undefined) {
+	changed(identity: string | null | undefined): boolean {
+		if (identity === undefined) return false;
+		if (!this.#observed) {
+			this.#observed = true;
 			this.#previous = identity;
 			return false;
 		}

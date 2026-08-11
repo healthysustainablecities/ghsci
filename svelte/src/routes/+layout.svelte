@@ -83,7 +83,11 @@
 	// On any identity change, wipe the previous user's client state and the
 	// query cache so nothing leaks across users on a shared browser.
 	$effect(() => {
-		const id = authStore.user?.id ?? null;
+		// `undefined` while `/me` is outstanding — NOT `null`, which is the
+		// anonymous identity. This effect runs at mount, before hydration
+		// resolves; reporting anonymous there would make every reload look like
+		// an anonymous → user change and wipe the signed-in user's own state.
+		const id = authStore.phase === 'unknown' ? undefined : (authStore.user?.id ?? null);
 		if (identityBoundary.changed(id)) resetAllClientState(queryClient);
 	});
 
