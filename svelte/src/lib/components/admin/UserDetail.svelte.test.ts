@@ -99,6 +99,43 @@ test('unavailable project counts render as unknown, never as zero', async () => 
 	expect(stat(screen, 'Workflow runs')).toBe('7');
 });
 
+test('the storage breakdown says what the total is made of', async () => {
+	// `UserDetailOut.storage` has been on the wire since PR3 and this page was
+	// dropping it: an administrator asking "what is this account holding" got one
+	// number and no way to see what it consisted of.
+	mocks.detail = {
+		user: user(),
+		oauth_providers: [],
+		projects_partial: false,
+		storage: {
+			total_bytes: 3_221_225_472,
+			uploads_bytes: 1_073_741_824,
+			project_data_bytes: 2_147_483_648,
+			artifacts_bytes: 0,
+			measured_at: '2026-08-09T14:32:00Z'
+		}
+	};
+	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+
+	// Anchored on the total, not on 'Uploads': `getByText` is case-insensitive
+	// and the danger zone's copy ends '…data and uploads'.
+	await expect.element(screen.getByText('3.0 GB')).toBeInTheDocument();
+	expect(stat(screen, 'Uploads')).toBe('1.0 GB');
+	expect(stat(screen, 'Project data')).toBe('2.0 GB');
+	// Zero is a MEASURED zero here — the sweep walked this account and found no
+	// artifacts — unlike the em dash that means nobody has walked it.
+	expect(stat(screen, 'Artifacts')).toBe('0 B');
+});
+
+test('an unmeasured account says so rather than showing zero bytes', async () => {
+	// No sweep has run. `0 B` would read as "this account holds nothing", which
+	// is the one conclusion the absence of a measurement cannot support.
+	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+
+	await expect.element(screen.getByText(/Not measured/)).toBeInTheDocument();
+	expect(stat(screen, 'Storage')).toBe('—');
+});
+
 test('the breadcrumb carries the filters the administrator arrived with', async () => {
 	// Back has to return to the view they left, not to an unfiltered page one.
 	resetRoute('http://localhost/admin/users/u-ada?role=admin&q=ada');
