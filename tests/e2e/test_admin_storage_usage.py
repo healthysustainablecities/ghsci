@@ -140,7 +140,9 @@ def test_a_factory_reset_takes_the_measurements_with_it(
     _sweep(admin_client)
     assert _row(admin_client, "admin@example.org")["usage"]["storage_measured_at"]
 
-    reset = admin_client.post("/api/v1/system/reset", json={"confirm": "RESET"})
+    reset = admin_client.post(
+        "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+    )
     assert reset.status_code in (204, 200), reset.text
 
     after = _row(admin_client, "admin@example.org")["usage"]

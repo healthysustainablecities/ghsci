@@ -1877,6 +1877,9 @@ export interface paths {
          *     The route owns coordination: it holds the **exclusive** maintenance lease for the
          *     whole operation (new mutations → 503) and phases the DB gate so the minutes-long
          *     filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).
+         *
+         *     The exact confirmation phrase is validated by this API, not only by the SPA:
+         *     direct HTTP clients face the same irreversible-action boundary.
          */
         post: operations["factory_reset_api_v1_system_reset_post"];
         delete?: never;
@@ -2379,6 +2382,17 @@ export interface components {
             codename: string;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * FactoryResetRequest
+         * @description Server-enforced acknowledgement for the deployment-wide data wipe.
+         */
+        FactoryResetRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: "DELETE EVERYTHING";
         };
         /**
          * FailedStep
@@ -6157,7 +6171,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FactoryResetRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {
@@ -6165,6 +6183,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

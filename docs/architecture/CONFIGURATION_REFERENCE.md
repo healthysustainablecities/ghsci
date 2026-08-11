@@ -502,6 +502,7 @@ section (see the mode table below).
 | `session_idle_ttl_s` / `session_absolute_ttl_s` | `int` | `7d` / `30d` | Members. |
 | `admin_session_idle_ttl_s` / `admin_session_absolute_ttl_s` | `int` | `12h` / `7d` | Administrators, deliberately shorter. |
 | `recent_mfa_window_s` | `int` | `3600` | How recently an admin must have verified TOTP for a sensitive mutation. |
+| `catastrophic_recent_mfa_window_s` | `int` | `600` | Stricter MFA freshness required for every mutating `/system/*` operation. |
 | `invite_ttl_s` | `int` | `7d` | |
 | `public_base_url` | `AnyUrl \| None` | `None` | Canonical HTTP(S) origin, with no path/query/fragment. Required for OAuth or SMTP. Outside loopback it must be HTTPS. |
 | `google_client_id` / `google_client_secret` | `str \| None` | `None` | A provider configured **partially** fails startup rather than half-appearing. |

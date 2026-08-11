@@ -488,7 +488,7 @@ class AuthSettings(BaseModel):
     session_absolute_ttl_s: int = 30 * 24 * 3600
     admin_session_idle_ttl_s: int = 12 * 3600
     admin_session_absolute_ttl_s: int = 7 * 24 * 3600
-    recent_mfa_window_s: int = 60 * 60
+    recent_mfa_window_s: int = Field(default=60 * 60, ge=30)
     """How fresh a password/TOTP verification must be for sensitive admin
     mutations (§4.9).
 
@@ -497,6 +497,23 @@ class AuthSettings(BaseModel):
     ordinary administration session — work through the invite queue, look at
     who owns what, close an account — re-verify several times over, which
     trains the habit of typing a TOTP code at any prompt that asks."""
+
+    catastrophic_recent_mfa_window_s: int = Field(default=10 * 60, ge=30)
+    """Maximum age of MFA for system-wide destructive operations.
+
+    Kept separate from the ordinary administration window: reading and working
+    through the user console can remain usable for an hour, while deleting all
+    projects, results or shared working data requires evidence of the admin's
+    presence within ten minutes.
+    """
+
+    @model_validator(mode="after")
+    def _catastrophic_window_is_not_weaker(self) -> "AuthSettings":
+        if self.catastrophic_recent_mfa_window_s > self.recent_mfa_window_s:
+            raise ValueError(
+                "catastrophic_recent_mfa_window_s must not exceed recent_mfa_window_s"
+            )
+        return self
 
     invite_ttl_s: int = 7 * 24 * 3600
 

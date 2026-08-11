@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -127,6 +127,47 @@ def test_last_active_admin_cannot_be_demoted_or_disabled(
     assert disable.status_code == 409
 
 
+def test_system_mutations_require_the_catastrophic_mfa_window(
+    enforced_admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ordinary admin session stays readable after the tighter system window,
+    but every deployment-wide mutation refuses before touching state."""
+
+    future = datetime.now(UTC) + timedelta(minutes=11)
+    monkeypatch.setattr("ghsci.api.auth_dependencies.utcnow", lambda: future)
+
+    assert enforced_admin_client.get("/api/v1/admin/users").status_code == 200
+    assert enforced_admin_client.get("/api/v1/system/storage").status_code == 200
+    assert enforced_admin_client.delete("/api/v1/system/cache").status_code == 403
+    assert enforced_admin_client.delete("/api/v1/system/scratch").status_code == 403
+    assert (
+        enforced_admin_client.delete("/api/v1/system/indicator-results").status_code
+        == 403
+    )
+    reset = enforced_admin_client.post(
+        "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+    )
+    assert reset.status_code == 403
+    assert reset.json()["code"] == "recent_mfa_required"
+
+
+def test_recent_admin_can_complete_system_mutations(
+    enforced_admin_client: TestClient,
+) -> None:
+    assert enforced_admin_client.delete("/api/v1/system/cache").status_code == 204
+    assert enforced_admin_client.delete("/api/v1/system/scratch").status_code == 204
+    assert (
+        enforced_admin_client.delete("/api/v1/system/indicator-results").status_code
+        == 204
+    )
+    assert (
+        enforced_admin_client.post(
+            "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+        ).status_code
+        == 204
+    )
+
+
 def test_member_cannot_reach_admin_or_system(tmp_path: Path) -> None:
     """A logged-in member (no TOTP, no admin role) is refused the admin and
     system surfaces."""
@@ -152,7 +193,12 @@ def test_member_cannot_reach_admin_or_system(tmp_path: Path) -> None:
         )
         assert login.status_code == 200 and not login.json()["mfa_required"]
         assert client.get("/api/v1/admin/users").status_code == 403
-        assert client.post("/api/v1/system/reset", json={}).status_code == 403
+        assert (
+            client.post(
+                "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+            ).status_code
+            == 403
+        )
     store.close()
 
 

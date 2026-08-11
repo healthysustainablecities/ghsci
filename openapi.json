@@ -3953,11 +3953,31 @@
           "system"
         ],
         "summary": "Factory Reset",
-        "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage). Physical deletion of the global DB file is the separate\noffline command.\n\nNothing is re-seeded. Templates are packaged code rather than project rows, so a\nreset deployment offers the same catalog it always did \u2014 there is no fixture to\nrestore, and no unowned row to recreate.\n\n``204`` on success; ``409`` if any workflow is live; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).",
+        "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage). Physical deletion of the global DB file is the separate\noffline command.\n\nNothing is re-seeded. Templates are packaged code rather than project rows, so a\nreset deployment offers the same catalog it always did \u2014 there is no fixture to\nrestore, and no unowned row to recreate.\n\n``204`` on success; ``409`` if any workflow is live; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).\n\nThe exact confirmation phrase is validated by this API, not only by the SPA:\ndirect HTTP clients face the same irreversible-action boundary.",
         "operationId": "factory_reset_api_v1_system_reset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactoryResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5272,6 +5292,22 @@
         ],
         "title": "DraftBody",
         "description": "Permissive validation for ``PUT \u2026/draft``. The draft is a\nwork-in-progress, possibly-incomplete config (see\n``04_CONFIGURATION_MANAGEMENT.md`` \"Draft vs snapshot\"), so the\nonly hard requirement is the identity needed for the ``projects``\nrow; every other section is optional and passes through via\n``extra=\"allow\"``. Full ``ProjectConfig`` validation is deferred\nto apply."
+      },
+      "FactoryResetRequest": {
+        "properties": {
+          "confirm": {
+            "type": "string",
+            "const": "DELETE EVERYTHING",
+            "title": "Confirm"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirm"
+        ],
+        "title": "FactoryResetRequest",
+        "description": "Server-enforced acknowledgement for the deployment-wide data wipe."
       },
       "FailedStep": {
         "properties": {

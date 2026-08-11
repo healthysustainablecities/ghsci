@@ -90,6 +90,18 @@ class NotPermittedProblem(ProblemError):
     problem_detail = "This action requires administrator privileges."
 
 
+class RecentMfaRequiredProblem(ProblemError):
+    """A valid administrator session whose assurance is too old for the action."""
+
+    http_status = 403
+    problem_code = "recent_mfa_required"
+    problem_title = "Recent authentication required"
+    problem_detail = (
+        "This administrative action requires recent authentication; verify "
+        "your authenticator again and retry."
+    )
+
+
 class TotpAlreadyEnrolledProblem(ProblemError):
     http_status = 409
     problem_code = "totp_already_enrolled"

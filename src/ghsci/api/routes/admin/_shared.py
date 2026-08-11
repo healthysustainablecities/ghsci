@@ -15,7 +15,11 @@ from typing import Any
 from fastapi import Request, Response
 
 from ghsci.api.auth_dependencies import AuthRuntime, Identity, get_auth_runtime
-from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
+from ghsci.api.auth_errors import (
+    NO_STORE,
+    AuthUnavailableProblem,
+    RecentMfaRequiredProblem,
+)
 from ghsci.api.errors import ProblemError
 from ghsci.api.pagination import InvalidCursorError
 from ghsci.auth.audit import audit
@@ -70,16 +74,6 @@ class InviteNotFoundProblem(ProblemError):
     http_status = 404
     problem_code = "invite_not_found"
     problem_title = "Invite not found"
-
-
-class RecentMfaRequiredProblem(ProblemError):
-    http_status = 403
-    problem_code = "recent_mfa_required"
-    problem_title = "Recent authentication required"
-    problem_detail = (
-        "This administrative action requires recent authentication; verify "
-        "your authenticator again and retry."
-    )
 
 
 # --- guards ----------------------------------------------------------

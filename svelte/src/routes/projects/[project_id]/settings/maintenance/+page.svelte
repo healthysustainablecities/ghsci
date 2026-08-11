@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
 	import { api } from '$lib/api/client';
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
@@ -8,6 +9,7 @@
 	import type { components } from '$lib/api/schema';
 	import { problemMessage } from '$lib/api/submit';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
+	import RecentMfaDialog from '$lib/components/admin/RecentMfaDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -110,7 +112,7 @@
 				'Removes all cached OSM extracts, population rasters, GTFS and geocoding downloads shared across projects. The next apply re-downloads them. This cannot be undone.',
 			confirmLabel: 'Clear downloads',
 			run: async () => {
-				const { error } = await api.DELETE('/api/v1/system/cache');
+				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/cache'));
 				if (error) throw new Error(problemMessage(error, 'Could not clear downloads.'));
 				notice = 'Downloaded sources cleared — the next apply will re-download fresh data.';
 			}
@@ -124,7 +126,7 @@
 				'Removes orphaned run-staging directories and worker logs. No project data is affected.',
 			confirmLabel: 'Clear temp files',
 			run: async () => {
-				const { error } = await api.DELETE('/api/v1/system/scratch');
+				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/scratch'));
 				if (error) throw new Error(problemMessage(error, 'Could not clear temporary files.'));
 				notice = 'Temporary files cleared.';
 			}
@@ -183,7 +185,7 @@
 			confirmLabel: 'Delete all results',
 			requireText: 'DELETE ALL RESULTS',
 			run: async () => {
-				const { error } = await api.DELETE('/api/v1/system/indicator-results');
+				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/indicator-results'));
 				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicatorsAll() });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layersAll() });
@@ -223,7 +225,11 @@
 			confirmLabel: 'Delete everything',
 			requireText: 'DELETE EVERYTHING',
 			run: async () => {
-				const { error } = await api.POST('/api/v1/system/reset');
+				const { error } = await withRecentMfa(() =>
+					api.POST('/api/v1/system/reset', {
+						body: { confirm: 'DELETE EVERYTHING' }
+					})
+				);
 				if (error) throw new Error(problemMessage(error, 'Could not complete the factory reset.'));
 				if (projectStore.id) projectStore.close();
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
@@ -561,3 +567,7 @@
 		onconfirm={() => pending && run(pending)}
 	/>
 {/if}
+
+<!-- This route is outside /admin, so it owns the one dialog that resolves the
+	 stricter step-up challenge for its deployment-wide maintenance actions. -->
+<RecentMfaDialog />

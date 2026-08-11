@@ -206,3 +206,9 @@ def test_recent_mfa_window(store: AuthStore) -> None:
         assert resolved is not None
         assert service.has_recent_mfa(resolved[0], now=_T0 + timedelta(minutes=10))
         assert not service.has_recent_mfa(resolved[0], now=_T0 + timedelta(minutes=20))
+        assert service.has_recent_mfa(
+            resolved[0], now=_T0 + timedelta(minutes=9), max_age_s=600
+        )
+        assert not service.has_recent_mfa(
+            resolved[0], now=_T0 + timedelta(minutes=11), max_age_s=600
+        )

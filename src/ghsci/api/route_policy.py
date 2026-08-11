@@ -43,6 +43,8 @@ class RoutePolicy(Enum):
     INDIRECT_OWNER = "indirect_owner"
     #: Administrator; the /system surface (factory reset et al.).
     SYSTEM_ADMIN = "system_admin"
+    #: Administrator with MFA inside the catastrophic-action freshness window.
+    SYSTEM_ADMIN_RECENT = "system_admin_recent"
     #: Pre-auth behaviour, awaiting phase 2 reclassification. Must not survive
     #: the phase 2 gate.
     LEGACY_PUBLIC = "legacy_public"
@@ -82,6 +84,7 @@ POLICY_DEPENDENCIES: Final[dict[RoutePolicy, frozenset[str]]] = {
         }
     ),
     RoutePolicy.SYSTEM_ADMIN: frozenset({"require_admin_gate"}),
+    RoutePolicy.SYSTEM_ADMIN_RECENT: frozenset({"require_recent_admin_gate"}),
 }
 
 #: All session-gate names — a PUBLIC/LEGACY_PUBLIC route must carry none.
@@ -223,10 +226,14 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/runs/{run_id}/diagnostics", RoutePolicy.INDIRECT_OWNER),
     ("GET", "/api/v1/runs/{run_id}/incidents", RoutePolicy.INDIRECT_OWNER),
     ("GET", "/api/v1/system/admission", RoutePolicy.SYSTEM_ADMIN),
-    ("DELETE", "/api/v1/system/cache", RoutePolicy.SYSTEM_ADMIN),
-    ("DELETE", "/api/v1/system/indicator-results", RoutePolicy.SYSTEM_ADMIN),
-    ("POST", "/api/v1/system/reset", RoutePolicy.SYSTEM_ADMIN),
-    ("DELETE", "/api/v1/system/scratch", RoutePolicy.SYSTEM_ADMIN),
+    ("DELETE", "/api/v1/system/cache", RoutePolicy.SYSTEM_ADMIN_RECENT),
+    (
+        "DELETE",
+        "/api/v1/system/indicator-results",
+        RoutePolicy.SYSTEM_ADMIN_RECENT,
+    ),
+    ("POST", "/api/v1/system/reset", RoutePolicy.SYSTEM_ADMIN_RECENT),
+    ("DELETE", "/api/v1/system/scratch", RoutePolicy.SYSTEM_ADMIN_RECENT),
     ("GET", "/api/v1/system/storage", RoutePolicy.SYSTEM_ADMIN),
     ("POST", "/api/v1/uploads", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/uploads/profiles", RoutePolicy.AUTHENTICATED),
