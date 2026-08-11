@@ -35,9 +35,14 @@ class MigrationChecksumMismatch(MigrationError):
       performs the additive change you intended. Never edit the applied file.
     * **You edited a baseline before release**, which is how schema changes are
       made in this project (§ final-state baselines). The local database is
-      simply behind. ``make rebaseline`` reconciles it — verifying the schema
-      against what the files now produce, and refusing outright if a table it
-      would rebuild holds rows.
+      simply behind. ``make rebaseline REBASELINE_ARGS=--apply`` reconciles it —
+      verifying the schema against what the files now produce, and refusing
+      outright if a table it would rebuild holds rows.
+
+    The message names the APPLYING form deliberately. Bare ``make rebaseline``
+    reports and writes nothing, so an operator who follows the advice literally
+    sees the drift described back to them and the process still refuses to
+    start — which reads as the recovery being broken rather than not yet run.
     """
 
     def __init__(
@@ -51,8 +56,10 @@ class MigrationChecksumMismatch(MigrationError):
             f"checksum drift on already-applied migration {migration_id!r}: "
             f"applied={applied_checksum} file={file_checksum}. "
             "If this migration has shipped, author a new numbered one. "
-            "If you edited a pre-release baseline, run `make rebaseline` "
-            "(reports first; refuses to rebuild a table that holds rows)."
+            "If you edited a pre-release baseline, run "
+            "`make rebaseline REBASELINE_ARGS=--apply` to reconcile this "
+            "database (it refuses to rebuild any table that holds rows; drop "
+            "the argument to see the report first)."
         )
         self.migration_id = migration_id
         self.applied_checksum = applied_checksum
