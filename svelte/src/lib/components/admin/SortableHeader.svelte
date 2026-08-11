@@ -31,17 +31,24 @@
 <th
 	scope="col"
 	aria-sort={active ? direction : undefined}
-	class="px-3 py-2 font-medium {numeric ? 'text-right' : 'text-left'} {className}"
+	class="px-2.5 py-2 text-[11px] font-semibold tracking-wide whitespace-nowrap uppercase {numeric
+		? 'text-right'
+		: 'text-left'} {className}"
 >
 	<button
 		type="button"
-		class="hover:text-foreground focus-visible:ring-ring/50 inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-2"
+		class="hover:text-foreground focus-visible:ring-ring/50 inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-2 {active
+			? 'text-foreground'
+			: ''} {numeric ? 'flex-row-reverse' : ''}"
 		aria-label={`Sort by ${label}, ${nextOrder}`}
 		onclick={() => onsort(token)}
 	>
 		{label}
-		<span aria-hidden="true" class={active ? '' : 'opacity-0'}>
-			{order === 'asc' ? '↑' : '↓'}
+		<!-- The caret holds its space when inactive (`opacity-0`, not hidden) so
+		     nothing reflows on sort — and it sits on the INSIDE edge of a numeric
+		     column, between the label and the digits it orders. -->
+		<span aria-hidden="true" class="text-[10px] {active ? '' : 'opacity-0'}">
+			{order === 'asc' ? '▲' : '▼'}
 		</span>
 	</button>
 </th>

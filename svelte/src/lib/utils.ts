@@ -43,6 +43,20 @@ export function formatDate(value: string | null | undefined): string {
 		: '—';
 }
 
+/** The TIME of day alone, to sit under a {@link formatDate} in a table cell.
+ *
+ *  A timestamp column is otherwise as wide as "9 Aug 2026, 14:32"; stacked, it
+ *  is only as wide as its date, and the second line is free because the row is
+ *  already two lines tall for the account cell. Returns `''` — not `—` — for a
+ *  missing value, so the caller renders one dash rather than a dash above a
+ *  dash. Same parsing rules as {@link formatDateTime}. */
+export function formatTime(value: string | null | undefined): string {
+	const parsed = value == null ? null : new Date(value);
+	return parsed && !Number.isNaN(parsed.getTime())
+		? parsed.toLocaleTimeString(undefined, { timeStyle: 'short' })
+		: '';
+}
+
 /** A CALENDAR date (`1975-01-01`) — not an instant, and that is the whole point.
  *  `new Date('1975-01-01')` parses as UTC midnight, which renders as the
  *  PREVIOUS day everywhere west of Greenwich. Built as a local date instead. */

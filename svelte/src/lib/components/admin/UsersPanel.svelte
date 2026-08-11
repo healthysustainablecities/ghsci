@@ -1,5 +1,22 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import {
+		Ban,
+		ChevronRight,
+		Ellipsis,
+		HardDrive,
+		LoaderCircle,
+		MailWarning,
+		Power,
+		ShieldAlert,
+		ShieldCheck,
+		ShieldMinus,
+		ShieldPlus,
+		Trash2,
+		TriangleAlert,
+		User,
+		X
+	} from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
@@ -7,9 +24,12 @@
 		COLUMNS,
 		DEFAULT_ORDER,
 		PER_PAGE_CHOICES,
+		RESPONSIVE,
+		SORT_LABELS,
 		STATUS_LABELS,
+		roleLabel,
+		roleTitle,
 		clampPage,
-		displayStatus,
 		matches,
 		nextUrl,
 		pageCount,
@@ -21,16 +41,24 @@
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { authStore } from '$lib/stores/auth.svelte';
+	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
+	import {
+		DropdownMenu,
+		DropdownMenuContent,
+		DropdownMenuItem,
+		DropdownMenuTrigger
+	} from '$lib/components/ui/dropdown-menu';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { Input } from '$lib/components/ui/input';
 	import { Select } from '$lib/components/ui/select';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { formatBytes, formatDateTime } from '$lib/utils';
+	import { formatBytes, formatDate, formatDateTime, formatTime } from '$lib/utils';
 	import SortableHeader from '$lib/components/admin/SortableHeader.svelte';
 	import UserDeletionProgress from '$lib/components/admin/UserDeletionProgress.svelte';
-	import UserProjects from '$lib/components/admin/UserProjects.svelte';
+	import UserRowDetail from '$lib/components/admin/UserRowDetail.svelte';
+	import UserStatusBadge from '$lib/components/admin/UserStatusBadge.svelte';
 	import UserSummaryCards from '$lib/components/admin/UserSummaryCards.svelte';
 
 	// Users, and the four things an administrator does to them: enable/disable,
@@ -188,7 +216,7 @@
 	let announcement = $state('');
 	$effect(() => {
 		const text = loaded
-			? `${filtered.length} of ${rows.length} users, showing ${first} to ${last}, sorted by ${sortColumn?.label ?? ''}, ${params.order === 'asc' ? 'ascending' : 'descending'}`
+			? `${filtered.length} of ${rows.length} users, showing ${first} to ${last}, sorted by ${SORT_LABELS[params.sort] ?? ''}, ${params.order === 'asc' ? 'ascending' : 'descending'}`
 			: '';
 		const timer = setTimeout(() => (announcement = text), 500);
 		return () => clearTimeout(timer);
@@ -308,7 +336,11 @@
 	}
 </script>
 
-<section class="space-y-4">
+<!-- `@container`: the column thresholds in COLUMNS are measured against THIS
+	 box, not the window. Declared here rather than in the route layout so the
+	 panel carries its own query context and behaves the same wherever it is
+	 mounted — including in the component tests, which render it directly. -->
+<section class="@container space-y-4">
 	<div class="flex items-baseline justify-between">
 		<h2 class="text-lg font-medium">Users</h2>
 		<span class="text-muted-foreground text-xs">
@@ -415,37 +447,50 @@
 		</Button>
 	</div>
 
-	<div class="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
-		<span>
+	<!-- One status strip rather than two stacked rows: the sweep readout and the
+	     hidden-column sort notice are both ambient metadata about the table below,
+	     and each on its own line pushed the table another 20px down the page. -->
+	<div class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+		<span class="inline-flex items-center gap-1.5">
 			{#if sweep?.running}
+				<LoaderCircle class="text-busy-foreground size-3.5 animate-spin" aria-hidden="true" />
 				Measuring storage… {sweep.accounts_done} of {sweep.accounts_total} accounts
 			{:else if measuredAt}
+				<HardDrive class="size-3.5" aria-hidden="true" />
 				Storage measured {formatDateTime(measuredAt)}
 			{:else}
+				<HardDrive class="size-3.5" aria-hidden="true" />
 				Storage not measured yet
 			{/if}
 		</span>
 		<!-- "all", because there is one deployment-wide sweep and no per-account
 			 measure: a row-level "Measure" would lie about its scope. -->
-		<Button variant="ghost" size="sm" disabled={sweep?.running} onclick={startSweep}>
+		<Button variant="ghost" size="xs" disabled={sweep?.running} onclick={startSweep}>
 			{measuredAt ? 'Refresh all' : 'Measure all'}
 		</Button>
 		{#if sweep?.error}
-			<span class="text-destructive">{sweep.error}</span>
+			<span class="text-destructive inline-flex items-center gap-1.5">
+				<TriangleAlert class="size-3.5" aria-hidden="true" />
+				{sweep.error}
+			</span>
+		{/if}
+
+		{#if sortHidden}
+			<!-- The sorted column is off-screen at this width, so the order would
+			     otherwise look arbitrary with no visible control to change it. -->
+			<Badge variant="secondary" class="ms-auto gap-1.5 py-1">
+				Sorted by {SORT_LABELS[params.sort]}
+				<button
+					type="button"
+					class="hover:text-foreground -me-0.5 rounded-sm"
+					aria-label="Clear sort"
+					onclick={() => void navigate({ sort: 'joined', order: DEFAULT_ORDER })}
+				>
+					<X class="size-3" aria-hidden="true" />
+				</button>
+			</Badge>
 		{/if}
 	</div>
-
-	{#if sortHidden}
-		<div class="text-muted-foreground flex items-center gap-2 text-xs">
-			Sorted by {sortColumn?.label}
-			<button
-				class="underline"
-				onclick={() => void navigate({ sort: 'joined', order: DEFAULT_ORDER })}
-			>
-				Clear sort
-			</button>
-		</div>
-	{/if}
 
 	{#if projectsPartial && !truncated}
 		<InlineMessage
@@ -467,7 +512,7 @@
 	     focus stop announce itself rather than being a silent tab target. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
-		class="overflow-x-auto rounded-md border"
+		class="overflow-x-auto rounded-lg border"
 		tabindex="0"
 		role="region"
 		aria-label="Users table"
@@ -476,7 +521,7 @@
 			<caption class="sr-only">
 				Users{filtering ? ', filtered' : ''} — {filtered.length} of {rows.length} accounts
 			</caption>
-			<thead class="bg-muted text-muted-foreground">
+			<thead class="bg-muted/50 text-muted-foreground border-b">
 				<tr>
 					{#each COLUMNS as column (column.key)}
 						{#if column.sortable}
@@ -490,7 +535,14 @@
 								{onsort}
 							/>
 						{:else}
-							<th scope="col" class="px-3 py-2 text-right font-medium">{column.label}</th>
+							<!-- `sr-only` label, not an empty header: a column header with no
+							     accessible name leaves every cell under it unlabelled. -->
+							<th
+								scope="col"
+								class="px-2.5 py-2 text-right text-[11px] font-semibold tracking-wide uppercase"
+							>
+								<span class={column.key === 'expand' ? 'sr-only' : ''}>{column.label}</span>
+							</th>
 						{/if}
 					{/each}
 				</tr>
@@ -500,13 +552,15 @@
 					{#each [0, 1, 2, 3, 4] as index (index)}
 						<tr class="border-t">
 							{#each COLUMNS as column (column.key)}
-								<td class="px-3 py-2 {column.responsive ?? ''}"><Skeleton class="h-4 w-full" /></td>
+								<td class="px-2.5 py-2.5 {column.responsive ?? ''}">
+									<Skeleton class="h-4 w-full" />
+								</td>
 							{/each}
 						</tr>
 					{/each}
 				{:else if visible.length === 0}
 					<tr class="border-t">
-						<td class="text-muted-foreground px-3 py-8 text-center" colspan={COLUMNS.length}>
+						<td class="text-muted-foreground px-3 py-10 text-center" colspan={COLUMNS.length}>
 							{#if filtering}
 								No users match those filters.
 								<button
@@ -523,54 +577,101 @@
 				{:else}
 					{#each visible as user (user.id)}
 						{@const isSelf = user.id === authStore.user?.id}
-						{@const state = displayStatus(user)}
-						<tr class="border-t">
-							<th scope="row" class="px-3 py-2 text-left font-normal">
-								<!-- Carries the current query string so Back from the detail
-									 page returns to THIS view, not to an unfiltered page one. -->
-								<a class="hover:underline" href={`/admin/users/${user.id}${page.url.search}`}>
-									{user.email}
-								</a>
-								{#if isSelf}
-									<span class="text-muted-foreground ml-1 text-xs">(you)</span>
-								{/if}
+						{@const isAdmin = user.role === 'admin'}
+						{@const unenrolled = isAdmin && !user.totp_confirmed}
+						<tr class="hover:bg-muted/40 border-t transition-colors">
+							<!-- A disclosure, not an action: it reveals a row in place, so it
+								 stays visible with its `aria-expanded`/`aria-controls` pair
+								 rather than hiding inside the actions menu — and it sits in
+								 front of the row it opens. `w-px` keeps the column at the width
+								 of its control instead of taking a share of the table. -->
+							<td class="w-px py-2 pr-1 pl-2">
+								<!-- Never disabled. It no longer reveals only projects: an account
+									 that owns nothing still has activity, storage and identity to
+									 show, so there is no state in which there is nothing behind it. -->
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									class="text-muted-foreground"
+									aria-expanded={expanded === user.id}
+									aria-controls={`detail-${user.id}`}
+									title="Show details"
+									onclick={() => (expanded = expanded === user.id ? null : user.id)}
+								>
+									<ChevronRight
+										class="transition-transform {expanded === user.id ? 'rotate-90' : ''}"
+										aria-hidden="true"
+									/>
+									<span class="sr-only">Details</span>
+								</Button>
+							</td>
+							<th scope="row" class="px-2.5 py-2 text-left font-normal">
+								<div class="flex items-center gap-1.5">
+									<!-- Carries the current query string so Back from the detail
+										 page returns to THIS view, not to an unfiltered page one. -->
+									<a
+										class="hover:text-primary max-w-[22ch] truncate hover:underline"
+										href={`/admin/users/${user.id}${page.url.search}`}
+										title={user.email}
+									>
+										{user.email}
+									</a>
+									{#if !user.email_verified}
+										<!-- An icon rather than a third line of text: it applies to
+											 a minority of rows, and a line every row has to reserve
+											 space for is what made this table three lines tall. -->
+										<MailWarning
+											class="text-attention-foreground size-3.5 shrink-0"
+											aria-hidden="true"
+										/>
+										<span class="sr-only">unverified email</span>
+									{/if}
+									{#if isSelf}
+										<span class="text-muted-foreground shrink-0 text-xs">(you)</span>
+									{/if}
+								</div>
 								{#if user.display_name}
-									<div class="text-muted-foreground text-xs">{user.display_name}</div>
-								{/if}
-								{#if !user.email_verified}
-									<div class="text-muted-foreground text-xs">unverified email</div>
+									<div class="text-muted-foreground max-w-[24ch] truncate text-xs">
+										{user.display_name}
+									</div>
 								{/if}
 							</th>
-							<td class="px-3 py-2">
-								<span class="capitalize">{user.role}</span>
-								{#if user.role === 'admin' && !user.totp_confirmed}
-									<!-- Not decoration. An administrator without confirmed TOTP is
-										 refused by `require_admin` on every admin route, so this row
-										 looks like a working administrator and is not one. -->
-									<span class="text-destructive ml-1 text-xs">no TOTP</span>
-								{/if}
-							</td>
-							<td class="px-3 py-2">
-								<!-- A bordered pill, not muted text: `text-muted-foreground` is the
-									 token for de-emphasised metadata everywhere else, which would
-									 make the one status carrying a decision the least legible
-									 thing in the row. -->
-								<span
-									class="inline-block rounded-full border px-2 py-0.5 text-xs {state === 'active'
-										? ''
-										: 'border-destructive/40 text-destructive'}"
-								>
-									{STATUS_LABELS[state] ?? state}
+							<!-- Icon alone. Two roles, one of which is on nearly every row, so
+								 the word was a column's worth of width spent restating the
+								 shield. The name still reaches assistive tech (`sr-only`) and a
+								 pointer (`title`) — the icon is the only thing that got shorter.
+								 The header above it still reads "Role". -->
+							<td class="w-px px-2.5 py-2 whitespace-nowrap">
+								<!-- The `title` sits on the WRAPPER, not the icon: `title` as an
+									 attribute of an <svg> is not a tooltip — SVG wants a <title>
+									 child — so on the lucide component it would render and do
+									 nothing. -->
+								<span class="inline-flex" title={roleTitle(user)}>
+									{#if unenrolled}
+										<!-- Not decoration. An administrator without confirmed TOTP is
+											 refused by `require_admin` on every admin route, so this row
+											 looks like a working administrator and is not one. -->
+										<ShieldAlert class="text-destructive size-4" aria-hidden="true" />
+									{:else if isAdmin}
+										<ShieldCheck class="size-4" aria-hidden="true" />
+									{:else}
+										<User class="text-muted-foreground size-4" aria-hidden="true" />
+									{/if}
+									<span class="sr-only">{roleLabel(user)}</span>
 								</span>
 							</td>
-							<td class="px-3 py-2 text-right tabular-nums {COLUMNS[3].responsive}">
+							<td class="px-2.5 py-2 whitespace-nowrap">
+								<!-- A badge on a semantic token, not muted text:
+									 `text-muted-foreground` marks de-emphasised metadata
+									 everywhere else, which would make the one value carrying a
+									 decision the least legible thing in the row. -->
+								<UserStatusBadge {user} />
+							</td>
+							<td class="px-2.5 py-2 text-right tabular-nums {RESPONSIVE.projects}">
 								{user.usage.projects_owned ?? '—'}
 							</td>
-							<td class="px-3 py-2 text-right tabular-nums {COLUMNS[4].responsive}">
-								{user.usage.workflow_runs ?? '—'}
-							</td>
 							<td
-								class="px-3 py-2 text-right tabular-nums {COLUMNS[5].responsive}"
+								class="px-2.5 py-2 text-right whitespace-nowrap tabular-nums {RESPONSIVE.storage}"
 								title={user.usage.storage_measured_at
 									? `Measured ${formatDateTime(user.usage.storage_measured_at)}`
 									: 'Not measured'}
@@ -580,67 +681,85 @@
 									 than an absent one. -->
 								{user.usage.storage_bytes === null ? '—' : formatBytes(user.usage.storage_bytes)}
 							</td>
-							<td class="text-muted-foreground px-3 py-2 {COLUMNS[6].responsive}">
-								{formatDateTime(user.last_login_at)}
-							</td>
+							<!-- Date over time, not "9 Aug 2026, 14:32" on one line: the column
+								 becomes as narrow as its date, and the second line costs nothing
+								 because the account cell already makes the row two lines tall. -->
 							<td
-								class="text-muted-foreground px-3 py-2 {COLUMNS[7].responsive}"
-								title="Runs on projects that still exist. Deleting a project removes its run history."
+								class="text-muted-foreground px-2.5 py-2 whitespace-nowrap {RESPONSIVE.last_login}"
+								title={formatDateTime(user.last_login_at)}
 							>
-								{formatDateTime(user.usage.last_run_at)}
+								<span class="flex flex-col leading-tight">
+									<span>{formatDate(user.last_login_at)}</span>
+									{#if user.last_login_at}
+										<span class="text-[11px] opacity-80">{formatTime(user.last_login_at)}</span>
+									{/if}
+								</span>
 							</td>
-							<td class="text-muted-foreground px-3 py-2 {COLUMNS[8].responsive}">
-								{formatDateTime(user.created_at)}
-							</td>
-							<td class="px-3 py-2">
-								<div class="flex justify-end gap-1">
-									<Button
-										variant="ghost"
-										size="sm"
-										class="text-muted-foreground"
-										aria-expanded={expanded === user.id}
-										aria-controls={`projects-${user.id}`}
-										onclick={() => (expanded = expanded === user.id ? null : user.id)}
-									>
-										Projects
-									</Button>
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={busy === user.id || isSelf}
-										onclick={() =>
-											patch(user, { status: user.status === 'active' ? 'disabled' : 'active' })}
-									>
-										{user.status === 'active' ? 'Disable' : 'Enable'}
-									</Button>
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={busy === user.id || isSelf}
-										onclick={() =>
-											patch(user, { role: user.role === 'admin' ? 'member' : 'admin' })}
-									>
-										{user.role === 'admin' ? 'Demote' : 'Promote'}
-									</Button>
-									<Button
-										variant="ghost"
-										size="sm"
-										class="text-muted-foreground hover:text-destructive"
-										disabled={busy === user.id || isSelf}
-										onclick={() => askDelete(user)}
-									>
-										Delete
-									</Button>
+							<!-- `w-px`, like the disclosure: the actions column takes the width
+								 of its control, and the slack goes to Account, which is the column
+								 that actually has something long to show. -->
+							<td class="w-px py-2 pr-2 pl-1">
+								<div class="flex justify-end gap-0.5">
+									<!-- The three mutations behind one menu. Four side-by-side text
+										 buttons were ~340px of the row's width — they squeezed every
+										 other column until it wrapped, which is the whole reason the
+										 table was unreadable. -->
+									<DropdownMenu>
+										<DropdownMenuTrigger
+											class="text-muted-foreground"
+											aria-label={`Actions for ${user.email}`}
+										>
+											<Ellipsis aria-hidden="true" />
+										</DropdownMenuTrigger>
+										<DropdownMenuContent>
+											<DropdownMenuItem
+												disabled={busy === user.id || isSelf}
+												onSelect={() =>
+													patch(user, { status: user.status === 'active' ? 'disabled' : 'active' })}
+											>
+												{#if user.status === 'active'}
+													<Ban aria-hidden="true" />
+													Disable
+												{:else}
+													<Power aria-hidden="true" />
+													Enable
+												{/if}
+											</DropdownMenuItem>
+											<DropdownMenuItem
+												disabled={busy === user.id || isSelf}
+												onSelect={() => patch(user, { role: isAdmin ? 'member' : 'admin' })}
+											>
+												{#if isAdmin}
+													<ShieldMinus aria-hidden="true" />
+													Demote
+												{:else}
+													<ShieldPlus aria-hidden="true" />
+													Promote
+												{/if}
+											</DropdownMenuItem>
+											<DropdownMenuItem
+												variant="destructive"
+												disabled={busy === user.id || isSelf}
+												onSelect={() => askDelete(user)}
+											>
+												<Trash2 aria-hidden="true" />
+												Delete
+											</DropdownMenuItem>
+										</DropdownMenuContent>
+									</DropdownMenu>
 								</div>
 							</td>
 						</tr>
 						{#if expanded === user.id}
 							<tr class="bg-muted/30 border-t">
 								<td colspan={COLUMNS.length} class="px-3 py-3">
-									<div id={`projects-${user.id}`} tabindex="-1">
-										<UserProjects
-											userId={user.id}
-											email={user.email}
+									<div id={`detail-${user.id}`} tabindex="-1">
+										<!-- Transfer candidates come from the UNFILTERED set: deriving
+											 them from the current page would silently shrink the list of
+											 people a project can be handed to down to whoever is on
+											 screen. -->
+										<UserRowDetail
+											{user}
 											candidates={rows.filter((u) => u.id !== user.id && u.status === 'active')}
 										/>
 									</div>

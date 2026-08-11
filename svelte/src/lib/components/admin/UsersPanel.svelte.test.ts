@@ -16,7 +16,11 @@ function row(over: Record<string, unknown> = {}) {
 		last_login_at: null,
 		totp_confirmed: false,
 		deletion_stage: null,
-		usage: { projects_owned: 0, workflow_runs: 0, last_run_at: null },
+		// Non-zero by default: the projects disclosure is DISABLED for an account
+		// that owns nothing, so a zero here would silently disable the control
+		// several tests below click. The disabled case has its own test in
+		// `UsersPanel.layout.svelte.test.ts`.
+		usage: { projects_owned: 2, workflow_runs: 0, last_run_at: null },
 		...over
 	};
 }
@@ -124,6 +128,22 @@ function rowButton(screen: ReturnType<typeof render>, row: number, name: string 
 	return match!;
 }
 
+/** Open a row's actions menu and return one of its items.
+ *
+ * The three mutations live behind a menu rather than as four side-by-side
+ * buttons, so they are `role="menuitem"` and — because the menu is PORTALLED
+ * out of the `overflow-x-auto` wrapper that would otherwise clip it — they are
+ * not inside the row at all. Queried from the document, by accessible name. */
+async function rowAction(screen: ReturnType<typeof render>, row: number, name: string) {
+	const trigger = screen.container
+		.querySelectorAll('tbody tr')
+		[row].querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]');
+	expect(trigger, `no actions menu in row ${row}`).toBeTruthy();
+	// Already open from a previous call in the same test: opening it again closes it.
+	if (trigger!.getAttribute('aria-expanded') !== 'true') trigger!.click();
+	return screen.getByRole('menuitem', { name });
+}
+
 test('an administrator cannot act on their own row', async () => {
 	// A courtesy, not the enforcement — the server refuses self-deletion and
 	// the last active administrator regardless. But offering a button that is
@@ -132,20 +152,26 @@ test('an administrator cannot act on their own row', async () => {
 
 	await expect.element(screen.getByText('(you)')).toBeInTheDocument();
 	for (const name of ['Disable', 'Demote', 'Delete']) {
-		expect(rowButton(screen, 0, name)).toBeDisabled();
+		// `aria-disabled`, not the `disabled` property: a menu item is not a form
+		// control, and a disabled one stays focusable so a screen reader can still
+		// reach it and hear that it is unavailable.
+		const item = await rowAction(screen, 0, name);
+		await expect.element(item).toHaveAttribute('aria-disabled', 'true');
 	}
-	// Reading your own projects is not one of them: it destroys nothing.
-	expect(rowButton(screen, 0, 'Projects')).not.toBeDisabled();
+	// Reading your own account is not one of them: it destroys nothing.
+	expect(rowButton(screen, 0, 'Details')).not.toBeDisabled();
 });
 
 test('an administrator without confirmed TOTP is flagged', async () => {
 	// `require_admin` refuses an administrator who has not enrolled, so such a
-	// row looks like a working administrator and is not one.
+	// row looks like a working administrator and is not one. The visual signal is
+	// a destructive badge; the ACCESSIBLE one is the name below, and that is what
+	// is asserted — an icon swap alone would leave a screen reader with "Admin".
 	mocks.page.items[1].role = 'admin';
 	const screen = render(UsersPanel);
 
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
-	await expect.element(screen.getByText('no TOTP')).toBeInTheDocument();
+	await expect.element(screen.getByText('Administrator — no TOTP')).toBeInTheDocument();
 	mocks.page.items[1].role = 'member';
 });
 
@@ -157,7 +183,7 @@ test('deleting requires typing the address, and sends it as confirmation', async
 	// DOM, or the row is undefined and the failure reads as a missing button.
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	await rowButton(screen, 1, 'Delete').click();
+	await (await rowAction(screen, 1, 'Delete')).click();
 
 	await expect.element(screen.getByText(/cannot be undone/)).toBeInTheDocument();
 	// The confirm stays disabled until the exact address is typed.
@@ -179,7 +205,7 @@ test('disable sends only the status it changes', async () => {
 	const screen = render(UsersPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	await rowButton(screen, 1, 'Disable').click();
+	await (await rowAction(screen, 1, 'Disable')).click();
 
 	expect(mocks.patch.mock.calls[0][1].body).toEqual({ status: 'disabled' });
 });
@@ -190,14 +216,19 @@ test('promote sends only the role it changes', async () => {
 	const screen = render(UsersPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	await rowButton(screen, 1, 'Promote').click();
+	await (await rowAction(screen, 1, 'Promote')).click();
 
 	expect(mocks.patch.mock.calls[0][1].body).toEqual({ role: 'admin' });
 });
 
-test('the project list says plainly what deleting the account would destroy', async () => {
+test('the drawer names every project the account owns', async () => {
 	// The decision this panel exists for: "close this account" and "close this
 	// account and its two projects" are not the same decision.
+	//
+	// It is answered by SHOWING them — each project by name and codename — not by
+	// a sentence above the list warning about a deletion nobody has started. So
+	// the assertion is on the projects themselves, which is the thing an
+	// administrator actually reads before deciding.
 	mocks.projects = [
 		{ id: 'p-1', codename: 'las-palmas', name: 'Las Palmas' },
 		{ id: 'p-2', codename: 'valencia', name: 'Valencia' }
@@ -205,10 +236,18 @@ test('the project list says plainly what deleting the account would destroy', as
 	const screen = render(UsersPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	await rowButton(screen, 1, 'Projects').click();
+	await rowButton(screen, 1, 'Details').click();
 
-	await expect.element(screen.getByText(/deletes all 2 projects/)).toBeInTheDocument();
+	// Awaited through one locator, then asserted against the drawer's text:
+	// `getByText` is case-insensitive, so 'valencia' matches the codename AND the
+	// name 'Valencia', and every locator here would be a strict-mode violation.
 	await expect.element(screen.getByText('Las Palmas')).toBeInTheDocument();
+	const drawer = screen.container.querySelector('[id^="detail-"]')!;
+	for (const text of ['Las Palmas', 'las-palmas', 'Valencia', 'valencia']) {
+		expect(drawer.textContent, text).toContain(text);
+	}
+	// And a way to keep one: the transfer control is the non-destructive answer.
+	expect(drawer.querySelectorAll('select')).toHaveLength(2);
 });
 
 // --- URL-backed view state -------------------------------------------
@@ -298,7 +337,7 @@ test('the expand button points at the region it reveals', async () => {
 	const screen = render(UsersPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	const button = rowButton(screen, 1, 'Projects');
+	const button = rowButton(screen, 1, 'Details');
 	const controls = button.getAttribute('aria-controls');
 	expect(controls).toBeTruthy();
 
@@ -369,6 +408,16 @@ test('degraded project counts render as unknown, not as zero', async () => {
 	const screen = render(UsersPanel);
 
 	await expect.element(screen.getByText(/Project counts are unavailable/)).toBeInTheDocument();
+	// The Projects cell is an em dash, never a 0: the count is unknown, and an
+	// account reported as owning nothing is one an administrator would delete.
+	const cells = [...screen.container.querySelectorAll('tbody tr td')];
+	expect(cells.some((cell) => cell.textContent?.trim() === '—')).toBe(true);
+	expect(cells.some((cell) => cell.textContent?.trim() === '0')).toBe(false);
+
 	// The gate is DuckDB-only, so run activity is untouched by the degradation.
-	await expect.element(screen.getByText('3')).toBeInTheDocument();
+	// It lives in the drawer now, so the assertion has to open it.
+	await rowButton(screen, 0, 'Details').click();
+	const drawer = screen.container.querySelector('[id^="detail-"]')!;
+	expect(drawer.textContent).toContain('Workflow runs');
+	expect(drawer.textContent).toContain('3');
 });

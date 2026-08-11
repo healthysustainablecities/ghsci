@@ -12,6 +12,14 @@
 	// This is the panel an administrator reads BEFORE deciding to delete. "Close
 	// this account" and "close this account and its four projects" are different
 	// decisions, and the user table alone cannot tell them apart.
+	//
+	// It says that by SHOWING the projects, not by narrating them. A line of
+	// prose above the list restated the count from the heading and warned about a
+	// deletion nobody had started — and the confirm dialog already spells out
+	// what deletion destroys, in the one place where it is about to happen.
+	//
+	// Empty renders NOTHING for the same reason: the heading above already reads
+	// "Projects (0)", so a line saying "None." was the count a second time.
 
 	type Candidate = { id: string; email: string };
 	type Project = { id: string; codename: string; name: string };
@@ -20,8 +28,7 @@
 	// it passes the list; the detail page has only one user and would otherwise
 	// have to fetch the whole console to render a dropdown nobody may open. When
 	// it is omitted they are loaded on first use — see `transferTargets`.
-	let { userId, email, candidates }: { userId: string; email: string; candidates?: Candidate[] } =
-		$props();
+	let { userId, candidates }: { userId: string; candidates?: Candidate[] } = $props();
 
 	let fetchedCandidates = $state<Candidate[] | null>(null);
 	const transferTargets = $derived(candidates ?? fetchedCandidates ?? []);
@@ -60,12 +67,6 @@
 		void load();
 	});
 
-	const warning = $derived(
-		`Deleting this account deletes all ${projects.length} ` +
-			`${projects.length === 1 ? 'project' : 'projects'} below. ` +
-			'Transfer any that should outlive it.'
-	);
-
 	async function transfer(project: Project) {
 		const to = destination[project.id];
 		if (!to) return;
@@ -103,14 +104,7 @@
 
 	{#if loading}
 		<p class="text-muted-foreground text-sm">Loading projects…</p>
-	{:else if projects.length === 0}
-		<p class="text-muted-foreground text-sm">
-			{email} owns no projects — deleting this account destroys no project data.
-		</p>
-	{:else}
-		<!-- One text node, not three interpolations in a sentence: a screen reader
-			 announces it as one sentence, and a test can match on it. -->
-		<p class="text-muted-foreground text-xs">{warning}</p>
+	{:else if projects.length > 0}
 		<ul class="divide-y rounded-md border bg-transparent">
 			{#each projects as project (project.id)}
 				<li class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
