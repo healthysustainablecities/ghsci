@@ -16,7 +16,7 @@
 	import '$lib/api/client';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { IdentityBoundaryTracker, resetAllClientState } from '$lib/stores/resetAll';
-	import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
+	import { isAuthPath, isOnboardingSuppressed, loginUrl } from '$lib/nav/authPaths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 
@@ -61,9 +61,17 @@
 
 	// First-run welcome: open while the flag is unset (the dialog sets it on
 	// close). Help → "Getting started" clears the flag, which reopens it here.
+	//
+	// Never on the administration surface. Every route it offers — create a
+	// project, open the example, continue setup — is about doing analysis, and
+	// an administrator managing accounts is not doing analysis. Offering it
+	// there interrupts a different job with the wrong one, and it landed on the
+	// /admin reload of anyone who had not yet dismissed it elsewhere.
 	let welcomeOpen = $state(false);
 	$effect(() => {
-		if (!onboardingStore.welcomeSeen) welcomeOpen = true;
+		if (!onboardingStore.welcomeSeen && !isOnboardingSuppressed(page.url.pathname)) {
+			welcomeOpen = true;
+		}
 	});
 
 	// Session gate (21_MULTI_USER.md §9.3). Resolve /me once at mount, then
