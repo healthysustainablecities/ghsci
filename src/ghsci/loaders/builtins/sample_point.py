@@ -269,47 +269,14 @@ class SamplePointLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        params = SamplePointLoaderParams.model_validate(ctx.params)
-        feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
-
-        grid_cells = list(self._load_grid_cells(upstreams["raster_grid"]))
-        # Population of each grid cell (stamped on the cell feature by
-        # RasterGridLoader), so an origin can carry its containing cell's
-        # population for the Filter phase's origin threshold.
-        cell_pop = self._load_cell_population(upstreams["raster_grid"])
-        if not grid_cells:
-            raise ValueError(
-                "SamplePointLoader: upstream 'raster_grid' loader "
-                "produced zero features; cannot emit containment "
-                "relationships. Verify RasterGridLoader applied successfully."
-            )
-
-        # The ``grid`` origin model needs only the network's CRS (to place
-        # cell-centroid origins in the network's metric space) — it never walks
-        # edges — so read the CRS from the sentinel instead of deserialising
-        # the GeoParquet and rebuilding the (expensive) routing graph.
-        if params.origin_model == "grid":
-            network_crs = self._network_target_crs(upstreams["network"])
-            reprojected = self._reproject_cells(
-                grid_cells, params.grid_crs, network_crs
-            )
-            grid_region_prepared = self._analysis_region_prepared(
-                upstreams, params.analysis_region_record_ref, network_crs
-            )
-            return self._emit_grid_origins(
-                ctx, feature_type_id, reprojected, cell_pop, grid_region_prepared
-            )
-
-        import os
-
-        if os.environ.get("GHSCI_LEGACY_EMIT") == "1":
-            _LOG.info("sample_points: GHSCI_LEGACY_EMIT=1 -> legacy graph walk")
-            return self._derive_street_legacy(
-                ctx, params, feature_type_id, grid_cells, cell_pop, upstreams
-            )
-        return self._derive_street_arrayops(
-            ctx, params, feature_type_id, grid_cells, cell_pop, upstreams
-        )
+        """Row-contract ``derive``: the ``derive_columnar`` decision tree —
+        the grid origin model and the legacy walk already return row batches;
+        the vectorized street walk materializes its columns. One emit source,
+        so row/columnar parity is by construction (plan P5, decision D3)."""
+        batch = self.derive_columnar(ctx, upstreams)
+        if isinstance(batch, CuratedWriteBatch):
+            return batch
+        return batch.materialize()
 
     def derive_columnar(self, ctx: LoaderContext, upstreams: dict[str, Any]) -> Any:
         """Columnar ``derive`` (plan P5): identical decision tree, but the
@@ -360,7 +327,7 @@ class SamplePointLoader:
     ) -> CuratedWriteBatch:
         """The original per-edge/per-point graph walk — retained verbatim as
         the parity oracle and the ``GHSCI_LEGACY_EMIT=1`` runtime fallback
-        (plan decision D1). New behaviour goes in ``_derive_street_arrayops``;
+        (plan decision D1). New behaviour goes in ``_derive_street_arrayops_columnar``;
         this body changes only if the *method* changes."""
         # ``street_sample_points`` walks every edge, so it needs the full graph.
         # Codex slice-10.1 review #1 (HIGH) + round-2 #1 (HIGH): the network is
@@ -566,22 +533,6 @@ class SamplePointLoader:
                     )
 
         return CuratedWriteBatch(features=features, relationships=relationships)
-
-    def _derive_street_arrayops(
-        self,
-        ctx: LoaderContext,
-        params: SamplePointLoaderParams,
-        feature_type_id: FeatureTypeId,
-        grid_cells: list[tuple[Any, str, BaseGeometry]],
-        cell_pop: dict[Any, float],
-        upstreams: dict[str, Any],
-    ) -> CuratedWriteBatch:
-        """Row-materialized view of the vectorized walk (the ``derive`` row
-        contract). Single emit source: ``_derive_street_arrayops_columnar``;
-        parity between forms is by construction (plan P5, decision D3)."""
-        return self._derive_street_arrayops_columnar(
-            ctx, params, feature_type_id, grid_cells, cell_pop, upstreams
-        ).materialize()
 
     def _derive_street_arrayops_columnar(
         self,

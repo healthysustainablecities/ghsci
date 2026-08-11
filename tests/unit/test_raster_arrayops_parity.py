@@ -207,7 +207,7 @@ def test_dispatcher_env_flag_forces_stripewise(
     def _boom(*a: Any, **k: Any):
         raise AssertionError("array-ops path entered under GHSCI_LEGACY_EMIT=1")
 
-    monkeypatch.setattr(core, "_iterate_pixels_arrayops", _boom)
+    monkeypatch.setattr(core, "_iterate_pixels_arrayops_columnar", _boom)
     monkeypatch.setenv("GHSCI_LEGACY_EMIT", "1")
     params = _params(raster_4326)
     out = iterate_pixels_vectorized(
@@ -249,7 +249,7 @@ def test_dispatcher_routes_non_4326_to_stripewise(
     def _boom(*a: Any, **k: Any):
         raise AssertionError("array-ops path entered for a non-4326 raster")
 
-    monkeypatch.setattr(core, "_iterate_pixels_arrayops", _boom)
+    monkeypatch.setattr(core, "_iterate_pixels_arrayops_columnar", _boom)
     params = _params(str(path))
     from rasterio.warp import transform_bounds
 

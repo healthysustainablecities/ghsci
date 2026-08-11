@@ -914,39 +914,14 @@ def iterate_pixels_vectorized(
     ``GHSCI_LEGACY_EMIT=1`` forces the stripewise path — the runtime escape
     hatch of plan decision D1 — and the choice is logged either way so task
     telemetry can attribute regressions to the path that actually ran.
+
+    Thin row view over ``iterate_pixels_vectorized_columnar`` (one dispatch,
+    one emit source — plan P5, decision D3): the stripewise fallback already
+    yields rows; the array-ops path materializes its columns.
     """
-    import os
+    from ghsci.loaders.types import CuratedWriteBatch
 
-    import rasterio
-
-    if os.environ.get("GHSCI_LEGACY_EMIT") == "1":
-        _CORE_LOG.info("raster_pixels: GHSCI_LEGACY_EMIT=1 -> stripewise path")
-        return _iterate_pixels_stripewise(
-            ctx,
-            params,
-            region_polygon_4326,
-            feature_type_id,
-            region_id,
-            analysis_region_polygon_4326=analysis_region_polygon_4326,
-            analysis_region_id=analysis_region_id,
-        )
-    with rasterio.open(params.source_path) as probe:
-        epsg = probe.crs.to_epsg() if probe.crs is not None else None
-    if epsg != 4326:
-        _CORE_LOG.info(
-            "raster_pixels: source CRS EPSG:%s is not 4326 -> stripewise path",
-            epsg,
-        )
-        return _iterate_pixels_stripewise(
-            ctx,
-            params,
-            region_polygon_4326,
-            feature_type_id,
-            region_id,
-            analysis_region_polygon_4326=analysis_region_polygon_4326,
-            analysis_region_id=analysis_region_id,
-        )
-    return _iterate_pixels_arrayops(
+    batch = iterate_pixels_vectorized_columnar(
         ctx,
         params,
         region_polygon_4326,
@@ -955,6 +930,8 @@ def iterate_pixels_vectorized(
         analysis_region_polygon_4326=analysis_region_polygon_4326,
         analysis_region_id=analysis_region_id,
     )
+    rows = batch if isinstance(batch, CuratedWriteBatch) else batch.materialize()
+    return list(rows.features), list(rows.observations), list(rows.relationships)
 
 
 def iterate_pixels_vectorized_columnar(

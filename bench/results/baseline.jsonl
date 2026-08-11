@@ -9,3 +9,4 @@
 {"bench": "points_baseline", "label": "lattice_400", "n_nodes": 160000, "n_edges_directed": 638400, "n_cells": 159201, "n_points": 1274406, "n_rel": 1272679, "graph_rebuild_s": 2.234, "derive_warmgraph_s": 38.093, "us_per_point": 29.9, "peak_rss_mb": 5603.8, "ts": "2026-08-11T13:53:34"}
 {"bench": "raster_baseline", "side_km": 100.0, "n_cells": 1647633, "n_obs": 1647633, "n_rel": 1647633, "derive_s": 66.652, "us_per_cell": 40.5, "peak_rss_mb": 8193.8, "ts": "2026-08-11T13:54:10"}
 {"bench": "points_baseline", "label": "las_palmas_real_net", "n_nodes": 24831, "n_edges_directed": 68424, "n_cells": 35139, "n_points": 111365, "n_rel": 111365, "graph_rebuild_s": 0.531, "derive_warmgraph_s": 3.972, "us_per_point": 35.7, "peak_rss_mb": 789.5, "ts": "2026-08-11T13:55:11"}
+{"bench": "raster_baseline", "side_km": 20.0, "n_cells": 66619, "n_obs": 66619, "n_rel": 66619, "derive_s": 1.182, "us_per_cell": 17.7, "peak_rss_mb": 502.1, "ts": "2026-08-11T14:24:26"}
