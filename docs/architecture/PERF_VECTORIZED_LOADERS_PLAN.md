@@ -171,7 +171,16 @@ that never opted in.
 stage-1 and stage-2 runs of the same project; RSS gate (< 4 GB Melbourne-scale
 synthetic); e2e suite green.
 
-**P6 — raster-native population consumers (D8).**
+**P6 — raster-native population consumers (D8). [DONE]**
+*Deviation from the original D8 sketch:* the sample-point loader was NOT
+rewired to stamp ``cell_population`` from the COG — after P5 the stamp costs
+one dict lookup per point, so rewiring adds a second population source (and a
+rim-of-grid semantic risk) for zero measured win. ``PopulationSurface`` ships
+as the consumer API with both gates proven; consumers adopt it where a read
+avoids materializing/scanning the grid. The edge-tie gate is
+covering-membership, not lowest-index: adjacent cells' shared edges differ by
+float ulps, so the covering winner on an exact edge is oracle-arithmetic
+noise — off-edge agreement is 100 %.
 `PopulationSurface`; sample-point `cell_population` from the COG under
 `raster_pixels` (tie-consistent row/col arithmetic); regional totals for
 aggregates that only need the sum. Vector-grid path remains the
