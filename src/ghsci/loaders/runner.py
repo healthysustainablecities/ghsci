@@ -413,6 +413,8 @@ class LoaderRunner:
             p0 = _primitive_seconds()
             batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
             run_details = dict(batch.details_json)
+            from ghsci.loaders.columnar import batch_counts as _batch_counts
+
             # Filter phase: drop features the layer's configured filters reject
             # (cascading their observations + relationships), before Validate +
             # Persist. No-op for loaders that declare no ``build_filters`` hook.
@@ -427,9 +429,10 @@ class LoaderRunner:
                 recorder.add_phase("derive_and_filter", max(0.0, (t1 - t0) - (p1 - p0)))
                 recorder.add_phase("validate", t2 - t1)
                 recorder.add_phase("persist_curated", t3 - t2)
-                recorder.increment("features", len(batch.features))
-                recorder.increment("observations", len(batch.observations))
-                recorder.increment("relationships", len(batch.relationships))
+                n_feat, n_obs, n_rel = _batch_counts(batch)
+                recorder.increment("features", n_feat)
+                recorder.increment("observations", n_obs)
+                recorder.increment("relationships", n_rel)
                 recorder.increment("reused_ingestion", int(reused))
             if os.environ.get("GHSCI_LOADER_TIMING"):
                 print(  # noqa: T201 — env-gated dev diagnostic
@@ -437,9 +440,9 @@ class LoaderRunner:
                     f"derive={(t1 - t0):.1f}s "
                     f"expect={(t2 - t1):.2f}s "
                     f"apply={(t3 - t2):.1f}s "
-                    f"feats={len(batch.features):,} "
-                    f"obs={len(batch.observations):,} "
-                    f"rels={len(batch.relationships):,}",
+                    f"feats={_batch_counts(batch)[0]:,} "
+                    f"obs={_batch_counts(batch)[1]:,} "
+                    f"rels={_batch_counts(batch)[2]:,}",
                     flush=True,
                 )
             if not reused:
@@ -720,6 +723,21 @@ class LoaderRunner:
         filters: list[FeatureFilter] = build_filters(ctx.params)
         if not filters:
             return batch
+        from ghsci.loaders.columnar import (
+            ColumnarCuratedBatch,
+            apply_filters_columnar,
+        )
+
+        if isinstance(batch, ColumnarCuratedBatch):
+            filtered_col = apply_filters_columnar(batch, filters)
+            if batch.n_features and not filtered_col.n_features:
+                raise ValueError(
+                    f"{cls.__name__}: the ingestion Filter phase removed ALL "
+                    f"{batch.n_features} feature(s). A configured threshold "
+                    "filtered out every feature — relax or disable it (e.g. "
+                    "lower the population/area threshold) and re-apply."
+                )
+            return filtered_col
         filtered = apply_filters(batch, filters)
         # Distinguish "a policy filter removed everything" from "the loader built
         # nothing" — otherwise an on-by-default threshold (e.g. the origin
@@ -757,8 +775,6 @@ class LoaderRunner:
         (slice 5's ``RasterGridLoader`` skip-on-unknown-cell-ref is the
         first candidate).
         """
-        from ghsci.storage.errors import ExpectationSuiteFailed
-
         # Empty output is reported for EVERY loader, before and independent of
         # the declared minimums. Several loaders declare
         # ``expected_min_features=0`` for good reasons — a ``route_types``
@@ -769,7 +785,11 @@ class LoaderRunner:
         # as a result. A floor would turn those legitimate zeros into failed
         # runs; a warning leaves the judgement to whoever reads the log, and
         # gives the release sweep something to key a per-region assertion on.
-        if not batch.features and not batch.observations and not batch.relationships:
+        from ghsci.loaders.columnar import batch_counts as _counts
+        from ghsci.storage.errors import ExpectationSuiteFailed
+
+        n_feat, n_obs, n_rel = _counts(batch)
+        if not n_feat and not n_obs and not n_rel:
             _log.warning(
                 "loader %s produced an empty batch: no features, observations "
                 "or relationships",
@@ -797,19 +817,19 @@ class LoaderRunner:
             ) from exc
 
         violations: list[str] = []
-        if len(batch.features) < expectations.expected_min_features:
+        if n_feat < expectations.expected_min_features:
             violations.append(
-                f"features: got {len(batch.features)}, expected_min "
+                f"features: got {n_feat}, expected_min "
                 f"{expectations.expected_min_features}"
             )
-        if len(batch.observations) < expectations.expected_min_observations:
+        if n_obs < expectations.expected_min_observations:
             violations.append(
-                f"observations: got {len(batch.observations)}, "
+                f"observations: got {n_obs}, "
                 f"expected_min {expectations.expected_min_observations}"
             )
-        if len(batch.relationships) < expectations.expected_min_relationships:
+        if n_rel < expectations.expected_min_relationships:
             violations.append(
-                f"relationships: got {len(batch.relationships)}, "
+                f"relationships: got {n_rel}, "
                 f"expected_min {expectations.expected_min_relationships}"
             )
         if violations:
@@ -909,18 +929,29 @@ class LoaderRunner:
         std_asset: Any | None = None
         raw_asset: Any | None = None
         if spec.provider == "derived":
+            # Plan P5: a loader may expose ``derive_columnar`` returning either
+            # a ColumnarCuratedBatch (the metro-scale hot loaders' fast form)
+            # or a plain CuratedWriteBatch (its non-columnar branches). The
+            # runner prefers it; ``derive`` remains the row contract for
+            # direct callers and loaders that never opted in.
+            derive_columnar = getattr(instance, "derive_columnar", None)
             derive: DeriveHook | None = getattr(instance, "derive", None)
-            if derive is None:
+            if callable(derive_columnar):
+                batch = derive_columnar(ctx, upstreams)
+            elif derive is not None:
+                batch = derive(ctx, upstreams)
+            else:
                 raise LoaderRegistryError(
                     f"derived loader {spec.integration_role!r} must "
                     "expose a derive(ctx, upstreams) method"
                 )
-            batch = derive(ctx, upstreams)
         else:
             batch, std_asset, raw_asset = self._invoke_external(
                 instance, spec, ctx, upstreams
             )
-        if not isinstance(batch, CuratedWriteBatch):
+        from ghsci.loaders.columnar import ColumnarCuratedBatch
+
+        if not isinstance(batch, (CuratedWriteBatch, ColumnarCuratedBatch)):
             raise LoaderRegistryError(
                 f"{cls.__name__} loader must return a CuratedWriteBatch; "
                 f"got {type(batch).__name__}"

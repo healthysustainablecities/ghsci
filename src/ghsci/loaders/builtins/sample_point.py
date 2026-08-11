@@ -311,6 +311,44 @@ class SamplePointLoader:
             ctx, params, feature_type_id, grid_cells, cell_pop, upstreams
         )
 
+    def derive_columnar(self, ctx: LoaderContext, upstreams: dict[str, Any]) -> Any:
+        """Columnar ``derive`` (plan P5): identical decision tree, but the
+        vectorized street walk returns its columns instead of materializing
+        pydantic rows. Non-columnar branches (the ``grid`` origin model, the
+        ``GHSCI_LEGACY_EMIT=1`` walk) return the row batch — the runner
+        handles both forms."""
+        import os
+
+        params = SamplePointLoaderParams.model_validate(ctx.params)
+        feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
+        grid_cells = list(self._load_grid_cells(upstreams["raster_grid"]))
+        cell_pop = self._load_cell_population(upstreams["raster_grid"])
+        if not grid_cells:
+            raise ValueError(
+                "SamplePointLoader: upstream 'raster_grid' loader "
+                "produced zero features; cannot emit containment "
+                "relationships. Verify RasterGridLoader applied successfully."
+            )
+        if params.origin_model == "grid":
+            network_crs = self._network_target_crs(upstreams["network"])
+            reprojected = self._reproject_cells(
+                grid_cells, params.grid_crs, network_crs
+            )
+            grid_region_prepared = self._analysis_region_prepared(
+                upstreams, params.analysis_region_record_ref, network_crs
+            )
+            return self._emit_grid_origins(
+                ctx, feature_type_id, reprojected, cell_pop, grid_region_prepared
+            )
+        if os.environ.get("GHSCI_LEGACY_EMIT") == "1":
+            _LOG.info("sample_points: GHSCI_LEGACY_EMIT=1 -> legacy graph walk")
+            return self._derive_street_legacy(
+                ctx, params, feature_type_id, grid_cells, cell_pop, upstreams
+            )
+        return self._derive_street_arrayops_columnar(
+            ctx, params, feature_type_id, grid_cells, cell_pop, upstreams
+        )
+
     def _derive_street_legacy(
         self,
         ctx: LoaderContext,
@@ -538,6 +576,22 @@ class SamplePointLoader:
         cell_pop: dict[Any, float],
         upstreams: dict[str, Any],
     ) -> CuratedWriteBatch:
+        """Row-materialized view of the vectorized walk (the ``derive`` row
+        contract). Single emit source: ``_derive_street_arrayops_columnar``;
+        parity between forms is by construction (plan P5, decision D3)."""
+        return self._derive_street_arrayops_columnar(
+            ctx, params, feature_type_id, grid_cells, cell_pop, upstreams
+        ).materialize()
+
+    def _derive_street_arrayops_columnar(
+        self,
+        ctx: LoaderContext,
+        params: SamplePointLoaderParams,
+        feature_type_id: FeatureTypeId,
+        grid_cells: list[tuple[Any, str, BaseGeometry]],
+        cell_pop: dict[Any, float],
+        upstreams: dict[str, Any],
+    ) -> Any:
         """Vectorized ``street_sample_points`` walk (plan P3, decisions D3/D5).
 
         Reads the network GeoParquet directly — the osmnx graph is never
@@ -771,17 +825,24 @@ class SamplePointLoader:
 
         # Emit (stage-1: same pydantic writes as the legacy walk; columnar
         # Arrow is plan phase P5).
+        from ghsci.loaders.columnar import (
+            ColumnarCuratedBatch,
+            ColumnarFeatures,
+            ColumnarRelationships,
+        )
+
         kept = np.flatnonzero(keep)
         wkbs = sh.to_wkb(pts[kept], hex=True)
-        features: list[FeatureWrite] = []
-        relationships: list[RelationshipWrite] = []
+        col_ids: list[Any] = []
+        col_wkb: list[str] = []
+        col_ref: list[str] = []
+        col_attrs: list[dict[str, Any]] = []
+        rel_parent: list[Any] = []
+        rel_child: list[int] = []
         for j, k in enumerate(kept):
             e = edge_of_point[k]
             source_record_ref = (
                 f"{params.source_record_ref_prefix}_{point_index[k]:08d}"
-            )
-            feature_id = feature_id_for(
-                feature_type_id, ctx.source_id, source_record_ref
             )
             cidx = int(container[k])
             wkb = wkbs[j]
@@ -796,33 +857,38 @@ class SamplePointLoader:
             }
             if cidx >= 0 and cell_ids[cidx] in cell_pop:
                 attrs[self._CELL_POPULATION_ATTR] = cell_pop[cell_ids[cidx]]
-            features.append(
-                FeatureWrite(
-                    id=feature_id,
-                    feature_type_id=feature_type_id,
-                    type_slug="sample_point",
-                    source_id=ctx.source_id,
-                    ingestion_run_id=ctx.ingestion_run_id,
-                    # Metric network CRS, NOT 4326 — the sample_point CRS
-                    # contract (see the legacy walk's comment).
-                    geometry_wkb_hex=wkb.decode() if isinstance(wkb, bytes) else wkb,
-                    name=None,
-                    source_record_ref=source_record_ref,
-                    attributes_json=attrs,
-                    valid_from=ctx.started_at,
-                )
+            col_ids.append(
+                feature_id_for(feature_type_id, ctx.source_id, source_record_ref)
             )
+            # Metric network CRS, NOT 4326 — the sample_point CRS contract
+            # (see the legacy walk's comment).
+            col_wkb.append(wkb.decode() if isinstance(wkb, bytes) else wkb)
+            col_ref.append(source_record_ref)
+            col_attrs.append(attrs)
             if cidx >= 0:
-                relationships.append(
-                    RelationshipWrite(
-                        parent_feature_id=cell_ids[cidx],
-                        child_feature_id=feature_id,
-                        relationship_kind="spatial_containment",
-                        derived_from_ingestion_run_id=ctx.ingestion_run_id,
-                        valid_from=ctx.started_at,
-                    )
-                )
-        return CuratedWriteBatch(features=features, relationships=relationships)
+                rel_parent.append(cell_ids[cidx])
+                rel_child.append(j)
+        features_col = ColumnarFeatures(
+            ids=col_ids,
+            geometry_wkb_hex=col_wkb,
+            source_record_ref=col_ref,
+            attributes_json=col_attrs,
+            feature_type_id=feature_type_id,
+            type_slug="sample_point",
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+            valid_from=ctx.started_at,
+        )
+        relationships_col = ColumnarRelationships(
+            parent_ids=rel_parent,
+            child_idx=np.asarray(rel_child, dtype=np.int64),
+            relationship_kind="spatial_containment",
+            derived_from_ingestion_run_id=ctx.ingestion_run_id,
+            valid_from=ctx.started_at,
+        )
+        return ColumnarCuratedBatch(
+            features=features_col, relationships=relationships_col
+        )
 
     def _emit_grid_origins(
         self,

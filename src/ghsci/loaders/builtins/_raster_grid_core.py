@@ -957,6 +957,65 @@ def iterate_pixels_vectorized(
     )
 
 
+def iterate_pixels_vectorized_columnar(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    region_polygon_4326: Any,
+    feature_type_id: FeatureTypeId,
+    region_id: FeatureId,
+    *,
+    analysis_region_polygon_4326: Any | None = None,
+    analysis_region_id: FeatureId | None = None,
+) -> Any:
+    """Columnar twin of ``iterate_pixels_vectorized`` (plan P5): the fast
+    path returns a ``ColumnarCuratedBatch``; the legacy/non-4326 routes fall
+    back to the stripewise row triple wrapped in a ``CuratedWriteBatch`` (the
+    runner accepts both forms)."""
+    import os
+
+    import rasterio
+
+    from ghsci.loaders.types import CuratedWriteBatch
+
+    fallback = None
+    if os.environ.get("GHSCI_LEGACY_EMIT") == "1":
+        _CORE_LOG.info("raster_pixels: GHSCI_LEGACY_EMIT=1 -> stripewise path")
+        fallback = True
+    else:
+        with rasterio.open(params.source_path) as probe:
+            epsg = probe.crs.to_epsg() if probe.crs is not None else None
+        if epsg != 4326:
+            _CORE_LOG.info(
+                "raster_pixels: source CRS EPSG:%s is not 4326 -> stripewise path",
+                epsg,
+            )
+            fallback = True
+    if fallback:
+        cells, observations, relationships = _iterate_pixels_stripewise(
+            ctx,
+            params,
+            region_polygon_4326,
+            feature_type_id,
+            region_id,
+            analysis_region_polygon_4326=analysis_region_polygon_4326,
+            analysis_region_id=analysis_region_id,
+        )
+        return CuratedWriteBatch(
+            features=cells,
+            observations=observations,
+            relationships=relationships,
+        )
+    return _iterate_pixels_arrayops_columnar(
+        ctx,
+        params,
+        region_polygon_4326,
+        feature_type_id,
+        region_id,
+        analysis_region_polygon_4326=analysis_region_polygon_4326,
+        analysis_region_id=analysis_region_id,
+    )
+
+
 def _iterate_pixels_arrayops(
     ctx: LoaderContext,
     params: RasterGridLoaderParams,
@@ -967,6 +1026,34 @@ def _iterate_pixels_arrayops(
     analysis_region_polygon_4326: Any | None = None,
     analysis_region_id: FeatureId | None = None,
 ) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+    """Row-materialized view of the array-ops path (test/oracle surface and
+    the ``iterate_pixels_vectorized`` row contract). The single emit source is
+    ``_iterate_pixels_arrayops_columnar``; this wrapper materializes its
+    columns into the exact pydantic triple stage-1 produced — parity between
+    the two forms is by construction (plan P5, decision D3)."""
+    batch = _iterate_pixels_arrayops_columnar(
+        ctx,
+        params,
+        region_polygon_4326,
+        feature_type_id,
+        region_id,
+        analysis_region_polygon_4326=analysis_region_polygon_4326,
+        analysis_region_id=analysis_region_id,
+    )
+    rows = batch.materialize()
+    return list(rows.features), list(rows.observations), list(rows.relationships)
+
+
+def _iterate_pixels_arrayops_columnar(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    region_polygon_4326: Any,
+    feature_type_id: FeatureTypeId,
+    region_id: FeatureId,
+    *,
+    analysis_region_polygon_4326: Any | None = None,
+    analysis_region_id: FeatureId | None = None,
+) -> Any:
     """Array-ops ``raster_pixels`` path for north-up EPSG:4326 rasters.
 
     Same outputs as ``_iterate_pixels_stripewise`` — same row-major order,
@@ -993,9 +1080,21 @@ def _iterate_pixels_arrayops(
     import rasterio
     import shapely as _sh
 
-    cells: list[FeatureWrite] = []
-    observations: list[ObservationWrite] = []
-    relationships: list[RelationshipWrite] = []
+    from ghsci.loaders.columnar import (
+        ColumnarCuratedBatch,
+        ColumnarFeatures,
+        ColumnarObservations,
+        ColumnarRelationships,
+    )
+
+    col_ids: list[Any] = []
+    col_wkb: list[str] = []
+    col_ref: list[str] = []
+    col_attrs: list[dict[str, Any]] = []
+    col_value: list[float | None] = []
+    col_quality: list[str] = []
+    col_lineage: list[dict[str, Any]] = []
+    rel_child: list[int] = []
     analysis_polygon = (
         region_polygon_4326
         if analysis_region_polygon_4326 is None
@@ -1153,6 +1252,7 @@ def _iterate_pixels_arrayops(
                 if keep_idx.size == 0:
                     continue
 
+            stripe_wkb = _sh.to_wkb(kept_boxes, hex=True)
             for i in range(keep_idx.size):
                 value = accept_value(float(values[i]), params)
                 analysis_overlap = float(ana[i])
@@ -1172,32 +1272,75 @@ def _iterate_pixels_arrayops(
                         ),
                     )
 
-                feature, observation, relationship = emit_cell(
-                    ctx,
-                    params,
-                    feature_type_id=feature_type_id,
-                    analysis_region_id=analysis_id,
-                    record_ref=f"px_{row_global}_{col_global}",
-                    cell_geom_4326=kept_boxes[i],
-                    value=value,
-                    row=row_global,
-                    col=col_global,
-                    acquisition_region_overlap_fraction=float(acq[i]),
-                    analysis_region_overlap_fraction=analysis_overlap,
-                    extra_attrs={},
-                    lineage_extra={
+                # Column appends — the exact fields (and attribute insertion
+                # order) ``emit_cell`` stamps, minus the per-cell pydantic.
+                record_ref = f"px_{row_global}_{col_global}"
+                idx = len(col_ref)
+                col_ids.append(
+                    feature_id_for(feature_type_id, ctx.source_id, record_ref)
+                )
+                wkb = stripe_wkb[i]
+                col_wkb.append(wkb.decode() if isinstance(wkb, bytes) else wkb)
+                col_ref.append(record_ref)
+                col_attrs.append(
+                    {
+                        "row": row_global,
+                        "col": col_global,
+                        "acquisition_region_overlap_fraction": float(acq[i]),
+                        "analysis_region_overlap_fraction": analysis_overlap,
+                        "area_km2": float(areas[i]),
+                        params.attribute_key: value,
+                    }
+                )
+                col_value.append(value)
+                col_quality.append("ok" if value is not None else "null")
+                col_lineage.append(
+                    {
+                        "band": params.band,
+                        "nodata_policy": params.nodata_policy,
                         "row": row_global,
                         "col": col_global,
                         "raster_crs": raster_crs_str,
-                    },
-                    precomputed_area_km2=float(areas[i]),
+                    }
                 )
-                cells.append(feature)
-                observations.append(observation)
-                if relationship is not None:
-                    relationships.append(relationship)
+                if analysis_overlap > 0.0:
+                    rel_child.append(idx)
 
-    return cells, observations, relationships
+    n = len(col_ref)
+    features_col = ColumnarFeatures(
+        ids=col_ids,
+        geometry_wkb_hex=col_wkb,
+        source_record_ref=col_ref,
+        attributes_json=col_attrs,
+        feature_type_id=feature_type_id,
+        type_slug="grid_cell",
+        source_id=ctx.source_id,
+        ingestion_run_id=ctx.ingestion_run_id,
+        valid_from=ctx.started_at,
+    )
+    observations_col = ColumnarObservations(
+        feature_idx=np.arange(n, dtype=np.int64),
+        value_numeric=col_value,
+        quality_flag=col_quality,
+        lineage_json=col_lineage,
+        attribute_key=params.attribute_key,
+        unit=params.unit,
+        source_id=ctx.source_id,
+        ingestion_run_id=ctx.ingestion_run_id,
+        valid_from=ctx.started_at,
+    )
+    relationships_col = ColumnarRelationships(
+        parent_ids=[analysis_id] * len(rel_child),
+        child_idx=np.asarray(rel_child, dtype=np.int64),
+        relationship_kind="spatial_containment",
+        derived_from_ingestion_run_id=ctx.ingestion_run_id,
+        valid_from=ctx.started_at,
+    )
+    return ColumnarCuratedBatch(
+        features=features_col,
+        observations=observations_col,
+        relationships=relationships_col,
+    )
 
 
 __all__ = [
@@ -1205,6 +1348,7 @@ __all__ = [
     "emit_cell",
     "iter_region_stripes",
     "iterate_pixels_vectorized",
+    "iterate_pixels_vectorized_columnar",
     "_iterate_pixels_stripewise",
     "open_region_window",
     "resolve_region_window",

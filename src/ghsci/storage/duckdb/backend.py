@@ -258,7 +258,7 @@ class DuckdbProjectBackend:
         )
 
     def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
-        """Apply a ``CuratedWriteBatch`` atomically.
+        """Apply a ``CuratedWriteBatch`` (row or columnar form) atomically.
 
         Per ``05_DATA_PIPELINE.md`` "CuratedWriteBatch with
         relationships": features + observations + relationships
@@ -267,6 +267,13 @@ class DuckdbProjectBackend:
         repo method keep its own atomic guard while this composer
         owns the outer commit/rollback.
         """
+        from ghsci.loaders.columnar import ColumnarCuratedBatch
+
+        if isinstance(batch, ColumnarCuratedBatch):
+            from ghsci.storage.duckdb.columnar_apply import apply_columnar_batch
+
+            return apply_columnar_batch(self._con, batch)
+
         from ghsci.storage._batch_resolver import (
             build_feature_reference_map,
             resolve_observation_writes,

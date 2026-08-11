@@ -159,7 +159,7 @@ emit).
 *Gate:* mask-vs-filter identity property test; row counts identical for
 enabled and disabled threshold configs.
 
-**P5 — columnar batch (stage-2 emit).**
+**P5 — columnar batch (stage-2 emit). [DONE]**
 `CuratedWriteBatch` grows optional Arrow payloads; loaders emit them; the
 runner's Filter/Expectation phases get columnar implementations (threshold
 masks, count floors); `apply_curated_write_batch` consumes Arrow straight into
