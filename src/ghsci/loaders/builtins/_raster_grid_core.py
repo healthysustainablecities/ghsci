@@ -1116,6 +1116,43 @@ def _iterate_pixels_arrayops(
 
             values = flat[keep_idx]
 
+            # Pre-emit threshold (plan D4): when the ingest threshold is
+            # enabled, drop sub-threshold cells BEFORE the per-cell emit loop
+            # — the exact numpy mirror of ``ThresholdFilter.keep`` over the
+            # value that WOULD be stamped, so
+            # ``emit(mask(pixels)) == filter(emit(pixels))`` (property-tested).
+            # The Filter phase still runs afterwards as an idempotent second
+            # pass. NoData pixels resolve exactly as the loop would:
+            # ``"zero"`` inside the analysis region compares 0.0 numerically;
+            # ``"missing"`` inside the region follows ``on_missing``;
+            # ``"error"`` keeps the offending pixel so the loop still raises
+            # on the first one in row-major order. NaN outside the analysis
+            # region is dropped by the loop either way.
+            t = params.threshold
+            if t.enabled and t.value is not None:
+                finite_v = np.isfinite(values)
+                cmp = np.round(values) if params.round_value else values
+                keep_thr = np.zeros(keep_idx.size, dtype=bool)
+                keep_thr[finite_v] = cmp[finite_v] >= t.value
+                nan_inside = ~finite_v & (ana > 0.0)
+                if params.nodata_policy == "zero":
+                    keep_thr[nan_inside] = 0.0 >= t.value
+                elif params.nodata_policy == "missing":
+                    keep_thr[nan_inside] = t.on_missing == "keep"
+                else:  # "error": must reach the loop and raise
+                    keep_thr[nan_inside] = True
+                if not keep_thr.all():
+                    keep_idx = keep_idx[keep_thr]
+                    kept_boxes = kept_boxes[keep_thr]
+                    acq = acq[keep_thr]
+                    ana = ana[keep_thr]
+                    areas = areas[keep_thr]
+                    values = values[keep_thr]
+                    rows_glob = rows_glob[keep_thr]
+                    cols_glob = cols_glob[keep_thr]
+                if keep_idx.size == 0:
+                    continue
+
             for i in range(keep_idx.size):
                 value = accept_value(float(values[i]), params)
                 analysis_overlap = float(ana[i])
