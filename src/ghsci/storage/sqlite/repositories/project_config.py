@@ -230,6 +230,21 @@ class SqliteProjectConfigRepository:
             ),
         )
 
+    def find_project_from_template(
+        self, owner_id: str, template_id: str
+    ) -> ProjectRecord | None:
+        # Mirrors the DuckDB tier, including the deterministic ordering. The
+        # authoritative check runs against DuckDB; this exists so the two
+        # repositories still satisfy the same protocol.
+        row = fetch_one(
+            self._con,
+            "SELECT id, codename, name, created_at, owner_id FROM projects "
+            "WHERE owner_id = ? AND origin_template_id = ? "
+            "ORDER BY created_at, id LIMIT 1",
+            (owner_id, template_id),
+        )
+        return None if row is None else _to_project(row)
+
     def create_snapshot(
         self,
         project_id: ProjectId,
@@ -355,16 +370,16 @@ class SqliteProjectConfigRepository:
     def list_projects(self) -> list[ProjectRecord]:
         rows = fetch_all(
             self._con,
-            "SELECT id, codename, name, created_at, owner_id FROM projects "
-            "ORDER BY created_at DESC",
+            "SELECT id, codename, name, created_at, owner_id, origin_template_id "
+            "FROM projects ORDER BY created_at DESC",
         )
         return [_to_project(r) for r in rows]
 
     def list_projects_for_owner(self, owner_id: str) -> list[ProjectRecord]:
         rows = fetch_all(
             self._con,
-            "SELECT id, codename, name, created_at, owner_id FROM projects "
-            "WHERE owner_id = ? ORDER BY created_at DESC",
+            "SELECT id, codename, name, created_at, owner_id, origin_template_id "
+            "FROM projects WHERE owner_id = ? ORDER BY created_at DESC",
             (owner_id,),
         )
         return [_to_project(r) for r in rows]
@@ -625,12 +640,19 @@ class SqliteProjectConfigRepository:
 
 
 def _to_project(row: Any) -> ProjectRecord:
+    # `origin_template_id` is read only if the caller's SELECT asked for it.
+    # Several do not — they want the identity row and nothing else — and
+    # `sqlite3.Row` raises IndexError rather than returning None for a column
+    # that was never fetched.
     return ProjectRecord(
         id=ProjectId(row["id"]),
         codename=row["codename"],
         name=row["name"],
         created_at=require_timestamp(row["created_at"], column="created_at"),
         owner_id=row["owner_id"],
+        origin_template_id=(
+            row["origin_template_id"] if "origin_template_id" in row.keys() else None
+        ),
     )
 
 

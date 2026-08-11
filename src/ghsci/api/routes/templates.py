@@ -12,11 +12,13 @@ project the user then owns.
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci._hashing import canonical_digest
 from ghsci.api.auth_dependencies import require_session
 from ghsci.api.dependencies import DbGateDep, require_shared_maintenance_lease
 from ghsci.api.errors import (
@@ -76,6 +78,15 @@ class TemplateSummary(BaseModel):
     name: str
     description: str
     config_hash: str
+    #: Enough to tell WHICH place a template's name refers to — "Las Palmas de
+    #: Gran Canaria" alone does not distinguish the city from the island or the
+    #: province, nor this year's study from another. Carried on the SUMMARY
+    #: rather than left to ``TemplateDetail.settings`` so a catalog of N
+    #: templates costs one request: a card fetching its own detail would be an
+    #: N+1 on a public, unauthenticated endpoint. Optional — a template need not
+    #: pin either.
+    country_code: str | None = None
+    target_year: int | None = None
     estimated_runtime_minutes: int
     estimated_storage_gb: float
     preview: TemplatePreviewOut | None = None
@@ -113,6 +124,11 @@ class InstantiateResponse(BaseModel):
 
 
 def _summary_fields(template: ProjectTemplate) -> dict[str, Any]:
+    # NOT `@cache`d directly: `ProjectTemplate` is frozen but its `config` field
+    # is a mutable `ProjectConfig`, so pydantic's generated `__hash__` raises
+    # `TypeError: unhashable type`. The caching lives one level up, on `_catalog`
+    # and `_detail`, keyed on the template id.
+    config = template.config.model_dump(mode="json", by_alias=True)
     manifest = load_manifest(template.id)
     preview = None
     if manifest is not None:
@@ -130,6 +146,8 @@ def _summary_fields(template: ProjectTemplate) -> dict[str, Any]:
         "name": template.name,
         "description": template.description,
         "config_hash": template.config_hash,
+        "country_code": (config.get("country") or {}).get("code") or None,
+        "target_year": config.get("target_year"),
         "estimated_runtime_minutes": template.estimated_runtime_minutes,
         "estimated_storage_gb": template.estimated_storage_gb,
         "preview": preview,
@@ -156,43 +174,136 @@ def _settings(template: ProjectTemplate) -> dict[str, str]:
     return {key: value for key, value in settings.items() if value}
 
 
+#: Revalidate every time rather than go quiet for a while. `max-age=300` sat
+#: here and did what it says: for five minutes the browser did not ask, so a
+#: catalog that gained a field served the OLD body from disk cache and the new
+#: field rendered as `undefined`. `no-cache` still lets the client STORE the
+#: response — it just has to ask before reusing it, which the ETag answers with
+#: a 304 and no body. The catalog is a handful of KB computed from constants;
+#: the round trip is the cheap half of this.
+_REVALIDATE = "public, no-cache"
+
+
 def _etag(template: ProjectTemplate) -> str:
     # Keyed on version AND content: a version bump without a content change
     # still invalidates, and a content change that forgot the bump does too.
     return f'W/"{template.id}-{template.version}-{template.config_hash[:16]}"'
 
 
-def _cacheable(response: Response, template: ProjectTemplate) -> None:
-    response.headers["ETag"] = _etag(template)
-    response.headers["Cache-Control"] = "public, max-age=300"
+@cache
+def _catalog() -> tuple[tuple[TemplateSummary, ...], str]:
+    """The public catalog and its ETag, built once per process.
+
+    ``PROJECT_TEMPLATES`` is frozen module state and previews are checked-in
+    files, so this is constant. Building it per request re-serialized every
+    template's full ``ProjectConfig`` (``_summary_fields`` reads the dumped
+    config) on an UNAUTHENTICATED endpoint — the exact cost ``config_hash``'s
+    ``cached_property`` exists to avoid, reintroduced one level up.
+
+    The ETag digests the SERIALIZED SUMMARIES, not the templates. Keying it on
+    id+version+config_hash would have been the bug this replaces: adding
+    ``country_code``/``target_year`` to the DTO changed the response body while
+    every template's content stayed identical, so a version-keyed tag would have
+    handed revalidating clients a 304 and the stale payload. Digesting what is
+    actually sent cannot drift from it.
+    """
+
+    summaries = tuple(
+        TemplateSummary(**_summary_fields(template))
+        for template in PROJECT_TEMPLATES[:_MAX_TEMPLATES]
+    )
+    digest = canonical_digest([s.model_dump(mode="json") for s in summaries])
+    return summaries, f'W/"catalog-{digest[:16]}"'
+
+
+@cache
+def _detail(template_id: str) -> TemplateDetail:
+    """One template's public detail, built once. Keyed on the id, which is
+    unique across ``PROJECT_TEMPLATES`` (enforced at import)."""
+
+    template = get_template(template_id)
+    if template is None:  # pragma: no cover - callers check first
+        raise ApiRouteNotFoundError(f"no template {template_id!r}")
+    return TemplateDetail(**_summary_fields(template), settings=_settings(template))
+
+
+def _unchanged(request: Request, etag: str) -> bool:
+    """Whether ``If-None-Match`` covers this ETag (RFC 9110 §8.8.3.2).
+
+    The header is a LIST and ``*`` matches anything; comparison is WEAK, so a
+    client that echoed back a bare ``"…"`` for our ``W/"…"`` still matches.
+    """
+
+    header = request.headers.get("if-none-match")
+    if not header:
+        return False
+
+    def unweak(tag: str) -> str:
+        return tag[2:] if tag.startswith("W/") else tag
+
+    candidates = {unweak(tag.strip()) for tag in header.split(",")}
+    return "*" in candidates or unweak(etag) in candidates
+
+
+def _cacheable(response: Response, etag: str) -> None:
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = _REVALIDATE
     response.headers["X-Content-Type-Options"] = "nosniff"
 
 
-@router.get("", status_code=status.HTTP_200_OK)
-async def list_templates(response: Response) -> list[TemplateSummary]:
+def _not_modified(etag: str) -> Response:
+    """A 304 carries no body, but must repeat the validators."""
+
+    return Response(
+        status_code=status.HTTP_304_NOT_MODIFIED,
+        headers={"ETag": etag, "Cache-Control": _REVALIDATE},
+    )
+
+
+@router.get(
+    "",
+    status_code=status.HTTP_200_OK,
+    # Pinned explicitly: the handler may return a bare 304 `Response`, and
+    # without this the generated OpenAPI (and `schema.d.ts` from it) would widen
+    # the success schema to match the union.
+    response_model=list[TemplateSummary],
+    responses={304: {"description": "Catalog unchanged since the client's ETag"}},
+)
+async def list_templates(
+    request: Request, response: Response
+) -> list[TemplateSummary] | Response:
     """PUBLIC. The catalog, computed from code — never read from a database.
 
     That is why an existing member sees a new template on the next page load
     with no seeding step, and why no row can squat a codename.
     """
 
-    response.headers["Cache-Control"] = "public, max-age=300"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    return [
-        TemplateSummary(**_summary_fields(template))
-        for template in PROJECT_TEMPLATES[:_MAX_TEMPLATES]
-    ]
+    summaries, etag = _catalog()
+    if _unchanged(request, etag):
+        return _not_modified(etag)
+    _cacheable(response, etag)
+    return list(summaries)
 
 
-@router.get("/{template_id}", status_code=status.HTTP_200_OK)
-async def get_template_detail(template_id: str, response: Response) -> TemplateDetail:
+@router.get(
+    "/{template_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=TemplateDetail,
+    responses={304: {"description": "Template unchanged since the client's ETag"}},
+)
+async def get_template_detail(
+    template_id: str, request: Request, response: Response
+) -> TemplateDetail | Response:
     """PUBLIC. Inspecting a template creates nothing and computes nothing."""
 
     template = get_template(template_id)
     if template is None:
         raise ApiRouteNotFoundError(f"no template {template_id!r}")
-    _cacheable(response, template)
-    return TemplateDetail(**_summary_fields(template), settings=_settings(template))
+    etag = _etag(template)
+    if _unchanged(request, etag):
+        return _not_modified(etag)
+    _cacheable(response, etag)
+    return _detail(template_id)
 
 
 @router.get("/{template_id}/preview.svg", status_code=status.HTTP_200_OK)

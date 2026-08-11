@@ -15,9 +15,10 @@ import {
 	SAVE_DEBOUNCE_MS
 } from './project.svelte';
 
-// The canonical example the backend serves from GET /api/v1/config/example — the
-// single source of truth the "Open example" flow seeds from. A complete,
-// current-schema config (no removed `open_space` section).
+// A complete, current-schema config to drive the store against (no removed
+// `open_space` section). Deliberately still the OLD `las-palmas-example`
+// identity: these tests exercise loading and saving a config the store did not
+// author, and a project created before templates is exactly that case.
 const EXAMPLE = {
 	name: 'Las Palmas (example)',
 	codename: 'las-palmas-example',

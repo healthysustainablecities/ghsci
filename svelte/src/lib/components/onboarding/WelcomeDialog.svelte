@@ -49,13 +49,10 @@
 		if (!nextOpen) onboardingStore.welcomeSeen = true;
 	}
 
-	// First run leads with the preconfigured example — one click to a project that is
-	// ready to run, so the first analysis needs no setup; the root route consumes
-	// `?example` and opens it. "Create your own" is secondary.
-	function openExample() {
-		onOpenChange(false);
-		goto('/?example');
-	}
+	// One first-run CTA, not two. It used to be "Open example" + "Create your own",
+	// which mirrored a picker that had a tab for each; the picker is one screen now,
+	// so both buttons landed in the same place and the choice was theatre. The
+	// template catalog is the first thing on that screen.
 	function createProject() {
 		onOpenChange(false);
 		goto('/?new-project');
@@ -156,16 +153,9 @@
 							<button
 								type="button"
 								onclick={createProject}
-								class={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
-							>
-								{m.welcome_cta_create()}
-							</button>
-							<button
-								type="button"
-								onclick={openExample}
 								class={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'gap-1.5')}
 							>
-								{m.welcome_cta_example()}
+								{m.welcome_cta_create()}
 								<ArrowRight
 									class="size-4 transition-transform group-hover/button:translate-x-0.5"
 								/>

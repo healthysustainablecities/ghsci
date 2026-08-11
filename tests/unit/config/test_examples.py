@@ -15,7 +15,7 @@ import pytest
 
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.settings.examples import (
-    LAS_PALMAS_EXAMPLE_CODENAME,
+    LAS_PALMAS_CODENAME,
     las_palmas_template,
 )
 from ghsci.settings.project_config import ProjectConfig
@@ -55,7 +55,7 @@ def test_las_palmas_example_is_apply_ready() -> None:
     """The example keeps published non-OSM inputs and auto-fetches a complete
     provider PBF for the canonical network path."""
     cfg = las_palmas_template()
-    assert cfg.codename == LAS_PALMAS_EXAMPLE_CODENAME
+    assert cfg.codename == LAS_PALMAS_CODENAME
     # Exact legacy urban_study_region polygon, shipped as package data —
     # referenced by its STABLE locator, not the release-local absolute path
     # (an absolute path churns the config fingerprint every deploy → false

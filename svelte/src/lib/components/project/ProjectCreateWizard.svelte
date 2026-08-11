@@ -46,15 +46,6 @@
 	onsubmit={submit}
 	class="bg-card text-card-foreground overflow-hidden rounded-2xl border shadow-sm"
 >
-	<header class="border-b px-6 py-5">
-		<div>
-			<h2 class="text-base font-semibold">Create project</h2>
-			<p class="text-muted-foreground mt-1 text-sm">
-				Start with the basic details. Next, the project overview walks you through the study region.
-			</p>
-		</div>
-	</header>
-
 	<div class="space-y-5 p-6">
 		<div class="space-y-2">
 			<Label for="new-project-name">Project name</Label>

@@ -1,48 +1,68 @@
 <script lang="ts">
-	import { ArrowLeft, ArrowRight, Compass, Clock, HardDrive } from '@lucide/svelte';
-	import { templateDetailQuery, templatesQuery } from '$lib/api/queries';
+	import { Loader2 } from '@lucide/svelte';
+	import { templatesQuery } from '$lib/api/queries';
+	import { Button } from '$lib/components/ui/button';
 	import { takeTemplateIntent } from '$lib/stores/templateIntent';
-	import { buttonVariants } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
 	import { LoadingState } from '$lib/components/ui/loading-state';
-	import { cn } from '$lib/utils';
 
-	// The template catalog: packaged definitions, never project rows. Selecting one
-	// shows what it would produce and MATERIALIZES NOTHING — a project exists only
-	// after the explicit confirm below, and running it is a second confirm on the
-	// project page. Clone-on-open was considered and rejected: deletion is durable
-	// and uncancellable, so a stray click must not leave real cleanup work.
+	// The template catalog: packaged definitions, never project rows. Clicking one
+	// creates your private copy immediately — no intermediate "here is what it
+	// contains, now confirm" step.
+	//
+	// That step used to exist, and it was two things at once. As a DESCRIPTION it
+	// duplicated `TemplateShowcase`, which already shows the preview, settings and
+	// blurb on the login page, before sign-in — so it re-explained the template to
+	// the one audience that had already read it. As a GUARD it was aimed at the
+	// wrong cost: instantiating starts NO workflow and touches no data. It writes a
+	// project row with a draft config. The 45 minutes and 3 GB sit behind a
+	// separate confirmation on the project page, and that is the confirmation worth
+	// having. A stray click here costs one row and one trash-can click, and the
+	// name is editable afterwards in Settings → General.
+	//
+	// Templates instantiate WITHOUT LIMIT, as templates do. The guard against an
+	// accidental second copy is that your existing projects are listed on the same
+	// screen, above this catalog — not a rule in the server or a button that
+	// changes shape.
 
-	type TemplatePreview = {
-		image: string;
-		alt: string;
-		width: number;
-		height: number;
-		headline_indicators: Record<string, string>[];
-		basemap_attribution: string | null;
-	};
-
+	// No `estimated_runtime_minutes` / `estimated_storage_gb` here. They are
+	// DECLARED, not measured (`ProjectTemplate` says so), and — more to the point —
+	// they describe the wrong click: this one writes a project row and starts no
+	// workflow. Quoting "45 minutes, 3 GB" next to it priced the free action and
+	// left the expensive one, running the analysis, unpriced. They still appear on
+	// `TemplateShowcase`, where an anonymous visitor sizing up the tool has no
+	// other signal and they are rendered as approximate.
 	type TemplateSummary = {
 		id: string;
 		version: string;
 		name: string;
-		description: string;
 		config_hash: string;
-		estimated_runtime_minutes: number;
-		estimated_storage_gb: number;
-		preview: TemplatePreview | null;
+		//  "Las Palmas de Gran Canaria" names a city, an island and a province.
+		//  Country and year say which study this is, in two tokens.
+		country_code: string | null;
+		target_year: number | null;
 	};
+
+	type OwnedProject = { project_id: string; name: string; codename: string };
 
 	let {
 		pending = false,
-		error = null,
-		onInstantiate
+		owned = {},
+		deletingTemplateIds = [],
+		onInstantiate,
+		onOpen
 	}: {
 		pending?: boolean;
-		error?: string | null;
-		/** Confirmed: create a private project from this template. The caller owns
-		 *  navigation and cache invalidation. */
+		/** Templates whose previous project is still being deleted. The server
+		 *  refuses instantiation until the control-plane mirror row goes, so these
+		 *  cards say so and wait rather than handing back a 409. */
+		deletingTemplateIds?: string[];
+		/** This user's existing project per template id. A template they already
+		 *  hold OPENS rather than creates: one project per template per owner is
+		 *  enforced by the server, and a card that still said "create" would just
+		 *  be a button whose only outcome is a 409. */
+		owned?: Record<string, OwnedProject>;
+		/** Create a private project from this template. The caller owns navigation,
+		 *  cache invalidation and reporting failure. */
 		onInstantiate: (input: {
 			templateId: string;
 			templateVersion: string;
@@ -50,206 +70,133 @@
 			projectName: string;
 			idempotencyKey: string;
 		}) => void | Promise<void>;
+		onOpen: (projectId: string, identity: { name: string; codename: string }) => void;
 	} = $props();
 
 	const query = templatesQuery();
 	const templates = $derived((query.data ?? []) as TemplateSummary[]);
 
-	let selectedId = $state<string | null>(null);
-	const detail = templateDetailQuery(() => selectedId);
-	const selected = $derived(templates.find((t) => t.id === selectedId) ?? null);
-	const settings = $derived(
-		((detail.data as { settings?: Record<string, string> } | undefined)?.settings ?? {}) as Record<
-			string,
-			string
-		>
-	);
+	// Which card is mid-flight, so only that one says "Creating…".
+	let creatingId = $state<string | null>(null);
 
-	let projectName = $state('');
-	// Generated once per selection and REUSED across retries, so a double-click or
-	// a retry after a timeout resolves to the same project instead of a second one.
-	let idempotencyKey = $state('');
+	// One key per template, minted on first click and REUSED while this component
+	// lives. A retry after a failed or timed-out request therefore resolves to the
+	// same project rather than a second one. Success navigates away and unmounts
+	// us, so a later deliberate second copy starts from a fresh key — which is
+	// what makes unlimited instantiation still work.
+	const keys = new Map<string, string>();
 
-	// "I clicked Run before signing in." Restoring the intent re-opens the
-	// CONFIRMATION, never the instantiation: the explicit confirm still has to
-	// happen. One-shot by construction — `takeTemplateIntent` clears as it reads,
-	// so it cannot re-offer the same project on every later visit.
+	const deleting = $derived(new Set(deletingTemplateIds));
+
+	// The button's own words are the same on every row ("Use template"), so the
+	// accessible name has to carry which template it acts on — otherwise a screen
+	// reader's button list is N identical entries.
+	function actionLabel(template: TemplateSummary) {
+		if (deleting.has(template.id)) return `Deleting your copy of ${template.name}`;
+		if (creatingId === template.id) return `Creating your copy of ${template.name}`;
+		if (owned[template.id]) return `Open your copy of ${template.name}`;
+		return `Use template: ${template.name}`;
+	}
+
+	function activate(template: TemplateSummary) {
+		if (deleting.has(template.id)) return;
+		const mine = owned[template.id];
+		if (mine) {
+			onOpen(mine.project_id, { name: mine.name, codename: mine.codename });
+			return;
+		}
+		void create(template);
+	}
+
+	async function create(template: TemplateSummary) {
+		if (pending) return;
+		let key = keys.get(template.id);
+		if (key === undefined) {
+			key = crypto.randomUUID();
+			keys.set(template.id, key);
+		}
+		creatingId = template.id;
+		try {
+			await onInstantiate({
+				templateId: template.id,
+				templateVersion: template.version,
+				templateHash: template.config_hash,
+				projectName: template.name,
+				idempotencyKey: key
+			});
+		} catch {
+			// Swallowed HERE only, and only so a rejecting callback is not also an
+			// unhandled rejection in the console. The failure is still reported: the
+			// caller owns that, and renders it as the alert above this catalog.
+		} finally {
+			creatingId = null;
+		}
+	}
+
+	// "I clicked Run before signing in." Restoring the intent FOCUSES the card and
+	// creates nothing — a project materializing on page load, with no click on this
+	// page at all, is precisely the stray creation worth refusing. One-shot by
+	// construction: `takeTemplateIntent` clears as it reads.
 	$effect(() => {
-		if (selectedId !== null || templates.length === 0) return;
+		if (templates.length === 0) return;
 		const intent = takeTemplateIntent();
 		if (!intent) return;
-		const remembered = templates.find((t) => t.id === intent.templateId);
-		// A template that vanished or moved on while they signed in: drop the
-		// intent and show the catalog rather than confirming something stale.
-		if (remembered && remembered.version === intent.templateVersion) {
-			select(remembered);
-		}
+		// A template that vanished or moved on while they signed in: drop the intent
+		// rather than point at something stale.
+		const remembered = templates.find(
+			(t) => t.id === intent.templateId && t.version === intent.templateVersion
+		);
+		if (remembered) document.getElementById(`template-${remembered.id}`)?.focus();
 	});
-
-	function select(template: TemplateSummary) {
-		selectedId = template.id;
-		projectName = template.name;
-		idempotencyKey = crypto.randomUUID();
-	}
-
-	function back() {
-		selectedId = null;
-	}
-
-	async function confirm() {
-		if (!selected || pending || !projectName.trim()) return;
-		await onInstantiate({
-			templateId: selected.id,
-			templateVersion: selected.version,
-			templateHash: selected.config_hash,
-			projectName: projectName.trim(),
-			idempotencyKey
-		});
-	}
 </script>
 
 {#if query.isLoading}
 	<LoadingState size="inline" message="Loading templates…" />
 {:else if templates.length === 0}
 	<!-- Nothing to show rather than an error: a deployment may ship no templates. -->
-{:else if selected === null}
+{:else}
 	<section class="space-y-3" aria-labelledby="templates-heading">
 		<h2 id="templates-heading" class="text-sm font-semibold tracking-tight">
-			Start from a template
+			Or start from a template
 		</h2>
-		{#each templates as template (template.id)}
-			<button
-				type="button"
-				class="bg-card hover:border-primary/50 focus-visible:ring-ring w-full rounded-2xl border p-5 text-left shadow-sm transition-colors focus-visible:ring-2 focus-visible:outline-none"
-				onclick={() => select(template)}
-			>
-				<div class="flex items-start gap-3.5">
-					<div
-						class="bg-foreground/[0.06] ring-border inline-flex size-11 shrink-0 items-center justify-center rounded-xl ring-1"
-					>
-						<Compass class="size-5" />
-					</div>
-					<div class="min-w-0 space-y-1">
-						<h3 class="text-base font-semibold tracking-tight">{template.name}</h3>
-						<p class="text-muted-foreground max-w-prose text-sm leading-relaxed">
-							{template.description}
-						</p>
-						<p class="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 pt-1 text-xs">
-							<span class="inline-flex items-center gap-1">
-								<Clock class="size-3.5" aria-hidden="true" />
-								about {template.estimated_runtime_minutes} minutes to run
-							</span>
-							<span class="inline-flex items-center gap-1">
-								<HardDrive class="size-3.5" aria-hidden="true" />
-								about {template.estimated_storage_gb} GB of storage
-							</span>
-						</p>
-					</div>
-				</div>
-			</button>
-		{/each}
-	</section>
-{:else}
-	<section class="space-y-4" aria-labelledby="template-detail-heading">
-		<button
-			type="button"
-			class={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'gap-1.5')}
-			onclick={back}
-		>
-			<ArrowLeft class="size-4" /> All templates
-		</button>
-
-		<div class="bg-card space-y-5 rounded-2xl border p-6 shadow-sm">
-			<div class="space-y-1">
-				<h2 id="template-detail-heading" class="text-base font-semibold tracking-tight">
-					{selected.name}
-				</h2>
-				<p class="text-muted-foreground max-w-prose text-sm leading-relaxed">
-					{selected.description}
-				</p>
-			</div>
-
-			{#if selected.preview}
-				<!-- Shipped with the release and served as an immutable asset — it is
-					 NOT rendered on request, because an anonymous visitor must never
-					 make the server compute. `alt` is required by the manifest. -->
-				<figure class="space-y-1">
-					<img
-						src={selected.preview.image}
-						alt={selected.preview.alt}
-						width={selected.preview.width}
-						height={selected.preview.height}
-						loading="lazy"
-						class="bg-muted h-auto w-full max-w-full rounded-xl border"
-					/>
-					{#if selected.preview.headline_indicators.length > 0}
-						<dl class="grid grid-cols-2 gap-x-6 gap-y-2 pt-2 text-sm sm:grid-cols-3">
-							{#each selected.preview.headline_indicators as indicator (indicator.label)}
-								<div class="space-y-0.5">
-									<dt class="text-muted-foreground text-xs tracking-wide uppercase">
-										{indicator.label}
-									</dt>
-									<dd class="font-medium">{indicator.value}{indicator.unit ?? ''}</dd>
-								</div>
-							{/each}
-						</dl>
-					{/if}
-					{#if selected.preview.basemap_attribution}
-						<figcaption class="text-muted-foreground text-xs">
-							{selected.preview.basemap_attribution}
-						</figcaption>
-					{/if}
-				</figure>
-			{/if}
-
-			{#if Object.keys(settings).length > 0}
-				<dl class="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
-					{#each Object.entries(settings) as [key, value] (key)}
-						<div class="space-y-0.5">
-							<dt class="text-muted-foreground text-xs tracking-wide uppercase">{key}</dt>
-							<dd class="font-medium">{value}</dd>
+		<div class="bg-card text-card-foreground rounded-2xl border px-6 py-3 shadow-sm">
+			<ul class="divide-border divide-y">
+				{#each templates as template (template.id)}
+					<li class="flex items-center justify-between gap-4 py-3">
+						<div class="min-w-0">
+							<p class="truncate font-medium">{template.name}</p>
+							{#if template.country_code || template.target_year}
+								<p class="text-muted-foreground truncate text-xs">
+									{[template.country_code, template.target_year].filter(Boolean).join(' · ')}
+								</p>
+							{/if}
 						</div>
-					{/each}
-				</dl>
-			{:else if detail.isLoading}
-				<LoadingState size="inline" message="Loading settings…" />
-			{/if}
-
-			<p class="text-muted-foreground text-xs">
-				Creating a copy takes a moment and starts nothing. Running the analysis is a separate step,
-				and takes about {selected.estimated_runtime_minutes} minutes and {selected.estimated_storage_gb}
-				GB.
-			</p>
-
-			<div class="space-y-2">
-				<Label for="template-project-name">Name your project</Label>
-				<Input
-					id="template-project-name"
-					bind:value={projectName}
-					maxlength={200}
-					autocomplete="off"
-				/>
-			</div>
-
-			{#if error}
-				<div
-					role="alert"
-					class="border-destructive/40 bg-destructive/10 text-destructive rounded-lg border px-4 py-3 text-sm"
-				>
-					{error}
-				</div>
-			{/if}
-
-			<button
-				type="button"
-				class={cn(buttonVariants({ size: 'lg' }), 'group/button w-full gap-1.5 sm:w-auto')}
-				onclick={confirm}
-				disabled={pending || projectName.trim().length === 0}
-				aria-busy={pending}
-			>
-				{pending ? 'Creating…' : 'Create my copy'}
-				<ArrowRight class="size-4 transition-transform group-hover/button:translate-x-0.5" />
-			</button>
+						<Button
+							id="template-{template.id}"
+							variant="outline"
+							class="shrink-0"
+							disabled={deleting.has(template.id) || (pending && !owned[template.id])}
+							aria-busy={creatingId === template.id || deleting.has(template.id)}
+							aria-label={actionLabel(template)}
+							onclick={() => activate(template)}
+						>
+							{#if deleting.has(template.id)}
+								<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+								Deleting your copy…
+							{:else if creatingId === template.id}
+								<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+								Creating…
+							{:else if owned[template.id]}
+								<!-- Says what the click DOES, not what you own. "You already have
+									 one" would be a label the button then contradicts. -->
+								Open your copy
+							{:else}
+								Use template
+							{/if}
+						</Button>
+					</li>
+				{/each}
+			</ul>
 		</div>
 	</section>
 {/if}

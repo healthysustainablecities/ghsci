@@ -26,9 +26,6 @@ export const defaultOriginThreshold = (): ThresholdCfg => ({
 	on_missing: 'drop'
 });
 
-/** Codename of the bundled Las Palmas example project (find-or-create key). */
-export const LAS_PALMAS_CODENAME = 'las-palmas-example';
-
 /** Legacy URL-safe codename from a display name (kept for old string callers). */
 export function slugify(name: string): string {
 	return (

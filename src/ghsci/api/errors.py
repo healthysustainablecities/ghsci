@@ -384,6 +384,72 @@ class TemplateChangedError(ProblemError):
         return {"template_id": self.template_id, "live_version": self.live_version}
 
 
+class TemplateAlreadyInstantiatedError(ProblemError):
+    """This owner already has a project from this template.
+
+    A second copy is indistinguishable from the first — same name, same config,
+    created the same day — so a project list holding both cannot tell the user
+    which is which, and each one costs a full analysis run to fill. One per
+    owner is the rule; a user who genuinely wants a fresh start deletes theirs.
+
+    409 rather than 200-with-the-existing-project: the caller asked to CREATE
+    something and nothing was created, and a client that silently treated the
+    old project as new would report success for work that never happened. The
+    existing project's id rides along in the problem context so the UI can offer
+    to open it instead of leaving the user at a dead end.
+    """
+
+    http_status = 409
+    problem_code = "template_already_instantiated"
+    problem_title = "You already have a project from this template"
+
+    def __init__(self, template_id: str, project_id: str, project_name: str) -> None:
+        self.template_id = template_id
+        self.project_id = project_id
+        self.project_name = project_name
+        super().__init__(
+            f"template {template_id!r} is already instantiated as "
+            f"{project_name!r}; open it, or delete it to start again"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {
+            "template_id": self.template_id,
+            "project_id": self.project_id,
+            "project_name": self.project_name,
+        }
+
+
+class TemplateDeletionInFlightError(ProblemError):
+    """The previous project from this template is still being deleted.
+
+    Deletion answers 202 and runs in stages, removing the control-plane mirror
+    row LAST so a project with files still on disk keeps reading as busy. For
+    the seconds that takes, the authoritative tier has already dropped the row
+    while the mirror still holds ``(owner_id, codename)``.
+
+    Instantiating in that window used to half-succeed: DuckDB saw the codename
+    free and committed, the mirror insert hit its unique index, and the caller
+    got a mirror-inconsistency error naming a project that really had been
+    created. Refusing up front leaves nothing behind, and the condition clears
+    on its own — hence "in a moment" rather than an action to take.
+    """
+
+    http_status = 409
+    problem_code = "template_deletion_in_flight"
+    problem_title = "The previous project from this template is still being deleted"
+
+    def __init__(self, template_id: str) -> None:
+        self.template_id = template_id
+        super().__init__(
+            "the previous project from this template is still being deleted; "
+            "try again in a moment"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"template_id": self.template_id}
+
+
 class IdempotencyConflictError(ProblemError):
     """An idempotency key was reused for a DIFFERENT request. Returning the
     original project would tell the caller their new request succeeded when

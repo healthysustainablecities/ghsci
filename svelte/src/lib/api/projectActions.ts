@@ -18,7 +18,8 @@ import { projectStore } from '$lib/stores/project.svelte';
  *
  * The returned operation id is how a deletion that STOPS is found again
  * (`GET /api/v1/project-deletions/{id}`), which is the case a 204 could not
- * express at all.
+ * express at all — and, via `awaitProjectDeletion`, how a caller waits out the
+ * background stages when it has a reason to.
  */
 export async function deleteProjectAndReconcile(
 	id: string,
@@ -36,4 +37,34 @@ export async function deleteProjectAndReconcile(
 		queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) })
 	]);
 	return data.operation_id;
+}
+
+/**
+ * Wait for a project deletion's BACKGROUND stages to finish.
+ *
+ * Most callers do not need this: the authoritative row is destroyed inside the
+ * DELETE request, so the project is already gone from every list. The stage that
+ * matters here is the LAST one — removing the control-plane mirror row — because
+ * until it lands, that owner still holds `(owner_id, codename)` there, and
+ * instantiating the same template again commits in DuckDB and then fails the
+ * mirror's unique index. The picker waits so it can keep the template's card
+ * disabled instead of offering a click whose only outcome is a 409.
+ *
+ * Resolves when the operation stops moving — `done`, or stuck. It never rejects:
+ * a deletion whose status cannot be read must not strand the card as busy
+ * forever, so anything unexpected resolves and the server-side check remains the
+ * real guard. `attempts` bounds the wait for exactly that reason.
+ */
+export async function awaitProjectDeletion(
+	operationId: string,
+	{ attempts = 40, intervalMs = 500 }: { attempts?: number; intervalMs?: number } = {}
+): Promise<void> {
+	for (let i = 0; i < attempts; i++) {
+		const { data, error } = await api.GET('/api/v1/project-deletions/{operation_id}', {
+			params: { path: { operation_id: operationId } }
+		});
+		// A 404 means the ledger no longer knows it — nothing left to wait for.
+		if (error || !data || data.status === 'done') return;
+		await new Promise((resolve) => setTimeout(resolve, intervalMs));
+	}
 }

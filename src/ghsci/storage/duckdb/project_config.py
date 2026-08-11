@@ -242,6 +242,29 @@ class DuckdbProjectConfigRepository:
             ),
         )
 
+    def find_project_from_template(
+        self, owner_id: str, template_id: str
+    ) -> ProjectRecord | None:
+        # ORDER BY created_at so a database that already holds several (rows
+        # predating the one-per-owner rule, or two racing requests that both
+        # passed the check) resolves to the SAME project every call rather than
+        # whichever DuckDB happens to hand back first.
+        row = self._con.execute(
+            "SELECT id, codename, name, created_at, owner_id FROM projects "
+            "WHERE owner_id = ? AND origin_template_id = ? "
+            "ORDER BY created_at, id LIMIT 1",
+            [owner_id, template_id],
+        ).fetchone()
+        if row is None:
+            return None
+        return ProjectRecord(
+            id=ProjectId(row[0]),
+            codename=row[1],
+            name=row[2],
+            created_at=row[3],
+            owner_id=row[4],
+        )
+
     def create_snapshot(
         self,
         project_id: ProjectId,
@@ -310,8 +333,8 @@ class DuckdbProjectConfigRepository:
 
     def list_projects(self) -> list[ProjectRecord]:
         rows = self._con.execute(
-            "SELECT id, codename, name, created_at, owner_id FROM projects "
-            "ORDER BY created_at DESC"
+            "SELECT id, codename, name, created_at, owner_id, origin_template_id "
+            "FROM projects ORDER BY created_at DESC"
         ).fetchall()
         return [
             ProjectRecord(
@@ -320,6 +343,7 @@ class DuckdbProjectConfigRepository:
                 name=r[2],
                 created_at=r[3],
                 owner_id=r[4],
+                origin_template_id=r[5],
             )
             for r in rows
         ]
@@ -329,8 +353,8 @@ class DuckdbProjectConfigRepository:
         # may not see never leave storage, rather than being loaded and filtered
         # in the route.
         rows = self._con.execute(
-            "SELECT id, codename, name, created_at, owner_id FROM projects "
-            "WHERE owner_id = ? ORDER BY created_at DESC",
+            "SELECT id, codename, name, created_at, owner_id, origin_template_id "
+            "FROM projects WHERE owner_id = ? ORDER BY created_at DESC",
             [owner_id],
         ).fetchall()
         return [
@@ -340,6 +364,7 @@ class DuckdbProjectConfigRepository:
                 name=r[2],
                 created_at=r[3],
                 owner_id=r[4],
+                origin_template_id=r[5],
             )
             for r in rows
         ]
