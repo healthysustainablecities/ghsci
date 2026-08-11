@@ -1,27 +1,32 @@
 <script lang="ts">
-	import { Trash2 } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { LoadingState } from '$lib/components/ui/loading-state';
 	import { formatDate } from '$lib/utils';
+	import { Trash2 } from '@lucide/svelte';
+
+	// Renders a NON-EMPTY list, and only that. The picker owns the loading, error
+	// and first-run states — it has to, because they replace the whole screen
+	// (catalog and create form included), not just this card. Carrying a `status`
+	// prop and an empty state here meant three branches no caller could reach.
 
 	export type ProjectRow = {
 		project_id: string;
 		codename: string;
 		name: string;
 		created_at: string;
+		/** Set when the project was instantiated from a template. The picker uses
+		 *  it to point that template's card at this project. */
+		origin_template_id?: string | null;
 	};
 
 	let {
 		currentId = '',
 		projects = [],
-		status = 'ok',
 		onOpenProject,
 		onDeleteProject
 	}: {
 		currentId?: string;
 		projects?: ProjectRow[];
-		status?: 'loading' | 'error' | 'ok';
 		onOpenProject: (id: string, identity: { name: string; codename: string }) => void;
 		onDeleteProject: (id: string, name: string) => void | Promise<void>;
 	} = $props();
@@ -34,73 +39,52 @@
 	});
 </script>
 
-<section class="bg-card text-card-foreground space-y-4 rounded-2xl border p-6 shadow-sm">
-	<div>
-		<h2 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">Projects</h2>
-		<p class="text-muted-foreground mt-1 text-sm">
-			Open an existing project or remove one you no longer need.
-		</p>
-	</div>
-
-	{#if status === 'loading'}
-		<LoadingState size="inline" message="Loading…" />
-	{:else if status === 'error'}
-		<p class="text-destructive text-sm">Could not reach the API. Is the backend running?</p>
-	{:else if projects.length === 0}
-		<div class="rounded-xl border border-dashed p-5">
-			<p class="font-medium">No projects yet</p>
-			<p class="text-muted-foreground mt-1 text-sm">
-				Create a project to start configuring a study area.
-			</p>
-		</div>
-	{:else}
-		<ul class="divide-border divide-y">
-			{#each projects as p (p.project_id)}
-				<li class="flex items-center justify-between gap-4 py-3">
-					<div class="min-w-0">
-						<p class="truncate font-medium">
-							{p.name}
-							{#if p.project_id === currentId}
-								<span
-									class="ml-2 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-400"
-									>current</span
-								>
-							{/if}
-						</p>
-						<p class="text-muted-foreground truncate text-xs">{formatDate(p.created_at)}</p>
-					</div>
-					<div class="flex shrink-0 items-center gap-2">
-						<Button
-							variant="outline"
-							onclick={() => onOpenProject(p.project_id, { name: p.name, codename: p.codename })}
-						>
-							Open
-						</Button>
-						<!-- Every project is deletable. A project instantiated from a template
-							 is an ordinary user-owned project; the old "built-in" row was a
-							 server-seeded fixture the server then had to defend from its own
-							 users, and there is no such row any more. -->
-						<div class="size-7">
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								class="text-muted-foreground hover:text-destructive"
-								aria-label={`Delete ${p.name}`}
-								title="Delete project"
-								onclick={() => {
-									deleteTarget = { id: p.project_id, name: p.name };
-									confirmOpen = true;
-								}}
+<!-- `px-6 py-3` rather than `p-6`: each row already carries `py-3`, so a full p-6
+	 stacked 24px of card padding on top of the row's own 12px and left the block
+	 looking taller than the content in it. -->
+<div class="bg-card text-card-foreground rounded-2xl border px-6 py-3 shadow-sm">
+	<ul class="divide-border divide-y">
+		{#each projects as p (p.project_id)}
+			<li class="flex items-center justify-between gap-4 py-3">
+				<div class="min-w-0">
+					<p class="truncate font-medium">
+						{p.name}
+						{#if p.project_id === currentId}
+							<span
+								class="ml-2 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-400"
+								>current</span
 							>
-								<Trash2 class="size-4" />
-							</Button>
-						</div>
+						{/if}
+					</p>
+					<p class="text-muted-foreground truncate text-xs">{formatDate(p.created_at)}</p>
+				</div>
+				<div class="flex shrink-0 items-center gap-2">
+					<Button
+						variant="outline"
+						onclick={() => onOpenProject(p.project_id, { name: p.name, codename: p.codename })}
+					>
+						Open
+					</Button>
+					<div class="size-7">
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="text-muted-foreground hover:text-destructive"
+							aria-label={`Delete ${p.name}`}
+							title="Delete project"
+							onclick={() => {
+								deleteTarget = { id: p.project_id, name: p.name };
+								confirmOpen = true;
+							}}
+						>
+							<Trash2 class="size-4" />
+						</Button>
 					</div>
-				</li>
-			{/each}
-		</ul>
-	{/if}
-</section>
+				</div>
+			</li>
+		{/each}
+	</ul>
+</div>
 
 <ConfirmDialog
 	bind:open={confirmOpen}

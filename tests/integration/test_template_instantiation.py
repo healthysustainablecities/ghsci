@@ -15,7 +15,9 @@ import pytest
 from ghsci.api.errors import (
     IdempotencyConflictError,
     MirrorReconciliationError,
+    TemplateAlreadyInstantiatedError,
     TemplateChangedError,
+    TemplateDeletionInFlightError,
 )
 from ghsci.api.template_instantiation import (
     TemplateInstantiationService,
@@ -185,18 +187,21 @@ def test_two_users_instantiating_one_template_both_get_clean_codenames(
 
 
 @pytest.mark.integration
-def test_one_user_instantiating_twice_gets_two_projects(
+def test_a_second_copy_is_refused_rather_than_suffixed(
     service: TemplateInstantiationService,
 ) -> None:
-    """A different key is a different request, and the same user genuinely
-    wants two projects. They never chose the codename, so the suffix is ours to
-    assign rather than a 409 they cannot act on."""
+    """This REPLACES "a different key means they want two projects".
 
-    first = _instantiate(service, key="key-alice-0001")
-    second = _instantiate(service, key="key-alice-0002", name="Second go")
+    That reading was defensible in the abstract — templates instantiate without
+    limit — but the two projects it produced were indistinguishable: identical
+    name, identical config, created seconds apart, and a codename differing only
+    by a `_2` the user never sees. A project list showing both cannot tell the
+    user which is which, so the second copy is not a feature, it is a duplicate.
+    """
 
-    assert first.id != second.id
-    assert second.codename == f"{first.codename}_2"
+    _instantiate(service, key="key-alice-0001")
+    with pytest.raises(TemplateAlreadyInstantiatedError):
+        _instantiate(service, key="key-alice-0002", name="Second go")
 
 
 @pytest.mark.integration
@@ -228,6 +233,57 @@ def test_a_failed_mirror_leaves_the_authoritative_project_and_retries_clean(
 
 
 @pytest.mark.integration
+def test_one_project_per_template_per_owner(
+    service: TemplateInstantiationService,
+) -> None:
+    """A second copy is indistinguishable from the first — same name, same
+    config, same day — so a project list holding both cannot tell them apart,
+    and each costs a full analysis run to fill."""
+
+    first = _instantiate(service, key="key-alice-0001")
+
+    with pytest.raises(TemplateAlreadyInstantiatedError) as caught:
+        # A DIFFERENT key: this is a genuine second request, not a replay.
+        _instantiate(service, key="key-alice-0002", name="Another go")
+
+    # The existing project rides along, so the UI can offer to open it rather
+    # than leaving the user at a refusal with nowhere to go.
+    assert caught.value.project_id == str(first.id)
+    assert caught.value.problem_context() is not None
+
+
+@pytest.mark.integration
+def test_a_replay_still_resolves_after_the_one_per_owner_rule(
+    service: TemplateInstantiationService,
+) -> None:
+    """Order matters: the duplicate check runs AFTER the idempotency lookup.
+    Reversed, a client retrying a request whose response was lost would be
+    refused by the very project its own first attempt created."""
+
+    first = _instantiate(service, key="key-alice-0001")
+    again = _instantiate(service, key="key-alice-0001")
+    assert again.id == first.id
+
+
+@pytest.mark.integration
+def test_instantiating_while_the_previous_copy_is_being_deleted_is_refused(
+    service: TemplateInstantiationService,
+    backend: DuckdbBackend,
+) -> None:
+    """The regression: deletion answers 202 and drops the MIRROR row last, so
+    for those seconds DuckDB has no project and SQLite still does. Creating then
+    committed in DuckDB and blew up on the mirror's (owner_id, codename) index —
+    a real project left behind, reported as mirror inconsistency."""
+
+    record = _instantiate(service)
+    # Exactly the mid-deletion state: authoritative row gone, mirror row intact.
+    backend.project_config.delete_project_if_present(record.id)
+
+    with pytest.raises(TemplateDeletionInFlightError):
+        _instantiate(service, key="key-alice-0002")
+
+
+@pytest.mark.integration
 def test_the_fingerprint_covers_everything_the_project_depends_on() -> None:
     base = request_fingerprint(owner_id=_ALICE, template=_TEMPLATE, project_name="Mine")
 
@@ -242,6 +298,8 @@ def test_the_fingerprint_covers_everything_the_project_depends_on() -> None:
     )
     assert base != request_fingerprint(
         owner_id=_ALICE,
-        template=_TEMPLATE.model_copy(update={"version": "2"}),
+        # Derived from the live version, not a literal: a hardcoded "2" silently
+        # became a no-op assertion the day the catalog bumped to v2.
+        template=_TEMPLATE.model_copy(update={"version": f"{_TEMPLATE.version}-other"}),
         project_name="Mine",
     )

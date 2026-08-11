@@ -171,7 +171,10 @@ def validate_template(template: ProjectTemplate) -> None:
 
 LAS_PALMAS = ProjectTemplate(
     id="las-palmas",
-    version="1",
+    # v2: identity moved off `las-palmas-example`. The codename is part of
+    # `config_hash`, so this bump is mandatory — a client holding v1 gets a 409
+    # rather than a project named after a fixture that no longer exists.
+    version="2",
     name="Las Palmas de Gran Canaria",
     description=(
         "A complete worked example — published boundary, population raster, "

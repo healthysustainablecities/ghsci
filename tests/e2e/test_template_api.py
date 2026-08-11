@@ -136,7 +136,9 @@ def test_no_project_endpoint_became_public(client: TestClient) -> None:
     ):
         assert client.get(path).status_code == 200
 
-    # ...and nothing project-shaped rides along with them.
+    # ...and nothing project-shaped rides along with them. An ALLOWLIST, not a
+    # subset check: widening what an anonymous caller sees has to be a decision
+    # somebody typed here, not a side effect of adding a field upstream.
     detail = client.get(f"/api/v1/templates/{_TEMPLATE.id}").json()
     assert set(detail) == {
         "id",
@@ -144,6 +146,8 @@ def test_no_project_endpoint_became_public(client: TestClient) -> None:
         "name",
         "description",
         "config_hash",
+        "country_code",
+        "target_year",
         "estimated_runtime_minutes",
         "estimated_storage_gb",
         "preview",

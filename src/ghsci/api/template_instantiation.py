@@ -30,7 +30,9 @@ from ghsci._hashing import canonical_digest
 from ghsci.api.errors import (
     IdempotencyConflictError,
     MirrorReconciliationError,
+    TemplateAlreadyInstantiatedError,
     TemplateChangedError,
+    TemplateDeletionInFlightError,
 )
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import (
@@ -111,6 +113,36 @@ class TemplateInstantiationService:
             # the original attempt died between the two.
             self._reconcile_mirror(existing.record, existing.origin, template)
             return existing.record
+
+        # One project per template per owner, checked AFTER the replay lookup so
+        # a retry of a request that already succeeded still resolves to its own
+        # project instead of being refused by the copy it just created.
+        #
+        # This is a *check-then-act*, so two simultaneous requests could both
+        # pass it. That is survivable and deliberately not locked: the outcome is
+        # two projects, which is what today already does, and the next request
+        # converges because `find_project_from_template` orders deterministically.
+        # A unique index on (owner_id, origin_template_id) would close it, but it
+        # cannot be added while databases predating this rule still hold
+        # duplicates — this refusal is what stops new ones accruing.
+        duplicate = authoritative.find_project_from_template(owner_id, template.id)
+        if duplicate is not None:
+            raise TemplateAlreadyInstantiatedError(
+                template.id, str(duplicate.id), duplicate.name
+            )
+
+        # The authoritative tier says this owner has no such project; if the
+        # MIRROR still does, a deletion is mid-flight (it drops the mirror row
+        # last). Creating now would commit in DuckDB and then fail the mirror's
+        # `(owner_id, codename)` index — a real project left behind and an error
+        # that reads like corruption. Checking the mirror costs one indexed
+        # lookup and is the same condition the insert would have hit.
+        if self._control is not None:
+            lingering = self._control.project_config.find_project_from_template(
+                owner_id, template.id
+            )
+            if lingering is not None:
+                raise TemplateDeletionInFlightError(template.id)
 
         origin = TemplateOrigin(
             template_id=template.id,

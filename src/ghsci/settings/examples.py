@@ -1,7 +1,8 @@
 """Canonical bundled example projects — the single source of truth.
 
-The web "Open example" flow and tests both derive the example from these typed
-factories, so a bundled example is **current-schema by construction**:
+The template catalog (``ghsci.templates``) and the tests both derive the example
+from these typed factories, so a bundled example is **current-schema by
+construction**:
 ``ProjectConfig``'s ``extra="forbid"`` makes it impossible for an example to
 carry a field the schema has since removed. (That is the class of drift the old
 frontend-only ``lasPalmasExampleDraft()`` TypeScript copy suffered — it
@@ -36,12 +37,14 @@ from ghsci.settings.region import RegionFromFile
 from ghsci.settings.sources import ProjectSources, SourceSelection
 from ghsci.settings.street_network import StreetNetworkConfig
 
-LAS_PALMAS_EXAMPLE_CODENAME = "las-palmas-example"
+#: The template's own codename. NOT ``las-palmas-example`` — that codename
+#: belongs to the pre-template seeded fixture and only to it, so
+#: ``remove_legacy_example`` can still identify that row unambiguously after
+#: this template has moved on.
+LAS_PALMAS_CODENAME = "las-palmas"
 
 
-def las_palmas_template(
-    *, codename: str = LAS_PALMAS_EXAMPLE_CODENAME
-) -> ProjectConfig:
+def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig:
     """The bundled, apply-ready Las Palmas web example — a frozen snapshot.
 
     Reproducibility pins (all deliberate, all matching the published legacy
@@ -105,8 +108,13 @@ def las_palmas_template(
     ``accessibility`` / ``poi`` keep backend defaults.
     """
     return ProjectConfig(
-        name="Las Palmas (example)",
+        name="Las Palmas de Gran Canaria",
         codename=codename,
+        # Left alone deliberately. ``remove_legacy_example`` identifies the old
+        # seeded row by hashing this config with name and codename excluded, so
+        # every OTHER field here is load-bearing for that match: editing one
+        # makes the command refuse to clean up a fixture it can no longer
+        # recognise.
         description="Example project — Las Palmas de Gran Canaria, Spain.",
         target_year=2026,
         country=CountryReference(code="ES"),

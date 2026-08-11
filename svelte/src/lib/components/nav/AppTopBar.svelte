@@ -22,7 +22,7 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
 	import { workflowActivity } from '$lib/workflow/activity.svelte';
-	import { ChevronDown, FolderOpen, Plus, Settings, SlidersHorizontal, X } from '@lucide/svelte';
+	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { DropdownMenu } from 'bits-ui';
 
@@ -141,19 +141,16 @@
 						</DropdownMenu.Item>
 					{/each}
 					<DropdownMenu.Separator class="bg-border my-1 h-px" />
+					<!-- One entry, because there is one destination. "Switch project…"
+						 and "New project…" were two labels for the same screen back when
+						 that screen had a tab each; the picker carries projects, the
+						 template catalog and the blank-project form together now. -->
 					<DropdownMenu.Item
 						onSelect={() => goto('/?projects')}
 						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 					>
 						<FolderOpen class="size-3.5" />
-						<span>Switch project…</span>
-					</DropdownMenu.Item>
-					<DropdownMenu.Item
-						onSelect={() => goto('/?new-project')}
-						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-					>
-						<Plus class="size-3.5" />
-						<span>New project…</span>
+						<span>All projects…</span>
 					</DropdownMenu.Item>
 					<DropdownMenu.Separator class="bg-border my-1 h-px" />
 					<DropdownMenu.Item

@@ -27,6 +27,10 @@ class ProjectRecord(BaseModel):
     name: str
     created_at: datetime
     owner_id: str | None = None
+    #: Set only on projects created from a template. Optional so the many call
+    #: sites that build a record from an identity row alone keep working — a
+    #: missing value means "not known here", not "created blank".
+    origin_template_id: str | None = None
 
 
 class TemplateOrigin(BaseModel):
@@ -230,6 +234,23 @@ class ProjectConfigRepository(Protocol):
 
         The caller compares fingerprints: equal means replay (return the same
         project), different means the key was reused for different work (409).
+        """
+        ...
+
+    def find_project_from_template(
+        self, owner_id: str, template_id: str
+    ) -> ProjectRecord | None:
+        """This owner's existing project from ``template_id``, if they have one.
+
+        Distinct from ``find_instantiation``, which answers "is this REQUEST a
+        replay" and is keyed on an idempotency key the client mints fresh each
+        time. This answers "does this owner already have one of these", which no
+        client-supplied value can express.
+
+        Owner-scoped, so it can never reveal that somebody else instantiated the
+        same template. If several exist (rows predating the one-per-owner rule),
+        the OLDEST is returned — that is the one whose work the user is most
+        likely to have continued.
         """
         ...
 

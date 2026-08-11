@@ -3027,6 +3027,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Origin Template Id */
+            origin_template_id?: string | null;
         };
         /** ProvidersResponse */
         ProvidersResponse: {
@@ -3312,6 +3314,10 @@ export interface components {
             description: string;
             /** Config Hash */
             config_hash: string;
+            /** Country Code */
+            country_code?: string | null;
+            /** Target Year */
+            target_year?: number | null;
             /** Estimated Runtime Minutes */
             estimated_runtime_minutes: number;
             /** Estimated Storage Gb */
@@ -3369,6 +3375,10 @@ export interface components {
             description: string;
             /** Config Hash */
             config_hash: string;
+            /** Country Code */
+            country_code?: string | null;
+            /** Target Year */
+            target_year?: number | null;
             /** Estimated Runtime Minutes */
             estimated_runtime_minutes: number;
             /** Estimated Storage Gb */
@@ -4790,6 +4800,13 @@ export interface operations {
                     "application/json": components["schemas"]["TemplateSummary"][];
                 };
             };
+            /** @description Catalog unchanged since the client's ETag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     get_template_detail_api_v1_templates__template_id__get: {
@@ -4811,6 +4828,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TemplateDetail"];
                 };
+            };
+            /** @description Template unchanged since the client's ETag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

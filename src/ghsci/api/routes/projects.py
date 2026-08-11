@@ -78,6 +78,11 @@ class ProjectSummary(BaseModel):
     codename: str
     name: str
     created_at: datetime
+    #: Which template this project came from, or None if it was created blank.
+    #: The picker needs it to show "Open your copy" instead of offering a second
+    #: one; without it the catalog cannot tell that the project sitting directly
+    #: above it IS the template's instance.
+    origin_template_id: str | None = None
 
     @classmethod
     def from_record(cls, record: ProjectRecord) -> ProjectSummary:
@@ -86,6 +91,7 @@ class ProjectSummary(BaseModel):
             codename=record.codename,
             name=record.name,
             created_at=record.created_at,
+            origin_template_id=record.origin_template_id,
         )
 
 

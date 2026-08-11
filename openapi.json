@@ -1639,6 +1639,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "Catalog unchanged since the client's ETag"
           }
         }
       }
@@ -1672,6 +1675,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "Template unchanged since the client's ETag"
           },
           "422": {
             "description": "Validation Error",
@@ -7053,6 +7059,17 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "origin_template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Template Id"
           }
         },
         "additionalProperties": false,
@@ -7711,6 +7728,28 @@
             "type": "string",
             "title": "Config Hash"
           },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "target_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Year"
+          },
           "estimated_runtime_minutes": {
             "type": "integer",
             "title": "Estimated Runtime Minutes"
@@ -7824,6 +7863,28 @@
           "config_hash": {
             "type": "string",
             "title": "Config Hash"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "target_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Year"
           },
           "estimated_runtime_minutes": {
             "type": "integer",
