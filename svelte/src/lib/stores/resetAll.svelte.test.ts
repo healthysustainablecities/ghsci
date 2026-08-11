@@ -17,6 +17,33 @@ describe('resetAllClientState', () => {
 		expect(tracker.changed('user-b')).toBe(true);
 	});
 
+	it('does not mistake hydration for an identity change', () => {
+		// Every page load starts with `/me` outstanding and resolves to the
+		// signed-in user a moment later. Reporting that as anonymous → user wiped
+		// the user's OWN project, preferences, panels and query cache on every
+		// refresh, and re-showed the first-run welcome dialog each time.
+		const tracker = new IdentityBoundaryTracker();
+		expect(tracker.changed(undefined)).toBe(false); // /me outstanding
+		expect(tracker.changed('user-a')).toBe(false); // ...resolved: same session
+		expect(tracker.changed('user-a')).toBe(false);
+	});
+
+	it('still resets when a signed-in user signs out and another signs in', () => {
+		// The case the unknown-state guard must not swallow.
+		const tracker = new IdentityBoundaryTracker();
+		expect(tracker.changed(undefined)).toBe(false);
+		expect(tracker.changed('user-a')).toBe(false);
+		expect(tracker.changed(null)).toBe(true); // signed out
+		expect(tracker.changed('user-b')).toBe(true); // someone else signed in
+	});
+
+	it('resets on a login that begins from a genuinely anonymous page load', () => {
+		const tracker = new IdentityBoundaryTracker();
+		expect(tracker.changed(undefined)).toBe(false); // /me outstanding
+		expect(tracker.changed(null)).toBe(false); // ...resolved: nobody signed in
+		expect(tracker.changed('user-a')).toBe(true); // signing in is a boundary
+	});
+
 	it('clears every persisted key and the query cache', () => {
 		for (const key of PERSISTED_KEYS) localStorage.setItem(key, 'leaked');
 		localStorage.setItem('unrelated', 'keep');
