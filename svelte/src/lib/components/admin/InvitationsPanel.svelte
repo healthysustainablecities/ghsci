@@ -7,6 +7,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
+	import { SelectField } from '$lib/components/ui/select';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 
 	// Create, revoke, reissue.
@@ -34,6 +35,11 @@
 	let showHistory = $state(false);
 	let email = $state('');
 	let role = $state<'member' | 'admin'>('member');
+
+	const ROLES = [
+		{ value: 'member', label: 'Member' },
+		{ value: 'admin', label: 'Administrator' }
+	] as const;
 	let created = $state<{ url: string; delivery: string } | null>(null);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
@@ -193,17 +199,7 @@
 			<Label for="invite-email">Email</Label>
 			<Input id="invite-email" type="email" bind:value={email} required />
 		</div>
-		<div class="space-y-2">
-			<Label for="invite-role">Role</Label>
-			<select
-				id="invite-role"
-				bind:value={role}
-				class="border-input bg-background h-9 rounded-md border px-3 text-sm"
-			>
-				<option value="member">Member</option>
-				<option value="admin">Administrator</option>
-			</select>
-		</div>
+		<SelectField label="Role" bind:value={role} class="w-40" options={ROLES} />
 		<Button type="submit" disabled={busy}>Create invite</Button>
 	</form>
 

@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { Plus, Search } from '@lucide/svelte';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
+	import { SelectField } from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
 	import { problemMessage } from '$lib/api/submit';
 	import type { GtfsProvider, GtfsVerifiedCandidate } from '$lib/api/gtfs';
@@ -46,19 +45,14 @@
 	} = $props();
 
 	const canSearch = $derived(hasServiceDate && hasBbox && !queryPending);
+
+	const PROVIDERS = [
+		{ value: 'mobilitydatabase', label: 'Mobility Database (no key needed)' },
+		{ value: 'transitland', label: 'Transitland (needs an API key)' }
+	] as const satisfies readonly { value: GtfsProvider; label: string }[];
 </script>
 
-<div class="space-y-2">
-	<Label for="gtfs-provider">Feed source</Label>
-	<Select
-		id="gtfs-provider"
-		value={provider}
-		onchange={(e) => onproviderchange(e.currentTarget.value as GtfsProvider)}
-	>
-		<option value="mobilitydatabase">Mobility Database (no key needed)</option>
-		<option value="transitland">Transitland (needs an API key)</option>
-	</Select>
-</div>
+<SelectField label="Feed source" value={provider} options={PROVIDERS} onvalue={onproviderchange} />
 
 <div class="space-y-3">
 	{#if !regionPreviewable}

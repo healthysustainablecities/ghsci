@@ -148,6 +148,16 @@
 	body {
 		@apply bg-background text-foreground;
 	}
+	/* Windows Chrome/Edge/Firefox paint the <select> popup themselves, using the
+	   element's own background and colour. Ours is `bg-transparent` (or a 30%
+	   alpha in dark mode) over inherited foreground text, which lands as white on
+	   white and the options vanish. macOS draws the native AppKit popup and
+	   ignores CSS, which is why the bug is Windows-only. One rule for every
+	   native select beats a class on each of them. */
+	option,
+	optgroup {
+		@apply bg-popover text-popover-foreground;
+	}
 }
 
 /* Indeterminate progress: a chip that slides across the track (used by ui/progress

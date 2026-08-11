@@ -4,6 +4,7 @@
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { Button } from '$lib/components/ui/button';
+	import { Select } from '$lib/components/ui/select';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 
 	// What one account owns, and the one thing that can be done about it without
@@ -32,6 +33,12 @@
 
 	let fetchedCandidates = $state<Candidate[] | null>(null);
 	const transferTargets = $derived(candidates ?? fetchedCandidates ?? []);
+	// The empty row is the resting state — a transfer only arms once a
+	// destination is picked, and the Transfer button stays disabled until then.
+	const transferOptions = $derived([
+		{ value: '', label: 'Transfer to…' },
+		...transferTargets.map((candidate) => ({ value: candidate.id, label: candidate.email }))
+	]);
 
 	async function loadCandidates() {
 		if (candidates !== undefined || fetchedCandidates !== null) return;
@@ -114,18 +121,14 @@
 					</div>
 					<div class="flex shrink-0 items-center gap-2">
 						<label class="sr-only" for={`dst-${project.id}`}>Transfer to</label>
-						<select
+						<Select
 							id={`dst-${project.id}`}
 							bind:value={destination[project.id]}
-							class="border-input bg-background h-8 rounded-md border px-2 text-sm"
+							class="w-56"
+							options={transferOptions}
 							onfocus={loadCandidates}
 							onpointerdown={loadCandidates}
-						>
-							<option value="">Transfer to…</option>
-							{#each transferTargets as candidate (candidate.id)}
-								<option value={candidate.id}>{candidate.email}</option>
-							{/each}
-						</select>
+						/>
 						<Button
 							variant="outline"
 							size="sm"

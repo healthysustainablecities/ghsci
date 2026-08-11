@@ -75,6 +75,22 @@
 	// keystroke — each one would otherwise re-run a DuckDB scan that takes a
 	// process-wide lock, several times a second, against any running analysis.
 
+	// The filter bar's dropdowns. `all` is prepended rather than stored in the
+	// vocabularies, which describe a user's actual state — no user is ever "all".
+	const ROLE_FILTERS = [
+		{ value: 'all', label: 'All roles' },
+		{ value: 'admin', label: 'Administrators' },
+		{ value: 'member', label: 'Members' }
+	];
+	const STATUS_FILTERS = [
+		{ value: 'all', label: 'All statuses' },
+		...Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))
+	];
+	const PER_PAGE_OPTIONS = PER_PAGE_CHOICES.map((choice) => ({
+		value: String(choice),
+		label: String(choice)
+	}));
+
 	let rows = $state<UserRow[]>([]);
 	let summary = $state<UserSummary | null>(null);
 	let projectsPartial = $state(false);
@@ -417,25 +433,18 @@
 			<Select
 				id="user-role"
 				value={params.role}
-				onchange={(event) => void navigate({ role: event.currentTarget.value })}
-			>
-				<option value="all">All roles</option>
-				<option value="admin">Administrators</option>
-				<option value="member">Members</option>
-			</Select>
+				options={ROLE_FILTERS}
+				onvalue={(role) => void navigate({ role })}
+			/>
 		</div>
 		<div>
 			<label class="text-muted-foreground text-xs" for="user-status">Status</label>
 			<Select
 				id="user-status"
 				value={params.status}
-				onchange={(event) => void navigate({ status: event.currentTarget.value })}
-			>
-				<option value="all">All statuses</option>
-				{#each Object.entries(STATUS_LABELS) as [value, label] (value)}
-					<option {value}>{label}</option>
-				{/each}
-			</Select>
+				options={STATUS_FILTERS}
+				onvalue={(status) => void navigate({ status })}
+			/>
 		</div>
 		<Button
 			variant="outline"
@@ -783,12 +792,9 @@
 					id="user-per"
 					class="w-auto"
 					value={String(params.per)}
-					onchange={(event) => void navigate({ per: Number(event.currentTarget.value) })}
-				>
-					{#each PER_PAGE_CHOICES as choice (choice)}
-						<option value={String(choice)}>{choice}</option>
-					{/each}
-				</Select>
+					options={PER_PAGE_OPTIONS}
+					onvalue={(per) => void navigate({ per: Number(per) })}
+				/>
 				<Button
 					variant="outline"
 					size="sm"
