@@ -41,6 +41,11 @@
 		// Seed the missing-value policy so its Select is never bound to undefined.
 		if (enabled && missingLabel && threshold.on_missing == null) threshold.on_missing = 'drop';
 	}
+
+	const ON_MISSING = [
+		{ value: 'drop', label: 'Drop' },
+		{ value: 'keep', label: 'Keep' }
+	] as const;
 </script>
 
 <div class="space-y-2">
@@ -66,10 +71,7 @@
 		{#if missingLabel}
 			<div class="space-y-1 pt-1">
 				<span class="text-muted-foreground text-xs">{missingLabel}</span>
-				<Select bind:value={threshold.on_missing} class="w-40">
-					<option value="drop">Drop</option>
-					<option value="keep">Keep</option>
-				</Select>
+				<Select bind:value={threshold.on_missing} class="w-40" options={ON_MISSING} />
 			</div>
 		{/if}
 	{/if}
