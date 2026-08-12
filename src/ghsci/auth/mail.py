@@ -27,13 +27,24 @@ that address arrives from an administrator typing into a form.
 **TLS verifies.** ``ssl.create_default_context()`` checks hostname AND
 certificate, and ``plain_dev`` — the only mode that does neither — refuses to
 run outside an explicitly declared development environment.
+
+A failed send is retried **once**, and only for the failures where a retry can
+help — a refused connection, a DNS blip, a relay that dropped the socket before
+the message was handed over. Not a queue and not a worker: an outbox that
+re-sends from a background loop has no actor and no request id for the audit
+record, and a deployment that fixes its SMTP config would emit a burst of
+stale invitations. One in-request retry catches the transient case; anything
+that survives it is a state an administrator can see and press Resend on.
 """
 
 from __future__ import annotations
 
 import logging
 import smtplib
+import socket
 import ssl
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
@@ -45,6 +56,24 @@ _log = logging.getLogger("ghsci.auth.mail")
 
 #: What the caller tells the administrator happened.
 DeliveryOutcome = Literal["manual", "sent", "failed"]
+
+#: Why it failed, as a CLOSED vocabulary — never the mail server's own text.
+#: The audit trail keeps an allow-list for exactly this reason ("no secrets in
+#: the archive" is only testable when the set is finite), and this one is also
+#: persisted, with a longer retention than the log. Mirrors
+#: ``storage.interfaces.identity.DeliveryErrorCode``; a unit test pins the two
+#: together, since neither layer may import the other.
+DeliveryError = Literal[
+    "connect_failed",
+    "tls_failed",
+    "auth_failed",
+    "recipient_refused",
+    "sender_refused",
+    "timeout",
+    "header_rejected",
+    "server_error",
+    "unknown",
+]
 
 #: Bans CR and LF anywhere in an address or subject. This is the whole of
 #: header injection: a newline ends the header and starts another one, so
@@ -85,10 +114,26 @@ class Invitation:
     resend: bool = False
 
 
+@dataclass(frozen=True)
+class DeliveryReport:
+    """What happened, in the two granularities the callers need.
+
+    ``outcome`` is what the administrator is told and what the API returns;
+    ``error`` is what the invite row and the audit record keep. Splitting them
+    is what lets the wire contract stay a three-value enum while the stored
+    reason gets specific enough to act on — ``recipient_refused`` in particular
+    is the only bounce signal a deployment without bounce processing can ever
+    receive.
+    """
+
+    outcome: DeliveryOutcome
+    error: DeliveryError | None = None
+
+
 class InvitationDelivery(Protocol):
     """How an invite reaches its recipient."""
 
-    def deliver(self, invitation: Invitation) -> DeliveryOutcome:
+    def deliver(self, invitation: Invitation) -> DeliveryReport:
         """Attempt delivery. NEVER raises: invite creation has already
         committed by the time this runs, and an exception here would turn a
         created invite into an error response the administrator reads as
@@ -102,8 +147,8 @@ class ManualInvitationDelivery:
     Not a no-op stub: "manual" is a real, supported answer, and the route hands
     the administrator a URL to pass on themselves."""
 
-    def deliver(self, invitation: Invitation) -> DeliveryOutcome:
-        return "manual"
+    def deliver(self, invitation: Invitation) -> DeliveryReport:
+        return DeliveryReport("manual")
 
 
 def _render(invitation: Invitation, *, public_name: str) -> str:
@@ -143,6 +188,91 @@ def _render(invitation: Invitation, *, public_name: str) -> str:
     )
 
 
+# --- classification --------------------------------------------------
+#
+# ORDER IS THE DESIGN, and there is no `OSError` shorthand available: EVERY
+# `smtplib` exception subclasses `OSError` (via `SMTPException`), as do
+# `ssl.SSLError`, `socket.gaierror` and `TimeoutError`. So "retry OSError minus
+# a carve-out" retries hard 550s and repeated bad logins. Never-retry is tested
+# FIRST and explicitly; retry is explicit too; anything unlisted is not retried.
+
+#: Retrying these makes things worse, not slower. Three bad logins is how a
+#: provider locks the account; a cert mismatch retried just looks like a hang;
+#: a 550 at RCPT TO is a decision, not a hiccup.
+_NEVER_RETRY: tuple[type[BaseException], ...] = (
+    smtplib.SMTPAuthenticationError,
+    smtplib.SMTPNotSupportedError,
+    smtplib.SMTPSenderRefused,
+    smtplib.SMTPRecipientsRefused,
+    smtplib.SMTPHeloError,
+    smtplib.SMTPDataError,
+    ssl.SSLError,
+    HeaderInjectionError,
+)
+
+#: Transient by nature: the connection never got established, or the relay
+#: dropped it before the message was handed over.
+_RETRY: tuple[type[BaseException], ...] = (
+    ConnectionRefusedError,
+    # `socket.timeout` is this exact object on 3.12+; naming both would be one
+    # name for one class.
+    TimeoutError,
+    socket.gaierror,
+    smtplib.SMTPConnectError,
+    smtplib.SMTPServerDisconnected,
+)
+
+#: First match wins, so subclasses precede their bases.
+_ERROR_CODES: tuple[tuple[type[BaseException], DeliveryError], ...] = (
+    (HeaderInjectionError, "header_rejected"),
+    (smtplib.SMTPAuthenticationError, "auth_failed"),
+    (smtplib.SMTPRecipientsRefused, "recipient_refused"),
+    (smtplib.SMTPSenderRefused, "sender_refused"),
+    (smtplib.SMTPConnectError, "connect_failed"),
+    (smtplib.SMTPDataError, "server_error"),
+    (smtplib.SMTPHeloError, "server_error"),
+    (smtplib.SMTPNotSupportedError, "server_error"),
+    (smtplib.SMTPServerDisconnected, "server_error"),
+    (ssl.SSLError, "tls_failed"),
+    (TimeoutError, "timeout"),
+    (ConnectionRefusedError, "connect_failed"),
+    (socket.gaierror, "connect_failed"),
+)
+
+#: Long enough that the retry is not simply the same failure 1 ms later, short
+#: enough that it does not dominate the budget.
+_RETRY_SLEEP_S = 0.25
+#: A second attempt below this gets a socket timeout too short to be a real
+#: try, and its failure would then be classified `timeout` whatever the actual
+#: cause. Not attempting is more honest than attempting badly.
+_MIN_ATTEMPT_BUDGET_S = 1.0
+#: One retry, and the count is the bound — not the budget. Real attempts
+#: consume socket time and so self-limit, but "self-limits in production" is a
+#: hope, and a relay failing instantly would loop on it. Beyond two, an admin
+#: pressing Resend is the better mechanism: it has an actor and an audit trail.
+_MAX_ATTEMPTS = 2
+
+
+def _classify(exc: BaseException) -> DeliveryError:
+    for kind, code in _ERROR_CODES:
+        if isinstance(exc, kind):
+            return code
+    return "unknown"
+
+
+@dataclass
+class _Attempt:
+    """Whether the message body was handed over on this attempt.
+
+    A relay that accepts ``DATA``, delivers, then drops before the final 250
+    raises ``SMTPServerDisconnected`` from a message that WAS delivered.
+    Retrying that sends it twice, so the flag is set immediately before
+    ``send_message`` and a failure after it is never retried.
+    """
+
+    transmitting: bool = False
+
+
 class SmtpInvitationDelivery:
     """Sends over SMTP, using the standard library."""
 
@@ -152,30 +282,65 @@ class SmtpInvitationDelivery:
         *,
         public_name: str = "GHSCI",
         transport: type[smtplib.SMTP] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._settings = settings
         self._public_name = public_name
         # Injected for tests, exactly as `OAuthService` takes its http client.
         self._transport = transport
+        # Same treatment for time: the retry decision is what needs asserting,
+        # and a test that asserts it by actually waiting asserts the wall clock
+        # instead.
+        self._clock = clock
+        self._sleep = sleep
 
-    def deliver(self, invitation: Invitation) -> DeliveryOutcome:
-        try:
-            message = self._build(invitation)
-            self._send(message)
-        except Exception:
-            # Deliberately broad, and deliberately not re-raised. The invite
-            # EXISTS; reporting an error would read as "that failed, try again"
-            # and produce a second invite for the same address. The
-            # administrator still has the URL.
-            #
-            # `exception()` is safe here only because nothing in this frame
-            # holds the rendered message or the URL.
-            _log.exception(
-                "invitation delivery failed",
-                extra={"event": "invite_delivery_failed", "component": "auth"},
-            )
-            return "failed"
-        return "sent"
+    def deliver(self, invitation: Invitation) -> DeliveryReport:
+        # The budget bounds how many attempts START, and nothing more. It is
+        # NOT a ceiling on wall time and must not be described as one:
+        # `smtplib`'s `timeout` is per socket operation, so connect, EHLO,
+        # STARTTLS, AUTH and DATA can each consume it. See
+        # `MailSettings.timeout_seconds` for the real worst case.
+        deadline = self._clock() + self._settings.timeout_seconds
+        remaining = _MAX_ATTEMPTS - 1
+        while True:
+            attempt = _Attempt()
+            try:
+                message = self._build(invitation)
+                self._send(message, attempt)
+            except Exception as exc:
+                # Deliberately broad, and deliberately not re-raised. The
+                # invite EXISTS; reporting an error would read as "that failed,
+                # try again" and produce a second invite for the same address.
+                # The administrator still has the URL.
+                #
+                # `exception()` is safe here only because nothing in this frame
+                # holds the rendered message or the URL. The text is unchanged
+                # from before the retry loop — the audit hygiene suite matches
+                # on it.
+                _log.exception(
+                    "invitation delivery failed",
+                    extra={"event": "invite_delivery_failed", "component": "auth"},
+                )
+                if remaining and self._retry_now(exc, attempt, deadline):
+                    remaining -= 1
+                    continue
+                return DeliveryReport("failed", _classify(exc))
+            return DeliveryReport("sent")
+
+    def _retry_now(
+        self, exc: BaseException, attempt: _Attempt, deadline: float
+    ) -> bool:
+        if attempt.transmitting:
+            return False
+        if isinstance(exc, _NEVER_RETRY) or not isinstance(exc, _RETRY):
+            return False
+        # Charged against the budget, so the sleep cannot push the second
+        # attempt past a bound it was meant to respect.
+        if self._clock() + _RETRY_SLEEP_S + _MIN_ATTEMPT_BUDGET_S > deadline:
+            return False
+        self._sleep(_RETRY_SLEEP_S)
+        return True
 
     def _build(self, invitation: Invitation) -> EmailMessage:
         settings = self._settings
@@ -199,7 +364,7 @@ class SmtpInvitationDelivery:
         message.set_content(_render(invitation, public_name=self._public_name))
         return message
 
-    def _send(self, message: EmailMessage) -> None:
+    def _send(self, message: EmailMessage, attempt: _Attempt) -> None:
         settings = self._settings
         host = settings.host or ""
         timeout = settings.timeout_seconds
@@ -213,12 +378,14 @@ class SmtpInvitationDelivery:
         if settings.transport == "tls":
             with smtp_class(host, settings.port, timeout=timeout) as client:
                 self._authenticate(client)
+                attempt.transmitting = True
                 client.send_message(message)
             return
         with smtp_class(host, settings.port, timeout=timeout) as client:
             if settings.transport == "starttls":
                 client.starttls(context=context)
             self._authenticate(client)
+            attempt.transmitting = True
             client.send_message(message)
 
     def _authenticate(self, client: smtplib.SMTP) -> None:
@@ -238,7 +405,9 @@ def build_invitation_delivery(
 
 
 __all__ = [
+    "DeliveryError",
     "DeliveryOutcome",
+    "DeliveryReport",
     "HeaderInjectionError",
     "Invitation",
     "InvitationDelivery",

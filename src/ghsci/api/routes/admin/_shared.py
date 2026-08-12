@@ -24,7 +24,7 @@ from ghsci.api.errors import ProblemError
 from ghsci.api.pagination import InvalidCursorError
 from ghsci.auth.audit import audit
 from ghsci.auth.linking import domain_allowed
-from ghsci.auth.mail import DeliveryOutcome, Invitation, InvitationDelivery
+from ghsci.auth.mail import DeliveryReport, Invitation, InvitationDelivery
 from ghsci.auth.sessions import utcnow
 from ghsci.storage.ids import AuthInviteId
 from ghsci.storage.interfaces.identity import AuthStoreUnavailableError
@@ -156,7 +156,7 @@ def deliver_invite(
     invite_id: AuthInviteId,
     actor_id: str | None = None,
     resend: bool = False,
-) -> DeliveryOutcome:
+) -> DeliveryReport:
     """The ONE place an invite is handed to delivery.
 
     No thread and no queue. A sync FastAPI handler already runs in the worker
@@ -183,7 +183,7 @@ def deliver_invite(
 
     rotation_count = _begin_delivery(runtime, invite_id)
     delivery: InvitationDelivery = runtime.invitations
-    outcome = delivery.deliver(
+    report = delivery.deliver(
         Invitation(
             email=email,
             invite_url=invite_url,
@@ -196,7 +196,7 @@ def deliver_invite(
         # Skipped, never written unconditionally, when the opening write did
         # not land: an unguarded stamp would clobber a live newer attempt and
         # reintroduce the race the compare-and-swap exists to prevent.
-        _record_delivery(runtime, invite_id, outcome, rotation_count)
+        _record_delivery(runtime, invite_id, report, rotation_count)
     # Recorded for EVERY outcome, `manual` included. The default deployment
     # sends nothing, and an audit trail that goes silent exactly when no mail
     # was sent cannot answer "was this person ever actually contacted?".
@@ -210,12 +210,16 @@ def deliver_invite(
     audit(
         "admin.invite.deliver",
         request=request,
-        outcome="failure" if outcome == "failed" else "success",
+        outcome="failure" if report.outcome == "failed" else "success",
         actor_id=actor_id,
         target_email=email,
-        delivery=outcome,
+        delivery=report.outcome,
+        # On the existing `reason` key rather than a new one: `_ALLOWED_FIELDS`
+        # is what stops anything unexpected reaching the archive, and every
+        # field added to it is a field that has to stay closed forever.
+        reason=report.error,
     )
-    return outcome
+    return report
 
 
 def _begin_delivery(runtime: AuthRuntime, invite_id: AuthInviteId) -> int | None:
@@ -233,16 +237,15 @@ def _begin_delivery(runtime: AuthRuntime, invite_id: AuthInviteId) -> int | None
 def _record_delivery(
     runtime: AuthRuntime,
     invite_id: AuthInviteId,
-    outcome: DeliveryOutcome,
+    report: DeliveryReport,
     rotation_count: int,
 ) -> None:
     try:
         with runtime.store.repository() as repo:
             repo.record_invite_delivery(
                 invite_id,
-                state=outcome,
-                # ponytail: no error code until `deliver` returns one.
-                error=None,
+                state=report.outcome,
+                error=report.error,
                 expected_rotation_count=rotation_count,
             )
     except AuthStoreUnavailableError:

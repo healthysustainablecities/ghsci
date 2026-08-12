@@ -213,7 +213,7 @@ def convert_access_request(
         target_email=pending.email_normalized,
     )
     invite_url = invite_url_for(request, raw)
-    delivery = deliver_invite(
+    report = deliver_invite(
         runtime,
         request,
         pending.email_normalized,
@@ -229,7 +229,7 @@ def convert_access_request(
         invite_id=str(invite.id),
         invite_url=invite_url,
         expires_at=invite.expires_at,
-        delivery=delivery,
+        delivery=report.outcome,
     )
 
 
