@@ -366,7 +366,7 @@
 										</p>
 										<button
 											type="button"
-											class="text-muted-foreground hover:text-foreground shrink-0"
+											class="text-muted-foreground hover:text-accent-foreground shrink-0"
 											aria-label={`Copy citation for ${group.title}`}
 											title="Copy citation"
 											onclick={() => copy(citation, `${group.key}:cite:${i}`)}
@@ -423,7 +423,7 @@
 							<ul class="space-y-1">
 								{#each group.files as file (file.id)}
 									<li
-										class="group hover:bg-muted/60 focus-within:bg-muted/60 flex items-center gap-3 rounded-md px-1.5 py-1.5 text-sm transition-colors"
+										class="group hover:bg-accent focus-within:bg-accent flex items-center gap-3 rounded-md px-1.5 py-1.5 text-sm transition-colors"
 									>
 										<span
 											class="text-foreground min-w-0 flex-1 truncate font-mono text-xs"
@@ -442,7 +442,7 @@
 											{#if file.sha256}
 												<button
 													type="button"
-													class="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono text-xs"
+													class="text-muted-foreground hover:text-accent-foreground inline-flex items-center gap-1 font-mono text-xs"
 													aria-label={`Copy SHA-256 for ${file.file_name}`}
 													title={`SHA-256 ${file.sha256}`}
 													onclick={() => copy(file.sha256!, `${file.id}:sha`)}

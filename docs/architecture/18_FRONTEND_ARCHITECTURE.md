@@ -116,6 +116,16 @@ The web app authors **one current project at a time**. `projectStore` is a runes
 - `localStorage` for the current-project pointer + draft cache, and user preferences (theme).
 - IndexedDB (via `idb-keyval` if needed) for offline cache of large catalogs — deferred until proven needed.
 
+### Appearance (`themeStore`)
+
+Light / dark / system, default system, implemented in `src/lib/stores/theme.svelte.ts` (key `ghsci_theme`). Three decisions worth not re-deriving:
+
+- **The pre-paint guard is an external script, `static/theme.js`, and must stay external.** The CSP is `script-src 'self'` in hash mode, and SvelteKit hashes only its own bootstrap — an inline no-flash script in `app.html` is blocked. A CI smoke check (`test -f build/theme.js`) pins it into the build, because if it vanished the SPA fallback would answer `/theme.js` with the HTML shell and `nosniff` would refuse to run it: no error, just a white flash for every dark-mode user. Note the script is injected *before* SvelteKit's CSP `<meta>`, so the meta never governs it — the real gates are the dev server's CSP header and the e2e `cspGuard` fixture, neither of which runs in CI.
+- **The theme is device-level, not account data.** It is deliberately absent from `resetAll`'s `PERSISTED_KEYS` and survives sign-out, the same standing as Paraglide's `PARAGLIDE_LOCALE`. Server-side per-user sync is an explicit non-goal.
+- **`static/` is not hashed**, so an updated `theme.js` sits behind Starlette's ETag/heuristic freshness for a window after deploy. Accepted: the file's contract (key, values, `system` fallback) is stable, so a stale copy paired with a new build still resolves sanely.
+
+Surfaces that can't read the CSS tokens take the resolved theme explicitly: the MapLibre basemap (`defaultBasemapStyleFor`), the map data-layer paint builders (a `theme` parameter — the paint modules stay Svelte-free so their unit tests run in the node project), CodeMirror (a `Compartment` swap), and svelte-sonner (which gets `resolved`, never `"system"`).
+
 ## API client
 
 **Generated SDK only.** Contract:

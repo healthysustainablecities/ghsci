@@ -40,7 +40,7 @@
 				<a
 					href={startUrl(provider)}
 					data-testid={`oauth-${provider}`}
-					class="border-input hover:bg-muted inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border text-sm font-medium"
+					class="border-input hover:bg-accent inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border text-sm font-medium"
 				>
 					{#if provider === 'google'}
 						<svg class="size-4" viewBox="0 0 24 24" aria-hidden="true">

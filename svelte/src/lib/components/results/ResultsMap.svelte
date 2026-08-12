@@ -31,6 +31,7 @@
 	import { choroplethOpacityExpr, type ValueRange } from './choroplethOpacity';
 	import { type ChoroplethScale } from '$lib/choropleth';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { themeStore } from '$lib/stores/theme.svelte';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
 	import ManifestLayers from '$lib/components/explore/ManifestLayers.svelte';
@@ -271,7 +272,9 @@
 		choroplethOpacityExpr({ attr: ATTR, range: mapRange, dim, base: 1, hideBelow: hideBelowValue })
 	);
 
-	const fillBase = $derived(choroplethFillPaint(VALUE_REF, scale, grainStyle.opacity, zoomScaling));
+	const fillBase = $derived(
+		choroplethFillPaint(VALUE_REF, scale, grainStyle.opacity, zoomScaling, themeStore.resolved)
+	);
 	const fillPaint = $derived<FillLayerSpecification['paint']>({
 		...fillBase.fill,
 		'fill-opacity': fillOpacity,

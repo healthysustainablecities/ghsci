@@ -16,8 +16,14 @@ import { onboardingStore } from './onboarding.svelte';
 import { prefsStore } from './preferences.svelte';
 import { projectStore } from './project.svelte';
 
-// The persisted keys, listed explicitly so a new persisted store without a
-// reset entry fails the vitest assertion rather than silently leaking.
+// The ACCOUNT-SCOPED persisted keys, listed explicitly so a new persisted store
+// without a reset entry fails the vitest assertion rather than silently leaking
+// one user's data to the next.
+//
+// Device-level chrome is deliberately NOT listed and deliberately survives sign-
+// out: `ghsci_theme` (light/dark appearance) and Paraglide's `PARAGLIDE_LOCALE`
+// carry no user data, and wiping them would reset the browser's look on every
+// sign-out of a shared machine.
 export const PERSISTED_KEYS = [
 	'ghsci_current_project_id',
 	'ghsci_current_project',

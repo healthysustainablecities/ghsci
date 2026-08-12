@@ -107,7 +107,7 @@
 						'focus-visible:ring-ring/50 flex items-center justify-center rounded-md p-2 focus-visible:ring-2 focus-visible:outline-none',
 						selected
 							? 'bg-muted text-foreground'
-							: 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+							: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
 					)}
 				>
 					<Icon class="size-4" />

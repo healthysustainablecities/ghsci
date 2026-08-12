@@ -165,11 +165,15 @@ test('"Close project" clears the open project and returns to the selector', asyn
 	expect(goto).toHaveBeenCalledWith('/');
 });
 
-test('no project open → only the brand (no section nav, no switcher)', async () => {
+test('no project open → the brand and Preferences, but no section nav', async () => {
 	projectStore.id = '';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();
 	expect(screen.getByRole('link', { name: 'Explore' }).query()).toBeNull();
+	// Preferences are app/device settings (theme, map display), so the link must
+	// survive with no project open — the project-scoped Settings link must not.
+	await expect.element(screen.getByRole('link', { name: 'Preferences' })).toBeInTheDocument();
+	expect(screen.getByRole('link', { name: 'Settings' }).query()).toBeNull();
 });
 
 test('a run in flight shows the badge on a route that does NOT own it', async () => {

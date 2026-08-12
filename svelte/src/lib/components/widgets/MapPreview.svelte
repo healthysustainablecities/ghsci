@@ -4,8 +4,9 @@
 		aoiRegionFillPaint,
 		aoiRegionLinePaint
 	} from '$lib/components/map/aoi';
-	import { BASEMAP_CONFIG } from '$lib/components/map/basemap';
+	import { BASEMAP_CONFIG, defaultBasemapStyleFor } from '$lib/components/map/basemap';
 	import { MapCamera } from '$lib/components/map/mapCamera.svelte';
+	import { themeStore } from '$lib/stores/theme.svelte';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { cn } from '$lib/utils';
 	import type * as GeoJSON from 'geojson';
@@ -58,6 +59,12 @@
 	let container: HTMLDivElement;
 	let map: MlMap | undefined = $state();
 	let ready = $state(false);
+	// Bumped on every `style.load`. A basemap swap wipes the style's sources and
+	// layers, so the AOI effect below depends on this to re-add its own after one.
+	let styleEpoch = $state(0);
+	// The basemap URL currently applied, so the theme effect can tell a real change
+	// from its own first run.
+	let appliedStyle: string | undefined;
 	// One-shot framing + reveal-on-settle, shared with the declarative map shells.
 	const camera = new MapCamera();
 
@@ -66,9 +73,10 @@
 		let cancelled = false;
 		import('maplibre-gl').then(({ AttributionControl, Map }) => {
 			if (cancelled || !container) return;
+			appliedStyle = defaultBasemapStyleFor(themeStore.resolved).url;
 			m = new Map({
 				container,
-				style: BASEMAP_CONFIG.styleUrl,
+				style: appliedStyle,
 				center: BASEMAP_CONFIG.initialCenter,
 				zoom: BASEMAP_CONFIG.initialZoom,
 				interactive,
@@ -78,6 +86,12 @@
 				m.addControl(new AttributionControl({ compact: true }), attributionPosition);
 			}
 			map = m;
+			// A basemap swap (theme change) tears the style down and rebuilds it,
+			// taking our hand-added AOI sources and layers with it. This is the
+			// signal to put them back — same contract ResultsMap works to.
+			m.on('style.load', () => {
+				styleEpoch += 1;
+			});
 			m.on('load', () => {
 				ready = true;
 				// `compact: true` renders the icon AND opens it, and MapLibre only
@@ -98,7 +112,21 @@
 		};
 	});
 
+	// Follow the app theme. The read comes before the guards so the dependency is
+	// registered on the first (pre-ready) run; `appliedStyle` makes the initial
+	// pass a no-op, since the map was constructed with that style already.
 	$effect(() => {
+		const url = defaultBasemapStyleFor(themeStore.resolved).url;
+		if (!map || !ready || appliedStyle === url) return;
+		appliedStyle = url;
+		map.setStyle(url);
+	});
+
+	$effect(() => {
+		// Re-runs after a style swap: the sources below no longer exist, so the
+		// `getSource` branch falls through and re-adds them onto the new style.
+		// `void` because a bare expression statement trips no-unused-expressions.
+		void styleEpoch;
 		if (!map || !ready) return;
 		const fc = (g: GeoJSON.Geometry | null): GeoJSON.FeatureCollection => ({
 			type: 'FeatureCollection',
@@ -118,7 +146,7 @@
 				id: 'aoi-buffer-line',
 				type: 'line',
 				source: 'aoi-buffer',
-				paint: aoiBufferLinePaint()
+				paint: aoiBufferLinePaint(true, undefined, themeStore.resolved)
 			});
 			map.addLayer({
 				id: 'aoi-region-fill',
@@ -130,7 +158,7 @@
 				id: 'aoi-region-line',
 				type: 'line',
 				source: 'aoi-region',
-				paint: aoiRegionLinePaint()
+				paint: aoiRegionLinePaint(true, undefined, themeStore.resolved)
 			});
 		}
 		camera.sync(map, bbox, 'preview', {

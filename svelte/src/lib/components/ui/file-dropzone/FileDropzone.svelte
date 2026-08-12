@@ -106,7 +106,7 @@
 			'focus-visible:border-ring focus-visible:ring-ring/50 outline-none focus-visible:ring-2',
 			dragActive
 				? 'border-primary bg-primary/5'
-				: 'border-input hover:border-ring/60 hover:bg-muted/40',
+				: 'border-input hover:border-ring/60 hover:bg-accent',
 			disabled && 'pointer-events-none opacity-50'
 		)}
 	>

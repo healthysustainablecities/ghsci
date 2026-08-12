@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { BASEMAP_STYLE_URL, OPENFREEMAP_STYLES } from './basemap';
+import { defaultBasemapStyleFor, OPENFREEMAP_STYLES } from './basemap';
 
-describe('BASEMAP_STYLE_URL', () => {
-	it('is an OpenFreeMap hosted style URL (key-free vector tiles)', () => {
-		expect(BASEMAP_STYLE_URL).toMatch(/^https:\/\/tiles\.openfreemap\.org\/styles\/\w+$/);
+describe('defaultBasemapStyleFor', () => {
+	it('pairs each app theme with a matching basemap', () => {
+		// The helper indexes OPENFREEMAP_STYLES positionally, so this also guards
+		// against a reorder silently opening every map on the wrong canvas.
+		expect(defaultBasemapStyleFor('dark').id).toBe('dark');
+		expect(defaultBasemapStyleFor('light').id).toBe('positron');
 	});
 
 	it('exposes unique switchable OpenFreeMap styles', () => {

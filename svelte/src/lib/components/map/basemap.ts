@@ -1,13 +1,12 @@
 // Shared basemap for every map surface (Explore map, Results map, MapPreview).
 //
 // OpenFreeMap hosted vector tiles (https://openfreemap.org): no API key, no
-// usage limits, no registration. The app shell is hardcoded dark (app.html →
-// `<html class="dark">`), so we use OpenFreeMap's neutral `dark` style — the
-// data layers' colours (ColorBrewer choropleth, layer accents) sit on a dark
-// canvas that matches the UI. `positron`/`liberty`/`bright`/`fiord` are all
-// one-line swaps. MapLibre accepts the style URL string anywhere a
-// StyleSpecification is accepted. Attribution ships inside the hosted style's
-// source definitions.
+// usage limits, no registration. The default follows the app theme — `dark` for
+// the dark shell, `positron` (the neutral pale style) for light — so the data
+// layers' colours always sit on a canvas that matches the UI; the rest are
+// user-selectable from the map's style menu. MapLibre accepts the style URL
+// string anywhere a StyleSpecification is accepted. Attribution ships inside the
+// hosted style's source definitions.
 export type BasemapStyleId = 'dark' | 'positron' | 'bright' | 'liberty' | 'fiord';
 
 export type BasemapStyleOption = {
@@ -26,10 +25,16 @@ export const OPENFREEMAP_STYLES: BasemapStyleOption[] = [
 
 export const DEFAULT_BASEMAP_STYLE = OPENFREEMAP_STYLES[0];
 
+/** The basemap a map opens with for a given app theme. Callers pass the resolved
+ *  theme rather than reading the store, so this module stays free of Svelte
+ *  runtime and its unit tests can run in the node project. */
+export function defaultBasemapStyleFor(theme: 'light' | 'dark'): BasemapStyleOption {
+	// Explicit lookup, not `.find()`: the return type must not widen to
+	// `BasemapStyleOption | undefined` for every caller.
+	return theme === 'dark' ? OPENFREEMAP_STYLES[0] : OPENFREEMAP_STYLES[1];
+}
+
 export const BASEMAP_CONFIG = {
-	styleUrl: DEFAULT_BASEMAP_STYLE.url,
 	initialCenter: [0, 20] as [number, number],
 	initialZoom: 1
 } as const;
-
-export const BASEMAP_STYLE_URL = BASEMAP_CONFIG.styleUrl;
