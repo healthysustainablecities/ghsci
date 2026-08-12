@@ -821,7 +821,9 @@ Other API knobs (Idempotency TTL, body size, rate limits) live in
 ## 8. Environment-variable mapping
 
 `DeploymentConfig` uses `pydantic-settings` with prefix `GHSCI_` and nested
-delimiter `__`. Examples:
+delimiter `__`. A selection per section — except `auth` and `mail`, which are
+listed in full below because a half-configured identity or mail server is a
+startup failure rather than a default.
 
 | Env var | Sets |
 |---|---|
@@ -860,6 +862,51 @@ delimiter `__`. Examples:
 
 `GHSCI_SERVER__HOST` and `GHSCI_SERVER__PORT` are accepted but **inert** — the
 bind address is uvicorn's `--host` / `--port` (§4.4).
+
+### 8.1 Identity (`GHSCI_AUTH__*`)
+
+Every `AuthSettings` field, because this is the one section where an omission
+is not a default: `extra="forbid"` turns a misspelt name into a startup
+failure, and a *missing* one silently leaves an installation on a value nobody
+chose. See `21_MULTI_USER.md` for the design these implement.
+
+| Env var | Sets |
+|---|---|
+| `GHSCI_AUTH__MODE` | `auth.mode` (`disabled` \| `bootstrap` \| `enforced`) — **not** settable by hand alone: startup compares it against the activation sentinel in both directions |
+| `GHSCI_AUTH__SECRET_KEY` | `auth.secret_key` — required when mode ≠ `disabled`; ≥32 bytes. Signs short-lived flow bindings, not the opaque sessions |
+| `GHSCI_AUTH__TOTP_ENCRYPTION_KEYS` | `auth.totp_encryption_keys` — the AEAD key ring, `v1:<b64-32>,v2:…`; the FIRST entry encrypts, the rest only decrypt, which makes rotation a deploy rather than a migration |
+| `GHSCI_AUTH__SENTINEL_PATH` | `auth.sentinel_path` — the activation marker. Deliberately outside `data_dir`, so it survives a factory reset and a restore |
+| `GHSCI_AUTH__PUBLIC_BASE_URL` | `auth.public_base_url` — canonical browser ORIGIN, no path or query. Required for OAuth and for emailed invitations; HTTPS except on a loopback host |
+| `GHSCI_AUTH__COOKIE_NAME` | `auth.cookie_name` |
+| `GHSCI_AUTH__COOKIE_SECURE` | `auth.cookie_secure` |
+| `GHSCI_AUTH__SESSION_IDLE_TTL_S` | `auth.session_idle_ttl_s` |
+| `GHSCI_AUTH__SESSION_ABSOLUTE_TTL_S` | `auth.session_absolute_ttl_s` — the ceiling no amount of activity extends |
+| `GHSCI_AUTH__ADMIN_SESSION_IDLE_TTL_S` | `auth.admin_session_idle_ttl_s` — shorter than the member value on purpose |
+| `GHSCI_AUTH__ADMIN_SESSION_ABSOLUTE_TTL_S` | `auth.admin_session_absolute_ttl_s` |
+| `GHSCI_AUTH__RECENT_MFA_WINDOW_S` | `auth.recent_mfa_window_s` — how fresh a TOTP verification must be for sensitive administration |
+| `GHSCI_AUTH__CATASTROPHIC_RECENT_MFA_WINDOW_S` | `auth.catastrophic_recent_mfa_window_s` — the stricter window for global system mutations; validated never to exceed the ordinary one |
+| `GHSCI_AUTH__GOOGLE_CLIENT_ID` | `auth.google_client_id` |
+| `GHSCI_AUTH__GOOGLE_CLIENT_SECRET` | `auth.google_client_secret` |
+| `GHSCI_AUTH__GITHUB_CLIENT_ID` | `auth.github_client_id` |
+| `GHSCI_AUTH__GITHUB_CLIENT_SECRET` | `auth.github_client_secret` |
+| `GHSCI_AUTH__ALLOWED_EMAIL_DOMAINS` | `auth.allowed_email_domains` (JSON list; empty = no restriction) |
+| `GHSCI_AUTH__INVITE_TTL_S` | `auth.invite_ttl_s` — how long a freshly issued or resent link lives |
+| `GHSCI_AUTH__INVITE_MAX_LIFETIME_S` | `auth.invite_max_lifetime_s` — the ceiling on extension by resend, measured from the ORIGINAL creation. Without it, repeated resends keep a credential alive forever and the sweep never collects it |
+| `GHSCI_AUTH__INVITE_MIN_RESEND_LIFETIME_S` | `auth.invite_min_resend_lifetime_s` — below this much headroom, resend answers 409 `expired_beyond_extension` instead of handing back a link with seconds to live |
+| `GHSCI_AUTH__INVITE_RETENTION_DAYS` | `auth.invite_retention_days` — how long an unaccepted, expired invite is kept. Accepted rows are never swept: they record who vouched for whom |
+| `GHSCI_AUTH__INVITE_MINT_MAX_PER_ADDRESS_PER_HOUR` | `auth.invite_mint_max_per_address_per_hour` — charged by create, convert and resend alike, keyed on the address |
+| `GHSCI_AUTH__INVITE_MINT_MAX_PER_HOUR` | `auth.invite_mint_max_per_hour` — the global counter. Named for minting because it also fires in the default `manual` mail mode, where nothing is sent |
+| `GHSCI_AUTH__LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS` | `auth.login_rate_limit_account_attempts` — counts FAILURES, per normalized email |
+| `GHSCI_AUTH__LOGIN_RATE_LIMIT_SOURCE_ATTEMPTS` | `auth.login_rate_limit_source_attempts` — counts failures per client IP |
+| `GHSCI_AUTH__LOGIN_RATE_LIMIT_WINDOW_S` | `auth.login_rate_limit_window_s` |
+| `GHSCI_AUTH__PUBLIC_AUTH_MAX_PER_IP_PER_HOUR` | `auth.public_auth_max_per_ip_per_hour` — counts REQUESTS on the unauthenticated invite and OAuth endpoints, which have no trustworthy failure signal |
+| `GHSCI_AUTH__PUBLIC_AUTH_MAX_PER_HOUR` | `auth.public_auth_max_per_hour` |
+| `GHSCI_AUTH__ARGON2_MAX_CONCURRENCY` | `auth.argon2_max_concurrency` — permits on the process-wide hashing semaphore. Each verify costs ~46 MiB, so this bounds hashing memory at ~140 MiB by default; benchmark on the production host before raising it |
+| `GHSCI_AUTH__ACCESS_REQUESTS_ENABLED` | `auth.access_requests_enabled` — the public "request access" form |
+| `GHSCI_AUTH__ACCESS_REQUEST_MAX_PENDING` | `auth.access_request_max_pending` — queue capacity; over it, submissions are accepted and dropped rather than answered differently |
+| `GHSCI_AUTH__ACCESS_REQUEST_MAX_PER_IP_PER_HOUR` | `auth.access_request_max_per_ip_per_hour` |
+| `GHSCI_AUTH__ACCESS_REQUEST_MAX_PER_HOUR` | `auth.access_request_max_per_hour` — the global counter, which is the one that matters under a botnet: per-IP alone is defeated by using more IPs |
+| `GHSCI_AUTH__ACCESS_REQUEST_RETENTION_DAYS` | `auth.access_request_retention_days` — handled rows only; pending ones are the queue, not litter |
 
 Two failure modes, and they differ:
 
