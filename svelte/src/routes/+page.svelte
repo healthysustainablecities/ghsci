@@ -12,6 +12,7 @@
 	import { awaitProjectDeletion, deleteProjectAndReconcile } from '$lib/api/projectActions';
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { instantiateTemplate, projectsQueryOptions } from '$lib/api/queries';
+	import { problemOf } from '$lib/api/submit';
 	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
 	import { projectPath } from '$lib/nav/paths';
 	import { readPointer } from '$lib/stores/project/persistence';
@@ -122,7 +123,24 @@
 			});
 			await goto(projectPath(created.project_id));
 		} catch (error) {
-			// Reported inline rather than thrown on: the gallery awaits this to clear
+			// "You already have one." The catalog normally never lets this be clicked
+			// — it labels an owned template "Open your copy" — but its list can be one
+			// tab stale, and the server is the only one that knows for sure. The 409
+			// carries the id of the copy you already have precisely so this is an OPEN
+			// rather than an error the user can do nothing with.
+			const problem = problemOf(error);
+			const existing = problem?.context?.project_id;
+			if (problem?.code === 'template_already_instantiated' && typeof existing === 'string') {
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
+				const row = (await queryClient.ensureQueryData(projectsQueryOptions())).find(
+					(p) => p.project_id === existing
+				);
+				if (row) {
+					await openProject(existing, { name: row.name, codename: row.codename });
+					return;
+				}
+			}
+			// Reported inline rather than thrown on: the catalog awaits this to clear
 			// its pending state, and the picker is where the user still is.
 			selectorError = error instanceof Error ? error.message : String(error);
 		}

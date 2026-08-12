@@ -46,7 +46,7 @@
 	onsubmit={submit}
 	class="bg-card text-card-foreground overflow-hidden rounded-2xl border shadow-sm"
 >
-	<div class="space-y-5 p-6">
+	<div class="space-y-4 p-6">
 		<div class="space-y-2">
 			<Label for="new-project-name">Project name</Label>
 			<Input
@@ -95,7 +95,7 @@
 		</div>
 	</div>
 
-	<footer class="flex justify-end border-t px-6 py-4">
+	<footer class="flex justify-end border-t px-6 py-3">
 		<Button type="submit" disabled={!detailsAreValid}>
 			<Check class="size-4" />
 			Create project
