@@ -47,13 +47,17 @@ describe('resetAllClientState', () => {
 	it('clears every persisted key and the query cache', () => {
 		for (const key of PERSISTED_KEYS) localStorage.setItem(key, 'leaked');
 		localStorage.setItem('unrelated', 'keep');
+		localStorage.setItem('ghsci_theme', '"light"');
 		const queryClient = { clear: vi.fn() };
 
 		resetAllClientState(queryClient as never);
 
 		for (const key of PERSISTED_KEYS) expect(localStorage.getItem(key)).toBeNull();
-		// Non-ghsci keys are left alone.
+		// Keys outside the reset list are left alone: non-`ghsci_*` keys, and
+		// device-level `ghsci_*` chrome. The theme is the browser's appearance, not
+		// the user's data — resetting it would relight the app on every sign-out.
 		expect(localStorage.getItem('unrelated')).toBe('keep');
+		expect(localStorage.getItem('ghsci_theme')).toBe('"light"');
 		expect(queryClient.clear).toHaveBeenCalledOnce();
 	});
 
@@ -80,9 +84,11 @@ describe('resetAllClientState', () => {
 	});
 
 	it('pins the full key list so a new persisted store without a reset entry is caught', () => {
-		// If a store adds a `ghsci_*` localStorage key, it MUST be added here too
-		// or it leaks across users on a shared browser (§9.3). This hardcoded list
-		// is the forcing function.
+		// If a store adds an ACCOUNT-SCOPED `ghsci_*` localStorage key, it MUST be
+		// added here too or it leaks across users on a shared browser (§9.3). This
+		// hardcoded list is the forcing function. Device-level chrome (`ghsci_theme`)
+		// is the documented exception — see the comment on PERSISTED_KEYS, and the
+		// survives-reset assertion above.
 		expect([...PERSISTED_KEYS].sort()).toEqual([
 			'ghsci_analysis_panels',
 			'ghsci_current_project',

@@ -59,7 +59,7 @@
 		title={`Style ${label}`}
 		data-testid={`layer-style-${slug}`}
 		class={[
-			'text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:ring-ring/50 flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2',
+			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring/50 flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2',
 			className
 		]}
 	>
@@ -77,7 +77,7 @@
 				{#if overridden}
 					<button
 						type="button"
-						class="text-muted-foreground hover:text-foreground inline-flex shrink-0 items-center gap-1 text-[11px]"
+						class="text-muted-foreground hover:text-accent-foreground inline-flex shrink-0 items-center gap-1 text-[11px]"
 						aria-label={`Reset ${label} to defaults`}
 						data-testid={`layer-style-reset-${slug}`}
 						onclick={() => prefsStore.resetLayer(slug)}

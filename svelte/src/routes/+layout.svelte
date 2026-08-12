@@ -15,6 +15,7 @@
 	// registered before any query runs (21_MULTI_USER.md §9.3).
 	import '$lib/api/client';
 	import { authStore } from '$lib/stores/auth.svelte';
+	import { themeStore } from '$lib/stores/theme.svelte';
 	import { IdentityBoundaryTracker, resetAllClientState } from '$lib/stores/resetAll';
 	import { isAuthPath, isOnboardingSuppressed, loginUrl } from '$lib/nav/authPaths';
 	import { page } from '$app/state';
@@ -85,7 +86,14 @@
 			if (document.visibilityState === 'visible') void authStore.hydrate();
 		};
 		document.addEventListener('visibilitychange', onVisible);
-		return () => document.removeEventListener('visibilitychange', onVisible);
+		// Appearance: reconcile with whatever `static/theme.js` decided pre-paint,
+		// then follow the OS preference (in `system` mode) and other tabs. Mounted
+		// here so it also covers the (auth) routes, which nest in this layout.
+		const stopTheme = themeStore.init();
+		return () => {
+			document.removeEventListener('visibilitychange', onVisible);
+			stopTheme();
+		};
 	});
 
 	// On any identity change, wipe the previous user's client state and the

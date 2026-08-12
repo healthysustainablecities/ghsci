@@ -491,7 +491,7 @@
 				Sorted by {SORT_LABELS[params.sort]}
 				<button
 					type="button"
-					class="hover:text-foreground -me-0.5 rounded-sm"
+					class="hover:text-accent-foreground -me-0.5 rounded-sm"
 					aria-label="Clear sort"
 					onclick={() => void navigate({ sort: 'joined', order: DEFAULT_ORDER })}
 				>
@@ -588,7 +588,7 @@
 						{@const isSelf = user.id === authStore.user?.id}
 						{@const isAdmin = user.role === 'admin'}
 						{@const unenrolled = isAdmin && !user.totp_confirmed}
-						<tr class="hover:bg-muted/40 border-t transition-colors">
+						<tr class="hover:bg-accent border-t transition-colors">
 							<!-- A disclosure, not an action: it reveals a row in place, so it
 								 stays visible with its `aria-expanded`/`aria-controls` pair
 								 rather than hiding inside the actions menu — and it sits in

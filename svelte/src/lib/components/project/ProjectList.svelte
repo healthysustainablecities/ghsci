@@ -39,19 +39,27 @@
 	});
 </script>
 
-<!-- `px-6 py-3` rather than `p-6`: each row already carries `py-3`, so a full p-6
-	 stacked 24px of card padding on top of the row's own 12px and left the block
-	 looking taller than the content in it. -->
-<div class="bg-card text-card-foreground rounded-2xl border px-6 py-3 shadow-sm">
-	<ul class="divide-border divide-y">
+<!-- Rows are hover targets, so the list is padding + gaps rather than a `divide-y`.
+	 A divider on the row itself draws its hairline exactly where the hover band's
+	 edge lands, so the band always looks clipped by a stray line. The separator
+	 below is drawn in the GAP between two bands instead (see the style block), so
+	 it reads continuously and no band can ever cut it.
+	 Geometry follows the app's dropdown menus — a `p-2` frame with rounded items
+	 nested inside. The item radius is the card's minus the frame padding
+	 (16px − 8px = 8px = `rounded-md`), which keeps the corners concentric instead
+	 of a band corner cutting across the card's own curve. -->
+<div class="bg-card text-card-foreground rounded-2xl border p-2 shadow-sm">
+	<ul class="space-y-2">
 		{#each projects as p (p.project_id)}
-			<li class="flex items-center justify-between gap-4 py-3">
+			<li
+				class="hover:bg-accent relative flex items-center justify-between gap-4 rounded-md px-4 py-2 transition-colors"
+			>
 				<div class="min-w-0">
 					<p class="truncate font-medium">
 						{p.name}
 						{#if p.project_id === currentId}
 							<span
-								class="ml-2 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-400"
+								class="bg-ok/10 text-ok-foreground ml-2 rounded-full px-2 py-0.5 text-xs font-semibold"
 								>current</span
 							>
 						{/if}
@@ -98,3 +106,22 @@
 		confirmOpen = false;
 	}}
 />
+
+<style>
+	/* Separator drawn in the gap ABOVE each row but the first, not on the row
+	   itself. Keeping it out of the row means the hover band — which is rounded and
+	   opaque — can never clip it or sit half on top of it, which is exactly what a
+	   `divide-y` does to a rounded hover. Inset to the row's own horizontal padding
+	   so it lines up with the text rather than running wall to wall.
+	   Centred in the 8px gap (`space-y-2`), so there is 4px of clear air between the
+	   line and the hover band on either side of it — at 4px the band crowded the
+	   line and the pair read as one thick smudge. */
+	li + li::before {
+		content: '';
+		position: absolute;
+		inset-inline: 1rem;
+		top: -0.25rem;
+		height: 1px;
+		background: var(--border);
+	}
+</style>

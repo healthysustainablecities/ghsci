@@ -7,6 +7,7 @@
 	import { layerGeojsonQuery, layersManifestQuery, type LayerManifestEntry } from '$lib/api/layers';
 	import { layerPaint, layerFilter, displayedValues, resolveDisplayCutoff } from './layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { themeStore } from '$lib/stores/theme.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 
 	let {
@@ -48,7 +49,7 @@
 
 	// All paint comes from the shared `layerPaint` builder (same derivation drives
 	// MvtLayer). It is FILTER-BLIND — it classifies whatever `values` it is handed.
-	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
+	const paint = $derived(layerPaint(layer, prefsStore.prefs, values, themeStore.resolved));
 	const filter = $derived(layerFilter(layer, cutoff));
 </script>
 

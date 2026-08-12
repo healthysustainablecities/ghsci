@@ -58,6 +58,13 @@ jobs:
       - name: The build must produce an SPA fallback shell
         run: test -f build/index.html
 
+      # app.html loads /theme.js before first paint to resolve light/dark. If it
+      # stops being copied out of static/, nothing fails: the SPA fallback answers
+      # /theme.js with the HTML shell, `nosniff` refuses to execute it, and dark
+      # users get a white flash on every load.
+      - name: The build must ship the pre-paint theme script
+        run: test -f build/theme.js
+
       # adapter-node defaulted precompress on; adapter-static defaults it OFF, so
       # dropping the flag silently costs ~2 MB on every cold load and nothing
       # fails. nginx serves these via gzip_static.
