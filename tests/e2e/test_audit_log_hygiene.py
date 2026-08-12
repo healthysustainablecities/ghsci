@@ -153,3 +153,25 @@ def test_audit_drops_fields_it_was_not_taught(
     assert payload["actor_id"] == "u1"
     assert "password" not in payload
     assert "hunter2-and-then-some" not in _all_text(caplog)
+
+
+def test_delivery_reaches_the_record_it_was_always_meant_to(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """`deliver_invite` has always passed `delivery=`, and the allow-list has
+    always dropped it — so the one field distinguishing "emailed" from "the
+    administrator must send this themselves" never reached an archive, while a
+    comment above the call claimed it did.
+
+    Both halves are asserted, because `outcome` alone cannot carry it: a
+    `manual` deployment sending nothing is a SUCCESS that sent no mail.
+    """
+
+    from ghsci.auth.audit import audit
+
+    with caplog.at_level(logging.INFO):
+        audit("admin.invite.deliver", outcome="success", delivery="manual")
+
+    payload = _audit_events(caplog)[0]
+    assert payload["outcome"] == "success"
+    assert payload["delivery"] == "manual"

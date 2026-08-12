@@ -220,6 +220,7 @@ def convert_access_request(
         invite_url,
         "invite",
         invite.expires_at,
+        actor_id=str(admin.user.id),
     )
     no_store(response)
     return AccessRequestInvited(

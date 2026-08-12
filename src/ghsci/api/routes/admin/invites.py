@@ -147,7 +147,13 @@ def create_invite(
     # back because a mail server was down would be the wrong repair.
     invite_url = invite_url_for(request, raw)
     delivery = deliver_invite(
-        runtime, request, email, invite_url, body.purpose, invite.expires_at
+        runtime,
+        request,
+        email,
+        invite_url,
+        body.purpose,
+        invite.expires_at,
+        actor_id=str(admin.user.id),
     )
     no_store(response)
     return InviteCreated(
