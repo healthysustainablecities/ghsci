@@ -109,8 +109,8 @@
 				<button
 					type="button"
 					class={filter === value
-						? 'bg-muted rounded-md px-2.5 py-1 font-medium capitalize'
-						: 'text-muted-foreground hover:text-foreground rounded-md px-2.5 py-1 capitalize'}
+						? 'bg-accent text-accent-foreground rounded-md px-2.5 py-1 font-medium capitalize'
+						: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground rounded-md px-2.5 py-1 capitalize'}
 					onclick={() => (filter = value as typeof filter)}
 				>
 					{value}
