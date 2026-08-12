@@ -161,7 +161,7 @@ def create_invite(
     # not delivered is a normal, recoverable state, and rolling the creation
     # back because a mail server was down would be the wrong repair.
     invite_url = invite_url_for(request, raw)
-    delivery = deliver_invite(
+    report = deliver_invite(
         runtime,
         request,
         email,
@@ -176,7 +176,7 @@ def create_invite(
         id=invite.id,
         invite_url=invite_url,
         expires_at=invite.expires_at,
-        delivery=delivery,
+        delivery=report.outcome,
     )
 
 

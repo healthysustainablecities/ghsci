@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api.docs_app import build_documentation_app
 from ghsci.auth.bootstrap import main as bootstrap_main
+from ghsci.auth.mail import DeliveryReport
 from tests._support.auth_http import accept_invite, enroll_and_verify_totp
 
 _PUBLIC = "/api/v1/auth/access-requests"
@@ -168,8 +169,8 @@ def test_a_failed_delivery_still_leaves_a_usable_invite(
     """
 
     class _Failing:
-        def deliver(self, invitation: object) -> str:
-            return "failed"
+        def deliver(self, invitation: object) -> DeliveryReport:
+            return DeliveryReport("failed", "connect_failed")
 
     # `AuthRuntime` is frozen, which is the point — the wiring is built once at
     # startup and nothing reassigns a credential path at runtime. Swap the whole

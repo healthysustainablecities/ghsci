@@ -613,9 +613,20 @@ class MailSettings(BaseModel):
 
     from_address: str | None = None
     timeout_seconds: float = 10.0
-    """Bounded, because a hung mail server must not hold an admin request open
-    indefinitely. Delivery happens after the invite has already committed, so a
-    timeout costs the message, never the invite."""
+    """The per-socket-operation timeout, and the budget for STARTING attempts.
+
+    Not a ceiling on wall time, and stating it as one would be a promise the
+    standard library does not keep: ``smtplib.SMTP(..., timeout=)`` applies per
+    socket operation, so connect, EHLO, STARTTLS, AUTH and DATA can each
+    consume it. The honest worst case for one delivery is roughly
+    ``2 x timeout_seconds x protocol steps``, plus a 250 ms pause between
+    attempts — the retry is bounded at two, and a second one only starts with
+    at least a second of budget left.
+
+    What the value does bound is how long an administrator waits before the
+    answer comes back. Delivery happens after the invite has already committed,
+    so exhausting it costs the message, never the invite.
+    """
 
     allow_plain_dev: bool = False
     """Explicit opt-in for ``transport="plain_dev"``. Two settings rather than
