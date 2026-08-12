@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
+	import { rateLimitMessage } from '$lib/admin/inviteTable';
 	import { formatDateTime } from '$lib/utils';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
@@ -63,7 +64,11 @@
 		error = null;
 		busy = request.id;
 		// Conversion mints an invite, so it needs recent MFA (§4.9).
-		const { data, error: err } = await withRecentMfa(() =>
+		const {
+			data,
+			error: err,
+			response
+		} = await withRecentMfa(() =>
 			api.POST('/api/v1/admin/access-requests/{request_id}/invite', {
 				params: { path: { request_id: request.id } }
 			})
@@ -71,10 +76,18 @@
 		busy = null;
 		if (err || !data) {
 			// 409 when another administrator got there first — the server says so.
-			error = problemMessage(err, 'Could not invite that person.');
+			// 429 is new: converting MINTS an invite, so it is charged against the
+			// same per-address limiter as the invitations panel, and without this
+			// the refusal reads as a permission problem instead of a wait.
+			error =
+				rateLimitMessage(response, 'that invitation') ??
+				problemMessage(err, 'Could not invite that person.');
 			await load();
 			return;
 		}
+		// Deliberately clipboard-and-toast, not the invitations panel's link box:
+		// this screen is for working a queue one row at a time, and a persistent
+		// box holding one row's credential is the wrong shape for that.
 		if (data.delivery === 'manual' || data.delivery === 'failed') {
 			await navigator.clipboard.writeText(data.invite_url);
 			toast.success(`Invite link for ${request.email} copied — send it yourself.`);

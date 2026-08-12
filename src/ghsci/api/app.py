@@ -481,6 +481,15 @@ def create_app(
                 # One global counter, so a small map is the whole map.
                 max_keys=1,
             ),
+            limiter_invite_mint=RequestRateLimiter(
+                max_requests=auth.invite_mint_max_per_address_per_hour,
+                window_s=3600,
+            ),
+            limiter_invite_mint_global=RequestRateLimiter(
+                max_requests=auth.invite_mint_max_per_hour,
+                window_s=3600,
+                max_keys=1,
+            ),
             oauth=oauth_service,
             invitations=build_invitation_delivery(mail or MailSettings()),
         )

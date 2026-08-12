@@ -610,12 +610,62 @@
         }
       }
     },
+    "/api/v1/admin/invites/{invite_id}/resend": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Resend Invite",
+        "description": "Mint a fresh link on the SAME invitation and send it again.\n\nNot revoke-and-create, which is what the console used to do client-side:\nthat minted a new row, silently rewrote ``purpose`` to ``invite``, and on\nhalf-failure left the address with no working invitation at all. Rotating\nin place keeps the row identity ``auth_access_request.invite_id`` points\nat and the ``created_at`` the keyset cursor depends on. It is also what\nOkta (``/lifecycle/reactivate``) and Cognito (``MessageAction=RESEND``) do.\n\n``invite_url`` is always returned, and a failed delivery is still a 200:\nthe previous link is already dead, so this response is the only place the\nworking credential exists.\n\nDeclared ``def``, like every sibling \u2014 Starlette runs sync handlers in the\nworker threadpool, and an ``async def`` would put the retry pause and the\nblocking SMTP call on the event loop.",
+        "operationId": "resend_invite_api_v1_admin_invites__invite_id__resend_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteIssued"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/invites/{invite_id}": {
       "delete": {
         "tags": [
           "admin"
         ],
         "summary": "Revoke Invite",
+        "description": "No ``require_recent_mfa``, deliberately, and the asymmetry is a decision.\n\nRevoking only REMOVES access. A walked-away session can lock people out\nwith it, which is recoverable; it cannot let anybody in. Resend mints a\nlive credential, so that one is gated.",
         "operationId": "revoke_invite_api_v1_admin_invites__invite_id__delete",
         "security": [
           {

@@ -507,6 +507,33 @@ sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.bootstrap \
 #    confirmed TOTP has no administrative privileges, by design.
 
 # 6. Invite everyone else from the admin page (or POST /api/v1/admin/invites).
+#    Delivery has two modes and `manual` is the default: the console shows the
+#    invite URL and you pass it on yourself. To send it instead, set in
+#    /opt/ghsci/.env and restart:
+#      GHSCI_MAIL__MODE=smtp
+#      GHSCI_MAIL__TRANSPORT=starttls   # or tls on port 465
+#      GHSCI_MAIL__HOST=smtp.your-institution.example
+#      GHSCI_MAIL__PORT=587
+#      GHSCI_MAIL__FROM_ADDRESS=no-reply@your-institution.example
+#      GHSCI_MAIL__USERNAME= / GHSCI_MAIL__PASSWORD=   # both, or neither
+#    GHSCI_AUTH__PUBLIC_BASE_URL must be set and HTTPS — the link is built from
+#    it, and non-loopback HTTP is refused at startup. A HALF-configured mail
+#    server fails startup on purpose: the alternative is discovering it at the
+#    moment somebody is invited, long after the deploy that broke it.
+#
+#    Deliverability is the part that actually bites. Use a relay you are
+#    authorised to send as, and put `from_address` on a domain whose SPF (and
+#    DKIM, if the relay signs) authorises that relay — otherwise institutional
+#    filtering silently bins the message. There is NO bounce processing and
+#    there will not be: a message accepted by the relay and then discarded by
+#    the recipient's filter is indistinguishable from `sent`. The one signal
+#    that does arrive is a hard rejection at RCPT TO, which the console shows
+#    as "the mail server rejected that address".
+#
+#    A failed send never costs the invite: the invitation exists, the outcome
+#    is recorded on its row, and the URL is still returned. Resend rotates the
+#    token in place (POST /api/v1/admin/invites/{id}/resend) — the old link
+#    dies at that moment, so tell anybody mid-signup to use the newest email.
 
 # 7. Assign every existing project to the confirmed administrator.
 sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.bootstrap \

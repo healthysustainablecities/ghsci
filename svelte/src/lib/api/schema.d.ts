@@ -291,6 +291,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/invites/{invite_id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend Invite
+         * @description Mint a fresh link on the SAME invitation and send it again.
+         *
+         *     Not revoke-and-create, which is what the console used to do client-side:
+         *     that minted a new row, silently rewrote ``purpose`` to ``invite``, and on
+         *     half-failure left the address with no working invitation at all. Rotating
+         *     in place keeps the row identity ``auth_access_request.invite_id`` points
+         *     at and the ``created_at`` the keyset cursor depends on. It is also what
+         *     Okta (``/lifecycle/reactivate``) and Cognito (``MessageAction=RESEND``) do.
+         *
+         *     ``invite_url`` is always returned, and a failed delivery is still a 200:
+         *     the previous link is already dead, so this response is the only place the
+         *     working credential exists.
+         *
+         *     Declared ``def``, like every sibling — Starlette runs sync handlers in the
+         *     worker threadpool, and an ``async def`` would put the retry pause and the
+         *     blocking SMTP call on the event loop.
+         */
+        post: operations["resend_invite_api_v1_admin_invites__invite_id__resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/invites/{invite_id}": {
         parameters: {
             query?: never;
@@ -301,7 +336,14 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke Invite */
+        /**
+         * Revoke Invite
+         * @description No ``require_recent_mfa``, deliberately, and the asymmetry is a decision.
+         *
+         *     Revoking only REMOVES access. A walked-away session can lock people out
+         *     with it, which is recoverable; it cannot let anybody in. Resend mints a
+         *     live credential, so that one is gated.
+         */
         delete: operations["revoke_invite_api_v1_admin_invites__invite_id__delete"];
         options?: never;
         head?: never;
@@ -4149,6 +4191,37 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteIssued"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resend_invite_api_v1_admin_invites__invite_id__resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

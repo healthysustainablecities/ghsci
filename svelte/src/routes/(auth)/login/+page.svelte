@@ -6,6 +6,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '$lib/api/client';
+	import { oauthFailureMessage } from '$lib/auth/oauthErrors';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -46,6 +47,14 @@
 	onMount(() => {
 		if (authStore.phase === 'pending_mfa') void beginTotp();
 	});
+
+	// Arriving from a FAILED OAuth callback. The server redirects here with a
+	// slug for every provider failure — a browser is mid-navigation, so JSON
+	// would strand it — and until this existed nobody read the parameter: the
+	// invitee landed on a login page they could not use, with no explanation.
+	// Derived rather than assigned in `onMount`, so a second failed attempt in
+	// the same session replaces the message instead of leaving the first one.
+	const oauthError = $derived(oauthFailureMessage(page.url.searchParams.get('error')));
 
 	/** Entering the TOTP step: try to enroll. 200 = this admin has no
 	 *  authenticator yet, so show the secret + recovery codes; 409 = already
@@ -149,6 +158,8 @@
 
 			{#if error}
 				<InlineMessage variant="error" title={error} />
+			{:else if oauthError}
+				<InlineMessage variant="error" title={oauthError} />
 			{/if}
 
 			{#if step === 'password' && panel === 'request-access'}

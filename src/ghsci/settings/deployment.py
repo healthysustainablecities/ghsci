@@ -517,6 +517,24 @@ class AuthSettings(BaseModel):
 
     invite_ttl_s: int = 7 * 24 * 3600
 
+    invite_mint_max_per_address_per_hour: int = 5
+    invite_mint_max_per_hour: int = 200
+    """Bounds how often an invitation can be MINTED for one address, and how
+    many can be minted at all.
+
+    Named for minting rather than delivery because it also fires in the default
+    ``manual`` mode, where nothing is sent — claiming it bounds outbound mail
+    while it fires with the mail system off would be a lie about a control.
+    Bounding minting is worth wanting on its own: ``require_recent_mfa`` bounds
+    *who* can invite, not *how often*, and 5/hour x N addresses is otherwise
+    unbounded outbound mail from one stolen admin session, which is how a
+    self-hosted relay gets blocklisted.
+
+    The global counter matches ``access_request_max_per_hour``: 100 leaves
+    little headroom once a 25-person workshop, its resends and the
+    access-request queue share an hour.
+    """
+
     invite_retention_days: int = 90
     """How long an unaccepted, expired invite is kept before the sweep drops
     it. Accepted rows are never swept — they record who vouched for whom."""

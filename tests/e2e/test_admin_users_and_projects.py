@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -580,3 +581,133 @@ def test_a_failed_deletion_refuses_reactivation_and_reinvite(
     reinvited = admin_client.post(_INVITES, json={"email": email})
     assert reinvited.status_code == 409
     assert reinvited.json()["code"] == "account_deletion_in_progress"
+
+
+@pytest.mark.e2e
+def test_resend_rotates_the_link_rather_than_replacing_the_invitation(
+    admin_client: TestClient,
+) -> None:
+    """The raw token is unrecoverable — only its SHA-256 is stored — so
+    resending the SAME link is impossible by construction. Rotation in place is
+    what keeps the row identity that `auth_access_request.invite_id` points at
+    and the `created_at` the keyset cursor depends on."""
+
+    created = admin_client.post(_INVITES, json={"email": "ada@example.org"})
+    assert created.status_code == 201
+    invite_id = created.json()["id"]
+    first_url = created.json()["invite_url"]
+
+    resent = admin_client.post(f"{_INVITES}/{invite_id}/resend")
+
+    assert resent.status_code == 200
+    body = resent.json()
+    assert body["id"] == invite_id, "the same invitation, not a replacement"
+    assert body["invite_url"] != first_url
+    # The old link is dead, and its page says nothing about why — one shape for
+    # expired, revoked and unknown, so there is no oracle.
+    stale = re.search(r"#token=([A-Za-z0-9_\-]+)", first_url)
+    assert stale
+    probe = admin_client.post(
+        "/api/v1/auth/invites/probe", json={"token": stale.group(1)}
+    )
+    assert probe.status_code == 404
+    # One row still, and the resend's own state is visible in the table.
+    rows = [
+        row
+        for row in admin_client.get(_INVITES).json()["items"]
+        if row["email"] == "ada@example.org"
+    ]
+    assert len(rows) == 1
+    # `manual` is the default mode: nothing was sent, and the row says so
+    # rather than claiming a delivery that never happened.
+    assert rows[0]["delivery_state"] == "manual"
+    assert rows[0]["delivery_error"] is None
+
+
+@pytest.mark.e2e
+def test_resend_refuses_an_invitation_that_is_no_longer_live(
+    admin_client: TestClient,
+) -> None:
+    """Each refusal carries a machine-readable `state`, because the console
+    branches on it — a revoked row offers Invite again, not Resend — and a
+    static problem detail would collapse them into one sentence."""
+
+    created = admin_client.post(_INVITES, json={"email": "grace@example.org"})
+    invite_id = created.json()["id"]
+    assert admin_client.delete(f"{_INVITES}/{invite_id}").status_code == 204
+
+    refused = admin_client.post(f"{_INVITES}/{invite_id}/resend")
+
+    assert refused.status_code == 409
+    problem = refused.json()
+    assert problem["code"] == "invite_not_live"
+    assert problem["context"]["state"] == "revoked"
+    assert "revoked" in problem["detail"], "not one sentence for four states"
+
+    unknown = "11111111-1111-4111-8111-111111111111"
+    missing = admin_client.post(f"{_INVITES}/{unknown}/resend")
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "invite_not_found"
+
+
+@pytest.mark.e2e
+def test_minting_invitations_is_rate_limited_per_address(
+    admin_client: TestClient,
+) -> None:
+    """`require_recent_mfa` bounds WHO can invite, not how often.
+
+    Charged from every minting route and keyed on the address, so a
+    revoke/create/resend loop cannot reset it — and it must surface as a 429
+    with `Retry-After`, not the unhandled 500 an admin route would otherwise
+    give: nothing under `routes/admin/` maps `RateLimitedError`.
+    """
+
+    created = admin_client.post(_INVITES, json={"email": "alan@example.org"})
+    invite_id = created.json()["id"]
+
+    # One create plus five resends is six charges against a limit of five.
+    codes = [
+        admin_client.post(f"{_INVITES}/{invite_id}/resend").status_code
+        for _ in range(5)
+    ]
+
+    assert codes[:4] == [200, 200, 200, 200]
+    assert codes[4] == 429
+    limited = admin_client.post(f"{_INVITES}/{invite_id}/resend")
+    assert limited.status_code == 429
+    assert limited.headers["Retry-After"]
+    # A different address is unaffected: the key is the address, not the actor.
+    assert admin_client.post(
+        _INVITES, json={"email": "ada@example.org"}
+    ).status_code == (201)
+
+
+@pytest.mark.e2e
+def test_an_invitation_past_the_lifetime_cap_is_re_decided_not_extended(
+    admin_client: TestClient,
+) -> None:
+    """Without a cap, resending keeps an invitation alive forever and the sweep
+    never collects it — an unbounded-extension credential.
+
+    The 409 is the point: a month-old unanswered invitation should be
+    re-decided, not extended, and the console swaps that row's action to
+    "Invite again". The client cannot work this out for itself — the lifetime
+    settings are on `AuthSettings` and no endpoint exposes them — which is why
+    the state travels in `context`.
+    """
+
+    created = admin_client.post(_INVITES, json={"email": "ada@example.org"})
+    invite_id = created.json()["id"]
+
+    state = admin_client.app.state  # type: ignore[attr-defined]
+    state.auth_runtime = replace(
+        state.auth_runtime,
+        settings=state.auth_runtime.settings.model_copy(
+            update={"invite_max_lifetime_s": 60}
+        ),
+    )
+
+    refused = admin_client.post(f"{_INVITES}/{invite_id}/resend")
+
+    assert refused.status_code == 409
+    assert refused.json()["context"]["state"] == "expired_beyond_extension"
