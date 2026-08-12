@@ -219,7 +219,7 @@ test('a project created blank does not claim a template card', async () => {
 	await expect.element(screen.getByText('Open your copy')).not.toBeInTheDocument();
 	// Matched on the action rather than the name: a blank project called the same
 	// thing puts "Delete Las Palmas…" on screen too.
-	await screen.getByRole('button', { name: /Use template/ }).click();
+	await screen.getByRole('button', { name: /Create a copy/ }).click();
 	expect(onInstantiateTemplate).toHaveBeenCalledTimes(1);
 });
 
@@ -315,7 +315,7 @@ test('returning: your projects and the template that makes them, on one screen',
 	// …and the template that produced it, on the same screen. Matched on the
 	// action, since the delete button's aria-label ("Delete Las Palmas…") carries
 	// the name too.
-	await expect.element(screen.getByRole('button', { name: /Use template/ })).toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: /Create a copy/ })).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('radio', { name: 'Switch project' }))
 		.not.toBeInTheDocument();

@@ -4,7 +4,7 @@
 	import { formatDate } from '$lib/utils';
 	import { Trash2 } from '@lucide/svelte';
 
-	// Renders a NON-EMPTY list, and only that. The picker owns the loading, error
+	// Renders a NON-EMPTY list, and only that. The selector owns the loading, error
 	// and first-run states — it has to, because they replace the whole screen
 	// (catalog and create form included), not just this card. Carrying a `status`
 	// prop and an empty state here meant three branches no caller could reach.
@@ -14,7 +14,7 @@
 		codename: string;
 		name: string;
 		created_at: string;
-		/** Set when the project was instantiated from a template. The picker uses
+		/** Set when the project was instantiated from a template. The selector uses
 		 *  it to point that template's card at this project. */
 		origin_template_id?: string | null;
 	};
@@ -59,8 +59,10 @@
 					<p class="text-muted-foreground truncate text-xs">{formatDate(p.created_at)}</p>
 				</div>
 				<div class="flex shrink-0 items-center gap-2">
+					<!-- `sm` is h-7, the same height as the trash's `icon-sm` beside it. -->
 					<Button
 						variant="outline"
+						size="sm"
 						onclick={() => onOpenProject(p.project_id, { name: p.name, codename: p.codename })}
 					>
 						Open

@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { catalogEnumsQuery, projectsQuery } from '$lib/api/queries';
-	import ProjectCreateWizard from '$lib/components/project/ProjectCreateWizard.svelte';
-	import ProjectSwitcher, { type ProjectRow } from '$lib/components/project/ProjectSwitcher.svelte';
-	import TemplateGallery from '$lib/components/project/TemplateGallery.svelte';
+	import ProjectCreateForm from '$lib/components/project/ProjectCreateForm.svelte';
+	import ProjectList, { type ProjectRow } from '$lib/components/project/ProjectList.svelte';
+	import TemplateCatalog from '$lib/components/project/TemplateCatalog.svelte';
 	import { buttonVariants } from '$lib/components/ui/button';
 	import { LoadingState } from '$lib/components/ui/loading-state';
 	import { type ProjectCreateInput } from '$lib/stores/project.svelte';
@@ -10,8 +10,8 @@
 	import { RefreshCw, X } from '@lucide/svelte';
 
 	// ONE screen: what you own, then how to make a new one, then the catalog you
-	// can copy from instead. No tabs and no
-	// mode — the tabbed version hid your projects behind "Switch project" and the
+	// can copy from instead. No tabs and no mode — the tabbed version hid your
+	// projects behind "Switch project" and the
 	// template that produces them behind "New project", so "do I already have a
 	// copy of this?" was a question the layout structurally could not answer, and
 	// the answer got attempted in policy (block the second instantiation) instead
@@ -108,9 +108,9 @@
 	}
 </script>
 
-<main class="mx-auto max-w-2xl space-y-8 px-6 py-20">
+<main class="mx-auto max-w-2xl space-y-6 px-6 py-12">
 	<h1
-		class="bg-gradient-to-r from-emerald-400 via-teal-500 to-indigo-500 bg-clip-text text-4xl font-black tracking-tight text-transparent"
+		class="bg-gradient-to-r from-emerald-400 via-teal-500 to-indigo-500 bg-clip-text text-3xl font-black tracking-tight text-transparent"
 	>
 		GHSCI
 	</h1>
@@ -160,24 +160,24 @@
 			 The catalog carries its own heading because it renders NOTHING when a
 			 deployment ships no templates, and a heading over nothing is a lie. -->
 		{#if hasUserProjects}
-			<section class="space-y-3" aria-labelledby="projects-heading">
+			<section class="space-y-2" aria-labelledby="projects-heading">
 				<h2 id="projects-heading" class="text-sm font-semibold tracking-tight">
 					Continue a project
 				</h2>
-				<ProjectSwitcher {currentId} {projects} {onOpenProject} {onDeleteProject} />
+				<ProjectList {currentId} {projects} {onOpenProject} {onDeleteProject} />
 			</section>
 		{/if}
 
 		<!-- Defining your own area comes before the catalog: it is the tool's actual
 			 job, and the catalog is the demo of it. -->
-		<section class="space-y-3" aria-labelledby="scratch-heading">
+		<section class="space-y-2" aria-labelledby="scratch-heading">
 			<h2 id="scratch-heading" class="text-sm font-semibold tracking-tight">
 				Define your own study area
 			</h2>
-			<ProjectCreateWizard {countries} {onCreateProject} />
+			<ProjectCreateForm {countries} {onCreateProject} />
 		</section>
 
-		<TemplateGallery
+		<TemplateCatalog
 			pending={instantiatePending}
 			{owned}
 			{deletingTemplateIds}

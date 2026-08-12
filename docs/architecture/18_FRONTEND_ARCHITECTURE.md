@@ -161,7 +161,8 @@ Conventions:
 ```text
 src/lib/components/
   primitives/             # Button, Input, Select, Dialog, Toast, Card, Tabs
-  layout/                 # PageHeader, ProjectSwitcher, Sidebar
+  layout/                 # PageHeader, Sidebar
+  project/                # ProjectSelector (list + create form + template catalog)
   run/                    # RunBadge, RunProgressBar, RunTimeline, TaskList, RunEventStream
   scenario/               # ScenarioCard, DeltaEditor, ScenarioComparison
   indicator/              # IndicatorCard, IndicatorTable, ResultMap

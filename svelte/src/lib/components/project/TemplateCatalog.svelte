@@ -88,14 +88,14 @@
 
 	const deleting = $derived(new Set(deletingTemplateIds));
 
-	// The button's own words are the same on every row ("Use template"), so the
+	// The button's own words are the same on every row ("Create a copy"), so the
 	// accessible name has to carry which template it acts on — otherwise a screen
 	// reader's button list is N identical entries.
 	function actionLabel(template: TemplateSummary) {
 		if (deleting.has(template.id)) return `Deleting your copy of ${template.name}`;
 		if (creatingId === template.id) return `Creating your copy of ${template.name}`;
 		if (owned[template.id]) return `Open your copy of ${template.name}`;
-		return `Use template: ${template.name}`;
+		return `Create a copy of ${template.name}`;
 	}
 
 	function activate(template: TemplateSummary) {
@@ -155,7 +155,7 @@
 {:else if templates.length === 0}
 	<!-- Nothing to show rather than an error: a deployment may ship no templates. -->
 {:else}
-	<section class="space-y-3" aria-labelledby="templates-heading">
+	<section class="space-y-2" aria-labelledby="templates-heading">
 		<h2 id="templates-heading" class="text-sm font-semibold tracking-tight">
 			Or start from a template
 		</h2>
@@ -174,6 +174,7 @@
 						<Button
 							id="template-{template.id}"
 							variant="outline"
+							size="sm"
 							class="shrink-0"
 							disabled={deleting.has(template.id) || (pending && !owned[template.id])}
 							aria-busy={creatingId === template.id || deleting.has(template.id)}
@@ -191,7 +192,7 @@
 									 one" would be a label the button then contradicts. -->
 								Open your copy
 							{:else}
-								Use template
+								Create a copy
 							{/if}
 						</Button>
 					</li>
