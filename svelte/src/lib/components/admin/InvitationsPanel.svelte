@@ -1,36 +1,49 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import {
+		CircleCheck,
+		CircleSlash,
+		Clock,
+		Hourglass,
+		Mail,
+		MailX,
+		MailQuestion
+	} from '@lucide/svelte';
 	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
+	import {
+		DELIVERY_VARIANTS,
+		STATE_VARIANTS,
+		deliveryHint,
+		deliveryLabel,
+		emailLabel,
+		inviteState,
+		isDeletedAccount,
+		isLive,
+		rateLimitMessage,
+		mailtoInvite,
+		type Invite
+	} from '$lib/admin/inviteTable';
 	import { formatDateTime } from '$lib/utils';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
+	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { SelectField } from '$lib/components/ui/select';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 
-	// Create, revoke, reissue.
+	// Create, resend, revoke.
 	//
-	// Reissue is explicitly REVOKE-AND-CREATE, not an edit: the token is the
-	// credential, and a new one must invalidate the old. Doing it as two visible
-	// steps is also what makes it obvious that the previous link stops working.
-
-	type Invite = {
-		id: string;
-		email: string;
-		role: string;
-		purpose: string;
-		created_at: string;
-		expires_at: string;
-		accepted_at: string | null;
-		revoked_at: string | null;
-	};
+	// Resend is a server operation that ROTATES the token on the same row. It
+	// replaced a client-side revoke-then-create, which minted a new row, quietly
+	// rewrote `purpose` to `invite`, and on half-failure left the address with no
+	// working invitation at all — a state the old copy had to apologise for.
 
 	let invites = $state<Invite[]>([]);
 	let cursor = $state<string | null>(null);
-	// Off by default. Reissuing is revoke-and-create, so one address accumulates
-	// a row per attempt — and a list where the same person appears four times
+	// Off by default. One address can still accumulate rows — a revoked invite
+	// plus its replacement — and a list where the same person appears four times
 	// hides the one line that says what is true NOW.
 	let showHistory = $state(false);
 	let email = $state('');
@@ -40,7 +53,11 @@
 		{ value: 'member', label: 'Member' },
 		{ value: 'admin', label: 'Administrator' }
 	] as const;
-	let created = $state<{ url: string; delivery: string } | null>(null);
+
+	/** The one link box, shared by create and resend: in both cases a fresh
+	 *  credential exists, is shown exactly once, and may or may not have been
+	 *  emailed. `invite` is what `mailtoInvite` needs to address the message. */
+	let issued = $state<{ url: string; delivery: string; invite: Invite } | null>(null);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 
@@ -52,39 +69,85 @@
 			error = problemMessage(err, 'Could not load invitations.');
 			return;
 		}
-		const page = data as { items: Invite[]; next_cursor: string | null };
-		invites = append ? [...invites, ...page.items] : page.items;
-		cursor = page.next_cursor;
+		invites = append ? [...invites, ...data.items] : data.items;
+		cursor = data.next_cursor ?? null;
 	}
 
 	$effect(() => {
 		void load();
 	});
 
-	async function create(target = email, targetRole = role, reload = true) {
+	async function create(
+		target = email,
+		targetRole = role,
+		purpose: 'invite' | 'account_recovery' = 'invite'
+	) {
 		error = null;
-		created = null;
+		issued = null;
 		busy = true;
 		// Creating an invite needs recent MFA (§4.9): an invite is a credential.
-		const { data, error: err } = await withRecentMfa(() =>
+		const {
+			data,
+			error: err,
+			response
+		} = await withRecentMfa(() =>
 			api.POST('/api/v1/admin/invites', {
-				body: { email: target, role: targetRole, purpose: 'invite' } as never
+				body: { email: target, role: targetRole, purpose } as never
 			})
 		);
 		busy = false;
 		if (err || !data) {
-			error = problemMessage(err, 'Could not create that invitation.');
-			return false;
+			error =
+				rateLimitMessage(response, 'that invitation') ??
+				problemMessage(err, 'Could not create that invitation.');
+			return;
 		}
-		// `invite_url` comes back whatever delivery did — including `failed`,
-		// where the invite exists and only the email did not arrive.
-		created = { url: data.invite_url, delivery: data.delivery };
 		email = '';
-		if (reload) await load();
-		return true;
+		await load();
+		// After the reload, so the box holds the row the server now has — the
+		// delivery state on it is what `deliveryHint` reads.
+		const row = invites.find((invite) => invite.id === data.id);
+		if (row) issued = { url: data.invite_url, delivery: data.delivery, invite: row };
 	}
 
-	async function revoke(invite: Invite, reload = true) {
+	async function resend(invite: Invite) {
+		error = null;
+		issued = null;
+		busy = true;
+		const {
+			data,
+			error: err,
+			response
+		} = await withRecentMfa(() =>
+			api.POST('/api/v1/admin/invites/{invite_id}/resend', {
+				params: { path: { invite_id: invite.id } }
+			})
+		);
+		busy = false;
+		if (err || !data) {
+			error =
+				rateLimitMessage(response, 'that resend') ??
+				problemMessage(err, 'Could not resend that invitation.');
+			// A row past the lifetime cap can never be resent, so its action has to
+			// change or the administrator retries forever. The state is read from
+			// `context`, not the sentence: the client cannot derive it — the
+			// lifetime settings are not exposed by any endpoint.
+			const state = (err as { context?: { state?: unknown } } | undefined)?.context?.state;
+			if (typeof state === 'string')
+				beyondExtension[invite.id] = state === 'expired_beyond_extension';
+			await load();
+			return;
+		}
+		await load();
+		const row = invites.find((current) => current.id === data.id);
+		if (row) issued = { url: data.invite_url, delivery: data.delivery, invite: row };
+	}
+
+	/** Rows the server has refused to extend. Not derivable from the row itself,
+	 *  so it is remembered from the 409 that said so. */
+	let beyondExtension = $state<Record<string, boolean>>({});
+
+	async function revoke(invite: Invite) {
 		error = null;
 		busy = true;
 		const { error: err } = await api.DELETE('/api/v1/admin/invites/{invite_id}', {
@@ -93,45 +156,14 @@
 		busy = false;
 		if (err) {
 			error = problemMessage(err, 'Could not revoke that invitation.');
-			return false;
+			return;
 		}
-		if (reload) await load();
-		return true;
-	}
-
-	async function reissue(invite: Invite) {
-		// Revoke first: two live invites for one address is a second usable
-		// credential, and the pending-invite index would refuse the create anyway.
-		//
-		// STOP if the revoke failed. Carrying on regardless was worse than
-		// useless: the create then 409s on the pending-invite index and the
-		// administrator is told the wrong thing about the wrong step.
-		if (!(await revoke(invite, false))) return;
-		if (!(await create(invite.email, invite.role as 'member' | 'admin', false))) {
-			// The old link is already dead and no new one exists. Say so plainly —
-			// this address now has no way in until someone invites it again.
-			error = `${error} The previous link for ${invite.email} was already revoked, so that address now has no working invitation.`;
-		}
-		// One reload for the pair, not one per step.
 		await load();
 	}
 
 	async function copy(url: string) {
 		await navigator.clipboard.writeText(url);
 		toast.success('Invite link copied');
-	}
-
-	// NOT `state`: that name shadows the `$state` rune, and every `$state(...)`
-	// in this file silently becomes a store subscription instead — the whole
-	// panel stops re-rendering. svelte-check catches it; the name avoids it.
-	function inviteState(invite: Invite): string {
-		if (invite.accepted_at) return 'Accepted';
-		if (invite.revoked_at) return 'Revoked';
-		return new Date(invite.expires_at) < new Date() ? 'Expired' : 'Pending';
-	}
-
-	function isLive(invite: Invite): boolean {
-		return !invite.accepted_at && !invite.revoked_at;
 	}
 
 	// One row per ADDRESS: the live invite if there is one, else the most recent
@@ -167,16 +199,25 @@
 		<InlineMessage variant="error" title={error} />
 	{/if}
 
-	{#if created}
+	{#if issued}
 		<div class="space-y-2 rounded-md border p-3">
 			<div class="flex items-center gap-2">
-				<code class="flex-1 truncate text-xs">{created.url}</code>
-				<Button variant="outline" size="sm" onclick={() => copy(created!.url)}>Copy</Button>
+				<code class="flex-1 truncate text-xs">{issued.url}</code>
+				<Button variant="outline" size="sm" onclick={() => copy(issued!.url)}>Copy</Button>
+				{#if issued.delivery !== 'sent'}
+					<!-- Opens the administrator's own mail client with the message
+					     pre-filled. It is also the preview: what they see is exactly
+					     what goes out, and the token never makes a second trip over
+					     the wire to get there. -->
+					<Button variant="outline" size="sm" href={mailtoInvite(issued.invite, issued.url)}>
+						Open in your mail app
+					</Button>
+				{/if}
 			</div>
 			<p class="text-muted-foreground text-xs">
-				{#if created.delivery === 'sent'}
+				{#if issued.delivery === 'sent'}
 					Emailed. This link is shown only once — copy it if you also want to send it yourself.
-				{:else if created.delivery === 'failed'}
+				{:else if issued.delivery === 'failed'}
 					<span class="text-destructive"
 						>The invitation was created but the email could not be sent.</span
 					>
@@ -217,35 +258,96 @@
 						<th class="px-3 py-2 text-left font-medium">Email</th>
 						<th class="px-3 py-2 text-left font-medium">Role</th>
 						<th class="px-3 py-2 text-left font-medium">State</th>
+						<th class="px-3 py-2 text-left font-medium">Delivery</th>
 						<th class="px-3 py-2 text-left font-medium">Expires</th>
 						<th class="px-3 py-2 text-right font-medium">Actions</th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each visible as invite (invite.id)}
-						{@const live = isLive(invite)}
+						{@const state = inviteState(invite)}
+						{@const delivery = deliveryLabel(invite)}
+						{@const deleted = isDeletedAccount(invite)}
+						{@const capped = beyondExtension[invite.id] === true}
 						<tr class="border-t">
-							<td class="px-3 py-2">{invite.email}</td>
+							<td class="px-3 py-2" class:text-muted-foreground={deleted}>
+								{emailLabel(invite)}
+							</td>
 							<td class="px-3 py-2 capitalize">{invite.role}</td>
-							<td class="px-3 py-2">{inviteState(invite)}</td>
+							<td class="px-3 py-2">
+								<!-- Icon as well as colour: colour alone fails WCAG 1.4.1, and
+								     this column is what decides whether anybody acts. -->
+								<Badge variant={STATE_VARIANTS[state] ?? 'outline'}>
+									{#if state === 'Accepted'}
+										<CircleCheck aria-hidden="true" />
+									{:else if state === 'Revoked'}
+										<CircleSlash aria-hidden="true" />
+									{:else if state === 'Expired'}
+										<Clock aria-hidden="true" />
+									{:else}
+										<Hourglass aria-hidden="true" />
+									{/if}
+									{state}
+								</Badge>
+							</td>
+							<td class="px-3 py-2">
+								<Badge
+									variant={DELIVERY_VARIANTS[delivery] ?? 'outline'}
+									title={deliveryHint(invite)}
+								>
+									{#if delivery === 'Emailed'}
+										<Mail aria-hidden="true" />
+									{:else if delivery === 'Not delivered' || delivery === 'Address rejected'}
+										<MailX aria-hidden="true" />
+									{:else}
+										<MailQuestion aria-hidden="true" />
+									{/if}
+									{delivery}
+								</Badge>
+							</td>
 							<td class="text-muted-foreground px-3 py-2">
 								{formatDateTime(invite.expires_at)}
 							</td>
 							<td class="px-3 py-2">
 								<div class="flex justify-end gap-1">
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={busy || invite.accepted_at !== null}
-										onclick={() => reissue(invite)}
-									>
-										Reissue
-									</Button>
+									{#if deleted}
+										<!-- The address is a deletion sentinel, not a typo: no
+										     retype can fix it, and posting it back would fail
+										     validation with a message about email format. -->
+										<span class="text-muted-foreground text-xs">No actions</span>
+									{:else if isLive(invite) && !capped}
+										<Button
+											variant="outline"
+											size="sm"
+											disabled={busy}
+											onclick={() => resend(invite)}
+										>
+											Resend
+										</Button>
+									{:else}
+										<!-- Revoked, accepted, or too old to extend. `create` here
+										     carries the row's own role AND purpose: the old
+										     client-side reissue silently rewrote an
+										     `account_recovery` invite into an ordinary one. -->
+										<Button
+											variant="outline"
+											size="sm"
+											disabled={busy}
+											onclick={() =>
+												create(
+													invite.email,
+													invite.role as 'member' | 'admin',
+													invite.purpose as 'invite' | 'account_recovery'
+												)}
+										>
+											Invite again
+										</Button>
+									{/if}
 									<Button
 										variant="ghost"
 										size="sm"
 										class="text-muted-foreground hover:text-destructive"
-										disabled={busy || !live}
+										disabled={busy || !isLive(invite) || deleted}
 										onclick={() => revoke(invite)}
 									>
 										Revoke
@@ -260,5 +362,10 @@
 		{#if cursor}
 			<Button variant="outline" size="sm" onclick={() => load(true)}>Load more</Button>
 		{/if}
+	{:else}
+		<p class="text-muted-foreground rounded-md border border-dashed p-6 text-center text-sm">
+			No invitations yet. Invite someone with the form above — they get a one-time link, emailed if
+			this deployment has a mail server configured.
+		</p>
 	{/if}
 </section>

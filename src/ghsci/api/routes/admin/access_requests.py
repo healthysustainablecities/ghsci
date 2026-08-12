@@ -18,6 +18,7 @@ from ghsci.api.routes.admin._shared import (
     AccountDeletionInProgressProblem,
     DomainNotAllowedProblem,
     PendingInviteProblem,
+    charge_invite_mint,
     decode_cursor,
     deliver_invite,
     domain_is_allowed,
@@ -180,6 +181,10 @@ def convert_access_request(
                 raise AccessRequestNotPendingProblem(pending.status)
             if not domain_is_allowed(runtime, pending.email_normalized):
                 raise DomainNotAllowedProblem()
+            # The second minting route, so it takes the same charge. Inside the
+            # transaction rather than before it because the address is not
+            # known until the row is read.
+            charge_invite_mint(runtime, pending.email_normalized)
             invite = repo.create_invite(
                 invite_id=AuthInviteId(uuid.uuid4()),
                 email_normalized=pending.email_normalized,

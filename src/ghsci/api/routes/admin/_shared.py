@@ -11,6 +11,7 @@ import base64
 import json
 import logging
 from datetime import datetime
+from typing import Any, ClassVar, Literal
 
 from fastapi import Request, Response
 
@@ -19,6 +20,7 @@ from ghsci.api.auth_errors import (
     NO_STORE,
     AuthUnavailableProblem,
     RecentMfaRequiredProblem,
+    translate_auth_errors,
 )
 from ghsci.api.errors import ProblemError
 from ghsci.api.pagination import InvalidCursorError
@@ -27,7 +29,10 @@ from ghsci.auth.linking import domain_allowed
 from ghsci.auth.mail import DeliveryReport, Invitation, InvitationDelivery
 from ghsci.auth.sessions import utcnow
 from ghsci.storage.ids import AuthInviteId
-from ghsci.storage.interfaces.identity import AuthStoreUnavailableError
+from ghsci.storage.interfaces.identity import (
+    AuthStoreUnavailableError,
+    InviteNotLiveReason,
+)
 
 _log = logging.getLogger("ghsci.auth")
 
@@ -78,6 +83,56 @@ class InviteNotFoundProblem(ProblemError):
     http_status = 404
     problem_code = "invite_not_found"
     problem_title = "Invite not found"
+
+
+#: The route's vocabulary, COMPOSED on the repository's rather than restated.
+#: The extra value is a policy decision the repository does not make — it takes
+#: `expires_at` as given and has no settings — but two independently written
+#: Literals would drift silently, since `problem_context()` returns
+#: `dict[str, Any]` and mypy would say nothing if the storage one grew a member.
+InviteNotLiveState = InviteNotLiveReason | Literal["expired_beyond_extension"]
+
+
+class InviteNotLiveProblem(ProblemError):
+    """The invitation exists but cannot be resent, and the reason matters.
+
+    Unlike every sibling here, this one carries per-instance data. Two things
+    depend on it, and BOTH are required:
+
+    * the sentence, which is why ``problem_detail`` is ``None`` — the error
+      renderer then falls back to ``str(exc)`` and the message reaches
+      ``problemMessage``'s `detail` branch with no frontend change. A static
+      detail would collapse all four states into one sentence and the closed
+      set would buy nothing;
+    * ``context.state``, which the console branches on — the
+      ``expired_beyond_extension`` case swaps Resend for Invite again, and the
+      client cannot derive that: the lifetime settings are not exposed by any
+      endpoint, so ``created_at`` alone is not enough.
+    """
+
+    http_status = 409
+    problem_code = "invite_not_live"
+    problem_title = "That invitation can no longer be resent"
+    problem_detail = None
+
+    _MESSAGES: ClassVar[dict[str, str]] = {
+        "accepted": "That invitation has already been accepted.",
+        "revoked": "That invitation was revoked. Invite the address again.",
+        "superseded": (
+            "Someone else resent that invitation a moment ago. Reload to see "
+            "the current one."
+        ),
+        "expired_beyond_extension": (
+            "That invitation is too old to extend. Invite the address again."
+        ),
+    }
+
+    def __init__(self, state: InviteNotLiveState) -> None:
+        self.state = state
+        super().__init__(self._MESSAGES[state])
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"state": self.state}
 
 
 # --- guards ----------------------------------------------------------
@@ -140,6 +195,32 @@ def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
         return datetime.fromisoformat(created_at), str(row_id)
     except Exception as exc:  # noqa: BLE001 - an opaque cursor is client input
         raise InvalidCursorError("that cursor is not readable") from exc
+
+
+def charge_invite_mint(runtime: AuthRuntime, email_normalized: str) -> None:
+    """Charged by all three minting routes, keyed on the ADDRESS.
+
+    Keyed on the address rather than the actor so a revoke/create/resend loop
+    cannot reset it. Charged BEFORE the mutation, so a request that then 409s
+    still consumes a token — fail-closed, and it stops probing.
+
+    ``translate_auth_errors`` is not optional here. It is imported only by
+    ``routes/auth.py`` today, so nothing under ``routes/admin/`` maps
+    ``RateLimitedError``; raised bare it escapes as an unhandled **500** rather
+    than the 429 with ``Retry-After`` that ``RateLimitedProblem`` already
+    emits.
+
+    Three residuals, all admin-only and low severity at that trust level:
+    ``normalize_email`` trims and lowercases and nothing more, so ``+tag``
+    variants are distinct keys hitting one mailbox; LRU eviction at 10k keys
+    can drop a key that is currently over its limit; and the pre-mutation
+    charge above.
+    """
+
+    now = utcnow()
+    with translate_auth_errors():
+        runtime.limiter_invite_mint.record(email_normalized, now)
+        runtime.limiter_invite_mint_global.record("*", now)
 
 
 # --- delivery --------------------------------------------------------

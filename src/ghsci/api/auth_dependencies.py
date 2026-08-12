@@ -68,6 +68,12 @@ class AuthRuntime:
     #: everything it is given, so a failure-count limiter would never fire.
     limiter_access_requests: RequestRateLimiter
     limiter_access_requests_global: RequestRateLimiter
+    #: Charged by every route that MINTS an invite token — create, convert and
+    #: resend — keyed on the address, so a revoke/create/resend loop cannot
+    #: reset it. Requests, not failures: minting succeeds, so a failure-count
+    #: limiter would never fire.
+    limiter_invite_mint: RequestRateLimiter
+    limiter_invite_mint_global: RequestRateLimiter
     #: ``None`` when no provider is fully configured — the OAuth routes then
     #: answer 503 and /auth/providers reports an empty list (§4.6a).
     oauth: OAuthService | None = None
