@@ -246,8 +246,12 @@ test('the drawer names every project the account owns', async () => {
 	for (const text of ['Las Palmas', 'las-palmas', 'Valencia', 'valencia']) {
 		expect(drawer.textContent, text).toContain(text);
 	}
-	// And a way to keep one: the transfer control is the non-destructive answer.
-	expect(drawer.querySelectorAll('select')).toHaveLength(2);
+	// The drawer NAMES what deletion would take, and stops there. Transfer — the
+	// non-destructive alternative — used to sit here too, and moved to the account
+	// page: it is an irreversible change of ownership, and a dropdown two clicks
+	// from a mis-click, inside a panel opened to read a date, is the wrong place
+	// to keep it. The address in the row links straight to that page.
+	expect(drawer.querySelectorAll('select')).toHaveLength(0);
 });
 
 // --- URL-backed view state -------------------------------------------

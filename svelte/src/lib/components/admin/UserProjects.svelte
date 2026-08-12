@@ -25,14 +25,20 @@
 	type Candidate = { id: string; email: string };
 	type Project = { id: string; codename: string; name: string };
 
-	// `candidates` is optional: the users panel already holds every account, so
-	// it passes the list; the detail page has only one user and would otherwise
-	// have to fetch the whole console to render a dropdown nobody may open. When
-	// it is omitted they are loaded on first use — see `transferTargets`.
-	let { userId, candidates }: { userId: string; candidates?: Candidate[] } = $props();
+	// `compact` names the projects and stops there — no transfer controls. The
+	// users panel's row drawer needs the NAMES, because deleting an account from
+	// that row destroys its projects and "close this account" and "close this
+	// account and its two projects" are different decisions. It does not need to
+	// hand ownership over in passing: transfer is an irreversible change and it
+	// belongs on the account page, a click away, where it is deliberate.
+	let { userId, compact = false }: { userId: string; compact?: boolean } = $props();
+
+	// Transfer targets are loaded on first use, never up front: this renders on the
+	// account page, which knows one user and would otherwise have to fetch the whole
+	// console to fill a dropdown nobody may open.
 
 	let fetchedCandidates = $state<Candidate[] | null>(null);
-	const transferTargets = $derived(candidates ?? fetchedCandidates ?? []);
+	const transferTargets = $derived(fetchedCandidates ?? []);
 	// The empty row is the resting state — a transfer only arms once a
 	// destination is picked, and the Transfer button stays disabled until then.
 	const transferOptions = $derived([
@@ -41,7 +47,7 @@
 	]);
 
 	async function loadCandidates() {
-		if (candidates !== undefined || fetchedCandidates !== null) return;
+		if (fetchedCandidates !== null) return;
 		const { data } = await api.GET('/api/v1/admin/users', {});
 		const items = ((data as { items?: Candidate[] } | undefined)?.items ?? []) as (Candidate & {
 			status: string;
@@ -111,6 +117,18 @@
 
 	{#if loading}
 		<p class="text-muted-foreground text-sm">Loading projects…</p>
+	{:else if compact && projects.length > 0}
+		<!-- Names inline, codename beside each: enough to answer "what goes with
+			 this account" on one line, in a drawer whose whole point is not to push
+			 the accounts either side of it off the screen. -->
+		<ul class="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+			{#each projects as project (project.id)}
+				<li class="flex items-baseline gap-1.5">
+					<span class="font-medium">{project.name}</span>
+					<span class="text-muted-foreground font-mono text-xs">{project.codename}</span>
+				</li>
+			{/each}
+		</ul>
 	{:else if projects.length > 0}
 		<ul class="divide-y rounded-md border bg-transparent">
 			{#each projects as project (project.id)}
