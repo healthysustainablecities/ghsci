@@ -28,7 +28,10 @@
 			<Skeleton class="h-3 w-48" />
 		</div>
 	{:else if workspace.cityValue}
-		<div class="bg-card rounded-lg border p-4">
+		<!-- A well, not a card: this sits INSIDE the rail, which is itself `bg-card`,
+			 so a second card here would be the same colour on the same colour with a
+			 border doing all the work. `muted` is the passive fill for exactly this. -->
+		<div class="bg-muted rounded-lg border p-4">
 			<p class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
 				Citywide estimate
 			</p>
