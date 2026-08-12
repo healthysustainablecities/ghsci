@@ -198,6 +198,11 @@ class CallbackResult:
     identity: ProviderIdentity
     invite_id: AuthInviteId | None
     next_path: str | None
+    #: When the flow that produced this result began. Carried because the
+    #: acceptance below authorises the invite BY ID, and a resend rotates the
+    #: token without changing the id — so redemption is bound to the token
+    #: generation the flow started with. See ``redeem_invite``.
+    flow_started_at: datetime
 
 
 class OAuthService:
@@ -354,7 +359,13 @@ class OAuthService:
         tokens = self._exchange(provider, code, txn.pkce_verifier)
         identity = self._resolve_identity(provider, tokens, nonce=txn.oidc_nonce)
         return CallbackResult(
-            identity=identity, invite_id=txn.invite_id, next_path=txn.next_path
+            identity=identity,
+            invite_id=txn.invite_id,
+            next_path=txn.next_path,
+            # The row is already consumed and committed at this point — which
+            # is exactly why the timestamp has to travel: deleting the row on
+            # rotate cannot reach a flow that is mid-exchange.
+            flow_started_at=txn.created_at,
         )
 
     # --- provider I/O --------------------------------------------------

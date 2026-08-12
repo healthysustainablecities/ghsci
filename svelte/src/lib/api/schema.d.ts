@@ -2688,8 +2688,8 @@ export interface components {
              */
             purpose: "invite" | "account_recovery";
         };
-        /** InviteCreated */
-        InviteCreated: {
+        /** InviteIssued */
+        InviteIssued: {
             /**
              * Id
              * Format: uuid
@@ -2735,6 +2735,15 @@ export interface components {
             accepted_at: string | null;
             /** Revoked At */
             revoked_at: string | null;
+            /**
+             * Delivery State
+             * @enum {string}
+             */
+            delivery_state: "unknown" | "manual" | "sent" | "failed";
+            /** Delivery Last Attempt At */
+            delivery_last_attempt_at: string | null;
+            /** Delivery Error */
+            delivery_error: ("connect_failed" | "tls_failed" | "auth_failed" | "recipient_refused" | "sender_refused" | "timeout" | "header_rejected" | "server_error" | "unknown") | null;
         };
         /** InvitePage */
         InvitePage: {
@@ -4144,7 +4153,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InviteCreated"];
+                    "application/json": components["schemas"]["InviteIssued"];
                 };
             };
             /** @description Validation Error */

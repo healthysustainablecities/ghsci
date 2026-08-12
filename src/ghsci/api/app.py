@@ -695,9 +695,19 @@ def create_app_from_deployment(
                 handled_before=now
                 - timedelta(days=deployment.auth.access_request_retention_days)
             )
+            # Unaccepted and long expired. Accepted rows stay — they record who
+            # vouched for whom.
+            collected = repo.sweep_invites(
+                expired_before=now
+                - timedelta(days=deployment.auth.invite_retention_days)
+            )
         if retired:
             logging.getLogger("ghsci.auth").info(
                 "auth sweep retired %d handled access request(s)", retired
+            )
+        if collected:
+            logging.getLogger("ghsci.auth").info(
+                "auth sweep collected %d expired invite(s)", collected
             )
         if removed:
             logging.getLogger("ghsci.auth").info(

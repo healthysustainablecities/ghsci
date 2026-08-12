@@ -37,6 +37,33 @@ UserRole = Literal["admin", "member"]
 UserStatus = Literal["active", "disabled"]
 SessionState = Literal["active", "pending_mfa"]
 InvitePurpose = Literal["invite", "account_recovery"]
+
+#: What happened to the invitation mail, persisted. Wider than the delivery
+#: layer's own `DeliveryOutcome` by one value: `unknown` covers both a row that
+#: predates the delivery columns and a process that died between the two writes
+#: bracketing an attempt. Declared HERE because storage owns what it persists —
+#: `auth/mail.py` must never become an import target for `storage/`.
+DeliveryState = Literal["unknown", "manual", "sent", "failed"]
+
+#: A closed vocabulary, never the mail server's own text. A persisted error is
+#: the same "nothing unexpected reaches an archive" problem as the audit trail,
+#: with a longer retention. Mirrors `auth.mail.DeliveryError`.
+DeliveryErrorCode = Literal[
+    "connect_failed",
+    "tls_failed",
+    "auth_failed",
+    "recipient_refused",
+    "sender_refused",
+    "timeout",
+    "header_rejected",
+    "server_error",
+    "unknown",
+]
+
+#: Why a live-invite operation was refused. The API widens this by one value
+#: (`expired_beyond_extension`, a policy decision the repository does not make)
+#: by composing on top of it — so the two vocabularies cannot drift apart.
+InviteNotLiveReason = Literal["accepted", "revoked", "superseded"]
 OAuthProvider = Literal["google", "github"]
 
 #: ``auth_meta`` keys with defined semantics (§4.0, §12).
@@ -73,6 +100,24 @@ class AuthInvite(BaseModel):
     accepted_at: datetime | None = None
     revoked_at: datetime | None = None
     accepted_user_id: AuthUserId | None = None
+
+    # --- delivery, per CURRENT token -----------------------------------
+    #
+    # All four reset on rotation: a resend mints a new credential, and what
+    # happened to the previous one says nothing about this one. The count that
+    # spans rotations is `rotation_count`.
+    delivery_state: DeliveryState = "unknown"
+    #: NULL means nothing has been attempted for the current token. This is the
+    #: discriminator — never a zero count, which rotation also produces.
+    delivery_last_attempt_at: datetime | None = None
+    delivery_error: DeliveryErrorCode | None = None
+    #: When the token was last rotated. Redemption by id (the OAuth path)
+    #: compares the flow's start against this, so a flow begun with a
+    #: superseded token cannot complete.
+    rotated_at: datetime | None = None
+    #: Monotonic, so it doubles as the compare-and-swap version protecting
+    #: concurrent resends and overtaken deliveries from each other.
+    rotation_count: int = 0
 
 
 AccessRequestStatus = Literal["pending", "invited", "dismissed"]
@@ -262,6 +307,22 @@ class DuplicatePendingInviteError(ValueError):
     code = "invite_pending"
 
 
+class InviteNotLiveError(RuntimeError):
+    """A conditional write against an invite matched no row, and the re-read
+    inside the same transaction says why.
+
+    Distinct from ``UnknownInviteError`` (the row is absent) because the caller
+    renders a different sentence for each state, and from
+    ``DuplicatePendingInviteError`` (a *different* row blocks the address).
+    """
+
+    code = "invite_not_live"
+
+    def __init__(self, state: InviteNotLiveReason) -> None:
+        super().__init__(state)
+        self.state = state
+
+
 class UserDeletingError(RuntimeError):
     """A credential was requested for an account that is being deleted.
 
@@ -448,10 +509,107 @@ class IdentityRepository(Protocol):
         *,
         accepted_user_id: AuthUserId,
         at: datetime,
+        flow_started_at: datetime | None = None,
     ) -> bool:
         """Mark redeemed — a conditional write: True when this call won the
         race (row was live and unexpired), False otherwise. User creation or
-        password reset composes around it in one ``transaction()`` (§4.5)."""
+        password reset composes around it in one ``transaction()`` (§4.5).
+
+        ``flow_started_at`` binds the redemption to the token generation the
+        flow began with: the row is refused when it was rotated at or after
+        that instant. It exists because this method authorises **by id**, and
+        rotation leaves the id intact — so an OAuth flow started with a
+        superseded link would otherwise still complete. Deleting the flow rows
+        on rotate does not cover it: ``OAuthService.callback`` consumes and
+        commits the transaction row *before* the provider round trip, so during
+        that window the invite id lives only in a Python variable.
+
+        ``None`` means **"no flow to bind to; the resolution itself is the
+        binding"** — the password path re-resolves by token hash inside its own
+        transaction, so rotation already kills the old link there. It does not
+        mean "now", and passing ``utcnow()`` from that caller would be a
+        different (and wrong) statement.
+        """
+        ...
+
+    def rotate_invite_token(
+        self,
+        invite_id: AuthInviteId,
+        *,
+        token_hash: str,
+        expires_at: datetime,
+        at: datetime,
+        expected_rotation_count: int,
+    ) -> None:
+        """Mint a new credential on the existing row — what "resend" is.
+
+        The raw token is unrecoverable (only its SHA-256 is stored), so
+        resending the *same* link is impossible by construction. Rotating in
+        place is also the right model on its merits: the row's identity is
+        pointed at by ``auth_access_request.invite_id`` and its ``created_at``
+        is the keyset cursor, both of which revoke-and-create would destroy.
+
+        ``expected_rotation_count`` must come from a read in a **different,
+        already-committed transaction** (the route's admission ``get_invite``).
+        Reading it inside this one would be tautological: ``atomic()`` is
+        ``BEGIN IMMEDIATE``, so nothing can commit in between and the predicate
+        would always hold. The loser of two concurrent resends gets
+        ``InviteNotLiveError("superseded")`` instead of silently walking away
+        with a URL the winner has already invalidated.
+
+        Raises ``UnknownInviteError`` when the row is gone, otherwise
+        ``InviteNotLiveError``. Deliberately has **no** ``expires_at``
+        condition: resending an expired invite is the point. The lifetime cap
+        is a route decision — the repository has no settings.
+        """
+        ...
+
+    def begin_invite_delivery(
+        self, invite_id: AuthInviteId, *, at: datetime
+    ) -> int | None:
+        """Stamp "an attempt starts now" and return the row's rotation count.
+
+        Written *before* the send, not only after, so that ``unknown`` is a
+        reachable and meaningful state: with ``delivery_last_attempt_at`` set
+        it means "in flight, outcome unrecorded" (the process died between the
+        two writes); NULL means "nothing attempted for this token". Recorded
+        only afterwards, those two are indistinguishable.
+
+        The returned count is what ``record_invite_delivery`` compares against.
+        ``None`` means the row is gone — defensive, and unreachable today since
+        delivery follows creation or rotation immediately. A caller that gets
+        it must **skip** the record rather than writing unconditionally, which
+        would clobber a live newer attempt.
+
+        No compare-and-swap here, unlike ``record``: this reads inside the same
+        ``BEGIN IMMEDIATE`` that writes, so a guard would be tautological.
+        """
+        ...
+
+    def record_invite_delivery(
+        self,
+        invite_id: AuthInviteId,
+        *,
+        state: DeliveryState,
+        error: DeliveryErrorCode | None,
+        expected_rotation_count: int,
+    ) -> None:
+        """Stamp the outcome, unless a newer token has overtaken this attempt.
+
+        Silent when nothing matched: "a newer rotation already spoke" and "the
+        row is gone" are both non-fatal here — the mail either went or did not,
+        and neither the invite nor the request that created it should fail over
+        the bookkeeping.
+        """
+        ...
+
+    def sweep_invites(self, *, expired_before: datetime) -> int:
+        """Retention: drop unaccepted invites past their expiry.
+
+        Accepted rows stay — ``invited_by`` + ``created_at`` records who
+        vouched for whom. Separate from ``sweep_expired``, which handles the
+        short-lived flow rows.
+        """
         ...
 
     # -- public access requests -----------------------------------------

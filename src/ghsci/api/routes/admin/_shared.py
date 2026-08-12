@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from datetime import datetime
 
 from fastapi import Request, Response
@@ -25,6 +26,10 @@ from ghsci.auth.audit import audit
 from ghsci.auth.linking import domain_allowed
 from ghsci.auth.mail import DeliveryOutcome, Invitation, InvitationDelivery
 from ghsci.auth.sessions import utcnow
+from ghsci.storage.ids import AuthInviteId
+from ghsci.storage.interfaces.identity import AuthStoreUnavailableError
+
+_log = logging.getLogger("ghsci.auth")
 
 #: Page size ceiling for every admin list. A cursor endpoint with no cap is a
 #: way to ask the server to serialize the whole table in one response.
@@ -148,6 +153,7 @@ def deliver_invite(
     purpose: str,
     expires_at: datetime,
     *,
+    invite_id: AuthInviteId,
     actor_id: str | None = None,
     resend: bool = False,
 ) -> DeliveryOutcome:
@@ -161,8 +167,21 @@ def deliver_invite(
     and the one returned to the administrator cannot diverge. Neither the URL
     nor the rendered message is ever logged — the audit record says delivery
     was attempted, to whom, and what happened.
+
+    The outcome is persisted in two short writes bracketing the send, each
+    opening its **own** repository block. Not one block around everything:
+    ``repository()`` checks out of a bounded pool with a timeout, and holding a
+    pooled connection across a blocking SMTP call would pin it for the whole
+    delivery budget. The split is also what makes ``unknown`` mean something —
+    see ``begin_invite_delivery``.
+
+    Neither write may fail the caller. This runs *after* the invite has
+    committed, outside any transaction, so letting a pool timeout escape would
+    turn a successfully created invitation into a 500 — the exact failure
+    ``InvitationDelivery.deliver`` refuses to produce one layer up.
     """
 
+    rotation_count = _begin_delivery(runtime, invite_id)
     delivery: InvitationDelivery = runtime.invitations
     outcome = delivery.deliver(
         Invitation(
@@ -173,6 +192,11 @@ def deliver_invite(
             resend=resend,
         )
     )
+    if rotation_count is not None:
+        # Skipped, never written unconditionally, when the opening write did
+        # not land: an unguarded stamp would clobber a live newer attempt and
+        # reintroduce the race the compare-and-swap exists to prevent.
+        _record_delivery(runtime, invite_id, outcome, rotation_count)
     # Recorded for EVERY outcome, `manual` included. The default deployment
     # sends nothing, and an audit trail that goes silent exactly when no mail
     # was sent cannot answer "was this person ever actually contacted?".
@@ -192,3 +216,34 @@ def deliver_invite(
         delivery=outcome,
     )
     return outcome
+
+
+def _begin_delivery(runtime: AuthRuntime, invite_id: AuthInviteId) -> int | None:
+    try:
+        with runtime.store.repository() as repo:
+            return repo.begin_invite_delivery(invite_id, at=utcnow())
+    except AuthStoreUnavailableError:
+        # The mail still goes; only the bookkeeping is lost, and the row then
+        # reads "Not sent yet" for a message that was sent. Non-fatal by
+        # design — see the docstring.
+        _log.warning("could not open the auth store to record a delivery attempt")
+        return None
+
+
+def _record_delivery(
+    runtime: AuthRuntime,
+    invite_id: AuthInviteId,
+    outcome: DeliveryOutcome,
+    rotation_count: int,
+) -> None:
+    try:
+        with runtime.store.repository() as repo:
+            repo.record_invite_delivery(
+                invite_id,
+                state=outcome,
+                # ponytail: no error code until `deliver` returns one.
+                error=None,
+                expected_rotation_count=rotation_count,
+            )
+    except AuthStoreUnavailableError:
+        _log.warning("could not open the auth store to record a delivery outcome")

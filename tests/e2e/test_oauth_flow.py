@@ -397,7 +397,7 @@ def test_failed_invite_redemption_rolls_back_user_link_and_session(
     monkeypatch.setattr(
         SqliteIdentityRepository,
         "redeem_invite",
-        lambda self, invite_id, *, accepted_user_id, at: False,
+        lambda self, invite_id, *, accepted_user_id, at, flow_started_at=None: False,
     )
     refused = _callback(client, started)
 
