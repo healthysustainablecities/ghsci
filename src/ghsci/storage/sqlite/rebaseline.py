@@ -2,8 +2,12 @@
 
 Two rules in this project pull against each other during development:
 
-* migrations are **final-state baselines** — no ALTER, no DROP, and a schema
-  change is made by editing the file that declares the table;
+* migrations for the DISPOSABLE series are **final-state baselines** — no
+  ALTER, no DROP, and a schema change is made by editing the file that declares
+  the table. (The identity series is not disposable: `auth.sqlite` outlives
+  every reset, so it migrates forward with additive `ALTER TABLE … ADD COLUMN`
+  and is never edited once applied. This tool cannot help it, and refuses to
+  try — see the row guard below.);
 * the runner treats a changed checksum as **drift** and refuses to open the
   database, because after a release that is exactly what it is.
 
