@@ -11,6 +11,14 @@ The clean-start baseline states final schema directly. Once applied, posture is
 forward-only: files are tracked in ``_migration``, reopening is a no-op, and a
 checksum change is drift rather than a migration. Recovery is a new numbered
 file, never a checksum exception.
+
+**The identity series is the exception, and by construction.** ``auth.sqlite``
+survives every data reset (``v1/auth/0001_identity.sql``), so its migrations are
+applied on running deployments from the first release onward — it has no
+pre-release window in which to restate a final shape. It therefore migrates
+forward with additive ``ALTER TABLE … ADD COLUMN``; that one form is carved out
+of the structural check in ``tests/unit/storage/test_migration_runner.py``, and
+nothing else is.
 """
 
 from __future__ import annotations
@@ -34,10 +42,16 @@ class MigrationChecksumMismatch(MigrationError):
     * **The migration is in production.** Author a new numbered migration that
       performs the additive change you intended. Never edit the applied file.
     * **You edited a baseline before release**, which is how schema changes are
-      made in this project (§ final-state baselines). The local database is
-      simply behind. ``make rebaseline REBASELINE_ARGS=--apply`` reconciles it —
-      verifying the schema against what the files now produce, and refusing
-      outright if a table it would rebuild holds rows.
+      made in this project for the DISPOSABLE series (§ final-state baselines).
+      The local database is simply behind. ``make rebaseline
+      REBASELINE_ARGS=--apply`` reconciles it — verifying the schema against
+      what the files now produce, and refusing outright if a table it would
+      rebuild holds rows.
+
+    Not for ``auth.sqlite``: the identity series is applied on running
+    deployments and is never edited, so a checksum drift there is always the
+    first case. Reconciling it is not an option — rebaseline would have to
+    rebuild tables holding real identity rows, which it refuses.
 
     The message names the APPLYING form deliberately. Bare ``make rebaseline``
     reports and writes nothing, so an operator who follows the advice literally
@@ -55,8 +69,10 @@ class MigrationChecksumMismatch(MigrationError):
         super().__init__(
             f"checksum drift on already-applied migration {migration_id!r}: "
             f"applied={applied_checksum} file={file_checksum}. "
-            "If this migration has shipped, author a new numbered one. "
-            "If you edited a pre-release baseline, run "
+            "If this migration has shipped, author a new numbered one — "
+            "always the answer for auth.sqlite, whose series is applied on "
+            "running deployments. "
+            "If you edited a pre-release baseline of a disposable series, run "
             "`make rebaseline REBASELINE_ARGS=--apply` to reconcile this "
             "database (it refuses to rebuild any table that holds rows; drop "
             "the argument to see the report first)."
