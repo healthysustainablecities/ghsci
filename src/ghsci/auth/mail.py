@@ -35,6 +35,7 @@ import logging
 import smtplib
 import ssl
 from dataclasses import dataclass
+from datetime import datetime
 from email.message import EmailMessage
 from typing import Literal, Protocol
 
@@ -72,7 +73,16 @@ class Invitation:
     #: ``invite`` or ``account_recovery`` — the wording differs, and so does
     #: what the recipient is being asked to do.
     purpose: str
-    expires_at_text: str
+    #: The instant, not a rendered string. Formatting belongs in ``_render``,
+    #: where there is one of it: the caller used to pass ``strftime("%d %B %Y")``,
+    #: whose month name follows the server's locale, so the same invite read
+    #: differently depending on where it was sent from.
+    expires_at: datetime
+    #: True when this link supersedes one already sent. The recipient may be
+    #: holding two mails that look identical, and ``/invites/probe`` answers one
+    #: shape for expired/revoked/unknown (no oracle, §4.5) — so the mail itself
+    #: is the only place that can say which link still works.
+    resend: bool = False
 
 
 class InvitationDelivery(Protocol):
@@ -109,11 +119,24 @@ def _render(invitation: Invitation, *, public_name: str) -> str:
     else:
         opening = f"You have been invited to {public_name}."
         action = "Use this link to set up your account:"
+    # A resend mints a NEW token and kills the previous one. The recipient may
+    # hold both mails, and the dead link's page cannot tell them which is which
+    # — it answers the same way for "expired", "revoked" and "never existed".
+    superseded = (
+        "This replaces any earlier invitation from us — the older link no "
+        "longer works.\n\n"
+        if invitation.resend
+        else ""
+    )
+    # ISO-ish, and locale-free. `%B` is the server's month name, and `01/02`
+    # means two different days depending on the reader's continent.
+    expires = f"{invitation.expires_at:%Y-%m-%d %H:%M} UTC"
     return (
         f"{opening}\n\n"
+        f"{superseded}"
         f"{action}\n\n"
         f"{invitation.invite_url}\n\n"
-        f"The link expires {invitation.expires_at_text}. "
+        f"The link expires {expires}. "
         "It can be used once.\n\n"
         "If you were not expecting this, you can ignore this message — "
         "nothing happens until the link is opened.\n"
@@ -164,9 +187,15 @@ class SmtpInvitationDelivery:
         message["From"] = _assert_header_safe(
             settings.from_address or "", field="from_address"
         )
-        message["Subject"] = _assert_header_safe(
-            f"Your {self._public_name} invitation", field="subject"
+        # Purpose-aware. A password reset titled "invitation" reads as spam to
+        # somebody who never asked to be invited anywhere — and recovery is the
+        # case where the recipient is most likely to be alarmed by the mail.
+        subject = (
+            f"Reset your {self._public_name} password"
+            if invitation.purpose == "account_recovery"
+            else f"Your {self._public_name} invitation"
         )
+        message["Subject"] = _assert_header_safe(subject, field="subject")
         message.set_content(_render(invitation, public_name=self._public_name))
         return message
 

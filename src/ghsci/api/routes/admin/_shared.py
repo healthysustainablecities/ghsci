@@ -10,7 +10,6 @@ from __future__ import annotations
 import base64
 import json
 from datetime import datetime
-from typing import Any
 
 from fastapi import Request, Response
 
@@ -142,12 +141,15 @@ def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
 
 
 def deliver_invite(
-    runtime: Any,
+    runtime: AuthRuntime,
     request: Request,
     email: str,
     invite_url: str,
     purpose: str,
     expires_at: datetime,
+    *,
+    actor_id: str | None = None,
+    resend: bool = False,
 ) -> DeliveryOutcome:
     """The ONE place an invite is handed to delivery.
 
@@ -167,20 +169,26 @@ def deliver_invite(
             email=email,
             invite_url=invite_url,
             purpose=purpose,
-            expires_at_text=expires_at.strftime("%d %B %Y at %H:%M UTC"),
+            expires_at=expires_at,
+            resend=resend,
         )
     )
-    if outcome != "manual":
-        # `audit`'s own vocabulary is success/failure/denied; the delivery's is
-        # manual/sent/failed. Mapped rather than overloaded, so an alerting
-        # rule matching `outcome="failure"` catches an undelivered invitation
-        # alongside every other failure, and `delivery` keeps the specific
-        # word for a human reading the record.
-        audit(
-            "admin.invite.deliver",
-            request=request,
-            outcome="success" if outcome == "sent" else "failure",
-            target_email=email,
-            delivery=outcome,
-        )
+    # Recorded for EVERY outcome, `manual` included. The default deployment
+    # sends nothing, and an audit trail that goes silent exactly when no mail
+    # was sent cannot answer "was this person ever actually contacted?".
+    #
+    # `audit`'s own vocabulary is success/failure/denied; the delivery's is
+    # manual/sent/failed. Mapped rather than overloaded, so an alerting rule
+    # matching `outcome="failure"` catches an undelivered invitation alongside
+    # every other failure, and `delivery` keeps the specific word for a human
+    # reading the record. `manual` maps to success: the system did exactly what
+    # it was configured to do.
+    audit(
+        "admin.invite.deliver",
+        request=request,
+        outcome="failure" if outcome == "failed" else "success",
+        actor_id=actor_id,
+        target_email=email,
+        delivery=outcome,
+    )
     return outcome

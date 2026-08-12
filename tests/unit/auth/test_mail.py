@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import smtplib
+from datetime import UTC, datetime
 from email.message import EmailMessage
 
 import pytest
@@ -28,7 +29,7 @@ _INVITE = Invitation(
     email="ada@example.org",
     invite_url="https://ghsci.example/invite#token=SECRET-TOKEN-VALUE",
     purpose="invite",
-    expires_at_text="01 January 2027 at 09:00 UTC",
+    expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
 )
 
 _SMTP = MailSettings.model_validate(
@@ -118,7 +119,7 @@ def test_a_line_break_in_an_address_is_refused(field: str) -> None:
             email=injected,
             invite_url=_INVITE.invite_url,
             purpose="invite",
-            expires_at_text="soon",
+            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
         )
     else:
         delivery = SmtpInvitationDelivery(
@@ -181,7 +182,7 @@ def test_recovery_wording_differs_from_an_invitation() -> None:
             email="ada@example.org",
             invite_url=_INVITE.invite_url,
             purpose="account_recovery",
-            expires_at_text="soon",
+            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
         )
     )
 
@@ -238,3 +239,57 @@ def test_the_password_does_not_appear_in_a_repr() -> None:
     assert "hunter2" not in repr(settings)
     assert settings.password is not None
     assert settings.password.get_secret_value() == "hunter2"
+
+
+def test_the_expiry_date_is_locale_free() -> None:
+    """`%d %B %Y` renders the month in the SERVER's locale, so the same invite
+    read differently depending on where it was sent from — and `01/02/2027` is
+    two different days either side of the Atlantic."""
+
+    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(_INVITE)
+
+    (message,) = _FakeSmtp.sent
+    assert "2027-01-01 09:00 UTC" in message.get_content()
+
+
+def test_the_subject_says_which_kind_of_mail_this_is() -> None:
+    """A password reset titled "invitation" reads as spam to somebody who never
+    asked to be invited anywhere."""
+
+    delivery = SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp)
+    delivery.deliver(_INVITE)
+    delivery.deliver(
+        Invitation(
+            email="ada@example.org",
+            invite_url=_INVITE.invite_url,
+            purpose="account_recovery",
+            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
+        )
+    )
+
+    invite, recovery = _FakeSmtp.sent
+    assert invite["Subject"] == "Your GHSCI invitation"
+    assert recovery["Subject"] == "Reset your GHSCI password"
+
+
+def test_a_resend_says_it_supersedes_the_earlier_mail() -> None:
+    """A resend rotates the token, so the recipient may hold two mails that look
+    alike while only one link works. The dead link's page cannot tell them which
+    — `/invites/probe` answers one shape for expired, revoked and unknown — so
+    the mail is the only place that can."""
+
+    delivery = SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp)
+    delivery.deliver(_INVITE)
+    delivery.deliver(
+        Invitation(
+            email="ada@example.org",
+            invite_url=_INVITE.invite_url,
+            purpose="invite",
+            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
+            resend=True,
+        )
+    )
+
+    first, resent = (m.get_content() for m in _FakeSmtp.sent)
+    assert "no longer works" not in first
+    assert "older link no longer works" in resent

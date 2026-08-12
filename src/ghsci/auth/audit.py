@@ -48,6 +48,11 @@ _ALLOWED_FIELDS = frozenset(
         "role",
         "purpose",
         "request_id",
+        # What delivery actually did — `manual`, `sent` or `failed`. Distinct
+        # from `outcome`, which says whether the ACT succeeded: a `manual`
+        # deployment sending nothing is a success that sent no mail, and one
+        # word cannot carry both. The failure's error code rides on `reason`.
+        "delivery",
     }
 )
 
