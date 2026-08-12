@@ -84,7 +84,11 @@
 	// same project rather than a second one. Success navigates away and unmounts
 	// us, so a later deliberate second copy starts from a fresh key — which is
 	// what makes unlimited instantiation still work.
-	const keys = new Map<string, string>();
+	// A plain record, not a Map: nothing reads this in markup — it is consulted
+	// inside the click handler and nowhere else — so reactivity would buy
+	// nothing, and `svelte/prefer-svelte-reactivity` is right that a mutable Map
+	// sitting in a component is a trap waiting for someone to render from it.
+	const keys: Record<string, string> = {};
 
 	const deleting = $derived(new Set(deletingTemplateIds));
 
@@ -110,10 +114,10 @@
 
 	async function create(template: TemplateSummary) {
 		if (pending) return;
-		let key = keys.get(template.id);
+		let key = keys[template.id];
 		if (key === undefined) {
 			key = crypto.randomUUID();
-			keys.set(template.id, key);
+			keys[template.id] = key;
 		}
 		creatingId = template.id;
 		try {
