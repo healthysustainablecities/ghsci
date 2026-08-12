@@ -1,6 +1,20 @@
 <script lang="ts">
-	import type { Component } from 'svelte';
-	import { toast } from 'svelte-sonner';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
+	import { type UserRow } from '$lib/admin/usersTable';
+	import { api } from '$lib/api/client';
+	import { problemMessage } from '$lib/api/submit';
+	import UserDeletionProgress from '$lib/components/admin/UserDeletionProgress.svelte';
+	import UserProjects from '$lib/components/admin/UserProjects.svelte';
+	import UserRoleBadge from '$lib/components/admin/UserRoleBadge.svelte';
+	import UserStatusBadge from '$lib/components/admin/UserStatusBadge.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import { Skeleton } from '$lib/components/ui/skeleton';
+	import { authStore } from '$lib/stores/auth.svelte';
+	import { formatBytes, formatDateTime } from '$lib/utils';
 	import {
 		Ban,
 		Check,
@@ -16,22 +30,8 @@
 		ShieldPlus,
 		Trash2
 	} from '@lucide/svelte';
-	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
-	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
-	import { type UserRow } from '$lib/admin/usersTable';
-	import { api } from '$lib/api/client';
-	import { problemMessage } from '$lib/api/submit';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { formatBytes, formatDateTime } from '$lib/utils';
-	import UserDeletionProgress from '$lib/components/admin/UserDeletionProgress.svelte';
-	import UserProjects from '$lib/components/admin/UserProjects.svelte';
-	import UserRoleBadge from '$lib/components/admin/UserRoleBadge.svelte';
-	import UserStatusBadge from '$lib/components/admin/UserStatusBadge.svelte';
+	import type { Component } from 'svelte';
+	import { toast } from 'svelte-sonner';
 
 	// One account, in full. The list answers "which account"; this answers "what
 	// is this account, and what would closing it destroy".
@@ -429,13 +429,6 @@
 			 this cannot, and once started it cannot even be cancelled. Sitting it
 			 beside them in the header invites the wrong click. -->
 		<div class="border-destructive/40 rounded-lg border p-4">
-			<h3 class="text-destructive mb-1 text-[11px] font-semibold tracking-wide uppercase">
-				Danger zone
-			</h3>
-			<p class="text-muted-foreground mb-3 text-xs">
-				Deleting removes the account, every project it owns, and all of their data and uploads. It
-				cannot be undone or cancelled once it starts.
-			</p>
 			<Button
 				variant="destructive"
 				size="sm"
@@ -445,6 +438,10 @@
 				<Trash2 aria-hidden="true" />
 				Delete this account
 			</Button>
+			<p class="text-muted-foreground mb-3 text-xs">
+				Deleting removes the account, every project it owns, and all of their data and uploads. It
+				cannot be undone or cancelled once it starts.
+			</p>
 			{#if isSelf}
 				<p class="text-muted-foreground mt-2 flex items-start gap-1.5 text-xs">
 					<KeyRound class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />

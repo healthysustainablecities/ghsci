@@ -157,7 +157,11 @@ test('the sign-in method names the linked providers', async () => {
 
 test('deleting is separated from the reversible actions and needs the typed address', async () => {
 	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
-	await expect.element(screen.getByText('Danger zone')).toBeInTheDocument();
+	// Was `getByText('Danger zone')`, until that heading was dropped. What makes
+	// this section separate is not the label but the warning it carries — the
+	// other actions here are all reversible and this one is not — so assert THAT
+	// rather than delete the check along with the heading.
+	await expect.element(screen.getByText(/cannot be undone or cancelled/)).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Delete this account' }).click();
 	const confirm = screen.getByRole('button', { name: 'Delete account' });
