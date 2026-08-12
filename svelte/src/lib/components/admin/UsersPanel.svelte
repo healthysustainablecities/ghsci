@@ -761,16 +761,9 @@
 						</tr>
 						{#if expanded === user.id}
 							<tr class="bg-muted/30 border-t">
-								<td colspan={COLUMNS.length} class="px-3 py-3">
+								<td colspan={COLUMNS.length} class="px-3 py-2">
 									<div id={`detail-${user.id}`} tabindex="-1">
-										<!-- Transfer candidates come from the UNFILTERED set: deriving
-											 them from the current page would silently shrink the list of
-											 people a project can be handed to down to whoever is on
-											 screen. -->
-										<UserRowDetail
-											{user}
-											candidates={rows.filter((u) => u.id !== user.id && u.status === 'active')}
-										/>
+										<UserRowDetail {user} />
 									</div>
 								</td>
 							</tr>
