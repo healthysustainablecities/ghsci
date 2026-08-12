@@ -65,12 +65,16 @@ def box_around(lon: float, lat: float, side_km: float) -> shapely.geometry.Polyg
 
 
 def lattice_graph(
-    n_side: int, spacing_m: float = 100.0, crs: str = "EPSG:32632"
+    n_side: int,
+    spacing_m: float = 100.0,
+    crs: str = "EPSG:32632",
+    x0: float = 350_000.0,
+    y0: float = 4_990_000.0,
 ) -> nx.MultiDiGraph:
     """Synthetic street lattice: n_side x n_side nodes, edges both directions
-    (reciprocal, like an osmnx pedestrian MultiDiGraph). Origin near Turin's
-    UTM 32N coordinates so reprojection to 4326 lands on real ground."""
-    x0, y0 = 350_000.0, 4_990_000.0
+    (reciprocal, like an osmnx pedestrian MultiDiGraph). Default origin near
+    Turin's UTM 32N coordinates so reprojection to 4326 lands on real ground;
+    the e2e bench passes x0=394_000 to sit under the GHS raster region."""
     g = nx.MultiDiGraph()
     g.graph["crs"] = crs
     for i in range(n_side):
