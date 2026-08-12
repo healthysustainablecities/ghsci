@@ -167,6 +167,48 @@ is committed before any production change. Implementation lands as small PRs
 from here (or cherry-picked to fresh branches per repo convention), each gated
 on the parity checks above.
 
+## Post-implementation: measured improvements (2026-08-12, branch tip 9099e1e)
+
+End-to-end — derive **plus real DuckDB persist**, fresh project DB per run,
+identical workloads, same machine (`bench/bench_e2e.py`; chain = raster grid
+over the real GHS-POP tile, then sample points on a street lattice contained
+by the just-persisted cells; outputs identical by the branch's parity gates).
+
+**Same workload, both paths (40 km region: 264,563 cells + 318,400 points):**
+
+| Stage | Legacy (pre-branch, `GHSCI_LEGACY_EMIT=1`) | Branch (columnar) | Speedup |
+|---|---:|---:|---:|
+| grid derive | 14.14 s | 1.91 s | 7.4x |
+| grid persist | 36.69 s | 5.65 s | 6.5x |
+| points derive (incl. graph rebuild in legacy) | 19.26 s | 2.97 s | 6.5x |
+| points persist | 26.25 s | 5.41 s | 4.9x |
+| **end-to-end** | **96.3 s** | **15.9 s** | **6.0x** |
+| peak RSS | 7.87 GB | 2.61 GB | 3.0x |
+
+**Melbourne scale (100 km region: 1,647,633 cells + 1,276,800 points +
+1,276,800 containment edges), branch columnar path, absolute:**
+
+| Stage | Wall |
+|---|---:|
+| grid derive | 17.1 s |
+| grid persist | 37.5 s |
+| points derive | 14.2 s |
+| points persist | 23.7 s |
+| **end-to-end** | **92.5 s** |
+| peak RSS (both loaders, one process) | 11.2 GB |
+
+The legacy path was not run at Melbourne scale: linear scaling of its 40 km
+result predicts ~10 min of compute before the read-back ``IN``-list
+superlinearity and swap pressure that produced the originally reported
+~30 min on the user's server. Headline: the branch runs a ~6.2x larger
+workload in the same wall time the legacy path needs for the 40 km one, and
+the Melbourne two-loader data-preparation core is now ~1.5 minutes on
+reference hardware.
+
+Consumer-API additions measured separately: population under 2.5 M origins
+0.06 s; exact fraction-weighted regional total over 10,000 km2 1.02 s
+(``PopulationSurface``).
+
 ## Reproduce
 
 ```bash
