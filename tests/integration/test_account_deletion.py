@@ -147,6 +147,62 @@ def test_deleting_an_account_removes_its_projects_and_then_the_identity(
 
 
 @pytest.mark.integration
+def test_deletion_anonymises_the_invitations_addressed_to_the_account(
+    service: AccountDeletionService, auth: AuthStore
+) -> None:
+    """The row survives, the address does not.
+
+    An accepted invite records who vouched for whom, which is worth keeping;
+    the address it was sent to is not. A LIVE invite would be a different
+    matter — it is a credential keyed by that address, and rewriting the key
+    would let the accept path mint a user called `deleted:{uuid}` — but the
+    freeze already revoked every one of those, which is what this pins.
+    """
+
+    ada = _user(auth, "ada@example.org")
+    admin = _user(auth, "admin@example.org", role="admin")
+    with auth.repository() as repo:
+        spent = AuthInviteId(uuid.uuid4())
+        repo.create_invite(
+            invite_id=spent,
+            email_normalized="ada@example.org",
+            token_hash="t" * 64,
+            role="member",
+            purpose="invite",
+            invited_by=admin,
+            created_at=_NOW,
+            expires_at=_NOW.replace(year=_NOW.year + 1),
+        )
+        repo.redeem_invite(spent, accepted_user_id=ada, at=_NOW)
+        # ...and a live `account_recovery` invite, which the freeze must revoke
+        # rather than leave for the anonymisation to skip.
+        live = AuthInviteId(uuid.uuid4())
+        repo.create_invite(
+            invite_id=live,
+            email_normalized="ada@example.org",
+            token_hash="u" * 64,
+            role="member",
+            purpose="account_recovery",
+            invited_by=admin,
+            created_at=_NOW,
+            expires_at=_NOW.replace(year=_NOW.year + 1),
+        )
+
+    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    _drive(service, auth, operation.id)
+
+    with auth.repository() as repo:
+        rows = {invite.id: invite for invite in repo.list_invites()}
+    assert rows[spent].email_normalized.startswith("deleted:")
+    assert rows[spent].invited_by == admin, "who vouched survives"
+    assert rows[spent].accepted_user_id is None, "who was let in does not"
+    # Revoked at freeze time, so it too is anonymised — and there was never a
+    # window in which a live credential for this address outlived the account.
+    assert rows[live].revoked_at is not None
+    assert rows[live].email_normalized.startswith("deleted:")
+
+
+@pytest.mark.integration
 def test_the_freeze_disables_and_revokes_before_anything_is_destroyed(
     service: AccountDeletionService, backend: DuckdbBackend, auth: AuthStore
 ) -> None:

@@ -527,7 +527,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InviteCreated"
+                  "$ref": "#/components/schemas/InviteIssued"
                 }
               }
             }
@@ -6181,7 +6181,7 @@
         ],
         "title": "InviteCreate"
       },
-      "InviteCreated": {
+      "InviteIssued": {
         "properties": {
           "id": {
             "type": "string",
@@ -6215,7 +6215,7 @@
           "delivery",
           "expires_at"
         ],
-        "title": "InviteCreated"
+        "title": "InviteIssued"
       },
       "InviteOut": {
         "properties": {
@@ -6269,6 +6269,50 @@
               }
             ],
             "title": "Revoked At"
+          },
+          "delivery_state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "manual",
+              "sent",
+              "failed"
+            ],
+            "title": "Delivery State"
+          },
+          "delivery_last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Last Attempt At"
+          },
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "connect_failed",
+                  "tls_failed",
+                  "auth_failed",
+                  "recipient_refused",
+                  "sender_refused",
+                  "timeout",
+                  "header_rejected",
+                  "server_error",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
           }
         },
         "additionalProperties": false,
@@ -6281,7 +6325,10 @@
           "created_at",
           "expires_at",
           "accepted_at",
-          "revoked_at"
+          "revoked_at",
+          "delivery_state",
+          "delivery_last_attempt_at",
+          "delivery_error"
         ],
         "title": "InviteOut"
       },

@@ -116,6 +116,11 @@ def domain_allowed(email_normalized: str, allowed: Sequence[str]) -> bool:
 
 
 def _invite_is_live(invite: AuthInvite, now: datetime) -> bool:
+    # Deliberately does NOT test `rotated_at`. This runs before redemption and
+    # has no flow timestamp to compare against; adding one here would also
+    # break the password path, which resolves by token hash and is already safe
+    # by construction. The rotation check belongs in `redeem_invite`, which is
+    # the call that authorises by id.
     return (
         invite.accepted_at is None
         and invite.revoked_at is None

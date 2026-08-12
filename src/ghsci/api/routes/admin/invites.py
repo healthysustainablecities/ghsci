@@ -36,6 +36,8 @@ from ghsci.storage.ids import AuthInviteId
 from ghsci.storage.interfaces.identity import (
     AuthInvite,
     AuthStoreUnavailableError,
+    DeliveryErrorCode,
+    DeliveryState,
     DuplicatePendingInviteError,
     InvitePurpose,
     UnknownInviteError,
@@ -66,6 +68,16 @@ class InviteOut(BaseModel):
     accepted_at: datetime | None
     revoked_at: datetime | None
 
+    #: What happened to the mail for the CURRENT token. `rotated_at` and
+    #: `rotation_count` stay server-side — load-bearing internally (the OAuth
+    #: binding and the compare-and-swap), but nothing renders them.
+    delivery_state: DeliveryState
+    #: NULL means nothing has been attempted for this token: freshly created,
+    #: freshly resent, or predating the delivery columns. It is what separates
+    #: "not sent yet" from "outcome unrecorded" — both of which read `unknown`.
+    delivery_last_attempt_at: datetime | None
+    delivery_error: DeliveryErrorCode | None
+
 
 class InvitePage(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -75,7 +87,7 @@ class InvitePage(BaseModel):
     next_cursor: str | None = None
 
 
-class InviteCreated(BaseModel):
+class InviteIssued(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: uuid.UUID
@@ -99,13 +111,16 @@ def _out(invite: AuthInvite) -> InviteOut:
         expires_at=invite.expires_at,
         accepted_at=invite.accepted_at,
         revoked_at=invite.revoked_at,
+        delivery_state=invite.delivery_state,
+        delivery_last_attempt_at=invite.delivery_last_attempt_at,
+        delivery_error=invite.delivery_error,
     )
 
 
-@router.post("/invites", status_code=201, response_model=InviteCreated)
+@router.post("/invites", status_code=201, response_model=InviteIssued)
 def create_invite(
     body: InviteCreate, request: Request, response: Response, admin: AdminDep
-) -> InviteCreated:
+) -> InviteIssued:
     require_recent_mfa(request, admin)
     runtime = runtime_for(request)
     now = utcnow()
@@ -153,10 +168,11 @@ def create_invite(
         invite_url,
         body.purpose,
         invite.expires_at,
+        invite_id=invite.id,
         actor_id=str(admin.user.id),
     )
     no_store(response)
-    return InviteCreated(
+    return InviteIssued(
         id=invite.id,
         invite_url=invite_url,
         expires_at=invite.expires_at,

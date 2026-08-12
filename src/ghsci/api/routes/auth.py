@@ -825,7 +825,14 @@ def oauth_callback(
                         )
                     )
                     if not repo.redeem_invite(
-                        decision.invite_id, accepted_user_id=user.id, at=now
+                        decision.invite_id,
+                        accepted_user_id=user.id,
+                        at=now,
+                        # Refuses a flow begun with a token that has since been
+                        # rotated. Not defensive: this path resolves the invite
+                        # by id, so without it a resend mid-sign-in would still
+                        # let the superseded link through.
+                        flow_started_at=result.flow_started_at,
                     ):
                         raise OAuthFlowError(
                             "invite_required",

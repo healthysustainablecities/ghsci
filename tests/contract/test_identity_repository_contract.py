@@ -30,7 +30,9 @@ from ghsci.storage.interfaces.identity import (
     DuplicatePendingInviteError,
     DuplicateUserError,
     IdentityRepository,
+    InviteNotLiveError,
     LastActiveAdminError,
+    UnknownInviteError,
     UnknownUserError,
     UserDeletionOperation,
     iter_dto_types,
@@ -82,6 +84,22 @@ def _invite(
         expires_at=expires_at or (_T0 + timedelta(days=7)),
     )
     return invite_id
+
+
+def _rotate(
+    repo: IdentityRepository,
+    invite_id: AuthInviteId,
+    *,
+    expected: int = 0,
+    at: datetime = _T0,
+) -> None:
+    repo.rotate_invite_token(
+        invite_id,
+        token_hash=f"rotated-{expected}-{at.isoformat()}",
+        expires_at=at + timedelta(days=7),
+        at=at,
+        expected_rotation_count=expected,
+    )
 
 
 def _access_request(email: str) -> AccessRequest:
@@ -144,6 +162,242 @@ def test_redeem_invite_has_one_winner(repo: IdentityRepository) -> None:
     invite = _invite(repo, "d@x.it", "t-1")
     assert repo.redeem_invite(invite, accepted_user_id=user, at=_T0) is True
     assert repo.redeem_invite(invite, accepted_user_id=user, at=_T0) is False
+
+
+# --- resend: rotation, delivery, retention ---------------------------
+
+
+def test_rotation_replaces_the_credential_and_resets_delivery(
+    repo: IdentityRepository,
+) -> None:
+    """What "resend" is. The raw token is unrecoverable — only its hash is
+    stored — so the same link cannot be sent twice; a new one is minted on the
+    same row, keeping the id that ``auth_access_request`` points at and the
+    ``created_at`` the keyset cursor depends on."""
+
+    invite = _invite(repo, "r@x.it", "t-old")
+    repo.begin_invite_delivery(invite, at=_T0)
+    repo.record_invite_delivery(
+        invite, state="failed", error="timeout", expected_rotation_count=0
+    )
+
+    repo.rotate_invite_token(
+        invite,
+        token_hash="t-new",
+        expires_at=_T0 + timedelta(days=14),
+        at=_T0 + timedelta(hours=1),
+        expected_rotation_count=0,
+    )
+
+    assert repo.get_invite_by_token_hash("t-old") is None
+    assert repo.get_invite_by_token_hash("t-new") is not None
+    after = repo.get_invite(invite)
+    assert after.rotation_count == 1
+    assert after.rotated_at == _T0 + timedelta(hours=1)
+    assert after.expires_at == _T0 + timedelta(days=14)
+    assert after.created_at == _T0, "the keyset cursor must not move"
+    # The whole per-token delivery block resets together, or `NULL` stops
+    # meaning "nothing attempted for THIS token".
+    assert after.delivery_state == "unknown"
+    assert after.delivery_error is None
+    assert after.delivery_last_attempt_at is None
+
+
+def test_rotation_destroys_the_flows_that_carry_the_old_invite_id(
+    repo: IdentityRepository,
+) -> None:
+    """Both credentials that authorise by id, dropped together. They close the
+    *pre-exchange* window cheaply — they are not the guarantee, which is why
+    ``redeem_invite`` also checks ``rotated_at``."""
+
+    from ghsci.storage.interfaces.identity import InviteFlow, OAuthTransaction
+
+    invite = _invite(repo, "kill@x.it", "t-k")
+    repo.create_invite_flow(
+        InviteFlow(
+            id="flow-r",
+            invite_id=invite,
+            flow_hmac="hm",
+            created_at=_T0,
+            expires_at=_T0 + timedelta(minutes=10),
+        )
+    )
+    repo.create_oauth_transaction(
+        OAuthTransaction(
+            state_hash="sh-r",
+            provider="google",
+            browser_binding_hmac="bb",
+            pkce_verifier="pk",
+            oidc_nonce="no",
+            invite_id=invite,
+            next_path=None,
+            created_at=_T0,
+            expires_at=_T0 + timedelta(minutes=10),
+        )
+    )
+
+    _rotate(repo, invite)
+
+    assert repo.consume_invite_flow("flow-r", now=_T0) is None
+    assert repo.consume_oauth_transaction("sh-r", now=_T0) is None
+
+
+def test_rotation_says_why_it_refused(repo: IdentityRepository) -> None:
+    """Four outcomes, because the route renders a different sentence for each.
+
+    ``superseded`` is the compare-and-swap loser: without it two concurrent
+    resends both report success, only the last-committed token works, and the
+    first administrator walks away holding a dead URL.
+    """
+
+    absent = AuthInviteId(uuid.uuid4())
+    with pytest.raises(UnknownInviteError):
+        _rotate(repo, absent)
+
+    stale = _invite(repo, "cas@x.it", "t-cas")
+    _rotate(repo, stale, expected=0)
+    with pytest.raises(InviteNotLiveError) as superseded:
+        _rotate(repo, stale, expected=0)  # the value the loser read
+    assert superseded.value.state == "superseded"
+
+    revoked = _invite(repo, "rev@x.it", "t-rev")
+    repo.revoke_invite(revoked, _T0)
+    with pytest.raises(InviteNotLiveError) as gone:
+        _rotate(repo, revoked)
+    assert gone.value.state == "revoked"
+
+    accepted = _invite(repo, "acc@x.it", "t-acc")
+    repo.redeem_invite(accepted, accepted_user_id=_user(repo, "u@x.it"), at=_T0)
+    with pytest.raises(InviteNotLiveError) as spent:
+        _rotate(repo, accepted)
+    assert spent.value.state == "accepted"
+
+
+def test_rotation_does_not_care_that_the_invite_expired(
+    repo: IdentityRepository,
+) -> None:
+    """Resending an expired invitation is the point. The lifetime cap is a
+    route decision — the repository has no settings to enforce it with."""
+
+    invite = _invite(repo, "old@x.it", "t-x", expires_at=_T0 - timedelta(days=1))
+    _rotate(repo, invite)
+    assert repo.get_invite(invite).rotation_count == 1
+
+
+def test_redemption_is_bound_to_the_token_generation_the_flow_began_with(
+    repo: IdentityRepository,
+) -> None:
+    """The OAuth acceptance path authorises BY ID, and rotation leaves the id
+    intact. Deleting the flow rows does not cover it: the transaction row is
+    consumed and committed *before* the provider round trip, so mid-exchange
+    the invite id lives only in a Python variable — this predicate is what
+    stops a superseded link creating an account."""
+
+    invite = _invite(repo, "flow@x.it", "t-flow")
+    user = _user(repo, "flowuser@x.it")
+    started = _T0
+    _rotate(repo, invite, at=started + timedelta(seconds=1))
+
+    assert (
+        repo.redeem_invite(
+            invite, accepted_user_id=user, at=_T0, flow_started_at=started
+        )
+        is False
+    )
+    # A flow begun AFTER the rotation holds the current token, so it wins.
+    assert (
+        repo.redeem_invite(
+            invite,
+            accepted_user_id=user,
+            at=_T0,
+            flow_started_at=started + timedelta(seconds=2),
+        )
+        is True
+    )
+
+
+def test_the_password_path_redeems_a_rotated_invite_without_a_flow(
+    repo: IdentityRepository,
+) -> None:
+    """``flow_started_at=None`` means "no flow to bind to; resolving by token
+    hash IS the binding" — not "now". That path re-resolves inside its own
+    transaction, so rotation has already killed the old link for it."""
+
+    invite = _invite(repo, "pw@x.it", "t-pw")
+    _rotate(repo, invite)
+    assert (
+        repo.redeem_invite(invite, accepted_user_id=_user(repo, "pwu@x.it"), at=_T0)
+        is True
+    )
+
+
+def test_delivery_is_stamped_before_and_after_the_send(
+    repo: IdentityRepository,
+) -> None:
+    """Two writes, so that ``unknown`` can mean something. With
+    ``delivery_last_attempt_at`` set it reads "in flight, outcome unrecorded";
+    NULL reads "nothing attempted for this token". Recorded only afterwards,
+    those two are indistinguishable."""
+
+    invite = _invite(repo, "d1@x.it", "t-d1")
+    fresh = repo.get_invite(invite)
+    assert fresh.delivery_state == "unknown"
+    assert fresh.delivery_last_attempt_at is None
+
+    count = repo.begin_invite_delivery(invite, at=_T0)
+    assert count == 0
+    in_flight = repo.get_invite(invite)
+    assert in_flight.delivery_state == "unknown"
+    assert in_flight.delivery_last_attempt_at == _T0
+
+    repo.record_invite_delivery(
+        invite, state="sent", error=None, expected_rotation_count=count
+    )
+    assert repo.get_invite(invite).delivery_state == "sent"
+
+    assert repo.begin_invite_delivery(AuthInviteId(uuid.uuid4()), at=_T0) is None
+
+
+def test_a_slow_delivery_cannot_overwrite_a_newer_one(
+    repo: IdentityRepository,
+) -> None:
+    """A begins and hangs; B rotates and reports `sent`; A's late stamp must
+    miss. Silent, not an error — the mail either went or did not, and the
+    bookkeeping must never fail the request that created the invite."""
+
+    invite = _invite(repo, "d2@x.it", "t-d2")
+    stale = repo.begin_invite_delivery(invite, at=_T0)
+    assert stale is not None
+    _rotate(repo, invite, expected=stale)
+    fresh = repo.begin_invite_delivery(invite, at=_T0)
+    repo.record_invite_delivery(
+        invite, state="sent", error=None, expected_rotation_count=fresh or 0
+    )
+
+    repo.record_invite_delivery(
+        invite, state="failed", error="timeout", expected_rotation_count=stale
+    )
+
+    current = repo.get_invite(invite)
+    assert current.delivery_state == "sent"
+    assert current.delivery_error is None
+
+
+def test_sweep_collects_expired_invites_but_keeps_accepted_ones(
+    repo: IdentityRepository,
+) -> None:
+    """An accepted row is the record of who vouched for whom, and it outlives
+    the credential. An unanswered one past its expiry is litter."""
+
+    _invite(repo, "gone@x.it", "t-g", expires_at=_T0 - timedelta(days=1))
+    kept_live = _invite(repo, "live@x.it", "t-l")
+    accepted = _invite(repo, "yes@x.it", "t-y", expires_at=_T0 - timedelta(days=1))
+    repo.redeem_invite(
+        accepted, accepted_user_id=_user(repo, "yesu@x.it"), at=_T0 - timedelta(days=2)
+    )
+
+    assert repo.sweep_invites(expired_before=_T0) == 1
+    assert {invite.id for invite in repo.list_invites()} == {kept_live, accepted}
 
 
 def test_consumables_have_one_winner(repo: IdentityRepository) -> None:

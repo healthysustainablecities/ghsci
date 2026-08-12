@@ -31,9 +31,12 @@ from ghsci.storage.interfaces.identity import (
     CapturedProject,
     CapturedProjectState,
     DeletionErrorCategory,
+    DeliveryErrorCode,
+    DeliveryState,
     DuplicatePendingInviteError,
     DuplicateUserError,
     InviteFlow,
+    InviteNotLiveError,
     InvitePurpose,
     LastActiveAdminError,
     OAuthAccount,
@@ -63,9 +66,12 @@ _USER_COLUMNS = (
     "id, email, email_normalized, email_verified, display_name, password_hash, "
     "role, status, created_at, password_changed_at, last_login_at"
 )
+#: ``token_hash`` is absent on purpose — a guard, not an oversight. Nothing
+#: that lists or shows an invite has any use for the credential.
 _INVITE_COLUMNS = (
     "id, email_normalized, role, purpose, invited_by, created_at, expires_at, "
-    "accepted_at, revoked_at, accepted_user_id"
+    "accepted_at, revoked_at, accepted_user_id, delivery_state, "
+    "delivery_last_attempt_at, delivery_error, rotated_at, rotation_count"
 )
 _USER_DELETION_COLUMNS = (
     "id, target_user_id, target_email_hint, actor_user_id, stage, resume_stage, "
@@ -421,22 +427,182 @@ class SqliteIdentityRepository:
         *,
         accepted_user_id: AuthUserId,
         at: datetime,
+        flow_started_at: datetime | None = None,
     ) -> bool:
+        # This authorises BY ID, and rotation leaves the id intact — so the
+        # predicate below is NOT sufficient on its own. What makes it safe is
+        # the `rotated_at` term plus the fact that both id-carrying credentials
+        # (the invite flow and the OAuth transaction) are destroyed on rotate.
+        # A future path that resolves an invite by id without a token-derived
+        # credential would silently reopen the hole.
         at_text = to_timestamp_text(at)
+        # Through `to_timestamp_text`, never raw: these columns are TEXT and
+        # compared as strings, and a bare datetime binds space-separated. `' '`
+        # sorts below `'T'`, so a rotated row would compare *greater* than the
+        # parameter whatever the real order — the predicate would always be
+        # false and every OAuth acceptance of a resent invite would die.
+        flow_text = (
+            None if flow_started_at is None else to_timestamp_text(flow_started_at)
+        )
         with atomic(self._con):
             changed = execute(
                 self._con,
                 "UPDATE auth_invite SET accepted_at = ?, accepted_user_id = ? "
                 "WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL "
-                "AND expires_at > ?",
+                "AND expires_at > ? "
+                # Strictly `<`: an exact-tie stamp must not fail open. Both
+                # sides come from `utcnow()` at microsecond precision, so a tie
+                # is unreachable in practice — the predicate should not depend
+                # on that.
+                "AND (rotated_at IS NULL OR ? IS NULL OR rotated_at < ?)",
                 (
                     at_text,
                     to_uuid_text(accepted_user_id),
                     to_uuid_text(invite_id),
                     at_text,
+                    flow_text,
+                    flow_text,
                 ),
             )
             return changed == 1
+
+    def rotate_invite_token(
+        self,
+        invite_id: AuthInviteId,
+        *,
+        token_hash: str,
+        expires_at: datetime,
+        at: datetime,
+        expected_rotation_count: int,
+    ) -> None:
+        at_text = to_timestamp_text(at)
+        id_text = to_uuid_text(invite_id)
+        with atomic(self._con):
+            # All seven assignments together. The delivery block resets because
+            # nothing has been attempted for *this* token; leaving
+            # `delivery_last_attempt_at` behind would show the previous token's
+            # timestamp beside a rotation count that has moved on, and break
+            # the NULL discriminator. `created_at` deliberately does not move —
+            # it is the keyset cursor.
+            changed = execute(
+                self._con,
+                "UPDATE auth_invite "
+                "SET token_hash = ?, expires_at = ?, rotated_at = ?, "
+                "rotation_count = rotation_count + 1, "
+                "delivery_state = 'unknown', delivery_error = NULL, "
+                "delivery_last_attempt_at = NULL "
+                "WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL "
+                "AND rotation_count = ?",
+                (
+                    token_hash,
+                    to_timestamp_text(expires_at),
+                    at_text,
+                    id_text,
+                    expected_rotation_count,
+                ),
+            )
+            if changed == 0:
+                # Same transaction, so this re-read reports the state that
+                # actually refused the write.
+                row = fetch_one(
+                    self._con,
+                    "SELECT accepted_at, revoked_at FROM auth_invite WHERE id = ?",
+                    (id_text,),
+                )
+                if row is None:
+                    raise UnknownInviteError(str(invite_id))
+                if row["accepted_at"] is not None:
+                    raise InviteNotLiveError("accepted")
+                if row["revoked_at"] is not None:
+                    raise InviteNotLiveError("revoked")
+                # Live, so only the compare-and-swap can have failed: another
+                # resend committed between the caller's admission read and now,
+                # and its token is the one that works.
+                raise InviteNotLiveError("superseded")
+            # Both id-carrying credentials for the OLD token. They close the
+            # pre-exchange window cheaply, but they are NOT the guarantee —
+            # `OAuthService.callback` commits the transaction row before the
+            # provider round trip, so mid-exchange the id lives only in a
+            # Python variable. `redeem_invite`'s `rotated_at` term is what
+            # closes that.
+            execute(
+                self._con,
+                "DELETE FROM auth_invite_flow WHERE invite_id = ?",
+                (id_text,),
+            )
+            execute(
+                self._con,
+                "DELETE FROM auth_oauth_transaction WHERE invite_id = ?",
+                (id_text,),
+            )
+
+    def begin_invite_delivery(
+        self, invite_id: AuthInviteId, *, at: datetime
+    ) -> int | None:
+        id_text = to_uuid_text(invite_id)
+        with atomic(self._con):
+            changed = execute(
+                self._con,
+                "UPDATE auth_invite "
+                "SET delivery_last_attempt_at = ?, delivery_state = 'unknown' "
+                "WHERE id = ?",
+                (to_timestamp_text(at), id_text),
+            )
+            if changed == 0:
+                return None
+            row = fetch_one(
+                self._con,
+                "SELECT rotation_count FROM auth_invite WHERE id = ?",
+                (id_text,),
+            )
+        return None if row is None else int(row["rotation_count"])
+
+    def record_invite_delivery(
+        self,
+        invite_id: AuthInviteId,
+        *,
+        state: DeliveryState,
+        error: DeliveryErrorCode | None,
+        expected_rotation_count: int,
+    ) -> None:
+        # The compare-and-swap is on `rotation_count` alone, an integer, and it
+        # IS load-bearing here (unlike `begin`'s): the expected value was read
+        # in a different, already-committed transaction. A rotates, begins,
+        # hangs; B rotates, delivers, stamps `sent`; A must miss.
+        #
+        # Never pair it with `delivery_last_attempt_at`. Nothing in `src/`
+        # registers a datetime adapter, so a raw datetime binds space-separated
+        # against a `T`-form column and the guard would match zero rows on
+        # every call — silently, since 0 rows is not an error here.
+        execute(
+            self._con,
+            "UPDATE auth_invite SET delivery_state = ?, delivery_error = ? "
+            "WHERE id = ? AND rotation_count = ?",
+            (
+                state,
+                error,
+                to_uuid_text(invite_id),
+                expected_rotation_count,
+            ),
+        )
+
+    def sweep_invites(self, *, expired_before: datetime) -> int:
+        """Retention: drop unaccepted invites past their expiry.
+
+        Accepted rows stay — ``invited_by`` + ``created_at`` is the record of
+        who vouched for whom. (Not of who was let in: ``accepted_user_id`` is
+        ``ON DELETE SET NULL``, and §7.2 anonymisation blanks the address.)
+
+        Cost, anticipated at ``0002_access_requests.sql:40-43``:
+        ``auth_access_request.invite_id`` is ``ON DELETE SET NULL``, so this
+        also erases "what happened to my request".
+        """
+
+        return execute(
+            self._con,
+            "DELETE FROM auth_invite WHERE accepted_at IS NULL AND expires_at <= ?",
+            (to_timestamp_text(expired_before),),
+        )
 
     # --- sessions ----------------------------------------------------
 
@@ -850,12 +1016,38 @@ class SqliteIdentityRepository:
             if outstanding is not None and int(outstanding["n"]):
                 return False
             # Access requests for the address survive as anonymized rows: the
-            # queue keeps its shape, the address goes.
+            # queue keeps its shape, the address goes. Invites ADDRESSED TO it
+            # get the same treatment for the same reason — a spent invite is a
+            # record of who vouched for whom, and that record does not need the
+            # address to stay legible.
             if operation.target_email_hint:
                 self.anonymize_access_requests_for_email(operation.target_email_hint)
-            # Invites this account ISSUED to other people are retained with
-            # invited_by NULL — revoking them would lock out third parties who
-            # did nothing wrong. The FK already does this on delete.
+                # Spent rows only. A LIVE invite must never be anonymised: it
+                # is a credential keyed by that address, it sits inside
+                # `ux_auth_invite_pending`, and the accept path builds the new
+                # account from `email_normalized` — rewriting the key would
+                # mint a user called `deleted:{uuid}`.
+                #
+                # There cannot BE one here: `freeze_user_for_deletion` revokes
+                # them at freeze time (and says why), `_guard_email_not_deleting`
+                # blocks new ones for the whole window, and rotation requires
+                # `revoked_at IS NULL`. This conjunct is defence in depth, and
+                # it is a filter rather than an assertion — so state the other
+                # residual too: a live row that somehow existed would be
+                # skipped, leaving the real address behind, silently.
+                execute(
+                    self._con,
+                    "UPDATE auth_invite SET email_normalized = ? "
+                    "WHERE email_normalized = ? "
+                    "AND (accepted_at IS NOT NULL OR revoked_at IS NOT NULL)",
+                    (f"deleted:{uuid4()}", operation.target_email_hint),
+                )
+            # A different set: invites this account ISSUED to other people are
+            # retained with invited_by NULL — revoking them would lock out
+            # third parties who did nothing wrong. The FK already does this on
+            # delete. What survives an anonymised row above is "Y invited
+            # <deleted>, accepted by nobody" — `accepted_user_id` is
+            # ON DELETE SET NULL. That is the intended trade.
             execute(
                 self._con,
                 "DELETE FROM auth_user WHERE id = ?",
@@ -1368,6 +1560,11 @@ def _to_invite(row: sqlite3.Row) -> AuthInvite:
         accepted_user_id=(
             None if accepted_user is None else AuthUserId(UUID(accepted_user))
         ),
+        delivery_state=row["delivery_state"],
+        delivery_last_attempt_at=from_timestamp_text(row["delivery_last_attempt_at"]),
+        delivery_error=row["delivery_error"],
+        rotated_at=from_timestamp_text(row["rotated_at"]),
+        rotation_count=int(row["rotation_count"]),
     )
 
 

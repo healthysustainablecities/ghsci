@@ -517,6 +517,23 @@ class AuthSettings(BaseModel):
 
     invite_ttl_s: int = 7 * 24 * 3600
 
+    invite_retention_days: int = 90
+    """How long an unaccepted, expired invite is kept before the sweep drops
+    it. Accepted rows are never swept — they record who vouched for whom."""
+
+    invite_max_lifetime_s: int = 30 * 24 * 3600
+    invite_min_resend_lifetime_s: int = 3600
+    """The ceiling on extension by resend, and the floor below which a resend
+    is refused instead of clamped.
+
+    Without the cap, 5 resends an hour against a 7-day TTL keeps an invitation
+    alive forever and the sweep never collects it — an unbounded-extension
+    credential. The floor stops the clamp handing back a link with seconds to
+    live *after* rotation has destroyed the previous one, and subsumes the
+    "already past the cap" case. Past it the answer is 409, not a longer
+    extension: a month-old unanswered invitation should be re-decided.
+    """
+
     public_base_url: AnyUrl | None = None
     """The deployment's canonical origin. Required when any OAuth provider is
     configured — ``redirect_uri`` derives from config, never from request
