@@ -22,15 +22,53 @@
 
 CREATE TABLE projects (
     id                 TEXT NOT NULL PRIMARY KEY,
-    codename           TEXT NOT NULL UNIQUE,
+    -- NOT globally UNIQUE: codenames are unique per OWNER (21_MULTI_USER.md
+    -- §6.3), enforced by the two partial indexes below. A global UNIQUE meant
+    -- two users instantiating the same template both wanted `las-palmas` and
+    -- the second was silently renamed `las-palmas_2` — permanently, over a
+    -- project they could not even see.
+    codename           TEXT NOT NULL,
     name               TEXT NOT NULL,
     created_at         TEXT NOT NULL,
     owner_id           TEXT,
     -- The autosaved partial draft. Deliberately permissive and NOT validated as
     -- a full ProjectConfig; completeness is enforced when a snapshot is frozen.
     -- See 04_CONFIGURATION_MANAGEMENT.md "Draft vs snapshot".
-    draft_config_json  TEXT
+    draft_config_json  TEXT,
+    -- Template provenance (§6.4). The hash is of the template BEFORE
+    -- personalization; the instantiated config differs by name and codename,
+    -- and the project's own config hash is recorded with its first snapshot.
+    origin_template_id            TEXT,
+    origin_template_version       TEXT,
+    origin_template_hash          TEXT,
+    -- Instantiation idempotency. The fingerprint is what turns a replayed
+    -- request into "the same project", and a DIFFERENT request reusing a key
+    -- into a 409 rather than a silent second project.
+    creation_idempotency_key      TEXT,
+    creation_request_fingerprint  TEXT
 ) STRICT;
+
+-- Owner-scoped uniqueness in two halves, because SQL NULLs do not compare
+-- equal: a single `UNIQUE(owner_id, codename)` would let two unowned legacy
+-- rows share a codename, which is exactly the pre-cutover state this has to
+-- keep clean. The authoritative DuckDB tier expresses the same rule as one
+-- COALESCE expression index — DuckDB 1.5.5 rejects partial indexes outright.
+CREATE UNIQUE INDEX ux_projects_owner_codename
+    ON projects (owner_id, codename)
+    WHERE owner_id IS NOT NULL;
+
+CREATE UNIQUE INDEX ux_projects_legacy_codename
+    ON projects (codename)
+    WHERE owner_id IS NULL;
+
+-- Replaying an instantiation must find the project it already created rather
+-- than making a second one. Per owner, and only where a key exists — projects
+-- created by any other route carry none.
+CREATE UNIQUE INDEX ux_projects_owner_idempotency
+    ON projects (owner_id, creation_idempotency_key)
+    WHERE creation_idempotency_key IS NOT NULL;
+
+CREATE INDEX ix_projects_owner ON projects (owner_id);
 
 CREATE TABLE project_config_snapshot (
     id                     TEXT    NOT NULL PRIMARY KEY,

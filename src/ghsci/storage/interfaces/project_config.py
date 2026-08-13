@@ -27,6 +27,41 @@ class ProjectRecord(BaseModel):
     name: str
     created_at: datetime
     owner_id: str | None = None
+    #: Set only on projects created from a template. Optional so the many call
+    #: sites that build a record from an identity row alone keep working — a
+    #: missing value means "not known here", not "created blank".
+    origin_template_id: str | None = None
+
+
+class TemplateOrigin(BaseModel):
+    """Where an instantiated project came from, and what request made it.
+
+    ``template_hash`` is the template BEFORE personalization: the created
+    project's config differs by name and codename, and its own hash is recorded
+    when its first snapshot is frozen.
+
+    ``request_fingerprint`` is what separates a genuine replay from a different
+    request that happens to reuse an idempotency key. Without it, a client that
+    reused a key with a new project name would silently receive the *old*
+    project and be told it succeeded.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    template_id: str
+    template_version: str
+    template_hash: str
+    idempotency_key: str
+    request_fingerprint: str
+
+
+class InstantiatedProject(BaseModel):
+    """A project plus the instantiation record that created it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    record: ProjectRecord
+    origin: TemplateOrigin
 
 
 class ConfigSnapshot(BaseModel):
@@ -124,8 +159,99 @@ class ProjectConfigRepository(Protocol):
         ...
 
     def list_projects(self) -> list[ProjectRecord]:
-        """All projects, newest-first. Powers the web project
-        selector (``GET /api/v1/projects``)."""
+        """All projects, newest-first. Used by admin surfaces and the
+        legacy (``disabled``-mode) selector."""
+        ...
+
+    def list_projects_for_owner(self, owner_id: str) -> list[ProjectRecord]:
+        """Projects owned by ``owner_id``, newest-first — the enforced-mode
+        selector (21_MULTI_USER.md §5.1). Owner scoping is in the query so a
+        caller's list can never contain another user's rows."""
+        ...
+
+    def adopt_unowned_projects(self, owner_id: str) -> int:
+        """Assign every ``owner_id IS NULL`` project to ``owner_id``; return the
+        count. The cutover backfill (§7.1) — run once, on the box, after the
+        first administrator is confirmed. Not a migration (a migration would
+        freeze a user id that does not exist when it runs into a checksum)."""
+        ...
+
+    def delete_project_if_present(self, project_id: ProjectId) -> bool:
+        """``delete_project`` where an absent project is success, not a 404.
+
+        Every stage of a resumable deletion must re-run cleanly, and the
+        authoritative row is the first thing removed — so on a retry "already
+        gone" is the normal case. ``delete_project`` keeps raising because the
+        route's 404 depends on it; resumable callers use this. Returns whether
+        a row was actually removed."""
+        ...
+
+    def transfer_owner_and_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        owner_id: str,
+        config: dict[str, object],
+    ) -> None:
+        """Atomically publish ownership and rewritten upload paths.
+
+        Transfer cannot save the destination paths and then update ``owner_id``
+        as two writes: a destination-codename conflict on the second statement
+        would leave the source owner's project pointing outside its sandbox.
+        Implementations update both columns in one transaction. The SQLite
+        control-plane adapter is a lazy mirror and therefore treats an absent
+        row as a no-op; the authoritative adapter raises
+        ``UnknownProjectError``.
+        """
+
+        ...
+
+    def create_from_template(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+        owner_id: str,
+        origin: TemplateOrigin,
+    ) -> ProjectRecord:
+        """Create a project and its instantiation record as ONE unit.
+
+        Not `save_draft` followed by an update: a crash between the two would
+        leave a project no replay can find, so the client's retry would create
+        a second one. Owner is required — instantiation is authenticated, and
+        an unowned project is invisible to everyone.
+
+        Raises ``codename_conflict`` if this owner already holds ``codename``.
+        """
+        ...
+
+    def find_instantiation(
+        self, owner_id: str, idempotency_key: str
+    ) -> InstantiatedProject | None:
+        """The project a previous instantiation created under this key, if any.
+
+        The caller compares fingerprints: equal means replay (return the same
+        project), different means the key was reused for different work (409).
+        """
+        ...
+
+    def find_project_from_template(
+        self, owner_id: str, template_id: str
+    ) -> ProjectRecord | None:
+        """This owner's existing project from ``template_id``, if they have one.
+
+        Distinct from ``find_instantiation``, which answers "is this REQUEST a
+        replay" and is keyed on an idempotency key the client mints fresh each
+        time. This answers "does this owner already have one of these", which no
+        client-supplied value can express.
+
+        Owner-scoped, so it can never reveal that somebody else instantiated the
+        same template. If several exist (rows predating the one-per-owner rule),
+        the OLDEST is returned — that is the one whose work the user is most
+        likely to have continued.
+        """
         ...
 
     def save_draft(
@@ -136,8 +262,14 @@ class ProjectConfigRepository(Protocol):
         codename: str,
         config: dict[str, object],
         create_if_absent: bool = False,
+        owner_id: str | None = None,
     ) -> ProjectRecord:
         """Save the project's **work-in-progress draft** config.
+
+        ``owner_id`` is stamped on INSERT only (21_MULTI_USER.md §5.1) and
+        never rewritten by a later autosave. The route passes the
+        authenticated user in enforced mode (so a create can never mint an
+        unowned project) and ``None`` in ``disabled`` mode (legacy).
 
         Unlike ``save_intent`` (which takes a fully-validated
         ``ProjectConfig``), the draft is **permissive**: ``config`` is

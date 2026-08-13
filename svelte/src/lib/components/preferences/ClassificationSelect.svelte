@@ -27,7 +27,7 @@
 				aria-checked={active}
 				data-testid={`classify-method-${m.id}`}
 				class={`grid gap-0.5 rounded-sm px-2 py-1.5 text-left transition-colors ${
-					active ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/70'
+					active ? 'bg-accent text-accent-foreground' : 'hover:bg-accent'
 				}`}
 				onclick={() => prefsStore.setClassification({ method: m.id })}
 			>
@@ -51,9 +51,7 @@
 					aria-checked={active}
 					data-testid={`classify-classes-${c}`}
 					class={`h-7 rounded-md border text-xs tabular-nums transition-colors ${
-						active
-							? 'border-ring bg-accent text-accent-foreground'
-							: 'border-input hover:bg-muted/70'
+						active ? 'border-ring bg-accent text-accent-foreground' : 'border-input hover:bg-accent'
 					}`}
 					onclick={() => prefsStore.setClassification({ classes: c })}
 				>

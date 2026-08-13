@@ -1,7 +1,22 @@
+/** The RFC 9457 body, carried on the thrown error. Most callers only need the
+ *  message, but a `code` the UI can ACT on (rather than print) needs the
+ *  `context` the API sent with it — `template_already_instantiated` ships the
+ *  id of the project you already have, so the picker can open it instead of
+ *  leaving you at a dead end. */
+export type Problem = { code?: string; context?: Record<string, unknown> };
+
+/** The problem body behind a thrown error, or `undefined` for anything else —
+ *  a network failure, or an error from somewhere that never saw the API. */
+export function problemOf(error: unknown): Problem | undefined {
+	return (error as { problem?: Problem } | null)?.problem;
+}
+
 /** Turn an openapi-fetch `{ data, error }` result into its data, or throw a
  *  human-readable error — the single result contract for queries + mutations. */
 export function unwrap<T>(result: { data?: T; error?: unknown }): T {
-	if (result.error || result.data == null) throw new Error(problemMessage(result.error));
+	if (result.error || result.data == null) {
+		throw Object.assign(new Error(problemMessage(result.error)), { problem: result.error });
+	}
 	return result.data;
 }
 

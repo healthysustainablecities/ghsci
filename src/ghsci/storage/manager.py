@@ -15,6 +15,7 @@ from __future__ import annotations
 from ghsci.settings.deployment import DeploymentConfig, StorageSettings
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
+from ghsci.storage.sqlite.auth_store import AuthStore
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 __all__ = ["StorageManager"]
@@ -38,6 +39,7 @@ class StorageManager:
         self._backend_kind: str = backend_kind or self._settings.backend
         self._global_backend: GlobalBackend | None = None
         self._control_plane: SqliteControlPlane | None = None
+        self._auth_store: AuthStore | None = None
 
     @property
     def backend_kind(self) -> str:
@@ -90,6 +92,26 @@ class StorageManager:
         if self._control_plane is not None:
             self._control_plane.close()
             self._control_plane = None
+
+    def open_auth_store(self) -> AuthStore:
+        """Return the identity-store handle (process-singleton).
+
+        A third accessor beside the global backend and the control plane —
+        deliberately its own file and its own pool (21_MULTI_USER.md §3 D1,
+        §4.2): identity survives resets by construction and session reads
+        never queue behind workflow transactions.
+        """
+
+        if self._auth_store is None:
+            self._auth_store = AuthStore.for_deployment(self._deployment)
+        return self._auth_store
+
+    def close_auth_store(self) -> None:
+        """Drain and close the identity pool (lifespan shutdown)."""
+
+        if self._auth_store is not None:
+            self._auth_store.close()
+            self._auth_store = None
 
     def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return a per-project handle scoped to ``project_id``.

@@ -28,11 +28,25 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 
+from ghsci.api.account_deletion import AccountDeletionService
+from ghsci.api.auth_dependencies import (
+    AuthRuntime,
+    require_admin_gate,
+    require_session,
+)
 from ghsci.api.body import JsonParseError
 from ghsci.api.db_gate import DbExecutionGate
-from ghsci.api.dependencies import require_shared_maintenance_lease
+from ghsci.api.deletion_service import DeletionReconciler, ProjectDeletionService
+from ghsci.api.dependencies import (
+    require_incident_owner,
+    require_project,
+    require_run_owner,
+    require_shared_maintenance_lease,
+    require_workflow_run_owner,
+)
 from ghsci.api.errors import (
     ApiRouteNotFoundError,
+    MaintenanceInProgressError,
     ProblemError,
     invalid_cursor_handler,
     json_parse_error_handler,
@@ -55,12 +69,15 @@ from ghsci.api.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
+from ghsci.api.origin_guard import OriginGuardMiddleware
 from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
+from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
 from ghsci.api.routes.assets import router as assets_router
+from ghsci.api.routes.auth import router as auth_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.gtfs import router as gtfs_router
@@ -73,13 +90,24 @@ from ghsci.api.routes.incidents import (
 from ghsci.api.routes.indicator_results import router as indicator_results_router
 from ghsci.api.routes.indicators import router as indicators_router
 from ghsci.api.routes.layers import router as layers_router
+from ghsci.api.routes.project_deletions import router as project_deletions_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.system import router as system_router
+from ghsci.api.routes.templates import router as templates_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
+from ghsci.api.usage_sweep import SweepState, sweep_forever
+from ghsci.auth.activation import check_startup_invariants, check_store_marker
+from ghsci.auth.deployment_security import validate_auth_deployment
+from ghsci.auth.mail import build_invitation_delivery
+from ghsci.auth.oauth import OAuthService
+from ghsci.auth.passwords import PasswordService
+from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
+from ghsci.auth.sessions import SessionService
+from ghsci.auth.totp import TotpService
 from ghsci.caching import get_cache
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.observability import configure_logging
@@ -91,7 +119,12 @@ from ghsci.orchestration import (
 )
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.redaction import Redactor
-from ghsci.settings.deployment import CorsSettings, DeploymentConfig
+from ghsci.settings.deployment import (
+    AuthSettings,
+    CorsSettings,
+    DeploymentConfig,
+    MailSettings,
+)
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage import project_lease
 from ghsci.storage.duckdb.backend import _resolve_project_path
@@ -105,7 +138,16 @@ from ghsci.storage.interfaces.project_config import (
     UnknownSnapshotError,
 )
 from ghsci.storage.manager import StorageManager
+from ghsci.storage.sqlite.auth_store import AuthStore
 
+# NEVER re-import `logging` inside a function in this module. A local `import
+# logging` — even one guarded by an `if` that is usually false — makes the name
+# FUNCTION-LOCAL for the whole factory, and `_lifespan` is a closure over it.
+# Two such imports existed, both in branches that rarely fire, so every error
+# handler inside the lifespan loop raised `NameError` instead of logging. The
+# periodic auth sweep then killed the lifespan task, whose teardown closed the
+# identity store: authentication returned 503 for every request, permanently,
+# about fifteen minutes after each start.
 _log = logging.getLogger("ghsci.api.app")
 
 
@@ -202,7 +244,6 @@ def create_app(
     *,
     cors: CorsSettings | None = None,
     reconcile_at_startup: bool = True,
-    seed_builtin_examples: bool = False,
     max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
     db_max_pending_requests: int = 16,
     db_admission_timeout_s: float = 2.0,
@@ -210,6 +251,9 @@ def create_app(
     admission_marker_path: Path | None = None,
     frontend_dir: Path | None = None,
     enable_docs: bool = True,
+    auth: AuthSettings | None = None,
+    auth_store: AuthStore | None = None,
+    mail: MailSettings | None = None,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -234,10 +278,12 @@ def create_app(
         # `/docs/oauth2-redirect` along with `docs_url`.
         docs_url="/docs" if enable_docs else None,
         redoc_url="/redoc" if enable_docs else None,
-        # App-wide: every mutating request takes a shared maintenance lease so a
-        # factory reset's exclusive lease drains + blocks them (new mutations → 503).
-        # Reads and the factory-reset route itself are exempted inside the dependency.
-        dependencies=[Depends(require_shared_maintenance_lease)],
+        # NEVER add dependencies=[...] here: app.frontend() builds a
+        # _FrontendRouteGroup that inherits the app router's dependency list and
+        # solves it on every match — an app-wide auth dependency would gate the
+        # SPA shell itself and make /login unreachable (21_MULTI_USER.md §4.1).
+        # Cross-cutting dependencies attach per-router at the include_router
+        # calls below.
     )
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
@@ -253,6 +299,10 @@ def create_app(
             admission_marker_path is not None and admission_marker_path.exists()
         )
     )
+    # The storage sweep's status and its request signal. Constructed here, not in
+    # the lifespan, so the routes can read the status on an app whose lifespan
+    # never ran (a documentation or test app) instead of raising.
+    app.state.usage_sweep = SweepState()
     # Live apply-worker subprocesses, owned by a WorkerSupervisor keyed by run_id
     # so cancel can signal the right process and lifespan shutdown can reap any
     # survivors. Unused on the in-process path (a test app with no bound
@@ -302,8 +352,6 @@ def create_app(
         run_count = backend.run.reconcile_orphaned()
         task_count = backend.task.reconcile_orphaned()
         if run_count or task_count:
-            import logging
-
             logging.getLogger("ghsci.api").warning(
                 "startup reconciliation marked %d runs and %d tasks "
                 "as orphaned; assuming previous process died with "
@@ -311,19 +359,6 @@ def create_app(
                 run_count,
                 task_count,
             )
-
-    # Built-in example fixtures (Las Palmas) — seed if absent, heal the draft to
-    # the frozen definition, and wipe data built from a superseded config. Runs
-    # AFTER the orphan reconcile above so no stale in-flight row blocks a
-    # ``reset_project``. Off by default (see DeploymentConfig.executor
-    # .seed_builtin_examples); production turns it on.
-    if seed_builtin_examples:
-        from ghsci.api.builtin_examples import reconcile_builtin_examples
-
-        # No control plane exists yet at this point in assembly, so this pass
-        # seeds/heals drafts only; the from-deployment factory re-runs it with
-        # the plane so drifted fixtures also get their stale data wiped.
-        reconcile_builtin_examples(backend, None)
 
     # Starlette runs the *last-added* middleware outermost, so order is:
     #   0. GZipMiddleware (compresses large JSON/MVT responses; skips SSE)
@@ -378,25 +413,152 @@ def create_app(
     app.add_exception_handler(StorageError, storage_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
-    app.include_router(workflow_router)
-    app.include_router(workflow_runs_router)
+    # Every mutating request on these routers takes a shared maintenance lease so
+    # a factory reset's exclusive lease drains + blocks them (new mutations → 503).
+    # Reads and the factory-reset route itself are exempted inside the dependency.
+    # Per-router rather than FastAPI(dependencies=...) so the SPA/static routes
+    # never solve it (§4.1 above); phase 2 prepends require_session to this list,
+    # in that order, so an unauthenticated mutating request is 401'd before it
+    # ever takes a lease. health_router stays bare — it must answer while a
+    # reset holds the exclusive lease.
+    # ---- Multi-user auth (21_MULTI_USER.md §4.0) ------------------------
+    #
+    # Mounted only when mode != disabled: in `disabled` the deployment is the
+    # legacy shared workspace and no auth surface exists at all. The runtime
+    # bundle is built here so every dependency resolves it off app.state; the
+    # cross-field startup validation (secret/keys/sentinel) belongs to
+    # create_app_from_deployment — this factory trusts its inputs so tests
+    # can compose freely.
+    if auth is not None and auth.mode != "disabled":
+        if auth_store is None:
+            raise ValueError("create_app: auth.mode != 'disabled' requires auth_store")
+        if auth.secret_key is None or auth.totp_encryption_keys is None:
+            raise ValueError(
+                "create_app: auth.mode != 'disabled' requires secret_key and "
+                "totp_encryption_keys"
+            )
+        # A provider needs BOTH credentials and public_base_url to be usable:
+        # redirect_uri comes from config and must match the registered value
+        # byte-for-byte (§4.4). A half-configured provider is treated as
+        # absent rather than offered and then failing at the callback.
+        oauth_service = OAuthService(auth) if auth.public_base_url else None
+        if oauth_service is not None and not oauth_service.configured_providers():
+            # Construction owns an httpx pool. A canonical base URL without a
+            # complete provider is valid configuration, but discarding the
+            # unusable service must not discard its open sockets with it.
+            oauth_service.close()
+            oauth_service = None
+        app.state.auth_runtime = AuthRuntime(
+            settings=auth,
+            store=auth_store,
+            sessions=SessionService(auth),
+            totp=TotpService(auth.totp_encryption_keys),
+            passwords=PasswordService(max_concurrency=auth.argon2_max_concurrency),
+            limiter_account=LoginRateLimiter(
+                max_failures=auth.login_rate_limit_account_attempts,
+                window_s=auth.login_rate_limit_window_s,
+            ),
+            limiter_source=LoginRateLimiter(
+                max_failures=auth.login_rate_limit_source_attempts,
+                window_s=auth.login_rate_limit_window_s,
+            ),
+            limiter_public_auth=RequestRateLimiter(
+                max_requests=auth.public_auth_max_per_ip_per_hour,
+                window_s=3600,
+            ),
+            limiter_public_auth_global=RequestRateLimiter(
+                max_requests=auth.public_auth_max_per_hour,
+                window_s=3600,
+                max_keys=1,
+            ),
+            limiter_access_requests=RequestRateLimiter(
+                max_requests=auth.access_request_max_per_ip_per_hour,
+                window_s=3600,
+            ),
+            limiter_access_requests_global=RequestRateLimiter(
+                max_requests=auth.access_request_max_per_hour,
+                window_s=3600,
+                # One global counter, so a small map is the whole map.
+                max_keys=1,
+            ),
+            limiter_invite_mint=RequestRateLimiter(
+                max_requests=auth.invite_mint_max_per_address_per_hour,
+                window_s=3600,
+            ),
+            limiter_invite_mint_global=RequestRateLimiter(
+                max_requests=auth.invite_mint_max_per_hour,
+                window_s=3600,
+                max_keys=1,
+            ),
+            oauth=oauth_service,
+            invitations=build_invitation_delivery(mail or MailSettings()),
+        )
+        app.add_middleware(
+            OriginGuardMiddleware,
+            public_base_url=(
+                str(auth.public_base_url) if auth.public_base_url else None
+            ),
+        )
+        app.include_router(auth_router)
+        app.include_router(admin_router)
+
+    # require_session FIRST, then the maintenance lease (§4.1 ordering): an
+    # unauthenticated mutating request must be 401'd before it takes a shared
+    # lease. In `disabled` mode require_session is a no-op pass-through, so
+    # this list is behaviourally identical to today until the flag flips.
+    # require_session also stashes the resolved identity on request.state, which
+    # the per-route require_project guard and the project loaders read to
+    # enforce ownership without re-resolving the session.
+    protected = [
+        Depends(require_session),
+        Depends(require_shared_maintenance_lease),
+    ]
+    # Wholly project-scoped routers (every route carries {project_id}): the
+    # ownership gate rides at router level. read/write is the same owner-only
+    # rule today (§5.1), so one guard covers both.
+    project_scoped = protected + [Depends(require_project("write"))]
+    # Indirect-resource routers resolve the resource → its project → owner.
+    workflow_run_scoped = protected + [Depends(require_workflow_run_owner)]
+    run_scoped = protected + [Depends(require_run_owner)]
+    incident_scoped = protected + [Depends(require_incident_owner)]
+    # /system/* reads are admin-only (system_admin); each mutation additionally
+    # carries the named system_admin_recent dependency at route level. The
+    # mode-aware base gate passes through in disabled mode (legacy) and requires
+    # a confirmed admin once auth is on — always mounted, so it must not 401 a
+    # disabled-mode deployment.
+    system_protected = [
+        Depends(require_admin_gate),
+        Depends(require_shared_maintenance_lease),
+    ]
+    # projects_router is MIXED (GET /projects is authenticated-not-owned); its
+    # {project_id} routes attach require_project per-route in the decorator.
+    app.include_router(workflow_router, dependencies=project_scoped)
+    app.include_router(workflow_runs_router, dependencies=workflow_run_scoped)
     app.include_router(health_router)
-    app.include_router(projects_router)
-    app.include_router(regions_router)
-    app.include_router(project_regions_router)
-    app.include_router(run_incidents_router)
-    app.include_router(project_incidents_router)
-    app.include_router(incidents_router)
-    app.include_router(catalog_router)
-    app.include_router(config_router)
-    app.include_router(gtfs_router)
-    app.include_router(uploads_router)
-    app.include_router(indicators_router)
-    app.include_router(indicator_results_router)
-    app.include_router(assets_router)
-    app.include_router(analysis_router)
-    app.include_router(layers_router)
-    app.include_router(system_router)
+    # Bare, like health_router: the catalog is public, so an app-level auth
+    # dependency here would gate the one surface a logged-out visitor is meant
+    # to reach. The instantiate route carries its own `require_session` in the
+    # decorator rather than inheriting one from the mount.
+    app.include_router(templates_router)
+    app.include_router(projects_router, dependencies=protected)
+    # NOT project_scoped: the operation outlives the project, so there is no
+    # owner row left to resolve. `requested_by` on the ledger is the check.
+    app.include_router(project_deletions_router, dependencies=protected)
+    app.include_router(regions_router, dependencies=protected)
+    app.include_router(project_regions_router, dependencies=project_scoped)
+    app.include_router(run_incidents_router, dependencies=run_scoped)
+    app.include_router(project_incidents_router, dependencies=project_scoped)
+    app.include_router(incidents_router, dependencies=incident_scoped)
+    app.include_router(catalog_router, dependencies=protected)
+    app.include_router(config_router, dependencies=protected)
+    app.include_router(gtfs_router, dependencies=protected)
+    app.include_router(uploads_router, dependencies=protected)
+    app.include_router(indicators_router, dependencies=project_scoped)
+    app.include_router(indicator_results_router, dependencies=project_scoped)
+    app.include_router(assets_router, dependencies=project_scoped)
+    app.include_router(analysis_router, dependencies=project_scoped)
+    app.include_router(layers_router, dependencies=project_scoped)
+    app.include_router(system_router, dependencies=system_protected)
 
     # KEEP LAST among normal routes. Any router included below this point would be
     # shadowed by the catch-all, which matches every unclaimed /api path.
@@ -490,8 +652,76 @@ def create_app_from_deployment(
                 "readable index.html. Expected the adapter-static build output; "
                 "run `npm run build` in svelte/ or correct the path."
             )
+    # ---- Multi-user auth startup invariants (21_MULTI_USER.md §4.0) -----
+    #
+    # The symmetric sentinel check runs in EVERY mode — `disabled` after the
+    # cutover must refuse just as `enforced` before it does — and the
+    # cross-field requirements (secret ≥32 bytes, TOTP key ring) are
+    # startup failures, not silent downgrades.
+    auth_settings = deployment.auth
+    check_startup_invariants(auth_settings)
+    validate_auth_deployment(auth_settings, deployment.mail)
+    if auth_settings.mode != "disabled":
+        if (
+            auth_settings.secret_key is None
+            or len(auth_settings.secret_key.encode("utf-8")) < 32
+        ):
+            raise ValueError(
+                "GHSCI_AUTH__SECRET_KEY must be set (>=32 bytes) whenever "
+                "GHSCI_AUTH__MODE is not 'disabled'. Generate one with: "
+                'python -c "import secrets;print(secrets.token_urlsafe(48))"'
+            )
+        if auth_settings.totp_encryption_keys is None:
+            raise ValueError(
+                "GHSCI_AUTH__TOTP_ENCRYPTION_KEYS must be set whenever "
+                "GHSCI_AUTH__MODE is not 'disabled' (format: "
+                "'v1:<urlsafe-b64 32-byte key>[,older...]'). Generate one "
+                'with: python -c "import base64,secrets;'
+                "print('v1:'+base64.urlsafe_b64encode(secrets.token_bytes(32))"
+                '.decode())"'
+            )
+
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
+    auth_store = manager.open_auth_store() if auth_settings.mode != "disabled" else None
+    if auth_store is not None and auth_settings.mode == "enforced":
+        # Sentinel present + no database marker = a restored pre-activation
+        # backup; fail closed with the repair instruction (§4.0).
+        with auth_store.repository() as _auth_repo:
+            check_store_marker(auth_settings, _auth_repo)
+
+    def _sweep_auth_store(store: Any) -> None:
+        from datetime import timedelta
+
+        from ghsci.auth.sessions import utcnow
+
+        now = utcnow()
+        with store.repository() as repo:
+            removed = repo.sweep_expired(now)
+            # Handled access requests age out; PENDING ones never do — an
+            # unanswered request is the queue, not litter.
+            retired = repo.sweep_access_requests(
+                handled_before=now
+                - timedelta(days=deployment.auth.access_request_retention_days)
+            )
+            # Unaccepted and long expired. Accepted rows stay — they record who
+            # vouched for whom.
+            collected = repo.sweep_invites(
+                expired_before=now
+                - timedelta(days=deployment.auth.invite_retention_days)
+            )
+        if retired:
+            logging.getLogger("ghsci.auth").info(
+                "auth sweep retired %d handled access request(s)", retired
+            )
+        if collected:
+            logging.getLogger("ghsci.auth").info(
+                "auth sweep collected %d expired invite(s)", collected
+            )
+        if removed:
+            logging.getLogger("ghsci.auth").info(
+                "auth sweep removed %d expired records", removed
+            )
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -501,6 +731,7 @@ def create_app_from_deployment(
             """Periodic safety sweep; callbacks remain the fast path."""
 
             next_cache_maintenance = asyncio.get_running_loop().time() + 900.0
+            next_session_sweep = asyncio.get_running_loop().time() + 900.0
             while not stop_reconciliation.is_set():
                 try:
                     await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
@@ -539,11 +770,92 @@ def create_app_from_deployment(
                             next_cache_maintenance = (
                                 asyncio.get_running_loop().time() + 900.0
                             )
+                    if (
+                        auth_store is not None
+                        and asyncio.get_running_loop().time() >= next_session_sweep
+                    ):
+                        # Expired sessions, consumed OAuth transactions and
+                        # spent invite flows accumulate forever otherwise:
+                        # nothing else deletes them, and every one of them is a
+                        # row that once carried a credential fingerprint.
+                        # Expiry is enforced on read, so this is hygiene rather
+                        # than a security control — hence fail-open, on the
+                        # same loop, in a thread (the store is sync).
+                        try:
+                            await asyncio.to_thread(_sweep_auth_store, auth_store)
+                        except Exception:  # noqa: BLE001 - hygiene is fail-open
+                            logging.getLogger("ghsci.auth").exception(
+                                "periodic auth session sweep failed"
+                            )
+                        finally:
+                            next_session_sweep = (
+                                asyncio.get_running_loop().time() + 900.0
+                            )
+
+        async def _reconcile_deletions() -> None:
+            """Durable deletion, on its own task rather than the workflow loop.
+
+            A multi-gigabyte ``rmtree`` inside ``_reconcile_workflows`` would
+            delay workflow recovery and every slow-lane task queued behind it,
+            so this is a sibling task under the same ``TaskGroup`` — still no
+            new scheduler.
+
+            One durable stage per pass, under a **shared** maintenance lease so
+            an exclusive operation (a factory reset) drains it rather than
+            racing it. The claim is released every pass, so a crash leaves work
+            claimable by the next boot instead of held by a dead process.
+            """
+
+            reconciler = getattr(_app.state, "deletion_reconciler", None)
+            if reconciler is None:  # a backend without a deletion ledger
+                return
+            try:
+                recovered = await asyncio.to_thread(reconciler.on_startup)
+                if recovered:
+                    logging.getLogger("ghsci.deletion").info(
+                        "released %d deletion claim(s) from a previous boot",
+                        recovered,
+                    )
+            except Exception:  # noqa: BLE001 - recovery must not stop the task
+                logging.getLogger("ghsci.deletion").exception(
+                    "startup deletion claim recovery failed"
+                )
+            while not stop_reconciliation.is_set():
+                try:
+                    await asyncio.wait_for(stop_reconciliation.wait(), timeout=2.0)
+                except TimeoutError:
+                    coordinator = getattr(_app.state, "maintenance", None)
+                    try:
+                        if coordinator is None:
+                            await asyncio.to_thread(reconciler.run_once)
+                        else:
+                            async with coordinator.shared():
+                                await asyncio.to_thread(reconciler.run_once)
+                    except MaintenanceInProgressError:
+                        # A reset or deploy owns the box. Skip this pass; the
+                        # ledger is durable and the next one picks it up.
+                        continue
+                    except Exception:
+                        # Deletion is durable and retried from the ledger. A
+                        # transient failure is recorded there and must not tear
+                        # down the API process.
+                        logging.getLogger("ghsci.deletion").exception(
+                            "deletion reconciliation pass failed"
+                        )
 
         try:
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(
                     _reconcile_workflows(), name="workflow-reconciliation"
+                )
+                tasks.create_task(
+                    _reconcile_deletions(), name="deletion-reconciliation"
+                )
+                # Third child, same shape: it races `stop_reconciliation` rather
+                # than parking on its request event, because TaskGroup.__aexit__
+                # awaits children and a task blocked forever would hang shutdown.
+                tasks.create_task(
+                    sweep_forever(_app, stop_reconciliation), name="usage-sweep"
                 )
                 try:
                     yield
@@ -560,9 +872,19 @@ def create_app_from_deployment(
             from ghsci.cache import close_cache_services
 
             close_cache_services()
+            auth_runtime = getattr(_app.state, "auth_runtime", None)
+            oauth = getattr(auth_runtime, "oauth", None)
+            if oauth is not None:
+                try:
+                    oauth.close()
+                except Exception:  # noqa: BLE001 - continue closing local stores
+                    logging.getLogger("ghsci.auth").exception(
+                        "failed to close OAuth HTTP client"
+                    )
             control = getattr(_app.state, "control_plane", None)
             if control is not None:
                 control.close()
+            manager.close_auth_store()
             close = getattr(backend, "close", None)
             if callable(close):
                 close()
@@ -572,8 +894,6 @@ def create_app_from_deployment(
     # local single-tenant dev box (the v1 model), but surface it so it isn't
     # silently shipped to a networked deployment.
     if "*" in cors_settings.allow_origins:
-        import logging
-
         logging.getLogger("ghsci.api").warning(
             "CORS allow_origins includes '*' — any origin can call the API. "
             "Set DeploymentConfig.cors.allow_origins explicitly for any "
@@ -587,7 +907,6 @@ def create_app_from_deployment(
         backend,
         cors=cors_settings,
         reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
-        seed_builtin_examples=deployment.executor.seed_builtin_examples,
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
         db_max_pending_requests=deployment.server.db_max_pending_requests,
         db_admission_timeout_s=deployment.server.db_admission_timeout_s,
@@ -595,6 +914,9 @@ def create_app_from_deployment(
         admission_marker_path=deployment.executor.admission_marker_path,
         frontend_dir=frontend_dir,
         enable_docs=deployment.server.enable_docs,
+        auth=auth_settings,
+        auth_store=auth_store,
+        mail=deployment.mail,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
@@ -652,13 +974,6 @@ def create_app_from_deployment(
             logging.getLogger("ghsci.cache").exception(
                 "startup cache retention failed; continuing without pruning"
             )
-    if deployment.executor.seed_builtin_examples:
-        from ghsci.api.builtin_examples import reconcile_builtin_examples
-
-        # Second pass, with provenance: wipe a fixture's materialized data when
-        # its current build's pinned snapshot no longer matches the frozen
-        # definition. Idempotent over the draft-healing pass above.
-        reconcile_builtin_examples(backend, control_plane)
     # One id per process, so recovery can tell attempts abandoned by a dead
     # process from ones this process is still running.
     app.state.process_boot_id = str(uuid4())
@@ -668,6 +983,18 @@ def create_app_from_deployment(
         phase = control_plane.workflow.get_phase(phase_run_id)
         if phase is not None:
             app.state.workflow_engine.advance(phase.workflow_run_id)
+
+    def _apply_capacity_available() -> bool:
+        """Whether another apply worker fits under ``max_concurrent_applies``.
+
+        The engine calls this before promoting a phase; a False leaves the
+        phase queued for the next reconciliation sweep. Deliberately reads the
+        supervisor rather than counting ``running`` phase rows: the memory
+        belongs to the subprocess, and an in-process phase (tests, dev) costs
+        none of it.
+        """
+        live: int = app.state.worker_supervisor.live_count()
+        return live < deployment.executor.max_concurrent_applies
 
     # Both phases are wired, so a `required` workflow runs the whole chain
     # server-side. The callables are placeholders for the registry's own
@@ -809,18 +1136,21 @@ def create_app_from_deployment(
                     workflows=control_plane.workflow,
                     plane_incidents=control_plane.incident,
                     on_phase_terminal=_advance,
+                    isolation=control_plane.isolation,
                 ),
                 "indicator_computation": indicator_thunks(
                     workflows=control_plane.workflow,
                     phase_outputs=control_plane.phase_output,
                     plane_incidents=control_plane.incident,
                     on_phase_terminal=_advance,
+                    isolation=control_plane.isolation,
                 ),
             },
         ),
         boot_id=app.state.process_boot_id,
         outputs=control_plane.phase_output,
         publish=_publish_phase,
+        admit=_apply_capacity_available,
     )
 
     def _project_db_owned_elsewhere(project_id: str) -> bool:
@@ -847,6 +1177,38 @@ def create_app_from_deployment(
         publisher=publisher,
         boot_id=app.state.process_boot_id,
         is_project_busy=_project_db_owned_elsewhere,
+    )
+    # Durable project deletion. The service is also the route's front door, so
+    # an HTTP DELETE and the offline cleanup command drive the same stage
+    # engine — one returning 202, the other running it to completion.
+    app.state.deletion_service = ProjectDeletionService(
+        backend=backend,
+        control_plane=control_plane,
+        boot_id=app.state.process_boot_id,
+    )
+    # Account deletion delegates project work to the service above rather than
+    # reimplementing a stage order that is already load-bearing.
+    app.state.account_deletion_service = (
+        AccountDeletionService(
+            backend=backend,
+            control_plane=control_plane,
+            auth_store=auth_store,
+            deployment=deployment,
+            projects=app.state.deletion_service,
+            boot_id=app.state.process_boot_id,
+        )
+        if auth_store is not None
+        else None
+    )
+    # ONE runner, two operation kinds. PR 4 extends it rather than forking a
+    # second lifespan task: one claim, backoff and stale-recovery
+    # implementation instead of two near-identical ones across two databases.
+    app.state.deletion_reconciler = DeletionReconciler(
+        projects=app.state.deletion_service,
+        ledger=control_plane.project_deletion,
+        boot_id=app.state.process_boot_id,
+        accounts=app.state.account_deletion_service,
+        auth_store=auth_store,
     )
     _warn_about_foreign_project_leases(app, deployment, control_plane)
     # Deployment preflight: never resume a pinned workflow with a different

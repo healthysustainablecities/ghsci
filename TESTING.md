@@ -21,10 +21,13 @@ you would be waiting before you saw anything. The URL is much easier.
 Three things to know, because not knowing them turns a normal experience into a bug
 report:
 
-- **There is no login, and everyone shares one workspace.** You can see, edit and
+- **There is no login yet, and everyone shares one workspace.** You can see, edit and
   delete everyone else's projects, and they can do the same to yours. Name anything
   you create `beta-<your initials>-<city>` so we can tell whose is whose. Please do not
   pass the URL on — the invitation list is the only access control there is.
+  Accounts are built and will be switched on for this instance during a short
+  maintenance window (`docs/DEPLOY.md`); you will get an invite link by email,
+  and from then on you will see only your own projects.
 - **Do not upload sensitive or unpublished data.** Anyone who can reach the URL can
   read it. Treat everything on this instance as disposable and public — we will wipe
   it after the beta.

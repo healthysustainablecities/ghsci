@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
+	import { SelectField } from '$lib/components/ui/select';
 
 	export type GtfsSourceMode = 'upload' | 'fetch';
 
@@ -11,16 +10,11 @@
 		value: GtfsSourceMode;
 		onchange: (value: GtfsSourceMode) => void;
 	} = $props();
+
+	const MODES = [
+		{ value: 'fetch', label: 'Find verified feed for my region' },
+		{ value: 'upload', label: 'Upload GTFS .zip feed' }
+	] as const satisfies readonly { value: GtfsSourceMode; label: string }[];
 </script>
 
-<div class="space-y-2">
-	<Label for="gtfs-mode">Source</Label>
-	<Select
-		id="gtfs-mode"
-		{value}
-		onchange={(e) => onchange(e.currentTarget.value as GtfsSourceMode)}
-	>
-		<option value="fetch">Find verified feed for my region</option>
-		<option value="upload">Upload GTFS .zip feed</option>
-	</Select>
-</div>
+<SelectField id="gtfs-mode" label="Source" {value} options={MODES} onvalue={onchange} />

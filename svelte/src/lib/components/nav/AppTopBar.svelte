@@ -16,12 +16,13 @@
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '$lib/api/workflow';
 	import HelpMenu from '$lib/components/nav/HelpMenu.svelte';
+	import AccountMenu from '$lib/components/nav/AccountMenu.svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { projectPath, projectRouteOf } from '$lib/nav/paths';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
 	import { workflowActivity } from '$lib/workflow/activity.svelte';
-	import { ChevronDown, FolderOpen, Plus, Settings, SlidersHorizontal, X } from '@lucide/svelte';
+	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { DropdownMenu } from 'bits-ui';
 
@@ -98,7 +99,10 @@
 	);
 </script>
 
-<header class="bg-background flex h-12 shrink-0 items-center gap-4 border-b px-4">
+<!-- A surface, not the canvas: on `bg-background` the bar was the exact colour of
+	 the page behind it and only its bottom border proved it existed. `bg-card`
+	 makes it chrome that sits above the content, in both themes. -->
+<header class="bg-card flex h-12 shrink-0 items-center gap-4 border-b px-4">
 	<a href="/" class="text-foreground shrink-0 text-sm font-black tracking-tight">GHSCI</a>
 
 	{#if projectStore.id}
@@ -110,14 +114,14 @@
 				<a
 					href={projectPath(projectStore.id)}
 					aria-current={onOverview ? 'page' : undefined}
-					class="text-foreground hover:bg-muted focus-visible:ring-ring/50 max-w-[14rem] truncate rounded-md px-2 py-1 text-sm font-medium outline-none focus-visible:ring-2"
+					class="text-foreground hover:bg-accent focus-visible:ring-ring/50 max-w-[14rem] truncate rounded-md px-2 py-1 text-sm font-medium outline-none focus-visible:ring-2"
 				>
 					{projectStore.config.name || 'Unnamed Project'}
 				</a>
 				<DropdownMenu.Trigger
 					aria-label="Switch project"
 					title="Switch project"
-					class="text-muted-foreground hover:bg-muted hover:text-foreground data-[state=open]:bg-muted focus-visible:ring-ring/50 inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+					class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring/50 inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
 				>
 					<ChevronDown class="size-3.5" />
 				</DropdownMenu.Trigger>
@@ -140,19 +144,16 @@
 						</DropdownMenu.Item>
 					{/each}
 					<DropdownMenu.Separator class="bg-border my-1 h-px" />
+					<!-- One entry, because there is one destination. "Switch project…"
+						 and "New project…" were two labels for the same screen back when
+						 that screen had a tab each; the picker carries projects, the
+						 template catalog and the blank-project form together now. -->
 					<DropdownMenu.Item
 						onSelect={() => goto('/?projects')}
 						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 					>
 						<FolderOpen class="size-3.5" />
-						<span>Switch project…</span>
-					</DropdownMenu.Item>
-					<DropdownMenu.Item
-						onSelect={() => goto('/?new-project')}
-						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-					>
-						<Plus class="size-3.5" />
-						<span>New project…</span>
+						<span>All projects…</span>
 					</DropdownMenu.Item>
 					<DropdownMenu.Separator class="bg-border my-1 h-px" />
 					<DropdownMenu.Item
@@ -200,20 +201,24 @@
 					'inline-flex size-7 items-center justify-center rounded-md',
 					page.url.pathname.startsWith(projectPath(projectStore.id, 'settings'))
 						? 'bg-primary text-primary-foreground'
-						: 'text-muted-foreground hover:bg-muted hover:text-foreground'
+						: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
 				)}
 			>
 				<Settings class="size-4" />
 			</a>
-			<a
-				href="/preferences"
-				aria-label="Preferences"
-				title="Preferences"
-				class="text-muted-foreground hover:bg-muted hover:text-foreground inline-flex size-7 items-center justify-center rounded-md"
-			>
-				<SlidersHorizontal class="size-4" />
-			</a>
 		{/if}
+		<!-- Outside the project guard: preferences are app/device settings (theme,
+			 map display), so they must stay reachable with no project open — in a
+			 disabled-auth deployment this is the only route to the theme switcher. -->
+		<a
+			href="/preferences"
+			aria-label="Preferences"
+			title="Preferences"
+			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex size-7 items-center justify-center rounded-md"
+		>
+			<SlidersHorizontal class="size-4" />
+		</a>
 		<HelpMenu />
+		<AccountMenu />
 	</div>
 </header>

@@ -466,3 +466,198 @@ It excludes the live server by MainPID (not merely by pattern) and refuses while
 since that deploy's smoke server is not an orphan. Observed once at 23 strays holding 9 GiB of deleted releases,
 caused by a missing `exec` in `release.sh` — fixed there, so this is now a safety net rather than routine
 maintenance.
+
+## Multi-user cutover (`disabled` → `enforced`)
+
+`21_MULTI_USER.md`. Every release through this one deploys **dark**: the code
+is present, `GHSCI_AUTH__MODE=disabled`, behaviour unchanged. Enforcement is a
+separate, deliberate operation with a maintenance window — not a config flip.
+
+**Why it cannot be a config flip.** Between "the auth code is deployed" and
+"auth is safe to enforce" sit conditions no environment variable can check: are
+all projects owned, does every owner id resolve to a real account, has the
+uploads cutover run, is there an administrator who can actually get in, is there
+a verified backup to go back to. `python -m ghsci.auth.activate` checks all of
+them, and is the **only** writer of the activation sentinel.
+
+### The sequence
+
+Run in one maintenance window, on the box, in this order.
+
+```bash
+# 1. Deploy the auth-capable release, still dark. Nothing changes for users.
+deploy/deploy.sh
+
+# 2. Rehearse first. Every check below runs against real data and writes nothing.
+sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.activate --dry-run
+
+# 3. Switch to bootstrap mode and restart. Project APIs now answer 503 —
+#    this is the maintenance window proper, keep it short.
+#    (GHSCI_AUTH__MODE=bootstrap in /opt/ghsci/.env, plus SECRET_KEY and
+#    TOTP_ENCRYPTION_KEYS — see .env.example for how to generate them.)
+sudo systemctl restart ghsci-api
+
+# 4. Mint the first administrator. Prints a one-time invite URL; no password
+#    ever touches the command line or the shell history.
+sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.bootstrap \
+    --email you@your-institution.example
+
+# 5. Open that URL in a browser: choose a password, then ENROLL TOTP and save
+#    the ten recovery codes. Do not skip this — an administrator without
+#    confirmed TOTP has no administrative privileges, by design.
+
+# 6. Invite everyone else from the admin page (or POST /api/v1/admin/invites).
+#    Delivery has two modes and `manual` is the default: the console shows the
+#    invite URL and you pass it on yourself. To send it instead, set in
+#    /opt/ghsci/.env and restart:
+#      GHSCI_MAIL__MODE=smtp
+#      GHSCI_MAIL__TRANSPORT=starttls   # or tls on port 465
+#      GHSCI_MAIL__HOST=smtp.your-institution.example
+#      GHSCI_MAIL__PORT=587
+#      GHSCI_MAIL__FROM_ADDRESS=no-reply@your-institution.example
+#      GHSCI_MAIL__USERNAME= / GHSCI_MAIL__PASSWORD=   # both, or neither
+#    PORT is required EXPLICITLY under smtp, default or not: `tls` wants 465
+#    and `starttls` 587, and inheriting the wrong half of that pair hangs until
+#    the timeout with nothing in the log to say why.
+#    GHSCI_AUTH__PUBLIC_BASE_URL must be set and HTTPS — the link is built from
+#    it, and non-loopback HTTP is refused at startup. A HALF-configured mail
+#    server fails startup on purpose: the alternative is discovering it at the
+#    moment somebody is invited, long after the deploy that broke it. The
+#    mirror image also fails: MODE=manual REJECTS transport/host/username/
+#    password rather than ignoring them, so a mail server configured under the
+#    wrong mode cannot sit there sending nothing.
+#
+#    USERNAME/PASSWORD belong in a systemd credential, not in .env:
+#      systemd-creds encrypt --name=ghsci-smtp - /etc/ghsci/smtp.cred
+#    then LoadCredentialEncrypted= in the unit and read it into the environment
+#    at start. The password is a pydantic SecretStr, so it cannot be printed by
+#    a startup diagnostic, and no API response carries mail configuration — but
+#    neither of those protects a world-readable .env. Whatever holds it must be
+#    owned by the service account and mode 0600, and it must never reach git.
+#
+#    Deliverability is the part that actually bites. Use a relay you are
+#    authorised to send as, and put `from_address` on a domain whose SPF (and
+#    DKIM, if the relay signs) authorises that relay — otherwise institutional
+#    filtering silently bins the message. There is NO bounce processing and
+#    there will not be: a message accepted by the relay and then discarded by
+#    the recipient's filter is indistinguishable from `relay_sent` — which is
+#    why the state is named for the relay and nothing here says "delivered".
+#    The one signal
+#    that does arrive is a hard rejection at RCPT TO, which the console shows
+#    as "the mail server rejected that address".
+#
+#    A failed send never costs the invite: the invitation exists, the outcome
+#    is recorded on its row, and the URL is still returned. Resend rotates the
+#    token in place (POST /api/v1/admin/invites/{id}/resend) — the old link
+#    dies at that moment, so tell anybody mid-signup to use the newest email.
+
+# 7. Assign every existing project to the confirmed administrator.
+sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.bootstrap \
+    --email you@your-institution.example --adopt-unowned
+
+# 8. Stop serving. The next two steps open the databases directly.
+touch /opt/ghsci/.apply-blocked      # admission barrier: refuse NEW applies
+#    ...wait for in-flight applies to drain...
+sudo systemctl stop ghsci-api
+
+# 9. Move uploads under per-user roots. Rehearse, read the report, then commit.
+sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.migrate_uploads --dry-run
+sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.migrate_uploads
+
+# 10. Take the pre-cutover backup and verify it.
+sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.backup
+sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.restore --list
+
+# 11. Arm the sentinel. Refuses unless every validation passes.
+sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.activate \
+    --backup /opt/ghsci/backups/auth/auth.sqlite.<stamp> \
+    --ownership-snapshot /opt/ghsci/backups/auth/ownership-precutover.json
+
+# 12. GHSCI_AUTH__MODE=enforced in /opt/ghsci/.env, then:
+rm -f /opt/ghsci/.apply-blocked
+sudo systemctl start ghsci-api
+sudo systemctl enable --now ghsci-auth-backup.timer
+```
+
+Then verify from a browser, signed in as a second, non-admin account: it sees
+zero projects, and a direct URL to somebody else's project returns **404**, not
+403 — the API never confirms that a project it will not show you exists.
+
+### What activation refuses, and why
+
+| Refusal | What it prevents |
+|---|---|
+| Anything still holds the lifecycle lock | Validating data an API or worker is concurrently rewriting |
+| A project database is leased | A worker mid-apply whose rows are not yet consistent |
+| A project has no owner | A project unreachable for everyone once enforcement starts |
+| An `owner_id` resolves to no account | The same, and unrepairable from inside the app |
+| Files remain in the flat uploads root | A project whose config names a file nobody can read |
+| No admin with **confirmed** TOTP | Every administrator locked out, permanently |
+| Missing/corrupt backup, or a manifest mismatch | No way back |
+
+Each one is a `FAIL` line in the report with the offending ids named; fix and
+re-run. Nothing is written until all of them pass.
+
+### Backups
+
+`ghsci-auth-backup.timer` runs hourly and archives **two** databases:
+`auth.sqlite` and `global.sqlite`. The second is not optional — it holds the
+legacy upload mapping catalog, which is the only record that can decide whether
+a path referenced by a historical snapshot belongs to the person asking for it.
+Restore identity without it and those snapshots are either unreadable or, worse,
+resolvable by the wrong user.
+
+Snapshots are taken with SQLite's online-backup API (no downtime), verified with
+`integrity_check` **before** they are given their final name, and written `0600`
+into a `0700` directory outside `data_dir` — a backup contains every password
+hash and session fingerprint in the deployment.
+
+```bash
+python -m ghsci.auth.restore --list          # complete generations, newest first
+python -m ghsci.auth.restore --stamp <stamp> # API and workers must be stopped
+```
+
+**Restoring by copying the files back is not supported.** The command does two
+things a copy cannot: it bumps the session generation, so every cookie issued
+after the backup was taken stops working — those are precisely the sessions of
+users who may have been disabled since — and it re-mirrors the activation marker
+from the sentinel, without which an activated box comes back refusing to serve.
+
+### Rollback
+
+After activation, `switch.sh` **refuses** any release whose manifest does not
+declare `supports_auth_enforcement`. A pre-auth build would serve every project
+in the deployment to anyone who can reach the host, and nothing in its own code
+would object. Roll back only to auth-capable releases.
+
+If you must go further back, that is the offline break-glass procedure and it
+starts by taking the box off the network:
+
+1. Deny all traffic at nginx (`return 444;` in the server block) and reload.
+2. Stop `ghsci-api`.
+3. Take a backup you have verified (`ghsci.auth.backup`, then `--list`).
+4. Remove the sentinel (`/opt/ghsci/.auth-enforced`) — this is the one supported
+   reason to touch it by hand, and it re-exposes every project.
+5. Switch to the older release, set `GHSCI_AUTH__MODE=disabled`, start the API.
+6. Restore nginx **only** once you have confirmed the host is not publicly
+   reachable, or that unauthenticated access is acceptable for its audience.
+
+## Operating envelope and tuning (multi-user)
+
+`21_MULTI_USER.md` §8.4. The API runs **one** uvicorn worker and one
+process-wide DuckDB serializer, so these are the knobs that matter once more
+than one person is using the box.
+
+| Setting | Default | Multi-user guidance |
+|---|---|---|
+| `GHSCI_SERVER__DB_MAX_PENDING_REQUESTS` | `16` | Raise to 32–48. An admission bound, not a resource bound — this is the one beta testers hit first. |
+| `GHSCI_SERVER__DB_MAX_CONCURRENT_EXECUTION` | `8` | Raise to 12–16; must stay ≤ pending. A thread cap, not the serializer. |
+| `GHSCI_SERVER__DB_ADMISSION_TIMEOUT_S` | `2.0` | Raise to 4–5. A slow layers-manifest build legitimately exceeds two seconds. |
+| `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `1` | Leave at 1. Peak memory is `concurrent applies × indicator_workers`. |
+| `GHSCI_EXECUTOR__MAX_CONCURRENT_APPLIES` | `3` | The memory ceiling. Each apply peaks near 4 GB; over the cap a phase queues rather than failing. |
+
+**Honest envelope:** 5–20 registered users is fine; **5–10 simultaneously
+active** (browsing results, editing config) is the comfort zone with the
+settings above; **2–3 simultaneous applies** is the ceiling and it is
+memory-bound. A user mid-apply loses Explore for *that* project for roughly
+fifteen minutes — the UI shows a "building" state for exactly this.

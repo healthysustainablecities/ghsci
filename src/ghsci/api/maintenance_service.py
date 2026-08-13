@@ -26,6 +26,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
@@ -33,6 +34,7 @@ from ghsci.api.errors import MaintenanceCleanupError, MaintenanceSafetyError
 from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.uploads import user_uploads_root
 
 _log = logging.getLogger("ghsci.api.maintenance")
 
@@ -270,6 +272,58 @@ def build_reset_manifest(
     return targets
 
 
+def remove_user_uploads_root(deployment: DeploymentConfig, owner_id: str) -> list[str]:
+    """Delete exactly ``<uploads_root>/u/<uuid>``. Returns problems, never raises.
+
+    Every guard here exists because the failure mode is deleting somebody
+    else's files, or everybody's:
+
+    * ``uploads_dir is None`` → nothing to remove. ``user_uploads_root(None, …)``
+      raises rather than guessing, so this is checked first.
+    * **A falsy ``owner_id`` is a hard refusal.** ``user_uploads_root(dir, None)``
+      returns the FLAT root — the shared pre-cutover directory holding every
+      user's files. A None slipping through would delete all of them.
+    * The id must parse as a UUID, so a traversal fragment cannot become a
+      path component.
+    * Canonical containment is PROVEN after resolution, not assumed from
+      construction, because a symlink can move a resolved path elsewhere.
+
+    ``validate_reset_manifest`` is deliberately NOT reused: it validates the
+    deployment's configured ROOTS by key, and this is a per-user subdirectory
+    of one of them. Its primitives are — ``_protected_anchors`` and
+    ``_strict_remove`` — plus the containment check neither makes, since
+    ``_protected_anchors`` does not include ``uploads_dir``.
+    """
+
+    if not owner_id:
+        # Not a guard against a typo — against the flat root.
+        return ["refused: remove_user_uploads_root requires an owner id"]
+    try:
+        UUID(owner_id)
+    except ValueError:
+        return [f"refused: owner id {owner_id!r} is not a UUID"]
+    uploads_dir = deployment.storage.uploads_dir
+    if uploads_dir is None:
+        return []
+
+    uploads_root = Path(uploads_dir).resolve()
+    target = user_uploads_root(uploads_dir, owner_id)
+    if not target.exists():
+        return []
+    if target.is_symlink():
+        # Removing the link would be right; following it would delete whatever
+        # it points at. Refuse and let an operator look.
+        return [f"refused: {target} is a symlink"]
+    resolved = target.resolve()
+    # Containment PROVEN after resolution: construction says nothing about
+    # where a symlinked component actually lands.
+    if resolved == uploads_root or not _is_ancestor(uploads_root, resolved):
+        return [f"refused: {resolved} is not inside the uploads root"]
+    if resolved in _protected_anchors(deployment):
+        return [f"refused: {resolved} is a protected anchor"]
+    return _strict_remove(resolved, "directory")
+
+
 def _is_ancestor(a: Path, b: Path) -> bool:
     """True if ``a`` is a strict ancestor of ``b`` (``b`` lives under ``a``)."""
     if a == b:
@@ -432,10 +486,15 @@ def remove_offline_targets(
 # ---- Storage usage --------------------------------------------------
 
 
-def _dir_size(path: Path) -> int:
+def dir_size(path: Path) -> int:
     """Total size in bytes of ``path`` (a file or directory tree). Missing paths and
     unreadable entries contribute 0 — sizing is best-effort and must never raise (it
-    powers a GET). Symlinks are not followed (avoid double counting / escaping)."""
+    powers a GET). Symlinks are not followed (avoid double counting / escaping).
+
+    Two callers: ``storage_usage`` below, and the administration console's
+    per-account sweep in ``api.admin_usage``. Public for the second one — an
+    underscore-private name imported across modules is a worse signal than a
+    plain one."""
     if not path.exists():
         return 0
     if path.is_file():
@@ -451,6 +510,29 @@ def _dir_size(path: Path) -> int:
         except OSError:
             continue
     return total
+
+
+def overlapping_roots(labelled: list[tuple[str, Path]]) -> list[tuple[str, str]]:
+    """Which of these roots contain one another, as label pairs.
+
+    Extracted so the deployment-wide report and the per-account sweep share ONE
+    rule: overlapping roots make any sum a double-count, and two surfaces
+    disagreeing about whether that has happened is worse than either answer.
+
+    Returns the pairs rather than a bool because ``storage_usage`` names them in
+    its warnings, and a caller that only needs the yes/no can take ``bool(...)``.
+    """
+
+    collisions: list[tuple[str, str]] = []
+    for index, (label_a, path_a) in enumerate(labelled):
+        for label_b, path_b in labelled[index + 1 :]:
+            if (
+                path_a == path_b
+                or _is_ancestor(path_a, path_b)
+                or _is_ancestor(path_b, path_a)
+            ):
+                collisions.append((label_a, label_b))
+    return collisions
 
 
 def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
@@ -469,7 +551,7 @@ def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
             StorageCategory(
                 key=target.key,
                 label=_CATEGORY_LABELS.get(target.key, target.key),
-                bytes=_dir_size(target.path),
+                bytes=dir_size(target.path),
                 cleanup_actions=sorted(target.cleanup_actions),
                 factory_reset_effect=target.online_action,
                 offline_reset_effect=target.offline_action,
@@ -477,14 +559,9 @@ def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
         )
         resolved.append((target.key, target.path.resolve(strict=False)))
 
-    warnings: list[str] = []
-    overlap = False
-    for i, (k1, p1) in enumerate(resolved):
-        for k2, p2 in resolved[i + 1 :]:
-            if p1 == p2 or _is_ancestor(p1, p2) or _is_ancestor(p2, p1):
-                overlap = True
-                warnings.append(f"configured storage paths overlap: {k1} and {k2}")
-    total = None if overlap else sum(c.bytes for c in categories)
+    collisions = overlapping_roots(resolved)
+    warnings = [f"configured storage paths overlap: {a} and {b}" for a, b in collisions]
+    total = None if collisions else sum(c.bytes for c in categories)
     return StorageUsage(categories=categories, total_bytes=total, warnings=warnings)
 
 

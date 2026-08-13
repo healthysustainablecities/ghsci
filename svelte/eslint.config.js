@@ -25,6 +25,13 @@ export default defineConfig(
 			// typescript-eslint strongly recommend that you do not use the no-undef lint rule on TypeScript projects.
 			// see: https://typescript-eslint.io/troubleshooting/faqs/eslint/#i-get-errors-from-the-no-undef-rule-about-global-variables-not-being-defined-even-though-there-are-no-typescript-errors
 			'no-undef': 'off',
+			// A leading underscore is the near-universal "deliberately unused"
+			// signal, and this codebase already writes it that way — the rule just
+			// never said so, which turned an intentional marker into an error.
+			// Argument position only: a parameter often has to exist to type the
+			// ones after it, or to type a mock's recorded calls. An unused LOCAL has
+			// no such excuse and stays an error.
+			'@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
 			// The app is served at the domain root (no base path — the SvelteKit BFF
 			// proxies /api), and the shadcn-svelte kit passes `href` through. resolve()
 			// adds friction here for no benefit, so disable the rule.

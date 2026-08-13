@@ -15,8 +15,8 @@ import pytest
 
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.settings.examples import (
-    LAS_PALMAS_EXAMPLE_CODENAME,
-    las_palmas_example_config,
+    LAS_PALMAS_CODENAME,
+    las_palmas_template,
 )
 from ghsci.settings.project_config import ProjectConfig
 
@@ -34,7 +34,7 @@ def test_example_config_carries_no_install_absolute_path() -> None:
 
     import ghsci
 
-    dump = json.dumps(las_palmas_example_config().model_dump(mode="json"))
+    dump = json.dumps(las_palmas_template().model_dump(mode="json"))
     install_root = str(Path(ghsci.__file__).resolve().parent)
     assert install_root not in dump
     assert (sysconfig.get_paths()["purelib"] or "site-packages") not in dump
@@ -43,7 +43,7 @@ def test_example_config_carries_no_install_absolute_path() -> None:
 
 @pytest.mark.unit
 def test_las_palmas_example_constructs_and_round_trips() -> None:
-    cfg = las_palmas_example_config()
+    cfg = las_palmas_template()
     # Re-validating the dumped form is exactly the apply/draft path; if the
     # example carried a removed field, extra="forbid" would raise here.
     dumped = cfg.model_dump(mode="json", by_alias=True)
@@ -54,8 +54,8 @@ def test_las_palmas_example_constructs_and_round_trips() -> None:
 def test_las_palmas_example_is_apply_ready() -> None:
     """The example keeps published non-OSM inputs and auto-fetches a complete
     provider PBF for the canonical network path."""
-    cfg = las_palmas_example_config()
-    assert cfg.codename == LAS_PALMAS_EXAMPLE_CODENAME
+    cfg = las_palmas_template()
+    assert cfg.codename == LAS_PALMAS_CODENAME
     # Exact legacy urban_study_region polygon, shipped as package data —
     # referenced by its STABLE locator, not the release-local absolute path
     # (an absolute path churns the config fingerprint every deploy → false
@@ -127,7 +127,7 @@ def test_example_assets_are_the_sandbox_allowlist() -> None:
     """
     from ghsci.bundled_data import example_asset_paths
 
-    cfg = las_palmas_example_config()
+    cfg = las_palmas_template()
     allowlist = example_asset_paths()
 
     def resolved(locator: str) -> Path:
@@ -145,7 +145,7 @@ def test_open_space_config_is_filter_only_not_taxonomy() -> None:
     """The dropped open_space *taxonomy/cascade* section (the fixed-legacy
     definition) must not return. The only open_space config is the operator-facing
     area filter — so the section, if present, carries nothing but ``threshold``."""
-    dumped = las_palmas_example_config().model_dump(mode="json", by_alias=True)
+    dumped = las_palmas_template().model_dump(mode="json", by_alias=True)
     # The filter section must be present and carry ONLY `threshold` (no taxonomy).
     assert dumped.get("open_space") == {
         "threshold": {"enabled": False, "value": None, "on_missing": "keep"}
@@ -156,5 +156,5 @@ def test_open_space_config_is_filter_only_not_taxonomy() -> None:
 
 @pytest.mark.unit
 def test_codename_override_is_honoured() -> None:
-    cfg = las_palmas_example_config(codename="custom-example")
+    cfg = las_palmas_template(codename="custom-example")
     assert cfg.codename == "custom-example"

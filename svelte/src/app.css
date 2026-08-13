@@ -15,33 +15,61 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
+	/* Steady-state fallback for the UA-painted chrome (canvas, scrollbars, native
+	   form controls). The theme store also sets `color-scheme` inline on <html>,
+	   which outranks this; these rules are the defense layer for any path that
+	   toggles the class without going through the store. */
+	color-scheme: light;
 	--radius: 0.625rem;
-	--background: oklch(1 0 0);
-	--foreground: oklch(0.145 0 0);
+
+	/* Light palette. Two things the stock shadcn light set gets wrong for an app
+	   like this, both measured:
+	   1. `background`, `card` and `popover` were all pure white — a 1.00 contrast
+	      ratio between the page and the things sitting on it. Every panel was
+	      held together by a 1.26:1 hairline, so the UI read as one flat sheet.
+	      Here the CANVAS is a light cool grey and SURFACES stay white, so cards,
+	      popovers and dialogs lift off the page the way they do in GitHub,
+	      Linear, Vercel and Stripe. The 1.07 canvas↔card ratio is deliberately
+	      subtle: it should register as depth, not as a grey box.
+	   2. `ring` was a light grey at 2.59:1, which FAILS WCAG 2.2 SC 1.4.11 (3:1
+	      for non-text UI) — the focus indicator was nearly invisible, and the
+	      inputs' `ring-ring/50` halo doubly so. It is now a real blue at 3.63:1,
+	      on the same hue as the `busy` status mark.
+	   Every grey also carries a trace of blue (chroma 0.003–0.016 around hue
+	   250-258). It is below the threshold where anyone would call it "blue", but
+	   it stops the neutrals reading as an untouched template, and it agrees with
+	   the app's own cool accents (the sky-blue AOI, the `busy` mark). */
+	--background: oklch(0.978 0.003 250);
+	--foreground: oklch(0.18 0.012 258);
 	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.145 0 0);
+	--card-foreground: oklch(0.18 0.012 258);
 	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(0.145 0 0);
-	--primary: oklch(0.205 0 0);
+	--popover-foreground: oklch(0.18 0.012 258);
+	--primary: oklch(0.22 0.014 258);
 	--primary-foreground: oklch(0.985 0 0);
-	--secondary: oklch(0.97 0 0);
-	--secondary-foreground: oklch(0.205 0 0);
-	--muted: oklch(0.97 0 0);
-	--muted-foreground: oklch(0.556 0 0);
-	--accent: oklch(0.97 0 0);
-	--accent-foreground: oklch(0.205 0 0);
-	--destructive: oklch(0.577 0.245 27.325);
-	--border: oklch(0.922 0 0);
-	--input: oklch(0.922 0 0);
-	--ring: oklch(0.708 0 0);
-	--sidebar: oklch(0.985 0 0);
-	--sidebar-foreground: oklch(0.145 0 0);
-	--sidebar-primary: oklch(0.205 0 0);
+	/* `muted` and `accent` carry different jobs and must not look alike: `muted` is
+	   a PASSIVE fill (table headers, badges, wells) and should stay quiet, while
+	   `accent` is HOVER and SELECTED and has to be unmistakable. They were 0.955
+	   and 0.948 — a 1.16 ratio against a white card, which is why pointing at a
+	   row barely registered. `accent` is now clearly darker (1.27). */
+	--secondary: oklch(0.958 0.005 255);
+	--secondary-foreground: oklch(0.22 0.014 258);
+	--muted: oklch(0.958 0.005 255);
+	--muted-foreground: oklch(0.508 0.016 257);
+	--accent: oklch(0.92 0.008 255);
+	--accent-foreground: oklch(0.22 0.014 258);
+	--destructive: oklch(0.55 0.22 27);
+	--border: oklch(0.903 0.005 255);
+	--input: oklch(0.878 0.007 255);
+	--ring: oklch(0.62 0.14 250);
+	--sidebar: oklch(0.965 0.004 252);
+	--sidebar-foreground: oklch(0.18 0.012 258);
+	--sidebar-primary: oklch(0.22 0.014 258);
 	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.97 0 0);
-	--sidebar-accent-foreground: oklch(0.205 0 0);
-	--sidebar-border: oklch(0.922 0 0);
-	--sidebar-ring: oklch(0.708 0 0);
+	--sidebar-accent: oklch(0.92 0.008 255);
+	--sidebar-accent-foreground: oklch(0.22 0.014 258);
+	--sidebar-border: oklch(0.903 0.005 255);
+	--sidebar-ring: oklch(0.62 0.14 250);
 
 	/* Status marks. One lightness, one chroma, three hues — so "up to date",
 	   "running" and "needs attention" carry equal visual weight. Hardcoded
@@ -52,12 +80,16 @@
 	--ok: oklch(0.62 0.15 152);
 	--busy: oklch(0.62 0.15 245);
 	--attention: oklch(0.62 0.15 78);
-	--ok-foreground: oklch(0.52 0.13 152);
-	--busy-foreground: oklch(0.52 0.13 245);
-	--attention-foreground: oklch(0.52 0.13 78);
+	/* Text weights: the amber sat at 4.4:1 on white once the canvas moved, so the
+	   whole trio is one step darker. Amber needs the extra step + a hue nudge
+	   toward brown — yellow is the one hue that can't be both saturated and legible. */
+	--ok-foreground: oklch(0.5 0.13 152);
+	--busy-foreground: oklch(0.5 0.13 245);
+	--attention-foreground: oklch(0.47 0.12 70);
 }
 
 .dark {
+	color-scheme: dark;
 	--background: oklch(0.145 0 0);
 	--foreground: oklch(0.985 0 0);
 	--card: oklch(0.205 0 0);
@@ -70,25 +102,32 @@
 	--secondary-foreground: oklch(0.985 0 0);
 	--muted: oklch(0.269 0 0);
 	--muted-foreground: oklch(0.708 0 0);
-	--accent: oklch(0.269 0 0);
+	/* Same split as the light theme: `accent` (hover/selected) has to be readable
+	   at a glance, `muted` (passive fills) must not compete. They were both 0.269,
+	   so a hovered row was a 1.19 whisper against the card. A dark ground needs a
+	   slightly wider step than a light one to feel equally definite. */
+	--accent: oklch(0.3 0 0);
 	--accent-foreground: oklch(0.985 0 0);
 	--destructive: oklch(0.704 0.191 22.216);
 	--border: oklch(1 0 0 / 10%);
 	--input: oklch(1 0 0 / 15%);
-	--ring: oklch(0.556 0 0);
+	/* Same blue as the light theme's ring (lighter, for a dark ground): a focus
+	   affordance that changes colour between themes reads as two products. The
+	   grey it replaces passed 1.4.11 at 3.79:1 but disappeared behind the
+	   `ring-ring/50` halo the inputs draw; this is 5.55:1. */
+	--ring: oklch(0.65 0.15 250);
 	--sidebar: oklch(0.205 0 0);
 	--sidebar-foreground: oklch(0.985 0 0);
 	--sidebar-primary: oklch(0.922 0 0);
 	--sidebar-primary-foreground: oklch(0.205 0 0);
-	--sidebar-accent: oklch(0.269 0 0);
+	--sidebar-accent: oklch(0.3 0 0);
 	--sidebar-accent-foreground: oklch(0.985 0 0);
 	--sidebar-border: oklch(1 0 0 / 10%);
-	--sidebar-ring: oklch(0.556 0 0);
+	--sidebar-ring: oklch(0.65 0.15 250);
 
-	/* The app ships dark (app.html sets class="dark" and there is no toggle), so
-	   these are the values that actually render. Marks lighten and desaturate for
-	   a dark ground exactly as --destructive already does; the -foreground pair
-	   goes one step lighter again for text, which needs more contrast than a dot. */
+	/* Marks lighten and desaturate for a dark ground exactly as --destructive
+	   already does; the -foreground pair goes one step lighter again for text,
+	   which needs more contrast than a dot. */
 	--ok: oklch(0.78 0.15 152);
 	--busy: oklch(0.78 0.15 245);
 	--attention: oklch(0.78 0.15 78);
@@ -98,6 +137,20 @@
 }
 
 @theme inline {
+	/* Elevation. Tailwind's stock shadows are diffuse mid-grey blurs designed to
+	   carry a card on their own. Ours don't have to: a card here already has a
+	   border AND sits on a canvas that is darker than it, so a big soft blur on
+	   top of that reads as smudge rather than lift — it says "floating" while the
+	   border says "flat outline", and the two cancel out.
+	   So: `sm`/`md` are tight and nearly opaque-free, just enough to seat a
+	   bordered card on the page, while `lg`/`xl` stay generous because the things
+	   that use them (popovers, dialogs, the map's floating controls) genuinely do
+	   float above everything. Cool near-black rather than pure black, to match
+	   the neutrals. */
+	--shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+	--shadow-md: 0 2px 6px -1px rgb(15 23 42 / 0.08), 0 1px 2px -1px rgb(15 23 42 / 0.04);
+	--shadow-lg: 0 8px 24px -6px rgb(15 23 42 / 0.12), 0 2px 6px -2px rgb(15 23 42 / 0.06);
+	--shadow-xl: 0 16px 40px -12px rgb(15 23 42 / 0.16), 0 4px 10px -4px rgb(15 23 42 / 0.08);
 	--radius-sm: calc(var(--radius) - 4px);
 	--radius-md: calc(var(--radius) - 2px);
 	--radius-lg: var(--radius);
@@ -147,6 +200,16 @@
 	}
 	body {
 		@apply bg-background text-foreground;
+	}
+	/* Windows Chrome/Edge/Firefox paint the <select> popup themselves, using the
+	   element's own background and colour. Ours is `bg-transparent` (or a 30%
+	   alpha in dark mode) over inherited foreground text, which lands as white on
+	   white and the options vanish. macOS draws the native AppKit popup and
+	   ignores CSS, which is why the bug is Windows-only. One rule for every
+	   native select beats a class on each of them. */
+	option,
+	optgroup {
+		@apply bg-popover text-popover-foreground;
 	}
 }
 

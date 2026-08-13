@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
+from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.body import JsonParseError
 from ghsci.api.dependencies import ReadableProjectBackendDep
 from ghsci.api.etag import etagged_json
@@ -68,7 +69,11 @@ async def preview(request: Request) -> dict[str, Any]:
     )
     deployment = getattr(request.app.state, "deployment", None)
     result = await run_in_threadpool(
-        preview_region, body, geocoder=geocoder, deployment=deployment
+        preview_region,
+        body,
+        geocoder=geocoder,
+        deployment=deployment,
+        owner_id=request_owner_id(request),
     )
     return result.model_dump(mode="json")
 

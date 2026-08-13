@@ -5,6 +5,1390 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Login",
+        "operationId": "login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Logout",
+        "description": "Idempotent (\u00a79.4): no valid session still answers 204 + a cleared\ncookie.",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Me",
+        "description": "The SPA's session probe \u2014 cheap, 401-never-redirect, and accepts a\n``pending_mfa`` session so a refresh mid-challenge can resume (\u00a79.4).",
+        "operationId": "me_api_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/invites/probe": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Probe Invite",
+        "description": "Validate a token (arriving from the URL fragment via POST \u2014 \u00a74.5) and\nset the one-time invite-flow cookie that later carries the association\ninto an OAuth start without a token in any URL.",
+        "operationId": "probe_invite_api_v1_auth_invites_probe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/invites/accept": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Accept Invite",
+        "description": "Create the account \u2014 or, for an existing account, reset its password\n(\u00a74.5 recovery) \u2014 then establish a session. One transaction; the invite\ncan be redeemed exactly once.",
+        "operationId": "accept_invite_api_v1_auth_invites_accept_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change Password",
+        "description": "Active session only; rotates it and revokes every other one (\u00a79.4).\n``current_password`` is required iff a hash exists \u2014 an OAuth-only user\nsets their first password without one.",
+        "operationId": "change_password_api_v1_auth_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/totp/enroll": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Totp Enroll",
+        "description": "Provisioning URI + recovery codes, exactly once, ``no-store`` (\u00a74.9).\nRe-enrolling before confirmation replaces the secret (fresh QR); after\nconfirmation it is a 409 \u2014 recovery is an admin re-invite.",
+        "operationId": "totp_enroll_api_v1_auth_totp_enroll_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/totp/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Totp Verify",
+        "description": "Complete an admin login (``pending_mfa`` \u2192 rotated active session), or\nrefresh the recent-MFA window on an already-active session (\u00a74.9).",
+        "operationId": "totp_verify_api_v1_auth_totp_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/providers": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "List Providers",
+        "description": "Which providers are usable \u2014 a half-configured one is treated as absent\n(\u00a74.6a), so the login page never offers a button that cannot work.",
+        "operationId": "list_providers_api_v1_auth_providers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidersResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oauth/{provider}/start": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Oauth Start",
+        "description": "Begin a provider flow. A **link**, never a form POST (\u00a74.4): top-level\nnavigation is governed by no shipping CSP directive, while ``form-action``\nwould block the redirect chain.",
+        "operationId": "oauth_start_api_v1_auth_oauth__provider__start_get",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "next",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Next"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oauth/{provider}/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Oauth Callback",
+        "description": "Complete a provider flow: consume the transaction, exchange the code,\nresolve a verified identity, then apply the \u00a74.7 linking rules.",
+        "operationId": "oauth_callback_api_v1_auth_oauth__provider__callback_get",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/access-requests": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Request Access",
+        "description": "PUBLIC. Ask an administrator for an account (\u00a74.5).\n\n**Always the same 202**, whatever happens: stored, already queued, honeypot\nhit, or dropped because the queue is full. A stranger must not be able to\nuse this endpoint to learn whether an address is already known \u2014 that is an\naccount-enumeration oracle, and it is exactly what distinct responses would\nhand over.\n\nRate limited by REQUEST COUNT, per IP and globally. A failure-count limiter\nwould never fire here, because a form that accepts everything never records\na failure.",
+        "operationId": "request_access_api_v1_auth_access_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Request Access Api V1 Auth Access Requests Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/invites": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create Invite",
+        "operationId": "create_invite_api_v1_admin_invites_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteIssued"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Invites",
+        "description": "Newest first, keyset-paged on ``(created_at, id)``.\n\nPaged for the same reason the access-request queue is, only more so:\nreissuing is revoke-and-create, so one address accumulates a row per\nattempt and this table outgrows the user table it describes.",
+        "operationId": "list_invites_api_v1_admin_invites_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/invites/{invite_id}/resend": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Resend Invite",
+        "description": "Mint a fresh link on the SAME invitation and send it again.\n\nNot revoke-and-create, which is what the console used to do client-side:\nthat minted a new row, silently rewrote ``purpose`` to ``invite``, and on\nhalf-failure left the address with no working invitation at all. Rotating\nin place keeps the row identity ``auth_access_request.invite_id`` points\nat and the ``created_at`` the keyset cursor depends on. It is also what\nOkta (``/lifecycle/reactivate``) and Cognito (``MessageAction=RESEND``) do.\n\n``invite_url`` is always returned, and a failed delivery is still a 200:\nthe previous link is already dead, so this response is the only place the\nworking credential exists.\n\nDeclared ``def``, like every sibling \u2014 Starlette runs sync handlers in the\nworker threadpool, and an ``async def`` would put the retry pause and the\nblocking SMTP call on the event loop.",
+        "operationId": "resend_invite_api_v1_admin_invites__invite_id__resend_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteIssued"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/invites/{invite_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke Invite",
+        "description": "No ``require_recent_mfa``, deliberately, and the asymmetry is a decision.\n\nRevoking only REMOVES access. A walked-away session can lock people out\nwith it, which is recoverable; it cannot let anybody in. Resend mints a\nlive credential, so that one is gated.",
+        "operationId": "revoke_invite_api_v1_admin_invites__invite_id__delete",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Users",
+        "description": "Every account, in one response, newest first.\n\nNo `q`, `role`, `sort`, `offset` or `limit`: search, sorting, filtering and\npagination all happen in the browser over the loaded set. Server-side search\nwould re-run the DuckDB project scan on every keystroke, and every DuckDB\nstatement takes a process-wide lock \u2014 an administrator typing while an apply\nruns would interleave a full scan between that apply's statements several\ntimes a second. Sorting on project counts is impossible in SQL here anyway:\nthey live in a different database file.\n\nDeliberately NOT audited. It would emit a line per mount and per refetch\nafter every PATCH and DELETE, competing for the same journald retention as\nthe login failures an intrusion investigation actually needs. The file that\nleaves the machine is the recordable event, and that is the export.",
+        "operationId": "list_users_api_v1_admin_users_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/users/usage/refresh": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Usage Refresh",
+        "description": "Poll the sweep. Two segments after `/users`, so `GET /users/{user_id}`\ncannot capture this path and declaration order is free.",
+        "operationId": "get_usage_refresh_api_v1_admin_users_usage_refresh_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageRefreshStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Refresh Usage",
+        "description": "Start a storage sweep. 202 \u2014 the walk takes minutes.\n\nRecent MFA because this is the only endpoint in the surface that lets an\nunattended administrator session pin the box's I/O for that long.\n\nSingle-flight WITHOUT a lock: this deployment runs one uvicorn worker, and\nthe check-and-set below has no `await` between the read and the write, so\nnothing can interleave on the event loop. A lock would be worse than\nunnecessary \u2014 `anyio.Lock` can only be released by the task that acquired\nit, so a handler-acquires / sweep-releases design wedges permanently on the\nfirst refresh.",
+        "operationId": "refresh_usage_api_v1_admin_users_usage_refresh_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageRefreshStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get User",
+        "description": "One account, with the SAME numbers its row in the table shows.\n\nIt reuses the list's reads and assembles ONE user out of them, rather than\nthe cheaper-looking `_owned_projects` scan: that one bypasses the DB gate,\nand a detail page that disagreed with the row it was opened from would be\nworse than one that is occasionally degraded in the same way.\n\nAssembling a one-user snapshot rather than searching the list's output also\nsidesteps the console's page cap: over it the list slices, and an account\noutside that slice still has a detail page.",
+        "operationId": "get_user_api_v1_admin_users__user_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Patch User",
+        "operationId": "patch_user_api_v1_admin_users__user_id__patch",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ghsci__api__routes__admin__users__UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete User",
+        "description": "Close an account and everything it owns. **202, and uncancellable.**\n\nAsynchronous because it deletes projects, project databases, artifacts and\nuploads before the identity \u2014 minutes of work that must survive a restart.\nThe freeze is synchronous and destructive on its own: sessions are revoked,\nlive invites for the address are revoked, and the account is disabled\nbefore this returns.\n\n``409`` for the last active administrator, for self-deletion, and for an\nin-flight ownership transfer \u2014 including one transferring a project TO this\nuser, which would hand them a project moments before their account goes.",
+        "operationId": "delete_user_api_v1_admin_users__user_id__delete",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserDeleteBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeletionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/export": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Export Users",
+        "description": "The rows the administrator is looking at, as CSV.\n\nIds in, not filter parameters: search and sorting run in the browser over\nthe whole loaded set, so re-deriving them here would be a second\nimplementation of the same predicates, free to drift from the first. The\nserver formats, escapes and audits.\n\nRecent MFA, like every other consequential admin action \u2014 this is the one\nroute that puts the entire member register into a file that then leaves the\nmanaged device.",
+        "operationId": "export_users_api_v1_admin_users_export_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserExportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}/projects": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List User Projects",
+        "description": "What this account owns \u2014 what an administrator needs before choosing\nbetween transferring the projects out and deleting them with the account.",
+        "operationId": "list_user_projects_api_v1_admin_users__user_id__projects_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OwnedProject"
+                  },
+                  "title": "Response List User Projects Api V1 Admin Users  User Id  Projects Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/user-deletions/{operation_id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get User Deletion",
+        "description": "Follow an account deletion. Readable AFTER the user and their projects\nare gone \u2014 the operation outlives its target by design.",
+        "operationId": "get_user_deletion_api_v1_admin_user_deletions__operation_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeletionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/user-deletions/{operation_id}/resume": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Resume User Deletion",
+        "description": "Clear a terminal failure so the reconciler picks it up again.\n\nDeliberately explicit: a `terminal` error stopped retrying because\nsomething needs a human \u2014 a permanent EACCES does not fix itself, and\nretrying it forever hides it.",
+        "operationId": "resume_user_deletion_api_v1_admin_user_deletions__operation_id__resume_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeletionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/projects/{project_id}/transfer": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Transfer Project",
+        "description": "Move a project and its referenced uploads to another account.\n\nSynchronous by design: the operation is durable and resumable, so a client\nthat times out retries with the same ``idempotency_key`` and picks up where\nthis left off. A background job would need its own status surface to say\nthe same thing.",
+        "operationId": "transfer_project_api_v1_admin_projects__project_id__transfer_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/access-requests": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Access Requests",
+        "description": "The queue, oldest first. Keyset-paged on ``(created_at, id)`` \u2014 an\noffset cursor would skip or repeat rows as the queue is worked through.",
+        "operationId": "list_access_requests_api_v1_admin_access_requests_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "invited",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/access-requests/{request_id}/invite": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Convert Access Request",
+        "description": "Turn a pending request into an invite, in ONE transaction.\n\nBoth rows live in ``auth.sqlite``, so this is genuinely atomic: there is no\nstate where the invite exists and the request still reads as pending, which\nwould show the address twice in the queue and invite a second invite.\n\nThe transition is a conditional UPDATE on ``status = 'pending'``, so two\nadministrators acting at once resolve by row count \u2014 the loser is told,\nrather than silently creating a duplicate invite.",
+        "operationId": "convert_access_request_api_v1_admin_access_requests__request_id__invite_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestInvited"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/access-requests/{request_id}": {
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update Access Request",
+        "description": "Dismiss a request. PATCH rather than DELETE: the decision is the record.",
+        "operationId": "update_access_request_api_v1_admin_access_requests__request_id__patch",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequestPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/workflow-state": {
       "get": {
         "tags": [
@@ -13,6 +1397,11 @@
         "summary": "Get Project Workflow State",
         "description": "The project's active workflow, or its latest terminal workflow.\n\nReturning terminal state keeps the phase timeline useful after completion;\na reload must not erase the user's execution history from the Analysis UI.\n\nThis is the always-on summary poll: task *counts* per phase, no task rows\n\u2014 the per-run detail endpoint carries those for the opened inspector.",
         "operationId": "get_project_workflow_state_api_v1_projects__project_id__workflow_state_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -20,6 +1409,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "format": "uuid",
               "title": "Project Id"
             }
           }
@@ -64,6 +1454,11 @@
         "summary": "Create Workflow Run",
         "description": "Plan and start a workflow.\n\n202, not 201: the workflow is durably planned when this returns, but the\nwork it describes has barely begun. A 201 would imply the thing the client\nasked for exists, and what exists is the intention to produce it.",
         "operationId": "create_workflow_run_api_v1_projects__project_id__workflow_runs_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -71,6 +1466,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "format": "uuid",
               "title": "Project Id"
             }
           },
@@ -133,6 +1529,11 @@
         "summary": "Get Workflow Run",
         "description": "The durable state of one workflow, with full per-task detail.\n\nRead from the control plane, not from process memory, so a client that\nreconnects after a restart \u2014 or one that was never connected \u2014 sees the same\nanswer as one that watched the whole thing. Polled only while the task\ninspector is open, which is why the task rows ride here and not on the\nproject summary.",
         "operationId": "get_workflow_run_api_v1_workflow_runs__workflow_run_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "workflow_run_id",
@@ -176,6 +1577,11 @@
         "summary": "Cancel Workflow Run",
         "description": "Request cancellation of the workflow's currently executing phase.",
         "operationId": "cancel_workflow_run_api_v1_workflow_runs__workflow_run_id__cancel_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "workflow_run_id",
@@ -261,13 +1667,187 @@
         }
       }
     },
+    "/api/v1/templates": {
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "List Templates",
+        "description": "PUBLIC. The catalog, computed from code \u2014 never read from a database.\n\nThat is why an existing member sees a new template on the next page load\nwith no seeding step, and why no row can squat a codename.",
+        "operationId": "list_templates_api_v1_templates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TemplateSummary"
+                  },
+                  "type": "array",
+                  "title": "Response List Templates Api V1 Templates Get"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Catalog unchanged since the client's ETag"
+          }
+        }
+      }
+    },
+    "/api/v1/templates/{template_id}": {
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Get Template Detail",
+        "description": "PUBLIC. Inspecting a template creates nothing and computes nothing.",
+        "operationId": "get_template_detail_api_v1_templates__template_id__get",
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateDetail"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Template unchanged since the client's ETag"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/templates/{template_id}/preview.svg": {
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Get Template Preview",
+        "description": "PUBLIC. The checked-in preview image.\n\nGenerated at build time and served verbatim \u2014 nothing is rendered on\nrequest, because anonymous computation is forbidden. Immutable for a given\ntemplate version, so it carries a strong ETag and a long cache lifetime;\nthe manifest's config hash is what a regeneration changes.",
+        "operationId": "get_template_preview_api_v1_templates__template_id__preview_svg_get",
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/templates/{template_id}/instantiate": {
+      "post": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Instantiate Template",
+        "description": "AUTHENTICATED. Create a private project from a template.\n\nStarts no workflow: the user confirms instantiation, opens the project they\nnow own, and confirms again to run it.",
+        "operationId": "instantiate_template_api_v1_templates__template_id__instantiate_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstantiateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstantiateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects": {
       "get": {
         "tags": [
           "projects"
         ],
         "summary": "List Projects",
-        "description": "All projects, newest-first \u2014 powers the web project selector.",
+        "description": "The caller's projects, newest-first \u2014 powers the web project selector.\n\nIn enforced mode the query is owner-scoped in storage (\u00a75.1), so another\nuser's projects never reach this handler. In ``disabled`` mode there is\nno identity and the legacy full list is returned.",
         "operationId": "list_projects_api_v1_projects_get",
         "responses": {
           "200": {
@@ -284,7 +1864,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{project_id}/draft": {
@@ -293,8 +1878,13 @@
           "projects"
         ],
         "summary": "Save Draft",
-        "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.\n\nUpdate-only by default: an unknown ``project_id`` is ``404``. Pass\n``create_if_absent=true`` to create, which is the one call the client\nmakes when the user actually asks for a new project. This used to\nupsert unconditionally, so any writer could conjure a project from any\nid \u2014 a save against a deleted project brought it back under the blank\ndefault name, which is what a stale resume pointer and a tab left open\nacross a delete both did.\n\nA **query parameter**, deliberately not a body field: ``DraftBody`` is\n``extra=\"allow\"`` and the whole body is stored verbatim as the draft\nconfig, so a flag in the body would be persisted as project config.",
+        "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.\n\nUpdate-only by default: an unknown ``project_id`` is ``404``. Pass\n``create_if_absent=true`` to create, which is the one call the client\nmakes when the user actually asks for a new project. This used to\nupsert unconditionally, so any writer could conjure a project from any\nid \u2014 a save against a deleted project brought it back under the blank\ndefault name, which is what a stale resume pointer and a tab left open\nacross a delete both did.\n\nA **query parameter**, deliberately not a body field: ``DraftBody`` is\n``extra=\"allow\"`` and the whole body is stored verbatim as the draft\nconfig, so a flag in the body would be persisted as project config.\n\nThis is the one project route the ownership guard cannot ride (\u00a75.1): the\ncreate path must NOT 404 an absent project. Ownership is enforced in-body\ninstead \u2014 an existing project owned by someone else is 404 (fail-closed),\nand a create stamps the authenticated owner on INSERT.",
         "operationId": "save_draft_api_v1_projects__project_id__draft_put",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -357,6 +1947,11 @@
         "summary": "Get Draft",
         "description": "The project's current draft config. 404s distinguish an unknown\nproject (``not_found``) from a project that has no draft yet\n(``no_draft``); the web store hydrates from defaults on either.\n\nYAML rendering is served by the stateless ``POST /api/v1/config/annotate``\n(which renders the *current* client config, not the persisted draft).",
         "operationId": "get_draft_api_v1_projects__project_id__draft_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -401,8 +1996,13 @@
           "projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database, ``403`` if it is a\nbuilt-in example fixture (those are seeded + reconciled by the server and\ncan't be removed). The backend orchestrates the cross-tier + filesystem\ncleanup.\n\nThe fixture guard lives HERE, not in ``backend.delete_project`` \u2014 the startup\nreconcile's dedupe calls the backend method directly and MUST still be able\nto remove the example.",
+        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible, and once\nstarted, uncancellable.**\n\n``202`` with an operation to follow, ``404`` if the project is unknown,\n``409`` if a workflow is running or another process owns the project's\ndatabase. Both refusals are answered *before* a ledger row exists, so the\ninteractive caller still gets its interactive answer.\n\n202 rather than 204 for the same reason account deletion is: the work spans\nDuckDB, the filesystem and the control plane, it is recorded in a durable\nledger, and it survives a restart. A 204 claimed the whole thing had\nfinished when the caller's connection happened to outlive it \u2014 and gave a\ndeletion that *did* stop half-way no surface at all to see or resume from.\n``GET /api/v1/project-deletions/{operation_id}`` is that surface.\n\nNo fixture is protected any more: a project instantiated from a template is an\nordinary user-owned project, and must be as deletable as any other. The\nprotected-fixture guard existed only because the server seeded and reconciled a\nshared row it then had to defend from its own users.",
         "operationId": "delete_project_api_v1_projects__project_id__delete",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -416,8 +2016,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Successful Response"
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeletionOut"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -440,6 +2047,11 @@
         "summary": "Reset Project",
         "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts and the project's runs/tasks, leaving\nthe project identity, draft, and config snapshots so a re-apply rebuilds it\nfrom scratch. The data-only counterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database. The backend\norchestrates the cross-tier + filesystem wipe.",
         "operationId": "reset_project_api_v1_projects__project_id__reset_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -477,6 +2089,11 @@
         "summary": "Audit Project Curated Integrity",
         "description": "Audit current curated dependent rows for one project.\n\nThis is the production diagnostic for stale canonical attachments: current\nobservations on retired features, current relationships with retired\nendpoints, and choropleth layers whose current features lack current values.",
         "operationId": "audit_project_curated_integrity_api_v1_projects__project_id__curated_integrity_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -521,6 +2138,11 @@
         "summary": "Repair Project Curated Integrity",
         "description": "Retire invalid current dependent rows and invalidate layer cache.\n\nThe repair is intentionally conservative: it does not guess-remap values.\nAffected projects should be re-applied afterwards so loaders re-emit\nauthoritative observations against current feature row IDs.",
         "operationId": "repair_project_curated_integrity_api_v1_projects__project_id__curated_integrity_repair_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -564,6 +2186,11 @@
         ],
         "summary": "List Snapshots",
         "operationId": "list_snapshots_api_v1_projects__project_id__snapshots_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -635,6 +2262,11 @@
         ],
         "summary": "Get Snapshot",
         "operationId": "get_snapshot_api_v1_projects__project_id__snapshots__snapshot_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -679,6 +2311,102 @@
         }
       }
     },
+    "/api/v1/project-deletions/{operation_id}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Get Project Deletion",
+        "description": "Follow a project deletion. Readable AFTER the project is gone \u2014 that is\nthe whole reason the ledger exists.",
+        "operationId": "get_project_deletion_api_v1_project_deletions__operation_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeletionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/project-deletions/{operation_id}/resume": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Resume Project Deletion",
+        "description": "Clear a terminal failure so the reconciler picks it up again.\n\nDeliberately explicit: a `terminal` error stopped retrying because\nsomething needs a human \u2014 a permanent EACCES does not fix itself, and\nretrying it forever hides it. Replaying from the first stage is safe\nbecause every deletion primitive treats an absent target as success.",
+        "operationId": "resume_project_deletion_api_v1_project_deletions__operation_id__resume_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeletionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/regions/preview": {
       "post": {
         "tags": [
@@ -697,7 +2425,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/regions/place/resolve": {
@@ -718,7 +2451,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{project_id}/region": {
@@ -728,6 +2466,11 @@
         ],
         "summary": "Get Current Region",
         "operationId": "get_current_region_api_v1_projects__project_id__region_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -782,6 +2525,11 @@
         "summary": "List Run Incidents",
         "description": "Newest first. Does **not** touch the ``runs`` table \u2014 see the module\ndocstring; a reset removes the run and keeps the incidents.",
         "operationId": "list_run_incidents_api_v1_runs__run_id__incidents_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -789,7 +2537,6 @@
             "required": true,
             "schema": {
               "type": "string",
-              "format": "uuid",
               "title": "Run Id"
             }
           }
@@ -826,6 +2573,11 @@
         "summary": "Get Run Diagnostics",
         "description": "The failure view for one run: root cause plus per-failed-step detail.\n\nDual-read by id. A workflow phase's incidents and task rows live in the\nSQLite control plane (recorded against the phase run id); the legacy\nledger's live in DuckDB. The id says which \u2014 a phase run never has a\nDuckDB run row \u2014 so one endpoint serves both and ``RunFailure`` keeps\nexplaining failures across the cutover. Degrades rather than 404s when\nneither knows the id: the incidents are the durable part.",
         "operationId": "get_run_diagnostics_api_v1_runs__run_id__diagnostics_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -833,7 +2585,6 @@
             "required": true,
             "schema": {
               "type": "string",
-              "format": "uuid",
               "title": "Run Id"
             }
           }
@@ -870,6 +2621,11 @@
         "summary": "List Project Incidents",
         "description": "Newest first, keyset-paged.\n\nKeyset rather than OFFSET because incidents arrive while a user is reading:\nan OFFSET page silently shifts under a new row, showing one incident twice\nand hiding another. The cursor compares the whole\n``(occurred_at, created_at, id)`` tuple, matching ``ORDER BY`` exactly.\n\nDecode failures propagate as ``InvalidCursorError`` /\n``UnsupportedCursorVersionError``, which the central handlers in\n``ghsci.api.errors`` render as ``invalid_cursor`` /\n``cursor_version_unsupported``.",
         "operationId": "list_project_incidents_api_v1_projects__project_id__incidents_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -941,6 +2697,11 @@
         ],
         "summary": "Get Incident",
         "operationId": "get_incident_api_v1_incidents__incident_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "incident_id",
@@ -948,7 +2709,6 @@
             "required": true,
             "schema": {
               "type": "string",
-              "format": "uuid",
               "title": "Incident Id"
             }
           }
@@ -984,6 +2744,11 @@
         ],
         "summary": "List Presets",
         "operationId": "list_presets_api_v1_catalog_presets_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "loader",
@@ -1040,7 +2805,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/catalog/enums": {
@@ -1059,7 +2829,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/catalog/metrics": {
@@ -1081,7 +2856,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/catalog/gtfs-feeds": {
@@ -1092,6 +2872,11 @@
         "summary": "Discover Gtfs Feeds",
         "description": "GTFS feeds whose coverage intersects the AOI, from an aggregator.\n\nRead-only discovery for the settings feed selector; the chosen feed is\ndownloaded at apply (``GtfsLoader.resolve_runtime_params``). ``mobilitydatabase``\nis keyless; ``transitland`` needs ``DeploymentConfig.gtfs.transitland_api_key``.",
         "operationId": "discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "bbox",
@@ -1154,7 +2939,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/config/annotate": {
@@ -1174,7 +2964,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/config/schema": {
@@ -1194,27 +2989,12 @@
               }
             }
           }
-        }
-      }
-    },
-    "/api/v1/config/example": {
-      "get": {
-        "tags": [
-          "config"
-        ],
-        "summary": "Example Config",
-        "description": "The canonical bundled Las Palmas example config \u2014 the single source of\ntruth the web \"Open example\" flow seeds its draft from. A real,\ncurrent-schema ``ProjectConfig`` by construction (``extra=\"forbid\"``), so it\ncan never drift from the model the way the former duplicated TS factory did.\nETag-cached like ``/schema``.",
-        "operationId": "example_config_api_v1_config_example_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
           }
-        }
+        ]
       }
     },
     "/api/v1/gtfs/preflight": {
@@ -1256,7 +3036,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/gtfs/discover-verified": {
@@ -1298,7 +3083,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/uploads/profiles": {
@@ -1324,7 +3114,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/uploads": {
@@ -1334,6 +3129,11 @@
         ],
         "summary": "Upload",
         "operationId": "upload_api_v1_uploads_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "kind",
@@ -1389,6 +3189,11 @@
         "summary": "List Indicators",
         "description": "The project's indicator catalog joined with computed status.\n\nThe catalog is the in-process indicator registry, so the list is ALWAYS\nreadable \u2014 including while an indicator run holds the project DB. ``computed``\nreflects a current succeeded result_set under the last ingest's travel mode;\nthat status is read from the (per-project) DB only when no run is in flight.\nDuring a run the DB is locked, so ``computed`` reads ``false`` and the run's\nlive task progress conveys status instead \u2014 the listing never 409s (reading\nthe catalog must not depend on the compute being idle).",
         "operationId": "list_indicators_api_v1_projects__project_id__indicators_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1433,6 +3238,11 @@
         "summary": "Delete Indicator Results",
         "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u2192 Maintenance).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running. No-op (still ``204``) when the project has no results.",
         "operationId": "delete_indicator_results_api_v1_projects__project_id__indicator_results_delete",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1470,6 +3280,11 @@
         "summary": "Get Indicator Result Values",
         "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.",
         "operationId": "get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1534,6 +3349,11 @@
         "summary": "Export Indicator Result",
         "description": "Download one computed result_set as CSV (``feature_id,value``) or GeoJSON\n(the values joined onto each feature's geometry).\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
         "operationId": "export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1600,6 +3420,11 @@
         "summary": "List Assets",
         "description": "The project's file-asset inventory, newest-first; ``zone`` filters to\none medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
         "operationId": "list_assets_api_v1_projects__project_id__assets_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1666,6 +3491,11 @@
         ],
         "summary": "Get Analysis State",
         "operationId": "get_analysis_state_api_v1_projects__project_id__analysis_state_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1709,6 +3539,11 @@
         ],
         "summary": "Get Layers Manifest",
         "operationId": "get_layers_manifest_api_v1_projects__project_id__layers_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1769,6 +3604,11 @@
         ],
         "summary": "Get Layer Geojson",
         "operationId": "get_layer_geojson_api_v1_projects__project_id__layers__type_slug__geojson_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1871,6 +3711,11 @@
         "summary": "Get Layer Pmtiles",
         "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.",
         "operationId": "get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1931,6 +3776,11 @@
         ],
         "summary": "Get Layer Tile",
         "operationId": "get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2058,7 +3908,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/storage": {
@@ -2080,7 +3935,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/cache": {
@@ -2095,7 +3955,12 @@
           "204": {
             "description": "Successful Response"
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/scratch": {
@@ -2110,7 +3975,12 @@
           "204": {
             "description": "Successful Response"
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/indicator-results": {
@@ -2125,7 +3995,12 @@
           "204": {
             "description": "Successful Response"
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/system/reset": {
@@ -2134,24 +4009,17 @@
           "system"
         ],
         "summary": "Factory Reset",
-        "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage), and re-seed built-in examples unless the body opts out.\nPhysical deletion of the global DB file is the separate offline command.\n\n``204`` on success; ``409`` if any workflow is live; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).",
+        "description": "**Online factory reset** \u2014 logically reset the running deployment to first-run\nstate: purge all global rows (schema + the global DB *file* retained), strictly\nclear the managed filesystem roots (downloads, scratch, staging, artifacts, project\nDBs, uploads, lineage). Physical deletion of the global DB file is the separate\noffline command.\n\nNothing is re-seeded. Templates are packaged code rather than project rows, so a\nreset deployment offers the same catalog it always did \u2014 there is no fixture to\nrestore, and no unowned row to recreate.\n\n``204`` on success; ``409`` if any workflow is live; ``409``\n``maintenance_unsafe_configuration`` if a target fails path validation (no state\nchanged); ``500`` ``maintenance_cleanup_failed`` if cleanup didn't converge\n(partially complete, safe to retry). Idempotent.\n\nThe route owns coordination: it holds the **exclusive** maintenance lease for the\nwhole operation (new mutations \u2192 503) and phases the DB gate so the minutes-long\nfilesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).\n\nThe exact confirmation phrase is validated by this API, not only by the SPA:\ndirect HTTP clients face the same irreversible-action boundary.",
         "operationId": "factory_reset_api_v1_system_reset_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/FactoryResetRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
+                "$ref": "#/components/schemas/FactoryResetRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "204": {
@@ -2167,12 +4035,227 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     }
   },
   "components": {
     "schemas": {
+      "AcceptRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token",
+          "password"
+        ],
+        "title": "AcceptRequest"
+      },
+      "AccessRequestBody": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "AccessRequestBody",
+        "description": "The public \"may I have an account?\" form.\n\nBounded at the edge as well as in the schema: this is the one authenticated-\nby-nobody write in the API, so every field states its ceiling rather than\ninheriting one."
+      },
+      "AccessRequestInvited": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          },
+          "invite_id": {
+            "type": "string",
+            "title": "Invite Id"
+          },
+          "invite_url": {
+            "type": "string",
+            "title": "Invite Url"
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "relay_sent",
+              "relay_failed"
+            ],
+            "title": "Delivery"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "invite_id",
+          "invite_url",
+          "delivery",
+          "expires_at"
+        ],
+        "title": "AccessRequestInvited"
+      },
+      "AccessRequestOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "handled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handled At"
+          },
+          "invite_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "note",
+          "status",
+          "created_at",
+          "handled_at",
+          "invite_id"
+        ],
+        "title": "AccessRequestOut"
+      },
+      "AccessRequestPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccessRequestOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "AccessRequestPage"
+      },
+      "AccessRequestPatch": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "dismissed",
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "AccessRequestPatch",
+        "description": "PATCH, not DELETE. Dismissing is a decision worth keeping: it is what\nstops the same address cycling back through the queue unexplained, and it\nis what an administrator looks at when the person emails to ask."
+      },
       "AdmissionState": {
         "properties": {
           "blocked": {
@@ -3268,16 +5351,19 @@
       },
       "FactoryResetRequest": {
         "properties": {
-          "reseed_builtin_examples": {
-            "type": "boolean",
-            "title": "Reseed Builtin Examples",
-            "default": true
+          "confirm": {
+            "type": "string",
+            "const": "DELETE EVERYTHING",
+            "title": "Confirm"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "confirm"
+        ],
         "title": "FactoryResetRequest",
-        "description": "Optional body for ``POST /system/reset``. An omitted body means\n``reseed_builtin_examples=True`` (back-compat with body-less callers)."
+        "description": "Server-enforced acknowledgement for the deployment-wide data wipe."
       },
       "FailedStep": {
         "properties": {
@@ -4051,6 +6137,279 @@
         "title": "IndicatorValuesResponse",
         "description": "Per-feature numeric values of one computed indicator result_set."
       },
+      "InstantiateBody": {
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Project Name"
+          },
+          "template_version": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Template Version"
+          },
+          "template_hash": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Template Hash"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 8,
+            "title": "Idempotency Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_name",
+          "template_version",
+          "template_hash",
+          "idempotency_key"
+        ],
+        "title": "InstantiateBody"
+      },
+      "InstantiateResponse": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "codename": {
+            "type": "string",
+            "title": "Codename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "codename",
+          "name"
+        ],
+        "title": "InstantiateResponse"
+      },
+      "InviteCreate": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "member"
+            ],
+            "title": "Role",
+            "default": "member"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "invite",
+              "account_recovery"
+            ],
+            "title": "Purpose",
+            "default": "invite"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "InviteCreate"
+      },
+      "InviteIssued": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "invite_url": {
+            "type": "string",
+            "title": "Invite Url"
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "relay_sent",
+              "relay_failed"
+            ],
+            "title": "Delivery"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "invite_url",
+          "delivery",
+          "expires_at"
+        ],
+        "title": "InviteIssued"
+      },
+      "InviteOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "purpose": {
+            "type": "string",
+            "title": "Purpose"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "accepted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "delivery_state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "manual",
+              "relay_sent",
+              "relay_failed"
+            ],
+            "title": "Delivery State"
+          },
+          "delivery_last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Last Attempt At"
+          },
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "connect_failed",
+                  "tls_failed",
+                  "auth_failed",
+                  "recipient_refused",
+                  "sender_refused",
+                  "timeout",
+                  "header_rejected",
+                  "server_error",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "role",
+          "purpose",
+          "created_at",
+          "expires_at",
+          "accepted_at",
+          "revoked_at",
+          "delivery_state",
+          "delivery_last_attempt_at",
+          "delivery_error"
+        ],
+        "title": "InviteOut"
+      },
+      "InvitePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InviteOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "InvitePage"
+      },
       "LastRun": {
         "properties": {
           "run_id": {
@@ -4307,6 +6666,51 @@
         ],
         "title": "LayersManifestResponse"
       },
+      "LoginRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "LoginRequest"
+      },
+      "OwnedProject": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "codename": {
+            "type": "string",
+            "title": "Codename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "codename",
+          "name"
+        ],
+        "title": "OwnedProject",
+        "description": "One project this account owns, for the per-user list an administrator\nreads before deciding between transfer and deletion."
+      },
       "PageEnvelope_IncidentResponse_": {
         "properties": {
           "items": {
@@ -4386,6 +6790,31 @@
           "items"
         ],
         "title": "PageEnvelope[SnapshotSummary]"
+      },
+      "PasswordChangeRequest": {
+        "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "title": "New Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "new_password"
+        ],
+        "title": "PasswordChangeRequest"
       },
       "PhaseSummary": {
         "properties": {
@@ -4612,6 +7041,102 @@
         ],
         "title": "PlaceResolveResponse"
       },
+      "ProbeRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "ProbeRequest"
+      },
+      "ProbeResponse": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "existing_account": {
+            "type": "boolean",
+            "title": "Existing Account"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "role",
+          "expires_at",
+          "existing_account"
+        ],
+        "title": "ProbeResponse"
+      },
+      "ProjectDeletionOut": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "error_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Category"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "cancellable": {
+            "type": "boolean",
+            "title": "Cancellable",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "project_id",
+          "status"
+        ],
+        "title": "ProjectDeletionOut",
+        "description": "What the caller of ``DELETE /projects/{id}`` gets, and what polling\nreturns. Deliberately the same fields as ``UserDeletionOut``."
+      },
       "ProjectSummary": {
         "properties": {
           "project_id": {
@@ -4631,6 +7156,17 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "origin_template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Template Id"
           }
         },
         "additionalProperties": false,
@@ -4643,6 +7179,23 @@
         ],
         "title": "ProjectSummary",
         "description": "A project's identity row: both the ``GET /api/v1/projects`` list item\n(web selector) and the ``save_draft`` response \u2014 the same four identity\nfields."
+      },
+      "ProvidersResponse": {
+        "properties": {
+          "providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Providers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "providers"
+        ],
+        "title": "ProvidersResponse"
       },
       "PublishedGrain": {
         "properties": {
@@ -4967,6 +7520,42 @@
         "title": "SnapshotSummary",
         "description": "Trimmed snapshot row for list endpoints \u2014 omits ``config_json``."
       },
+      "StorageBreakdown": {
+        "properties": {
+          "total_bytes": {
+            "type": "integer",
+            "title": "Total Bytes"
+          },
+          "uploads_bytes": {
+            "type": "integer",
+            "title": "Uploads Bytes"
+          },
+          "project_data_bytes": {
+            "type": "integer",
+            "title": "Project Data Bytes"
+          },
+          "artifacts_bytes": {
+            "type": "integer",
+            "title": "Artifacts Bytes"
+          },
+          "measured_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Measured At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total_bytes",
+          "uploads_bytes",
+          "project_data_bytes",
+          "artifacts_bytes",
+          "measured_at"
+        ],
+        "title": "StorageBreakdown",
+        "description": "Where one account's bytes actually are, so \"uploaded one huge file\" and\n\"runs a lot of analyses\" are distinguishable."
+      },
       "StorageCategory": {
         "properties": {
           "key": {
@@ -5064,6 +7653,66 @@
         "title": "StorageUsage",
         "description": "Disk footprint per category \u2014 powers Settings \u2192 Maintenance \"Storage\"."
       },
+      "TaskPerformanceMetrics": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "title": "Schema Version",
+            "default": 2
+          },
+          "wall_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Wall Seconds"
+          },
+          "phases": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Phases"
+          },
+          "db_wait_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Db Wait Seconds",
+            "default": 0
+          },
+          "db_execute_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Db Execute Seconds",
+            "default": 0
+          },
+          "db_statement_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Db Statement Count",
+            "default": 0
+          },
+          "counters": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counters"
+          },
+          "memory": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Memory"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "wall_seconds"
+        ],
+        "title": "TaskPerformanceMetrics",
+        "description": "Versioned metrics persisted with one terminal workflow task."
+      },
       "TaskSummary": {
         "properties": {
           "id": {
@@ -5129,6 +7778,16 @@
               }
             ],
             "title": "Error"
+          },
+          "performance_json": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskPerformanceMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -5143,6 +7802,219 @@
         ],
         "title": "TaskSummary",
         "description": "One durable task row for the on-demand workflow detail view."
+      },
+      "TemplateDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "config_hash": {
+            "type": "string",
+            "title": "Config Hash"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "target_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Year"
+          },
+          "estimated_runtime_minutes": {
+            "type": "integer",
+            "title": "Estimated Runtime Minutes"
+          },
+          "estimated_storage_gb": {
+            "type": "number",
+            "title": "Estimated Storage Gb"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplatePreviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Settings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "description",
+          "config_hash",
+          "estimated_runtime_minutes",
+          "estimated_storage_gb",
+          "settings"
+        ],
+        "title": "TemplateDetail",
+        "description": "The summary plus the settings a visitor may inspect before running.\n\nSettings are presented, not handed over as config: a flat, display-oriented\nprojection, so adding a field to ``ProjectConfig`` cannot silently widen\nwhat an anonymous caller sees."
+      },
+      "TemplatePreviewOut": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "alt": {
+            "type": "string",
+            "title": "Alt"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "headline_indicators": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Headline Indicators"
+          },
+          "basemap_attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basemap Attribution"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "image",
+          "alt",
+          "width",
+          "height"
+        ],
+        "title": "TemplatePreviewOut",
+        "description": "What the client needs to show the preview, not how it was made.\n\n``image`` is a URL rather than inlined markup: the asset is immutable and\nstrongly cacheable, and a 29 KB SVG in every catalog response would be paid\nfor on each poll. ``alt`` is required \u2014 the preview is the main content of\nthe landing page, and a screen-reader user gets nothing else."
+      },
+      "TemplateSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "config_hash": {
+            "type": "string",
+            "title": "Config Hash"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "target_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Year"
+          },
+          "estimated_runtime_minutes": {
+            "type": "integer",
+            "title": "Estimated Runtime Minutes"
+          },
+          "estimated_storage_gb": {
+            "type": "number",
+            "title": "Estimated Storage Gb"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplatePreviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "description",
+          "config_hash",
+          "estimated_runtime_minutes",
+          "estimated_storage_gb"
+        ],
+        "title": "TemplateSummary",
+        "description": "Public DTO. Deliberately NOT a serialized ``ProjectConfig``.\n\nA template's config names bundled data locators and dataset provenance; the\ncatalog page needs none of it, and an anonymous endpoint should hand out\nexactly what it needs to. ``version`` and ``config_hash`` are here because\nthe client must send them back to instantiate \u2014 that round trip is what\nturns \"the template changed while you were reading it\" into a 409 instead\nof a silent substitution."
       },
       "TimeOfDayWindow": {
         "properties": {
@@ -5163,6 +8035,106 @@
         ],
         "title": "TimeOfDayWindow",
         "description": "An explicit ``HH:MM:SS`` measurement band \u2014 for every window TCQSM does\nnot name (e.g. a 06:30\u201320:00 service day).\n\nTwo rules, both enforced by the validator, both there because breaking either\nyields **null headways and 0% frequent-service access with no error**:\n\n1. ``HH:MM:SS`` only \u2014 the grammar gtfs-kit's ``compute_stop_stats`` actually reads.\n   ``end`` may exceed 24 h (GTFS encodes a post-midnight departure on the previous\n   service day as ``25:30:00``), but nothing looser parses.\n2. **A window crossing midnight uses that >24h notation** (``22:00:00`` \u2192\n   ``30:00:00``, as ``weekday_night`` does), **never a wrap-around**\n   (``22:00:00`` \u2192 ``06:00:00``).\n\nNOTE for future edits: do NOT validate these with ``pd.to_timedelta``. The rest of\nthe GTFS path parses *feed* times with pandas, and it is tempting to reuse it here \u2014\nbut pandas' grammar is strictly wider than the engine's, and that gap is a silent\ndata-loss bug (it accepts ``\"7h\"``, ``\"0\"``, ``\"07:00:00.5\"``). The bounds must be\nparsed by whatever computes the headway."
+      },
+      "TotpEnrollResponse": {
+        "properties": {
+          "provisioning_uri": {
+            "type": "string",
+            "title": "Provisioning Uri"
+          },
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recovery Codes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provisioning_uri",
+          "recovery_codes"
+        ],
+        "title": "TotpEnrollResponse"
+      },
+      "TotpVerifyRequest": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "recovery_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TotpVerifyRequest"
+      },
+      "TransferOut": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "dst_owner_id": {
+            "type": "string",
+            "title": "Dst Owner Id"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "project_id",
+          "dst_owner_id",
+          "state"
+        ],
+        "title": "TransferOut"
+      },
+      "TransferRequest": {
+        "properties": {
+          "dst_owner_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dst Owner Id"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "title": "Idempotency Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dst_owner_id",
+          "idempotency_key"
+        ],
+        "title": "TransferRequest"
       },
       "UploadProfileInfo": {
         "properties": {
@@ -5212,6 +8184,427 @@
           "kind"
         ],
         "title": "UploadResponse"
+      },
+      "UsageRefreshStatus": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "accounts_done": {
+            "type": "integer",
+            "title": "Accounts Done",
+            "default": 0
+          },
+          "accounts_total": {
+            "type": "integer",
+            "title": "Accounts Total",
+            "default": 0
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "running"
+        ],
+        "title": "UsageRefreshStatus",
+        "description": "In-memory and therefore lost on restart \u2014 by design: the results are\nwritten in one atomic swap at the end, so a killed sweep leaves the previous\ncache intact and nothing half-applied to explain."
+      },
+      "UserDeleteBody": {
+        "properties": {
+          "confirm_email": {
+            "type": "string",
+            "title": "Confirm Email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirm_email"
+        ],
+        "title": "UserDeleteBody",
+        "description": "Typed confirmation. The address is asked for because a user id in a URL\nis not something an administrator can sanity-check, and this is the one\naction in the API with no undo."
+      },
+      "UserDeletionOut": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "error_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Category"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "projects_total": {
+            "type": "integer",
+            "title": "Projects Total",
+            "default": 0
+          },
+          "projects_deleted": {
+            "type": "integer",
+            "title": "Projects Deleted",
+            "default": 0
+          },
+          "cancellable": {
+            "type": "boolean",
+            "title": "Cancellable",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "status"
+        ],
+        "title": "UserDeletionOut"
+      },
+      "UserDetailOut": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/ghsci__api__routes__admin__users__UserOut"
+          },
+          "oauth_providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Oauth Providers"
+          },
+          "projects_partial": {
+            "type": "boolean",
+            "title": "Projects Partial",
+            "default": false
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorageBreakdown"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user",
+          "oauth_providers"
+        ],
+        "title": "UserDetailOut",
+        "description": "One account, in full.\n\nA wrapper rather than a bare ``UserOut`` so PR3's storage breakdown lands as\na sibling field instead of reshaping the response."
+      },
+      "UserExportBody": {
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "User Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user_ids"
+        ],
+        "title": "UserExportBody",
+        "description": "The ids the browser is currently showing, in its current sort order.\n\nIds rather than filter parameters: search and sorting happen in the browser\nover the whole loaded set, and re-deriving them here would be a second\nimplementation of the same predicates that could drift from the first."
+      },
+      "UserPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ghsci__api__routes__admin__users__UserOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "projects_partial": {
+            "type": "boolean",
+            "title": "Projects Partial",
+            "default": false
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "next_cursor": {
+            "type": "null",
+            "title": "Next Cursor",
+            "deprecated": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "summary"
+        ],
+        "title": "UserPage"
+      },
+      "UserPatch": {
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "member"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "disabled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UserPatch"
+      },
+      "UserSummary": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "total_new_30d": {
+            "type": "integer",
+            "title": "Total New 30D"
+          },
+          "active": {
+            "type": "integer",
+            "title": "Active"
+          },
+          "disabled": {
+            "type": "integer",
+            "title": "Disabled"
+          },
+          "deleting": {
+            "type": "integer",
+            "title": "Deleting"
+          },
+          "deletion_failed": {
+            "type": "integer",
+            "title": "Deletion Failed"
+          },
+          "admins": {
+            "type": "integer",
+            "title": "Admins"
+          },
+          "admins_without_totp": {
+            "type": "integer",
+            "title": "Admins Without Totp"
+          },
+          "projects_owned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects Owned"
+          },
+          "projects_unattributed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects Unattributed"
+          },
+          "storage_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Bytes"
+          },
+          "storage_measured_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Measured At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total",
+          "total_new_30d",
+          "active",
+          "disabled",
+          "deleting",
+          "deletion_failed",
+          "admins",
+          "admins_without_totp"
+        ],
+        "title": "UserSummary",
+        "description": "ALWAYS global and unfiltered, and always over every account even when\n``items`` was truncated.\n\nThe two things it drives are alerts, not vanity metrics: ``admins_without_totp``\ncounts admin accounts that ``require_admin`` refuses on every admin route,\nand ``deletion_failed`` counts frozen accounts whose data is still present.\nA summary over the newest N would report \"none of either\" on precisely the\nlargest deployment.\n\n``total == active + disabled + deleting + deletion_failed`` holds by\nconstruction, so the buckets visibly close."
+      },
+      "UserUsage": {
+        "properties": {
+          "projects_owned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects Owned"
+          },
+          "workflow_runs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Runs"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "storage_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Bytes"
+          },
+          "storage_measured_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Measured At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UserUsage",
+        "description": "What one account is HOLDING. Not a quota: there is no limit anywhere in\nthis model, and nothing refuses anything on the strength of it.\n\n``None`` means NOT MEASURED / NOT AVAILABLE, never zero \u2014 no field defaults\nto 0, so a construction path that omits one cannot claim the account owns\nnothing."
       },
       "ValidationError": {
         "properties": {
@@ -5300,6 +8693,140 @@
         ],
         "title": "WorkflowStateResponse",
         "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases measure different things (tasks\nfor data preparation, indicators for computation), so one bar spanning both\nwould be a fiction."
+      },
+      "ghsci__api__routes__admin__users__UserOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "email_verified": {
+            "type": "boolean",
+            "title": "Email Verified",
+            "default": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          },
+          "totp_confirmed": {
+            "type": "boolean",
+            "title": "Totp Confirmed",
+            "default": false
+          },
+          "deletion_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletion Stage"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UserUsage"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "role",
+          "status",
+          "created_at",
+          "last_login_at"
+        ],
+        "title": "UserOut"
+      },
+      "ghsci__api__routes__auth__UserOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "mfa_required": {
+            "type": "boolean",
+            "title": "Mfa Required",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "role"
+        ],
+        "title": "UserOut"
+      }
+    },
+    "securitySchemes": {
+      "APIKeyCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ghsci_session"
       }
     }
   }

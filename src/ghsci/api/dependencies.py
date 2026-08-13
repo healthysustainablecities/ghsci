@@ -21,7 +21,10 @@ from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.interfaces.project_config import ProjectConfigRepository
+from ghsci.storage.interfaces.project_config import (
+    ProjectConfigRepository,
+    UnknownProjectError,
+)
 
 #: Mutating HTTP methods that take a shared maintenance lease (reads take none).
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -119,21 +122,155 @@ def get_lineage_emitter(request: Request) -> Any:
 LineageEmitterDep = Annotated[Any, Depends(get_lineage_emitter)]
 
 
+def _enforce_project_ownership(record: Any, request: Request) -> None:
+    """Fail-closed 404 unless the caller owns ``record`` (21_MULTI_USER.md §5).
+
+    No identity on the request means ``disabled`` mode (legacy shared access)
+    — the check is skipped. Otherwise a non-owner, or a project whose
+    ``owner_id`` is NULL (unadopted), is **404, not 403**: 403 would leak that
+    the project exists. ``get_project`` already loaded ``owner_id``, so this
+    is a comparison on data in hand — zero extra queries.
+    """
+
+    identity = getattr(request.state, "identity", None)
+    if identity is None:
+        return
+    owner_id = getattr(record, "owner_id", None)
+    if owner_id is None or owner_id != str(identity.user.id):
+        raise UnknownProjectError(str(getattr(record, "id", "")))
+
+
 async def load_project_or_404(project_id: UUID, request: Request) -> Any:
-    """The project record for ``project_id``, or RFC-9457 404 if absent.
+    """The project record for ``project_id``, or RFC-9457 404 if absent — or if
+    the caller does not own it (§5, fail-closed).
 
     Use for existence checks that do NOT open the per-project DB.
     """
     gate = request.app.state.db_gate
-    return await gate.run(
-        lambda: request.app.state.backend.project_config.get_project(
+
+    def _load() -> Any:
+        record = request.app.state.backend.project_config.get_project(
             ProjectId(project_id)
-        ),
-        label="dep:load-project",
-    )
+        )
+        _enforce_project_ownership(record, request)
+        return record
+
+    return await gate.run(_load, label="dep:load-project")
 
 
 ProjectDep = Annotated[Any, Depends(load_project_or_404)]
+
+
+def require_project(access: str) -> Any:
+    """A per-route ownership gate for ``{project_id}`` routes (§5.1).
+
+    ``access`` is ``"read"`` or ``"write"`` — the same owner-only rule today,
+    the seam a future sharing model would widen. Attach it in the route
+    decorator's ``dependencies=[...]`` so the body's own loading is unchanged;
+    the guard resolves the project through the gate and 404s a non-owner
+    before the handler runs. The structural coverage test (§5.1a) fails any
+    ``{project_id}`` route that omits it.
+    """
+
+    async def _guard(project_id: UUID, request: Request) -> None:
+        # Disabled mode (and bare test apps): no identity resolved, nothing to
+        # enforce — skip entirely so the guard is a true no-op and adds not
+        # even a project existence pre-check.
+        if getattr(request.state, "identity", None) is None:
+            return
+        gate = request.app.state.db_gate
+
+        def _check() -> None:
+            record = request.app.state.backend.project_config.get_project(
+                ProjectId(project_id)
+            )
+            _enforce_project_ownership(record, request)
+
+        await gate.run(_check, label=f"dep:require-project-{access}")
+
+    _guard.__name__ = "require_project"
+    return _guard
+
+
+def _enforce_owner_of_project_id(project_id: str | None, request: Request) -> None:
+    """Ownership for an indirect resource that resolved to ``project_id``.
+
+    Resource-not-found and not-owned both become 404 (fail-closed, §5.1): a
+    resource whose project the caller cannot see must be indistinguishable
+    from one that does not exist.
+    """
+
+    identity = getattr(request.state, "identity", None)
+    if identity is None:
+        return
+    if project_id is None:
+        raise UnknownProjectError("")
+    record = request.app.state.backend.project_config.get_project(
+        ProjectId(UUID(project_id))
+    )
+    _enforce_project_ownership(record, request)
+
+
+def _no_identity(request: Request) -> bool:
+    """True in ``disabled`` mode (and bare test apps): no session resolved, so
+    the indirect ownership gates are inert — they must not even touch the
+    control plane, which those apps do not attach."""
+
+    return getattr(request.state, "identity", None) is None
+
+
+async def require_incident_owner(incident_id: str, request: Request) -> None:
+    """Ownership gate for ``/incidents/{id}`` (§5.1). The incidents table
+    carries ``project_id`` directly."""
+
+    if _no_identity(request):
+        return
+    gate = request.app.state.db_gate
+
+    def _check() -> None:
+        control = request.app.state.control_plane
+        try:
+            incident = control.incident.get(incident_id)
+        except LookupError as exc:
+            raise UnknownProjectError("") from exc
+        _enforce_owner_of_project_id(incident.project_id, request)
+
+    await gate.run(_check, label="dep:require-incident-owner")
+
+
+async def require_workflow_run_owner(workflow_run_id: str, request: Request) -> None:
+    """Ownership gate for ``/workflow-runs/{id}`` (§5.1)."""
+
+    if _no_identity(request):
+        return
+    gate = request.app.state.db_gate
+
+    def _check() -> None:
+        control = request.app.state.control_plane
+        row = control.workflow.get_workflow(workflow_run_id)
+        _enforce_owner_of_project_id(
+            row.project_id if row is not None else None, request
+        )
+
+    await gate.run(_check, label="dep:require-workflow-run-owner")
+
+
+async def require_run_owner(run_id: str, request: Request) -> None:
+    """Ownership gate for ``/runs/{run_id}/…`` (§5.1). A run id is a workflow
+    run id in the workflow model."""
+
+    if _no_identity(request):
+        return
+    gate = request.app.state.db_gate
+
+    def _check() -> None:
+        control = request.app.state.control_plane
+        row = control.workflow.get_workflow(run_id)
+        _enforce_owner_of_project_id(
+            row.project_id if row is not None else None, request
+        )
+
+    await gate.run(_check, label="dep:require-run-owner")
 
 
 async def open_readable_project_backend(project_id: UUID, request: Request) -> Any:
@@ -150,10 +287,17 @@ async def open_readable_project_backend(project_id: UUID, request: Request) -> A
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
     gate = request.app.state.db_gate
-    return await gate.run(
-        lambda: open_project_backend_or_404(request, project_id),
-        label="dep:open-readable",
-    )
+
+    def _open() -> Any:
+        # Ownership first (§5): a non-owner must 404 without the per-project DB
+        # ever being opened.
+        record = request.app.state.backend.project_config.get_project(
+            ProjectId(project_id)
+        )
+        _enforce_project_ownership(record, request)
+        return open_project_backend_or_404(request, project_id)
+
+    return await gate.run(_open, label="dep:open-readable")
 
 
 ReadableProjectBackendDep = Annotated[Any, Depends(open_readable_project_backend)]

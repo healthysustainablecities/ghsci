@@ -100,6 +100,30 @@ FRONTEND_RUNTIME="$("$TARGET/venv/bin/python" -c \
    pre-migration release you need the adapter-node web unit and nginx topology
    from that commit — rebuild it from there rather than switching to it here."
 
+# Once multi-user enforcement has been activated, this box must never serve a
+# build that predates it. The check reads the ACTIVATION SENTINEL, not
+# auth.sqlite: the sentinel lives outside data_dir and outside every backup, so
+# it survives a factory reset and a database restore — which is exactly the
+# situation ("we restored last month's data") where a rollback to a pre-auth
+# release is most tempting and most catastrophic. Such a release would happily
+# serve every project in the deployment to anyone who can reach the host, with
+# nothing in its own code to object.
+#
+# Recovering from this deliberately requires the documented offline break-glass
+# procedure (docs/DEPLOY.md), not a flag on this script.
+AUTH_SENTINEL="${GHSCI_AUTH_SENTINEL:-$APP_DIR/.auth-enforced}"
+if [ -f "$AUTH_SENTINEL" ]; then
+  SUPPORTS_AUTH="$("$TARGET/venv/bin/python" -c \
+    'import json,sys; print("yes" if json.load(open(sys.argv[1])).get("supports_auth_enforcement") else "no")' \
+    "$TARGET/release-manifest.json")"
+  [ "$SUPPORTS_AUTH" = "yes" ] || die \
+    "this deployment has activated multi-user enforcement ($AUTH_SENTINEL exists),
+   but release $(basename "$TARGET") does not declare supports_auth_enforcement.
+   Switching to it would serve every project unauthenticated. Pick an
+   auth-capable release, or follow the offline break-glass procedure in
+   docs/DEPLOY.md (which starts by denying all traffic at nginx)."
+fi
+
 say "verifying the built frontend and publishing its immutable assets"
 # BEFORE the flip. A failure here leaves the old release serving and nothing
 # half-published; publishing after the flip would mean a window in which the new
