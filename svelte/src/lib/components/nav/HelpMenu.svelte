@@ -3,7 +3,7 @@
 	// DropdownMenu as the project switcher.
 	import { DropdownMenu } from 'bits-ui';
 	import { page } from '$app/state';
-	import { Bug, CircleHelp, Compass, ExternalLink, Sparkles } from '@lucide/svelte';
+	import { Bug, CircleHelp, Compass, ExternalLink } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import * as m from '$lib/paraglide/messages';
 	import { onboardingStore } from '$lib/stores/onboarding.svelte';
@@ -30,9 +30,9 @@
 		return () => stopTour?.();
 	});
 
-	function gettingStarted() {
-		onboardingStore.replay(); // clears welcomeSeen → the welcome dialog reappears
-	}
+	// ponytail: "Getting started" removed — its only job was `onboardingStore.replay()`,
+	// which reopens the WelcomeDialog, and that dialog is unlinked (see +layout.svelte).
+	// Re-link both together or the item is a no-op.
 
 	async function tourThisPage() {
 		stopTour = await startAnalysisTour();
@@ -67,13 +67,6 @@
 			sideOffset={6}
 			class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-none"
 		>
-			<DropdownMenu.Item
-				onSelect={gettingStarted}
-				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-			>
-				<Sparkles class="size-3.5" />
-				<span>{m.help_getting_started()}</span>
-			</DropdownMenu.Item>
 			{#if tourRoute}
 				<DropdownMenu.Item
 					onSelect={tourThisPage}
