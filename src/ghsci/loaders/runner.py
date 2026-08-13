@@ -575,7 +575,7 @@ class LoaderRunner:
         *,
         spec: LoaderSpec,
         ingestion_run_id: Any,
-        batch: CuratedWriteBatch,
+        batch: CuratedWriteBatch | ColumnarCuratedBatch,
         std_asset: Any,
         raw_asset: Any,
     ) -> None:
@@ -585,9 +585,21 @@ class LoaderRunner:
         describe exactly the canonical state a later identical apply must
         find to trust the manifest."""
         try:
+            from ghsci.loaders.columnar import ColumnarCuratedBatch as _Col
             from ghsci.storage.duckdb.loader_manifest import LoaderOutputManifest
 
-            produced_types = sorted({f.type_slug for f in batch.features})
+            if isinstance(batch, _Col):
+                # Columnar batches are single-type by construction: `type_slug`
+                # is a batch-uniform scalar, not a column.
+                produced_types = [batch.features.type_slug]
+                n_features = batch.n_features
+                n_observations = batch.n_observations
+                n_relationships = batch.n_relationships
+            else:
+                produced_types = sorted({f.type_slug for f in batch.features})
+                n_features = len(batch.features)
+                n_observations = len(batch.observations)
+                n_relationships = len(batch.relationships)
             self._backend.loader_manifest.commit_manifest(
                 LoaderOutputManifest(
                     ingestion_run_id=str(ingestion_run_id),
@@ -599,9 +611,9 @@ class LoaderRunner:
                         )
                         for t in produced_types
                     },
-                    feature_count=len(batch.features),
-                    observation_count=len(batch.observations),
-                    relationship_count=len(batch.relationships),
+                    feature_count=n_features,
+                    observation_count=n_observations,
+                    relationship_count=n_relationships,
                     batch_details_json=dict(batch.details_json),
                     standardized_asset_json=(
                         std_asset.model_dump(mode="json")
