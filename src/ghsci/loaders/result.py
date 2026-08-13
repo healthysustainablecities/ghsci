@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.storage.ids import IngestionRunId
@@ -36,7 +37,7 @@ class LoaderRunResult(BaseModel):
     loader_cls: type
     spec: LoaderSpec
     ingestion_run_id: IngestionRunId
-    batch: CuratedWriteBatch
+    batch: CuratedWriteBatch | ColumnarCuratedBatch
     applied: dict[str, list[Any]]
     standardized_asset: Any | None = None
     """The ``StandardizedAsset`` produced by this loader's ``standardize``

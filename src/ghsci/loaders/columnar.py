@@ -35,8 +35,15 @@ import numpy as np
 from ghsci.loaders.filters import FeatureFilter
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
+from ghsci.storage.interfaces.feature_relationship import (
+    RelationshipKind,
+    RelationshipWrite,
+)
+from ghsci.storage.interfaces.observation import (
+    ObservationWrite,
+    QualityFlag,
+    ValueType,
+)
 
 
 @dataclass
@@ -85,7 +92,7 @@ class ColumnarObservations:
 
     feature_idx: np.ndarray
     value_numeric: list[float | None]
-    quality_flag: list[str]
+    quality_flag: list[QualityFlag]
     lineage_json: list[dict[str, Any]]
 
     attribute_key: str
@@ -93,7 +100,7 @@ class ColumnarObservations:
     source_id: Any
     ingestion_run_id: Any
     valid_from: datetime
-    value_type: str = "numeric"
+    value_type: ValueType = "numeric"
 
     def __len__(self) -> int:
         return len(self.feature_idx)
@@ -128,7 +135,7 @@ class ColumnarRelationships:
     parent_ids: list[Any]
     child_idx: np.ndarray
 
-    relationship_kind: str
+    relationship_kind: RelationshipKind
     derived_from_ingestion_run_id: Any
     valid_from: datetime
 
@@ -219,7 +226,7 @@ def apply_filters_columnar(
             all(flt.keep(_AttrShim(attrs)) for flt in filters)  # type: ignore[arg-type]
             for attrs in f.attributes_json
         ),
-        dtype=bool,
+        dtype=np.bool_,
         count=len(f),
     )
     if keep.all():

@@ -70,6 +70,7 @@ from shapely.geometry.base import BaseGeometry
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._upstreams import decode_wkb_hex
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
 from ghsci.loaders.result import LoaderRunResult
@@ -278,7 +279,9 @@ class SamplePointLoader:
             return batch
         return batch.materialize()
 
-    def derive_columnar(self, ctx: LoaderContext, upstreams: dict[str, Any]) -> Any:
+    def derive_columnar(
+        self, ctx: LoaderContext, upstreams: dict[str, Any]
+    ) -> CuratedWriteBatch | ColumnarCuratedBatch:
         """Columnar ``derive`` (plan P5): identical decision tree, but the
         vectorized street walk returns its columns instead of materializing
         pydantic rows. Non-columnar branches (the ``grid`` origin model, the
@@ -542,7 +545,7 @@ class SamplePointLoader:
         grid_cells: list[tuple[Any, str, BaseGeometry]],
         cell_pop: dict[Any, float],
         upstreams: dict[str, Any],
-    ) -> Any:
+    ) -> ColumnarCuratedBatch:
         """Vectorized ``street_sample_points`` walk (plan P3, decisions D3/D5).
 
         Reads the network GeoParquet directly — the osmnx graph is never

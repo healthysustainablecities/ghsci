@@ -39,7 +39,7 @@ from ghsci.roi._geometry import (
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
+from ghsci.storage.interfaces.observation import ObservationWrite, QualityFlag
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -1069,7 +1069,7 @@ def _iterate_pixels_arrayops_columnar(
     col_ref: list[str] = []
     col_attrs: list[dict[str, Any]] = []
     col_value: list[float | None] = []
-    col_quality: list[str] = []
+    col_quality: list[QualityFlag] = []
     col_lineage: list[dict[str, Any]] = []
     rel_child: list[int] = []
     analysis_polygon = (
