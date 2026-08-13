@@ -1,4 +1,4 @@
-import { test, expect, suppressOnboarding } from './fixtures';
+import { API, apiAvailable, apiFetch, test, expect, suppressOnboarding } from './fixtures';
 
 // The path a first-time user actually walks: create → orient → configure → run.
 // Nothing covered it, which is how it came to dead-end. Creating a project used to
@@ -10,23 +10,20 @@ import { test, expect, suppressOnboarding } from './fixtures';
 // results are already `current`, which this spec neither needs nor produces. It
 // only needs the API to answer, so it guards on that alone.
 
-const API = process.env.GHSCI_E2E_API_URL ?? 'http://localhost:8000';
-
 /** Rows this spec created, torn down after. A create-flow test has to write. */
 const created: string[] = [];
 
-async function apiReachable(): Promise<boolean> {
-	try {
-		return (await fetch(`${API}/api/v1/projects`)).ok;
-	} catch {
-		return false;
-	}
+/** The picker is one screen — projects, template catalog, then the blank-project
+ *  form, all rendered at once. Every deep link lands on that screen, so the form
+ *  needs no tab switch and no disclosure click to reach. */
+async function openBlankProjectForm(page: import('@playwright/test').Page) {
+	await page.goto('/?new-project');
 }
 
 test.describe('Creating a project', () => {
 	test.beforeEach(async ({ page }, testInfo) => {
 		testInfo.skip(
-			!(await apiReachable()),
+			!(await apiAvailable()),
 			`No API at ${API}. Start it with \`make dev\` — this spec creates a real project.`
 		);
 		await suppressOnboarding(page);
@@ -34,12 +31,12 @@ test.describe('Creating a project', () => {
 
 	test.afterAll(async () => {
 		for (const id of created) {
-			await fetch(`${API}/api/v1/projects/${id}`, { method: 'DELETE' }).catch(() => {});
+			await apiFetch(`/api/v1/projects/${id}`, { method: 'DELETE' }).catch(() => {});
 		}
 	});
 
 	test('create lands on the Overview, which names the one remaining gap', async ({ page }) => {
-		await page.goto('/?new-project');
+		await openBlankProjectForm(page);
 		await page.getByLabel('Project name').fill(`E2E create flow ${Date.now()}`);
 		await page.getByLabel('Country code').click();
 		await page.getByPlaceholder('Search country or code...').fill('IT');
@@ -60,7 +57,7 @@ test.describe('Creating a project', () => {
 	});
 
 	test('the settings shell offers a way back and a way on', async ({ page }) => {
-		await page.goto('/?new-project');
+		await openBlankProjectForm(page);
 		await page.getByLabel('Project name').fill(`E2E settings exit ${Date.now()}`);
 		await page.getByLabel('Country code').click();
 		await page.getByPlaceholder('Search country or code...').fill('IT');
@@ -86,7 +83,7 @@ test.describe('Creating a project', () => {
 	});
 
 	test('an unconfigured project cannot start a run, and the block says why', async ({ page }) => {
-		await page.goto('/?new-project');
+		await openBlankProjectForm(page);
 		await page.getByLabel('Project name').fill(`E2E run gate ${Date.now()}`);
 		await page.getByLabel('Country code').click();
 		await page.getByPlaceholder('Search country or code...').fill('IT');

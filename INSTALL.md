@@ -217,7 +217,8 @@ section and field), read into `DeploymentConfig`.
 | `GHSCI_STORAGE__DATA_DIR` | The single storage location (default `./data`). Database paths and the cache directory derive from it. |
 | `GHSCI_STORAGE__UPLOADS_DIR` | Sandbox root for user-supplied file paths. Required in production unless `GHSCI_STORAGE__ALLOW_UNRESTRICTED_UPLOADS=true`. |
 | `GHSCI_GEOCODING__USER_AGENT` | Sent to Nominatim. Set a real contact for anything beyond occasional searching — placeholder addresses are blocked. |
-| `GHSCI_SERVER__ENABLE_DOCS` | `/docs` and `/redoc`. Turn **off** on any reachable host: Swagger's "Try it out" issues real mutating requests and v1 ships no authentication. |
+| `GHSCI_SERVER__ENABLE_DOCS` | `/docs` and `/redoc`. Turn **off** on any reachable host: Swagger's "Try it out" issues real mutating requests, and the default deployment has no authentication. |
+| `GHSCI_AUTH__MODE` | `disabled` (default), `bootstrap` or `enforced`. Multi-user authentication (`21_MULTI_USER.md`); a local install wants the default. Reaching `enforced` is a cutover, not a config change — see `docs/DEPLOY.md`. |
 | `GHSCI_SERVER__FRONTEND_DIR` | Where the built SPA is. `make run` sets it. |
 
 Two ways to misspell one of these, and they fail differently:

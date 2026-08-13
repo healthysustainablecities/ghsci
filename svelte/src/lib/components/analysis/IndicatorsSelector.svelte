@@ -58,7 +58,7 @@
 			title={workspace.indicatorVisible ? 'Hide indicator layer' : 'Show indicator layer'}
 			data-testid="indicator-visibility"
 			onclick={() => workspace.setIndicatorVisible(!workspace.indicatorVisible)}
-			class="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 -my-1 rounded p-1 transition-colors focus-visible:ring-2 focus-visible:outline-none"
+			class="text-muted-foreground hover:text-accent-foreground focus-visible:ring-ring/50 -my-1 rounded p-1 transition-colors focus-visible:ring-2 focus-visible:outline-none"
 		>
 			{#if workspace.indicatorVisible}
 				<Grid2x2 class="size-3.5" />
@@ -71,7 +71,7 @@
 		<Popover.Trigger
 			{disabled}
 			aria-label="Select indicator"
-			class="border-input bg-background hover:bg-accent/40 focus-visible:ring-ring/50 flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-60"
+			class="border-input bg-background hover:bg-accent focus-visible:ring-ring/50 flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-60"
 		>
 			<span class="min-w-0 truncate">
 				{selectedName ??

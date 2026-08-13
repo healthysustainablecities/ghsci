@@ -18,7 +18,6 @@ from fastapi.responses import Response
 
 from ghsci.api.body import JsonParseError, parse_project_config
 from ghsci.api.etag import etagged_json
-from ghsci.settings.examples import las_palmas_example_config
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.serialization import (
     project_config_to_annotated_yaml,
@@ -86,21 +85,6 @@ def config_schema(request: Request) -> Response:
 
     return etagged_json(
         _project_config_schema(),
-        request,
-        cache_control=_SCHEMA_CACHE_CONTROL,
-    )
-
-
-@router.get("/example", status_code=status.HTTP_200_OK)
-def example_config(request: Request) -> Response:
-    """The canonical bundled Las Palmas example config — the single source of
-    truth the web "Open example" flow seeds its draft from. A real,
-    current-schema ``ProjectConfig`` by construction (``extra="forbid"``), so it
-    can never drift from the model the way the former duplicated TS factory did.
-    ETag-cached like ``/schema``."""
-
-    return etagged_json(
-        las_palmas_example_config().model_dump(mode="json", by_alias=True),
         request,
         cache_control=_SCHEMA_CACHE_CONTROL,
     )

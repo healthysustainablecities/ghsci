@@ -38,6 +38,13 @@
 
 	const CUSTOM = 'custom';
 
+	// The buckets, then the escape hatch — one list so the picker cannot drift
+	// from `TCQSM_TIME_WINDOWS`.
+	const OPTIONS = [
+		...TCQSM_TIME_WINDOWS.map((preset) => ({ value: preset as string, label: LABELS[preset] })),
+		{ value: CUSTOM, label: 'Custom…' }
+	];
+
 	// `TimeWindow` is `string | {start,end}`, so `typeof value === 'object'` already narrows
 	// to the band — no cast, and no `!== null` guard for a null that isn't in the union.
 	const band = $derived(typeof value === 'object' ? value : null);
@@ -60,12 +67,7 @@
 
 <div class="space-y-2">
 	<Label for="gtfs-window">Analysis window</Label>
-	<Select id="gtfs-window" value={selected} onchange={(e) => pick(e.currentTarget.value)}>
-		{#each TCQSM_TIME_WINDOWS as preset (preset)}
-			<option value={preset}>{LABELS[preset]}</option>
-		{/each}
-		<option value={CUSTOM}>Custom…</option>
-	</Select>
+	<Select id="gtfs-window" value={selected} options={OPTIONS} onvalue={pick} />
 
 	{#if band}
 		<div class="flex items-center gap-2">

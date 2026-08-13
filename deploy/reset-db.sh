@@ -87,6 +87,12 @@ echo "==> wiping data"
 # Explicit paths (not a glob) so a surprise entry under DATA_DIR is never nuked.
 # Deleting contents leaves DATA_DIR itself (and its ghsci ownership) intact; the
 # service recreates the subdirs it needs on startup.
+# NEVER add data/auth.sqlite (the identity store, 21_MULTI_USER.md §5.2) or the
+# activation sentinel to the rm below. Identity must survive every reset by
+# construction — a data reset wipes projects and the control plane, but every
+# user must still log in with the same credentials afterwards. The regression
+# net is tests/integration/test_reset_preserves_identity.py.
+#
 # global.sqlite is the SQLite control plane (ADR 0003) — a second physical
 # database holding its own _migration ledger. Leaving it while replacing
 # global.duckdb is not a clean slate: a release that rewrote an already-applied

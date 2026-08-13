@@ -387,7 +387,6 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `reconcile_orphaned_at_startup` | `bool` | `True` | Run orphan reconciliation pass during app construction. **Set `False`** for multi-worker uvicorn deployments to avoid split-brain. |
 | `apply_in_subprocess` | `bool` | `True` | Run each apply in a separate OS process rather than a thread in the API process. The apply loads a heavy native stack (DuckDB-spatial, GDAL, GEOS, PROJ, osmium/OSMnx, rasterio, Arrow); in-process alongside concurrent reads it caused native heap corruption that crashed the server. The worker owns the project DB exclusively for the run (DuckDB is single-writer per file), so Explore for that project is briefly unavailable. `False` is for tests that stub the loader chain in-process. |
 | `admission_marker_path` | `Path \| None` | `None` | Deploy-time drain barrier. While this file exists the API refuses **new** mutating work with `503` while existing leases drain to zero; reads are unaffected. Unset (default) the barrier is inert. Production sets `/opt/ghsci/.apply-blocked` — deliberately **outside** `data_dir`, so a factory reset cannot clear it. Assumes single-worker uvicorn (the lease count lives in one process's memory). See `docs/DEPLOY.md`. |
-| `seed_builtin_examples` | `bool` | `False` | Reconcile the built-in Las Palmas example against its frozen definition on app construction — seed if absent, heal a drifted draft, wipe data built from a superseded config. `False` by default so constructing an app leaves the global tier untouched (tests assert on exact project lists). **Production and the Docker image set `True`.** |
 
 ### 4.4 `ServerSettings`
 
@@ -486,10 +485,46 @@ Build-once spatial serving artifacts (PMTiles), materialized after a successful 
 | `tippecanoe_path` | `str` | `"tippecanoe"` | Resolved on `PATH` by default; override only for a non-standard install. |
 | `materialization_timeout_s` | `int` (≥1) | `600` | Ceiling on one materialization. |
 
-> **No `auth` section.** v1 ships no authentication (`16_SECURITY_AND_DEPLOYMENT.md`);
-> `DeploymentConfig` carries only sections the code consumes. Because an unknown
-> top-level section is *ignored* rather than rejected, setting `GHSCI_AUTH__*`
-> fails silently instead of telling you it does nothing.
+### 4.11 `auth` — multi-user authentication (`AuthSettings`)
+
+`21_MULTI_USER.md`. Ships **disabled** by default; a deployment reaches
+`enforced` only through `python -m ghsci.auth.activate`, never by editing this
+section (see the mode table below).
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `mode` | `"disabled" \| "bootstrap" \| "enforced"` | `"disabled"` | Tristate, not a boolean. `disabled` = pre-auth shared behaviour; `bootstrap` = auth routes mounted, project APIs `503`, used only during the cutover window; `enforced` = owner-scoped. |
+| `secret_key` | `str \| None` | `None` | ≥32 bytes; required when `mode != "disabled"`. Rotating it invalidates every session. |
+| `totp_encryption_keys` | `str \| None` | `None` | Key ring for the TOTP secret AEAD: `v1:<base64>,v2:<base64>`, first entry writes, the rest decrypt. Separate from `secret_key` so the two rotate independently. |
+| `sentinel_path` | `Path` | `/opt/ghsci/.auth-enforced` | The activation marker. **Outside `data_dir`**, so it survives a factory reset and a database restore — a restored pre-activation backup can never re-expose the deployment. |
+| `cookie_name` | `str` | `"ghsci_session"` | `__Host-`-prefixed in production. |
+| `cookie_secure` | `bool` | `True` | Off only for a plain-HTTP local box. |
+| `session_idle_ttl_s` / `session_absolute_ttl_s` | `int` | `7d` / `30d` | Members. |
+| `admin_session_idle_ttl_s` / `admin_session_absolute_ttl_s` | `int` | `12h` / `7d` | Administrators, deliberately shorter. |
+| `recent_mfa_window_s` | `int` | `3600` | How recently an admin must have verified TOTP for a sensitive mutation. |
+| `catastrophic_recent_mfa_window_s` | `int` | `600` | Stricter MFA freshness required for every mutating `/system/*` operation. |
+| `invite_ttl_s` | `int` | `7d` | |
+| `public_base_url` | `AnyUrl \| None` | `None` | Canonical HTTP(S) origin, with no path/query/fragment. Required for OAuth or SMTP. Outside loopback it must be HTTPS. |
+| `google_client_id` / `google_client_secret` | `str \| None` | `None` | A provider configured **partially** fails startup rather than half-appearing. |
+| `github_client_id` / `github_client_secret` | `str \| None` | `None` | |
+| `allowed_email_domains` | `list[str]` | `[]` | Empty = no restriction. |
+| `login_rate_limit_account_attempts` | `int` | `10` | Per account, per window. |
+| `login_rate_limit_source_attempts` | `int` | `50` | Per source address, per window. |
+| `login_rate_limit_window_s` | `int` | `900` | |
+| `argon2_max_concurrency` | `int` | `3` | Permits on the process-wide Argon2 semaphore; each verify costs ~46 MB. |
+
+The mode and the sentinel are checked **against each other** at startup, in both
+directions:
+
+| Mode | Sentinel absent | Sentinel present |
+|---|---|---|
+| `disabled` | start | **refuse** |
+| `bootstrap` | start | **refuse** |
+| `enforced` | **refuse** | start |
+
+The symmetry is the point: an operator cannot reach enforcement by editing an
+env var (skipping the cutover validations), and cannot fall back to pre-auth
+semantics after real multi-user data exists (exposing every project).
 
 ---
 
@@ -786,7 +821,9 @@ Other API knobs (Idempotency TTL, body size, rate limits) live in
 ## 8. Environment-variable mapping
 
 `DeploymentConfig` uses `pydantic-settings` with prefix `GHSCI_` and nested
-delimiter `__`. Examples:
+delimiter `__`. A selection per section — except `auth` and `mail`, which are
+listed in full below because a half-configured identity or mail server is a
+startup failure rather than a default.
 
 | Env var | Sets |
 |---|---|
@@ -797,7 +834,15 @@ delimiter `__`. Examples:
 | `GHSCI_EXECUTOR__CPU_WORKERS` | `executor.cpu_workers` |
 | `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `executor.indicator_workers` |
 | `GHSCI_EXECUTOR__RUN_TIMEOUT_S` | `executor.run_timeout_s` |
-| `GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES` | `executor.seed_builtin_examples` |
+| `GHSCI_MAIL__MODE` | `mail.mode` (`manual` \| `smtp`) |
+| `GHSCI_MAIL__TRANSPORT` | `mail.transport` (`tls` \| `starttls` \| `plain_dev`) |
+| `GHSCI_MAIL__HOST` | `mail.host` |
+| `GHSCI_MAIL__PORT` | `mail.port` |
+| `GHSCI_MAIL__USERNAME` | `mail.username` |
+| `GHSCI_MAIL__PASSWORD` | `mail.password` (secret) |
+| `GHSCI_MAIL__FROM_ADDRESS` | `mail.from_address` |
+| `GHSCI_MAIL__TIMEOUT_SECONDS` | `mail.timeout_seconds` |
+| `GHSCI_MAIL__ALLOW_PLAIN_DEV` | `mail.allow_plain_dev` |
 | `GHSCI_EXECUTOR__ADMISSION_MARKER_PATH` | `executor.admission_marker_path` (deploy drain barrier) |
 | `GHSCI_SERVER__BODY_SIZE_LIMIT_MB` | `server.body_size_limit_mb` |
 | `GHSCI_SERVER__ENABLE_DOCS` | `server.enable_docs` |
@@ -818,16 +863,62 @@ delimiter `__`. Examples:
 `GHSCI_SERVER__HOST` and `GHSCI_SERVER__PORT` are accepted but **inert** — the
 bind address is uvicorn's `--host` / `--port` (§4.4).
 
+### 8.1 Identity (`GHSCI_AUTH__*`)
+
+Every `AuthSettings` field, because this is the one section where an omission
+is not a default: `extra="forbid"` turns a misspelt name into a startup
+failure, and a *missing* one silently leaves an installation on a value nobody
+chose. See `21_MULTI_USER.md` for the design these implement.
+
+| Env var | Sets |
+|---|---|
+| `GHSCI_AUTH__MODE` | `auth.mode` (`disabled` \| `bootstrap` \| `enforced`) — **not** settable by hand alone: startup compares it against the activation sentinel in both directions |
+| `GHSCI_AUTH__SECRET_KEY` | `auth.secret_key` — required when mode ≠ `disabled`; ≥32 bytes. Signs short-lived flow bindings, not the opaque sessions |
+| `GHSCI_AUTH__TOTP_ENCRYPTION_KEYS` | `auth.totp_encryption_keys` — the AEAD key ring, `v1:<b64-32>,v2:…`; the FIRST entry encrypts, the rest only decrypt, which makes rotation a deploy rather than a migration |
+| `GHSCI_AUTH__SENTINEL_PATH` | `auth.sentinel_path` — the activation marker. Deliberately outside `data_dir`, so it survives a factory reset and a restore |
+| `GHSCI_AUTH__PUBLIC_BASE_URL` | `auth.public_base_url` — canonical browser ORIGIN, no path or query. Required for OAuth and for emailed invitations; HTTPS except on a loopback host |
+| `GHSCI_AUTH__COOKIE_NAME` | `auth.cookie_name` |
+| `GHSCI_AUTH__COOKIE_SECURE` | `auth.cookie_secure` |
+| `GHSCI_AUTH__SESSION_IDLE_TTL_S` | `auth.session_idle_ttl_s` |
+| `GHSCI_AUTH__SESSION_ABSOLUTE_TTL_S` | `auth.session_absolute_ttl_s` — the ceiling no amount of activity extends |
+| `GHSCI_AUTH__ADMIN_SESSION_IDLE_TTL_S` | `auth.admin_session_idle_ttl_s` — shorter than the member value on purpose |
+| `GHSCI_AUTH__ADMIN_SESSION_ABSOLUTE_TTL_S` | `auth.admin_session_absolute_ttl_s` |
+| `GHSCI_AUTH__RECENT_MFA_WINDOW_S` | `auth.recent_mfa_window_s` — how fresh a TOTP verification must be for sensitive administration |
+| `GHSCI_AUTH__CATASTROPHIC_RECENT_MFA_WINDOW_S` | `auth.catastrophic_recent_mfa_window_s` — the stricter window for global system mutations; validated never to exceed the ordinary one |
+| `GHSCI_AUTH__GOOGLE_CLIENT_ID` | `auth.google_client_id` |
+| `GHSCI_AUTH__GOOGLE_CLIENT_SECRET` | `auth.google_client_secret` |
+| `GHSCI_AUTH__GITHUB_CLIENT_ID` | `auth.github_client_id` |
+| `GHSCI_AUTH__GITHUB_CLIENT_SECRET` | `auth.github_client_secret` |
+| `GHSCI_AUTH__ALLOWED_EMAIL_DOMAINS` | `auth.allowed_email_domains` (JSON list; empty = no restriction) |
+| `GHSCI_AUTH__INVITE_TTL_S` | `auth.invite_ttl_s` — how long a freshly issued or resent link lives |
+| `GHSCI_AUTH__INVITE_MAX_LIFETIME_S` | `auth.invite_max_lifetime_s` — the ceiling on extension by resend, measured from the ORIGINAL creation. Without it, repeated resends keep a credential alive forever and the sweep never collects it |
+| `GHSCI_AUTH__INVITE_MIN_RESEND_LIFETIME_S` | `auth.invite_min_resend_lifetime_s` — below this much headroom, resend answers 409 `expired_beyond_extension` instead of handing back a link with seconds to live |
+| `GHSCI_AUTH__INVITE_RETENTION_DAYS` | `auth.invite_retention_days` — how long an unaccepted, expired invite is kept. Accepted rows are never swept: they record who vouched for whom |
+| `GHSCI_AUTH__INVITE_MINT_MAX_PER_ADDRESS_PER_HOUR` | `auth.invite_mint_max_per_address_per_hour` — charged by create, convert and resend alike, keyed on the address |
+| `GHSCI_AUTH__INVITE_MINT_MAX_PER_HOUR` | `auth.invite_mint_max_per_hour` — the global counter. Named for minting because it also fires in the default `manual` mail mode, where nothing is sent |
+| `GHSCI_AUTH__LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS` | `auth.login_rate_limit_account_attempts` — counts FAILURES, per normalized email |
+| `GHSCI_AUTH__LOGIN_RATE_LIMIT_SOURCE_ATTEMPTS` | `auth.login_rate_limit_source_attempts` — counts failures per client IP |
+| `GHSCI_AUTH__LOGIN_RATE_LIMIT_WINDOW_S` | `auth.login_rate_limit_window_s` |
+| `GHSCI_AUTH__PUBLIC_AUTH_MAX_PER_IP_PER_HOUR` | `auth.public_auth_max_per_ip_per_hour` — counts REQUESTS on the unauthenticated invite and OAuth endpoints, which have no trustworthy failure signal |
+| `GHSCI_AUTH__PUBLIC_AUTH_MAX_PER_HOUR` | `auth.public_auth_max_per_hour` |
+| `GHSCI_AUTH__ARGON2_MAX_CONCURRENCY` | `auth.argon2_max_concurrency` — permits on the process-wide hashing semaphore. Each verify costs ~46 MiB, so this bounds hashing memory at ~140 MiB by default; benchmark on the production host before raising it |
+| `GHSCI_AUTH__ACCESS_REQUESTS_ENABLED` | `auth.access_requests_enabled` — the public "request access" form |
+| `GHSCI_AUTH__ACCESS_REQUEST_MAX_PENDING` | `auth.access_request_max_pending` — queue capacity; over it, submissions are accepted and dropped rather than answered differently |
+| `GHSCI_AUTH__ACCESS_REQUEST_MAX_PER_IP_PER_HOUR` | `auth.access_request_max_per_ip_per_hour` |
+| `GHSCI_AUTH__ACCESS_REQUEST_MAX_PER_HOUR` | `auth.access_request_max_per_hour` — the global counter, which is the one that matters under a botnet: per-IP alone is defeated by using more IPs |
+| `GHSCI_AUTH__ACCESS_REQUEST_RETENTION_DAYS` | `auth.access_request_retention_days` — handled rows only; pending ones are the queue, not litter |
+
 Two failure modes, and they differ:
 
 - **Unknown field in a known section** — e.g. `GHSCI_CACHE__IDEMPOTENCY_TTL_S`,
   `GHSCI_STORAGE__DSN` — is a `ValidationError` at startup. Loud, which is the
   point: a typo cannot silently un-set a security knob.
-- **Unknown top-level section** — e.g. `GHSCI_LOG__*` (the section is `logging`),
-  `GHSCI_AUTH__*` (no such section) — is **silently ignored**. Nothing fails and
-  nothing is configured.
+- **Unknown top-level section** — e.g. `GHSCI_LOG__*` (the section is `logging`)
+  — is **silently ignored**. Nothing fails and nothing is configured.
 
-A `.env` file at the working directory is loaded automatically.
+**`DeploymentConfig` reads environment variables only — it does not read a `.env` file.** That is deliberate: a settings class that auto-read a file from the working directory would let a developer's `.env` leak into every test run and make results depend on where pytest was launched. Whoever starts the process supplies the environment — `make dev` sources `.env` into it, and the systemd unit uses `EnvironmentFile=`.
+
+The operator CLIs (`python -m ghsci.auth.*`) are the exception, because nothing sources a file for them: each loads `$GHSCI_APP_DIR/.env`, then `./.env`, before reading configuration, and takes `--env-file` to override. Only `GHSCI_`-prefixed keys are applied (a real `.env` carries unrelated entries, and this model forbids extras), and a value already exported wins — the same precedence as `EnvironmentFile=`.
 
 `ProjectConfig` is **never** populated from env vars; it is loaded from
 YAML/JSON or the API.
@@ -928,7 +1019,6 @@ The matching deployment env (`.env`):
 GHSCI_STORAGE__DATA_DIR=/var/lib/ghsci
 GHSCI_STORAGE__UPLOADS_DIR=/var/lib/ghsci/uploads
 GHSCI_EXECUTOR__RECONCILE_ORPHANED_AT_STARTUP=true
-GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=true
 # Absolute: the default is relative and fails under an immutable release.
 GHSCI_LINEAGE__TRANSPORT=file
 GHSCI_LINEAGE__FILE_PATH=/var/log/ghsci/openlineage

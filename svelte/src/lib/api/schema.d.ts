@@ -4,6 +4,653 @@
  */
 
 export interface paths {
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login */
+        post: operations["login_api_v1_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout
+         * @description Idempotent (§9.4): no valid session still answers 204 + a cleared
+         *     cookie.
+         */
+        post: operations["logout_api_v1_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Me
+         * @description The SPA's session probe — cheap, 401-never-redirect, and accepts a
+         *     ``pending_mfa`` session so a refresh mid-challenge can resume (§9.4).
+         */
+        get: operations["me_api_v1_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/invites/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Probe Invite
+         * @description Validate a token (arriving from the URL fragment via POST — §4.5) and
+         *     set the one-time invite-flow cookie that later carries the association
+         *     into an OAuth start without a token in any URL.
+         */
+        post: operations["probe_invite_api_v1_auth_invites_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/invites/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Invite
+         * @description Create the account — or, for an existing account, reset its password
+         *     (§4.5 recovery) — then establish a session. One transaction; the invite
+         *     can be redeemed exactly once.
+         */
+        post: operations["accept_invite_api_v1_auth_invites_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Password
+         * @description Active session only; rotates it and revokes every other one (§9.4).
+         *     ``current_password`` is required iff a hash exists — an OAuth-only user
+         *     sets their first password without one.
+         */
+        post: operations["change_password_api_v1_auth_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/totp/enroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Totp Enroll
+         * @description Provisioning URI + recovery codes, exactly once, ``no-store`` (§4.9).
+         *     Re-enrolling before confirmation replaces the secret (fresh QR); after
+         *     confirmation it is a 409 — recovery is an admin re-invite.
+         */
+        post: operations["totp_enroll_api_v1_auth_totp_enroll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/totp/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Totp Verify
+         * @description Complete an admin login (``pending_mfa`` → rotated active session), or
+         *     refresh the recent-MFA window on an already-active session (§4.9).
+         */
+        post: operations["totp_verify_api_v1_auth_totp_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Providers
+         * @description Which providers are usable — a half-configured one is treated as absent
+         *     (§4.6a), so the login page never offers a button that cannot work.
+         */
+        get: operations["list_providers_api_v1_auth_providers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/oauth/{provider}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Oauth Start
+         * @description Begin a provider flow. A **link**, never a form POST (§4.4): top-level
+         *     navigation is governed by no shipping CSP directive, while ``form-action``
+         *     would block the redirect chain.
+         */
+        get: operations["oauth_start_api_v1_auth_oauth__provider__start_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/oauth/{provider}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Oauth Callback
+         * @description Complete a provider flow: consume the transaction, exchange the code,
+         *     resolve a verified identity, then apply the §4.7 linking rules.
+         */
+        get: operations["oauth_callback_api_v1_auth_oauth__provider__callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Access
+         * @description PUBLIC. Ask an administrator for an account (§4.5).
+         *
+         *     **Always the same 202**, whatever happens: stored, already queued, honeypot
+         *     hit, or dropped because the queue is full. A stranger must not be able to
+         *     use this endpoint to learn whether an address is already known — that is an
+         *     account-enumeration oracle, and it is exactly what distinct responses would
+         *     hand over.
+         *
+         *     Rate limited by REQUEST COUNT, per IP and globally. A failure-count limiter
+         *     would never fire here, because a form that accepts everything never records
+         *     a failure.
+         */
+        post: operations["request_access_api_v1_auth_access_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invites
+         * @description Newest first, keyset-paged on ``(created_at, id)``.
+         *
+         *     Paged for the same reason the access-request queue is, only more so:
+         *     reissuing is revoke-and-create, so one address accumulates a row per
+         *     attempt and this table outgrows the user table it describes.
+         */
+        get: operations["list_invites_api_v1_admin_invites_get"];
+        put?: never;
+        /** Create Invite */
+        post: operations["create_invite_api_v1_admin_invites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites/{invite_id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend Invite
+         * @description Mint a fresh link on the SAME invitation and send it again.
+         *
+         *     Not revoke-and-create, which is what the console used to do client-side:
+         *     that minted a new row, silently rewrote ``purpose`` to ``invite``, and on
+         *     half-failure left the address with no working invitation at all. Rotating
+         *     in place keeps the row identity ``auth_access_request.invite_id`` points
+         *     at and the ``created_at`` the keyset cursor depends on. It is also what
+         *     Okta (``/lifecycle/reactivate``) and Cognito (``MessageAction=RESEND``) do.
+         *
+         *     ``invite_url`` is always returned, and a failed delivery is still a 200:
+         *     the previous link is already dead, so this response is the only place the
+         *     working credential exists.
+         *
+         *     Declared ``def``, like every sibling — Starlette runs sync handlers in the
+         *     worker threadpool, and an ``async def`` would put the retry pause and the
+         *     blocking SMTP call on the event loop.
+         */
+        post: operations["resend_invite_api_v1_admin_invites__invite_id__resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites/{invite_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Invite
+         * @description No ``require_recent_mfa``, deliberately, and the asymmetry is a decision.
+         *
+         *     Revoking only REMOVES access. A walked-away session can lock people out
+         *     with it, which is recoverable; it cannot let anybody in. Resend mints a
+         *     live credential, so that one is gated.
+         */
+        delete: operations["revoke_invite_api_v1_admin_invites__invite_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Users
+         * @description Every account, in one response, newest first.
+         *
+         *     No `q`, `role`, `sort`, `offset` or `limit`: search, sorting, filtering and
+         *     pagination all happen in the browser over the loaded set. Server-side search
+         *     would re-run the DuckDB project scan on every keystroke, and every DuckDB
+         *     statement takes a process-wide lock — an administrator typing while an apply
+         *     runs would interleave a full scan between that apply's statements several
+         *     times a second. Sorting on project counts is impossible in SQL here anyway:
+         *     they live in a different database file.
+         *
+         *     Deliberately NOT audited. It would emit a line per mount and per refetch
+         *     after every PATCH and DELETE, competing for the same journald retention as
+         *     the login failures an intrusion investigation actually needs. The file that
+         *     leaves the machine is the recordable event, and that is the export.
+         */
+        get: operations["list_users_api_v1_admin_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/usage/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Usage Refresh
+         * @description Poll the sweep. Two segments after `/users`, so `GET /users/{user_id}`
+         *     cannot capture this path and declaration order is free.
+         */
+        get: operations["get_usage_refresh_api_v1_admin_users_usage_refresh_get"];
+        put?: never;
+        /**
+         * Refresh Usage
+         * @description Start a storage sweep. 202 — the walk takes minutes.
+         *
+         *     Recent MFA because this is the only endpoint in the surface that lets an
+         *     unattended administrator session pin the box's I/O for that long.
+         *
+         *     Single-flight WITHOUT a lock: this deployment runs one uvicorn worker, and
+         *     the check-and-set below has no `await` between the read and the write, so
+         *     nothing can interleave on the event loop. A lock would be worse than
+         *     unnecessary — `anyio.Lock` can only be released by the task that acquired
+         *     it, so a handler-acquires / sweep-releases design wedges permanently on the
+         *     first refresh.
+         */
+        post: operations["refresh_usage_api_v1_admin_users_usage_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get User
+         * @description One account, with the SAME numbers its row in the table shows.
+         *
+         *     It reuses the list's reads and assembles ONE user out of them, rather than
+         *     the cheaper-looking `_owned_projects` scan: that one bypasses the DB gate,
+         *     and a detail page that disagreed with the row it was opened from would be
+         *     worse than one that is occasionally degraded in the same way.
+         *
+         *     Assembling a one-user snapshot rather than searching the list's output also
+         *     sidesteps the console's page cap: over it the list slices, and an account
+         *     outside that slice still has a detail page.
+         */
+        get: operations["get_user_api_v1_admin_users__user_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete User
+         * @description Close an account and everything it owns. **202, and uncancellable.**
+         *
+         *     Asynchronous because it deletes projects, project databases, artifacts and
+         *     uploads before the identity — minutes of work that must survive a restart.
+         *     The freeze is synchronous and destructive on its own: sessions are revoked,
+         *     live invites for the address are revoked, and the account is disabled
+         *     before this returns.
+         *
+         *     ``409`` for the last active administrator, for self-deletion, and for an
+         *     in-flight ownership transfer — including one transferring a project TO this
+         *     user, which would hand them a project moments before their account goes.
+         */
+        delete: operations["delete_user_api_v1_admin_users__user_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch User */
+        patch: operations["patch_user_api_v1_admin_users__user_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/users/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Users
+         * @description The rows the administrator is looking at, as CSV.
+         *
+         *     Ids in, not filter parameters: search and sorting run in the browser over
+         *     the whole loaded set, so re-deriving them here would be a second
+         *     implementation of the same predicates, free to drift from the first. The
+         *     server formats, escapes and audits.
+         *
+         *     Recent MFA, like every other consequential admin action — this is the one
+         *     route that puts the entire member register into a file that then leaves the
+         *     managed device.
+         */
+        post: operations["export_users_api_v1_admin_users_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{user_id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List User Projects
+         * @description What this account owns — what an administrator needs before choosing
+         *     between transferring the projects out and deleting them with the account.
+         */
+        get: operations["list_user_projects_api_v1_admin_users__user_id__projects_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/user-deletions/{operation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get User Deletion
+         * @description Follow an account deletion. Readable AFTER the user and their projects
+         *     are gone — the operation outlives its target by design.
+         */
+        get: operations["get_user_deletion_api_v1_admin_user_deletions__operation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/user-deletions/{operation_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume User Deletion
+         * @description Clear a terminal failure so the reconciler picks it up again.
+         *
+         *     Deliberately explicit: a `terminal` error stopped retrying because
+         *     something needs a human — a permanent EACCES does not fix itself, and
+         *     retrying it forever hides it.
+         */
+        post: operations["resume_user_deletion_api_v1_admin_user_deletions__operation_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/projects/{project_id}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer Project
+         * @description Move a project and its referenced uploads to another account.
+         *
+         *     Synchronous by design: the operation is durable and resumable, so a client
+         *     that times out retries with the same ``idempotency_key`` and picks up where
+         *     this left off. A background job would need its own status surface to say
+         *     the same thing.
+         */
+        post: operations["transfer_project_api_v1_admin_projects__project_id__transfer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Access Requests
+         * @description The queue, oldest first. Keyset-paged on ``(created_at, id)`` — an
+         *     offset cursor would skip or repeat rows as the queue is worked through.
+         */
+        get: operations["list_access_requests_api_v1_admin_access_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/access-requests/{request_id}/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert Access Request
+         * @description Turn a pending request into an invite, in ONE transaction.
+         *
+         *     Both rows live in ``auth.sqlite``, so this is genuinely atomic: there is no
+         *     state where the invite exists and the request still reads as pending, which
+         *     would show the address twice in the queue and invite a second invite.
+         *
+         *     The transition is a conditional UPDATE on ``status = 'pending'``, so two
+         *     administrators acting at once resolve by row count — the loser is told,
+         *     rather than silently creating a duplicate invite.
+         */
+        post: operations["convert_access_request_api_v1_admin_access_requests__request_id__invite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/access-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Access Request
+         * @description Dismiss a request. PATCH rather than DELETE: the decision is the record.
+         */
+        patch: operations["update_access_request_api_v1_admin_access_requests__request_id__patch"];
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/workflow-state": {
         parameters: {
             query?: never;
@@ -143,6 +790,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Templates
+         * @description PUBLIC. The catalog, computed from code — never read from a database.
+         *
+         *     That is why an existing member sees a new template on the next page load
+         *     with no seeding step, and why no row can squat a codename.
+         */
+        get: operations["list_templates_api_v1_templates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Template Detail
+         * @description PUBLIC. Inspecting a template creates nothing and computes nothing.
+         */
+        get: operations["get_template_detail_api_v1_templates__template_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/templates/{template_id}/preview.svg": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Template Preview
+         * @description PUBLIC. The checked-in preview image.
+         *
+         *     Generated at build time and served verbatim — nothing is rendered on
+         *     request, because anonymous computation is forbidden. Immutable for a given
+         *     template version, so it carries a strong ETag and a long cache lifetime;
+         *     the manifest's config hash is what a regeneration changes.
+         */
+        get: operations["get_template_preview_api_v1_templates__template_id__preview_svg_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/templates/{template_id}/instantiate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Instantiate Template
+         * @description AUTHENTICATED. Create a private project from a template.
+         *
+         *     Starts no workflow: the user confirms instantiation, opens the project they
+         *     now own, and confirms again to run it.
+         */
+        post: operations["instantiate_template_api_v1_templates__template_id__instantiate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -152,7 +890,11 @@ export interface paths {
         };
         /**
          * List Projects
-         * @description All projects, newest-first — powers the web project selector.
+         * @description The caller's projects, newest-first — powers the web project selector.
+         *
+         *     In enforced mode the query is owner-scoped in storage (§5.1), so another
+         *     user's projects never reach this handler. In ``disabled`` mode there is
+         *     no identity and the legacy full list is returned.
          */
         get: operations["list_projects_api_v1_projects_get"];
         put?: never;
@@ -200,6 +942,11 @@ export interface paths {
          *     A **query parameter**, deliberately not a body field: ``DraftBody`` is
          *     ``extra="allow"`` and the whole body is stored verbatim as the draft
          *     config, so a flag in the body would be persisted as project config.
+         *
+         *     This is the one project route the ownership guard cannot ride (§5.1): the
+         *     create path must NOT 404 an absent project. Ownership is enforced in-body
+         *     instead — an existing project owned by someone else is 404 (fail-closed),
+         *     and a create stamps the authenticated owner on INSERT.
          */
         put: operations["save_draft_api_v1_projects__project_id__draft_put"];
         post?: never;
@@ -222,17 +969,25 @@ export interface paths {
         /**
          * Delete Project
          * @description Delete a project and ALL its state — global rows (snapshots/runs/tasks),
-         *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
+         *     the per-project spatial DB, and on-disk artifacts. **Irreversible, and once
+         *     started, uncancellable.**
          *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
-         *     is running or another process owns the project's database, ``403`` if it is a
-         *     built-in example fixture (those are seeded + reconciled by the server and
-         *     can't be removed). The backend orchestrates the cross-tier + filesystem
-         *     cleanup.
+         *     ``202`` with an operation to follow, ``404`` if the project is unknown,
+         *     ``409`` if a workflow is running or another process owns the project's
+         *     database. Both refusals are answered *before* a ledger row exists, so the
+         *     interactive caller still gets its interactive answer.
          *
-         *     The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
-         *     reconcile's dedupe calls the backend method directly and MUST still be able
-         *     to remove the example.
+         *     202 rather than 204 for the same reason account deletion is: the work spans
+         *     DuckDB, the filesystem and the control plane, it is recorded in a durable
+         *     ledger, and it survives a restart. A 204 claimed the whole thing had
+         *     finished when the caller's connection happened to outlive it — and gave a
+         *     deletion that *did* stop half-way no surface at all to see or resume from.
+         *     ``GET /api/v1/project-deletions/{operation_id}`` is that surface.
+         *
+         *     No fixture is protected any more: a project instantiated from a template is an
+         *     ordinary user-owned project, and must be as deletable as any other. The
+         *     protected-fixture guard existed only because the server seeded and reconciled a
+         *     shared row it then had to defend from its own users.
          */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
@@ -343,6 +1098,52 @@ export interface paths {
         get: operations["get_snapshot_api_v1_projects__project_id__snapshots__snapshot_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/project-deletions/{operation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Deletion
+         * @description Follow a project deletion. Readable AFTER the project is gone — that is
+         *     the whole reason the ledger exists.
+         */
+        get: operations["get_project_deletion_api_v1_project_deletions__operation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/project-deletions/{operation_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Project Deletion
+         * @description Clear a terminal failure so the reconciler picks it up again.
+         *
+         *     Deliberately explicit: a `terminal` error stopped retrying because
+         *     something needs a human — a permanent EACCES does not fix itself, and
+         *     retrying it forever hides it. Replaying from the first stage is safe
+         *     because every deletion primitive treats an absent target as success.
+         */
+        post: operations["resume_project_deletion_api_v1_project_deletions__operation_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -660,30 +1461,6 @@ export interface paths {
          *     (per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.
          */
         get: operations["config_schema_api_v1_config_schema_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/config/example": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Example Config
-         * @description The canonical bundled Las Palmas example config — the single source of
-         *     truth the web "Open example" flow seeds its draft from. A real,
-         *     current-schema ``ProjectConfig`` by construction (``extra="forbid"``), so it
-         *     can never drift from the model the way the former duplicated TS factory did.
-         *     ETag-cached like ``/schema``.
-         */
-        get: operations["example_config_api_v1_config_example_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1127,17 +1904,24 @@ export interface paths {
          * @description **Online factory reset** — logically reset the running deployment to first-run
          *     state: purge all global rows (schema + the global DB *file* retained), strictly
          *     clear the managed filesystem roots (downloads, scratch, staging, artifacts, project
-         *     DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
-         *     Physical deletion of the global DB file is the separate offline command.
+         *     DBs, uploads, lineage). Physical deletion of the global DB file is the separate
+         *     offline command.
+         *
+         *     Nothing is re-seeded. Templates are packaged code rather than project rows, so a
+         *     reset deployment offers the same catalog it always did — there is no fixture to
+         *     restore, and no unowned row to recreate.
          *
          *     ``204`` on success; ``409`` if any workflow is live; ``409``
          *     ``maintenance_unsafe_configuration`` if a target fails path validation (no state
-         *     changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
+         *     changed); ``500`` ``maintenance_cleanup_failed`` if cleanup didn't converge
          *     (partially complete, safe to retry). Idempotent.
          *
          *     The route owns coordination: it holds the **exclusive** maintenance lease for the
          *     whole operation (new mutations → 503) and phases the DB gate so the minutes-long
          *     filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).
+         *
+         *     The exact confirmation phrase is validated by this API, not only by the SPA:
+         *     direct HTTP clients face the same irreversible-action boundary.
          */
         post: operations["factory_reset_api_v1_system_reset_post"];
         delete?: never;
@@ -1150,6 +1934,91 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AcceptRequest */
+        AcceptRequest: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
+        };
+        /**
+         * AccessRequestBody
+         * @description The public "may I have an account?" form.
+         *
+         *     Bounded at the edge as well as in the schema: this is the one authenticated-
+         *     by-nobody write in the API, so every field states its ceiling rather than
+         *     inheriting one.
+         */
+        AccessRequestBody: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Note */
+            note?: string | null;
+            /** Company */
+            company?: string | null;
+        };
+        /** AccessRequestInvited */
+        AccessRequestInvited: {
+            /** Request Id */
+            request_id: string;
+            /** Invite Id */
+            invite_id: string;
+            /** Invite Url */
+            invite_url: string;
+            /**
+             * Delivery
+             * @enum {string}
+             */
+            delivery: "manual" | "relay_sent" | "relay_failed";
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /** AccessRequestOut */
+        AccessRequestOut: {
+            /** Id */
+            id: string;
+            /** Email */
+            email: string;
+            /** Note */
+            note: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Handled At */
+            handled_at: string | null;
+            /** Invite Id */
+            invite_id: string | null;
+        };
+        /** AccessRequestPage */
+        AccessRequestPage: {
+            /** Items */
+            items: components["schemas"]["AccessRequestOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * AccessRequestPatch
+         * @description PATCH, not DELETE. Dismissing is a decision worth keeping: it is what
+         *     stops the same address cycling back through the queue unexplained, and it
+         *     is what an administrator looks at when the person emails to ask.
+         */
+        AccessRequestPatch: {
+            /**
+             * Status
+             * @constant
+             */
+            status: "dismissed";
+        };
         /**
          * AdmissionState
          * @description ``GET /system/admission`` — the deploy drain's view of this process.
@@ -1558,15 +2427,14 @@ export interface components {
         };
         /**
          * FactoryResetRequest
-         * @description Optional body for ``POST /system/reset``. An omitted body means
-         *     ``reseed_builtin_examples=True`` (back-compat with body-less callers).
+         * @description Server-enforced acknowledgement for the deployment-wide data wipe.
          */
         FactoryResetRequest: {
             /**
-             * Reseed Builtin Examples
-             * @default true
+             * Confirm
+             * @constant
              */
-            reseed_builtin_examples: boolean;
+            confirm: "DELETE EVERYTHING";
         };
         /**
          * FailedStep
@@ -1822,6 +2690,110 @@ export interface components {
                 [key: string]: number | null;
             };
         };
+        /** InstantiateBody */
+        InstantiateBody: {
+            /** Project Name */
+            project_name: string;
+            /** Template Version */
+            template_version: string;
+            /** Template Hash */
+            template_hash: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
+        /** InstantiateResponse */
+        InstantiateResponse: {
+            /** Project Id */
+            project_id: string;
+            /** Codename */
+            codename: string;
+            /** Name */
+            name: string;
+        };
+        /** InviteCreate */
+        InviteCreate: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /**
+             * Role
+             * @default member
+             * @enum {string}
+             */
+            role: "admin" | "member";
+            /**
+             * Purpose
+             * @default invite
+             * @enum {string}
+             */
+            purpose: "invite" | "account_recovery";
+        };
+        /** InviteIssued */
+        InviteIssued: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Invite Url */
+            invite_url: string;
+            /**
+             * Delivery
+             * @enum {string}
+             */
+            delivery: "manual" | "relay_sent" | "relay_failed";
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /** InviteOut */
+        InviteOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Role */
+            role: string;
+            /** Purpose */
+            purpose: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Accepted At */
+            accepted_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+            /**
+             * Delivery State
+             * @enum {string}
+             */
+            delivery_state: "unknown" | "manual" | "relay_sent" | "relay_failed";
+            /** Delivery Last Attempt At */
+            delivery_last_attempt_at: string | null;
+            /** Delivery Error */
+            delivery_error: ("connect_failed" | "tls_failed" | "auth_failed" | "recipient_refused" | "sender_refused" | "timeout" | "header_rejected" | "server_error" | "unknown") | null;
+        };
+        /** InvitePage */
+        InvitePage: {
+            /** Items */
+            items: components["schemas"]["InviteOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** LastRun */
         LastRun: {
             /** Run Id */
@@ -1906,6 +2878,29 @@ export interface components {
             data_state: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             last_run?: components["schemas"]["LastRun"] | null;
         };
+        /** LoginRequest */
+        LoginRequest: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Password */
+            password: string;
+        };
+        /**
+         * OwnedProject
+         * @description One project this account owns, for the per-user list an administrator
+         *     reads before deciding between transfer and deletion.
+         */
+        OwnedProject: {
+            /** Id */
+            id: string;
+            /** Codename */
+            codename: string;
+            /** Name */
+            name: string;
+        };
         /** PageEnvelope[IncidentResponse] */
         PageEnvelope_IncidentResponse_: {
             /** Items */
@@ -1929,6 +2924,13 @@ export interface components {
              * @description Optional; backends that cannot compute cheaply omit. The frontend treats it as a hint, not a contract.
              */
             total_estimate?: number | null;
+        };
+        /** PasswordChangeRequest */
+        PasswordChangeRequest: {
+            /** Current Password */
+            current_password?: string | null;
+            /** New Password */
+            new_password: string;
         };
         /** PhaseSummary */
         PhaseSummary: {
@@ -2014,6 +3016,47 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ProbeRequest */
+        ProbeRequest: {
+            /** Token */
+            token: string;
+        };
+        /** ProbeResponse */
+        ProbeResponse: {
+            /** Email */
+            email: string;
+            /** Role */
+            role: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Existing Account */
+            existing_account: boolean;
+        };
+        /**
+         * ProjectDeletionOut
+         * @description What the caller of ``DELETE /projects/{id}`` gets, and what polling
+         *     returns. Deliberately the same fields as ``UserDeletionOut``.
+         */
+        ProjectDeletionOut: {
+            /** Operation Id */
+            operation_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Status */
+            status: string;
+            /** Error Category */
+            error_category?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Cancellable
+             * @default false
+             */
+            cancellable: boolean;
+        };
         /**
          * ProjectSummary
          * @description A project's identity row: both the ``GET /api/v1/projects`` list item
@@ -2035,6 +3078,13 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Origin Template Id */
+            origin_template_id?: string | null;
+        };
+        /** ProvidersResponse */
+        ProvidersResponse: {
+            /** Providers */
+            providers: string[];
         };
         /**
          * PublishedGrain
@@ -2168,6 +3218,26 @@ export interface components {
             created_at: string;
         };
         /**
+         * StorageBreakdown
+         * @description Where one account's bytes actually are, so "uploaded one huge file" and
+         *     "runs a lot of analyses" are distinguishable.
+         */
+        StorageBreakdown: {
+            /** Total Bytes */
+            total_bytes: number;
+            /** Uploads Bytes */
+            uploads_bytes: number;
+            /** Project Data Bytes */
+            project_data_bytes: number;
+            /** Artifacts Bytes */
+            artifacts_bytes: number;
+            /**
+             * Measured At
+             * Format: date-time
+             */
+            measured_at: string;
+        };
+        /**
          * StorageCategory
          * @description One on-disk category in the storage-usage overview.
          */
@@ -2207,6 +3277,46 @@ export interface components {
             warnings: string[];
         };
         /**
+         * TaskPerformanceMetrics
+         * @description Versioned metrics persisted with one terminal workflow task.
+         */
+        TaskPerformanceMetrics: {
+            /**
+             * Schema Version
+             * @default 2
+             */
+            schema_version: number;
+            /** Wall Seconds */
+            wall_seconds: number;
+            /** Phases */
+            phases?: {
+                [key: string]: number;
+            };
+            /**
+             * Db Wait Seconds
+             * @default 0
+             */
+            db_wait_seconds: number;
+            /**
+             * Db Execute Seconds
+             * @default 0
+             */
+            db_execute_seconds: number;
+            /**
+             * Db Statement Count
+             * @default 0
+             */
+            db_statement_count: number;
+            /** Counters */
+            counters?: {
+                [key: string]: number;
+            };
+            /** Memory */
+            memory?: {
+                [key: string]: number;
+            };
+        };
+        /**
          * TaskSummary
          * @description One durable task row for the on-demand workflow detail view.
          */
@@ -2234,6 +3344,97 @@ export interface components {
             completed_at?: string | null;
             /** Error */
             error?: string | null;
+            performance_json?: components["schemas"]["TaskPerformanceMetrics"] | null;
+        };
+        /**
+         * TemplateDetail
+         * @description The summary plus the settings a visitor may inspect before running.
+         *
+         *     Settings are presented, not handed over as config: a flat, display-oriented
+         *     projection, so adding a field to ``ProjectConfig`` cannot silently widen
+         *     what an anonymous caller sees.
+         */
+        TemplateDetail: {
+            /** Id */
+            id: string;
+            /** Version */
+            version: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Config Hash */
+            config_hash: string;
+            /** Country Code */
+            country_code?: string | null;
+            /** Target Year */
+            target_year?: number | null;
+            /** Estimated Runtime Minutes */
+            estimated_runtime_minutes: number;
+            /** Estimated Storage Gb */
+            estimated_storage_gb: number;
+            preview?: components["schemas"]["TemplatePreviewOut"] | null;
+            /** Settings */
+            settings: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * TemplatePreviewOut
+         * @description What the client needs to show the preview, not how it was made.
+         *
+         *     ``image`` is a URL rather than inlined markup: the asset is immutable and
+         *     strongly cacheable, and a 29 KB SVG in every catalog response would be paid
+         *     for on each poll. ``alt`` is required — the preview is the main content of
+         *     the landing page, and a screen-reader user gets nothing else.
+         */
+        TemplatePreviewOut: {
+            /** Image */
+            image: string;
+            /** Alt */
+            alt: string;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /** Headline Indicators */
+            headline_indicators?: {
+                [key: string]: string;
+            }[];
+            /** Basemap Attribution */
+            basemap_attribution?: string | null;
+        };
+        /**
+         * TemplateSummary
+         * @description Public DTO. Deliberately NOT a serialized ``ProjectConfig``.
+         *
+         *     A template's config names bundled data locators and dataset provenance; the
+         *     catalog page needs none of it, and an anonymous endpoint should hand out
+         *     exactly what it needs to. ``version`` and ``config_hash`` are here because
+         *     the client must send them back to instantiate — that round trip is what
+         *     turns "the template changed while you were reading it" into a 409 instead
+         *     of a silent substitution.
+         */
+        TemplateSummary: {
+            /** Id */
+            id: string;
+            /** Version */
+            version: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Config Hash */
+            config_hash: string;
+            /** Country Code */
+            country_code?: string | null;
+            /** Target Year */
+            target_year?: number | null;
+            /** Estimated Runtime Minutes */
+            estimated_runtime_minutes: number;
+            /** Estimated Storage Gb */
+            estimated_storage_gb: number;
+            preview?: components["schemas"]["TemplatePreviewOut"] | null;
         };
         /**
          * TimeOfDayWindow
@@ -2262,6 +3463,41 @@ export interface components {
             /** End */
             end: string;
         };
+        /** TotpEnrollResponse */
+        TotpEnrollResponse: {
+            /** Provisioning Uri */
+            provisioning_uri: string;
+            /** Recovery Codes */
+            recovery_codes: string[];
+        };
+        /** TotpVerifyRequest */
+        TotpVerifyRequest: {
+            /** Code */
+            code?: string | null;
+            /** Recovery Code */
+            recovery_code?: string | null;
+        };
+        /** TransferOut */
+        TransferOut: {
+            /** Operation Id */
+            operation_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Dst Owner Id */
+            dst_owner_id: string;
+            /** State */
+            state: string;
+        };
+        /** TransferRequest */
+        TransferRequest: {
+            /**
+             * Dst Owner Id
+             * Format: uuid
+             */
+            dst_owner_id: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
         /**
          * UploadProfileInfo
          * @description Read-only profile shape returned to the browser — `accept` is the HTML
@@ -2283,6 +3519,187 @@ export interface components {
             size_bytes: number;
             /** Kind */
             kind: string;
+        };
+        /**
+         * UsageRefreshStatus
+         * @description In-memory and therefore lost on restart — by design: the results are
+         *     written in one atomic swap at the end, so a killed sweep leaves the previous
+         *     cache intact and nothing half-applied to explain.
+         */
+        UsageRefreshStatus: {
+            /** Running */
+            running: boolean;
+            /** Started At */
+            started_at?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /**
+             * Accounts Done
+             * @default 0
+             */
+            accounts_done: number;
+            /**
+             * Accounts Total
+             * @default 0
+             */
+            accounts_total: number;
+            /** Error */
+            error?: string | null;
+        };
+        /**
+         * UserDeleteBody
+         * @description Typed confirmation. The address is asked for because a user id in a URL
+         *     is not something an administrator can sanity-check, and this is the one
+         *     action in the API with no undo.
+         */
+        UserDeleteBody: {
+            /** Confirm Email */
+            confirm_email: string;
+        };
+        /** UserDeletionOut */
+        UserDeletionOut: {
+            /** Operation Id */
+            operation_id: string;
+            /** Status */
+            status: string;
+            /** Error Category */
+            error_category?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Projects Total
+             * @default 0
+             */
+            projects_total: number;
+            /**
+             * Projects Deleted
+             * @default 0
+             */
+            projects_deleted: number;
+            /**
+             * Cancellable
+             * @default false
+             */
+            cancellable: boolean;
+        };
+        /**
+         * UserDetailOut
+         * @description One account, in full.
+         *
+         *     A wrapper rather than a bare ``UserOut`` so PR3's storage breakdown lands as
+         *     a sibling field instead of reshaping the response.
+         */
+        UserDetailOut: {
+            user: components["schemas"]["ghsci__api__routes__admin__users__UserOut"];
+            /** Oauth Providers */
+            oauth_providers: string[];
+            /**
+             * Projects Partial
+             * @default false
+             */
+            projects_partial: boolean;
+            storage?: components["schemas"]["StorageBreakdown"] | null;
+        };
+        /**
+         * UserExportBody
+         * @description The ids the browser is currently showing, in its current sort order.
+         *
+         *     Ids rather than filter parameters: search and sorting happen in the browser
+         *     over the whole loaded set, and re-deriving them here would be a second
+         *     implementation of the same predicates that could drift from the first.
+         */
+        UserExportBody: {
+            /** User Ids */
+            user_ids: string[];
+        };
+        /** UserPage */
+        UserPage: {
+            /** Items */
+            items: components["schemas"]["ghsci__api__routes__admin__users__UserOut"][];
+            summary: components["schemas"]["UserSummary"];
+            /**
+             * Projects Partial
+             * @default false
+             */
+            projects_partial: boolean;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Next Cursor
+             * @deprecated
+             */
+            next_cursor?: null;
+        };
+        /** UserPatch */
+        UserPatch: {
+            /** Role */
+            role?: ("admin" | "member") | null;
+            /** Status */
+            status?: ("active" | "disabled") | null;
+        };
+        /**
+         * UserSummary
+         * @description ALWAYS global and unfiltered, and always over every account even when
+         *     ``items`` was truncated.
+         *
+         *     The two things it drives are alerts, not vanity metrics: ``admins_without_totp``
+         *     counts admin accounts that ``require_admin`` refuses on every admin route,
+         *     and ``deletion_failed`` counts frozen accounts whose data is still present.
+         *     A summary over the newest N would report "none of either" on precisely the
+         *     largest deployment.
+         *
+         *     ``total == active + disabled + deleting + deletion_failed`` holds by
+         *     construction, so the buckets visibly close.
+         */
+        UserSummary: {
+            /** Total */
+            total: number;
+            /** Total New 30D */
+            total_new_30d: number;
+            /** Active */
+            active: number;
+            /** Disabled */
+            disabled: number;
+            /** Deleting */
+            deleting: number;
+            /** Deletion Failed */
+            deletion_failed: number;
+            /** Admins */
+            admins: number;
+            /** Admins Without Totp */
+            admins_without_totp: number;
+            /** Projects Owned */
+            projects_owned?: number | null;
+            /** Projects Unattributed */
+            projects_unattributed?: number | null;
+            /** Storage Bytes */
+            storage_bytes?: number | null;
+            /** Storage Measured At */
+            storage_measured_at?: string | null;
+        };
+        /**
+         * UserUsage
+         * @description What one account is HOLDING. Not a quota: there is no limit anywhere in
+         *     this model, and nothing refuses anything on the strength of it.
+         *
+         *     ``None`` means NOT MEASURED / NOT AVAILABLE, never zero — no field defaults
+         *     to 0, so a construction path that omits one cannot claim the account owns
+         *     nothing.
+         */
+        UserUsage: {
+            /** Projects Owned */
+            projects_owned?: number | null;
+            /** Workflow Runs */
+            workflow_runs?: number | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Storage Bytes */
+            storage_bytes?: number | null;
+            /** Storage Measured At */
+            storage_measured_at?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2320,6 +3737,61 @@ export interface components {
             /** Phases */
             phases?: components["schemas"]["PhaseSummary"][];
         };
+        /** UserOut */
+        ghsci__api__routes__admin__users__UserOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string | null;
+            /** Role */
+            role: string;
+            /** Status */
+            status: string;
+            /**
+             * Email Verified
+             * @default false
+             */
+            email_verified: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Login At */
+            last_login_at: string | null;
+            /**
+             * Totp Confirmed
+             * @default false
+             */
+            totp_confirmed: boolean;
+            /** Deletion Stage */
+            deletion_stage?: string | null;
+            usage?: components["schemas"]["UserUsage"];
+        };
+        /** UserOut */
+        ghsci__api__routes__auth__UserOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string | null;
+            /** Role */
+            role: string;
+            /**
+             * Mfa Required
+             * @default false
+             */
+            mfa_required: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -2329,6 +3801,895 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    login_api_v1_auth_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_api_v1_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    me_api_v1_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
+                };
+            };
+        };
+    };
+    probe_invite_api_v1_auth_invites_probe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_invite_api_v1_auth_invites_accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_password_api_v1_auth_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    totp_enroll_api_v1_auth_totp_enroll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollResponse"];
+                };
+            };
+        };
+    };
+    totp_verify_api_v1_auth_totp_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_providers_api_v1_auth_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvidersResponse"];
+                };
+            };
+        };
+    };
+    oauth_start_api_v1_auth_oauth__provider__start_get: {
+        parameters: {
+            query?: {
+                next?: string | null;
+            };
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    oauth_callback_api_v1_auth_oauth__provider__callback_get: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                state?: string | null;
+            };
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_access_api_v1_auth_access_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_invites_api_v1_admin_invites_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_invite_api_v1_admin_invites_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteIssued"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resend_invite_api_v1_admin_invites__invite_id__resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteIssued"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_invite_api_v1_admin_invites__invite_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_users_api_v1_admin_users_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPage"];
+                };
+            };
+        };
+    };
+    get_usage_refresh_api_v1_admin_users_usage_refresh_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageRefreshStatus"];
+                };
+            };
+        };
+    };
+    refresh_usage_api_v1_admin_users_usage_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageRefreshStatus"];
+                };
+            };
+        };
+    };
+    get_user_api_v1_admin_users__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_user_api_v1_admin_users__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserDeleteBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeletionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_user_api_v1_admin_users__user_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__admin__users__UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_users_api_v1_admin_users_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserExportBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_user_projects_api_v1_admin_users__user_id__projects_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedProject"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_user_deletion_api_v1_admin_user_deletions__operation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeletionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_user_deletion_api_v1_admin_user_deletions__operation_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeletionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transfer_project_api_v1_admin_projects__project_id__transfer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_access_requests_api_v1_admin_access_requests_get: {
+        parameters: {
+            query?: {
+                status?: ("pending" | "invited" | "dismissed") | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    convert_access_request_api_v1_admin_access_requests__request_id__invite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestInvited"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_access_request_api_v1_admin_access_requests__request_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_project_workflow_state_api_v1_projects__project_id__workflow_state_get: {
         parameters: {
             query?: never;
@@ -2503,6 +4864,137 @@ export interface operations {
             };
         };
     };
+    list_templates_api_v1_templates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateSummary"][];
+                };
+            };
+            /** @description Catalog unchanged since the client's ETag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_template_detail_api_v1_templates__template_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateDetail"];
+                };
+            };
+            /** @description Template unchanged since the client's ETag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_template_preview_api_v1_templates__template_id__preview_svg_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    instantiate_template_api_v1_templates__template_id__instantiate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstantiateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstantiateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_projects_api_v1_projects_get: {
         parameters: {
             query?: never;
@@ -2605,11 +5097,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            204: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ProjectDeletionOut"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -2766,6 +5260,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_deletion_api_v1_project_deletions__operation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDeletionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_project_deletion_api_v1_project_deletions__operation_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDeletionOut"];
                 };
             };
             /** @description Validation Error */
@@ -3144,26 +5700,6 @@ export interface operations {
         };
     };
     config_schema_api_v1_config_schema_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    example_config_api_v1_config_example_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -3741,9 +6277,9 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": components["schemas"]["FactoryResetRequest"] | null;
+                "application/json": components["schemas"]["FactoryResetRequest"];
             };
         };
         responses: {

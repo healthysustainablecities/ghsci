@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { EditorView, keymap, lineNumbers } from '@codemirror/view';
-	import { EditorState, type Extension } from '@codemirror/state';
+	import { Compartment, EditorState, type Extension } from '@codemirror/state';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 	import { yaml } from '@codemirror/lang-yaml';
+	import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 	import { oneDark } from '@codemirror/theme-one-dark';
 	import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 	import { evaluateYaml, makeValidator, type YamlResult } from './validate';
+	import { themeStore } from '$lib/stores/theme.svelte';
 	import type { Validator } from '@cfworker/json-schema';
 
 	// Reusable CodeMirror 6 YAML editor with schema validation. Parse errors show
@@ -27,6 +29,15 @@
 
 	let container: HTMLDivElement;
 	let view: EditorView | undefined;
+
+	// The editor theme is swapped through a compartment rather than by rebuilding
+	// the view, which would throw away undo history and the cursor. The light
+	// branch must register `defaultHighlightStyle` explicitly: this editor has no
+	// `basicSetup`, so with no theme extension CodeMirror has no highlighter at
+	// all and the YAML renders monochrome.
+	const themeCompartment = new Compartment();
+	const editorTheme = (dark: boolean): Extension =>
+		dark ? oneDark : syntaxHighlighting(defaultHighlightStyle);
 
 	// Build the validator once per schema identity (the served schema is cached/stable).
 	//
@@ -70,7 +81,7 @@
 			history(),
 			keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
 			yaml(),
-			oneDark,
+			themeCompartment.of(editorTheme(untrack(() => themeStore.resolved) === 'dark')),
 			lintGutter(),
 			yamlParseLinter,
 			EditorView.lineWrapping,
@@ -85,6 +96,16 @@
 			parent: container
 		});
 		return () => view?.destroy();
+	});
+
+	// Follow the app theme. The read comes BEFORE the `view` guard: guarding first
+	// would skip the dependency on the initial (pre-mount) run and the effect
+	// would never re-run — a dead swap. Declared after `onMount` so the view
+	// exists on the first flush, matching the value-sync effect below.
+	$effect(() => {
+		const dark = themeStore.resolved === 'dark';
+		if (!view) return;
+		view.dispatch({ effects: themeCompartment.reconfigure(editorTheme(dark)) });
 	});
 
 	// Push an external value change (e.g. a fresh draft load / an upload) into the

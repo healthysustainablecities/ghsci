@@ -73,7 +73,7 @@
 				{@const choropleth = !!layer.choropleth_attribute}
 				{@const renderAs = CATALOG_BY_SLUG[layer.type_slug]?.renderAs ?? 'circle'}
 				<li
-					class="group hover:bg-muted/60 focus-within:bg-muted/60 rounded-md px-1.5 py-1.5 text-sm transition-colors"
+					class="group hover:bg-accent focus-within:bg-accent rounded-md px-1.5 py-1.5 text-sm transition-colors"
 					data-testid={`layer-row-${layer.type_slug}`}
 				>
 					<div class="flex items-center gap-3">

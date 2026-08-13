@@ -56,6 +56,11 @@ export class OnboardingStore {
 		this.persist();
 	}
 
+	reset(): void {
+		this.flags = { ...DEFAULTS };
+		this.persist();
+	}
+
 	private persist(): void {
 		writeJson(KEY, this.flags);
 	}

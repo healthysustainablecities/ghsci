@@ -333,9 +333,14 @@
 # TABLE main.projects
   codename	VARCHAR	NOT NULL
   created_at	TIMESTAMP	NOT NULL
+  creation_idempotency_key	VARCHAR	NULL
+  creation_request_fingerprint	VARCHAR	NULL
   draft_config_json	JSON	NULL
   id	UUID	NOT NULL
   name	VARCHAR	NOT NULL
+  origin_template_hash	VARCHAR	NULL
+  origin_template_id	VARCHAR	NULL
+  origin_template_version	VARCHAR	NULL
   owner_id	VARCHAR	NULL
 
 # TABLE main.runs

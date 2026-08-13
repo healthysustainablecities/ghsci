@@ -250,6 +250,20 @@ class ActiveWorkflowExistsError(RuntimeError):
     code = "active_workflow_exists"
 
 
+class ActorActivity(BaseModel):
+    """What one actor has started, aggregated over the whole control plane.
+
+    ``created_by`` is the auth user id, or the literal ``"api"`` when auth is
+    disabled (§6.2) — that key belongs to no account and callers drop it.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    created_by: str
+    workflow_runs: int
+    last_run_at: datetime | None = None
+
+
 class WorkflowRepository(Protocol):
     """Workflow, phase, task and attempt lifecycle on the control plane."""
 
@@ -291,6 +305,19 @@ class WorkflowRepository(Protocol):
     def get_latest_workflow(
         self, project_id: str, scenario_key: str
     ) -> WorkflowRunRow | None: ...
+
+    def list_actor_activity(self) -> list[ActorActivity]:
+        """Runs started and last start time, per actor, for the whole plane.
+
+        One ``GROUP BY`` rather than a query per row of the administration
+        console's user table.
+
+        Counts runs whose PROJECT still exists: ``workflow_runs`` cascades from
+        ``projects``, so deleting a project takes its run history with it. This
+        is activity on live projects, not a lifetime total, and the console
+        labels the column that way.
+        """
+        ...
 
     def set_workflow_status(
         self,

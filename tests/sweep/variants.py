@@ -11,7 +11,7 @@ from the TypeScript, so nothing can drift from it.
 
 Two things this base deliberately does NOT do:
 
-- **It is not built on ``las_palmas_example_config()``.** That example pins a
+- **It is not built on ``las_palmas_template()``.** That example pins a
   Las Palmas boundary, 5 km buffer, metric CRS, population and transit inputs.
   Mutating axes off it would analyse every corpus city in a Canary Islands CRS.
 - **It uses the canonical PBF-to-OSMnx network path.** Each corpus region
@@ -74,11 +74,12 @@ def sweep_base(region: CorpusRegion, *, variant: str) -> ProjectConfig:
 def case_codename(region_key: str, variant: str) -> str:
     """A codename unique per case.
 
-    Never reuse ``las-palmas-example``: it is the built-in-example reconcile
-    key, and a deployment that seeds fixtures would overwrite the draft and can
-    call ``reset_project`` on drift. Codenames are also UNIQUE in the DB and are
-    silently uniquified on collision, so a per-case one keeps the read-back
-    honest.
+    Codenames are UNIQUE per owner in the DB and are silently uniquified on
+    collision, so a per-case one keeps the read-back honest — a case that
+    collided would assert against a project the suffix renamed out from under
+    it. (``las-palmas-example`` was additionally reserved back when the server
+    seeded and reconciled a fixture under it; nothing seeds now, but a per-case
+    codename was always the reason this function exists.)
     """
     return f"sweep-{region_key}-{variant}".replace("_", "-").lower()
 

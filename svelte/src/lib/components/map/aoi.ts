@@ -6,7 +6,7 @@
 // MapLibre MapPreview build their region/buffer paint from here, so the two maps
 // stay pixel-consistent. Pure module (no Svelte runtime) — unit-testable.
 import type { ExpressionSpecification, LineLayerSpecification } from 'maplibre-gl';
-import { linePaint, type ResolvedLayerStyle } from '$lib/components/explore/paint';
+import { linePaint, type PaintTheme, type ResolvedLayerStyle } from '$lib/components/explore/paint';
 import { featureCollectionBounds, type LngLatBBox } from './bounds';
 
 /** Canonical AOI hue (sky-500) — the region colour across the whole app. */
@@ -64,9 +64,10 @@ const AOI_REGION_STYLE: ResolvedLayerStyle = {
  *  was pinned to the constants below no matter what the user set. */
 export function aoiRegionLinePaint(
 	zoomScaling = true,
-	style: ResolvedLayerStyle = AOI_REGION_STYLE
+	style: ResolvedLayerStyle = AOI_REGION_STYLE,
+	theme: PaintTheme = 'dark'
 ): LinePaint {
-	return linePaint(style, zoomScaling) as LinePaint;
+	return linePaint(style, zoomScaling, theme) as LinePaint;
 }
 
 /** Dashed buffer line paint — the boundary's paint EXACTLY, plus a dash. Colour,
@@ -75,9 +76,10 @@ export function aoiRegionLinePaint(
  *  the dash alone says "acquisition halo, not the analysis boundary". */
 export function aoiBufferLinePaint(
 	zoomScaling = true,
-	style: ResolvedLayerStyle = AOI_REGION_STYLE
+	style: ResolvedLayerStyle = AOI_REGION_STYLE,
+	theme: PaintTheme = 'dark'
 ): LinePaint {
-	return { ...aoiRegionLinePaint(zoomScaling, style), 'line-dasharray': BUFFER_DASH };
+	return { ...aoiRegionLinePaint(zoomScaling, style, theme), 'line-dasharray': BUFFER_DASH };
 }
 
 /** Faint boundary fill — for the region-editor preview's filled look. The Explore

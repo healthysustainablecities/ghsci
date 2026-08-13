@@ -11,7 +11,13 @@
 import { choroplethFillPaint, circlePaint, fillPaint, linePaint } from './paint';
 import { paletteRamp } from './palettes';
 import { choroplethScale, type Classification, type ChoroplethScale } from '$lib/choropleth';
-import type { LayerStyleOverride, MapPrefs, RenderKind, ResolvedLayerStyle } from './paint';
+import type {
+	LayerStyleOverride,
+	MapPrefs,
+	PaintTheme,
+	RenderKind,
+	ResolvedLayerStyle
+} from './paint';
 import type { LayerManifestEntry } from '$lib/api/layers';
 import type { FilterSpecification } from 'maplibre-gl';
 import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
@@ -264,16 +270,23 @@ export function buildChoroplethScale(
 	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes));
 }
 
-export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, values: number[] = []) {
+export function layerPaint(
+	layer: LayerManifestEntry,
+	prefs: MapPrefs,
+	values: number[] = [],
+	theme: PaintTheme = 'dark'
+) {
 	const style = resolveLayerStyle(layer.type_slug, layer.color, prefs);
 	const attr = layer.choropleth_attribute;
 	const scale = buildChoroplethScale(layer, prefs, values);
 	return {
-		fill: fillPaint(style, prefs.zoomScaling),
-		line: linePaint(style, prefs.zoomScaling),
-		circle: circlePaint(style, prefs.zoomScaling),
+		fill: fillPaint(style, prefs.zoomScaling, theme),
+		line: linePaint(style, prefs.zoomScaling, theme),
+		circle: circlePaint(style, prefs.zoomScaling, theme),
 		choropleth:
-			attr && scale ? choroplethFillPaint(attr, scale, style.opacity, prefs.zoomScaling) : null
+			attr && scale
+				? choroplethFillPaint(attr, scale, style.opacity, prefs.zoomScaling, theme)
+				: null
 	};
 }
 

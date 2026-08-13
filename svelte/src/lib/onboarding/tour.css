@@ -1,11 +1,10 @@
 /* driver.js theming, scoped to `popoverClass: 'ghsci-tour'`.
  *
  * driver.css hardcodes a light popover (`color:#2d2d2d; background-color:#fff`)
- * and exposes no colour variables. This app ships dark and has no toggle
- * (app.html sets class="dark"), so untouched the tour renders as a white card
- * floating over a dark workspace. Everything below maps it onto the same
- * shadcn tokens every other surface uses, so the popover reads as part of the
- * app rather than as a third-party widget.
+ * and exposes no colour variables, so untouched the tour renders as a fixed
+ * white card that ignores the app theme entirely — a foreign widget in dark
+ * mode. Everything below maps it onto the same shadcn tokens every other
+ * surface uses, so it follows light/dark with the rest of the app.
  *
  * Loaded from `analysisTour.ts`, NOT from app.css, so it rides the same lazy
  * chunk as driver.js itself and costs nothing until someone opens the tour.

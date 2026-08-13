@@ -69,7 +69,10 @@
 	data-tour={TOUR_ANCHORS.rail}
 	data-open={open}
 	class={cn(
-		'bg-background flex w-full shrink-0 flex-col overflow-hidden border-t',
+		// A surface, not the canvas. On `bg-background` the rail was the same colour
+		// as the page behind it, so the rows inside it hovered against a different
+		// ground than rows anywhere else in the app and read as a weaker highlight.
+		'bg-card flex w-full shrink-0 flex-col overflow-hidden border-t',
 		'sm:h-auto sm:w-auto sm:flex-row sm:border-t-0 sm:border-r',
 		open && 'h-[55vh] sm:h-auto'
 	)}
@@ -105,9 +108,12 @@
 					data-testid={`rail-icon-${panel.id}`}
 					class={cn(
 						'focus-visible:ring-ring/50 flex items-center justify-center rounded-md p-2 focus-visible:ring-2 focus-visible:outline-none',
+						// Selected uses the SAME token as hover, not the quieter `muted`:
+						// `muted` is the passive fill, so a selected tool was rendering
+						// weaker than a merely hovered one.
 						selected
-							? 'bg-muted text-foreground'
-							: 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+							? 'bg-accent text-accent-foreground'
+							: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
 					)}
 				>
 					<Icon class="size-4" />

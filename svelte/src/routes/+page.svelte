@@ -9,21 +9,17 @@
 	import { afterNavigate, goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
+	import { awaitProjectDeletion, deleteProjectAndReconcile } from '$lib/api/projectActions';
 	import { queryKeys } from '$lib/api/queryKeys';
-	import { projectsQueryOptions } from '$lib/api/queries';
+	import { instantiateTemplate, projectsQueryOptions } from '$lib/api/queries';
+	import { problemOf } from '$lib/api/submit';
 	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
 	import { projectPath } from '$lib/nav/paths';
 	import { readPointer } from '$lib/stores/project/persistence';
-	import {
-		LAS_PALMAS_CODENAME,
-		projectStore,
-		type ProjectCreateInput
-	} from '$lib/stores/project.svelte';
+	import { projectStore, type ProjectCreateInput } from '$lib/stores/project.svelte';
 
 	let selectorError = $state<string | null>(null);
 	let deleteError = $state<string | null>(null);
-	let projectSelectorMode = $state<'switch' | 'create'>('switch');
 
 	const queryClient = useQueryClient();
 
@@ -65,23 +61,15 @@
 			return;
 		}
 
-		// The top bar lands here with an explicit project-management intent. Consume
-		// the one-shot param so a reload doesn't re-open the picker. Navigation APIs
-		// are only valid after the client router has mounted; an eager effect here
-		// threw before the projects query could settle and left the page loading.
-		if (page.url.searchParams.has('new-project')) {
-			projectSelectorMode = 'create';
-			replaceState('/', {});
-		} else if (page.url.searchParams.has('projects')) {
-			projectSelectorMode = 'switch';
-			replaceState('/', {});
-		} else if (page.url.searchParams.has('example')) {
-			// The welcome dialog lands here to open the example directly (an action,
-			// not a view). Consume the one-shot before opening so a reload can't
-			// re-trigger it.
-			replaceState('/', {});
-			void openExampleSafely();
-		}
+		// An explicit project-management intent. The picker is ONE screen now —
+		// projects, templates and the blank-project form all on it — so every one
+		// of these params means the same thing: show it instead of resuming. They
+		// survive only as inbound links (top bar, welcome dialog, old bookmarks).
+		// Consume the one-shot param so a reload doesn't re-open the picker.
+		// Navigation APIs are only valid after the client router has mounted; an
+		// eager effect here threw before the projects query could settle and left
+		// the page loading.
+		replaceState('/', {});
 	});
 
 	// Each handler navigates into the project ONLY on success; on failure it keeps
@@ -110,37 +98,86 @@
 		} else selectorError = res.message;
 	}
 
-	// The single "open the example" operation every entry point funnels to. Load the
-	// projects list FIRST (ensureQueryData → cached-or-fetch) so we resolve the
-	// server-seeded row instead of minting a duplicate — codename is UNIQUE, so a
-	// fresh uuid would become `las-palmas-example_2`. A miss (dev with seeding off)
-	// correctly mints it.
-	async function openExample() {
+	// Instantiating a template is a SERVER operation: it creates the project,
+	// stamps the owner, and records an idempotency key so a retry after a timeout
+	// resolves to the same project instead of a second one. The client no longer
+	// finds-or-creates a shared example row — there is no shared row, and the
+	// client guessing at one is what produced `las-palmas-example_2`.
+	//
+	// It starts NO workflow. We navigate into the new project, where running it is
+	// its own confirmation.
+	async function instantiate(input: {
+		templateId: string;
+		templateVersion: string;
+		templateHash: string;
+		projectName: string;
+		idempotencyKey: string;
+	}) {
 		selectorError = null;
-		const list = await queryClient.ensureQueryData(projectsQueryOptions());
-		const row = list.find((p) => p.codename === LAS_PALMAS_CODENAME);
-		const existing = row
-			? { id: row.project_id, name: row.name, codename: row.codename }
-			: undefined;
-		const res = await projectStore.ensureExampleProject(existing);
-		if (res.ok) {
-			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
-			await goto(projectPath(projectStore.id));
-		} else selectorError = res.message;
-	}
-
-	async function openExampleSafely() {
 		try {
-			await openExample();
+			const created = await instantiateTemplate(input);
+			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
+			await projectStore.open(created.project_id, {
+				name: created.name,
+				codename: created.codename
+			});
+			await goto(projectPath(created.project_id));
 		} catch (error) {
+			// "You already have one." The catalog normally never lets this be clicked
+			// — it labels an owned template "Open your copy" — but its list can be one
+			// tab stale, and the server is the only one that knows for sure. The 409
+			// carries the id of the copy you already have precisely so this is an OPEN
+			// rather than an error the user can do nothing with.
+			const problem = problemOf(error);
+			const existing = problem?.context?.project_id;
+			if (problem?.code === 'template_already_instantiated' && typeof existing === 'string') {
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
+				const row = (await queryClient.ensureQueryData(projectsQueryOptions())).find(
+					(p) => p.project_id === existing
+				);
+				if (row) {
+					await openProject(existing, { name: row.name, codename: row.codename });
+					return;
+				}
+			}
+			// Reported inline rather than thrown on: the catalog awaits this to clear
+			// its pending state, and the picker is where the user still is.
 			selectorError = error instanceof Error ? error.message : String(error);
 		}
 	}
 
+	// Deleting is 202 + background stages. The project leaves every list inside the
+	// request, so nothing here waits on the user's behalf — EXCEPT the template it
+	// came from: its mirror row is dropped last, and instantiating again before
+	// that lands is refused. So the template id stays "busy" until the operation
+	// finishes, and the picker disables that card meanwhile.
+	let deletingTemplateIds = $state<string[]>([]);
+
 	async function deleteProject(id: string, name: string) {
 		deleteError = null;
+		// Read BEFORE the delete: `deleteProjectAndReconcile` invalidates this cache,
+		// and the row carrying `origin_template_id` is the one about to vanish.
+		// `getQueryData` is synchronous — awaiting it would only look asynchronous.
+		const templateId =
+			queryClient
+				.getQueryData<{ project_id: string; origin_template_id?: string | null }[]>(
+					queryKeys.projects()
+				)
+				?.find((p) => p.project_id === id)?.origin_template_id ?? null;
 		try {
-			await deleteProjectAndReconcile(id, name, queryClient);
+			const operationId = await deleteProjectAndReconcile(id, name, queryClient);
+			if (!templateId) return;
+			deletingTemplateIds = [...deletingTemplateIds, templateId];
+			try {
+				await awaitProjectDeletion(operationId);
+			} finally {
+				deletingTemplateIds = deletingTemplateIds.filter((t) => t !== templateId);
+				// The card re-reads `owned` from the project list, which the delete
+				// already invalidated — but the deletion finished after that, so
+				// refresh once more or the template stays "yours" until something else
+				// refetches.
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
+			}
 		} catch (e) {
 			deleteError = e instanceof Error ? e.message : String(e);
 		}
@@ -151,11 +188,11 @@
 
 <ProjectSelector
 	currentId={projectStore.id}
-	initialMode={projectSelectorMode}
+	{deletingTemplateIds}
 	error={selectorError}
 	onOpenProject={openProject}
 	onCreateProject={createProject}
-	onOpenExample={openExampleSafely}
+	onInstantiateTemplate={instantiate}
 	onDeleteProject={deleteProject}
 />
 

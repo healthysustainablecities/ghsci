@@ -5,8 +5,8 @@
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
-.PHONY: lint type-check install-dev py shell reseed-examples reset-data
-.PHONY: build dev run stop dump-openapi generate-api test-web-e2e check-api-port
+.PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline
+.PHONY: build dev run stop mail-dev dump-openapi generate-api test-web-e2e check-api-port
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
@@ -38,6 +38,7 @@ help:
 	@echo ""
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
+	@echo "  build-previews   regenerate the checked-in template previews"
 	@echo "  install-dev      pip install -e .[test]"
 	@echo ""
 	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
@@ -47,6 +48,7 @@ help:
 	@echo "  dev              API (auto-reload) + Vite dev server (http://localhost:5180)"
 	@echo "  run              built API serving the SPA too (http://localhost:8000)"
 	@echo "  stop             kill the dev/run stack (uvicorn + vite) + orphaned workers"
+	@echo "  mail-dev         loopback SMTP that captures invitations instead of sending them"
 
 # --- per-tier targets -------------------------------------------------------
 
@@ -124,6 +126,9 @@ test-all: test-pre-merge test-e2e
 lint:
 	$(PY) -m ruff check src/ tests/
 	$(PY) -m ruff format --check src/ tests/
+	@# A preview that outlived the template it depicts looks exactly like a
+	@# fresh one, so the build says so instead of the reader having to notice.
+	$(PY) -m ghsci.templates.build_preview --check
 
 type-check:
 	$(PY) -m mypy src/ghsci
@@ -146,14 +151,23 @@ shell:
 # DB — seed if absent, heal the draft to the frozen definition, wipe data built
 # from a superseded config. Run after editing the example's code. Stop any API
 # against the same data_dir first (DuckDB is single-writer per file).
-reseed-examples:
-	@$(PY) scripts/reseed_examples.py
+build-previews:
+	@$(PY) -m ghsci.templates.build_preview
 
 # Weekly closed-beta report over the SQLite control plane (see FEEDBACK.md).
 # Read-only and WAL-safe, so it runs against a live instance:
 #   make beta-report BETA_ARGS="--data-dir /opt/ghsci/data"
 beta-report:
 	@$(PY) -m scripts.beta_report $(BETA_ARGS)
+
+# Reconcile a local database with a migration baseline you EDITED — the normal
+# way to change schema before release, and what otherwise refuses to open with
+# `MigrationChecksumMismatch`. Reports by default; changes nothing without
+# --apply, and REFUSES outright rather than rebuild a table that holds rows:
+#   make rebaseline REBASELINE_ARGS="--apply"
+# A table with data in it means a real numbered migration, or `reset-data`.
+rebaseline:
+	@$(PY) -m ghsci.storage.sqlite.rebaseline $(REBASELINE_ARGS)
 
 # Offline PHYSICAL reset — delete ALL persisted storage (global DB file, project
 # DBs, artifacts, downloads, scratch, staging, uploads, lineage) while the API +
@@ -223,11 +237,45 @@ stop:
 	@pkill -f 'ghsci\.orchestration\.worker$$' 2>/dev/null || true
 	@pkill -f 'uvicorn ghsci.api' 2>/dev/null || true
 	@pkill -f 'svelte/node_modules/.bin/vite' 2>/dev/null || true
+	@pkill -f 'aiosmtpd -n -l localhost' 2>/dev/null || true
+	@pkill -x mailpit 2>/dev/null || true
 	@echo "Stopped ghsci dev stack + apply workers."
 
+# A loopback SMTP server that CAPTURES what it receives instead of relaying it.
+# Run it in its own terminal alongside `make dev` whenever GHSCI_MAIL__MODE=smtp
+# is set locally, or every invitation records `failed` — which is honest, and
+# not what you want while testing.
+#
+# Mailpit when it is installed (`brew install mailpit`): its defaults are the
+# 1025 this expects, and its web inbox on :8025 renders the message with the
+# invite link clickable — which matters, because the token lives in the URL
+# FRAGMENT and copying it out of a terminal is easy to get wrong.
+#
+# aiosmtpd otherwise: no install beyond pip, prints to stdout. Deliberately NOT
+# in [test] — nothing in the suite needs it (the unit tests inject a fake
+# transport), and a dev convenience is a poor reason to put a package in
+# everybody's install. -u so messages appear as they land.
+#
+# Neither sends anything anywhere. Real delivery needs a real relay AND an
+# HTTPS public_base_url (auth/deployment_security.py): an invitation link is a
+# credential, so it is never emailed over plain HTTP.
+mail-dev:
+	@if command -v mailpit >/dev/null 2>&1; then \
+		echo "mailpit: SMTP on :1025, inbox at http://localhost:8025"; \
+		exec mailpit; \
+	elif .venv/bin/python -c 'import aiosmtpd' 2>/dev/null; then \
+		exec .venv/bin/python -u -m aiosmtpd -n -l localhost:1025; \
+	else \
+		echo "Install one: brew install mailpit   (or) .venv/bin/pip install aiosmtpd"; \
+		exit 1; \
+	fi
+
 # Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
+# The canonical ENFORCED surface (21_MULTI_USER.md §4.0): auth routes are
+# conditionally mounted, so the published schema comes from the hermetic
+# documentation app, never from whatever mode the developer's env is in.
 dump-openapi:
-	.venv/bin/python -c "import json,sys,tempfile; from ghsci.api.app import create_app; from ghsci.settings import DeploymentConfig; from ghsci.storage.duckdb import DuckdbBackend; _d=tempfile.mkdtemp(); _dep=DeploymentConfig.model_validate({'storage':{'data_dir':_d,'global_db_path':_d+'/g.duckdb','project_db_dir':_d+'/p'}}); sys.stdout.write(json.dumps(create_app(DuckdbBackend(_dep)).openapi(), indent=2)+chr(10))" > openapi.json
+	.venv/bin/python -c "import json,sys; from ghsci.api.docs_app import build_documentation_app; sys.stdout.write(json.dumps(build_documentation_app().openapi(), indent=2)+chr(10))" > openapi.json
 
 # Regenerate the committed contract + the frontend typed client from it.
 generate-api: dump-openapi

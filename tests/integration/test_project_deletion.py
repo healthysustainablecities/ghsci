@@ -18,7 +18,7 @@ import pytest
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.duckdb.backend import _resolve_project_path
-from ghsci.storage.ids import TaskId
+from ghsci.storage.ids import ProjectId, TaskId
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
@@ -139,3 +139,53 @@ def test_delete_refused_while_another_process_owns_the_project_db(
     backend.delete_project(pid)
     with pytest.raises(UnknownProjectError):
         backend.project_config.get_project(pid)
+
+
+@pytest.mark.integration
+def test_primitives_resume_after_the_authoritative_row_is_gone(
+    backend: DuckdbBackend, tmp_path: Path
+) -> None:
+    """The failure a ledger alone cannot fix.
+
+    `delete_project` opens with an existence check, so once the authoritative
+    row is deleted a retry raises `UnknownProjectError` and never reaches the
+    files still on disk — a crash mid-deletion orphans the project database and
+    artifacts permanently. The resumable primitives treat "already gone" as done
+    and finish the job, which is what makes a durable stage ledger meaningful.
+    """
+
+    pid = _seed_applied_project(backend)
+    project_dir = tmp_path / "projects" / str(pid)
+    assert project_dir.exists()
+
+    # Stage 1 only, then "crash".
+    with backend.exclusive_project_files(pid):
+        assert backend.delete_project_records_if_present(pid) is True
+
+    # The old entry point is now useless for finishing the job.
+    with pytest.raises(UnknownProjectError):
+        backend.delete_project(pid)
+    assert project_dir.exists(), "the files a naive retry would have abandoned"
+    assert backend.verify_project_absent(pid) == ["project directory"]
+
+    # Resume: every stage re-runs, absent targets included.
+    with backend.exclusive_project_files(pid):
+        assert backend.delete_project_records_if_present(pid) is False
+        backend.remove_project_storage_if_present(pid)
+    backend.remove_project_directory_if_present(pid)
+
+    assert backend.verify_project_absent(pid) == []
+    assert not project_dir.exists()
+
+
+@pytest.mark.integration
+def test_primitives_are_no_ops_on_a_project_that_never_existed(
+    backend: DuckdbBackend,
+) -> None:
+    unknown = ProjectId(uuid4())
+
+    assert backend.delete_project_records_if_present(unknown) is False
+    backend.remove_project_storage_if_present(unknown)
+    backend.remove_project_directory_if_present(unknown)
+
+    assert backend.verify_project_absent(unknown) == []

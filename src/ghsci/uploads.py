@@ -13,9 +13,12 @@ it without an import cycle.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ghsci.storage.errors import UnresolvableConfigError
+
+if TYPE_CHECKING:  # annotations only — the module imports Path lazily by convention
+    from pathlib import Path
 
 # Production uploads mode accepts single-file vector datasets only (no
 # Shapefile/sidecar sets). The allowlist the upload gate and apply staging
@@ -35,6 +38,106 @@ def ensure_single_file_vector_upload(path: Any, *, field_label: str) -> None:
             f"mode accepts single-file vector formats only ({allowed}). Convert "
             "Shapefile/sidecar datasets to GeoPackage before upload."
         )
+
+
+def user_uploads_root(uploads_dir: Any, owner_id: str | None) -> Path:
+    """The per-user upload root under ``uploads_dir`` (21_MULTI_USER.md §6.1).
+
+    Uploads used to land in ONE flat shared directory, with the absolute
+    server path handed back to the client — so any user who learned a path
+    could reference another user's file. Isolation is a per-user *root*, not
+    a new mechanism: the existing sandbox validator already walks
+    subdirectories component-by-component with ``O_NOFOLLOW``, so a path
+    copied from another user simply fails ``relative_to`` and raises the
+    already-hardened ``UnresolvableConfigError``.
+
+    ``owner_id`` is ``None`` in ``disabled`` mode (and for pre-cutover data),
+    which keeps the legacy flat root — the cutover migration is what moves
+    those files under per-user roots.
+
+    Deliberately lives here, beside the sandbox validator it parameterises,
+    NOT in ``auth/``: uploads is the lower layer, and importing auth from it
+    would invert the dependency (§9.1).
+    """
+
+    from pathlib import Path as _Path
+
+    root = _Path(uploads_dir)
+    if owner_id is None:
+        return root
+    # `u/` namespaces per-user roots so they cannot collide with the legacy
+    # flat files sitting beside them during and after the cutover.
+    return root / "u" / owner_id
+
+
+#: Draft-config keys whose values are filesystem paths. Kept explicit rather
+#: than "anything that looks like a path": a heuristic that guesses wrong either
+#: misses a file (breaking a project) or moves something unrelated. Shared by
+#: the uploads cutover and the ownership transfer, which must agree about what
+#: counts as a referenced upload or one of them strands a file the other moved.
+CONFIG_PATH_FIELDS = ("path", "source_path", "gtfs_path", "feed_path")
+
+
+def iter_config_paths(node: Any) -> list[tuple[Any, str, str]]:
+    """Every ``(container, key, value)`` in a draft whose key names a path.
+
+    Returns the containing dict so a caller can rewrite in place — which is
+    what both the cutover and a transfer do after copying the file.
+    """
+
+    found: list[tuple[Any, str, str]] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in CONFIG_PATH_FIELDS and isinstance(value, str) and value:
+                found.append((node, key, value))
+            else:
+                found.extend(iter_config_paths(value))
+    elif isinstance(node, list):
+        for item in node:
+            found.extend(iter_config_paths(item))
+    return found
+
+
+def rewrite_legacy_upload_paths(config: Any, aliases: Any) -> int:
+    """Re-point a config's pre-cutover upload paths at their migrated copies.
+
+    ``aliases`` maps a canonical pre-cutover path to where the uploads cutover
+    copied it under its owner's root (21_MULTI_USER.md §6.1a). Mutates
+    ``config`` in place; returns how many values changed.
+
+    **Exact match only, never a prefix.** The whole point of the catalog is
+    that "the path is under the old uploads root" is not authorization — it was
+    true for every user's files. Only a path this owner's project is recorded
+    as having referenced resolves, and a path with no entry is left alone so
+    the sandbox refuses it exactly as it refuses any other outsider.
+
+    Immutable snapshots are why this exists at all: the cutover rewrites the
+    mutable draft, but a pinned snapshot is an audit record and its bytes are
+    never edited — so the translation has to happen when the snapshot is read.
+    """
+
+    if not aliases:
+        return 0
+    changed = 0
+    for container, key, raw in iter_config_paths(config):
+        replacement = aliases.get(raw)
+        if replacement is not None and replacement != raw:
+            container[key] = replacement
+            changed += 1
+    return changed
+
+
+def sha256_file(path: Any) -> str:
+    """Streaming digest — upload payloads are routinely larger than memory."""
+
+    import hashlib
+    from pathlib import Path as _Path
+
+    digest = hashlib.sha256()
+    with _Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def stage_source_file(
@@ -321,7 +424,12 @@ def stage_source_file(
 
 
 __all__ = [
+    "CONFIG_PATH_FIELDS",
     "SINGLE_FILE_VECTOR_EXTENSIONS",
     "ensure_single_file_vector_upload",
+    "iter_config_paths",
+    "rewrite_legacy_upload_paths",
+    "sha256_file",
     "stage_source_file",
+    "user_uploads_root",
 ]

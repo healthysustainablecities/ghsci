@@ -88,6 +88,7 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "phase_outputs",
             "project_phase_state",
             "workflow_phase_invalidations",
+            "user_storage_usage",
             "workflow_events",
             # 0003 — filesystem cache metadata + coordination
             "cache_sources",
@@ -98,6 +99,13 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "cache_leases",
             # 0004 — one-to-one task telemetry extension
             "task_run_performance",
+            # 0005 — multi-user project isolation (21_MULTI_USER.md §7.2)
+            "legacy_upload_mapping",
+            "ownership_transfer_operation",
+            "ownership_transfer_asset",
+            # 0006 — resumable project deletion (21_MULTI_USER.md §7.2)
+            "project_deletion_operation",
+            "project_deletion_stage",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.

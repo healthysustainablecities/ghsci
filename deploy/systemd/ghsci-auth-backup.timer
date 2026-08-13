@@ -1,0 +1,18 @@
+[Unit]
+Description=Take a verified GHSCI identity backup hourly
+
+[Timer]
+# Hourly, not daily: the recovery objective that matters is "how many accounts,
+# invites and TOTP enrollments would we have to recreate by hand", and a day of
+# those is a support incident. The databases are small — a snapshot is seconds.
+OnBootSec=10min
+OnCalendar=hourly
+# Spread across the hour so a fleet does not all hit the disk at :00.
+RandomizedDelaySec=5min
+# Catch up after downtime. A box that was off for a day should take a backup
+# when it comes back, not wait for the next round hour.
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
