@@ -1,0 +1,220 @@
+"""Tier 3 — ``executor.max_concurrent_applies`` queues, it does not fail (§8.4).
+
+The whole value of the cap is that a fifth simultaneous apply *waits* instead
+of either OOM-killing the box or being rejected with an error the user did not
+cause. So the claims here are about what a declined phase looks like in stored
+state: still ``pending``, workflow untouched, no relaunch attempt spent — the
+three things that distinguish "queued" from "quietly broken".
+
+Run against real SQLite for the same reason the engine's own contract suite is:
+a fake repository would agree with whatever the engine believed about the rows.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
+from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.workflow.engine import LaunchRequest, WorkflowExecutionEngine
+from ghsci.workflow.registry import build_default_registry
+
+pytestmark = pytest.mark.contract
+
+NOW = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+DATA = "data_preparation"
+
+
+def _impl() -> dict[str, Any]:
+    return {
+        "planner": lambda **kwargs: None,
+        "launcher": lambda **kwargs: None,
+        "fingerprint": lambda **kwargs: "fp",
+        "output_validator": lambda **kwargs: None,
+    }
+
+
+class _Capacity:
+    """A settable admission gate standing in for the worker supervisor."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.live = 0
+
+    def __call__(self) -> bool:
+        return self.live < self.limit
+
+
+class _Launcher:
+    def __init__(self, capacity: _Capacity) -> None:
+        self.capacity = capacity
+        self.started: list[str] = []
+
+    def __call__(self, request: LaunchRequest) -> None:
+        self.started.append(request.workflow.id)
+        # A real launcher spawns a subprocess that the supervisor then counts.
+        self.capacity.live += 1
+
+
+@pytest.fixture
+def plane(tmp_path: Path) -> Iterator[SqliteControlPlane]:
+    instance = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        yield instance
+    finally:
+        instance.close()
+
+
+@pytest.fixture
+def capacity() -> _Capacity:
+    return _Capacity(limit=3)
+
+
+@pytest.fixture
+def launcher(capacity: _Capacity) -> _Launcher:
+    return _Launcher(capacity)
+
+
+@pytest.fixture
+def engine(
+    plane: SqliteControlPlane, launcher: _Launcher, capacity: _Capacity
+) -> WorkflowExecutionEngine:
+    return WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=launcher,
+        boot_id="boot-1",
+        outputs=plane.phase_output,
+        admit=capacity,
+        now=lambda: NOW,
+    )
+
+
+def _workflow_with_phase(plane: SqliteControlPlane) -> tuple[str, str]:
+    project_id = str(uuid4())
+    plane.project_config.save_draft(
+        project_id, name="LP", codename="lp", config={}, create_if_absent=True
+    )
+    workflow = plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=project_id,
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase=DATA,
+            recompute_policy="if_changed",
+            stop_after_phase=True,
+            status="pending",
+            config_snapshot_id=None,
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="tester",
+            code_version="v1",
+            trace_context=None,
+            created_at=NOW,
+        )
+    )
+    phase = PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=workflow.id,
+        phase_key=DATA,
+        phase_version=1,
+        position=100,
+        status="pending",
+        created_at=NOW,
+    )
+    plane.workflow.create_phases([phase])
+    return workflow.id, phase.id
+
+
+def test_five_applies_run_three_and_queue_two(
+    plane: SqliteControlPlane, engine: WorkflowExecutionEngine, launcher: _Launcher
+) -> None:
+    ids = [_workflow_with_phase(plane) for _ in range(5)]
+    for workflow_id, _ in ids:
+        engine.advance(workflow_id)
+
+    assert len(launcher.started) == 3
+    queued = [
+        phase_id
+        for _, phase_id in ids
+        if plane.workflow.get_phase(phase_id).status == "pending"
+    ]
+    assert len(queued) == 2
+
+
+def test_a_queued_phase_is_untouched_not_failed(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    capacity: _Capacity,
+) -> None:
+    """The distinction that matters: a declined phase leaves no trace at all.
+
+    A phase promoted to ``ready`` and then not launched is the "durably ready
+    with no executor" state — the reconciler burns relaunch attempts on it and
+    eventually fails the workflow. Queueing must not look like that.
+    """
+
+    capacity.live = capacity.limit
+    workflow_id, phase_id = _workflow_with_phase(plane)
+
+    engine.advance(workflow_id)
+
+    phase = plane.workflow.get_phase(phase_id)
+    assert phase.status == "pending"
+    assert phase.relaunch_attempts == 0
+    workflow = plane.workflow.get_workflow(workflow_id)
+    assert workflow is not None
+    assert workflow.status == "pending"
+
+
+def test_the_queue_drains_when_a_slot_frees(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    capacity: _Capacity,
+) -> None:
+    capacity.live = capacity.limit
+    workflow_id, phase_id = _workflow_with_phase(plane)
+    engine.advance(workflow_id)
+    assert launcher.started == []
+
+    capacity.live = 0  # a worker exited
+    engine.advance(workflow_id)  # what the 2 s reconciliation sweep does
+
+    assert launcher.started == [workflow_id]
+    assert plane.workflow.get_phase(phase_id).status == "ready"
+
+
+def test_no_cap_configured_admits_everything(plane: SqliteControlPlane) -> None:
+    """``admit=None`` must be exactly the pre-cap behaviour — every test app and
+    every in-process deployment builds the engine without one."""
+
+    started: list[str] = []
+    engine = WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=lambda request: started.append(request.workflow.id),
+        boot_id="boot-1",
+        outputs=plane.phase_output,
+        now=lambda: NOW,
+    )
+    for workflow_id, _ in [_workflow_with_phase(plane) for _ in range(6)]:
+        engine.advance(workflow_id)
+    assert len(started) == 6

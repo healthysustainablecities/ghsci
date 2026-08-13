@@ -1,0 +1,972 @@
+"""``/api/v1/auth`` — login, logout, me, invites, password, TOTP (§9.4).
+
+Every handler is a plain ``def`` (Argon2 and SQLite must stay off the event
+loop — the house precedent is ``routes/workflow.py``) and every sensitive
+response carries ``Cache-Control: no-store`` (§4.9). Failures are the
+generic problems from ``api/auth_errors.py``: unknown email, wrong
+password, disabled account and bad TOTP code are byte-identical 401s, and
+the invite probe answers one 404 shape whatever the reason (§4.5/§4.8).
+
+Rate-limit reservations happen **before** any Argon2 work, and unknown-email
+paths burn a dummy verify through the same semaphore, so the timing and the
+bucket cost are the same whether or not the account exists.
+"""
+
+from __future__ import annotations
+
+import logging
+import secrets
+import uuid
+from datetime import datetime, timedelta
+
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+from ghsci.api.auth_dependencies import (
+    AuthRuntime,
+    CurrentUserDep,
+    Identity,
+    IdentityAnyDep,
+    OptionalIdentityDep,
+    PendingIdentityDep,
+    get_auth_runtime,
+)
+from ghsci.api.auth_errors import (
+    NO_STORE,
+    AuthUnavailableProblem,
+    InvalidInviteAcceptProblem,
+    InvalidInviteProblem,
+    TotpAlreadyEnrolledProblem,
+    translate_auth_errors,
+)
+from ghsci.api.errors import ApiRouteNotFoundError
+from ghsci.auth.audit import audit
+from ghsci.auth.cookies import (
+    INVITE_FLOW_COOKIE,
+    OAUTH_BINDING_COOKIE,
+    CookieSpec,
+    clear_invite_flow_cookie,
+    clear_oauth_binding_cookie,
+    clear_session_cookie,
+    invite_flow_cookie,
+    oauth_binding_cookie,
+    session_cookie,
+)
+from ghsci.auth.emails import normalize_email
+from ghsci.auth.errors import InvalidCredentialsError
+from ghsci.auth.linking import (
+    CreateFromInvite,
+    LinkContext,
+    LinkToExisting,
+    LoginExisting,
+    Refuse,
+    decide,
+)
+from ghsci.auth.oauth import OAuthFlowError
+from ghsci.auth.passwords import hash_token, new_token, validate_new_password
+from ghsci.auth.sessions import utcnow
+from ghsci.storage.ids import AuthUserId
+from ghsci.storage.interfaces.identity import (
+    AccessRequest,
+    AuthInvite,
+    AuthUser,
+    IdentityRepository,
+    InviteFlow,
+    OAuthAccount,
+    SessionState,
+)
+
+router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+
+
+# --- wire models -----------------------------------------------------
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    password: str
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    email: str
+    display_name: str | None
+    role: str
+    mfa_required: bool = False
+
+
+class ProbeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str
+
+
+class ProbeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str
+    role: str
+    expires_at: datetime
+    existing_account: bool
+
+
+class AcceptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str
+    password: str
+
+
+class PasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str | None = None
+    new_password: str
+
+
+class TotpEnrollResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provisioning_uri: str
+    recovery_codes: list[str]
+
+
+class TotpVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str | None = None
+    recovery_code: str | None = None
+
+
+# --- helpers ---------------------------------------------------------
+
+
+_log = logging.getLogger("ghsci.auth")
+
+
+def _runtime_or_503(request: Request) -> AuthRuntime:
+    runtime = get_auth_runtime(request)
+    if runtime is None:
+        raise AuthUnavailableProblem()
+    return runtime
+
+
+def _apply_cookie(response: Response, spec: CookieSpec) -> None:
+    response.set_cookie(
+        key=spec.key,
+        value=spec.value,
+        max_age=spec.max_age,
+        secure=spec.secure,
+        httponly=spec.httponly,
+        samesite=spec.samesite,
+        path=spec.path,
+    )
+
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = NO_STORE
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client is not None else "unknown"
+
+
+def _count_public_auth_request(
+    runtime: AuthRuntime, request: Request, now: datetime
+) -> None:
+    """Charge unauthenticated invite/OAuth work before doing any of it.
+
+    Both controls count every attempt: per-source alone is weak against a
+    rotating-source flood, while a global limit alone lets one caller consume
+    the whole deployment budget.
+    """
+
+    runtime.limiter_public_auth.record(_client_ip(request), now)
+    runtime.limiter_public_auth_global.record("*", now)
+
+
+def _session_state_for(user: AuthUser) -> SessionState:
+    """§4.9: EVERY admin primary authentication yields ``pending_mfa`` —
+    TOTP verification is what completes an admin login."""
+
+    return "pending_mfa" if user.role == "admin" else "active"
+
+
+def _session_max_age(runtime: AuthRuntime, user: AuthUser) -> int:
+    settings = runtime.settings
+    if user.role == "admin":
+        return settings.admin_session_absolute_ttl_s
+    return settings.session_absolute_ttl_s
+
+
+def _user_out(user: AuthUser, *, mfa_required: bool) -> UserOut:
+    return UserOut(
+        id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        role=user.role,
+        mfa_required=mfa_required,
+    )
+
+
+def _live_invite(invite: AuthInvite | None, now: datetime) -> AuthInvite:
+    if (
+        invite is None
+        or invite.accepted_at is not None
+        or invite.revoked_at is not None
+        or invite.expires_at <= now
+    ):
+        raise InvalidInviteProblem()
+    return invite
+
+
+def _establish_session(
+    runtime: AuthRuntime,
+    repo: IdentityRepository,
+    response: Response,
+    user: AuthUser,
+    *,
+    old: Identity | None,
+    now: datetime,
+    request: Request,
+    state: SessionState,
+    mfa_verified_at: datetime | None = None,
+) -> None:
+    raw = runtime.sessions.rotate(
+        repo,
+        old.session if old is not None else None,
+        user,
+        state=state,
+        now=now,
+        client_ip=_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+        mfa_verified_at=mfa_verified_at,
+    )
+    _apply_cookie(
+        response,
+        session_cookie(
+            runtime.settings, raw, max_age_s=_session_max_age(runtime, user)
+        ),
+    )
+
+
+# --- routes ----------------------------------------------------------
+
+
+@router.post("/login", response_model=UserOut)
+def login(
+    body: LoginRequest,
+    request: Request,
+    response: Response,
+    identity: OptionalIdentityDep,
+) -> UserOut:
+    runtime = _runtime_or_503(request)
+    now = utcnow()
+    email = normalize_email(body.email)
+    source = _client_ip(request)
+    with translate_auth_errors():
+        runtime.limiter_account.reserve(email, now)
+        runtime.limiter_source.reserve(source, now)
+        with runtime.store.repository() as repo:
+            user = repo.get_user_by_email(email)
+            usable = (
+                user is not None
+                and user.status == "active"
+                and user.password_hash is not None
+            )
+            if not usable:
+                runtime.passwords.dummy_verify()
+                runtime.limiter_account.record_failure(email, now)
+                runtime.limiter_source.record_failure(source, now)
+                # No actor id: there may be no account, and inventing one
+                # would let the audit trail confirm which emails exist.
+                audit("auth.login", outcome="failure", request=request)
+                raise InvalidCredentialsError()
+            assert user is not None and user.password_hash is not None
+            if not runtime.passwords.verify(user.password_hash, body.password):
+                runtime.limiter_account.record_failure(email, now)
+                runtime.limiter_source.record_failure(source, now)
+                audit(
+                    "auth.login",
+                    outcome="failure",
+                    request=request,
+                    actor_id=str(user.id),
+                )
+                raise InvalidCredentialsError()
+            runtime.limiter_account.record_success(email)
+            if runtime.passwords.needs_rehash(user.password_hash):
+                repo.set_password(
+                    user.id, runtime.passwords.hash(body.password), changed_at=now
+                )
+            repo.record_login(user.id, now)
+            state = _session_state_for(user)
+            _establish_session(
+                runtime,
+                repo,
+                response,
+                user,
+                old=identity,
+                now=now,
+                request=request,
+                state=state,
+            )
+    audit(
+        "auth.login",
+        request=request,
+        actor_id=str(user.id),
+        reason="pending_mfa" if state == "pending_mfa" else None,
+    )
+    _no_store(response)
+    return _user_out(user, mfa_required=state == "pending_mfa")
+
+
+@router.post("/logout", status_code=204)
+def logout(
+    request: Request, response: Response, identity: OptionalIdentityDep
+) -> Response:
+    """Idempotent (§9.4): no valid session still answers 204 + a cleared
+    cookie."""
+
+    runtime = get_auth_runtime(request)
+    if runtime is not None and identity is not None:
+        with runtime.store.repository() as repo:
+            runtime.sessions.revoke(repo, identity.raw_token, now=utcnow())
+        audit("auth.logout", request=request, actor_id=str(identity.user.id))
+    if runtime is not None:
+        _apply_cookie(response, clear_session_cookie(runtime.settings))
+    _no_store(response)
+    response.status_code = 204
+    return response
+
+
+@router.get("/me", response_model=UserOut)
+def me(request: Request, response: Response, identity: IdentityAnyDep) -> UserOut:
+    """The SPA's session probe — cheap, 401-never-redirect, and accepts a
+    ``pending_mfa`` session so a refresh mid-challenge can resume (§9.4)."""
+
+    _no_store(response)
+    return _user_out(
+        identity.user, mfa_required=identity.session.state == "pending_mfa"
+    )
+
+
+@router.post("/invites/probe", response_model=ProbeResponse)
+def probe_invite(
+    body: ProbeRequest, request: Request, response: Response
+) -> ProbeResponse:
+    """Validate a token (arriving from the URL fragment via POST — §4.5) and
+    set the one-time invite-flow cookie that later carries the association
+    into an OAuth start without a token in any URL."""
+
+    runtime = _runtime_or_503(request)
+    now = utcnow()
+    with translate_auth_errors():
+        _count_public_auth_request(runtime, request, now)
+        with runtime.store.repository() as repo:
+            invite = _live_invite(
+                repo.get_invite_by_token_hash(hash_token(body.token)), now
+            )
+            existing = repo.get_user_by_email(invite.email_normalized) is not None
+            raw_flow = new_token()
+            repo.create_invite_flow(
+                InviteFlow(
+                    # Keyed by the HASH of the cookie value, exactly like a
+                    # session: the cookie alone locates the row, and the raw
+                    # value never exists at rest. `flow_hmac` is then the
+                    # second factor — forging a row id is not enough without
+                    # the server secret.
+                    id=hash_token(raw_flow),
+                    invite_id=invite.id,
+                    flow_hmac=runtime.sessions.fingerprint(raw_flow) or "",
+                    created_at=now,
+                    expires_at=now + timedelta(minutes=10),
+                )
+            )
+    _apply_cookie(response, invite_flow_cookie(runtime.settings, raw_flow))
+    _no_store(response)
+    return ProbeResponse(
+        email=invite.email_normalized,
+        role=invite.role,
+        expires_at=invite.expires_at,
+        existing_account=existing,
+    )
+
+
+@router.post("/invites/accept", response_model=UserOut)
+def accept_invite(
+    body: AcceptRequest,
+    request: Request,
+    response: Response,
+    identity: OptionalIdentityDep,
+) -> UserOut:
+    """Create the account — or, for an existing account, reset its password
+    (§4.5 recovery) — then establish a session. One transaction; the invite
+    can be redeemed exactly once."""
+
+    runtime = _runtime_or_503(request)
+    now = utcnow()
+    with translate_auth_errors():
+        _count_public_auth_request(runtime, request, now)
+        password = validate_new_password(body.password)
+
+        # Reject an unknown/expired/revoked token before paying Argon2's
+        # deliberately high CPU and memory cost. The token is 256 random bits,
+        # so this lookup does not create a practical enumeration channel. The
+        # transaction re-reads it below: this first check is only an admission
+        # gate and never authorizes redemption.
+        with runtime.store.repository() as repo:
+            invite = repo.get_invite_by_token_hash(hash_token(body.token))
+            try:
+                _live_invite(invite, now)
+            except InvalidInviteProblem as exc:
+                raise InvalidInviteAcceptProblem() from exc
+
+        password_hash = runtime.passwords.hash(password)
+        with runtime.store.repository() as repo:
+            with repo.transaction():
+                invite = repo.get_invite_by_token_hash(hash_token(body.token))
+                try:
+                    live = _live_invite(invite, now)
+                except InvalidInviteProblem as exc:
+                    raise InvalidInviteAcceptProblem() from exc
+                existing = repo.get_user_by_email(live.email_normalized)
+                if existing is None:
+                    user = repo.create_user(
+                        user_id=AuthUserId(uuid.uuid4()),
+                        email=live.email_normalized,
+                        email_normalized=live.email_normalized,
+                        # The admin vouched for the address and possession of
+                        # the token proves delivery (§4.6).
+                        email_verified=True,
+                        display_name=None,
+                        password_hash=password_hash,
+                        role=live.role,
+                        created_at=now,
+                    )
+                else:
+                    # Recovery path: the invite's role is IGNORED for an
+                    # existing account (§4.5) — role changes go through the
+                    # admin surface, never a token a user redeems.
+                    user = existing
+                    repo.set_password(user.id, password_hash, changed_at=now)
+                    repo.revoke_sessions_for_user(user.id, now)
+                if not repo.redeem_invite(live.id, accepted_user_id=user.id, at=now):
+                    raise InvalidInviteAcceptProblem()
+                repo.record_login(user.id, now)
+                state = _session_state_for(user)
+                _establish_session(
+                    runtime,
+                    repo,
+                    response,
+                    user,
+                    old=identity,
+                    now=now,
+                    request=request,
+                    state=state,
+                )
+    audit(
+        "auth.invite.accept",
+        request=request,
+        actor_id=str(user.id),
+        purpose=live.purpose,
+        reason="recovery" if existing is not None else "created",
+    )
+    _apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
+    _no_store(response)
+    return _user_out(user, mfa_required=state == "pending_mfa")
+
+
+@router.post("/password", status_code=204)
+def change_password(
+    body: PasswordChangeRequest,
+    request: Request,
+    response: Response,
+    identity_any: CurrentUserDep,
+) -> Response:
+    """Active session only; rotates it and revokes every other one (§9.4).
+    ``current_password`` is required iff a hash exists — an OAuth-only user
+    sets their first password without one."""
+
+    runtime = _runtime_or_503(request)
+    now = utcnow()
+    with translate_auth_errors():
+        user = identity_any.user
+        if user.password_hash is not None:
+            if body.current_password is None or not runtime.passwords.verify(
+                user.password_hash, body.current_password
+            ):
+                raise InvalidCredentialsError()
+        password = validate_new_password(body.new_password)
+        new_hash = runtime.passwords.hash(password)
+        with runtime.store.repository() as repo:
+            with repo.transaction():
+                repo.set_password(user.id, new_hash, changed_at=now)
+                repo.revoke_sessions_for_user(user.id, now)
+                _establish_session(
+                    runtime,
+                    repo,
+                    response,
+                    user,
+                    old=identity_any,
+                    now=now,
+                    request=request,
+                    state="active",
+                    mfa_verified_at=identity_any.session.mfa_verified_at,
+                )
+    audit("auth.password.change", request=request, actor_id=str(user.id))
+    _no_store(response)
+    response.status_code = 204
+    return response
+
+
+@router.post("/totp/enroll", response_model=TotpEnrollResponse)
+def totp_enroll(
+    request: Request, response: Response, identity: PendingIdentityDep
+) -> TotpEnrollResponse:
+    """Provisioning URI + recovery codes, exactly once, ``no-store`` (§4.9).
+    Re-enrolling before confirmation replaces the secret (fresh QR); after
+    confirmation it is a 409 — recovery is an admin re-invite."""
+
+    runtime = _runtime_or_503(request)
+    with translate_auth_errors():
+        with runtime.store.repository() as repo:
+            if runtime.totp.is_confirmed(repo, identity.user.id):
+                raise TotpAlreadyEnrolledProblem()
+            material = runtime.totp.enroll(
+                repo, identity.user.id, identity.user.email, now=utcnow()
+            )
+    audit("auth.totp.enroll", request=request, actor_id=str(identity.user.id))
+    _no_store(response)
+    return TotpEnrollResponse(
+        provisioning_uri=material.provisioning_uri,
+        recovery_codes=material.recovery_codes,
+    )
+
+
+@router.post("/totp/verify", response_model=UserOut)
+def totp_verify(
+    body: TotpVerifyRequest,
+    request: Request,
+    response: Response,
+    identity: PendingIdentityDep,
+) -> UserOut:
+    """Complete an admin login (``pending_mfa`` → rotated active session), or
+    refresh the recent-MFA window on an already-active session (§4.9)."""
+
+    runtime = _runtime_or_503(request)
+    now = utcnow()
+    source = _client_ip(request)
+    with translate_auth_errors():
+        runtime.limiter_source.reserve(source, now)
+        runtime.limiter_account.reserve(identity.user.email_normalized, now)
+        with runtime.store.repository() as repo:
+            pending = identity.session.state == "pending_mfa"
+            verified = False
+            if body.code is not None:
+                verified = runtime.totp.verify_code(
+                    repo, identity.user.id, body.code, now=now, confirm=pending
+                )
+            elif body.recovery_code is not None:
+                verified = runtime.totp.redeem_recovery_code(
+                    repo, identity.user.id, body.recovery_code, now=now
+                )
+            if not verified:
+                runtime.limiter_account.record_failure(
+                    identity.user.email_normalized, now
+                )
+                runtime.limiter_source.record_failure(source, now)
+                audit(
+                    "auth.totp.verify",
+                    outcome="failure",
+                    request=request,
+                    actor_id=str(identity.user.id),
+                )
+                raise InvalidCredentialsError()
+            runtime.limiter_account.record_success(identity.user.email_normalized)
+            if pending:
+                _establish_session(
+                    runtime,
+                    repo,
+                    response,
+                    identity.user,
+                    old=identity,
+                    now=now,
+                    request=request,
+                    state="active",
+                    mfa_verified_at=now,
+                )
+            else:
+                repo.record_mfa_verified(identity.session.id_hash, now)
+    audit(
+        "auth.totp.verify",
+        request=request,
+        actor_id=str(identity.user.id),
+        reason="recovery_code" if body.recovery_code is not None else None,
+    )
+    _no_store(response)
+    return _user_out(identity.user, mfa_required=False)
+
+
+# --- OAuth (§4.4, §4.6a, §4.7) ---------------------------------------
+
+
+class ProvidersResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    providers: list[str]
+
+
+def _validated_next(raw: str | None) -> str | None:
+    """An application-relative path, or ``None`` (§4.6a).
+
+    Rejects absolute URLs, scheme-relative ``//host`` and anything pointing
+    back at the auth pages — an open redirect here would let a phishing link
+    bounce a freshly authenticated user off-site.
+    """
+
+    if not raw or not raw.startswith("/") or raw.startswith("//"):
+        return None
+    if raw.startswith(("/login", "/invite")):
+        return None
+    return raw
+
+
+def _oauth_failure(runtime: AuthRuntime, slug: str) -> RedirectResponse:
+    """Every OAuth failure is a redirect: the browser is mid-navigation, and a
+    JSON problem document would strand it on a blank page (§9.4)."""
+
+    response = RedirectResponse(f"/login?error={slug}", status_code=302)
+    _apply_cookie(response, clear_oauth_binding_cookie(runtime.settings))
+    _apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
+    return response
+
+
+@router.get("/providers", response_model=ProvidersResponse)
+def list_providers(request: Request, response: Response) -> ProvidersResponse:
+    """Which providers are usable — a half-configured one is treated as absent
+    (§4.6a), so the login page never offers a button that cannot work."""
+
+    runtime = get_auth_runtime(request)
+    _no_store(response)
+    if runtime is None or runtime.oauth is None:
+        return ProvidersResponse(providers=[])
+    return ProvidersResponse(providers=runtime.oauth.configured_providers())
+
+
+@router.get("/oauth/{provider}/start")
+def oauth_start(
+    provider: str, request: Request, next: str | None = None
+) -> RedirectResponse:
+    """Begin a provider flow. A **link**, never a form POST (§4.4): top-level
+    navigation is governed by no shipping CSP directive, while ``form-action``
+    would block the redirect chain."""
+
+    runtime = _runtime_or_503(request)
+    if runtime.oauth is None:
+        raise AuthUnavailableProblem()
+
+    # A cross-site navigation must not be able to start a flow on someone's
+    # behalf (§4.6a).
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None and fetch_site.lower() not in ("same-origin", "none"):
+        return _oauth_failure(runtime, "cross_site_start")
+
+    now = utcnow()
+    with translate_auth_errors():
+        _count_public_auth_request(runtime, request, now)
+    invite_id = None
+    with runtime.store.repository() as repo:
+        # The invite association arrives via the one-time cookie set by
+        # /invites/probe — never as a token in this URL (§4.5).
+        raw_flow = request.cookies.get(INVITE_FLOW_COOKIE)
+        if raw_flow is not None:
+            flow = repo.consume_invite_flow(hash_token(raw_flow), now=now)
+            if flow is not None and secrets.compare_digest(
+                flow.flow_hmac, runtime.sessions.fingerprint(raw_flow) or ""
+            ):
+                invite_id = flow.invite_id
+        try:
+            started = runtime.oauth.start(
+                repo,
+                provider,
+                invite_id=invite_id,
+                next_path=_validated_next(next),
+                now=now,
+            )
+        except OAuthFlowError as exc:
+            return _oauth_failure(runtime, exc.code)
+
+    redirect = RedirectResponse(started.authorize_url, status_code=302)
+    _apply_cookie(
+        redirect, oauth_binding_cookie(runtime.settings, started.binding_value)
+    )
+    _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
+    redirect.headers["Cache-Control"] = NO_STORE
+    return redirect
+
+
+@router.get("/oauth/{provider}/callback")
+def oauth_callback(
+    provider: str,
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+) -> RedirectResponse:
+    """Complete a provider flow: consume the transaction, exchange the code,
+    resolve a verified identity, then apply the §4.7 linking rules."""
+
+    runtime = _runtime_or_503(request)
+    if runtime.oauth is None:
+        raise AuthUnavailableProblem()
+    now = utcnow()
+    with translate_auth_errors():
+        _count_public_auth_request(runtime, request, now)
+    if not code or not state:
+        return _oauth_failure(runtime, "invalid_state")
+
+    binding = request.cookies.get(OAUTH_BINDING_COOKIE)
+    try:
+        with runtime.store.repository() as repo:
+            # Consumes + commits, THEN performs provider I/O with no database
+            # transaction open (§4.6a).
+            result = runtime.oauth.callback(
+                repo, provider, state=state, code=code, binding_value=binding, now=now
+            )
+            identity = result.identity
+            # Resolve the linking decision INSIDE the write transaction. The
+            # provider round trip above deliberately holds no database lock,
+            # so every identity fact read before this BEGIN could have changed
+            # while the request was on the network (invite revoked/expired,
+            # account disabled, or another callback linked the subject).
+            #
+            # Every refusal raises: returning normally from this block would
+            # COMMIT any mutations already made. The outer OAuthFlowError
+            # handler translates the fixed slug only after rollback.
+            with repo.transaction():
+                invite = (
+                    repo.get_invite(result.invite_id)
+                    if result.invite_id is not None
+                    else None
+                )
+                context = LinkContext(
+                    linked_user_id=(
+                        account.user_id
+                        if (
+                            account := repo.get_oauth_account(
+                                identity.provider, identity.provider_account_id
+                            )
+                        )
+                        is not None
+                        else None
+                    ),
+                    user_id_by_email=(
+                        existing.id
+                        if identity.email_normalized
+                        and (
+                            existing := repo.get_user_by_email(
+                                identity.email_normalized
+                            )
+                        )
+                        is not None
+                        else None
+                    ),
+                    invite=invite,
+                    allowed_email_domains=tuple(runtime.settings.allowed_email_domains),
+                )
+                decision = decide(identity, context, now=now)
+                if isinstance(decision, Refuse):
+                    raise OAuthFlowError(decision.code, decision.message)
+
+                if isinstance(decision, LoginExisting):
+                    user = repo.get_user(decision.user_id)
+                elif isinstance(decision, LinkToExisting):
+                    user = repo.get_user(decision.user_id)
+                    if user.status != "active":
+                        raise OAuthFlowError(
+                            "account_disabled", "This account is disabled."
+                        )
+                    repo.link_oauth_account(
+                        OAuthAccount(
+                            provider=identity.provider,
+                            provider_account_id=identity.provider_account_id,
+                            user_id=user.id,
+                            email_at_link=decision.email_normalized,
+                            linked_at=now,
+                        )
+                    )
+                else:
+                    assert isinstance(decision, CreateFromInvite)
+                    live = repo.get_invite(decision.invite_id)
+                    user = repo.create_user(
+                        user_id=AuthUserId(uuid.uuid4()),
+                        email=decision.email_normalized,
+                        email_normalized=decision.email_normalized,
+                        # The provider asserted a VERIFIED address (§4.7).
+                        email_verified=True,
+                        display_name=identity.display_name,
+                        # No password: an OAuth-only account. `POST /password`
+                        # lets them set a first one without a current password.
+                        password_hash=None,
+                        role=live.role,
+                        created_at=now,
+                    )
+                    repo.link_oauth_account(
+                        OAuthAccount(
+                            provider=identity.provider,
+                            provider_account_id=identity.provider_account_id,
+                            user_id=user.id,
+                            email_at_link=decision.email_normalized,
+                            linked_at=now,
+                        )
+                    )
+                    if not repo.redeem_invite(
+                        decision.invite_id,
+                        accepted_user_id=user.id,
+                        at=now,
+                        # Refuses a flow begun with a token that has since been
+                        # rotated. Not defensive: this path resolves the invite
+                        # by id, so without it a resend mid-sign-in would still
+                        # let the superseded link through.
+                        flow_started_at=result.flow_started_at,
+                    ):
+                        raise OAuthFlowError(
+                            "invite_required",
+                            "This invitation is no longer valid.",
+                        )
+
+                # Re-read after every possible link/create mutation. DTOs are
+                # immutable snapshots: a concurrent or nested status change
+                # is not reflected in the object loaded above.
+                user = repo.get_user(user.id)
+                if user.status != "active":
+                    raise OAuthFlowError(
+                        "account_disabled", "This account is disabled."
+                    )
+                repo.record_login(user.id, now)
+                target = result.next_path or "/"
+                redirect = RedirectResponse(target, status_code=302)
+                _establish_session(
+                    runtime,
+                    repo,
+                    redirect,
+                    user,
+                    old=None,
+                    now=now,
+                    request=request,
+                    # An administrator signing in with a provider still faces
+                    # the TOTP challenge (§4.9) — every admin primary
+                    # authentication yields pending_mfa.
+                    state=_session_state_for(user),
+                )
+    except OAuthFlowError as exc:
+        # `exc.code` is a fixed slug from a closed set (never provider text),
+        # so this cannot leak a token or a state value into the log.
+        audit(
+            "auth.oauth.callback",
+            outcome="failure",
+            request=request,
+            provider=provider,
+            reason=exc.code,
+        )
+        return _oauth_failure(runtime, exc.code)
+
+    audit(
+        "auth.oauth.callback",
+        request=request,
+        provider=provider,
+        actor_id=str(user.id),
+        reason=type(decision).__name__,
+    )
+    _apply_cookie(redirect, clear_oauth_binding_cookie(runtime.settings))
+    _apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
+    redirect.headers["Cache-Control"] = NO_STORE
+    return redirect
+
+
+class AccessRequestBody(BaseModel):
+    """The public "may I have an account?" form.
+
+    Bounded at the edge as well as in the schema: this is the one authenticated-
+    by-nobody write in the API, so every field states its ceiling rather than
+    inheriting one.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    note: str | None = Field(default=None, max_length=1000)
+    #: Honeypot. A real browser leaves it empty because it is hidden; a bot
+    #: fills every field it finds. Named plausibly on purpose — `honeypot`
+    #: would be skipped by anything that reads the markup.
+    company: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/access-requests", status_code=202)
+def request_access(
+    body: AccessRequestBody, request: Request, response: Response
+) -> dict[str, str]:
+    """PUBLIC. Ask an administrator for an account (§4.5).
+
+    **Always the same 202**, whatever happens: stored, already queued, honeypot
+    hit, or dropped because the queue is full. A stranger must not be able to
+    use this endpoint to learn whether an address is already known — that is an
+    account-enumeration oracle, and it is exactly what distinct responses would
+    hand over.
+
+    Rate limited by REQUEST COUNT, per IP and globally. A failure-count limiter
+    would never fire here, because a form that accepts everything never records
+    a failure.
+    """
+
+    runtime = _runtime_or_503(request)
+    if not runtime.settings.access_requests_enabled:
+        raise ApiRouteNotFoundError("access requests are not enabled")
+
+    now = utcnow()
+    _no_store(response)
+    accepted = {"status": "accepted"}
+
+    # Counted BEFORE any work, and counting every request — duplicates and
+    # honeypot hits included. Excluding the cheap paths would let a flood pick
+    # one and stay under the limit.
+    with translate_auth_errors():
+        runtime.limiter_access_requests.record(_client_ip(request), now)
+        runtime.limiter_access_requests_global.record("*", now)
+
+    if body.company:
+        # A bot. Accepted and discarded: refusing would tell it which field
+        # gave it away, and it would stop filling that one.
+        _log.info("access request discarded (honeypot)", extra={"event": "honeypot"})
+        return accepted
+
+    normalized = normalize_email(body.email)
+    note = (body.note or "").strip() or None
+    if note is not None and len(note.encode("utf-8")) > 4000:
+        # The character limit above is not a byte limit; the column enforces
+        # both, and reaching it should be a quiet drop rather than a 500.
+        note = None
+
+    with runtime.store.repository() as repo:
+        outcome = repo.admit_access_request(
+            AccessRequest(
+                id=str(uuid.uuid4()),
+                email=body.email,
+                email_normalized=normalized,
+                note=note,
+                created_at=now,
+            ),
+            max_pending=runtime.settings.access_request_max_pending,
+        )
+        if outcome == "full":
+            # Dropped, and still 202. Saying "full" tells a flooder it worked.
+            _log.warning(
+                "access request dropped: pending queue is full",
+                extra={"event": "access_request_dropped", "component": "auth"},
+            )
+            return accepted
+    return accepted

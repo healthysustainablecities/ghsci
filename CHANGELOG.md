@@ -10,6 +10,20 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Light / dark / system appearance, default system, switchable from the account
+  menu or Preferences → Appearance. The app previously hardcoded `<html class="dark">`;
+  the shadcn light palette existed all along but nothing could reach it. The choice is
+  device-level — kept in this browser, and deliberately not wiped on sign-out, since it
+  is the machine's appearance and not the user's data. A pre-paint script resolves it
+  before the first frame so a light-mode user never sees the dark shell flash; it is an
+  external file because the CSP blocks inline scripts. Surfaces that can't read the CSS
+  tokens follow along explicitly: the basemap now defaults to `positron` in light mode
+  and `dark` in dark (a style you pick yourself still wins and survives a theme change),
+  the map's hover accents, choropleth seams and point halos invert per theme, and the
+  YAML editor, toasts and guided tour follow. The distribution chart's hover outline,
+  preview band and value chip were near-black on a dark card — legible only by accident —
+  and are now theme tokens. The `/preferences` link moved out of the project-scoped part
+  of the top bar: appearance is an app setting and must be reachable with no project open.
 - Metro-scale performance, phase P3: the sample-point loader's street walk is
   vectorized and reads the network GeoParquet directly — the osmnx graph is no
   longer rebuilt inside the loader. The physical output (point set, geometry,

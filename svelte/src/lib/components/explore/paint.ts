@@ -129,19 +129,41 @@ export function zoomWidth(
 
 /** Hover-highlight styling. A hovered feature "lifts" via NON-zoom paint only —
  *  fills brighten, lines + fill-outlines recolor to a high-contrast accent, points
- *  become fully opaque and gain a white halo. We deliberately DON'T touch the
+ *  become fully opaque and gain a contrasting halo. We deliberately DON'T touch the
  *  zoom-scaled width/radius: MapLibre requires a `["zoom"]` interpolation to be the
  *  top-level value of its property, so feature-state cannot be folded into it.
  *  Driven by `feature-state.hover`, which `featureHover` toggles per feature. */
 export const HOVER = {
 	/** Added to fill opacity when hovered (clamped to 1). */
 	opacityBoost: 0.3,
-	/** Accent for hovered lines + fill outlines (high-contrast on the light basemap). */
-	color: '#0f172a',
-	/** White casing around a hovered point so it reads above its neighbours. */
-	haloColor: '#ffffff',
 	haloWidth: 2
 } as const;
+
+/** The app theme a map is being painted for. Every builder takes it as an
+ *  argument rather than reading the theme store: this module is pure (no Svelte
+ *  runtime), so its unit tests run in the node project and a store import would
+ *  pin `resolved` to a constant there. */
+export type PaintTheme = 'light' | 'dark';
+
+/** Accent for hovered lines + fill outlines — near-black on the light basemap,
+ *  near-white on the dark one, so the "lift" reads on either canvas. */
+export const HOVER_ACCENT: Record<PaintTheme, string> = {
+	light: '#0f172a',
+	dark: '#f8fafc'
+};
+
+/** Casing around a hovered point so it reads above its neighbours. */
+export const HOVER_HALO: Record<PaintTheme, string> = {
+	light: '#0f172a',
+	dark: '#ffffff'
+};
+
+/** Hairline seam between choropleth cells: a faint light seam on the dark
+ *  basemap, a faint dark one on the light basemap. */
+export const CHOROPLETH_SEAM: Record<PaintTheme, string> = {
+	light: 'rgba(15,23,42,0.35)',
+	dark: 'rgba(255,255,255,0.35)'
+};
 
 /** Wrap a paint value in a `feature-state.hover` switch: `hot` when hovered, `base`
  *  otherwise. Pure literal so svelte-maplibre-gl's RawLayer diffs + `setPaintProperty`
@@ -162,7 +184,8 @@ export function hoverCase<T>(base: T, hot: T): ExpressionSpecification {
  *  the outline width stays the (top-level) zoom interpolation. */
 export function fillPaint(
 	style: ResolvedLayerStyle,
-	zoomScaling: boolean
+	zoomScaling: boolean,
+	theme: PaintTheme = 'dark'
 ): { fill: FillLayerSpecification['paint']; outline: LineLayerSpecification['paint'] } {
 	return {
 		fill: {
@@ -170,7 +193,7 @@ export function fillPaint(
 			'fill-opacity': hoverCase(style.opacity, Math.min(1, style.opacity + HOVER.opacityBoost))
 		},
 		outline: {
-			'line-color': hoverCase(style.color, HOVER.color),
+			'line-color': hoverCase(style.color, HOVER_ACCENT[theme]),
 			'line-width': zoomWidth(STROKE_SHAPE, style.size, zoomScaling)
 		}
 	};
@@ -181,10 +204,11 @@ export function fillPaint(
  *  top-level property value. */
 export function linePaint(
 	style: ResolvedLayerStyle,
-	zoomScaling: boolean
+	zoomScaling: boolean,
+	theme: PaintTheme = 'dark'
 ): LineLayerSpecification['paint'] {
 	return {
-		'line-color': hoverCase(style.color, HOVER.color),
+		'line-color': hoverCase(style.color, HOVER_ACCENT[theme]),
 		'line-width': zoomWidth(STROKE_SHAPE, style.size, zoomScaling),
 		'line-opacity': hoverCase(style.opacity, 1)
 	};
@@ -260,15 +284,16 @@ export function choroplethColorExpr(
 
 /** Paint for a choropleth fill layer: a `step` over the attribute value (with a
  *  no-data case for features lacking the observation), plus a SUBTLE hairline
- *  outline. The outline is a faint white seam — not the layer's solid colour —
- *  because a dense grid (thousands of cells) drawn with a strong border turns into
- *  an opaque mesh that hides the ramp; a faint seam just separates neighbours.
+ *  outline. The outline is a faint seam — not the layer's solid colour — because a
+ *  dense grid (thousands of cells) drawn with a strong border turns into an opaque
+ *  mesh that hides the ramp; a faint seam just separates neighbours.
  *  Hover brightens the fill + accents the seam, like the flat fill. */
 export function choroplethFillPaint(
 	attribute: string | ValueRef,
 	scale: ChoroplethScale,
 	opacity: number,
-	zoomScaling = true
+	zoomScaling = true,
+	theme: PaintTheme = 'dark'
 ): { fill: FillLayerSpecification['paint']; outline: LineLayerSpecification['paint'] } {
 	return {
 		fill: {
@@ -276,7 +301,7 @@ export function choroplethFillPaint(
 			'fill-opacity': hoverCase(opacity, Math.min(1, opacity + HOVER.opacityBoost))
 		},
 		outline: {
-			'line-color': hoverCase('rgba(255,255,255,0.35)', HOVER.color),
+			'line-color': hoverCase(CHOROPLETH_SEAM[theme], HOVER_ACCENT[theme]),
 			'line-width': zoomWidth(STROKE_SHAPE, 0.3, zoomScaling)
 		}
 	};
@@ -291,28 +316,30 @@ export function choroplethCirclePaint(
 	scale: ChoroplethScale,
 	opacity: number,
 	radiusPx = 4,
-	zoomScaling = true
+	zoomScaling = true,
+	theme: PaintTheme = 'dark'
 ): CircleLayerSpecification['paint'] {
 	return {
 		'circle-color': choroplethColorExpr(attribute, scale),
 		'circle-radius': zoomWidth(CIRCLE_SHAPE, radiusPx, zoomScaling),
 		'circle-opacity': hoverCase(opacity, 1),
-		'circle-stroke-color': HOVER.haloColor,
+		'circle-stroke-color': HOVER_HALO[theme],
 		'circle-stroke-width': hoverCase(0, HOVER.haloWidth)
 	};
 }
 
-/** Paint for a point `circle` layer. Hover makes it fully opaque + adds a white
- *  halo (the radius stays the zoom interpolation). */
+/** Paint for a point `circle` layer. Hover makes it fully opaque + adds a
+ *  contrasting halo (the radius stays the zoom interpolation). */
 export function circlePaint(
 	style: ResolvedLayerStyle,
-	zoomScaling: boolean
+	zoomScaling: boolean,
+	theme: PaintTheme = 'dark'
 ): CircleLayerSpecification['paint'] {
 	return {
 		'circle-color': style.color,
 		'circle-radius': zoomWidth(CIRCLE_SHAPE, style.size, zoomScaling),
 		'circle-opacity': hoverCase(style.opacity, 1),
-		'circle-stroke-color': HOVER.haloColor,
+		'circle-stroke-color': HOVER_HALO[theme],
 		'circle-stroke-width': hoverCase(0, HOVER.haloWidth)
 	};
 }

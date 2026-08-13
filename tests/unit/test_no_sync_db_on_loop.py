@@ -40,6 +40,11 @@ _DB_ATTR_ROOTS = {
     "repo",
     "analysis_service",
     "analysis_state",
+    # Identity tier (21_MULTI_USER.md §4.2): SQLite reads + Argon2 belong in
+    # sync `def` handlers/dependencies; an async def touching these is the
+    # exact mistake this scanner exists to catch.
+    "auth_runtime",
+    "runtime",
 }
 
 _API_DIR = pathlib.Path(__file__).resolve().parents[2] / "src" / "ghsci" / "api"

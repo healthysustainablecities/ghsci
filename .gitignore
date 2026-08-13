@@ -43,6 +43,14 @@ api/cache/*
 build/
 cache/*
 data/
+# ...but `data/` matches a directory of that name ANYWHERE, and one of them is
+# source: `ghsci.auth` loads its password blocklist through
+# `importlib.resources` from `src/ghsci/auth/data/`. Ignoring it silently kept
+# the file out of the repository entirely — green locally, `FileNotFoundError`
+# on CI and on any fresh deploy. The directory has to be re-included before the
+# files in it can be, since git will not descend into an excluded directory.
+!src/ghsci/auth/data/
+!src/ghsci/auth/data/**
 data/*.csv
 data/*.geojson
 data/*.osm

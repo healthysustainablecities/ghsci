@@ -565,14 +565,14 @@ def test_bundled_example_stages_local_inputs_and_preserves_auto_osm_mode(
     tmp_path: Path,
 ) -> None:
     """Bundled file inputs stage while provider-selected OSM stays declarative."""
-    from ghsci.settings.examples import las_palmas_example_config
+    from ghsci.settings.examples import las_palmas_template
 
     uploads = tmp_path / "uploads"
     uploads.mkdir()
     staging = tmp_path / "staging"
     staging.mkdir()
 
-    cfg = las_palmas_example_config()
+    cfg = las_palmas_template()
     result = validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
 
     assert result.canonical_region_params is not None

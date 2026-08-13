@@ -7,7 +7,7 @@
 	} from '$lib/stores/project.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
+	import { SelectField } from '$lib/components/ui/select';
 	import { Switch } from '$lib/components/ui/switch';
 	import ThresholdControl from '$lib/components/settings/ThresholdControl.svelte';
 	import AdvancedSection from '$lib/components/settings/AdvancedSection.svelte';
@@ -45,40 +45,50 @@
 	const sp = $derived(projectStore.config.sample_points);
 
 	const inputClass = 'transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary';
+
+	const PROFILES = [
+		{ value: 'ghsci_pedestrian', label: 'GHSCI pedestrian (default — published methodology)' },
+		{ value: 'walking', label: 'Walking (OSMnx profile)' },
+		{ value: 'cycling', label: 'Cycling (OSMnx profile)' },
+		{ value: 'driving', label: 'Driving (OSMnx profile)' }
+	] as const;
+
+	const ORIGIN_MODELS = [
+		{ value: 'street_sample_points', label: 'Street sample points (GHSCI)' },
+		{ value: 'grid', label: 'Grid centroids (industry standard)' }
+	] as const;
 </script>
 
 <div class="space-y-6 max-w-xl">
 	<!-- Travel-mode profile -->
 	<div class="bg-card text-card-foreground rounded-xl border shadow-sm p-6 space-y-6">
-		<div class="space-y-2">
-			<Label for="sn-profile" class="text-sm font-semibold tracking-wide">Travel mode</Label>
-			<Select id="sn-profile" bind:value={sn.profile}>
-				<option value="ghsci_pedestrian">GHSCI pedestrian (default — published methodology)</option>
-				<option value="walking">Walking (OSMnx profile)</option>
-				<option value="cycling">Cycling (OSMnx profile)</option>
-				<option value="driving">Driving (OSMnx profile)</option>
-			</Select>
-			<p class="text-xs text-muted-foreground">
+		<SelectField
+			label="Travel mode"
+			labelClass="text-sm font-semibold tracking-wide"
+			bind:value={sn.profile}
+			options={PROFILES}
+		>
+			{#snippet description()}
 				The travel mode the routable network is built for — it selects which OpenStreetMap ways are
 				traversable. <strong>GHSCI pedestrian</strong> replicates the published GHSCI street-network definition
 				(Boeing &amp; Higgs 2022 custom OSM filter); the other modes use versioned OSMnx filter definitions.
 				Changing the mode invalidates the prepared data and downstream results.
-			</p>
-		</div>
+			{/snippet}
+		</SelectField>
 
-		<div class="space-y-2">
-			<Label for="sn-origin" class="text-sm font-semibold tracking-wide">Origin model</Label>
-			<Select id="sn-origin" bind:value={sn.origin_model}>
-				<option value="street_sample_points">Street sample points (GHSCI)</option>
-				<option value="grid">Grid centroids (industry standard)</option>
-			</Select>
-			<p class="text-xs text-muted-foreground">
+		<SelectField
+			label="Origin model"
+			labelClass="text-sm font-semibold tracking-wide"
+			bind:value={sn.origin_model}
+			options={ORIGIN_MODELS}
+		>
+			{#snippet description()}
 				Where accessibility is measured from. <strong>Street sample points</strong> places origins
 				along the network every 30&nbsp;m (Liu et al. 2022). <strong>Grid centroids</strong> places one
 				origin at each population grid-cell centre (r5py / Conveyal style). Both feed the same indicators
 				— only the origin placement differs.
-			</p>
-		</div>
+			{/snippet}
+		</SelectField>
 	</div>
 
 	<!-- Origins: how/where accessibility sample points are placed -->

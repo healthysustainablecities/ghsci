@@ -19,11 +19,12 @@
 	function choose(next: string): void {
 		value = (next ? { id: next } : undefined) as unknown as typeof value;
 	}
+
+	// The empty row first — CRS fields are optional, so "unset" has to be pickable.
+	const options = $derived([
+		{ value: '', label: '— none —' },
+		...crs.map((c) => ({ value: c.id, label: `${c.name} (${c.id})` }))
+	]);
 </script>
 
-<Select value={id} onchange={(e) => choose((e.currentTarget as HTMLSelectElement).value)}>
-	<option value="">— none —</option>
-	{#each crs as c (c.id)}
-		<option value={c.id}>{c.name} ({c.id})</option>
-	{/each}
-</Select>
+<Select value={id} {options} onvalue={choose} />

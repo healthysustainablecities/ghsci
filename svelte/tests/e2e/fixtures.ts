@@ -8,21 +8,51 @@ import { test as base, expect, type Page } from '@playwright/test';
  *  dropped) only appear with real geometry and real values.
  */
 export type AnalysedProject = { id: string; name: string };
+type ListedProject = { project_id: string; name: string };
 
-const API = process.env.GHSCI_E2E_API_URL ?? 'http://localhost:8000';
+export const API = process.env.GHSCI_E2E_API_URL ?? 'http://localhost:8000';
+const API_DISCOVERY_TIMEOUT_MS = 5_000;
 
-async function findAnalysedProject(): Promise<AnalysedProject | null> {
-	let projects: Array<{ project_id: string; name: string }>;
+export function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+	return fetch(`${API}${path}`, {
+		...init,
+		signal: init.signal ?? AbortSignal.timeout(API_DISCOVERY_TIMEOUT_MS)
+	});
+}
+
+let projectListDiscovery: Promise<ListedProject[] | null> | undefined;
+
+async function fetchProjectList(): Promise<ListedProject[] | null> {
 	try {
-		const res = await fetch(`${API}/api/v1/projects`);
+		const res = await apiFetch('/api/v1/projects');
 		if (!res.ok) return null;
-		projects = await res.json();
+		return await res.json();
 	} catch {
 		return null;
 	}
+}
+
+function discoverProjectList(): Promise<ListedProject[] | null> {
+	// Cache both success and unavailability: the live API is a worker-scoped
+	// external fixture, so every test observes the same bounded discovery.
+	projectListDiscovery ??= fetchProjectList();
+	return projectListDiscovery;
+}
+
+export async function apiAvailable(): Promise<boolean> {
+	return (await discoverProjectList()) !== null;
+}
+
+async function findAnalysedProject(): Promise<AnalysedProject | null> {
+	const projects = await discoverProjectList();
+	if (projects === null) return null;
+	// One deadline covers every state lookup after list discovery.
+	const signal = AbortSignal.timeout(API_DISCOVERY_TIMEOUT_MS);
 	for (const p of projects) {
 		try {
-			const res = await fetch(`${API}/api/v1/projects/${p.project_id}/analysis/state`);
+			const res = await apiFetch(`/api/v1/projects/${p.project_id}/analysis/state`, {
+				signal
+			});
 			if (!res.ok) continue;
 			const state = await res.json();
 			// The real-data tier requires a currently consumable published generation;
@@ -35,6 +65,13 @@ async function findAnalysedProject(): Promise<AnalysedProject | null> {
 		}
 	}
 	return null;
+}
+
+let analysedProjectDiscovery: Promise<AnalysedProject | null> | undefined;
+
+function discoverAnalysedProject(): Promise<AnalysedProject | null> {
+	analysedProjectDiscovery ??= findAnalysedProject();
+	return analysedProjectDiscovery;
 }
 
 export const test = base.extend<{ project: AnalysedProject; cspGuard: void }>({
@@ -76,7 +113,7 @@ export const test = base.extend<{ project: AnalysedProject; cspGuard: void }>({
 
 	project: async ({ page }, use, testInfo) => {
 		await suppressOnboarding(page);
-		const project = await findAnalysedProject();
+		const project = await discoverAnalysedProject();
 		testInfo.skip(
 			project === null,
 			`No analysed project available at ${API}. Start the API (\`make dev\`) and run an ` +

@@ -32,13 +32,31 @@
 	// Cleared when the request settles — a sticky "have I ever asked for this id"
 	// sentinel is what made the old code stop reacting after one open.
 	let inFlight: string | null = null;
+	// The id the store has ALREADY been seen holding at this address — whether this
+	// layout opened it or the selector did before navigating. Also non-reactive: it
+	// exists only to tell a deliberate close apart from a cold load, which both
+	// leave the store empty while the address still names a project.
+	let opened: string | null = null;
 
 	const queryClient = useQueryClient();
 	const routeProjectId = $derived(page.params.project_id ?? '');
 
 	$effect(() => {
 		const id = routeProjectId;
-		if (!id || id === projectStore.id || id === inFlight) return;
+		const storeId = projectStore.id;
+		if (!id) return;
+		if (id === storeId) {
+			opened = id;
+			return;
+		}
+		if (id === inFlight) return;
+		// Emptied AFTER the store held it = someone closed this project (the top
+		// bar's "Close project", or the identity switch in the root layout) and the
+		// navigation away is still in flight. Re-opening here undid it: it rewrote
+		// the resume pointer, so `/` resumed straight back into the project and the
+		// first click looked dead. A mismatch against a DIFFERENT project is the
+		// straggler case below — still re-open.
+		if (!storeId && opened === id) return;
 		inFlight = id;
 		failed = null;
 		opening = true;
@@ -90,6 +108,7 @@
 			if (inFlight !== id) return; // superseded by a newer switch
 			inFlight = null;
 			opening = false;
+			if (res.ok) opened = id;
 			// A bad id in the URL is a dead end, not a blank workspace: say so and
 			// offer the picker rather than rendering a project that isn't open.
 			if (!res.ok) failed = res.message;

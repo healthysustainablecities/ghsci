@@ -47,7 +47,11 @@ from ghsci.settings.region import (
 )
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.interfaces.feature import FeatureRow
-from ghsci.uploads import ensure_single_file_vector_upload, stage_source_file
+from ghsci.uploads import (
+    ensure_single_file_vector_upload,
+    stage_source_file,
+    user_uploads_root,
+)
 
 _GEOD = Geod(ellps="WGS84")
 
@@ -215,6 +219,7 @@ def _file_spec_for_preview(
     *,
     default_source_crs: CRSReference | None,
     deployment: Any | None,
+    owner_id: str | None = None,
 ) -> tuple[FileSpec, str | None, Path | None]:
     source_crs = (
         region.source_crs
@@ -256,7 +261,9 @@ def _file_spec_for_preview(
 
         staged_path, content_sha256 = stage_source_file(
             path,
-            uploads_dir=uploads_dir,
+            # Per-user root (§6.1): previewing a path copied from another
+            # user's tree fails the sandbox here, before any read happens.
+            uploads_dir=user_uploads_root(uploads_dir, owner_id),
             staging_dir=staging_root,
             max_size_bytes=getattr(storage, "uploads_max_size_bytes", None),
             field_label="region.path",
@@ -282,12 +289,16 @@ def _spec_from_region(
     *,
     default_source_crs: CRSReference | None,
     deployment: Any | None,
+    owner_id: str | None = None,
 ) -> tuple[ROISpec, str | None, Path | None]:
     if isinstance(region, RegionFromBounds):
         return BoundsSpec(bbox=region.bbox), None, None
     if isinstance(region, RegionFromFile):
         return _file_spec_for_preview(
-            region, default_source_crs=default_source_crs, deployment=deployment
+            region,
+            default_source_crs=default_source_crs,
+            deployment=deployment,
+            owner_id=owner_id,
         )
     if isinstance(region, RegionFromPlace):
         return (
@@ -313,6 +324,7 @@ def preview_region(
     *,
     geocoder: GeocodingService | None,
     deployment: Any | None,
+    owner_id: str | None = None,
 ) -> RegionSummary:
     staged_dir: Path | None = None
     try:
@@ -320,6 +332,7 @@ def preview_region(
             request.region,
             default_source_crs=request.default_source_crs,
             deployment=deployment,
+            owner_id=owner_id,
         )
         buffer_crs = request.buffer_crs.id if request.buffer_crs is not None else None
         identity = {

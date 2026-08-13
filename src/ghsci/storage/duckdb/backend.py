@@ -55,7 +55,10 @@ from ghsci.storage.interfaces.incident import (
     IncidentRecord,
     IncidentWrite,
 )
-from ghsci.storage.interfaces.project_config import ProjectInUseError
+from ghsci.storage.interfaces.project_config import (
+    ProjectInUseError,
+    UnknownProjectError,
+)
 from ghsci.storage.lifecycle_lock import LifecycleLock
 from ghsci.storage.project_lease import (
     ProjectDbBusy,
@@ -700,6 +703,95 @@ class DuckdbBackend:
         # we were holding them, and holding them is what proved nobody else was.
         # Now that both are released the directory is just those files.
         self.project_lifecycle.remove_project_dir(project_id)
+
+    # --- Resumable deletion primitives (PR 1A) ------------------------
+    #
+    # `delete_project` above is one orchestration guarded by an existence
+    # check, which makes it unusable as a resumable stage: after the
+    # authoritative row is gone a retry raises `UnknownProjectError` and never
+    # reaches the files still on disk. These are the same work, split so each
+    # piece is independently re-runnable and treats an absent target as done.
+    #
+    # The claim is deliberately NOT taken inside each one — the service holds
+    # it across a whole advancement window, and the sidecar two-step below only
+    # works if one caller owns both sides of it.
+
+    def exclusive_project_files(self, project_id: ProjectId) -> Any:
+        """The project-database claim, for a caller advancing several stages.
+
+        Public because the deletion service needs to hold it across primitives;
+        `ProjectDbBusy` still surfaces as `ProjectInUseError`, so a busy project
+        is refused on evidence rather than on a ledger row.
+        """
+
+        return self._exclusive_project_files(project_id)
+
+    def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
+        """Global-tier rows for one project. Returns whether anything existed.
+
+        Two transactions, not one, for the reason `delete_project` documents:
+        `runs.config_snapshot_id` is a real FK and DuckDB v1.x rejects the
+        parent DELETE even when the child rows went in the same transaction.
+        A crash between them leaves snapshots behind, and re-running finishes
+        the job — which is exactly what this variant exists to allow.
+
+        Caller holds the claim.
+        """
+
+        from ghsci.storage.duckdb.transactions import atomic
+
+        with atomic(self._global_con):
+            self.task.delete_for_project(project_id)
+            self.run.delete_for_project(project_id)
+            self.project_layers_manifest.delete(project_id)
+        return self.project_config.delete_project_if_present(project_id)
+
+    def remove_project_storage_if_present(self, project_id: ProjectId) -> None:
+        """The project's database contents and artifacts.
+
+        Leaves the two `flock` sidecars, because the caller is holding them —
+        unlinking a locked file leaves the holder locking an unnamed inode
+        while the next acquirer creates a fresh one and excludes nobody.
+        `remove_project_directory_if_present` finishes once the claim is
+        released. Already idempotent; named `_if_present` so the stage list
+        reads uniformly.
+
+        Caller holds the claim.
+        """
+
+        self.project_lifecycle.remove_all(project_id)
+
+    def remove_project_directory_if_present(self, project_id: ProjectId) -> None:
+        """Drop the now lock-only directory. **Caller must have released the
+        claim** — that release is also the proof nobody else held it."""
+
+        self.project_lifecycle.remove_project_dir(project_id)
+
+    def verify_project_absent(self, project_id: ProjectId) -> list[str]:
+        """What, if anything, this tier still holds for the project.
+
+        Empty means clean. Returned rather than raised so the deletion ledger
+        can record a specific remainder and retry it, instead of a stage that
+        merely says it failed.
+        """
+
+        remaining: list[str] = []
+        try:
+            self.project_config.get_project(project_id)
+        except UnknownProjectError:
+            pass
+        else:
+            remaining.append("projects row")
+        row = self._global_con.execute(
+            "SELECT count(*) FROM runs WHERE project_id = ?", [str(project_id)]
+        ).fetchone()
+        if row is not None and int(row[0]):
+            remaining.append(f"{int(row[0])} runs")
+        if self.project_lifecycle.project_dir(project_id).exists():
+            remaining.append("project directory")
+        if self.project_lifecycle.artifacts_dir(project_id).exists():
+            remaining.append("artifacts directory")
+        return remaining
 
     def reset_project(self, project_id: ProjectId) -> None:
         """Wipe a project's DATA but KEEP its identity. Deletes the project's

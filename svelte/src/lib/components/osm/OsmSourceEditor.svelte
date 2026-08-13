@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
+	import { SelectField } from '$lib/components/ui/select';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
 	import { sourceMode } from '$lib/components/config/sourceMode.svelte';
 	import {
@@ -72,6 +72,18 @@
 		setOsmParams({ osm_extract_source: next });
 	}
 
+	const MODES = [
+		{ value: 'download', label: 'Download for the selected region' },
+		{ value: 'upload', label: 'Upload a .pbf file' }
+	] as const;
+
+	const PROVIDERS = [
+		{ value: 'Geofabrik', label: 'Geofabrik (recommended)' },
+		{ value: 'BBBike', label: 'BBBike' },
+		{ value: 'OSMfr', label: 'OpenStreetMap France' },
+		{ value: 'any', label: 'Any (auto-pick)' }
+	] as const satisfies readonly { value: OsmExtractSource; label: string }[];
+
 	function onUploaded(result: { path: string; filename: string }): void {
 		// Persist the filename in metadata so it survives a reload.
 		setOsmParams({ source_path: result.path }, { ...OSM_METADATA, short_name: result.filename });
@@ -79,39 +91,20 @@
 </script>
 
 <div class="space-y-6">
-	<div class="space-y-2">
-		<Label for="osm-mode">Source</Label>
-		<Select
-			id="osm-mode"
-			value={mode.current}
-			onchange={(e) => setMode(e.currentTarget.value as 'download' | 'upload')}
-		>
-			<option value="download">Download for the selected region</option>
-			<option value="upload">Upload a .pbf file</option>
-		</Select>
-	</div>
+	<SelectField label="Source" value={mode.current} options={MODES} onvalue={setMode} />
 
 	<!-- Exactly one of these renders, keyed on the chosen mode — the extract
 		provider is shown only for Download, the dropzone only for Upload. -->
 	{#if mode.current === 'download'}
-		<div class="space-y-2">
-			<Label for="osm-provider">Extract provider</Label>
-			<Select
-				id="osm-provider"
-				value={provider}
-				onchange={(e) => setProvider(e.currentTarget.value as OsmExtractSource)}
-			>
-				<option value="Geofabrik">Geofabrik (recommended)</option>
-				<option value="BBBike">BBBike</option>
-				<option value="OSMfr">OpenStreetMap France</option>
-				<option value="any">Any (auto-pick)</option>
-			</Select>
-			<p class="text-muted-foreground text-xs">
-				The smallest extract covering the region defined in the Region section is fetched
+		<SelectField
+			label="Extract provider"
+			value={provider}
+			options={PROVIDERS}
+			onvalue={setProvider}
+			description="The smallest extract covering the region defined in the Region section is fetched
 				automatically at apply. Geofabrik publishes verifiable daily snapshots — the most
-				reproducible choice.
-			</p>
-		</div>
+				reproducible choice."
+		/>
 	{:else}
 		<div class="space-y-1.5">
 			<Label>OSM extract (.pbf)</Label>

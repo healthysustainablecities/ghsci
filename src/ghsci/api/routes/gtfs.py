@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.errors import _problem
 from ghsci.bundled_data import example_asset_paths, resolve_source_locator
 from ghsci.loaders.builtins import _gtfs_fetch
@@ -29,6 +30,7 @@ from ghsci.loaders.builtins._gtfs_preflight import (
     preflight_gtfs_feed,
 )
 from ghsci.loaders.taxonomies.gtfs_vocab import DayOfWeek, RouteType, TimeWindow
+from ghsci.uploads import user_uploads_root
 
 router = APIRouter(prefix="/api/v1/gtfs", tags=["gtfs"])
 
@@ -200,7 +202,9 @@ def _checked_source_path(source_path: str, request: Request) -> str:
     uploads_dir = getattr(getattr(deployment, "storage", None), "uploads_dir", None)
     if uploads_dir is None:
         return source_path
-    root = Path(uploads_dir).resolve()
+    # Per-user root (§6.1): a path copied from another user resolves outside
+    # this root and is refused, exactly like any path outside the sandbox.
+    root = Path(user_uploads_root(uploads_dir, request_owner_id(request))).resolve()
     path = Path(source_path).resolve()
     # Same exact-file allowlist as the apply path (source_canonicalization):
     # the bundled example feed lives outside uploads_dir by design; without

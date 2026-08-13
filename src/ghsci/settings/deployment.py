@@ -8,19 +8,65 @@ consumes: ``storage``, ``executor``, ``server``, ``cors``, ``lineage``,
 ``geocoding``, ``cache``.
 """
 
+import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import (
     AnyUrl,
     BaseModel,
     ConfigDict,
     Field,
+    SecretStr,
     field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_log = logging.getLogger("ghsci.settings")
+
+#: Settings that USED to exist, by section, and no longer do.
+#:
+#: `extra="forbid"` is right for a typo — a misspelled knob that silently does
+#: nothing is worse than a refusal. It is wrong for a knob this project itself
+#: removed: the operator did nothing but keep a `.env` that predates the
+#: removal, and refusing turns their next deploy into an outage. That is not
+#: hypothetical. `GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES` outlived the seeded
+#: example it controlled, and the first deploy after the removal crash-looped
+#: the API 113 times before anyone read a log.
+#:
+#: Retiring a setting means adding it here in the same commit that deletes it.
+#: Entries are permanent: an operator upgrading across several releases at once
+#: passes through every one of them.
+_RETIRED_SETTINGS: dict[str, frozenset[str]] = {
+    "executor": frozenset({"seed_builtin_examples"}),
+}
+
+
+def _drop_retired(section: str, data: Any) -> Any:
+    """Strip retired keys before validation, saying so once per key.
+
+    A warning rather than silence: the line is dead weight in their `.env` and
+    they should remove it — but on their schedule, not in the middle of a
+    deploy.
+    """
+
+    retired = _RETIRED_SETTINGS.get(section, frozenset())
+    if not retired or not isinstance(data, dict):
+        return data
+    present = retired.intersection(data)
+    if not present:
+        return data
+    for key in sorted(present):
+        _log.warning(
+            "ignoring retired setting %s.%s — it no longer does anything and "
+            "can be deleted from the environment",
+            section,
+            key,
+        )
+    return {key: value for key, value in data.items() if key not in present}
 
 
 class StorageSettings(BaseModel):
@@ -78,27 +124,57 @@ class StorageSettings(BaseModel):
     shredding on. Re-enable with
     ``GHSCI_STORAGE__GEOMETRY_SHREDDING_MIN_ROWS=30000``; no code change."""
 
+    auth_db_path: Path | None = None
+    """The identity database (21_MULTI_USER.md §3 D1). ``None`` derives
+    ``<data_dir>/auth.sqlite``. Its own file so it survives every reset by
+    construction; never listed in any reset target."""
+
     @model_validator(mode="after")
     def _derive_db_paths_from_data_dir(self) -> "StorageSettings":
         """Make ``data_dir`` the single knob for storage location: derive
-        ``global_db_path`` / ``project_db_dir`` from it unless they were set
-        explicitly. Setting only ``GHSCI_STORAGE__DATA_DIR`` then relocates the
-        whole tree (otherwise the DB silently stays at ``data/`` regardless).
-        ``uploads_dir`` is intentionally NOT derived — it's a security gate that
-        must be chosen explicitly."""
+        ``global_db_path`` / ``project_db_dir`` / ``auth_db_path`` from it
+        unless they were set explicitly. Setting only
+        ``GHSCI_STORAGE__DATA_DIR`` then relocates the whole tree (otherwise
+        the DB silently stays at ``data/`` regardless). ``uploads_dir`` is
+        intentionally NOT derived — it's a security gate that must be chosen
+        explicitly."""
         if "global_db_path" not in self.model_fields_set:
             self.global_db_path = self.data_dir / "global.duckdb"
         if "project_db_dir" not in self.model_fields_set:
             self.project_db_dir = self.data_dir / "projects"
+        if "auth_db_path" not in self.model_fields_set:
+            self.auth_db_path = self.data_dir / "auth.sqlite"
         return self
 
 
 class ExecutorSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_retired(cls, data: Any) -> Any:
+        return _drop_retired("executor", data)
+
     cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
     io_concurrency: int = 16
     apply_concurrency_per_project: int = 1
+    max_concurrent_applies: int = Field(default=3, ge=1)
+    """Box-wide ceiling on simultaneously executing apply workers (§8.4).
+
+    ``apply_concurrency_per_project`` bounds one project; nothing bounded the
+    *host*. That was tolerable while one shared unauthenticated instance meant
+    one person at a keyboard, and stops being tolerable the moment several
+    users each start a workflow: every apply loads GDAL/GEOS/PROJ/OSMnx and
+    peaks around 4 GB resident, so N simultaneous applies is N × 4 GB and the
+    OOM killer picks the victim — usually the API.
+
+    Over the cap a phase **queues rather than fails**: the engine declines to
+    promote it, leaving it ``pending`` with the workflow's own status
+    unchanged, and the reconciliation sweep (every 2 s) advances it as soon as
+    a slot frees. Nothing is rejected and nothing parks a thread.
+
+    Counted against live apply *subprocesses*, which is the resource that
+    actually costs memory — in-process phases (tests, dev) are not capped."""
     indicator_workers: int = 1
     """Max indicator kernels computed concurrently within one indicator run
     (the orchestrator's thread pool). ``1`` (sequential) is the measured
@@ -178,17 +254,6 @@ class ExecutorSettings(BaseModel):
     the sole writer of the global database. A second worker would have its own
     coordinator, and this one's lease count would describe only half the system.
     """
-
-    seed_builtin_examples: bool = False
-    """Reconcile the built-in example fixtures (Las Palmas) against their frozen
-    definitions on app construction — seeding an absent example, healing a drifted
-    draft, and wiping data built from a superseded config. See
-    ``ghsci.api.builtin_examples.reconcile_builtin_examples``.
-
-    Default ``False`` so that constructing an app leaves the global tier untouched
-    (tests boot ``create_app_from_deployment`` directly and assert on empty/exact
-    project lists). **Production deployments set this ``True``** so the example is
-    always present and self-heals when its code definition changes."""
 
 
 class ServerSettings(BaseModel):
@@ -406,6 +471,171 @@ class GtfsSettings(BaseModel):
     transitland_api_key: str | None = None
 
 
+class AuthSettings(BaseModel):
+    """Multi-user authentication (docs/architecture/21_MULTI_USER.md).
+
+    ``mode`` is deliberately a tristate, not a boolean (§4.0): ``disabled`` is
+    today's shared single-workspace behaviour with the auth routers unmounted;
+    ``bootstrap`` exists only for the cutover maintenance window (auth surfaces
+    live, project APIs answer 503); ``enforced`` requires a session and
+    ownership everywhere. Production reaches ``enforced`` only through
+    ``python -m ghsci.auth.activate`` — the startup sentinel check is symmetric,
+    so editing this value cannot skip the cutover validations.
+
+    Validation of the cross-field startup requirements (secret present and
+    ≥32 bytes when ``mode != "disabled"``, TOTP keys present, sentinel state)
+    lives in ``create_app_from_deployment`` — constructing a config object
+    stays side-effect-free so tests can build partial ones freely.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["disabled", "bootstrap", "enforced"] = "disabled"
+
+    secret_key: str | None = None
+    """≥32 bytes. HMACs ip/user-agent hashes, OAuth browser bindings and
+    invite-flow cookies (§4.8). Rotating it never logs anyone out."""
+
+    totp_encryption_keys: str | None = None
+    """Versioned AEAD key ring for TOTP secrets (§4.9), distinct from
+    ``secret_key`` so the two rotate independently. Format:
+    ``version:urlsafe-b64,version:urlsafe-b64,...`` — first entry is the
+    active write key, the rest stay readable for decrypt-old/encrypt-new
+    rotation."""
+
+    access_requests_enabled: bool = True
+    """Serve the public "request access" form (§4.5). Off leaves the endpoint
+    returning 404, for a deployment whose members are provisioned elsewhere."""
+
+    access_request_max_pending: int = Field(default=500, ge=1)
+    """Queue capacity. Past it a submission is DROPPED and still answered with
+    the same generic 202 — telling a stranger the queue is full is telling them
+    the flood worked. An admin metric records the drop."""
+
+    access_request_max_per_ip_per_hour: int = 5
+    access_request_max_per_hour: int = 200
+    """Two counters, and the global one is the one that matters under a
+    botnet: per-IP alone is defeated by using more IPs. Both count EVERY
+    request, duplicates and honeypot hits included."""
+
+    access_request_retention_days: int = 90
+    """How long a handled (invited/dismissed) request is kept. Pending rows are
+    never swept — an unanswered request is the queue, not litter."""
+
+    sentinel_path: Path = Path("/opt/ghsci/.auth-enforced")
+    """The activation sentinel (§4.0) — outside data_dir, resets and backups
+    by design. Written only by ``ghsci.auth.activate``."""
+
+    cookie_name: str = "ghsci_session"
+    """Production sets ``__Host-ghsci_session`` (browser-enforced Secure +
+    Path=/ + no Domain); dev keeps a plain name because ``__Host-`` requires
+    Secure, which http://localhost cannot carry (§4.2)."""
+
+    cookie_secure: bool = True
+    """Off only for http://localhost development."""
+
+    session_idle_ttl_s: int = 7 * 24 * 3600
+    session_absolute_ttl_s: int = 30 * 24 * 3600
+    admin_session_idle_ttl_s: int = 12 * 3600
+    admin_session_absolute_ttl_s: int = 7 * 24 * 3600
+    recent_mfa_window_s: int = Field(default=60 * 60, ge=30)
+    """How fresh a password/TOTP verification must be for sensitive admin
+    mutations (§4.9).
+
+    An hour, not the quarter it was. The control is against a walk-away
+    session, and an hour is still well inside that; fifteen minutes made an
+    ordinary administration session — work through the invite queue, look at
+    who owns what, close an account — re-verify several times over, which
+    trains the habit of typing a TOTP code at any prompt that asks."""
+
+    catastrophic_recent_mfa_window_s: int = Field(default=10 * 60, ge=30)
+    """Maximum age of MFA for system-wide destructive operations.
+
+    Kept separate from the ordinary administration window: reading and working
+    through the user console can remain usable for an hour, while deleting all
+    projects, results or shared working data requires evidence of the admin's
+    presence within ten minutes.
+    """
+
+    @model_validator(mode="after")
+    def _catastrophic_window_is_not_weaker(self) -> "AuthSettings":
+        if self.catastrophic_recent_mfa_window_s > self.recent_mfa_window_s:
+            raise ValueError(
+                "catastrophic_recent_mfa_window_s must not exceed recent_mfa_window_s"
+            )
+        return self
+
+    invite_ttl_s: int = 7 * 24 * 3600
+
+    invite_mint_max_per_address_per_hour: int = 5
+    invite_mint_max_per_hour: int = 200
+    """Bounds how often an invitation can be MINTED for one address, and how
+    many can be minted at all.
+
+    Named for minting rather than delivery because it also fires in the default
+    ``manual`` mode, where nothing is sent — claiming it bounds outbound mail
+    while it fires with the mail system off would be a lie about a control.
+    Bounding minting is worth wanting on its own: ``require_recent_mfa`` bounds
+    *who* can invite, not *how often*, and 5/hour x N addresses is otherwise
+    unbounded outbound mail from one stolen admin session, which is how a
+    self-hosted relay gets blocklisted.
+
+    The global counter matches ``access_request_max_per_hour``: 100 leaves
+    little headroom once a 25-person workshop, its resends and the
+    access-request queue share an hour.
+    """
+
+    invite_retention_days: int = 90
+    """How long an unaccepted, expired invite is kept before the sweep drops
+    it. Accepted rows are never swept — they record who vouched for whom."""
+
+    invite_max_lifetime_s: int = 30 * 24 * 3600
+    invite_min_resend_lifetime_s: int = 3600
+    """The ceiling on extension by resend, and the floor below which a resend
+    is refused instead of clamped.
+
+    Without the cap, 5 resends an hour against a 7-day TTL keeps an invitation
+    alive forever and the sweep never collects it — an unbounded-extension
+    credential. The floor stops the clamp handing back a link with seconds to
+    live *after* rotation has destroyed the previous one, and subsumes the
+    "already past the cap" case. Past it the answer is 409, not a longer
+    extension: a month-old unanswered invitation should be re-decided.
+    """
+
+    public_base_url: AnyUrl | None = None
+    """The deployment's canonical origin. Required when any OAuth provider is
+    configured — ``redirect_uri`` derives from config, never from request
+    headers (§4.4)."""
+
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    github_client_id: str | None = None
+    github_client_secret: str | None = None
+
+    allowed_email_domains: list[str] = Field(default_factory=list)
+    """Empty = no restriction. Non-empty: invites and OAuth identities must
+    match one of these domains (§4.7)."""
+
+    login_rate_limit_account_attempts: int = 10
+    login_rate_limit_source_attempts: int = 50
+    login_rate_limit_window_s: int = 15 * 60
+
+    public_auth_max_per_ip_per_hour: int = Field(default=120, ge=1)
+    public_auth_max_per_hour: int = Field(default=2000, ge=1)
+    """Request-count budgets for invite probe/accept and OAuth start/callback.
+
+    These endpoints have no reliable authentication-failure signal, so the
+    login backoff limiter cannot protect them. The per-IP budget bounds one
+    source; the global budget remains effective when a flood rotates sources.
+    An edge-proxy request limit is still the outer, multi-process control.
+    """
+
+    argon2_max_concurrency: int = 3
+    """Permits on the process-wide Argon2 semaphore (§4.8): each verify costs
+    ~46 MiB, so this bounds hashing memory at ~140 MiB. Benchmark on the
+    production host before raising."""
+
+
 class SpatialServingSettings(BaseModel):
     """Build-once spatial serving artifacts."""
 
@@ -414,6 +644,143 @@ class SpatialServingSettings(BaseModel):
     pmtiles_enabled: bool = True
     tippecanoe_path: str = "tippecanoe"
     materialization_timeout_s: int = Field(default=600, ge=1)
+
+
+def _named(*fields: tuple[str, object], keep: Callable[[object], bool]) -> list[str]:
+    """The names of the fields matching ``keep``, sorted.
+
+    Empty when none match, so a caller can branch on it directly. Shared by the
+    two halves of ``MailSettings._validate_smtp``, which ask opposite questions
+    of the same shape of data — one about what is set under a mode that sends
+    nothing, one about what is missing under the mode that does.
+
+    A list rather than a joined string: one caller has a field it must append
+    for a reason no predicate over a value can express.
+    """
+
+    return sorted(name for name, value in fields if keep(value))
+
+
+class MailSettings(BaseModel):
+    """Invitation delivery (21_MULTI_USER.md §9).
+
+    A **declared** section, not an ad-hoc one: ``DeploymentConfig`` is
+    ``extra="forbid"``, so an undeclared ``GHSCI_MAIL__*`` would be rejected at
+    startup rather than quietly ignored.
+
+    Mode and transport are ORTHOGONAL. ``mode`` answers "do we send email at
+    all"; ``transport`` answers "how", and only matters in ``smtp`` mode.
+    Collapsing them into one enum makes "manual" and "unencrypted" adjacent
+    values of the same setting, which is how somebody ends up one typo away
+    from sending credentials in clear text.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["manual", "smtp"] = "manual"
+    """``manual`` (default) hands the administrator a URL to pass on
+    themselves. Shipping SMTP off by default means a deployment cannot leak
+    invitations through a mail server nobody configured on purpose."""
+
+    transport: Literal["tls", "starttls", "plain_dev"] | None = None
+    """Required in ``smtp`` mode. ``tls`` is implicit TLS (port 465),
+    ``starttls`` upgrades an open connection (587). ``plain_dev`` encrypts
+    NOTHING and is refused outside a declared development environment."""
+
+    host: str | None = None
+    port: int = 587
+    """Required EXPLICITLY in ``smtp`` mode, default or not. Conventionally 465
+    for ``tls`` and 587 for ``starttls``, and the default is one of those — so
+    a deployment that sets ``transport='tls'`` and says nothing about the port
+    inherits 587 and hangs until the timeout with no diagnostic. Inheriting the
+    wrong half of a pair is the failure this forbids; a deliberate 8465 is
+    still allowed, because relays on non-standard ports are real."""
+
+    username: str | None = None
+    password: SecretStr | None = None
+    """A secret type, so it cannot be printed by an accidental ``repr`` of the
+    config — which is exactly what a startup diagnostic does."""
+
+    from_address: str | None = None
+    timeout_seconds: float = 10.0
+    """The per-socket-operation timeout, and the budget for STARTING attempts.
+
+    Not a ceiling on wall time, and stating it as one would be a promise the
+    standard library does not keep: ``smtplib.SMTP(..., timeout=)`` applies per
+    socket operation, so connect, EHLO, STARTTLS, AUTH and DATA can each
+    consume it. The honest worst case for one delivery is roughly
+    ``2 x timeout_seconds x protocol steps``, plus a 250 ms pause between
+    attempts — the retry is bounded at two, and a second one only starts with
+    at least a second of budget left.
+
+    What the value does bound is how long an administrator waits before the
+    answer comes back. Delivery happens after the invite has already committed,
+    so exhausting it costs the message, never the invite.
+    """
+
+    allow_plain_dev: bool = False
+    """Explicit opt-in for ``transport="plain_dev"``. Two settings rather than
+    one: an unencrypted transport should take a deliberate second act, not a
+    single value somebody copied from a tutorial."""
+
+    @model_validator(mode="after")
+    def _validate_smtp(self) -> "MailSettings":
+        """A half-configured mail server FAILS STARTUP.
+
+        The same convention as a half-configured OAuth provider (§4.6a), and
+        for a stronger reason: a provider that is absent simply does not
+        appear, whereas a mail server missing its host fails at the moment an
+        administrator invites somebody — long after the deploy that broke it.
+        """
+
+        if self.mode != "smtp":
+            # Not merely ignored. A deployment carrying SMTP settings under
+            # `manual` sends nothing, and the operator who set GHSCI_MAIL__HOST
+            # has no way to discover that except by noticing invitations never
+            # arrive — which is the same silent failure the `smtp` branch below
+            # exists to prevent, pointing the other way.
+            #
+            # `is not None` here, `not value` there, and the difference is load
+            # bearing: an explicitly EMPTY host is a misconfiguration under
+            # `smtp` but not something to complain about under `manual`.
+            configured = _named(
+                ("transport", self.transport),
+                ("host", self.host),
+                ("username", self.username),
+                ("password", self.password),
+                keep=lambda value: value is not None,
+            )
+            if configured:
+                raise ValueError(
+                    "mail.mode='manual' sends nothing, so it rejects "
+                    + ", ".join(configured)
+                    + "; set mail.mode='smtp' to use them"
+                )
+            return self
+        missing = _named(
+            ("transport", self.transport),
+            ("host", self.host),
+            ("from_address", self.from_address),
+            keep=lambda value: not value,
+        )
+        # `port` has a usable default, so it can never be "missing" — it can
+        # only be inherited, which is the dangerous case. Stated here rather
+        # than smuggled through the filter above as a falsy value: the condition
+        # is about whether the operator SAID anything, which no predicate over
+        # the value itself can express.
+        if "port" not in self.model_fields_set:
+            missing.append("port")
+        if missing:
+            raise ValueError("mail.mode='smtp' requires " + ", ".join(sorted(missing)))
+        if self.transport == "plain_dev" and not self.allow_plain_dev:
+            raise ValueError(
+                "mail.transport='plain_dev' sends credentials unencrypted; set "
+                "mail.allow_plain_dev=true to confirm this is a development "
+                "deployment"
+            )
+        if (self.username is None) != (self.password is None):
+            raise ValueError("mail username and password must be set together")
+        return self
 
 
 class DeploymentConfig(BaseSettings):
@@ -442,6 +809,8 @@ class DeploymentConfig(BaseSettings):
     geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
     gtfs: GtfsSettings = Field(default_factory=GtfsSettings)
+    auth: AuthSettings = Field(default_factory=AuthSettings)
+    mail: MailSettings = Field(default_factory=MailSettings)
     spatial_serving: SpatialServingSettings = Field(
         default_factory=SpatialServingSettings
     )

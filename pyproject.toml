@@ -45,6 +45,13 @@ dependencies = [
     "cachelib>=0.13.0",                # multi-backend cache (file/memory) — geocoding + preview
     "openlineage-python>=1.50.0",      # M6 orchestration: official OpenLineage RunEvent model + Serde (lineage.py)
 
+    # --- Multi-user auth (21_MULTI_USER.md §0) — exactly these four ----------
+    "authlib>=1.7.2",                  # OAuth2/OIDC protocol work; 1.7.2 is the tested security floor
+    "argon2-cffi>=25.1.0",             # Argon2id at the OWASP web-app profile (§4.8)
+    "pyotp>=2.9.0",                    # admin TOTP (§4.9)
+    "cryptography>=43.0.0",            # AEAD for TOTP secrets at rest — direct import, not
+                                       # a ride on Authlib's transitive install (§4.9)
+
     # --- Geospatial libraries (M3+) — see 05_DATA_PIPELINE.md "Tooling" ------
     "shapely>=2.1.2",                  # geometry algebra (M3+)
     "pyproj>=3.7.2",                   # CRS transforms (M3+)
@@ -112,6 +119,9 @@ include = ["ghsci*"]
 [tool.setuptools.package-data]
 "ghsci" = [
     "loaders/data/*",
+    "auth/data/*",
+    "templates/previews/*/*",
+    "migrations/v1/auth/*.sql",
     "migrations/v1/control_sqlite/*.sql",
     "migrations/v1/global/*.sql",
     "migrations/v1/project/*.sql",
@@ -155,12 +165,26 @@ ignore = [
 "tests/**" = ["T20"]
 # CLI scripts under scripts/ are stdout-driven by design.
 "scripts/**" = ["T20"]
+# Auth operator CLIs (bootstrap / activate / migrate_uploads / restore):
+# stdout is the interface — the bootstrap invite URL is deliberately printed,
+# never logged (21_MULTI_USER.md §4.5).
+"src/ghsci/auth/bootstrap.py" = ["T20"]
+"src/ghsci/auth/migrate_uploads.py" = ["T20"]
+"src/ghsci/auth/activate.py" = ["T20"]
+"src/ghsci/auth/backup.py" = ["T20"]
+"src/ghsci/auth/restore.py" = ["T20"]
 # Operator tools shipped inside the wheel (so a release gate can run them from
 # the installed artifact rather than a source tree). Same contract as scripts/:
 # stdout IS the interface — the geometry probe emits one JSON line per cell.
 # TID251: the probe measures DuckDB itself, so it must import it; it is
 # deliberately standalone and imports nothing from ghsci, which is what lets a
 # throwaway virtualenv run it by file path.
+# Offline operator command: its machine-readable report IS its output, so an
+# operator can pipe it. Same terms as the other operator CLIs.
+"src/ghsci/templates/remove_legacy_example.py" = ["T20"]
+# Build-time command: its report to the operator IS its output, and
+# `--check` is a CI gate that has to say what is stale.
+"src/ghsci/templates/build_preview.py" = ["T20"]
 "src/ghsci/tools/**" = ["T20", "TID251"]
 # v2 DuckDB adapter (M3 migration runner + M4 storage adapter) — the
 # only legal importer of duckdb in the v2 architecture per
@@ -169,6 +193,11 @@ ignore = [
 # SQLite control-plane adapter (ADR 0003) — the only legal importer of
 # sqlite3, on the same terms the DuckDB adapter holds for duckdb.
 "src/ghsci/storage/sqlite/**" = ["TID251"]
+# Developer command for an edited pre-release baseline. It lives here because
+# it reads `sqlite_master` and rewrites DDL, which is exactly what this package
+# is the only legal place for; stdout is its interface, like the other operator
+# CLIs — the plan it prints is what an operator decides `--apply` from.
+"src/ghsci/storage/sqlite/rebaseline.py" = ["TID251", "T20"]
 # Tests for the DuckDB adapter / migration runner need to ``import
 # duckdb`` to exercise the SQL surface they wrap; the architectural
 # rule ("domain code uses repository ports") still applies to every
@@ -180,6 +209,10 @@ ignore = [
 # Asserts that the SCHEMA rejects a write, so it must catch the driver's
 # IntegrityError — a repository-level check would prove something weaker.
 "tests/contract/test_workflow_schema_invariants.py" = ["TID251"]
+# Same: proves the rebuilt CHECK constraint actually rejects the value the
+# baseline edit removed, and that a failed rebuild rolled back — both are
+# assertions about the database itself, not about a repository.
+"tests/unit/storage/test_rebaseline.py" = ["TID251"]
 "tests/unit/storage/test_threadsafe_connection.py" = ["TID251"]
 "tests/contract/duckdb/**" = ["TID251"]
 # The per-project ownership design rests on DuckDB's cross-process locking
@@ -187,6 +220,12 @@ ignore = [
 # by exercising the driver directly — asking a repository port instead would
 # prove something about our code rather than about the engine the design assumes.
 "tests/e2e/test_duckdb_lock_semantics.py" = ["TID251"]
+# The owner-scoped codename rule is enforced by the SCHEMA, differently on each
+# engine (partial indexes on SQLite, a COALESCE expression index on DuckDB,
+# which rejects partial ones). Proving it means catching each driver's own
+# constraint error; a repository-level assertion would only prove our checks
+# ran, not that the database refuses the write.
+"tests/integration/test_owner_scoped_codename_migration.py" = ["TID251"]
 "tests/integration/test_project_lease_gate.py" = ["TID251"]
 "tests/integration/test_handoff_does_not_500_inflight_reads.py" = ["TID251"]
 
@@ -248,5 +287,8 @@ module = [
     # exactextract ships no py.typed. It is a hard dependency of the off-frame allocation
     # path (pinned >=0.3.0,<0.4 above), not an optional extra.
     "exactextract.*",
+    # authlib ships no py.typed. Used only for the OAuth protocol pieces
+    # (auth/oauth.py); joserfc, which it pulls in for JWT work, IS typed.
+    "authlib.*",
 ]
 ignore_missing_imports = true

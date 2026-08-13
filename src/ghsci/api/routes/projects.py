@@ -18,12 +18,13 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
-from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
-from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
+from ghsci.api.auth_dependencies import request_identity
+from ghsci.api.deletion_service import service_for_app
+from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep, require_project
+from ghsci.api.errors import DraftNotFoundError
 from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
     audit_curated_integrity,
@@ -35,15 +36,26 @@ from ghsci.api.pagination import (
     encode_cursor,
 )
 from ghsci.api.project_db import assert_not_busy
+from ghsci.api.routes.project_deletions import (
+    ProjectDeletionOut,
+    project_deletion_out,
+)
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     ProjectRecord,
+    UnknownProjectError,
     UnknownSnapshotError,
 )
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
+
+# One shared ownership guard for this router's {project_id} routes (§5.1).
+# read/write is the same owner-only rule today; attached per-route because
+# GET /projects (the list) is authenticated-not-owned. Owner-scoped listing
+# and the create path live in the route bodies below.
+_OWN = Depends(require_project("write"))
 
 RunStatus = Literal[
     "pending",
@@ -66,6 +78,11 @@ class ProjectSummary(BaseModel):
     codename: str
     name: str
     created_at: datetime
+    #: Which template this project came from, or None if it was created blank.
+    #: The picker needs it to show "Open your copy" instead of offering a second
+    #: one; without it the catalog cannot tell that the project sitting directly
+    #: above it IS the template's instance.
+    origin_template_id: str | None = None
 
     @classmethod
     def from_record(cls, record: ProjectRecord) -> ProjectSummary:
@@ -74,6 +91,7 @@ class ProjectSummary(BaseModel):
             codename=record.codename,
             name=record.name,
             created_at=record.created_at,
+            origin_template_id=record.origin_template_id,
         )
 
 
@@ -107,19 +125,32 @@ class DataPreparationRunResponse(BaseModel):
 
 @router.get("", status_code=status.HTTP_200_OK)
 async def list_projects(
-    repo: ProjectConfigRepoDep, gate: DbGateDep
+    request: Request, repo: ProjectConfigRepoDep, gate: DbGateDep
 ) -> list[ProjectSummary]:
-    """All projects, newest-first — powers the web project selector."""
-    return await gate.run(
-        lambda: [ProjectSummary.from_record(r) for r in repo.list_projects()],
-        label="projects:list",
-    )
+    """The caller's projects, newest-first — powers the web project selector.
+
+    In enforced mode the query is owner-scoped in storage (§5.1), so another
+    user's projects never reach this handler. In ``disabled`` mode there is
+    no identity and the legacy full list is returned."""
+
+    identity = request_identity(request)
+
+    def _list() -> list[ProjectSummary]:
+        records = (
+            repo.list_projects()
+            if identity is None
+            else repo.list_projects_for_owner(str(identity.user.id))
+        )
+        return [ProjectSummary.from_record(r) for r in records]
+
+    return await gate.run(_list, label="projects:list")
 
 
 @router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
 async def save_draft(
     project_id: UUID,
     draft: DraftBody,
+    request: Request,
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
     create_if_absent: bool = False,
@@ -141,22 +172,40 @@ async def save_draft(
 
     A **query parameter**, deliberately not a body field: ``DraftBody`` is
     ``extra="allow"`` and the whole body is stored verbatim as the draft
-    config, so a flag in the body would be persisted as project config."""
+    config, so a flag in the body would be persisted as project config.
+
+    This is the one project route the ownership guard cannot ride (§5.1): the
+    create path must NOT 404 an absent project. Ownership is enforced in-body
+    instead — an existing project owned by someone else is 404 (fail-closed),
+    and a create stamps the authenticated owner on INSERT."""
+
+    identity = request_identity(request)
+    owner_id = None if identity is None else str(identity.user.id)
 
     def _save() -> ProjectSummary:
+        if identity is not None:
+            try:
+                existing = repo.get_project(ProjectId(project_id))
+            except UnknownProjectError:
+                existing = None
+            if existing is not None and existing.owner_id != owner_id:
+                # Editing a project the caller does not own — 404, never 403
+                # (§5.1). An absent project falls through to the create path.
+                raise UnknownProjectError(str(project_id))
         record = repo.save_draft(
             ProjectId(project_id),
             name=draft.name,
             codename=draft.codename,
             config=draft.model_dump(),
             create_if_absent=create_if_absent,
+            owner_id=owner_id,
         )
         return ProjectSummary.from_record(record)
 
     return await gate.run(_save, label="projects:save-draft")
 
 
-@router.get("/{project_id}/draft", status_code=status.HTTP_200_OK)
+@router.get("/{project_id}/draft", status_code=status.HTTP_200_OK, dependencies=[_OWN])
 async def get_draft(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
@@ -179,38 +228,78 @@ async def get_draft(
     return await gate.run(_get, label="projects:get-draft")
 
 
-@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{project_id}", status_code=status.HTTP_202_ACCEPTED, dependencies=[_OWN]
+)
 async def delete_project(
-    project_id: UUID, request: Request, repo: ProjectConfigRepoDep
-) -> Response:
+    project_id: UUID, request: Request, repo: ProjectConfigRepoDep, gate: DbGateDep
+) -> ProjectDeletionOut:
     """Delete a project and ALL its state — global rows (snapshots/runs/tasks),
-    the per-project spatial DB, and on-disk artifacts. **Irreversible.**
+    the per-project spatial DB, and on-disk artifacts. **Irreversible, and once
+    started, uncancellable.**
 
-    ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
-    is running or another process owns the project's database, ``403`` if it is a
-    built-in example fixture (those are seeded + reconciled by the server and
-    can't be removed). The backend orchestrates the cross-tier + filesystem
-    cleanup.
+    ``202`` with an operation to follow, ``404`` if the project is unknown,
+    ``409`` if a workflow is running or another process owns the project's
+    database. Both refusals are answered *before* a ledger row exists, so the
+    interactive caller still gets its interactive answer.
 
-    The fixture guard lives HERE, not in ``backend.delete_project`` — the startup
-    reconcile's dedupe calls the backend method directly and MUST still be able
-    to remove the example."""
+    202 rather than 204 for the same reason account deletion is: the work spans
+    DuckDB, the filesystem and the control plane, it is recorded in a durable
+    ledger, and it survives a restart. A 204 claimed the whole thing had
+    finished when the caller's connection happened to outlive it — and gave a
+    deletion that *did* stop half-way no surface at all to see or resume from.
+    ``GET /api/v1/project-deletions/{operation_id}`` is that surface.
 
-    def _delete() -> None:
-        # Before anything is mutated. The backend deletes global rows and the
-        # project row before it reaches the file lease, so a guard that fired
-        # down there would refuse a project it had already half-deleted.
+    No fixture is protected any more: a project instantiated from a template is an
+    ordinary user-owned project, and must be as deletable as any other. The
+    protected-fixture guard existed only because the server seeded and reconciled a
+    shared row it then had to defend from its own users.
+    """
+
+    identity = request_identity(request)
+    requested_by = None if identity is None else str(identity.user.id)
+
+    def _start() -> ProjectDeletionOut:
+        # Before anything is mutated, and before an operation is opened: a
+        # project that is busy or unknown should get its answer without a ledger
+        # row being created for work that is not going to start.
         assert_not_busy(request, project_id)
-        record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
-        if record.codename in BUILTIN_EXAMPLE_CODENAMES:
-            raise ProtectedProjectError(record.codename)
-        request.app.state.backend.delete_project(ProjectId(project_id))
+        repo.get_project(ProjectId(project_id))  # -> 404 if unknown
+        # The service owns the stage order, including the two parts that are
+        # easy to get wrong: the lock sidecars survive the storage wipe because
+        # the claim is still held, and the control-plane mirror rows go LAST so
+        # a project with files still on disk keeps reading as busy. Deleting
+        # the mirror is not left to the FK cascade — that keys off the mirror
+        # row itself, and deletion removes the authoritative DuckDB row, so the
+        # cascade never fires on this path.
+        service = service_for_app(request.app)
+        if service is None:
+            # No control plane, so nowhere durable to record stages and no
+            # mirror rows to clean — an app built by `create_app` without a
+            # workflow plane. The primitives are the same ones the service
+            # drives; what is missing is only the ledger over them, so this
+            # path finishes inline and reports itself as already done.
+            backend = request.app.state.backend
+            pid = ProjectId(project_id)
+            with backend.exclusive_project_files(pid):
+                backend.delete_project_records_if_present(pid)
+                backend.remove_project_storage_if_present(pid)
+            backend.remove_project_directory_if_present(pid)
+            return ProjectDeletionOut(
+                operation_id="", project_id=str(project_id), status="done"
+            )
+        return project_deletion_out(
+            service.request_and_start(str(project_id), requested_by=requested_by)
+        )
 
-    await request.app.state.db_gate.run(_delete, label="projects:delete")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return await gate.run(_start, label="projects:delete")
 
 
-@router.post("/{project_id}/reset", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/{project_id}/reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_OWN],
+)
 async def reset_project(project_id: UUID, request: Request) -> Response:
     """Reset a project's DATA but KEEP its config — wipes features/observations/
     indicator results + derived artifacts and the project's runs/tasks, leaving
@@ -241,6 +330,7 @@ async def reset_project(project_id: UUID, request: Request) -> Response:
     "/{project_id}/curated-integrity",
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
+    dependencies=[_OWN],
 )
 async def audit_project_curated_integrity(
     project_id: UUID, request: Request, gate: DbGateDep
@@ -267,6 +357,7 @@ async def audit_project_curated_integrity(
     "/{project_id}/curated-integrity/repair",
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
+    dependencies=[_OWN],
 )
 async def repair_project_curated_integrity(
     project_id: UUID, request: Request, gate: DbGateDep
@@ -319,7 +410,9 @@ class SnapshotSummary(BaseModel):
         )
 
 
-@router.get("/{project_id}/snapshots", status_code=status.HTTP_200_OK)
+@router.get(
+    "/{project_id}/snapshots", status_code=status.HTTP_200_OK, dependencies=[_OWN]
+)
 async def list_snapshots(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
@@ -363,6 +456,7 @@ async def list_snapshots(
 @router.get(
     "/{project_id}/snapshots/{snapshot_id}",
     status_code=status.HTTP_200_OK,
+    dependencies=[_OWN],
 )
 async def get_snapshot(
     project_id: UUID,

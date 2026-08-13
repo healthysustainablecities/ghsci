@@ -21,9 +21,12 @@ from ghsci.storage.sqlite.migrations import MigrationRunner
 from ghsci.storage.sqlite.repositories import (
     SqliteCacheCatalogRepository,
     SqliteIncidentRepository,
+    SqliteIsolationRepository,
     SqlitePhaseOutputRepository,
     SqliteProjectConfigRepository,
+    SqliteProjectDeletionRepository,
     SqliteProjectLayersManifestRepository,
+    SqliteUserStorageUsageRepository,
     SqliteWorkflowEventRepository,
     SqliteWorkflowRepository,
 )
@@ -68,14 +71,38 @@ class SqliteControlPlane:
         self.project_config = SqliteProjectConfigRepository(self._con)
         self.cache_catalog = SqliteCacheCatalogRepository(self._con)
         self.incident = SqliteIncidentRepository(self._con)
+        self.isolation = SqliteIsolationRepository(self._con)
         self.project_layers_manifest = SqliteProjectLayersManifestRepository(self._con)
+        self.project_deletion = SqliteProjectDeletionRepository(self._con)
         self.workflow = SqliteWorkflowRepository(self._con)
         self.phase_output = SqlitePhaseOutputRepository(self._con)
         self.workflow_event = SqliteWorkflowEventRepository(self._con)
+        self.user_usage = SqliteUserStorageUsageRepository(self._con)
 
     @classmethod
     def for_deployment(cls, deployment: DeploymentConfig) -> SqliteControlPlane:
         return cls(default_control_db_path(deployment))
+
+    def delete_project_records(self, project_id: str) -> bool:
+        """Remove everything this control plane holds for one project.
+
+        The mirror row plus its whole cascade, and the isolation records — one
+        call, idempotent, absent-is-success. Callers get a single seam instead
+        of remembering two repositories in the right order, which is how the
+        isolation records ended up being deleted on the project route while
+        the mirror row was not.
+
+        Returns whether a mirror row was actually removed.
+        """
+
+        from uuid import UUID
+
+        from ghsci.storage.ids import ProjectId
+
+        self.isolation.delete_isolation_records_for_project(project_id)
+        return self.project_config.delete_project_if_present(
+            ProjectId(UUID(project_id))
+        )
 
     @property
     def path(self) -> Path:

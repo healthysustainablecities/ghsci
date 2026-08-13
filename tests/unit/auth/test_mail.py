@@ -1,0 +1,556 @@
+"""Tier 1 — invitation delivery.
+
+An invite URL is a credential in transit, so most of what matters here is what
+delivery must NOT do: raise, leak the token into a log, or let an address end
+its header and start another one.
+"""
+
+from __future__ import annotations
+
+import logging
+import smtplib
+import ssl
+from datetime import UTC, datetime
+from email.message import EmailMessage
+from typing import get_args
+
+import pytest
+
+from ghsci.auth.mail import (
+    DeliveryError,
+    DeliveryOutcome,
+    DeliveryReport,
+    HeaderInjectionError,
+    Invitation,
+    ManualInvitationDelivery,
+    SmtpInvitationDelivery,
+    build_invitation_delivery,
+)
+from ghsci.settings.deployment import MailSettings
+
+pytestmark = pytest.mark.unit
+
+_INVITE = Invitation(
+    email="ada@example.org",
+    invite_url="https://ghsci.example/invite#token=SECRET-TOKEN-VALUE",
+    purpose="invite",
+    expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
+)
+
+_SMTP = MailSettings.model_validate(
+    {
+        "mode": "smtp",
+        "transport": "starttls",
+        "host": "mail.example",
+        # Explicit even though 587 IS the default: smtp mode requires it, so
+        # that a `tls` deployment cannot inherit the starttls port and hang.
+        "port": 587,
+        "from_address": "noreply@ghsci.example",
+    }
+)
+
+
+class _FakeSmtp:
+    """Records what a real server would have been asked to do."""
+
+    sent: list[EmailMessage] = []
+    started_tls: list[bool] = []
+
+    def __init__(self, host: str, port: int, timeout: float | None = None) -> None:
+        self.host, self.port, self.timeout = host, port, timeout
+
+    def __enter__(self) -> _FakeSmtp:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def starttls(self, context: object = None) -> None:
+        type(self).started_tls.append(context is not None)
+
+    def login(self, user: str, password: str) -> None:
+        return None
+
+    def send_message(self, message: EmailMessage) -> None:
+        type(self).sent.append(message)
+
+
+@pytest.fixture(autouse=True)
+def _reset() -> None:
+    _FakeSmtp.sent = []
+    _FakeSmtp.started_tls = []
+
+
+def test_manual_is_a_real_answer_not_a_stub() -> None:
+    assert ManualInvitationDelivery().deliver(_INVITE) == DeliveryReport("manual")
+
+
+def test_mode_selects_the_implementation() -> None:
+    assert isinstance(
+        build_invitation_delivery(MailSettings()), ManualInvitationDelivery
+    )
+    assert isinstance(build_invitation_delivery(_SMTP), SmtpInvitationDelivery)
+
+
+def test_a_message_carries_the_link_and_nothing_hand_assembled() -> None:
+    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(_INVITE)
+
+    (message,) = _FakeSmtp.sent
+    assert message["To"] == "ada@example.org"
+    assert message["From"] == "noreply@ghsci.example"
+    body = message.get_content()
+    assert _INVITE.invite_url in body
+    # The token rides in the FRAGMENT, so it never reaches a server log or a
+    # Referer header on the way to the invite page.
+    assert "#token=" in body
+    assert "?token=" not in body
+
+
+def test_starttls_negotiates_with_a_verifying_context() -> None:
+    """`ssl.create_default_context()` checks hostname AND chain. Passing None
+    here would silently accept any certificate."""
+
+    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(_INVITE)
+
+    assert _FakeSmtp.started_tls == [True]
+
+
+@pytest.mark.parametrize("field", ["recipient", "from_address"])
+def test_a_line_break_in_an_address_is_refused(field: str) -> None:
+    """Header injection: a newline ends the header and starts another one, and
+    the recipient address arrives from an administrator typing into a form."""
+
+    injected = "ada@example.org\r\nBcc: everyone@example.org"
+    if field == "recipient":
+        delivery = SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp)
+        invitation = Invitation(
+            email=injected,
+            invite_url=_INVITE.invite_url,
+            purpose="invite",
+            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
+        )
+    else:
+        delivery = SmtpInvitationDelivery(
+            _SMTP.model_copy(update={"from_address": injected}), transport=_FakeSmtp
+        )
+        invitation = _INVITE
+
+    # Refused inside `deliver`, which reports `failed` rather than raising...
+    assert delivery.deliver(invitation) == DeliveryReport(
+        "relay_failed", "header_rejected"
+    )
+    assert _FakeSmtp.sent == [], "nothing may be sent once a header is suspect"
+    # ...and the underlying check is a hard error, not a sanitize-and-continue.
+    with pytest.raises(HeaderInjectionError):
+        delivery._build(invitation)  # noqa: SLF001 - asserting the guard itself
+
+
+def test_delivery_never_raises_and_never_logs_the_token(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Two properties in one failure, because they share a cause.
+
+    The invite has ALREADY committed by the time delivery runs. Raising would
+    read to the administrator as "that failed, try again" and produce a second
+    invite for the same address. And the exception path is exactly where a
+    careless `exception(..., url)` would put the token in a log.
+    """
+
+    class _Exploding(_FakeSmtp):
+        def send_message(self, message: EmailMessage) -> None:
+            raise smtplib.SMTPException("mail server is down")
+
+    with caplog.at_level(logging.DEBUG):
+        report = SmtpInvitationDelivery(_SMTP, transport=_Exploding).deliver(_INVITE)
+
+    assert report == DeliveryReport("relay_failed", "unknown")
+    logged = caplog.text
+    assert "SECRET-TOKEN-VALUE" not in logged
+    assert _INVITE.invite_url not in logged
+    assert "invitation delivery failed" in logged
+
+
+# --- the bounded retry ------------------------------------------------
+
+
+class _Clock:
+    """A monotonic clock the test drives, so the retry DECISION is what gets
+    asserted rather than the wall clock. A test that waited would be asserting
+    `time.sleep`."""
+
+    def __init__(self, *, step: float = 0.0) -> None:
+        self.now = 0.0
+        self.step = step
+
+    def __call__(self) -> float:
+        value = self.now
+        self.now += self.step
+        return value
+
+
+def _failing_once(exc: BaseException) -> type[_FakeSmtp]:
+    """Fails the first attempt at CONNECT — before the body is handed over.
+
+    Deliberately not from `send_message`: a failure after transmission is never
+    retried whatever its type, so raising there would make every test below
+    pass on the transmitting flag instead of the property it names.
+    """
+
+    class _Flaky(_FakeSmtp):
+        attempts = 0
+
+        def __init__(self, host: str, port: int, timeout: float | None = None) -> None:
+            type(self).attempts += 1
+            if type(self).attempts == 1:
+                raise exc
+            super().__init__(host, port, timeout)
+
+    return _Flaky
+
+
+def test_a_transient_failure_is_retried_once_and_can_succeed() -> None:
+    """The case the retry exists for: a refused connection or a relay that
+    dropped the socket before the message was handed over."""
+
+    sleeps: list[float] = []
+    delivery = SmtpInvitationDelivery(
+        _SMTP,
+        transport=_failing_once(ConnectionRefusedError("nothing listening")),
+        clock=_Clock(),
+        sleep=sleeps.append,
+    )
+
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_sent")
+    assert len(_FakeSmtp.sent) == 1
+    # Paused first — without it the retry hits the same relay a millisecond
+    # later and catches essentially nothing.
+    assert sleeps == [0.25]
+
+
+def test_a_relay_that_keeps_refusing_is_tried_exactly_twice() -> None:
+    """The COUNT is the bound, not the budget. Real attempts consume socket
+    time and so self-limit, but a relay failing instantly would spin on a
+    budget check alone — and "self-limits in production" is a hope."""
+
+    class _AlwaysRefuses(_FakeSmtp):
+        attempts = 0
+
+        def __init__(self, host: str, port: int, timeout: float | None = None) -> None:
+            type(self).attempts += 1
+            raise ConnectionRefusedError("nothing listening")
+
+    delivery = SmtpInvitationDelivery(
+        _SMTP,
+        transport=_AlwaysRefuses,
+        clock=_Clock(),
+        sleep=lambda _seconds: None,
+    )
+
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_failed", "connect_failed")
+    assert _AlwaysRefuses.attempts == 2
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (smtplib.SMTPAuthenticationError(535, b"bad password"), "auth_failed"),
+        (smtplib.SMTPRecipientsRefused({}), "recipient_refused"),
+        (smtplib.SMTPSenderRefused(550, b"no", "a@b.example"), "sender_refused"),
+        (smtplib.SMTPDataError(554, b"rejected"), "server_error"),
+        (ssl.SSLError("certificate verify failed"), "tls_failed"),
+    ],
+)
+def test_the_failures_a_retry_would_make_worse_are_tried_once(
+    failure: BaseException, code: str
+) -> None:
+    """Three bad logins is how a provider locks the account; a 550 at RCPT TO
+    is a decision, not a hiccup; a cert mismatch retried just looks like a hang.
+
+    And none of these can be reached with an `OSError` shorthand: EVERY
+    `smtplib` exception subclasses `OSError`, as do `ssl.SSLError` and
+    `TimeoutError` — so "retry OSError minus a carve-out" retries all of them.
+    """
+
+    sleeps: list[float] = []
+    transport = _failing_once(failure)
+    delivery = SmtpInvitationDelivery(
+        _SMTP, transport=transport, clock=_Clock(), sleep=sleeps.append
+    )
+
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_failed", code)
+    assert transport.attempts == 1
+    assert sleeps == []
+
+
+def test_an_unclassified_failure_is_not_retried() -> None:
+    """The retry list is explicit in both directions: unlisted means "we do not
+    know that trying again helps", and the honest answer is not to."""
+
+    transport = _failing_once(smtplib.SMTPException("something else entirely"))
+    delivery = SmtpInvitationDelivery(_SMTP, transport=transport, clock=_Clock())
+
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_failed", "unknown")
+    assert transport.attempts == 1
+
+
+def test_a_drop_after_the_body_was_handed_over_is_never_retried() -> None:
+    """`SMTPServerDisconnected` IS retryable — but only before transmission.
+
+    A relay that accepts DATA, delivers, then drops before the final 250 raises
+    it from a message that WAS sent. Retrying that delivers it twice.
+    """
+
+    class _DropsAfterData(_FakeSmtp):
+        attempts = 0
+
+        def send_message(self, message: EmailMessage) -> None:
+            type(self).attempts += 1
+            raise smtplib.SMTPServerDisconnected("connection closed")
+
+    delivery = SmtpInvitationDelivery(_SMTP, transport=_DropsAfterData, clock=_Clock())
+
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_failed", "server_error")
+    assert _DropsAfterData.attempts == 1
+
+
+def test_a_second_attempt_needs_budget_left_to_be_worth_starting() -> None:
+    """What the budget actually bounds: whether another attempt STARTS.
+
+    Not wall time — `smtplib`'s timeout is per socket operation, so connect,
+    EHLO, STARTTLS, AUTH and DATA can each consume it and no ceiling on the
+    call is achievable. And a retry begun with 10 ms left would fail as
+    `timeout` whatever the real cause, which is worse than not retrying.
+    """
+
+    transient = ConnectionRefusedError("nothing listening")
+    # `timeout_seconds` is 10; the first attempt burns 9.5 of it, leaving less
+    # than the 0.25 pause plus the one-second floor.
+    spent = SmtpInvitationDelivery(
+        _SMTP,
+        transport=_failing_once(transient),
+        clock=_Clock(step=9.5),
+        sleep=lambda _seconds: None,
+    )
+    assert spent.deliver(_INVITE) == DeliveryReport("relay_failed", "connect_failed")
+    assert _FakeSmtp.sent == []
+
+    # ...and with room to spare, the same failure is retried.
+    roomy = SmtpInvitationDelivery(
+        _SMTP,
+        transport=_failing_once(transient),
+        clock=_Clock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+    assert roomy.deliver(_INVITE) == DeliveryReport("relay_sent")
+
+
+def test_the_delivery_vocabularies_cannot_drift_apart() -> None:
+    """Three copies exist — here, in storage, and as labels in the frontend.
+
+    The two Python ones cannot import each other (storage owns what it
+    persists; making `auth.mail` an import target for `storage/` would invert
+    the layering), so containment is asserted instead. Storage may be WIDER:
+    it carries `unknown`, which no delivery attempt produces.
+    """
+
+    from ghsci.storage.interfaces.identity import DeliveryErrorCode, DeliveryState
+
+    assert set(get_args(DeliveryError)) == set(get_args(DeliveryErrorCode))
+    assert set(get_args(DeliveryOutcome)) < set(get_args(DeliveryState))
+
+
+def test_the_rendered_message_is_plain_text_only() -> None:
+    """No HTML: no remote image to leak an open, and nothing for a mail client
+    to render differently than intended."""
+
+    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(_INVITE)
+
+    (message,) = _FakeSmtp.sent
+    assert message.get_content_type() == "text/plain"
+    assert not message.is_multipart()
+
+
+def test_recovery_wording_differs_from_an_invitation() -> None:
+    """They ask the recipient to do different things, and one of them is a
+    password reset somebody may not have requested."""
+
+    delivery = SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp)
+    delivery.deliver(_INVITE)
+    delivery.deliver(
+        Invitation(
+            email="ada@example.org",
+            invite_url=_INVITE.invite_url,
+            purpose="account_recovery",
+            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
+        )
+    )
+
+    invite_body, recovery_body = (m.get_content() for m in _FakeSmtp.sent)
+    assert "invited" in invite_body
+    assert "recover" in recovery_body
+    assert "set a new password" in recovery_body
+
+
+def test_a_half_configured_mail_server_fails_startup() -> None:
+    """The OAuth-provider convention, for a stronger reason: an absent provider
+    simply does not appear, whereas a mail server missing its host fails at the
+    moment an administrator invites somebody — long after the deploy."""
+
+    for broken in (
+        {"mode": "smtp"},
+        {"mode": "smtp", "transport": "tls", "host": "h", "port": 465},
+        {
+            "mode": "smtp",
+            "transport": "tls",
+            "from_address": "a@b.example",
+            "port": 465,
+        },
+    ):
+        with pytest.raises(ValueError, match="requires"):
+            MailSettings.model_validate(broken)
+
+
+def test_the_port_must_be_stated_rather_than_inherited() -> None:
+    """`port` has a working default, so it can never be *missing* — only
+    inherited, which is the dangerous half. `tls` is implicit TLS on 465 and the
+    default is 587, so a deployment that names the transport and says nothing
+    about the port connects to the wrong one and hangs until the timeout with
+    nothing in the log to explain it."""
+
+    with pytest.raises(ValueError, match="port"):
+        MailSettings.model_validate(
+            {
+                "mode": "smtp",
+                "transport": "tls",
+                "host": "mail.example",
+                "from_address": "a@b.example",
+            }
+        )
+    # A deliberate non-standard port is still fine: relays on 8465 are real, and
+    # policing the pairing would reject a working deployment.
+    assert (
+        MailSettings.model_validate(
+            {
+                "mode": "smtp",
+                "transport": "tls",
+                "host": "mail.example",
+                "from_address": "a@b.example",
+                "port": 8465,
+            }
+        ).port
+        == 8465
+    )
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("transport", "starttls"),
+        ("host", "mail.example"),
+        ("username", "u"),
+        ("password", "p"),
+    ],
+)
+def test_manual_mode_refuses_smtp_settings_rather_than_ignoring_them(
+    field: str, value: str
+) -> None:
+    """The mirror image of the half-configured case. `manual` sends nothing, so
+    an operator who set a host under it has no way to discover that except by
+    noticing invitations never arrive — the same silent failure, pointing the
+    other way."""
+
+    with pytest.raises(ValueError, match="rejects"):
+        MailSettings.model_validate({"mode": "manual", field: value})
+
+    # The default stays valid: manual with nothing set is the shipped state.
+    assert MailSettings().mode == "manual"
+
+
+def test_username_and_password_must_arrive_together() -> None:
+    with pytest.raises(ValueError, match="together"):
+        MailSettings.model_validate({**_SMTP.model_dump(), "username": "u"})
+
+
+def test_an_unencrypted_transport_takes_a_second_deliberate_act() -> None:
+    """`plain_dev` sends credentials in clear text. One setting could be copied
+    from a tutorial; two cannot be reached by accident."""
+
+    base = {
+        "mode": "smtp",
+        "transport": "plain_dev",
+        "host": "localhost",
+        "port": 1025,
+        "from_address": "a@b.example",
+    }
+    with pytest.raises(ValueError, match="unencrypted"):
+        MailSettings.model_validate(base)
+
+    assert MailSettings.model_validate({**base, "allow_plain_dev": True}).transport == (
+        "plain_dev"
+    )
+
+
+def test_the_password_does_not_appear_in_a_repr() -> None:
+    """A startup diagnostic that prints the config must not print this."""
+
+    settings = MailSettings.model_validate(
+        {**_SMTP.model_dump(), "username": "u", "password": "hunter2"}
+    )
+
+    assert "hunter2" not in repr(settings)
+    assert settings.password is not None
+    assert settings.password.get_secret_value() == "hunter2"
+
+
+def test_the_expiry_date_is_locale_free() -> None:
+    """`%d %B %Y` renders the month in the SERVER's locale, so the same invite
+    read differently depending on where it was sent from — and `01/02/2027` is
+    two different days either side of the Atlantic."""
+
+    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(_INVITE)
+
+    (message,) = _FakeSmtp.sent
+    assert "2027-01-01 09:00 UTC" in message.get_content()
+
+
+def test_the_subject_says_which_kind_of_mail_this_is() -> None:
+    """A password reset titled "invitation" reads as spam to somebody who never
+    asked to be invited anywhere."""
+
+    delivery = SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp)
+    delivery.deliver(_INVITE)
+    delivery.deliver(
+        Invitation(
+            email="ada@example.org",
+            invite_url=_INVITE.invite_url,
+            purpose="account_recovery",
+            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
+        )
+    )
+
+    invite, recovery = _FakeSmtp.sent
+    assert invite["Subject"] == "Your GHSCI invitation"
+    assert recovery["Subject"] == "Reset your GHSCI password"
+
+
+def test_a_resend_says_it_supersedes_the_earlier_mail() -> None:
+    """A resend rotates the token, so the recipient may hold two mails that look
+    alike while only one link works. The dead link's page cannot tell them which
+    — `/invites/probe` answers one shape for expired, revoked and unknown — so
+    the mail is the only place that can."""
+
+    delivery = SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp)
+    delivery.deliver(_INVITE)
+    delivery.deliver(
+        Invitation(
+            email="ada@example.org",
+            invite_url=_INVITE.invite_url,
+            purpose="invite",
+            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
+            resend=True,
+        )
+    )
+
+    first, resent = (m.get_content() for m in _FakeSmtp.sent)
+    assert "no longer works" not in first
+    assert "older link no longer works" in resent

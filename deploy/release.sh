@@ -311,6 +311,12 @@ doc = {
     # migration predates this field, and defaulting the other way would point
     # nginx at a uvicorn that cannot serve the SPA.
     "frontend_runtime": "static",
+    # Whether this build understands multi-user enforcement (21_MULTI_USER.md
+    # §4.0). Once the activation sentinel exists, switch.sh REFUSES any release
+    # without it — rolling back to a pre-auth build would serve every project
+    # unauthenticated to anyone who can reach the host, and nothing in the
+    # older code would notice or complain.
+    "supports_auth_enforcement": True,
     "wheel": {"path": os.path.relpath("$WHEEL", r), "sha256": "$WHEEL_SHA"},
     "spatial": {"path": os.path.relpath("$SPATIAL", r), "sha256": "$SPATIAL_SHA"},
     "frontend": frontend,

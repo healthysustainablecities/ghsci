@@ -29,7 +29,7 @@
 			class={`grid w-full grid-cols-[minmax(5.5rem,1fr)_minmax(5rem,8rem)_1.25rem] items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors ${
 				active
 					? 'border-ring bg-accent text-accent-foreground'
-					: 'border-input bg-background hover:bg-muted/60'
+					: 'border-input bg-background hover:bg-accent'
 			}`}
 			onclick={() => prefsStore.setPalette(p.id)}
 		>

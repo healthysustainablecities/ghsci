@@ -20,6 +20,10 @@ class WorkflowActivity {
 	get phaseKey(): string | null {
 		return this.phase?.phase_key ?? null;
 	}
+
+	clear(): void {
+		this.state = null;
+	}
 }
 
 export const workflowActivity = new WorkflowActivity();

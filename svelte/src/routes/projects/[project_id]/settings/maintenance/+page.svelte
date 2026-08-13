@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
 	import { api } from '$lib/api/client';
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
@@ -8,6 +9,7 @@
 	import type { components } from '$lib/api/schema';
 	import { problemMessage } from '$lib/api/submit';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
+	import RecentMfaDialog from '$lib/components/admin/RecentMfaDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -37,7 +39,6 @@
 	let busy = $state(false);
 	// Factory reset re-seeds the built-in example by default (a from-scratch nuke can
 	// opt out by unchecking).
-	let reseedExamples = $state(true);
 	// Curated-integrity audit for the current project (loaded on demand).
 	let integrity = $state<IntegrityAudit | null>(null);
 	let integrityLoading = $state(false);
@@ -111,7 +112,7 @@
 				'Removes all cached OSM extracts, population rasters, GTFS and geocoding downloads shared across projects. The next apply re-downloads them. This cannot be undone.',
 			confirmLabel: 'Clear downloads',
 			run: async () => {
-				const { error } = await api.DELETE('/api/v1/system/cache');
+				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/cache'));
 				if (error) throw new Error(problemMessage(error, 'Could not clear downloads.'));
 				notice = 'Downloaded sources cleared — the next apply will re-download fresh data.';
 			}
@@ -125,7 +126,7 @@
 				'Removes orphaned run-staging directories and worker logs. No project data is affected.',
 			confirmLabel: 'Clear temp files',
 			run: async () => {
-				const { error } = await api.DELETE('/api/v1/system/scratch');
+				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/scratch'));
 				if (error) throw new Error(problemMessage(error, 'Could not clear temporary files.'));
 				notice = 'Temporary files cleared.';
 			}
@@ -184,7 +185,7 @@
 			confirmLabel: 'Delete all results',
 			requireText: 'DELETE ALL RESULTS',
 			run: async () => {
-				const { error } = await api.DELETE('/api/v1/system/indicator-results');
+				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/indicator-results'));
 				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicatorsAll() });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layersAll() });
@@ -219,24 +220,21 @@
 	function factoryReset() {
 		ask({
 			title: 'Factory reset — delete everything?',
-			description: reseedExamples
-				? 'Permanently deletes ALL projects, caches, downloads, uploads, staging and lineage files, and logically empties the global database (its file is retained — use the offline reset command to remove it). The built-in Las Palmas example is recreated. This cannot be undone.'
-				: 'Permanently deletes ALL projects, caches, downloads, uploads, staging and lineage files, and logically empties the global database (its file is retained — use the offline reset command to remove it), leaving an empty system. This cannot be undone.',
+			description:
+				'Permanently deletes ALL projects, caches, downloads, uploads, staging and lineage files, and logically empties the global database (its file is retained — use the offline reset command to remove it), leaving an empty system. Templates are unaffected — they are packaged code, not projects. This cannot be undone.',
 			confirmLabel: 'Delete everything',
 			requireText: 'DELETE EVERYTHING',
 			run: async () => {
-				const { error } = await api.POST('/api/v1/system/reset', {
-					body: { reseed_builtin_examples: reseedExamples }
-				});
+				const { error } = await withRecentMfa(() =>
+					api.POST('/api/v1/system/reset', {
+						body: { confirm: 'DELETE EVERYTHING' }
+					})
+				);
 				if (error) throw new Error(problemMessage(error, 'Could not complete the factory reset.'));
 				if (projectStore.id) projectStore.close();
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 				// Same dead address as delete above — every project is gone now.
-				toast.success(
-					reseedExamples
-						? 'System reset to first-run state (built-in example recreated).'
-						: 'System reset to an empty state.'
-				);
+				toast.success('System reset to an empty state.');
 				await goto('/');
 			}
 		});
@@ -550,10 +548,6 @@
 						empties the global database (its file is retained). Removing the database file itself is
 						the offline reset command.
 					</p>
-					<label class="text-muted-foreground flex items-center gap-2 text-xs">
-						<input type="checkbox" bind:checked={reseedExamples} />
-						Re-seed the built-in Las Palmas example
-					</label>
 				</div>
 				<Button variant="destructive" size="sm" onclick={factoryReset} disabled={busy}>
 					<Trash2 class="size-4" />
@@ -573,3 +567,7 @@
 		onconfirm={() => pending && run(pending)}
 	/>
 {/if}
+
+<!-- This route is outside /admin, so it owns the one dialog that resolves the
+	 stricter step-up challenge for its deployment-wide maintenance actions. -->
+<RecentMfaDialog />

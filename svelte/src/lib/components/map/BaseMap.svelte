@@ -6,13 +6,19 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { cn } from '$lib/utils';
-	import { BASEMAP_CONFIG, OPENFREEMAP_STYLES, type BasemapStyleOption } from './basemap';
+	import {
+		BASEMAP_CONFIG,
+		defaultBasemapStyleFor,
+		OPENFREEMAP_STYLES,
+		type BasemapStyleOption
+	} from './basemap';
+	import { themeStore } from '$lib/stores/theme.svelte';
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
 	import { MapCamera } from './mapCamera.svelte';
 
 	let {
 		map = $bindable(),
-		style = BASEMAP_CONFIG.styleUrl,
+		style = undefined,
 		center = BASEMAP_CONFIG.initialCenter,
 		zoom = BASEMAP_CONFIG.initialZoom,
 		contentBounds = null,
@@ -49,9 +55,14 @@
 	} = $props();
 
 	let errorMessage = $state<string | null>(null);
-	// Tracks the `style` prop but stays user-overridable (the style menu reassigns
-	// this writable derived; it re-syncs when the prop changes).
-	let activeStyle = $derived(style);
+	// Style precedence: a pick from the style menu (session-local, never
+	// persisted) beats an explicit `style` prop, which beats the theme's default
+	// basemap. So the map opens on a canvas that matches the app theme and
+	// follows it live, but a user who chose a style keeps it across theme flips.
+	let userStyle = $state<string | null>(null);
+	const activeStyle = $derived(
+		userStyle ?? style ?? defaultBasemapStyleFor(themeStore.resolved).url
+	);
 	let styleMenuOpen = $state(false);
 	const hasContentBounds = $derived(isValidBbox(contentBounds));
 
@@ -80,7 +91,7 @@
 	}
 
 	function chooseStyle(url: string): void {
-		activeStyle = url;
+		userStyle = url;
 		styleMenuOpen = false;
 	}
 </script>
@@ -132,13 +143,13 @@
 			aria-label="Map controls"
 		>
 			<div
-				class="flex flex-col items-center gap-1 rounded-lg border border-white/15 bg-zinc-950/95 p-1 text-white shadow-xl shadow-black/30 backdrop-blur"
+				class="border-border bg-popover/95 text-popover-foreground flex flex-col items-center gap-1 rounded-lg border p-1 shadow-xl shadow-black/30 backdrop-blur"
 			>
 				{#if showFitControl}
 					<Button
 						variant="ghost"
 						size="icon-sm"
-						class="text-white hover:bg-white/15 hover:text-white"
+						class="hover:bg-accent hover:text-accent-foreground"
 						onclick={fitContent}
 						disabled={!hasContentBounds}
 						aria-label="Fit map to content"
@@ -152,7 +163,7 @@
 					<Button
 						variant="ghost"
 						size="icon-sm"
-						class="text-white hover:bg-white/15 hover:text-white"
+						class="hover:bg-accent hover:text-accent-foreground"
 						onclick={() => (styleMenuOpen = !styleMenuOpen)}
 						aria-label="Change basemap style"
 						aria-expanded={styleMenuOpen}
@@ -165,7 +176,7 @@
 
 			{#if showStyleControl && styleMenuOpen}
 				<div
-					class="w-36 overflow-hidden rounded-lg border border-white/15 bg-zinc-950/95 p-1 text-white shadow-xl shadow-black/30 backdrop-blur"
+					class="border-border bg-popover/95 text-popover-foreground w-36 overflow-hidden rounded-lg border p-1 shadow-xl shadow-black/30 backdrop-blur"
 					role="menu"
 					aria-label="Basemap style"
 				>
@@ -173,8 +184,8 @@
 						<button
 							type="button"
 							class={cn(
-								'flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-sm text-white transition-colors hover:bg-white/15',
-								activeStyle === option.url && 'bg-white/10'
+								'hover:bg-accent hover:text-accent-foreground flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-sm transition-colors',
+								activeStyle === option.url && 'bg-accent'
 							)}
 							role="menuitemradio"
 							aria-checked={activeStyle === option.url}
@@ -212,7 +223,7 @@
 	}
 
 	/* Neutralize MapLibre's default popup chrome. The tooltip card owns its theme,
-	   border, and shadow so it remains readable on the app's dark canvas. */
+	   border, and shadow (from the app's tokens) so it stays readable on either canvas. */
 	:global(.ghsci-tooltip-popup .maplibregl-popup-content) {
 		background: transparent;
 		padding: 0;

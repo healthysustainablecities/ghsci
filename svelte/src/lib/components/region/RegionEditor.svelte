@@ -4,7 +4,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
-	import { Select } from '$lib/components/ui/select';
+	import { SelectField } from '$lib/components/ui/select';
 	import { CountryCodeCombobox, type CountryOption } from '$lib/components/country';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
@@ -29,6 +29,14 @@
 
 	type Kind = 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
 	let kind = $state<Kind>('place');
+
+	const KINDS = [
+		{ value: 'place', label: 'Place name' },
+		{ value: 'bounds', label: 'Bounding box' },
+		{ value: 'wkt', label: 'WKT' },
+		{ value: 'geojson', label: 'GeoJSON' },
+		{ value: 'file', label: 'Boundary file' }
+	] as const satisfies readonly { value: Kind; label: string }[];
 
 	// No pre-filled values — the user fills these in. (`null` number inputs
 	// render empty.)
@@ -162,16 +170,7 @@
 	select) — not on the mount sync-from-store $effect — so it's a reliable
 	"the user has unsaved changes" signal. -->
 <form onsubmit={submit} oninput={() => onedit?.()} class="space-y-4">
-	<div class="space-y-2">
-		<Label for="region-kind">Kind</Label>
-		<Select id="region-kind" bind:value={kind}>
-			<option value="place">Place name</option>
-			<option value="bounds">Bounding box</option>
-			<option value="wkt">WKT</option>
-			<option value="geojson">GeoJSON</option>
-			<option value="file">Boundary file</option>
-		</Select>
-	</div>
+	<SelectField label="Kind" bind:value={kind} options={KINDS} />
 
 	{#if kind === 'bounds'}
 		<div class="grid grid-cols-2 gap-3">

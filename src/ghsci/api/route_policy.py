@@ -1,0 +1,301 @@
+"""The route-policy registry — every ``/api/v1`` operation, classified.
+
+Authorization coverage is structural, not a convention (21_MULTI_USER.md
+§5.1a): a route ships with a policy entry here or the structural test
+(``tests/unit/api/test_route_policy_coverage.py``) fails the build. The
+registry is keyed by ``(HTTP method, path template)`` — deliberately not by
+route *name*, which can collide or drift silently in refactors.
+
+``LEGACY_PUBLIC`` marks pre-auth routes that phase 2 reclassifies into their
+real classes; the phase 2 gate asserts the marker is extinct. ``PUBLIC`` is
+the closed, reviewed list of routes that stay unauthenticated forever.
+"""
+
+from __future__ import annotations
+
+from enum import Enum, unique
+from typing import Final
+
+
+@unique
+class RoutePolicy(Enum):
+    """Who may call a route (21_MULTI_USER.md §5.1a)."""
+
+    #: Anyone, forever: health/ready, login, invite probe/accept, OAuth
+    #: start/callback, provider capabilities.
+    PUBLIC = "public"
+    #: Valid with or without a session (idempotent logout).
+    OPTIONAL_SESSION = "optional_session"
+    #: Active *or* pending-MFA session (`/me` — the SPA resumes the MFA flow).
+    SESSION_ANY = "session_any"
+    #: Pending-MFA sessions only: TOTP enroll/verify, recovery codes.
+    MFA_CHALLENGE = "mfa_challenge"
+    #: Any active session.
+    AUTHENTICATED = "authenticated"
+    #: Active session + confirmed-TOTP administrator.
+    ADMIN = "admin"
+    #: Project owner, via AuthorizedProjectDep("read").
+    PROJECT_READ = "project_read"
+    #: Project owner, via AuthorizedProjectDep("write").
+    PROJECT_WRITE = "project_write"
+    #: Owner of the project an indirect resource (incident/run/workflow-run)
+    #: belongs to, resolved through a typed dependency.
+    INDIRECT_OWNER = "indirect_owner"
+    #: Administrator; the /system surface (factory reset et al.).
+    SYSTEM_ADMIN = "system_admin"
+    #: Administrator with MFA inside the catastrophic-action freshness window.
+    SYSTEM_ADMIN_RECENT = "system_admin_recent"
+    #: Pre-auth behaviour, awaiting phase 2 reclassification. Must not survive
+    #: the phase 2 gate.
+    LEGACY_PUBLIC = "legacy_public"
+
+
+@unique
+class MaintenancePolicy(Enum):
+    """Whether a mutating route participates in project maintenance."""
+
+    NONE = "none"
+    SHARED = "shared"
+    EXCLUSIVE = "exclusive"
+
+
+#: Which dependency callable name(s) satisfy each policy class. The structural
+#: test verifies the route's dependant tree carries at least one; PUBLIC /
+#: LEGACY_PUBLIC must carry none of the session gates. OPTIONAL_SESSION is
+#: unconstrained (its dependency never rejects). Project classes accept the
+#: per-route ``require_project`` guard OR either ownership-enforcing loader
+#: (all three now 404 a non-owner); indirect classes name their resolver.
+POLICY_DEPENDENCIES: Final[dict[RoutePolicy, frozenset[str]]] = {
+    RoutePolicy.SESSION_ANY: frozenset({"current_identity_any"}),
+    RoutePolicy.MFA_CHALLENGE: frozenset({"current_identity_pending"}),
+    RoutePolicy.AUTHENTICATED: frozenset({"require_session", "current_user"}),
+    RoutePolicy.ADMIN: frozenset({"require_admin"}),
+    RoutePolicy.PROJECT_READ: frozenset(
+        {"require_project", "load_project_or_404", "open_readable_project_backend"}
+    ),
+    RoutePolicy.PROJECT_WRITE: frozenset(
+        {"require_project", "load_project_or_404", "open_readable_project_backend"}
+    ),
+    RoutePolicy.INDIRECT_OWNER: frozenset(
+        {
+            "require_incident_owner",
+            "require_workflow_run_owner",
+            "require_run_owner",
+        }
+    ),
+    RoutePolicy.SYSTEM_ADMIN: frozenset({"require_admin_gate"}),
+    RoutePolicy.SYSTEM_ADMIN_RECENT: frozenset({"require_recent_admin_gate"}),
+}
+
+#: All session-gate names — a PUBLIC/LEGACY_PUBLIC route must carry none.
+_ALL_GATES: Final[frozenset[str]] = frozenset(
+    name for names in POLICY_DEPENDENCIES.values() for name in names
+)
+
+#: (method, path template) → policy. One entry per operation; the structural
+#: test fails on a missing, stale or duplicate entry and on a policy that
+#: conflicts with the dependencies actually attached to the route.
+ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
+    ("GET", "/api/v1/health", RoutePolicy.PUBLIC),
+    ("GET", "/api/v1/ready", RoutePolicy.PUBLIC),
+    ("POST", "/api/v1/auth/login", RoutePolicy.PUBLIC),
+    ("POST", "/api/v1/auth/logout", RoutePolicy.OPTIONAL_SESSION),
+    ("GET", "/api/v1/auth/me", RoutePolicy.SESSION_ANY),
+    ("POST", "/api/v1/auth/invites/probe", RoutePolicy.PUBLIC),
+    ("POST", "/api/v1/auth/invites/accept", RoutePolicy.PUBLIC),
+    ("POST", "/api/v1/auth/password", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/auth/totp/enroll", RoutePolicy.MFA_CHALLENGE),
+    ("POST", "/api/v1/auth/totp/verify", RoutePolicy.MFA_CHALLENGE),
+    ("GET", "/api/v1/auth/providers", RoutePolicy.PUBLIC),
+    # "May I have an account?" — public by necessity: the people who need it
+    # have no account yet. It answers one generic 202 to every outcome, so it
+    # is not an enumeration oracle (§4.5).
+    ("POST", "/api/v1/auth/access-requests", RoutePolicy.PUBLIC),
+    ("GET", "/api/v1/auth/oauth/{provider}/start", RoutePolicy.PUBLIC),
+    ("GET", "/api/v1/auth/oauth/{provider}/callback", RoutePolicy.PUBLIC),
+    # The template catalog is code, not project data (21_MULTI_USER.md §6.4).
+    # These two are the only PUBLIC routes that are not auth or health, and
+    # they serve packaged definitions — no project, result, tile, layer or
+    # workflow endpoint becomes public, and anonymous computation stays
+    # forbidden. Instantiation, which creates a private project, is not public.
+    ("GET", "/api/v1/templates", RoutePolicy.PUBLIC),
+    ("GET", "/api/v1/templates/{template_id}", RoutePolicy.PUBLIC),
+    ("GET", "/api/v1/templates/{template_id}/preview.svg", RoutePolicy.PUBLIC),
+    (
+        "POST",
+        "/api/v1/templates/{template_id}/instantiate",
+        RoutePolicy.AUTHENTICATED,
+    ),
+    ("POST", "/api/v1/admin/invites", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/invites", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/invites/{invite_id}/resend", RoutePolicy.ADMIN),
+    ("DELETE", "/api/v1/admin/invites/{invite_id}", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/access-requests", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/access-requests/{request_id}/invite", RoutePolicy.ADMIN),
+    ("PATCH", "/api/v1/admin/access-requests/{request_id}", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/users", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/users/export", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/users/usage/refresh", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/users/usage/refresh", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/users/{user_id}/projects", RoutePolicy.ADMIN),
+    ("PATCH", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
+    ("DELETE", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/admin/user-deletions/{operation_id}", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/user-deletions/{operation_id}/resume", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/projects/{project_id}/transfer", RoutePolicy.ADMIN),
+    ("GET", "/api/v1/catalog/enums", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/catalog/gtfs-feeds", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/catalog/loaders", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/catalog/metrics", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/catalog/presets", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/config/annotate", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/config/schema", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/config/validate", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/gtfs/discover-verified", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/gtfs/preflight", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/incidents/{incident_id}", RoutePolicy.INDIRECT_OWNER),
+    ("GET", "/api/v1/projects", RoutePolicy.AUTHENTICATED),
+    ("DELETE", "/api/v1/projects/{project_id}", RoutePolicy.PROJECT_WRITE),
+    # The operation outlives the project, so there is no owner row left to
+    # resolve — `requested_by` on the ledger row is the check, in the handler.
+    ("GET", "/api/v1/project-deletions/{operation_id}", RoutePolicy.AUTHENTICATED),
+    (
+        "POST",
+        "/api/v1/project-deletions/{operation_id}/resume",
+        RoutePolicy.AUTHENTICATED,
+    ),
+    ("GET", "/api/v1/projects/{project_id}/analysis/state", RoutePolicy.PROJECT_READ),
+    ("GET", "/api/v1/projects/{project_id}/assets", RoutePolicy.PROJECT_READ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/curated-integrity",
+        RoutePolicy.PROJECT_READ,
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{project_id}/curated-integrity/repair",
+        RoutePolicy.PROJECT_WRITE,
+    ),
+    ("GET", "/api/v1/projects/{project_id}/draft", RoutePolicy.PROJECT_READ),
+    ("PUT", "/api/v1/projects/{project_id}/draft", RoutePolicy.PROJECT_WRITE),
+    ("GET", "/api/v1/projects/{project_id}/incidents", RoutePolicy.PROJECT_READ),
+    (
+        "DELETE",
+        "/api/v1/projects/{project_id}/indicator-results",
+        RoutePolicy.PROJECT_WRITE,
+    ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/export",
+        RoutePolicy.PROJECT_READ,
+    ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values",
+        RoutePolicy.PROJECT_READ,
+    ),
+    ("GET", "/api/v1/projects/{project_id}/indicators", RoutePolicy.PROJECT_READ),
+    ("GET", "/api/v1/projects/{project_id}/layers", RoutePolicy.PROJECT_READ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/layers/{type_slug}/geojson",
+        RoutePolicy.PROJECT_READ,
+    ),
+    ("GET", "/api/v1/projects/{project_id}/region", RoutePolicy.PROJECT_READ),
+    ("POST", "/api/v1/projects/{project_id}/reset", RoutePolicy.PROJECT_WRITE),
+    ("GET", "/api/v1/projects/{project_id}/snapshots", RoutePolicy.PROJECT_READ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/snapshots/{snapshot_id}",
+        RoutePolicy.PROJECT_READ,
+    ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles",
+        RoutePolicy.PROJECT_READ,
+    ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt",
+        RoutePolicy.PROJECT_READ,
+    ),
+    ("POST", "/api/v1/projects/{project_id}/workflow-runs", RoutePolicy.PROJECT_WRITE),
+    ("GET", "/api/v1/projects/{project_id}/workflow-state", RoutePolicy.PROJECT_READ),
+    ("POST", "/api/v1/regions/place/resolve", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/regions/preview", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/runs/{run_id}/diagnostics", RoutePolicy.INDIRECT_OWNER),
+    ("GET", "/api/v1/runs/{run_id}/incidents", RoutePolicy.INDIRECT_OWNER),
+    ("GET", "/api/v1/system/admission", RoutePolicy.SYSTEM_ADMIN),
+    ("DELETE", "/api/v1/system/cache", RoutePolicy.SYSTEM_ADMIN_RECENT),
+    (
+        "DELETE",
+        "/api/v1/system/indicator-results",
+        RoutePolicy.SYSTEM_ADMIN_RECENT,
+    ),
+    ("POST", "/api/v1/system/reset", RoutePolicy.SYSTEM_ADMIN_RECENT),
+    ("DELETE", "/api/v1/system/scratch", RoutePolicy.SYSTEM_ADMIN_RECENT),
+    ("GET", "/api/v1/system/storage", RoutePolicy.SYSTEM_ADMIN),
+    ("POST", "/api/v1/uploads", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/uploads/profiles", RoutePolicy.AUTHENTICATED),
+    ("GET", "/api/v1/workflow-runs/{workflow_run_id}", RoutePolicy.INDIRECT_OWNER),
+    (
+        "POST",
+        "/api/v1/workflow-runs/{workflow_run_id}/cancel",
+        RoutePolicy.INDIRECT_OWNER,
+    ),
+)
+
+# Mutations default to SHARED admission. This is deliberately fail-safe: a new
+# POST/PUT/PATCH/DELETE route must either carry the lease or be reviewed into
+# this closed set as an auth/control-only mutation. Exclusive owners are also
+# explicit because their own dependency marker makes the inherited shared
+# dependency a no-op.
+NO_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("POST", "/api/v1/auth/login"),
+        ("POST", "/api/v1/auth/logout"),
+        ("POST", "/api/v1/auth/invites/probe"),
+        ("POST", "/api/v1/auth/invites/accept"),
+        ("POST", "/api/v1/auth/password"),
+        ("POST", "/api/v1/auth/totp/enroll"),
+        ("POST", "/api/v1/auth/totp/verify"),
+        ("POST", "/api/v1/auth/access-requests"),
+        ("POST", "/api/v1/admin/invites"),
+        ("POST", "/api/v1/admin/invites/{invite_id}/resend"),
+        ("DELETE", "/api/v1/admin/invites/{invite_id}"),
+        ("POST", "/api/v1/admin/access-requests/{request_id}/invite"),
+        ("PATCH", "/api/v1/admin/access-requests/{request_id}"),
+        ("PATCH", "/api/v1/admin/users/{user_id}"),
+        # A POST that mutates nothing: it reads the console and returns a file.
+        # The admin router carries no router-level lease, so a POST in neither
+        # maintenance set would default to SHARED and fail the structural test.
+        ("POST", "/api/v1/admin/users/export"),
+        # Returns before any work happens; the SWEEP takes the shared lease
+        # itself, per account, so a deploy drains between accounts instead of
+        # waiting out the whole walk.
+        ("POST", "/api/v1/admin/users/usage/refresh"),
+        ("POST", "/api/v1/admin/user-deletions/{operation_id}/resume"),
+    }
+)
+
+EXCLUSIVE_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("DELETE", "/api/v1/admin/users/{user_id}"),
+        ("DELETE", "/api/v1/system/cache"),
+        ("DELETE", "/api/v1/system/indicator-results"),
+        ("POST", "/api/v1/system/reset"),
+        ("DELETE", "/api/v1/system/scratch"),
+    }
+)
+
+
+def maintenance_policy_for(method: str, path: str) -> MaintenancePolicy:
+    """Fail-safe project-maintenance policy for one live operation."""
+
+    operation = (method, path)
+    if method in {"GET", "HEAD", "OPTIONS"} or operation in NO_MAINTENANCE_OPERATIONS:
+        return MaintenancePolicy.NONE
+    if operation in EXCLUSIVE_MAINTENANCE_OPERATIONS:
+        return MaintenancePolicy.EXCLUSIVE
+    return MaintenancePolicy.SHARED
