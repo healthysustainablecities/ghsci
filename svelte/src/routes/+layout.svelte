@@ -7,8 +7,6 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import AppTopBar from '$lib/components/nav/AppTopBar.svelte';
-	import WelcomeDialog from '$lib/components/onboarding/WelcomeDialog.svelte';
-	import { onboardingStore } from '$lib/stores/onboarding.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { queryKeys } from '$lib/api/queryKeys';
 	// Importing the client here guarantees the global 401 → /login middleware is
@@ -17,7 +15,7 @@
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { themeStore } from '$lib/stores/theme.svelte';
 	import { IdentityBoundaryTracker, resetAllClientState } from '$lib/stores/resetAll';
-	import { isAuthPath, isOnboardingSuppressed, loginUrl } from '$lib/nav/authPaths';
+	import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 
@@ -60,20 +58,10 @@
 		if (pid) void queryClient.invalidateQueries({ queryKey: queryKeys.analysisState(pid) });
 	});
 
-	// First-run welcome: open while the flag is unset (the dialog sets it on
-	// close). Help → "Getting started" clears the flag, which reopens it here.
-	//
-	// Never on the administration surface. Every route it offers — create a
-	// project, open the example, continue setup — is about doing analysis, and
-	// an administrator managing accounts is not doing analysis. Offering it
-	// there interrupts a different job with the wrong one, and it landed on the
-	// /admin reload of anyone who had not yet dismissed it elsewhere.
-	let welcomeOpen = $state(false);
-	$effect(() => {
-		if (!onboardingStore.welcomeSeen && !isOnboardingSuppressed(page.url.pathname)) {
-			welcomeOpen = true;
-		}
-	});
+	// ponytail: first-run WelcomeDialog unlinked (no render, no auto-open). The
+	// component, its store flag and `isOnboardingSuppressed` all still exist —
+	// re-link by restoring the `welcomeOpen` state + effect here and the
+	// `<WelcomeDialog bind:open={welcomeOpen} />` below the shell.
 
 	// Session gate (21_MULTI_USER.md §9.3). Resolve /me once at mount, then
 	// revalidate when the tab regains focus. `authStore.phase === 'unknown'`
@@ -177,7 +165,6 @@
 				{@render children()}
 			</div>
 		</div>
-		<WelcomeDialog bind:open={welcomeOpen} />
 	{/if}
 	<Toaster position="bottom-right" closeButton />
 </QueryClientProvider>
