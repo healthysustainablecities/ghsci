@@ -8,10 +8,11 @@ consumes: ``storage``, ``executor``, ``server``, ``cors``, ``lineage``,
 ``geocoding``, ``cache``.
 """
 
+import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import (
     AnyUrl,
@@ -23,6 +24,49 @@ from pydantic import (
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_log = logging.getLogger("ghsci.settings")
+
+#: Settings that USED to exist, by section, and no longer do.
+#:
+#: `extra="forbid"` is right for a typo — a misspelled knob that silently does
+#: nothing is worse than a refusal. It is wrong for a knob this project itself
+#: removed: the operator did nothing but keep a `.env` that predates the
+#: removal, and refusing turns their next deploy into an outage. That is not
+#: hypothetical. `GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES` outlived the seeded
+#: example it controlled, and the first deploy after the removal crash-looped
+#: the API 113 times before anyone read a log.
+#:
+#: Retiring a setting means adding it here in the same commit that deletes it.
+#: Entries are permanent: an operator upgrading across several releases at once
+#: passes through every one of them.
+_RETIRED_SETTINGS: dict[str, frozenset[str]] = {
+    "executor": frozenset({"seed_builtin_examples"}),
+}
+
+
+def _drop_retired(section: str, data: Any) -> Any:
+    """Strip retired keys before validation, saying so once per key.
+
+    A warning rather than silence: the line is dead weight in their `.env` and
+    they should remove it — but on their schedule, not in the middle of a
+    deploy.
+    """
+
+    retired = _RETIRED_SETTINGS.get(section, frozenset())
+    if not retired or not isinstance(data, dict):
+        return data
+    present = retired.intersection(data)
+    if not present:
+        return data
+    for key in sorted(present):
+        _log.warning(
+            "ignoring retired setting %s.%s — it no longer does anything and "
+            "can be deleted from the environment",
+            section,
+            key,
+        )
+    return {key: value for key, value in data.items() if key not in present}
 
 
 class StorageSettings(BaseModel):
@@ -105,6 +149,11 @@ class StorageSettings(BaseModel):
 
 class ExecutorSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_retired(cls, data: Any) -> Any:
+        return _drop_retired("executor", data)
 
     cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
     io_concurrency: int = 16
