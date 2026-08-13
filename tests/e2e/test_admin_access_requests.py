@@ -170,7 +170,7 @@ def test_a_failed_delivery_still_leaves_a_usable_invite(
 
     class _Failing:
         def deliver(self, invitation: object) -> DeliveryReport:
-            return DeliveryReport("failed", "connect_failed")
+            return DeliveryReport("relay_failed", "connect_failed")
 
     # `AuthRuntime` is frozen, which is the point — the wiring is built once at
     # startup and nothing reassigns a credential path at runtime. Swap the whole
@@ -184,7 +184,7 @@ def test_a_failed_delivery_still_leaves_a_usable_invite(
 
     assert created.status_code == 201
     body = created.json()
-    assert body["delivery"] == "failed"
+    assert body["delivery"] == "relay_failed"
     assert "#token=" in body["invite_url"]
     # ...and the request is still closed: the invite exists.
     assert admin_client.get(f"{_QUEUE}?status=invited").json()["items"][0]["id"] == (

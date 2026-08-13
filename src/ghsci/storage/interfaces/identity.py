@@ -43,7 +43,41 @@ InvitePurpose = Literal["invite", "account_recovery"]
 #: predates the delivery columns and a process that died between the two writes
 #: bracketing an attempt. Declared HERE because storage owns what it persists —
 #: `auth/mail.py` must never become an import target for `storage/`.
-DeliveryState = Literal["unknown", "manual", "sent", "failed"]
+DeliveryState = Literal["unknown", "manual", "relay_sent", "relay_failed"]
+
+#: Every spelling the column can hold — current and legacy — to the current one.
+#:
+#: Rows written before the relay-named vocabulary say `sent`/`failed`, and they
+#: are mapped on READ rather than migrated: `UPDATE ... SET` is forbidden in the
+#: identity series (tests/unit/storage/test_migration_runner.py) because
+#: `auth.sqlite` outlives every data reset, so its migrations run on live
+#: deployments and rewriting rows there is precisely what that guard exists to
+#: prevent. `0004` left `delivery_state` without a CHECK for its own reasons, so
+#: the column happily holds both spellings and only this table has to know.
+#:
+#: Exhaustive rather than a legacy-only overlay: `get`'s default then carries the
+#: unrecognised case too, and mypy keeps the values inside the Literal without a
+#: cast.
+_DELIVERY_STATE_BY_STORED: dict[str, DeliveryState] = {
+    "unknown": "unknown",
+    "manual": "manual",
+    "relay_sent": "relay_sent",
+    "relay_failed": "relay_failed",
+    "sent": "relay_sent",
+    "failed": "relay_failed",
+}
+
+
+def delivery_state_from_row(stored: str) -> DeliveryState:
+    """The persisted spelling, normalised to the current vocabulary.
+
+    An unrecognised value reads `unknown` rather than being passed through: the
+    column carries no CHECK, so one is genuinely possible, and "we don't know"
+    is the honest reading of it.
+    """
+
+    return _DELIVERY_STATE_BY_STORED.get(stored, "unknown")
+
 
 #: A closed vocabulary, never the mail server's own text. A persisted error is
 #: the same "nothing unexpected reaches an archive" problem as the audit trail,

@@ -283,15 +283,15 @@ def deliver_invite(
     # was sent cannot answer "was this person ever actually contacted?".
     #
     # `audit`'s own vocabulary is success/failure/denied; the delivery's is
-    # manual/sent/failed. Mapped rather than overloaded, so an alerting rule
-    # matching `outcome="failure"` catches an undelivered invitation alongside
-    # every other failure, and `delivery` keeps the specific word for a human
-    # reading the record. `manual` maps to success: the system did exactly what
-    # it was configured to do.
+    # manual/relay_sent/relay_failed. Mapped rather than overloaded, so an
+    # alerting rule matching `outcome="failure"` catches an undelivered
+    # invitation alongside every other failure, and `delivery` keeps the
+    # specific word for a human reading the record. `manual` maps to success:
+    # the system did exactly what it was configured to do.
     audit(
         "admin.invite.deliver",
         request=request,
-        outcome="failure" if report.outcome == "failed" else "success",
+        outcome="failure" if report.outcome == "relay_failed" else "success",
         actor_id=actor_id,
         target_email=email,
         delivery=report.outcome,

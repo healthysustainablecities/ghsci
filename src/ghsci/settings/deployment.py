@@ -9,6 +9,7 @@ consumes: ``storage``, ``executor``, ``server``, ``cors``, ``lineage``,
 """
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -596,6 +597,21 @@ class SpatialServingSettings(BaseModel):
     materialization_timeout_s: int = Field(default=600, ge=1)
 
 
+def _named(*fields: tuple[str, object], keep: Callable[[object], bool]) -> list[str]:
+    """The names of the fields matching ``keep``, sorted.
+
+    Empty when none match, so a caller can branch on it directly. Shared by the
+    two halves of ``MailSettings._validate_smtp``, which ask opposite questions
+    of the same shape of data — one about what is set under a mode that sends
+    nothing, one about what is missing under the mode that does.
+
+    A list rather than a joined string: one caller has a field it must append
+    for a reason no predicate over a value can express.
+    """
+
+    return sorted(name for name, value in fields if keep(value))
+
+
 class MailSettings(BaseModel):
     """Invitation delivery (21_MULTI_USER.md §9).
 
@@ -624,6 +640,13 @@ class MailSettings(BaseModel):
 
     host: str | None = None
     port: int = 587
+    """Required EXPLICITLY in ``smtp`` mode, default or not. Conventionally 465
+    for ``tls`` and 587 for ``starttls``, and the default is one of those — so
+    a deployment that sets ``transport='tls'`` and says nothing about the port
+    inherits 587 and hangs until the timeout with no diagnostic. Inheriting the
+    wrong half of a pair is the failure this forbids; a deliberate 8465 is
+    still allowed, because relays on non-standard ports are real."""
+
     username: str | None = None
     password: SecretStr | None = None
     """A secret type, so it cannot be printed by an accidental ``repr`` of the
@@ -662,16 +685,42 @@ class MailSettings(BaseModel):
         """
 
         if self.mode != "smtp":
-            return self
-        missing = [
-            name
-            for name, value in (
+            # Not merely ignored. A deployment carrying SMTP settings under
+            # `manual` sends nothing, and the operator who set GHSCI_MAIL__HOST
+            # has no way to discover that except by noticing invitations never
+            # arrive — which is the same silent failure the `smtp` branch below
+            # exists to prevent, pointing the other way.
+            #
+            # `is not None` here, `not value` there, and the difference is load
+            # bearing: an explicitly EMPTY host is a misconfiguration under
+            # `smtp` but not something to complain about under `manual`.
+            configured = _named(
                 ("transport", self.transport),
                 ("host", self.host),
-                ("from_address", self.from_address),
+                ("username", self.username),
+                ("password", self.password),
+                keep=lambda value: value is not None,
             )
-            if not value
-        ]
+            if configured:
+                raise ValueError(
+                    "mail.mode='manual' sends nothing, so it rejects "
+                    + ", ".join(configured)
+                    + "; set mail.mode='smtp' to use them"
+                )
+            return self
+        missing = _named(
+            ("transport", self.transport),
+            ("host", self.host),
+            ("from_address", self.from_address),
+            keep=lambda value: not value,
+        )
+        # `port` has a usable default, so it can never be "missing" — it can
+        # only be inherited, which is the dangerous case. Stated here rather
+        # than smuggled through the filter above as a falsy value: the condition
+        # is about whether the operator SAID anything, which no predicate over
+        # the value itself can express.
+        if "port" not in self.model_fields_set:
+            missing.append("port")
         if missing:
             raise ValueError("mail.mode='smtp' requires " + ", ".join(sorted(missing)))
         if self.transport == "plain_dev" and not self.allow_plain_dev:

@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
+	import { issuedInvites } from '$lib/admin/issuedInvites.svelte';
 	import { rateLimitMessage } from '$lib/admin/inviteTable';
 	import { formatDateTime } from '$lib/utils';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { Button } from '$lib/components/ui/button';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import IssuedInviteLinks from './IssuedInviteLinks.svelte';
 
 	// The queue behind the public "request access" form.
 	//
@@ -85,15 +87,29 @@
 			await load();
 			return;
 		}
-		// Deliberately clipboard-and-toast, not the invitations panel's link box:
-		// this screen is for working a queue one row at a time, and a persistent
-		// box holding one row's credential is the wrong shape for that.
-		if (data.delivery === 'manual' || data.delivery === 'failed') {
-			await navigator.clipboard.writeText(data.invite_url);
-			toast.success(`Invite link for ${request.email} copied — send it yourself.`);
-		} else {
-			toast.success(`Invitation emailed to ${request.email}.`);
-		}
+		// The link goes to the shared panel, NOT to the clipboard. Writing a
+		// credential to the clipboard unasked is invisible and unverifiable, and
+		// the old toast said "copied — send it yourself" for a hard SMTP rejection
+		// just as cheerfully as for a deployment that sends no mail at all.
+		//
+		// `role` is 'member' because the conversion route hardcodes it
+		// (routes/admin/access_requests.py); `AccessRequestInvited` does not carry
+		// it back, so this mirrors that decision rather than reading it.
+		issuedInvites.add({
+			id: data.invite_id,
+			email: request.email,
+			role: 'member',
+			url: data.invite_url,
+			expiresAt: data.expires_at,
+			issuedAt: Date.now(),
+			delivery: data.delivery,
+			purpose: 'invite'
+		});
+		toast.success(
+			data.delivery === 'relay_sent'
+				? `Invitation for ${request.email} submitted to the relay.`
+				: `Invitation link for ${request.email} is ready above.`
+		);
 		await load();
 	}
 
@@ -135,6 +151,8 @@
 	{#if error}
 		<InlineMessage variant="error" title={error} />
 	{/if}
+
+	<IssuedInviteLinks />
 
 	{#if requests.length === 0}
 		<p class="text-muted-foreground text-sm">Nothing {filter}.</p>

@@ -7,6 +7,7 @@
 	import { goto } from '$app/navigation';
 	import { Check, CircleUser, LogOut, Monitor, Moon, ShieldCheck, Sun } from '@lucide/svelte';
 	import { api } from '$lib/api/client';
+	import { issuedInvites } from '$lib/admin/issuedInvites.svelte';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { themeStore, type ThemeMode } from '$lib/stores/theme.svelte';
 
@@ -21,6 +22,11 @@
 	async function signOut() {
 		await api.POST('/api/v1/auth/logout', {});
 		authStore.clear();
+		// Explicitly, because this is a client-side navigation: module state
+		// survives `goto`, and any invitation link still in the panel is a live
+		// credential that the next person at this keyboard must not inherit. A
+		// session EXPIRY needs no equivalent — that path does a full page load.
+		issuedInvites.clear();
 		await goto('/login');
 	}
 </script>

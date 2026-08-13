@@ -27,6 +27,9 @@ def _smtp(**changes: object) -> MailSettings:
             "mode": "smtp",
             "transport": "starttls",
             "host": "smtp.example.org",
+            # Explicit: smtp mode requires the port to be stated, so that a
+            # `tls` deployment cannot inherit the starttls default and hang.
+            "port": 587,
             "from_address": "noreply@example.org",
             **changes,
         }

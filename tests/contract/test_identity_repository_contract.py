@@ -35,6 +35,7 @@ from ghsci.storage.interfaces.identity import (
     UnknownInviteError,
     UnknownUserError,
     UserDeletionOperation,
+    delivery_state_from_row,
     iter_dto_types,
 )
 from tests._support.identity import auth_store
@@ -178,7 +179,7 @@ def test_rotation_replaces_the_credential_and_resets_delivery(
     invite = _invite(repo, "r@x.it", "t-old")
     repo.begin_invite_delivery(invite, at=_T0)
     repo.record_invite_delivery(
-        invite, state="failed", error="timeout", expected_rotation_count=0
+        invite, state="relay_failed", error="timeout", expected_rotation_count=0
     )
 
     repo.rotate_invite_token(
@@ -351,11 +352,36 @@ def test_delivery_is_stamped_before_and_after_the_send(
     assert in_flight.delivery_last_attempt_at == _T0
 
     repo.record_invite_delivery(
-        invite, state="sent", error=None, expected_rotation_count=count
+        invite, state="relay_sent", error=None, expected_rotation_count=count
     )
-    assert repo.get_invite(invite).delivery_state == "sent"
+    assert repo.get_invite(invite).delivery_state == "relay_sent"
 
     assert repo.begin_invite_delivery(AuthInviteId(uuid.uuid4()), at=_T0) is None
+
+
+def test_a_row_written_before_the_rename_reads_back_in_the_new_vocabulary(
+    repo: IdentityRepository,
+) -> None:
+    """`sent`/`failed` rows predate the relay-named states and no migration may
+    rewrite them: `UPDATE ... SET` is forbidden in the identity series, because
+    `auth.sqlite` outlives every data reset. So the mapping happens on READ, and
+    this is the only test that can catch it going missing."""
+
+    assert delivery_state_from_row("sent") == "relay_sent"
+    assert delivery_state_from_row("failed") == "relay_failed"
+    # Current spellings survive a round trip unchanged...
+    for state in ("unknown", "manual", "relay_sent", "relay_failed"):
+        assert delivery_state_from_row(state) == state
+    # ...and anything else reads as "we don't know", which is what it is. The
+    # column carries no CHECK, deliberately, so this case is reachable.
+    assert delivery_state_from_row("something_else") == "unknown"
+
+    invite = _invite(repo, "legacy@x.it", "t-legacy")
+    count = repo.begin_invite_delivery(invite, at=_T0)
+    repo.record_invite_delivery(
+        invite, state="relay_sent", error=None, expected_rotation_count=count
+    )
+    assert repo.get_invite(invite).delivery_state == "relay_sent"
 
 
 def test_a_slow_delivery_cannot_overwrite_a_newer_one(
@@ -371,15 +397,15 @@ def test_a_slow_delivery_cannot_overwrite_a_newer_one(
     _rotate(repo, invite, expected=stale)
     fresh = repo.begin_invite_delivery(invite, at=_T0)
     repo.record_invite_delivery(
-        invite, state="sent", error=None, expected_rotation_count=fresh or 0
+        invite, state="relay_sent", error=None, expected_rotation_count=fresh or 0
     )
 
     repo.record_invite_delivery(
-        invite, state="failed", error="timeout", expected_rotation_count=stale
+        invite, state="relay_failed", error="timeout", expected_rotation_count=stale
     )
 
     current = repo.get_invite(invite)
-    assert current.delivery_state == "sent"
+    assert current.delivery_state == "relay_sent"
     assert current.delivery_error is None
 
 

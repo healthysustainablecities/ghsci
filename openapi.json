@@ -4123,8 +4123,8 @@
             "type": "string",
             "enum": [
               "manual",
-              "sent",
-              "failed"
+              "relay_sent",
+              "relay_failed"
             ],
             "title": "Delivery"
           },
@@ -6246,8 +6246,8 @@
             "type": "string",
             "enum": [
               "manual",
-              "sent",
-              "failed"
+              "relay_sent",
+              "relay_failed"
             ],
             "title": "Delivery"
           },
@@ -6325,8 +6325,8 @@
             "enum": [
               "unknown",
               "manual",
-              "sent",
-              "failed"
+              "relay_sent",
+              "relay_failed"
             ],
             "title": "Delivery State"
           },

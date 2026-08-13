@@ -51,6 +51,7 @@ from ghsci.storage.interfaces.identity import (
     UserDeletionStage,
     UserRole,
     UserStatus,
+    delivery_state_from_row,
 )
 from ghsci.storage.sqlite._serde import (
     from_timestamp_text,
@@ -1560,7 +1561,10 @@ def _to_invite(row: sqlite3.Row) -> AuthInvite:
         accepted_user_id=(
             None if accepted_user is None else AuthUserId(UUID(accepted_user))
         ),
-        delivery_state=row["delivery_state"],
+        # Normalised, not read raw: rows written before the relay-named
+        # vocabulary still hold `sent`/`failed`, and no migration may rewrite
+        # them — see `delivery_state_from_row`.
+        delivery_state=delivery_state_from_row(row["delivery_state"]),
         delivery_last_attempt_at=from_timestamp_text(row["delivery_last_attempt_at"]),
         delivery_error=row["delivery_error"],
         rotated_at=from_timestamp_text(row["rotated_at"]),

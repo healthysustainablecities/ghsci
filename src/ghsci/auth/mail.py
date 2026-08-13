@@ -55,7 +55,12 @@ from ghsci.settings.deployment import MailSettings
 _log = logging.getLogger("ghsci.auth.mail")
 
 #: What the caller tells the administrator happened.
-DeliveryOutcome = Literal["manual", "sent", "failed"]
+#:
+#: Named for the RELAY, not for delivery. A plain ``sent`` claimed something no
+#: deployment here can observe: SMTP tells us a relay accepted the message and
+#: nothing after that, and in ``manual`` mode nothing is sent at all. Both
+#: overstatements reached the console as the word "Emailed".
+DeliveryOutcome = Literal["manual", "relay_sent", "relay_failed"]
 
 #: Why it failed, as a CLOSED vocabulary — never the mail server's own text.
 #: The audit trail keeps an allow-list for exactly this reason ("no secrets in
@@ -124,6 +129,11 @@ class DeliveryReport:
     reason gets specific enough to act on — ``recipient_refused`` in particular
     is the only bounce signal a deployment without bounce processing can ever
     receive.
+
+    ``relay_sent`` is the strongest claim available and it is still weak: the
+    relay accepted the message. There is no bounce processing, so a message
+    binned by a recipient's filter is indistinguishable from a read one, and
+    nothing in this codebase may say "delivered".
     """
 
     outcome: DeliveryOutcome
@@ -158,7 +168,7 @@ def _render(invitation: Invitation, *, public_name: str) -> str:
     if invitation.purpose == "account_recovery":
         opening = (
             f"You asked to recover your {public_name} account, or an "
-            "administrator did on your behalf."
+            "administrator did so on your behalf."
         )
         action = "Use this link to set a new password:"
     else:
@@ -182,7 +192,10 @@ def _render(invitation: Invitation, *, public_name: str) -> str:
         f"{action}\n\n"
         f"{invitation.invite_url}\n\n"
         f"The link expires {expires}. "
-        "It can be used once.\n\n"
+        # "can be used once" reads as reassurance that it works. The point is
+        # the restriction: a second use fails, and somebody who opens it twice
+        # needs to know that is expected rather than a fault.
+        "It can only be used once.\n\n"
         "If you were not expecting this, you can ignore this message — "
         "nothing happens until the link is opened.\n"
     )
@@ -325,8 +338,8 @@ class SmtpInvitationDelivery:
                 if remaining and self._retry_now(exc, attempt, deadline):
                     remaining -= 1
                     continue
-                return DeliveryReport("failed", _classify(exc))
-            return DeliveryReport("sent")
+                return DeliveryReport("relay_failed", _classify(exc))
+            return DeliveryReport("relay_sent")
 
     def _retry_now(
         self, exc: BaseException, attempt: _Attempt, deadline: float
