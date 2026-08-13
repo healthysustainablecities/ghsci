@@ -99,8 +99,10 @@ class InviteIssued(BaseModel):
     #: and withholding the URL after a failed send would leave the
     #: administrator with an invite they cannot pass on.
     invite_url: str
-    #: `manual` — nothing was sent, hand it over yourself. `sent` — delivered.
-    #: `failed` — the invite EXISTS and delivery did not; use the URL.
+    #: `manual` — nothing was sent, hand it over yourself. `relay_sent` — a
+    #: relay accepted it, which is the strongest claim available and is NOT
+    #: delivery. `relay_failed` — the invite EXISTS and delivery did not; use
+    #: the URL.
     delivery: DeliveryOutcome
     expires_at: datetime
 

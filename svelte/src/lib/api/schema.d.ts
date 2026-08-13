@@ -1972,7 +1972,7 @@ export interface components {
              * Delivery
              * @enum {string}
              */
-            delivery: "manual" | "sent" | "failed";
+            delivery: "manual" | "relay_sent" | "relay_failed";
             /**
              * Expires At
              * Format: date-time
@@ -2743,7 +2743,7 @@ export interface components {
              * Delivery
              * @enum {string}
              */
-            delivery: "manual" | "sent" | "failed";
+            delivery: "manual" | "relay_sent" | "relay_failed";
             /**
              * Expires At
              * Format: date-time
@@ -2781,7 +2781,7 @@ export interface components {
              * Delivery State
              * @enum {string}
              */
-            delivery_state: "unknown" | "manual" | "sent" | "failed";
+            delivery_state: "unknown" | "manual" | "relay_sent" | "relay_failed";
             /** Delivery Last Attempt At */
             delivery_last_attempt_at: string | null;
             /** Delivery Error */

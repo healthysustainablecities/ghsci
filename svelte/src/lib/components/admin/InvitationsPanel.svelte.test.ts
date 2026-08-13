@@ -35,6 +35,7 @@ vi.mock('$lib/api/client', () => ({
 	}
 }));
 
+import { issuedInvites } from '$lib/admin/issuedInvites.svelte';
 import InvitationsPanel from './InvitationsPanel.svelte';
 
 function ok(body: Record<string, unknown>) {
@@ -46,26 +47,33 @@ function ok(body: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+	// The issued-link panel is MODULE state shared by both admin screens, so it
+	// outlives a render. Without this, one test's links are in the next test's
+	// DOM and the assertions start passing for the wrong reason.
+	issuedInvites.clear();
 	mocks.items = [{ ...LIVE }];
 	mocks.get
 		.mockReset()
 		.mockImplementation(() => Promise.resolve(ok({ items: mocks.items, next_cursor: null })));
-	mocks.post
-		.mockReset()
-		.mockResolvedValue(
-			ok({ id: 'i-1', invite_url: 'https://x/invite#token=t', delivery: 'manual' })
-		);
+	mocks.post.mockReset().mockResolvedValue(
+		ok({
+			id: 'i-1',
+			invite_url: 'https://x/invite#token=t',
+			delivery: 'manual',
+			expires_at: '2026-09-01T09:00:00Z'
+		})
+	);
 	mocks.del.mockReset().mockResolvedValue(ok({}));
 });
 
-test('resend rotates the invitation instead of revoking and recreating it', async () => {
+test('issuing a new link rotates the invitation instead of revoking and recreating it', async () => {
 	// The old client-side reissue minted a NEW row, quietly rewrote `purpose`,
 	// and on half-failure left the address with nothing. One server call now
 	// rotates the token on the row that is already there.
 	const screen = render(InvitationsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	await screen.getByRole('button', { name: 'Resend' }).click();
+	await screen.getByRole('button', { name: 'Issue new link' }).click();
 
 	expect(mocks.del).not.toHaveBeenCalled();
 	expect(mocks.post).toHaveBeenCalledTimes(1);
@@ -73,19 +81,29 @@ test('resend rotates the invitation instead of revoking and recreating it', asyn
 	expect(mocks.post.mock.calls[0][1].params.path).toEqual({ invite_id: 'i-1' });
 });
 
-test('a failed resend still shows the link, because the old one is already dead', async () => {
-	// `delivery: failed` is a 200: rotation happened, only the email did not.
+test('a failed relay still yields the link, because the old one is already dead', async () => {
+	// `delivery: relay_failed` is a 200: rotation happened, only the mail did not.
 	// Withholding the URL here would leave the address with no way in at all.
 	mocks.post.mockResolvedValue(
-		ok({ id: 'i-1', invite_url: 'https://x/invite#token=fresh', delivery: 'failed' })
+		ok({
+			id: 'i-1',
+			invite_url: 'https://x/invite#token=fresh',
+			delivery: 'relay_failed',
+			expires_at: '2026-09-01T09:00:00Z'
+		})
 	);
 	const screen = render(InvitationsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	await screen.getByRole('button', { name: 'Resend' }).click();
+	await screen.getByRole('button', { name: 'Issue new link' }).click();
 
-	await expect.element(screen.getByText('https://x/invite#token=fresh')).toBeInTheDocument();
-	await expect.element(screen.getByText(/could not be sent/)).toBeInTheDocument();
+	// Masked by default — the token is a credential and this panel gets
+	// screenshotted — so the link is reachable by Copy, not by reading it off.
+	await expect.element(screen.getByText(/invite#token=fres/)).toBeInTheDocument();
+	await expect.element(screen.getByText(/use the prepared email/)).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('button', { name: 'Copy invitation link' }))
+		.toBeInTheDocument();
 });
 
 test('a revoked row offers Invite again, carrying its own role and purpose', async () => {
@@ -113,9 +131,9 @@ test('a revoked row offers Invite again, carrying its own role and purpose', asy
 	});
 });
 
-test('a row past the lifetime cap swaps Resend for Invite again', async () => {
+test('a row past the lifetime cap swaps Issue new link for Invite again', async () => {
 	// Otherwise the row dead-ends: `isLive` is true for an expired-unrevoked
-	// invitation, so it keeps offering a Resend that 409s forever. The state
+	// invitation, so it keeps offering a rotation that 409s forever. The state
 	// comes from `context`, not the sentence — the client cannot derive it,
 	// because no endpoint exposes the lifetime settings.
 	mocks.post.mockResolvedValue({
@@ -130,7 +148,7 @@ test('a row past the lifetime cap swaps Resend for Invite again', async () => {
 	const screen = render(InvitationsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	await screen.getByRole('button', { name: 'Resend' }).click();
+	await screen.getByRole('button', { name: 'Issue new link' }).click();
 
 	await expect.element(screen.getByText('too old')).toBeInTheDocument();
 	await expect.element(screen.getByRole('button', { name: 'Invite again' })).toBeInTheDocument();
@@ -150,7 +168,7 @@ test('each refusal reads differently, so the closed state set is worth having', 
 		});
 		const screen = render(InvitationsPanel);
 		await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
-		await screen.getByRole('button', { name: 'Resend' }).click();
+		await screen.getByRole('button', { name: 'Issue new link' }).click();
 		await expect.element(screen.getByText(detail)).toBeInTheDocument();
 		screen.unmount();
 	}
@@ -168,22 +186,28 @@ test('a 429 says it is time rather than permission, and roughly how much', async
 	const screen = render(InvitationsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	await screen.getByRole('button', { name: 'Resend' }).click();
+	await screen.getByRole('button', { name: 'Issue new link' }).click();
 
 	await expect.element(screen.getByText(/Try again in 5 minutes/)).toBeInTheDocument();
 });
 
 test('delivery reads differently per state, and never overclaims', async () => {
 	mocks.items = [
-		{ ...LIVE, id: 'a', email: 'a@x.it', delivery_state: 'sent' },
+		{ ...LIVE, id: 'a', email: 'a@x.it', delivery_state: 'relay_sent' },
 		{
 			...LIVE,
 			id: 'b',
 			email: 'b@x.it',
-			delivery_state: 'failed',
+			delivery_state: 'relay_failed',
 			delivery_error: 'recipient_refused'
 		},
-		{ ...LIVE, id: 'c', email: 'c@x.it', delivery_state: 'failed', delivery_error: 'timeout' },
+		{
+			...LIVE,
+			id: 'c',
+			email: 'c@x.it',
+			delivery_state: 'relay_failed',
+			delivery_error: 'timeout'
+		},
 		{ ...LIVE, id: 'd', email: 'd@x.it', delivery_state: 'unknown' },
 		{
 			...LIVE,
@@ -195,15 +219,15 @@ test('delivery reads differently per state, and never overclaims', async () => {
 	];
 	const screen = render(InvitationsPanel);
 
-	await expect.element(screen.getByText('Emailed')).toBeInTheDocument();
+	await expect.element(screen.getByText('SMTP relay accepted')).toBeInTheDocument();
 	// A hard rejection at RCPT TO is the ONLY bounce signal a deployment with no
 	// bounce processing ever gets; folding it into a generic failure throws it
 	// away.
 	await expect.element(screen.getByText('Address rejected')).toBeInTheDocument();
-	await expect.element(screen.getByText('Not delivered')).toBeInTheDocument();
+	await expect.element(screen.getByText('SMTP delivery failed')).toBeInTheDocument();
 	// `unknown` is two situations, and `delivery_last_attempt_at` is what tells
 	// them apart — which is why that field is on the wire.
-	await expect.element(screen.getByText('Not sent yet')).toBeInTheDocument();
+	await expect.element(screen.getByText('Not attempted')).toBeInTheDocument();
 	await expect.element(screen.getByText('Outcome unknown')).toBeInTheDocument();
 });
 

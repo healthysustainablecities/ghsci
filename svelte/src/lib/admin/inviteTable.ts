@@ -1,14 +1,23 @@
-// What an invitation row MEANS, kept out of the component so it can be tested.
+// What an invitation row MEANS, kept out of the component so it can be tested —
+// plus the two operations whose wording or shape is shared by more than one
+// panel (`rateLimitMessage`, `revokeInvite`). Row semantics alone stopped being
+// the whole story once a second screen started minting and revoking invitations.
 //
 // Mirrors `usersTable.ts`. The panel previously declared its own `Invite` type
 // by hand and read the list through a cast, so the generated contract never
 // reached these rows — a server field could be added, renamed or removed and
 // `npm run check` would say nothing. One definition, taken from `schema.d.ts`.
 
+import { api } from '$lib/api/client';
+import { problemMessage } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
 export type Invite = components['schemas']['InviteOut'];
-export type DeliveryState = Invite['delivery_state'];
+/** What a single mint attempt reported, as returned by create/resend/convert.
+ *  Narrower than the stored `delivery_state`: a response can never say
+ *  `unknown`, which only exists for an attempt whose outcome was never
+ *  recorded. */
+export type DeliveryOutcome = components['schemas']['InviteIssued']['delivery'];
 
 /** The GDPR anonymisation sentinel. Account deletion rewrites
  * `email_normalized` on the invitations addressed to the deleted account, so
@@ -55,33 +64,37 @@ export const STATE_VARIANTS: Record<string, 'ok' | 'busy' | 'destructive' | 'out
 export function deliveryLabel(invite: Invite): string {
 	switch (invite.delivery_state) {
 		case 'manual':
-			return 'Not emailed';
-		case 'sent':
-			return 'Emailed';
-		case 'failed':
+			return 'Manual delivery';
+		case 'relay_sent':
+			return 'SMTP relay accepted';
+		case 'relay_failed':
 			// A hard rejection at RCPT TO is the ONLY bounce signal a deployment
 			// without bounce processing can ever get. Folding it into a generic
 			// failure throws away the one case where the system genuinely knows
 			// the address is bad.
-			return invite.delivery_error === 'recipient_refused' ? 'Address rejected' : 'Not delivered';
+			return invite.delivery_error === 'recipient_refused'
+				? 'Address rejected'
+				: 'SMTP delivery failed';
 		default:
-			return invite.delivery_last_attempt_at ? 'Outcome unknown' : 'Not sent yet';
+			return invite.delivery_last_attempt_at ? 'Outcome unknown' : 'Not attempted';
 	}
 }
 
-/** The hint under the label. `sent` must not overclaim: the mail server
- * accepted the message, and there is no bounce processing — a message silently
- * binned by a recipient's filter is indistinguishable from a delivered one. */
+/** The hint under the label. `relay_sent` must not overclaim: a relay accepted
+ * the message, and there is no bounce processing — one silently binned by a
+ * recipient's filter is indistinguishable from a read one. Nothing here says
+ * "delivered", and nothing says "Emailed" for a deployment that emails nothing.
+ */
 export function deliveryHint(invite: Invite): string {
 	switch (invite.delivery_state) {
 		case 'manual':
-			return 'Email delivery is off for this deployment — pass the link on yourself.';
-		case 'sent':
-			return 'The mail server accepted it. There is no delivery confirmation beyond that.';
-		case 'failed':
+			return 'Email prepared in your mail application — sending is yours to do.';
+		case 'relay_sent':
+			return 'SMTP relay accepted the message. There is no delivery confirmation beyond that.';
+		case 'relay_failed':
 			return invite.delivery_error === 'recipient_refused'
-				? 'The mail server rejected that address. Check it before resending.'
-				: 'The email could not be sent. The invitation still works — resend, or pass the link on.';
+				? 'The mail server rejected that address. Check it before issuing a new link.'
+				: 'SMTP delivery failed — use the prepared email. The invitation itself still works.';
 		default:
 			return invite.delivery_last_attempt_at
 				? 'An attempt was in progress and its result was never recorded.'
@@ -89,12 +102,30 @@ export function deliveryHint(invite: Invite): string {
 	}
 }
 
+/** The same vocabulary for a per-response `DeliveryOutcome`, which the issued-
+ * link panel holds instead of a full row. Deliberately reusing the labels
+ * above as keys so `DELIVERY_VARIANTS` stays the one palette. `relay_failed`
+ * maps to the generic label: a response carries no `delivery_error`, so the
+ * `Address rejected` refinement belongs to the row, which has one. */
+export const OUTCOME_LABEL: Record<DeliveryOutcome, string> = {
+	manual: 'Manual delivery',
+	relay_sent: 'SMTP relay accepted',
+	relay_failed: 'SMTP delivery failed'
+};
+
+/** The sentence shown beside an issued link, per outcome. */
+export const OUTCOME_HINT: Record<DeliveryOutcome, string> = {
+	manual: 'Email prepared in your mail application — sending is yours to do.',
+	relay_sent: 'SMTP relay accepted the message. There is no delivery confirmation beyond that.',
+	relay_failed: 'SMTP delivery failed — use the prepared email. The invitation itself still works.'
+};
+
 export const DELIVERY_VARIANTS: Record<string, 'ok' | 'busy' | 'destructive' | 'outline'> = {
-	Emailed: 'ok',
-	'Not emailed': 'outline',
-	'Not sent yet': 'outline',
+	'SMTP relay accepted': 'ok',
+	'Manual delivery': 'outline',
+	'Not attempted': 'outline',
 	'Outcome unknown': 'busy',
-	'Not delivered': 'destructive',
+	'SMTP delivery failed': 'destructive',
 	'Address rejected': 'destructive'
 };
 
@@ -115,6 +146,25 @@ export function rateLimitMessage(response: Response | undefined, what: string): 
 	return `Too many invitations for that address in the last hour, so ${what} was refused.${wait}`;
 }
 
+/** Revoke an invitation. The ONE call site for it.
+ *
+ * Two screens offer revocation — the table row, and `Dismiss and revoke` in the
+ * issued-link panel — and each had its own copy of the request. Three lines
+ * apiece is not the cost; the cost is that a future requirement on revoking (a
+ * recent-MFA gate, say, which minting already has) would have to be remembered
+ * in two places, and the second one is where it gets forgotten.
+ *
+ * Returns the message to show, or `null` on success. What happens NEXT differs
+ * per caller — one reloads the table, the other drops a store entry — so that
+ * deliberately stays with the caller.
+ */
+export async function revokeInvite(inviteId: string): Promise<string | null> {
+	const { error } = await api.DELETE('/api/v1/admin/invites/{invite_id}', {
+		params: { path: { invite_id: inviteId } }
+	});
+	return error ? problemMessage(error, 'Could not revoke that invitation.') : null;
+}
+
 function waitLabel(seconds: number): string {
 	const minutes = Math.ceil(seconds / 60);
 	return minutes <= 1 ? 'a minute' : `${minutes} minutes`;
@@ -132,19 +182,36 @@ function waitLabel(seconds: number): string {
  * The encoded body runs ~800 characters against a ~2000 ceiling, so no length
  * guard is added: it could not fire.
  */
-export function mailtoInvite(invite: Invite, url: string): string {
-	const subject = 'Your GHSCI invitation';
+export function mailtoInvite(
+	recipient: { email: string; expiresAt: string; purpose?: string },
+	url: string
+): string {
+	// The server branches on `purpose` and this did not, so a manually-prepared
+	// account recovery told the recipient they had been invited and offered to
+	// set up an account they already have — under a subject line calling it an
+	// invitation. Wrong text, to a real person, in the mode that is the default.
+	const recovery = recipient.purpose === 'account_recovery';
+	const subject = recovery ? 'Recover your GHSCI account' : 'Your GHSCI invitation';
 	const body = [
-		'You have been invited to GHSCI.',
+		recovery
+			? 'You asked to recover your GHSCI account, or an administrator did so on your behalf.'
+			: 'You have been invited to GHSCI.',
 		'',
-		'Use this link to set up your account:',
+		recovery ? 'Use this link to set a new password:' : 'Use this link to set up your account:',
 		'',
 		url,
 		'',
-		`The link expires ${new Date(invite.expires_at).toISOString().slice(0, 16).replace('T', ' ')} UTC. It can be used once.`,
+		// "can be used once" reads as reassurance that it works; the point is the
+		// restriction. Kept word-for-word with `_render` in auth/mail.py — this
+		// claims to be the same message, and until now it quietly dropped the
+		// closing paragraph, so `manual` deployments sent a shorter mail than
+		// `smtp` ones for no reason anybody chose.
+		`The link expires ${new Date(recipient.expiresAt).toISOString().slice(0, 16).replace('T', ' ')} UTC. It can only be used once.`,
+		'',
+		'If you were not expecting this, you can ignore this message — nothing happens until the link is opened.',
 		''
 	].join('\n');
-	return `mailto:${encodeURIComponent(invite.email)}?subject=${encodeURIComponent(
+	return `mailto:${encodeURIComponent(recipient.email)}?subject=${encodeURIComponent(
 		subject
 	)}&body=${encodeURIComponent(body)}`;
 }

@@ -42,6 +42,9 @@ _SMTP = MailSettings.model_validate(
         "mode": "smtp",
         "transport": "starttls",
         "host": "mail.example",
+        # Explicit even though 587 IS the default: smtp mode requires it, so
+        # that a `tls` deployment cannot inherit the starttls port and hang.
+        "port": 587,
         "from_address": "noreply@ghsci.example",
     }
 )
@@ -133,7 +136,9 @@ def test_a_line_break_in_an_address_is_refused(field: str) -> None:
         invitation = _INVITE
 
     # Refused inside `deliver`, which reports `failed` rather than raising...
-    assert delivery.deliver(invitation) == DeliveryReport("failed", "header_rejected")
+    assert delivery.deliver(invitation) == DeliveryReport(
+        "relay_failed", "header_rejected"
+    )
     assert _FakeSmtp.sent == [], "nothing may be sent once a header is suspect"
     # ...and the underlying check is a hard error, not a sanitize-and-continue.
     with pytest.raises(HeaderInjectionError):
@@ -158,7 +163,7 @@ def test_delivery_never_raises_and_never_logs_the_token(
     with caplog.at_level(logging.DEBUG):
         report = SmtpInvitationDelivery(_SMTP, transport=_Exploding).deliver(_INVITE)
 
-    assert report == DeliveryReport("failed", "unknown")
+    assert report == DeliveryReport("relay_failed", "unknown")
     logged = caplog.text
     assert "SECRET-TOKEN-VALUE" not in logged
     assert _INVITE.invite_url not in logged
@@ -215,7 +220,7 @@ def test_a_transient_failure_is_retried_once_and_can_succeed() -> None:
         sleep=sleeps.append,
     )
 
-    assert delivery.deliver(_INVITE) == DeliveryReport("sent")
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_sent")
     assert len(_FakeSmtp.sent) == 1
     # Paused first — without it the retry hits the same relay a millisecond
     # later and catches essentially nothing.
@@ -241,7 +246,7 @@ def test_a_relay_that_keeps_refusing_is_tried_exactly_twice() -> None:
         sleep=lambda _seconds: None,
     )
 
-    assert delivery.deliver(_INVITE) == DeliveryReport("failed", "connect_failed")
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_failed", "connect_failed")
     assert _AlwaysRefuses.attempts == 2
 
 
@@ -272,7 +277,7 @@ def test_the_failures_a_retry_would_make_worse_are_tried_once(
         _SMTP, transport=transport, clock=_Clock(), sleep=sleeps.append
     )
 
-    assert delivery.deliver(_INVITE) == DeliveryReport("failed", code)
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_failed", code)
     assert transport.attempts == 1
     assert sleeps == []
 
@@ -284,7 +289,7 @@ def test_an_unclassified_failure_is_not_retried() -> None:
     transport = _failing_once(smtplib.SMTPException("something else entirely"))
     delivery = SmtpInvitationDelivery(_SMTP, transport=transport, clock=_Clock())
 
-    assert delivery.deliver(_INVITE) == DeliveryReport("failed", "unknown")
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_failed", "unknown")
     assert transport.attempts == 1
 
 
@@ -304,7 +309,7 @@ def test_a_drop_after_the_body_was_handed_over_is_never_retried() -> None:
 
     delivery = SmtpInvitationDelivery(_SMTP, transport=_DropsAfterData, clock=_Clock())
 
-    assert delivery.deliver(_INVITE) == DeliveryReport("failed", "server_error")
+    assert delivery.deliver(_INVITE) == DeliveryReport("relay_failed", "server_error")
     assert _DropsAfterData.attempts == 1
 
 
@@ -326,7 +331,7 @@ def test_a_second_attempt_needs_budget_left_to_be_worth_starting() -> None:
         clock=_Clock(step=9.5),
         sleep=lambda _seconds: None,
     )
-    assert spent.deliver(_INVITE) == DeliveryReport("failed", "connect_failed")
+    assert spent.deliver(_INVITE) == DeliveryReport("relay_failed", "connect_failed")
     assert _FakeSmtp.sent == []
 
     # ...and with room to spare, the same failure is retried.
@@ -336,7 +341,7 @@ def test_a_second_attempt_needs_budget_left_to_be_worth_starting() -> None:
         clock=_Clock(step=0.5),
         sleep=lambda _seconds: None,
     )
-    assert roomy.deliver(_INVITE) == DeliveryReport("sent")
+    assert roomy.deliver(_INVITE) == DeliveryReport("relay_sent")
 
 
 def test_the_delivery_vocabularies_cannot_drift_apart() -> None:
@@ -393,11 +398,72 @@ def test_a_half_configured_mail_server_fails_startup() -> None:
 
     for broken in (
         {"mode": "smtp"},
-        {"mode": "smtp", "transport": "tls", "host": "h"},
-        {"mode": "smtp", "transport": "tls", "from_address": "a@b.example"},
+        {"mode": "smtp", "transport": "tls", "host": "h", "port": 465},
+        {
+            "mode": "smtp",
+            "transport": "tls",
+            "from_address": "a@b.example",
+            "port": 465,
+        },
     ):
         with pytest.raises(ValueError, match="requires"):
             MailSettings.model_validate(broken)
+
+
+def test_the_port_must_be_stated_rather_than_inherited() -> None:
+    """`port` has a working default, so it can never be *missing* — only
+    inherited, which is the dangerous half. `tls` is implicit TLS on 465 and the
+    default is 587, so a deployment that names the transport and says nothing
+    about the port connects to the wrong one and hangs until the timeout with
+    nothing in the log to explain it."""
+
+    with pytest.raises(ValueError, match="port"):
+        MailSettings.model_validate(
+            {
+                "mode": "smtp",
+                "transport": "tls",
+                "host": "mail.example",
+                "from_address": "a@b.example",
+            }
+        )
+    # A deliberate non-standard port is still fine: relays on 8465 are real, and
+    # policing the pairing would reject a working deployment.
+    assert (
+        MailSettings.model_validate(
+            {
+                "mode": "smtp",
+                "transport": "tls",
+                "host": "mail.example",
+                "from_address": "a@b.example",
+                "port": 8465,
+            }
+        ).port
+        == 8465
+    )
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("transport", "starttls"),
+        ("host", "mail.example"),
+        ("username", "u"),
+        ("password", "p"),
+    ],
+)
+def test_manual_mode_refuses_smtp_settings_rather_than_ignoring_them(
+    field: str, value: str
+) -> None:
+    """The mirror image of the half-configured case. `manual` sends nothing, so
+    an operator who set a host under it has no way to discover that except by
+    noticing invitations never arrive — the same silent failure, pointing the
+    other way."""
+
+    with pytest.raises(ValueError, match="rejects"):
+        MailSettings.model_validate({"mode": "manual", field: value})
+
+    # The default stays valid: manual with nothing set is the shipped state.
+    assert MailSettings().mode == "manual"
 
 
 def test_username_and_password_must_arrive_together() -> None:
@@ -413,6 +479,7 @@ def test_an_unencrypted_transport_takes_a_second_deliberate_act() -> None:
         "mode": "smtp",
         "transport": "plain_dev",
         "host": "localhost",
+        "port": 1025,
         "from_address": "a@b.example",
     }
     with pytest.raises(ValueError, match="unencrypted"):

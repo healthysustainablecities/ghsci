@@ -96,8 +96,8 @@ class AccessRequestInvited(BaseModel):
     invite_id: str
     #: The link itself, always. What actually happened is in `delivery`:
     #: `manual` means nothing was sent and the URL is the administrator's to
-    #: pass on; `failed` means the invite EXISTS and delivery did not — the URL
-    #: is still usable, so this is not an error.
+    #: pass on; `relay_failed` means the invite EXISTS and delivery did not —
+    #: the URL is still usable, so this is not an error.
     invite_url: str
     delivery: DeliveryOutcome
     expires_at: datetime

@@ -516,17 +516,33 @@ sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.bootstrap \
 #      GHSCI_MAIL__PORT=587
 #      GHSCI_MAIL__FROM_ADDRESS=no-reply@your-institution.example
 #      GHSCI_MAIL__USERNAME= / GHSCI_MAIL__PASSWORD=   # both, or neither
+#    PORT is required EXPLICITLY under smtp, default or not: `tls` wants 465
+#    and `starttls` 587, and inheriting the wrong half of that pair hangs until
+#    the timeout with nothing in the log to say why.
 #    GHSCI_AUTH__PUBLIC_BASE_URL must be set and HTTPS — the link is built from
 #    it, and non-loopback HTTP is refused at startup. A HALF-configured mail
 #    server fails startup on purpose: the alternative is discovering it at the
-#    moment somebody is invited, long after the deploy that broke it.
+#    moment somebody is invited, long after the deploy that broke it. The
+#    mirror image also fails: MODE=manual REJECTS transport/host/username/
+#    password rather than ignoring them, so a mail server configured under the
+#    wrong mode cannot sit there sending nothing.
+#
+#    USERNAME/PASSWORD belong in a systemd credential, not in .env:
+#      systemd-creds encrypt --name=ghsci-smtp - /etc/ghsci/smtp.cred
+#    then LoadCredentialEncrypted= in the unit and read it into the environment
+#    at start. The password is a pydantic SecretStr, so it cannot be printed by
+#    a startup diagnostic, and no API response carries mail configuration — but
+#    neither of those protects a world-readable .env. Whatever holds it must be
+#    owned by the service account and mode 0600, and it must never reach git.
 #
 #    Deliverability is the part that actually bites. Use a relay you are
 #    authorised to send as, and put `from_address` on a domain whose SPF (and
 #    DKIM, if the relay signs) authorises that relay — otherwise institutional
 #    filtering silently bins the message. There is NO bounce processing and
 #    there will not be: a message accepted by the relay and then discarded by
-#    the recipient's filter is indistinguishable from `sent`. The one signal
+#    the recipient's filter is indistinguishable from `relay_sent` — which is
+#    why the state is named for the relay and nothing here says "delivered".
+#    The one signal
 #    that does arrive is a hard rejection at RCPT TO, which the console shows
 #    as "the mail server rejected that address".
 #
