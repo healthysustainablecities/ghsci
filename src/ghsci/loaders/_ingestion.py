@@ -93,6 +93,14 @@ def ingestion_idempotency_key(
     # separator can't collide with a different field split. ``salt`` is empty
     # for the normal stable key; a force-refresh apply passes the run id so
     # the key is unique and a fresh ingestion_run always opens.
+    # ``impl_version`` participates only when a loader has bumped it off the
+    # default: appending a constant for every loader would silently re-key the
+    # whole fleet on this code change, while the conditional keeps every
+    # existing key byte-stable and re-keys exactly the loaders whose output
+    # identity actually changed (plan decision D2).
+    impl_component: list[str] = (
+        [f"impl_version={spec.impl_version}"] if spec.impl_version != "1" else []
+    )
     return tagged_digest(
         "ingestion_run",
         str(project_id),
@@ -104,6 +112,7 @@ def ingestion_idempotency_key(
         upstream_ingestion_run_ids,
         source_content_sha256 or "",
         salt or "",
+        *impl_component,
     )
 
 

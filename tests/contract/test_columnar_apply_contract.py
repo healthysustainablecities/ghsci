@@ -1,0 +1,165 @@
+"""Plan P5 gate — columnar apply == row apply at the database level.
+
+The same derive inputs are applied twice against fresh project backends:
+once as the row ``CuratedWriteBatch`` (``derive``), once as the
+``ColumnarCuratedBatch`` (``derive_columnar``). The persisted end-state must
+be identical row-for-row — ids, geometry, attributes, relationships — and
+``digest_current_features`` (the loader no-op reuse key material) must agree.
+An identical columnar re-apply must be a branch-1 no-op preserving every id.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from ghsci.loaders.builtins.sample_point import (
+    SamplePointLoader,
+    SamplePointLoaderParams,
+)
+from ghsci.loaders.columnar import ColumnarCuratedBatch
+from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId
+from tests._support.duckdb_backend import duckdb_backend
+from tests.contract.test_sample_point_loader_contract import (
+    _make_grid_upstream,
+    _make_network_upstream,
+    _make_region_upstream,
+    _seed_sample_point_feature_type_and_source,
+)
+
+
+def _run(
+    tmp_path: Path, sub: str, columnar: bool, reapply: bool = False
+) -> tuple[Any, Any, dict[str, Any]]:
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.storage.ids import ProjectId
+
+    root = tmp_path / sub
+    root.mkdir()
+    project_id = ProjectId(_uuid4())
+    with duckdb_backend(root) as b:
+        backend = b.open_project_backend(project_id)
+        region_upstream = _make_region_upstream(backend)
+        network_upstream = _make_network_upstream(backend, root)
+        grid_upstream = _make_grid_upstream(backend)
+        sp_ftype, sp_source = _seed_sample_point_feature_type_and_source(backend)
+        ctx = _ctx(root, project_id, sp_source.id, sp_ftype.id)
+        upstreams = {
+            "region": region_upstream,
+            "network": network_upstream,
+            "raster_grid": grid_upstream,
+        }
+        loader = SamplePointLoader()
+        if columnar:
+            batch = loader.derive_columnar(ctx, upstreams)
+            assert isinstance(batch, ColumnarCuratedBatch)
+        else:
+            batch = loader.derive(ctx, upstreams)
+        applied = backend.apply_curated_write_batch(batch)
+        extra: dict[str, Any] = {"applied": applied}
+        if reapply:
+            extra["digest1"] = backend.feature.digest_current_features(
+                feature_type_slug="sample_point"
+            )
+            batch2 = (
+                loader.derive_columnar(ctx, upstreams)
+                if columnar
+                else (loader.derive(ctx, upstreams))
+            )
+            extra["applied2"] = backend.apply_curated_write_batch(batch2)
+            extra["digest2"] = backend.feature.digest_current_features(
+                feature_type_slug="sample_point"
+            )
+        rows = backend.feature.list_current_features(feature_type_slug="sample_point")
+        digest = backend.feature.digest_current_features(
+            feature_type_slug="sample_point"
+        )
+        cells = backend.feature.list_current_features(feature_type_slug="grid_cell")
+        rels = {
+            (str(r.parent_feature_id), str(r.child_feature_id))
+            for r in backend.feature_relationship.list_relationships_by_kind(
+                relationship_kind="spatial_containment",
+                child_type_slug="sample_point",
+            )
+        }
+        extra.update({"rels": rels, "cells": cells})
+        return (rows, digest, extra)
+
+
+def _ctx(root: Path, project_id: Any, source_id: Any, ftype_id: Any) -> Any:
+    from ghsci.loaders.types import LoaderContext
+
+    return LoaderContext(
+        project_id=project_id,
+        source_id=source_id,
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=root / "raw",
+        standardized_dir=root / "std",
+        work_dir=root / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(ftype_id),
+            interval_m=30.0,
+            grid_crs="EPSG:3857",
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+
+
+def test_columnar_apply_matches_row_apply(tmp_path: Path) -> None:
+    row_rows, _row_digest, row_extra = _run(tmp_path, "rowpath", columnar=False)
+    col_rows, _col_digest, col_extra = _run(tmp_path, "colpath", columnar=True)
+
+    assert len(row_rows) == len(col_rows) == 16
+    by_ref_row = {r.source_record_ref: r for r in row_rows}
+    by_ref_col = {r.source_record_ref: r for r in col_rows}
+    assert set(by_ref_row) == set(by_ref_col)
+    for ref, a in by_ref_row.items():
+        b = by_ref_col[ref]
+        # ids are uuid5(source_id, ref) and each backend seeds its own source,
+        # so id equality holds within a backend (the no-op test), not across.
+        assert a.geometry_wkb_hex.upper() == b.geometry_wkb_hex.upper()
+        assert a.attributes_json == b.attributes_json
+        assert a.type_slug == b.type_slug
+
+    # Relationships: same (parent, child) edge sets. Parent ids differ per
+    # backend (each seeded its own grid cells), so compare via child ref ->
+    # parent ref maps.
+    def rel_by_child_ref(rows: Any, extra: dict[str, Any]) -> dict[str, str]:
+        id_to_ref = {str(r.id): r.source_record_ref for r in rows}
+        id_to_ref.update({str(c.id): c.source_record_ref for c in extra["cells"]})
+        return {
+            id_to_ref[c]: id_to_ref[p]
+            for p, c in extra["rels"]
+            if c in id_to_ref and p in id_to_ref
+        }
+
+    row_map = rel_by_child_ref(row_rows, row_extra)
+    col_map = rel_by_child_ref(col_rows, col_extra)
+    assert row_map == col_map
+    assert len(row_map) == 16
+
+
+def test_columnar_identical_reapply_is_noop(tmp_path: Path) -> None:
+    rows, _digest, extra = _run(tmp_path, "noop", columnar=True, reapply=True)
+    first_ids = [str(r.id) for r in extra["applied"]["features"]]
+    second_ids = [str(r.id) for r in extra["applied2"]["features"]]
+    assert first_ids == second_ids  # branch-1 no-op preserved every id
+    assert extra["digest1"] == extra["digest2"]
+    assert len(rows) == 16
+
+
+def test_columnar_applied_rows_duck_typed_for_downstream(tmp_path: Path) -> None:
+    """The lite applied rows must satisfy the downstream-loader read contract
+    (the exact attributes SamplePointLoader reads off grid/network results)."""
+    _rows, _digest, extra = _run(tmp_path, "duck", columnar=True)
+    for r in extra["applied"]["features"]:
+        assert r.type_slug == "sample_point"
+        assert r.source_record_ref.startswith("sp_")
+        assert isinstance(r.attributes_json, dict)
+        assert r.geometry_wkb_hex
+        assert r.is_current

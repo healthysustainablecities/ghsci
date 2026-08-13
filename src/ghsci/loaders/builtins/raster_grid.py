@@ -700,54 +700,13 @@ class RasterGridLoader:
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
         params = RasterGridLoaderParams.model_validate(ctx.params)
-        feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
-
-        if (
-            params.grid_method == "canonical"
-            and params.dataset_id is not None
-            and params.dataset_id.startswith("custom:")
-            and ctx.source_content_sha256 is not None
-            and params.dataset_id.removeprefix("custom:") != ctx.source_content_sha256
-        ):
-            raise ValueError(
-                "RasterGridLoader: custom dataset_id is not bound to the raster "
-                "being ingested; its declared SHA-256 does not match the runner's "
-                "source-content fingerprint."
-            )
-
-        if params.validate_as_cog:
-            if params.source_path is None:
-                raise ValueError(
-                    "validate_as_cog=True requires source_path (the fetch "
-                    "hook injects it before derive; a missing path here is a "
-                    "wiring bug)"
-                )
-            self._validate_cog(params.source_path)
-
-        region_result: LoaderRunResult = upstreams["region"]
-        region_feat = _upstreams.region_feature(
-            region_result, params.region_record_ref, loader_name="RasterGridLoader"
-        )
-        region_polygon_4326 = _upstreams.decode_wkb_hex(region_feat.geometry_wkb_hex)
-        region_id: FeatureId = region_feat.id
-        analysis_region_record_ref = (
-            params.analysis_region_record_ref or params.region_record_ref
-        )
-        analysis_region_feat = (
-            region_feat
-            if analysis_region_record_ref == params.region_record_ref
-            else _upstreams.region_feature(
-                region_result,
-                analysis_region_record_ref,
-                loader_name="RasterGridLoader",
-            )
-        )
-        analysis_region_polygon_4326 = (
-            region_polygon_4326
-            if analysis_region_feat.id == region_feat.id
-            else _upstreams.decode_wkb_hex(analysis_region_feat.geometry_wkb_hex)
-        )
-        analysis_region_id: FeatureId = analysis_region_feat.id
+        (
+            feature_type_id,
+            region_polygon_4326,
+            region_id,
+            analysis_region_polygon_4326,
+            analysis_region_id,
+        ) = self._validated_region_inputs(ctx, params, upstreams)
         details_json: dict[str, Any] = {}
 
         if params.grid_method == "canonical":
@@ -787,6 +746,98 @@ class RasterGridLoader:
             observations=observations,
             relationships=relationships,
             details_json=details_json,
+        )
+
+    def derive_columnar(self, ctx: LoaderContext, upstreams: dict[str, Any]) -> Any:
+        """Columnar ``derive`` (plan P5): identical decision tree; the
+        ``raster_pixels`` fast path keeps its columns, every other branch
+        (canonical, metric_regular, legacy/non-4326 fallback) returns the row
+        batch it already produced."""
+        from ghsci.loaders.builtins._raster_grid_core import (
+            iterate_pixels_vectorized_columnar,
+        )
+
+        params = RasterGridLoaderParams.model_validate(ctx.params)
+        if params.grid_method != "raster_pixels":
+            return self.derive(ctx, upstreams)
+        (
+            feature_type_id,
+            region_polygon_4326,
+            region_id,
+            analysis_region_polygon_4326,
+            analysis_region_id,
+        ) = self._validated_region_inputs(ctx, params, upstreams)
+        return iterate_pixels_vectorized_columnar(
+            ctx,
+            params,
+            region_polygon_4326,
+            feature_type_id,
+            region_id,
+            analysis_region_polygon_4326=analysis_region_polygon_4326,
+            analysis_region_id=analysis_region_id,
+        )
+
+    def _validated_region_inputs(
+        self,
+        ctx: LoaderContext,
+        params: RasterGridLoaderParams,
+        upstreams: dict[str, Any],
+    ) -> tuple[FeatureTypeId, Any, FeatureId, Any, FeatureId]:
+        """Shared ``derive``/``derive_columnar`` prelude: the canonical-mode
+        custom-dataset binding check, COG validation, and the acquisition /
+        analysis region unwrap. Returns ``(feature_type_id,
+        region_polygon_4326, region_id, analysis_region_polygon_4326,
+        analysis_region_id)``."""
+        if (
+            params.grid_method == "canonical"
+            and params.dataset_id is not None
+            and params.dataset_id.startswith("custom:")
+            and ctx.source_content_sha256 is not None
+            and params.dataset_id.removeprefix("custom:") != ctx.source_content_sha256
+        ):
+            raise ValueError(
+                "RasterGridLoader: custom dataset_id is not bound to the raster "
+                "being ingested; its declared SHA-256 does not match the runner's "
+                "source-content fingerprint."
+            )
+        if params.validate_as_cog:
+            if params.source_path is None:
+                raise ValueError(
+                    "validate_as_cog=True requires source_path (the fetch "
+                    "hook injects it before derive; a missing path here is a "
+                    "wiring bug)"
+                )
+            self._validate_cog(params.source_path)
+
+        feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
+        region_result: LoaderRunResult = upstreams["region"]
+        region_feat = _upstreams.region_feature(
+            region_result, params.region_record_ref, loader_name="RasterGridLoader"
+        )
+        region_polygon_4326 = _upstreams.decode_wkb_hex(region_feat.geometry_wkb_hex)
+        analysis_region_record_ref = (
+            params.analysis_region_record_ref or params.region_record_ref
+        )
+        analysis_region_feat = (
+            region_feat
+            if analysis_region_record_ref == params.region_record_ref
+            else _upstreams.region_feature(
+                region_result,
+                analysis_region_record_ref,
+                loader_name="RasterGridLoader",
+            )
+        )
+        analysis_region_polygon_4326 = (
+            region_polygon_4326
+            if analysis_region_feat.id == region_feat.id
+            else _upstreams.decode_wkb_hex(analysis_region_feat.geometry_wkb_hex)
+        )
+        return (
+            feature_type_id,
+            region_polygon_4326,
+            region_feat.id,
+            analysis_region_polygon_4326,
+            analysis_region_feat.id,
         )
 
     @staticmethod
