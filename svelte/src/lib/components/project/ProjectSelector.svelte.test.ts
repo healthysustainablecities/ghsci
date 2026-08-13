@@ -64,8 +64,6 @@ vi.mock('$lib/api/queries', () => ({
 		isLoading: false,
 		isError: false
 	})
-	// No `templateDetailQuery`: nothing under the picker fetches a template's
-	// settings any more. `TemplateShowcase` still does, on the login page.
 }));
 
 import ProjectSelector from './ProjectSelector.svelte';
@@ -121,10 +119,10 @@ test('the catalog and the blank-project form are both on screen, no click needed
 });
 
 test('clicking a template creates the copy — no confirm step in between', async () => {
-	// The confirm step was removed on purpose. It duplicated `TemplateShowcase`,
-	// which describes the template on the login page before sign-in, and it guarded
-	// the wrong cost: instantiating writes a project row and starts NO workflow.
-	// The 45 minutes and 3 GB are confirmed separately, on the project page.
+	// The confirm step was removed on purpose. It re-described a template the user
+	// had already picked, and it guarded the wrong cost: instantiating writes a
+	// project row and starts NO workflow. The 45 minutes and 3 GB are confirmed
+	// separately, on the project page.
 	mocks.projects = NO_PROJECTS;
 	const { screen, onInstantiateTemplate } = mount();
 	await screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }).click();

@@ -4,6 +4,7 @@
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { Button } from '$lib/components/ui/button';
+	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Select } from '$lib/components/ui/select';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 
@@ -25,17 +26,10 @@
 	type Candidate = { id: string; email: string };
 	type Project = { id: string; codename: string; name: string };
 
-	// `compact` names the projects and stops there — no transfer controls. The
-	// users panel's row drawer needs the NAMES, because deleting an account from
-	// that row destroys its projects and "close this account" and "close this
-	// account and its two projects" are different decisions. It does not need to
-	// hand ownership over in passing: transfer is an irreversible change and it
-	// belongs on the account page, a click away, where it is deliberate.
-	let { userId, compact = false }: { userId: string; compact?: boolean } = $props();
-
 	// Transfer targets are loaded on first use, never up front: this renders on the
 	// account page, which knows one user and would otherwise have to fetch the whole
 	// console to fill a dropdown nobody may open.
+	let { userId }: { userId: string } = $props();
 
 	let fetchedCandidates = $state<Candidate[] | null>(null);
 	const transferTargets = $derived(fetchedCandidates ?? []);
@@ -108,6 +102,21 @@
 		toast.success(`“${project.name}” transferred.`);
 		await load();
 	}
+
+	// A transfer moves a project between accounts and the recipient is never asked,
+	// so it gets the same courtesy the delete below it gets: say what is about to
+	// happen, and to whom, before it happens. `destructive={false}` — nothing is
+	// destroyed, and dressing it in red would spend the colour that marks the one
+	// action on this page which really is irreversible.
+	let confirming = $state<Project | null>(null);
+	let confirmOpen = $state(false);
+	const emailOf = (id: string) => transferTargets.find((c) => c.id === id)?.email ?? 'that account';
+
+	function askTransfer(project: Project) {
+		if (!destination[project.id]) return;
+		confirming = project;
+		confirmOpen = true;
+	}
 </script>
 
 <div class="space-y-2">
@@ -117,47 +126,76 @@
 
 	{#if loading}
 		<p class="text-muted-foreground text-sm">Loading projects…</p>
-	{:else if compact && projects.length > 0}
-		<!-- Names inline, codename beside each: enough to answer "what goes with
-			 this account" on one line, in a drawer whose whole point is not to push
-			 the accounts either side of it off the screen. -->
-		<ul class="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
-			{#each projects as project (project.id)}
-				<li class="flex items-baseline gap-1.5">
-					<span class="font-medium">{project.name}</span>
-					<span class="text-muted-foreground font-mono text-xs">{project.codename}</span>
-				</li>
-			{/each}
-		</ul>
 	{:else if projects.length > 0}
-		<ul class="divide-y rounded-md border bg-transparent">
-			{#each projects as project (project.id)}
-				<li class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-					<div class="min-w-0">
-						<p class="truncate text-sm font-medium">{project.name}</p>
-						<p class="text-muted-foreground truncate font-mono text-xs">{project.codename}</p>
-					</div>
-					<div class="flex shrink-0 items-center gap-2">
-						<label class="sr-only" for={`dst-${project.id}`}>Transfer to</label>
-						<Select
-							id={`dst-${project.id}`}
-							bind:value={destination[project.id]}
-							class="w-56"
-							options={transferOptions}
-							onfocus={loadCandidates}
-							onpointerdown={loadCandidates}
-						/>
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={busy === project.id || !destination[project.id]}
-							onclick={() => transfer(project)}
-						>
-							Transfer
-						</Button>
-					</div>
-				</li>
-			{/each}
-		</ul>
+		<!-- Same shell as the picker's `ProjectList`: a `p-2` frame with rounded
+			 items nested inside, the item radius being the card's minus the frame
+			 padding so the corners stay concentric. Rows here are NOT hover targets —
+			 only the Select and the Transfer button do anything — so the hover band is
+			 deliberately left off rather than implying a clickable row. -->
+		<div class="bg-card text-card-foreground rounded-2xl border p-2 shadow-sm">
+			<ul class="space-y-2">
+				{#each projects as project (project.id)}
+					<li
+						class="relative flex flex-wrap items-center justify-between gap-2 rounded-md px-4 py-2"
+					>
+						<div class="min-w-0">
+							<p class="truncate text-sm font-medium">{project.name}</p>
+							<p class="text-muted-foreground truncate font-mono text-xs">{project.codename}</p>
+						</div>
+						<div class="flex shrink-0 items-center gap-2">
+							<label class="sr-only" for={`dst-${project.id}`}>Transfer to</label>
+							<Select
+								id={`dst-${project.id}`}
+								bind:value={destination[project.id]}
+								class="w-56"
+								options={transferOptions}
+								onfocus={loadCandidates}
+								onpointerdown={loadCandidates}
+							/>
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={busy !== null || !destination[project.id]}
+								onclick={() => askTransfer(project)}
+							>
+								{busy === project.id ? 'Transferring…' : 'Transfer'}
+							</Button>
+						</div>
+					</li>
+				{/each}
+			</ul>
+		</div>
 	{/if}
 </div>
+
+<ConfirmDialog
+	bind:open={confirmOpen}
+	title="Transfer ownership?"
+	description={confirming
+		? `“${confirming.name}” moves to ${emailOf(destination[confirming.id])}, together with the uploads it references. Transferring back is possible; a project with a running workflow is refused.`
+		: ''}
+	confirmLabel="Transfer"
+	destructive={false}
+	onconfirm={async () => {
+		confirmOpen = false;
+		if (confirming) await transfer(confirming);
+	}}
+/>
+
+<style>
+	/* Mirrors `ProjectList`'s separator, and for the same reason: the rule is drawn
+	   in the GAP above each row but the first, not on the row itself, so it lines
+	   up with the text and cannot be clipped by a row's own rounded corners the way
+	   a `divide-y` hairline is. Duplicated rather than shared — Svelte scopes
+	   styles to the component that owns the markup, so a snippet-based extraction
+	   would need `:global`, and the two lists take different actions and different
+	   secondary text anyway. Keep the two in step by eye; it is six lines. */
+	li + li::before {
+		content: '';
+		position: absolute;
+		inset-inline: 1rem;
+		top: -0.25rem;
+		height: 1px;
+		background: var(--border);
+	}
+</style>

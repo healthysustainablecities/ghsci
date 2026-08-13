@@ -126,23 +126,6 @@ export function templatesQuery() {
 	}));
 }
 
-/** One template's detail: the settings a visitor may inspect before running.
- *  Fetched only when a template is selected — opening one must not create or
- *  compute anything, so this is a plain read. */
-export function templateDetailQuery(templateId: () => string | null) {
-	return createQuery(() => ({
-		queryKey: queryKeys.template(templateId() ?? ''),
-		enabled: browser && !!templateId(),
-		staleTime: 60 * 60_000,
-		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/templates/{template_id}', {
-					params: { path: { template_id: templateId() as string } }
-				})
-			)
-	}));
-}
-
 /** Instantiate a template into a private project the caller owns.
  *
  *  `version` + `config_hash` are echoed back from what the user was shown, so a

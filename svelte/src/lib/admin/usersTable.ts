@@ -122,11 +122,9 @@ type Column = {
 // Storage sorts on a value that is null until a sweep has run, and nulls sink in
 // both directions — an unmeasured account is not the smallest.
 export const COLUMNS: Column[] = [
-	// The detail disclosure. First, because it acts on the row it opens and a
-	// control that reveals something belongs in front of it. No visible label:
-	// the header cell carries an `sr-only` name, and a word over a 32px control
-	// is furniture.
-	{ key: 'expand', token: '', label: 'Show details', sortable: false },
+	// No disclosure column. There used to be one, opening an in-row drawer; every
+	// fact it held is on the account page, which the address links to, so the
+	// drawer was a second, smaller copy of a page one click away.
 	{ key: 'account', token: 'email', label: 'Account', sortable: true },
 	{ key: 'role', token: 'role', label: 'Role', sortable: true },
 	{ key: 'status', token: 'status', label: 'Status', sortable: true },
