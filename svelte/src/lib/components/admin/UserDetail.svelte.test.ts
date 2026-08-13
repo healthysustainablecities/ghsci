@@ -163,8 +163,10 @@ test('deleting is separated from the reversible actions and needs the typed addr
 	// rather than delete the check along with the heading.
 	await expect.element(screen.getByText(/cannot be undone or cancelled/)).toBeInTheDocument();
 
-	await screen.getByRole('button', { name: 'Delete this account' }).click();
-	const confirm = screen.getByRole('button', { name: 'Delete account' });
+	await screen.getByRole('button', { name: 'Delete account' }).click();
+	// Scoped to the dialog: the box's trigger carries the same name, so an
+	// unscoped query matches both the moment the dialog opens.
+	const confirm = screen.getByRole('alertdialog').getByRole('button', { name: 'Delete account' });
 	await expect.element(confirm).toBeDisabled();
 
 	await screen.getByRole('alertdialog').getByRole('textbox').fill('ada@example.org');
@@ -182,7 +184,7 @@ test('an administrator cannot act on their own account', async () => {
 	mocks.detail = { user: user({ id: 'u-self' }), oauth_providers: [], projects_partial: false };
 	const screen = render(UserDetail, { props: { userId: 'u-self' } });
 
-	await expect.element(screen.getByRole('button', { name: 'Delete this account' })).toBeDisabled();
+	await expect.element(screen.getByRole('button', { name: 'Delete account' })).toBeDisabled();
 	await expect.element(screen.getByText(/revoke your session mid-operation/)).toBeInTheDocument();
 });
 

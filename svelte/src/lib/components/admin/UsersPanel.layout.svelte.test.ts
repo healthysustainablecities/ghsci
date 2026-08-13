@@ -178,52 +178,47 @@ test('every row is one line tall, and the table fits without scrolling', async (
 		}
 	}
 
-	// All eight columns are visible at this width and the wrapper does not scroll:
+	// All seven columns are visible at this width and the wrapper does not scroll:
 	// nothing is pushed out of reach, and nothing had to wrap to fit.
 	const wrapper = screen.container.querySelector('table')!.parentElement!;
 	expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth);
 	const visibleHeaders = [...screen.container.querySelectorAll('thead th')].filter(
 		(th) => getComputedStyle(th).display !== 'none'
 	);
-	expect(visibleHeaders).toHaveLength(8);
+	expect(visibleHeaders).toHaveLength(7);
 });
 
-test('a row carries one control at each end, not four in a block', async () => {
+test('a row carries its controls in one cell at the end, not four in a block', async () => {
 	// The specific regression: every button added back to the row costs every
-	// other column its width, and the numeric columns are the first to wrap.
+	// other column its width, and the numeric columns are the first to wrap. The
+	// leading disclosure is gone with the drawer it opened, so both controls —
+	// the link to the account and the actions menu — sit together at the end.
 	await browser.viewport(1440, 900);
 	const screen = render(UsersPanel);
 	await expect.element(screen.getByText('carl@example.org')).toBeInTheDocument();
 
 	const cells = [...screen.container.querySelectorAll('tbody tr')[0].querySelectorAll('td')];
-	const [disclosure, actions] = [cells[0], cells.at(-1)!];
-	expect(disclosure.querySelectorAll('button')).toHaveLength(1);
+	const actions = cells.at(-1)!;
+	expect(actions.querySelectorAll('a')).toHaveLength(1);
 	expect(actions.querySelectorAll('button')).toHaveLength(1);
-	// Both columns are `w-px`: they take the width of their control, not a share
-	// of the table's.
-	expect(disclosure.getBoundingClientRect().width).toBeLessThan(60);
+	// `w-px`: the column takes the width of its controls, not a share of the table's.
 	expect(actions.getBoundingClientRect().width).toBeLessThan(120);
 });
 
-test('the disclosure is always available', async () => {
-	// It was disabled at zero projects when it revealed only a project list.
-	// The drawer also carries activity, storage and identity, and an account
-	// that owns nothing still has all three — so there is no longer a state with
-	// nothing behind the control.
-	mocks.page.items = [
-		row({ id: 'u-none', email: 'none@example.org', usage: { ...row().usage, projects_owned: 0 } }),
-		row({
-			id: 'u-unknown',
-			email: 'unknown@example.org',
-			usage: { ...row().usage, projects_owned: null }
-		})
-	];
+test('every row offers a way to the account it names', async () => {
+	// The drawer used to answer "tell me more about this account" in place. It was
+	// a smaller copy of the account page, so it went — which makes the route to
+	// that page the thing this table must not lose. It is stated twice: the
+	// address itself, and a control at the end of the row.
 	const screen = render(UsersPanel);
-	await expect.element(screen.getByText('none@example.org')).toBeInTheDocument();
+	await expect.element(screen.getByText('carl@example.org')).toBeInTheDocument();
 
-	for (const i of [0, 1]) {
-		const button = screen.container.querySelectorAll('tbody tr')[i].querySelector('td button')!;
-		expect(button, `row ${i}`).not.toBeDisabled();
+	for (const [i, tr] of [...screen.container.querySelectorAll('tbody tr')].entries()) {
+		const links = [...tr.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+		expect(
+			links.filter((href) => href?.startsWith('/admin/users/')),
+			`row ${i}`
+		).toHaveLength(2);
 	}
 });
 
@@ -237,9 +232,9 @@ test('the panel drops columns to fit itself, and never scrolls sideways', async 
 	await expect.element(screen.getByText('carl@example.org')).toBeInTheDocument();
 	const line = lineHeight(screen.container);
 
-	// 600 is the floor: below it the five columns that never hide — the
-	// disclosure, account, role, status and actions — cannot shrink further, and
-	// the focusable scroll wrapper is the correct answer on a phone.
+	// 600 is the floor: below it the four columns that never hide — account, role,
+	// status and actions — cannot shrink further, and the focusable scroll wrapper
+	// is the correct answer on a phone.
 	const widths = [600, 700, 860, 1080, 1104, 1440];
 	let previous = 0;
 
@@ -270,5 +265,5 @@ test('the panel drops columns to fit itself, and never scrolls sideways', async 
 
 	// The widest step actually reached the full set, so the sweep proved
 	// something rather than passing on a table that never grew.
-	expect(previous).toBe(8);
+	expect(previous).toBe(7);
 });

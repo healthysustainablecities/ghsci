@@ -57,7 +57,6 @@
 	import { formatBytes, formatDate, formatDateTime, formatTime } from '$lib/utils';
 	import SortableHeader from '$lib/components/admin/SortableHeader.svelte';
 	import UserDeletionProgress from '$lib/components/admin/UserDeletionProgress.svelte';
-	import UserRowDetail from '$lib/components/admin/UserRowDetail.svelte';
 	import UserStatusBadge from '$lib/components/admin/UserStatusBadge.svelte';
 	import UserSummaryCards from '$lib/components/admin/UserSummaryCards.svelte';
 
@@ -152,10 +151,6 @@
 	}
 
 	$effect(() => stopPolling);
-
-	//: Which row has its project list open. One at a time: the list is a query
-	//: per user, and an administrator is looking at one account, not all of them.
-	let expanded = $state<string | null>(null);
 
 	// Closing an account has no undo, so it takes a typed confirmation of the
 	// address: a row in a table is not something anybody can sanity-check.
@@ -589,31 +584,6 @@
 						{@const isAdmin = user.role === 'admin'}
 						{@const unenrolled = isAdmin && !user.totp_confirmed}
 						<tr class="hover:bg-accent border-t transition-colors">
-							<!-- A disclosure, not an action: it reveals a row in place, so it
-								 stays visible with its `aria-expanded`/`aria-controls` pair
-								 rather than hiding inside the actions menu — and it sits in
-								 front of the row it opens. `w-px` keeps the column at the width
-								 of its control instead of taking a share of the table. -->
-							<td class="w-px py-2 pr-1 pl-2">
-								<!-- Never disabled. It no longer reveals only projects: an account
-									 that owns nothing still has activity, storage and identity to
-									 show, so there is no state in which there is nothing behind it. -->
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									class="text-muted-foreground"
-									aria-expanded={expanded === user.id}
-									aria-controls={`detail-${user.id}`}
-									title="Show details"
-									onclick={() => (expanded = expanded === user.id ? null : user.id)}
-								>
-									<ChevronRight
-										class="transition-transform {expanded === user.id ? 'rotate-90' : ''}"
-										aria-hidden="true"
-									/>
-									<span class="sr-only">Details</span>
-								</Button>
-							</td>
 							<th scope="row" class="px-2.5 py-2 text-left font-normal">
 								<div class="flex items-center gap-1.5">
 									<!-- Carries the current query string so Back from the detail
@@ -709,6 +679,20 @@
 								 that actually has something long to show. -->
 							<td class="w-px py-2 pr-2 pl-1">
 								<div class="flex justify-end gap-0.5">
+									<!-- The way to the account, stated. The address is a link too, but
+										 an address does not look like one until you are over it, and
+										 everything the row leaves out is on that page — so the route
+										 there is a control of its own, at the end of the row where the
+										 eye finishes. Carries the query string, like the address, so
+										 Back returns to THIS view. -->
+									<a
+										href={`/admin/users/${user.id}${page.url.search}`}
+										aria-label={`Open account ${user.email}`}
+										title="Open account"
+										class="text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring/50 inline-flex size-7 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+									>
+										<ChevronRight class="size-4" aria-hidden="true" />
+									</a>
 									<!-- The three mutations behind one menu. Four side-by-side text
 										 buttons were ~340px of the row's width — they squeezed every
 										 other column until it wrapped, which is the whole reason the
@@ -759,15 +743,6 @@
 								</div>
 							</td>
 						</tr>
-						{#if expanded === user.id}
-							<tr class="bg-muted/30 border-t">
-								<td colspan={COLUMNS.length} class="px-3 py-2">
-									<div id={`detail-${user.id}`} tabindex="-1">
-										<UserRowDetail {user} />
-									</div>
-								</td>
-							</tr>
-						{/if}
 					{/each}
 				{/if}
 			</tbody>

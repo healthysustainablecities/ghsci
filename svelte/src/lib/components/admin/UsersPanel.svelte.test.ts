@@ -16,10 +16,7 @@ function row(over: Record<string, unknown> = {}) {
 		last_login_at: null,
 		totp_confirmed: false,
 		deletion_stage: null,
-		// Non-zero by default: the projects disclosure is DISABLED for an account
-		// that owns nothing, so a zero here would silently disable the control
-		// several tests below click. The disabled case has its own test in
-		// `UsersPanel.layout.svelte.test.ts`.
+		// Non-zero by default so the Projects column has something to render.
 		usage: { projects_owned: 2, workflow_runs: 0, last_run_at: null },
 		...over
 	};
@@ -64,9 +61,8 @@ vi.mock('$app/navigation', async () => ({
 
 vi.mock('$lib/api/client', () => ({
 	api: {
-		// Path-aware: the panel reads the user page AND, once a row is expanded,
-		// that user's projects. One catch-all mock returning the user list would
-		// make the projects panel render users.
+		// Path-aware: kept because the shared mock also serves the account page's
+		// project list. A catch-all returning the user list would render users there.
 		GET: (path: string) =>
 			Promise.resolve(
 				path.endsWith('/projects')
@@ -114,20 +110,6 @@ beforeEach(() => {
 	mocks.post.mockReset().mockResolvedValue({ data: new Blob(['x']), error: undefined });
 });
 
-// Buttons are selected BY NAME, never by index. An index-based selector silently
-// retargets the moment a button is added to the row — which is exactly what
-// happened when "Projects" landed in front of the other three.
-function rowButton(screen: ReturnType<typeof render>, row: number, name: string | RegExp) {
-	const buttons = screen.container.querySelectorAll('tbody tr')[row].querySelectorAll('button');
-	const match = [...buttons].find((button) =>
-		typeof name === 'string'
-			? button.textContent?.trim() === name
-			: name.test(button.textContent ?? '')
-	);
-	expect(match, `no “${name}” button in row ${row}`).toBeTruthy();
-	return match!;
-}
-
 /** Open a row's actions menu and return one of its items.
  *
  * The three mutations live behind a menu rather than as four side-by-side
@@ -158,8 +140,10 @@ test('an administrator cannot act on their own row', async () => {
 		const item = await rowAction(screen, 0, name);
 		await expect.element(item).toHaveAttribute('aria-disabled', 'true');
 	}
-	// Reading your own account is not one of them: it destroys nothing.
-	expect(rowButton(screen, 0, 'Details')).not.toBeDisabled();
+	// Reading your own account is not one of them: it destroys nothing, so the
+	// route to it stays open on your own row like any other.
+	const own = screen.container.querySelectorAll('tbody tr')[0];
+	expect(own.querySelector('a[aria-label^="Open account"]')).toBeTruthy();
 });
 
 test('an administrator without confirmed TOTP is flagged', async () => {
@@ -221,38 +205,10 @@ test('promote sends only the role it changes', async () => {
 	expect(mocks.patch.mock.calls[0][1].body).toEqual({ role: 'admin' });
 });
 
-test('the drawer names every project the account owns', async () => {
-	// The decision this panel exists for: "close this account" and "close this
-	// account and its two projects" are not the same decision.
-	//
-	// It is answered by SHOWING them — each project by name and codename — not by
-	// a sentence above the list warning about a deletion nobody has started. So
-	// the assertion is on the projects themselves, which is the thing an
-	// administrator actually reads before deciding.
-	mocks.projects = [
-		{ id: 'p-1', codename: 'las-palmas', name: 'Las Palmas' },
-		{ id: 'p-2', codename: 'valencia', name: 'Valencia' }
-	];
-	const screen = render(UsersPanel);
-	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
-
-	await rowButton(screen, 1, 'Details').click();
-
-	// Awaited through one locator, then asserted against the drawer's text:
-	// `getByText` is case-insensitive, so 'valencia' matches the codename AND the
-	// name 'Valencia', and every locator here would be a strict-mode violation.
-	await expect.element(screen.getByText('Las Palmas')).toBeInTheDocument();
-	const drawer = screen.container.querySelector('[id^="detail-"]')!;
-	for (const text of ['Las Palmas', 'las-palmas', 'Valencia', 'valencia']) {
-		expect(drawer.textContent, text).toContain(text);
-	}
-	// The drawer NAMES what deletion would take, and stops there. Transfer — the
-	// non-destructive alternative — used to sit here too, and moved to the account
-	// page: it is an irreversible change of ownership, and a dropdown two clicks
-	// from a mis-click, inside a panel opened to read a date, is the wrong place
-	// to keep it. The address in the row links straight to that page.
-	expect(drawer.querySelectorAll('select')).toHaveLength(0);
-});
+// The drawer that named an account's projects is gone; every fact it held is on
+// the account page, which each row links to. NOTE: deletion is still offered from
+// this table, and its confirmation says "every project it owns" without naming
+// any — so nothing in this flow now shows WHICH projects a deletion destroys.
 
 // --- URL-backed view state -------------------------------------------
 //
@@ -335,18 +291,19 @@ test('the table is navigable: scoped headers, a caption and a focusable scroll r
 	expect(region?.getAttribute('aria-label')).toBeTruthy();
 });
 
-test('the expand button points at the region it reveals', async () => {
-	// `aria-expanded` alone tells a screen-reader user that something toggled
-	// and nothing about what: the relationship is what makes it observable.
+test('the route to an account is named, not just an arrow', async () => {
+	// There is one icon-only control per row and no text beside it, so its
+	// accessible name is the whole of what a screen-reader user gets. "Open
+	// account" alone would be ambiguous in a list of accounts — it carries the
+	// address, which is the only thing that distinguishes one row from the next.
 	const screen = render(UsersPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
-	const button = rowButton(screen, 1, 'Details');
-	const controls = button.getAttribute('aria-controls');
-	expect(controls).toBeTruthy();
-
-	await button.click();
-	expect(screen.container.querySelector(`#${controls}`)).toBeTruthy();
+	const link = screen.container
+		.querySelectorAll('tbody tr')[1]
+		.querySelector('a[aria-label^="Open account"]')!;
+	expect(link.getAttribute('aria-label')).toContain('ada@example.org');
+	expect(link.getAttribute('href')).toContain('/admin/users/');
 });
 
 // --- empty states -----------------------------------------------------
@@ -418,10 +375,7 @@ test('degraded project counts render as unknown, not as zero', async () => {
 	expect(cells.some((cell) => cell.textContent?.trim() === '—')).toBe(true);
 	expect(cells.some((cell) => cell.textContent?.trim() === '0')).toBe(false);
 
-	// The gate is DuckDB-only, so run activity is untouched by the degradation.
-	// It lives in the drawer now, so the assertion has to open it.
-	await rowButton(screen, 0, 'Details').click();
-	const drawer = screen.container.querySelector('[id^="detail-"]')!;
-	expect(drawer.textContent).toContain('Workflow runs');
-	expect(drawer.textContent).toContain('3');
+	// The gate is DuckDB-only, so run activity is untouched by the degradation —
+	// but the table does not carry it. It is on the account page, which the row
+	// links to; `UserDetail.svelte.test.ts` covers that it renders there.
 });

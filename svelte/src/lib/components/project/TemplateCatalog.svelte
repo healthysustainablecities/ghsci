@@ -2,7 +2,6 @@
 	import { Loader2 } from '@lucide/svelte';
 	import { templatesQuery } from '$lib/api/queries';
 	import { Button } from '$lib/components/ui/button';
-	import { takeTemplateIntent } from '$lib/stores/templateIntent';
 	import { LoadingState } from '$lib/components/ui/loading-state';
 
 	// The template catalog: packaged definitions, never project rows. Clicking one
@@ -10,14 +9,12 @@
 	// contains, now confirm" step.
 	//
 	// That step used to exist, and it was two things at once. As a DESCRIPTION it
-	// duplicated `TemplateShowcase`, which already shows the preview, settings and
-	// blurb on the login page, before sign-in — so it re-explained the template to
-	// the one audience that had already read it. As a GUARD it was aimed at the
-	// wrong cost: instantiating starts NO workflow and touches no data. It writes a
-	// project row with a draft config. The 45 minutes and 3 GB sit behind a
-	// separate confirmation on the project page, and that is the confirmation worth
-	// having. A stray click here costs one row and one trash-can click, and the
-	// name is editable afterwards in Settings → General.
+	// re-explained a template the user had just picked from this very list. As a
+	// GUARD it was aimed at the wrong cost: instantiating starts NO workflow and
+	// touches no data. It writes a project row with a draft config. The 45 minutes
+	// and 3 GB sit behind a separate confirmation on the project page, and that is
+	// the confirmation worth having. A stray click here costs one row and one
+	// trash-can click, and the name is editable afterwards in Settings → General.
 	//
 	// Templates instantiate WITHOUT LIMIT, as templates do. The guard against an
 	// accidental second copy is that your existing projects are listed on the same
@@ -28,9 +25,7 @@
 	// DECLARED, not measured (`ProjectTemplate` says so), and — more to the point —
 	// they describe the wrong click: this one writes a project row and starts no
 	// workflow. Quoting "45 minutes, 3 GB" next to it priced the free action and
-	// left the expensive one, running the analysis, unpriced. They still appear on
-	// `TemplateShowcase`, where an anonymous visitor sizing up the tool has no
-	// other signal and they are rendered as approximate.
+	// left the expensive one, running the analysis, unpriced.
 	type TemplateSummary = {
 		id: string;
 		version: string;
@@ -136,22 +131,6 @@
 			creatingId = null;
 		}
 	}
-
-	// "I clicked Run before signing in." Restoring the intent FOCUSES the card and
-	// creates nothing — a project materializing on page load, with no click on this
-	// page at all, is precisely the stray creation worth refusing. One-shot by
-	// construction: `takeTemplateIntent` clears as it reads.
-	$effect(() => {
-		if (templates.length === 0) return;
-		const intent = takeTemplateIntent();
-		if (!intent) return;
-		// A template that vanished or moved on while they signed in: drop the intent
-		// rather than point at something stale.
-		const remembered = templates.find(
-			(t) => t.id === intent.templateId && t.version === intent.templateVersion
-		);
-		if (remembered) document.getElementById(`template-${remembered.id}`)?.focus();
-	});
 </script>
 
 {#if query.isLoading}
@@ -176,7 +155,6 @@
 							{/if}
 						</div>
 						<Button
-							id="template-{template.id}"
 							variant="outline"
 							size="sm"
 							class="shrink-0"

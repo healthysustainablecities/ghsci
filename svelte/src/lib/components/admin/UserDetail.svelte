@@ -22,7 +22,6 @@
 		Copy,
 		FolderOpen,
 		HardDrive,
-		KeyRound,
 		LogIn,
 		Play,
 		Power,
@@ -428,27 +427,41 @@
 		<!-- Its own block, and last. Enable/disable and promote/demote can be undone;
 			 this cannot, and once started it cannot even be cancelled. Sitting it
 			 beside them in the header invites the wrong click. -->
+		<!-- Says what it does, THEN offers to do it. The button used to sit above its
+			 own description, so the box asked for a click before it explained the
+			 consequence — and with no heading of its own, a destructive button was
+			 acting as the title. Explanation left, action right: the reading order is
+			 the safe order, and the control is out of the path of the eye. -->
 		<div class="border-destructive/40 rounded-lg border p-4">
-			<Button
-				variant="destructive"
-				size="sm"
-				disabled={busy || isSelf}
-				onclick={() => (confirmOpen = true)}
-			>
-				<Trash2 aria-hidden="true" />
-				Delete this account
-			</Button>
-			<p class="text-muted-foreground mb-3 text-xs">
-				Deleting removes the account, every project it owns, and all of their data and uploads. It
-				cannot be undone or cancelled once it starts.
-			</p>
-			{#if isSelf}
-				<p class="text-muted-foreground mt-2 flex items-start gap-1.5 text-xs">
-					<KeyRound class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-					You cannot delete your own account: it would revoke your session mid-operation and leave nobody
-					able to resume it.
-				</p>
-			{/if}
+			<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+				<div class="space-y-1">
+					<h3 class="text-sm font-medium">Delete this account</h3>
+					<!-- One reason or the other, never both. On your own account the
+						 action is unavailable, so what it WOULD have removed is beside the
+						 point — the only thing worth saying is why the button is dead. -->
+					{#if isSelf}
+						<p class="text-muted-foreground text-xs">
+							You cannot delete your own account: it would revoke your session mid-operation and
+							leave nobody able to resume it.
+						</p>
+					{:else}
+						<p class="text-muted-foreground text-xs">
+							Removes the account, every project it owns, and all of their data and uploads. It
+							cannot be undone or cancelled once it starts.
+						</p>
+					{/if}
+				</div>
+				<Button
+					variant="destructive"
+					size="sm"
+					class="shrink-0 self-start sm:self-auto"
+					disabled={busy || isSelf}
+					onclick={() => (confirmOpen = true)}
+				>
+					<Trash2 aria-hidden="true" />
+					Delete account
+				</Button>
+			</div>
 		</div>
 	{/if}
 </section>
