@@ -157,10 +157,15 @@ def test_a_deleted_project_is_not_resurrected_by_a_late_autosave(
     client: TestClient,
 ) -> None:
     """The delete-then-autosave race, over HTTP: a tab left open on a project
-    someone else deleted must not undo that delete on its next keystroke."""
+    someone else deleted must not undo that delete on its next keystroke.
+
+    202, and the guard still has to hold immediately — the authoritative row is
+    destroyed inside the DELETE request, so there is no window in which the
+    project is "being deleted" but still writable.
+    """
     pid = str(uuid4())
     client.put(f"/api/v1/projects/{pid}/draft?create_if_absent=true", json=_partial())
-    assert client.delete(f"/api/v1/projects/{pid}").status_code == 204
+    assert client.delete(f"/api/v1/projects/{pid}").status_code == 202
 
     late = client.put(f"/api/v1/projects/{pid}/draft", json=_partial())
     assert late.status_code == 404, late.text

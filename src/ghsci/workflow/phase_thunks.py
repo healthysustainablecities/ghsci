@@ -14,9 +14,11 @@ progress writes land on that phase. Nothing opens a second record.
 
 from __future__ import annotations
 
+import json
+import logging
 from typing import Any
 
-from ghsci.api.run_launcher import LaunchContext
+from ghsci.api.run_launcher import LaunchContext, owner_id_or_none
 from ghsci.code_version import code_version
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
@@ -24,10 +26,13 @@ from ghsci.orchestration.lineage import LineageEmitter
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.settings import ProjectConfig
-from ghsci.settings.draft import project_config_from_stored_json
+from ghsci.settings.draft import normalize_draft, project_config_from_stored_json
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRepository
+from ghsci.uploads import rewrite_legacy_upload_paths
 from ghsci.workflow.progress import WorkflowProgressBackend
+
+_log = logging.getLogger("ghsci.workflow.phase_thunks")
 
 
 class NoSchedulableWorkError(RuntimeError):
@@ -62,8 +67,14 @@ def indicator_thunks(
     plane_incidents: Any,
     on_phase_terminal: Any,
     phase_outputs: Any = None,
+    isolation: Any = None,
 ) -> Any:
     """Build the indicator phase's subprocess and test-adapter thunks.
+
+    ``isolation`` is the control plane's legacy-upload catalog (§6.1a), used
+    to translate a pre-cutover path in a pinned snapshot to where the cutover
+    copied it. ``None`` (partial test apps, pre-cutover deployments) simply
+    means no translation, which is the pre-catalog behaviour.
 
     ``phase_outputs`` is the control plane's phase-output repository (current
     data-preparation pointer) — used to key the indicator-phase PMTiles build;
@@ -81,7 +92,7 @@ def indicator_thunks(
         from ghsci.orchestration.worker_ipc import WorkerJob
 
         project_id = ProjectId(_uuid(workflow.project_id))
-        config = _config_for(backend, workflow, project_id)
+        config = _config_for(backend, workflow, project_id, isolation)
         project_backend = backend.open_project_backend(project_id)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
         stored = workflows.list_tasks(phase.id)
@@ -217,18 +228,65 @@ def _tiles_data_generation(
     return str(output.phase_run_id) if output is not None else None
 
 
-def _config_for(backend: Any, workflow: Any, project_id: ProjectId) -> ProjectConfig:
+def _legacy_upload_aliases(
+    isolation: Any, workflow: Any, project_id: ProjectId
+) -> dict[str, str]:
+    """This project+owner's pre-cutover upload paths → where they now live.
+
+    Empty for every project created after the cutover, and empty whenever the
+    workflow's attribution is not a real owner id (``disabled``-mode rows carry
+    the literal ``"api"``/``"workflow"``). Never raises: a catalog read that
+    fails must not take a workflow down, and an empty map simply means the
+    sandbox refuses the old path — which is the pre-catalog behaviour.
+    """
+
+    if isolation is None:
+        return {}
+    owner_id = owner_id_or_none(getattr(workflow, "created_by", None))
+    if owner_id is None:
+        return {}
+    try:
+        mappings = isolation.legacy_mappings_for_project(str(project_id), owner_id)
+    except Exception:  # noqa: BLE001 - the catalog is a resolver aid, not a gate
+        _log.exception("could not read the legacy upload catalog for %s", project_id)
+        return {}
+    return {m.canonical_path: m.resolved_path for m in mappings}
+
+
+def _config_for(
+    backend: Any, workflow: Any, project_id: ProjectId, isolation: Any = None
+) -> ProjectConfig:
     """The configuration this phase runs against.
 
     The workflow's pinned snapshot when it has one, the draft otherwise. Pinned
     wins because a phase starting an hour after its workflow must run what the
     workflow recorded, not what the draft has since become — otherwise the
     workflow's own account of what it ran is wrong.
+
+    A pinned snapshot is also the one config the uploads cutover could not
+    rewrite: snapshots are immutable audit records, so their bytes still name
+    the pre-cutover flat paths. The legacy catalog (§6.1a) translates those
+    here, on an EXACT owner+project hit and never a prefix — which is what
+    keeps a historical snapshot readable without making "under the old uploads
+    root" mean "yours".
     """
 
     snapshot_id = workflow.config_snapshot_id
     if snapshot_id is not None:
         snapshot = backend.project_config.get_snapshot(_uuid(snapshot_id))
+        raw = json.loads(snapshot.config_json)
+        if isinstance(raw, dict):
+            rewritten = rewrite_legacy_upload_paths(
+                raw, _legacy_upload_aliases(isolation, workflow, project_id)
+            )
+            if rewritten:
+                _log.info(
+                    "resolved %d pre-cutover upload path(s) for workflow %s "
+                    "through the legacy catalog",
+                    rewritten,
+                    workflow.id,
+                )
+                return ProjectConfig.model_validate(normalize_draft(raw))
         return project_config_from_stored_json(snapshot.config_json)
     draft = backend.project_config.get_draft(project_id)
     return ProjectConfig.model_validate(draft)
@@ -269,8 +327,14 @@ def data_preparation_thunks(
     workflows: WorkflowRepository,
     plane_incidents: Any,
     on_phase_terminal: Any,
+    isolation: Any = None,
 ) -> Any:
     """Build the data-preparation phase's ``(build_job, build_orch)`` factory.
+
+    ``isolation`` is the control plane's legacy-upload catalog (§6.1a), used
+    to translate a pre-cutover path in a pinned snapshot to where the cutover
+    copied it. ``None`` (partial test apps, pre-cutover deployments) simply
+    means no translation, which is the pre-catalog behaviour.
 
     Subprocess by default: the apply's native stack (DuckDB-spatial, GDAL, GEOS,
     PROJ, PyOsmium, OSMnx, rasterio, Arrow) is crash-prone, and isolation means a crash
@@ -304,7 +368,7 @@ def data_preparation_thunks(
         # relaunch replans identically and needs no stored-row reconstruction —
         # but required work that already failed terminally must not re-run.
         _assert_resumable(workflows.list_tasks(phase.id))
-        config = _config_for(backend, workflow, project_id)
+        config = _config_for(backend, workflow, project_id, isolation)
         prepared = prepare_data_preparation_inputs(
             config=config,
             paths=paths,

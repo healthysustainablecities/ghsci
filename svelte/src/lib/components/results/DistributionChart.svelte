@@ -305,17 +305,26 @@
 		<svg {width} {height} role="img" aria-label="Value distribution" class="block">
 			<g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
 				{#if kind === 'violin'}
+					<!-- Tokens, not literals: SVG presentation attributes can't take
+						 `var()`, so the theme-aware colours arrive as Tailwind fill-/stroke-
+						 utilities. `busy` is the app's blue status mark, which already has a
+						 light and a dark value. -->
 					<line
 						x1={0}
 						y1={innerH / 2}
 						x2={innerW}
 						y2={innerH / 2}
-						stroke="#94a3b8"
+						class="stroke-muted-foreground"
 						opacity="0.18"
 					/>
-					<path d={violin.area} fill="#2563eb" opacity="0.36" />
-					<path d={violin.lineTop} fill="none" stroke="#60a5fa" stroke-width="1.6" />
-					<path d={violin.lineBottom} fill="none" stroke="#60a5fa" stroke-width="1.6" />
+					<path d={violin.area} class="fill-busy" opacity="0.36" />
+					<path d={violin.lineTop} fill="none" class="stroke-busy-foreground" stroke-width="1.6" />
+					<path
+						d={violin.lineBottom}
+						fill="none"
+						class="stroke-busy-foreground"
+						stroke-width="1.6"
+					/>
 				{:else}
 					{#each bars as b, i (i)}
 						{@const bx = x(b.x0 ?? 0)}
@@ -329,7 +338,7 @@
 							height={Math.max(0, innerH - by)}
 							fill={colorForValue(scale, ((b.x0 ?? 0) + (b.x1 ?? 0)) / 2)}
 							opacity={inActive(b.x0 ?? 0, b.x1 ?? 0) ? 1 : 0.22}
-							stroke={isHoveredValue(b.x0 ?? 0, b.x1 ?? 0) ? '#0f172a' : 'none'}
+							class:stroke-foreground={isHoveredValue(b.x0 ?? 0, b.x1 ?? 0)}
 							stroke-width="1.5"
 						/>
 					{/each}
@@ -348,8 +357,7 @@
 						y={brushTop}
 						width={bw}
 						height={brushHeight}
-						fill="rgba(15,23,42,0.14)"
-						stroke="rgba(15,23,42,0.55)"
+						class="fill-foreground/15 stroke-foreground/55"
 						stroke-width="1.5"
 						stroke-dasharray="3 2"
 						vector-effect="non-scaling-stroke"
@@ -367,19 +375,19 @@
 
 				{#if activeLabel}
 					<g class="pointer-events-none" transform={`translate(${activeLabel.labelX}, -13)`}>
+						<!-- Opaque chip + opaque text: the old 54%-alpha slate was legible only
+							 because it sat on a dark card, and it read as a smudge in light mode. -->
 						<rect
 							width={activeLabel.labelWidth}
 							height="14"
 							rx="3"
-							fill="rgba(15, 23, 42, 0.54)"
-							stroke="rgba(148, 163, 184, 0.2)"
+							class="fill-popover stroke-border"
 						/>
 						<text
 							x={activeLabel.labelWidth / 2}
 							y="10"
 							text-anchor="middle"
-							class="fill-white text-[9px] tabular-nums"
-							opacity="0.9"
+							class="fill-popover-foreground text-[9px] tabular-nums"
 						>
 							{activeLabel.label}
 						</text>
@@ -426,9 +434,13 @@
 		touch-action: none;
 	}
 
+	/* Plain CSS (not an SVG attribute), so `var()` works here — same `busy` token
+	   the violin uses, so the selection follows the theme. */
 	:global(.results-brush .selection) {
-		fill: rgba(37, 99, 235, 0.16);
-		stroke: rgba(96, 165, 250, 0.9);
+		fill: var(--busy);
+		fill-opacity: 0.16;
+		stroke: var(--busy-foreground);
+		stroke-opacity: 0.9;
 		stroke-width: 1.5px;
 		vector-effect: non-scaling-stroke;
 	}

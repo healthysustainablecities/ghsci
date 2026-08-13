@@ -15,9 +15,11 @@ from functools import lru_cache
 from typing import Any
 
 import shapely
+import shapely.errors
 import shapely.geometry
 import shapely.ops
 import shapely.prepared
+import shapely.wkt
 from shapely.geometry.base import BaseMultipartGeometry
 
 # Default acquisition buffer (metres): the legacy GHSCI v0 ``study_buffer``.
@@ -661,9 +663,6 @@ def read_polygon_from_file_with_provenance(
 
 def geometry_from_wkt(wkt: str, crs: str = "EPSG:4326") -> Any:
     """Parse a WKT string to an EPSG:4326 polygon (reprojected from ``crs``)."""
-    import shapely.errors
-    import shapely.wkt
-
     try:
         parsed = shapely.wkt.loads(wkt)
     except shapely.errors.ShapelyError as exc:
@@ -679,7 +678,6 @@ def geometry_from_wkt(wkt: str, crs: str = "EPSG:4326") -> Any:
 def geometry_from_geojson(obj: dict[str, Any]) -> Any:
     """Build an EPSG:4326 polygon from a GeoJSON geometry / Feature /
     FeatureCollection (RFC 7946 coordinates are EPSG:4326)."""
-    import shapely.errors
 
     def _shape(g: Any) -> Any:
         # Surface a malformed geometry as ValueError (clean 400), never a raw

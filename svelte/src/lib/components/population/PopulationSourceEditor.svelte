@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
+	import { SelectField } from '$lib/components/ui/select';
 	import { Input } from '$lib/components/ui/input';
 	import { Switch } from '$lib/components/ui/switch';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
@@ -101,40 +101,37 @@
 			size_bytes: result.sizeBytes
 		});
 	}
+
+	const MODES = [
+		{ value: 'upload', label: 'Upload a GeoTIFF' },
+		{ value: 'worldpop', label: 'WorldPop — download for the region (100 m)' },
+		{ value: 'ghsl', label: 'GHSL GHS-POP — download for the region (~90 m)' }
+	] as const satisfies readonly { value: Mode; label: string }[];
+
+	const VARIANTS = [
+		{ value: 'constrained', label: 'Constrained (recommended)' },
+		{ value: 'unconstrained', label: 'Unconstrained' }
+	] as const satisfies readonly { value: Variant; label: string }[];
+
+	const GRID_METHODS = [
+		{ value: 'raster_pixels', label: 'Raster pixels (native)' },
+		{ value: 'metric_regular', label: 'Regular metric grid' },
+		{ value: 'canonical', label: 'Canonical 100 m grid' }
+	] as const;
 </script>
 
 <div class="space-y-6">
-	<div class="space-y-2">
-		<Label for="pop-mode">Source</Label>
-		<Select
-			id="pop-mode"
-			value={mode.current}
-			onchange={(e) => setMode(e.currentTarget.value as Mode)}
-		>
-			<option value="upload">Upload a GeoTIFF</option>
-			<option value="worldpop">WorldPop — download for the region (100 m)</option>
-			<option value="ghsl">GHSL GHS-POP — download for the region (~90 m)</option>
-		</Select>
-	</div>
+	<SelectField label="Source" value={mode.current} options={MODES} onvalue={setMode} />
 
 	{#if mode.current === 'worldpop'}
-		<div class="space-y-2">
-			<Label for="pop-variant">WorldPop variant</Label>
-			<Select
-				id="pop-variant"
-				value={variant}
-				onchange={(e) => setVariant(e.currentTarget.value as Variant)}
-			>
-				<option value="constrained">Constrained (recommended)</option>
-				<option value="unconstrained">Unconstrained</option>
-			</Select>
-			<p class="text-muted-foreground text-xs">
+		<SelectField label="WorldPop variant" value={variant} options={VARIANTS} onvalue={setVariant}>
+			{#snippet description()}
 				The per-country WorldPop 100 m raster is downloaded once and clipped to your region at
 				apply. <strong>Constrained</strong> places population only on detected built-up areas
 				(better for urban density); <strong>unconstrained</strong> spreads it across all land. The country
 				is derived from the resolved study area when available.
-			</p>
-		</div>
+			{/snippet}
+		</SelectField>
 	{:else if mode.current === 'ghsl'}
 		<p class="text-muted-foreground text-xs">
 			The GHSL GHS-POP 3 arc-second (~90 m) tile(s) covering your region are downloaded and clipped
@@ -167,22 +164,19 @@
 						<h3 class="text-sm font-semibold tracking-wide">Grid construction</h3>
 						<p class="text-muted-foreground text-xs">How raster pixels become grid cells.</p>
 					</div>
-					<div class="space-y-2">
-						<Label for="pop-grid-method" class="text-sm font-semibold tracking-wide"
-							>Grid method</Label
-						>
-						<Select id="pop-grid-method" bind:value={pop.grid_method}>
-							<option value="raster_pixels">Raster pixels (native)</option>
-							<option value="metric_regular">Regular metric grid</option>
-							<option value="canonical">Canonical 100 m grid</option>
-						</Select>
-						<p class="text-muted-foreground text-xs">
+					<SelectField
+						label="Grid method"
+						labelClass="text-sm font-semibold tracking-wide"
+						bind:value={pop.grid_method}
+						options={GRID_METHODS}
+					>
+						{#snippet description()}
 							<strong>Raster pixels</strong>: one cell per pixel — fast, exact, native resolution.
 							<strong>Regular metric grid</strong>: a uniform square fishnet (mass-conserving),
 							comparable across regions and rasters. <strong>Canonical grid</strong>: the versioned
 							global 100 m lattice, with stable cell identity across datasets and vintages.
-						</p>
-					</div>
+						{/snippet}
+					</SelectField>
 					{#if pop.grid_method === 'metric_regular'}
 						<div class="space-y-2">
 							<Label for="pop-grid-size" class="text-sm font-semibold tracking-wide"

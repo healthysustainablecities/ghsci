@@ -77,9 +77,12 @@ GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
 POST   /api/v1/projects/{project_id}/data-preparation/run            # ingest-only → {run_id}
 GET    /api/v1/config/schema                          # ProjectConfig JSON Schema (drives SJSF forms)
-GET    /api/v1/config/example                         # bundled Las Palmas example config
 POST   /api/v1/config/validate
 POST   /api/v1/config/annotate
+# Templates — PUBLIC catalog (packaged code, never project rows). §6.4
+GET    /api/v1/templates                              # catalog listing
+GET    /api/v1/templates/{template_id}                # one template + inspectable settings
+POST   /api/v1/templates/{template_id}/instantiate    # AUTHENTICATED → a private project
 # Indicators (ingest/indicator split) + results
 GET    /api/v1/projects/{project_id}/indicators       # per-project indicator listing
 POST   /api/v1/projects/{project_id}/indicators/run   # indicator_computation run → 202
@@ -417,8 +420,11 @@ the server.
 > would be accepted. Before claiming a CSRF posture, confirm separately that
 > mutating endpoints reject browser "simple" content types or carry an explicit
 > origin check. v1 ships no authentication at all, so there is no session for
-> CSRF to ride on today — but that is a property of the auth model, not of this
-> setting, and it changes the moment v2 adds one.
+> CSRF to ride on in `disabled` mode — but that is a property of the auth mode, not of this
+> setting, and it changes the moment enforcement is switched on. Once it is
+> (`21_MULTI_USER.md`), the session cookie is `SameSite=Lax` and every mutating
+> route additionally carries an `Origin` / `Sec-Fetch-Site` check — CORS is
+> still not doing that work.
 
 `OPTIONS` preflight is handled by FastAPI's `CORSMiddleware`. v2 multi-tenant deployments restrict `Allow-Origin` per project; the header set above is the configured surface.
 
@@ -634,10 +640,21 @@ flowchart LR
 
 ## Authentication and authorization
 
-- **v1: no authentication.** The API trusts its caller. Single-tenant single-user deployment per `16_SECURITY_AND_DEPLOYMENT.md`.
-- **`X-User` / `X-Created-By` headers** are accepted as free-text attribution and recorded on `runs.created_by` / `project_config_snapshot.created_by`. Not security claims.
-- **v2 reservations**: - `Authorization: Bearer <jwt>` — OAuth2 / OIDC bearer tokens. - `Authorization: APIKey <token>` — service tokens for headless integrations. - Per-project ACL (read / write / admin) evaluated at the API layer before delegating to repositories. - Endpoint-level scopes published in OpenAPI security schemes.
-- **The architecture must not assume v1 == single-user forever.** Repository code is tenancy-agnostic; the API layer is the only place that needs auth integration when v2 ships.
+Depends on the deployment's auth **mode** (`21_MULTI_USER.md`, `CONFIGURATION_REFERENCE.md` §4.11), not on the release:
+
+- **`disabled`** (the default) — the API trusts its caller, single-tenant per `16_SECURITY_AND_DEPLOYMENT.md`. `/api/v1/auth/*` and `/api/v1/admin/*` are not mounted at all, so they 404 rather than 401.
+- **`bootstrap`** — auth routes mounted; project APIs answer `503` for reads *and* writes. The cutover window only.
+- **`enforced`** — every non-public route requires an active session, and project routes are owner-scoped.
+
+Under enforcement:
+
+- **Opaque server-side sessions in an `HttpOnly` cookie**, not a bearer token: an XSS that can read a token can replay it anywhere, and a cookie the page cannot read cannot be exfiltrated the same way. Stored SHA-256 hashed, so a database disclosure does not yield usable sessions. `Secure`, `SameSite=Lax`, `__Host-`-prefixed in production.
+- **Authorization is structural, not per-handler.** `api/route_policy.py` maps every `(method, path template)` to a policy class, and a test fails the build on a route with no entry — a new endpoint cannot be born unauthenticated by omission.
+- **A project you may not see returns `404`, never `403`.** A 403 confirms the resource exists, which is a membership oracle over project ids.
+- **`created_by` is an authenticated user id** under enforcement, and remains free-text attribution in `disabled` mode. The `X-User` / `X-Created-By` headers are never security claims in any mode.
+- **Administrative routes additionally require confirmed TOTP**, and sensitive mutations require a *recent* verification.
+
+The published OpenAPI schema is generated from the canonical `enforced` surface, so it documents the cookie security scheme and the `401` / `429` / `503` responses regardless of the mode the generating box happens to run.
 
 ## v1 endpoint catalog
 
@@ -657,7 +674,6 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |
 | `GET` | `/api/v1/config/schema` | `04_CONFIGURATION_MANAGEMENT.md` (live `ProjectConfig` JSON Schema; drives the SJSF forms) |
-| `GET` | `/api/v1/config/example` | `04_CONFIGURATION_MANAGEMENT.md` (bundled Las Palmas example config; seeds the web "Open example" draft) |
 | `POST` | `/api/v1/projects/{id}/workflow-runs` | `adr/0003-server-owned-project-workflow.md` (the one analysis command; the server derives which phases the request implies). **Replaced** the removed `POST …/data-preparation/run` and `POST …/indicators/run`. |
 | `GET` | `/api/v1/projects/{id}/workflow-state` | `adr/0003-…` (per-phase status + task counts; the always-on progress poll) |
 | `GET` | `/api/v1/projects/{id}/snapshots` | `04_CONFIGURATION_MANAGEMENT.md` |

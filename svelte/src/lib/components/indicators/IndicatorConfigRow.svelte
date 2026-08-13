@@ -52,7 +52,7 @@
 {/snippet}
 
 <div>
-	<div class={cn('flex items-center gap-3 px-4', expandable && 'hover:bg-muted/20')}>
+	<div class={cn('flex items-center gap-3 px-4', expandable && 'hover:bg-accent')}>
 		<IndicatorComputeCheckbox slug={row.slug} />
 		{#if expandable}
 			<button

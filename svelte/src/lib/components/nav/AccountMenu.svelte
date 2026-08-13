@@ -1,0 +1,96 @@
+<script lang="ts">
+	// The signed-in user's menu (21_MULTI_USER.md §9.3): identity, an admin link
+	// for administrators, and sign-out. Shown only when authenticated — in
+	// `disabled`-mode deployments the auth store stays anonymous and this renders
+	// nothing, so the legacy shared UI is unchanged.
+	import { DropdownMenu } from 'bits-ui';
+	import { goto } from '$app/navigation';
+	import { Check, CircleUser, LogOut, Monitor, Moon, ShieldCheck, Sun } from '@lucide/svelte';
+	import { api } from '$lib/api/client';
+	import { issuedInvites } from '$lib/admin/issuedInvites.svelte';
+	import { authStore } from '$lib/stores/auth.svelte';
+	import { themeStore, type ThemeMode } from '$lib/stores/theme.svelte';
+
+	// Quick appearance switcher. The full control (with copy) lives on
+	// /preferences; this is the reach-for-it-anywhere version.
+	const THEMES = [
+		{ value: 'light', label: 'Light', icon: Sun },
+		{ value: 'dark', label: 'Dark', icon: Moon },
+		{ value: 'system', label: 'System', icon: Monitor }
+	] as const;
+
+	async function signOut() {
+		await api.POST('/api/v1/auth/logout', {});
+		authStore.clear();
+		// Explicitly, because this is a client-side navigation: module state
+		// survives `goto`, and any invitation link still in the panel is a live
+		// credential that the next person at this keyboard must not inherit. A
+		// session EXPIRY needs no equivalent — that path does a full page load.
+		issuedInvites.clear();
+		await goto('/login');
+	}
+</script>
+
+{#if authStore.phase === 'authenticated' && authStore.user}
+	<DropdownMenu.Root>
+		<DropdownMenu.Trigger
+			aria-label="Account"
+			title={authStore.user.email}
+			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex size-7 items-center justify-center rounded-md"
+		>
+			<CircleUser class="size-4" />
+		</DropdownMenu.Trigger>
+		<DropdownMenu.Portal>
+			<DropdownMenu.Content
+				align="end"
+				sideOffset={6}
+				class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-none"
+			>
+				<div class="text-muted-foreground px-2 py-1.5 text-xs">
+					<div class="text-foreground truncate font-medium">{authStore.user.email}</div>
+					<div class="capitalize">{authStore.user.role}</div>
+				</div>
+				<DropdownMenu.Separator class="bg-border my-1 h-px" />
+				{#if authStore.isAdmin}
+					<DropdownMenu.Item
+						onSelect={() => goto('/admin')}
+						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+					>
+						<ShieldCheck class="size-3.5" />
+						<span>Administration</span>
+					</DropdownMenu.Item>
+				{/if}
+				<DropdownMenu.Separator class="bg-border my-1 h-px" />
+				<div class="text-muted-foreground px-2 py-1.5 text-xs">Theme</div>
+				<DropdownMenu.RadioGroup
+					value={themeStore.mode}
+					onValueChange={(v) => themeStore.setMode(v as ThemeMode)}
+				>
+					{#each THEMES as theme (theme.value)}
+						{@const Icon = theme.icon}
+						<DropdownMenu.RadioItem
+							value={theme.value}
+							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+						>
+							{#snippet children({ checked })}
+								<Icon class="size-3.5" aria-hidden="true" />
+								<span>{theme.label}</span>
+								{#if checked}
+									<Check class="ml-auto size-3.5" />
+								{/if}
+							{/snippet}
+						</DropdownMenu.RadioItem>
+					{/each}
+				</DropdownMenu.RadioGroup>
+				<DropdownMenu.Separator class="bg-border my-1 h-px" />
+				<DropdownMenu.Item
+					onSelect={signOut}
+					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+				>
+					<LogOut class="size-3.5" />
+					<span>Sign out</span>
+				</DropdownMenu.Item>
+			</DropdownMenu.Content>
+		</DropdownMenu.Portal>
+	</DropdownMenu.Root>
+{/if}

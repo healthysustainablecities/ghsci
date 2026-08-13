@@ -261,13 +261,17 @@ For a future PostgreSQL/PostGIS backend, the same logical schemas and repository
 
 ## Migration posture
 
-The clean-start baseline has three migration sets: SQLite control state, the
-temporary global DuckDB executor store, and per-project analytical DuckDB.
+There are four migration sets: SQLite control state, the temporary global DuckDB
+executor store, per-project analytical DuckDB — and the identity store. The
+first three are **disposable** (a reset destroys and rebuilds them, which is
+what authorises rewriting their baselines); `auth.sqlite` is not, because
+identity survives every data reset by construction (§5.2).
 
 Rules:
 
-- **Final-state baselines:** baseline files state the schema directly. They contain no historical `ALTER`, `DROP`, backup-table rebuild, or data-backfill sequence.
-- **Three sets while the executor cutover remains:** `control_sqlite`, `global`, and `project`. The `global` set is removed when the remaining legacy executor callers are gone.
+- **Final-state baselines, for the disposable sets:** their baseline files state the schema directly and contain no historical `ALTER`, `DROP`, backup-table rebuild, or data-backfill sequence.
+- **The identity set migrates forward instead.** It is applied on running deployments from the first release, so it has no pre-release window in which to restate a shape. Additive `ALTER TABLE … ADD COLUMN` is permitted there and nothing else is — `RENAME`, `DROP COLUMN` and the other rewrites stay forbidden, enforced per path in `tests/unit/storage/test_migration_runner.py`.
+- **Four sets while the executor cutover remains:** `control_sqlite`, `global`, `project` and `auth`. The `global` set is removed when the remaining legacy executor callers are gone.
 - **Forward-only.** No down-migrations. Schema removal / column rename is reserved for v2.
 - **Published migrations are immutable.** This repository's pre-deployment databases are disposable, which authorised the baseline rewrite. After deployment, every change receives a new forward migration.
 - **Tracked in a `_migration` table per DB** (`id`, `applied_at`, `checksum`). The migration runner refuses to re-apply a migration whose checksum has changed.

@@ -95,7 +95,7 @@
 						href={step.href}
 						aria-current={step.next ? 'step' : undefined}
 						class={'group/row flex items-center gap-3 rounded-lg px-2 py-2 transition-colors ' +
-							(step.next ? 'bg-foreground/[0.05] ring-border ring-1' : 'hover:bg-muted/50')}
+							(step.next ? 'bg-foreground/[0.05] ring-border ring-1' : 'hover:bg-accent')}
 					>
 						<span class="shrink-0">
 							{#if step.done}
@@ -143,7 +143,7 @@
 			{#each stages as stage (stage.label)}
 				<a
 					href={stage.href}
-					class="group/stage hover:bg-muted/40 -mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition-colors"
+					class="group/stage hover:bg-accent -mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition-colors"
 				>
 					<span class="min-w-0">
 						<span class="text-muted-foreground block text-xs font-medium">{stage.label}</span>

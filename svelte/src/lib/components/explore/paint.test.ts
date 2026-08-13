@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+	CHOROPLETH_SEAM,
 	CIRCLE_SHAPE,
 	HOVER,
+	HOVER_ACCENT,
+	HOVER_HALO,
 	NO_DATA_COLOR,
 	STROKE_SHAPE,
 	choroplethCirclePaint,
@@ -56,9 +59,20 @@ describe('zoomWidth', () => {
 describe('linePaint', () => {
 	it('hover-recolors the line and restores opacity; width stays the plain top-level zoom interpolation', () => {
 		const p = linePaint(style({ color: '#ff0000', size: 2, opacity: 0.45 }), true);
-		expect(p!['line-color']).toEqual(hoverCase('#ff0000', HOVER.color));
+		expect(p!['line-color']).toEqual(hoverCase('#ff0000', HOVER_ACCENT.dark));
 		expect(p!['line-width']).toEqual(zoomWidth(STROKE_SHAPE, 2, true));
 		expect(p!['line-opacity']).toEqual(hoverCase(0.45, 1));
+	});
+
+	it('takes the hover accent from the app theme, so the lift reads on either basemap', () => {
+		const s = style({ color: '#ff0000' });
+		expect(linePaint(s, true, 'light')!['line-color']).toEqual(
+			hoverCase('#ff0000', HOVER_ACCENT.light)
+		);
+		expect(linePaint(s, true, 'dark')!['line-color']).toEqual(
+			hoverCase('#ff0000', HOVER_ACCENT.dark)
+		);
+		expect(HOVER_ACCENT.light).not.toBe(HOVER_ACCENT.dark);
 	});
 
 	it('different per-layer sizes produce different widths', () => {
@@ -77,8 +91,13 @@ describe('fillPaint', () => {
 		const { fill, outline } = fillPaint(style({ color: '#00ff00', size: 1, opacity: 0.4 }), true);
 		expect(fill!['fill-color']).toBe('#00ff00');
 		expect(fill!['fill-opacity']).toEqual(hoverCase(0.4, 0.4 + HOVER.opacityBoost));
-		expect(outline!['line-color']).toEqual(hoverCase('#00ff00', HOVER.color));
+		expect(outline!['line-color']).toEqual(hoverCase('#00ff00', HOVER_ACCENT.dark));
 		expect(outline!['line-width']).toEqual(zoomWidth(STROKE_SHAPE, 1, true));
+	});
+
+	it('themes the outline hover accent', () => {
+		const { outline } = fillPaint(style({ color: '#00ff00' }), true, 'light');
+		expect(outline!['line-color']).toEqual(hoverCase('#00ff00', HOVER_ACCENT.light));
 	});
 
 	it('clamps the hovered fill opacity to 1', () => {
@@ -88,13 +107,18 @@ describe('fillPaint', () => {
 });
 
 describe('circlePaint', () => {
-	it('keeps a plain zoom radius; hover makes it fully opaque + adds a white halo', () => {
+	it('keeps a plain zoom radius; hover makes it fully opaque + adds a contrasting halo', () => {
 		const p = circlePaint(style({ color: '#0000ff', size: 5, opacity: 0.5 }), true);
 		expect(p!['circle-color']).toBe('#0000ff');
 		expect(p!['circle-radius']).toEqual(zoomWidth(CIRCLE_SHAPE, 5, true));
 		expect(p!['circle-opacity']).toEqual(hoverCase(0.5, 1));
-		expect(p!['circle-stroke-color']).toBe(HOVER.haloColor);
+		expect(p!['circle-stroke-color']).toBe(HOVER_HALO.dark);
 		expect(p!['circle-stroke-width']).toEqual(hoverCase(0, HOVER.haloWidth));
+	});
+
+	it('themes the halo', () => {
+		expect(circlePaint(style({}), true, 'light')!['circle-stroke-color']).toBe(HOVER_HALO.light);
+		expect(HOVER_HALO.light).not.toBe(HOVER_HALO.dark);
 	});
 });
 
@@ -125,7 +149,21 @@ describe('choroplethFillPaint', () => {
 		expect(fill!['fill-opacity']).toEqual(hoverCase(0.7, 0.7 + HOVER.opacityBoost));
 		// Subtle (faint, not the solid layer colour) outline so a dense grid
 		// doesn't turn into an opaque mesh that hides the ramp.
-		expect(outline!['line-color']).toEqual(hoverCase('rgba(255,255,255,0.35)', HOVER.color));
+		expect(outline!['line-color']).toEqual(hoverCase(CHOROPLETH_SEAM.dark, HOVER_ACCENT.dark));
+	});
+
+	it('flips the seam and the hover accent with the app theme', () => {
+		// The seam is faint-light on the dark basemap; on the pale one it has to
+		// invert or the cell boundaries disappear.
+		const { outline } = choroplethFillPaint(
+			'population_total',
+			scaleOf([2, 4, 6], 0, 8),
+			0.7,
+			true,
+			'light'
+		);
+		expect(outline!['line-color']).toEqual(hoverCase(CHOROPLETH_SEAM.light, HOVER_ACCENT.light));
+		expect(CHOROPLETH_SEAM.light).not.toBe(CHOROPLETH_SEAM.dark);
 	});
 
 	it('uses a flat single colour for a degenerate (no-break) scale', () => {

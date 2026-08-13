@@ -7,6 +7,7 @@
 	import { GeoJSONSource, LineLayer } from 'svelte-maplibre-gl';
 	import { layerGeojsonQuery } from '$lib/api/layers';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { themeStore } from '$lib/stores/theme.svelte';
 	import { resolveLayerStyle } from '$lib/components/explore/layerCatalog';
 	import {
 		AOI_BUFFER_FILTER,
@@ -79,7 +80,7 @@
 		<LineLayer
 			id="region:line"
 			filter={AOI_REGION_FILTER}
-			paint={aoiRegionLinePaint(zoomScaling, regionStyle)}
+			paint={aoiRegionLinePaint(zoomScaling, regionStyle, themeStore.resolved)}
 		/>
 		<!-- Buffer halo: the boundary's OWN paint, dashed. One row in the input-layer
 			 box toggles and styles the pair, so they must read as one thing — colour,
@@ -88,7 +89,7 @@
 			<LineLayer
 				id="region:buffer"
 				filter={AOI_BUFFER_FILTER}
-				paint={aoiBufferLinePaint(zoomScaling, regionStyle)}
+				paint={aoiBufferLinePaint(zoomScaling, regionStyle, themeStore.resolved)}
 			/>
 		{/if}
 	</GeoJSONSource>
@@ -97,6 +98,9 @@
 	     identical wherever it comes from. No buffer: the draft has no acquisition
 	     halo, and no filter is needed since this collection holds only the boundary. -->
 	<GeoJSONSource id="region-preview" data={preview}>
-		<LineLayer id="region-preview:line" paint={aoiRegionLinePaint(zoomScaling, regionStyle)} />
+		<LineLayer
+			id="region-preview:line"
+			paint={aoiRegionLinePaint(zoomScaling, regionStyle, themeStore.resolved)}
+		/>
 	</GeoJSONSource>
 {/if}

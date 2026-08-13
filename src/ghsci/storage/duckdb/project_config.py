@@ -29,8 +29,10 @@ from ghsci.storage.errors import NotFoundError, codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
+    InstantiatedProject,
     ProjectRecord,
     SnapshotSource,
+    TemplateOrigin,
     UnknownProjectError,
     UnknownSnapshotError,
 )
@@ -64,13 +66,28 @@ class DuckdbProjectConfigRepository:
             owner_id=row[4],
         )
 
-    def _codename_taken_by_other(self, codename: str, project_id: ProjectId) -> bool:
-        """True when a DIFFERENT project already holds ``codename`` (the UNIQUE
-        column). The single audit point for codename-collision decisions."""
+    def _codename_taken_by_other(
+        self, codename: str, project_id: ProjectId, owner_id: str | None
+    ) -> bool:
+        """True when a DIFFERENT project **of the same owner** already holds
+        ``codename``. The single audit point for codename-collision decisions.
+
+        Owner-scoped since 21_MULTI_USER.md §6.3: codenames are unique per
+        owner, not globally, so two users may each hold ``las-palmas``. Passing
+        the owner is not optional — a check that ignored it would still refuse
+        the second user, and the caller would rename them to ``las-palmas_2``
+        over a project they cannot see.
+
+        ``IS NOT DISTINCT FROM`` rather than ``=``: unowned legacy rows have a
+        NULL owner, and ``NULL = NULL`` is NULL, so an equality test would find
+        no collision among them and let two share a codename. The SQLite
+        adapter spells the same thing ``IS``.
+        """
         return (
             self._con.execute(
-                "SELECT 1 FROM projects WHERE codename = ? AND id <> ?",
-                [codename, str(project_id)],
+                "SELECT 1 FROM projects WHERE codename = ? AND id <> ? "
+                "AND owner_id IS NOT DISTINCT FROM ?",
+                [codename, str(project_id), owner_id],
             ).fetchone()
             is not None
         )
@@ -97,7 +114,10 @@ class DuckdbProjectConfigRepository:
             # collision with another project is a typed 409, not a raw DuckDB
             # UNIQUE 500 — and inside ``open_apply_atomic`` the raise rolls back
             # the whole apply (no orphan project/snapshot/run).
-            if self._codename_taken_by_other(config.codename, project_id):
+            # The INSERT below stamps no owner, so the collision to check for
+            # is one in the unowned namespace — the same namespace the row
+            # lands in.
+            if self._codename_taken_by_other(config.codename, project_id, None):
                 raise codename_conflict(config.codename)
             self._con.execute(
                 "INSERT INTO projects (id, codename, name, created_at) "
@@ -122,7 +142,7 @@ class DuckdbProjectConfigRepository:
         if existing.codename == config.codename and existing.name == config.name:
             return existing
         if config.codename != existing.codename and self._codename_taken_by_other(
-            config.codename, project_id
+            config.codename, project_id, existing.owner_id
         ):
             raise codename_conflict(config.codename)
         self._con.execute(
@@ -131,6 +151,118 @@ class DuckdbProjectConfigRepository:
         )
         return existing.model_copy(
             update={"codename": config.codename, "name": config.name}
+        )
+
+    def create_from_template(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+        owner_id: str,
+        origin: TemplateOrigin,
+    ) -> ProjectRecord:
+        """Authoritative tier. One transaction, so a replay can always find it.
+
+        The codename is uniquified **within this owner**. A user instantiating
+        the same template twice legitimately wants two projects, and they never
+        chose the codename, so refusing the second would be a 409 they cannot
+        act on. Owner scoping is what keeps the suffix rare: it now means "you
+        already have one of these", not "somebody you cannot see does".
+
+        The assigned codename is written into the draft as well as the column —
+        a row and draft that disagree make the project permanently unrunnable
+        at apply.
+        """
+
+        now = datetime.now(UTC)
+        with atomic(self._con):
+            codename = free_codename(
+                codename,
+                is_taken=lambda c: self._codename_taken_by_other(
+                    c, project_id, owner_id
+                ),
+            )
+            config = {**config, "codename": codename}
+            self._con.execute(
+                "INSERT INTO projects (id, codename, name, created_at, owner_id, "
+                "draft_config_json, origin_template_id, origin_template_version, "
+                "origin_template_hash, creation_idempotency_key, "
+                "creation_request_fingerprint) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    str(project_id),
+                    codename,
+                    name,
+                    now,
+                    owner_id,
+                    json.dumps(config),
+                    origin.template_id,
+                    origin.template_version,
+                    origin.template_hash,
+                    origin.idempotency_key,
+                    origin.request_fingerprint,
+                ],
+            )
+        return ProjectRecord(
+            id=project_id,
+            codename=codename,
+            name=name,
+            created_at=now,
+            owner_id=owner_id,
+        )
+
+    def find_instantiation(
+        self, owner_id: str, idempotency_key: str
+    ) -> InstantiatedProject | None:
+        row = self._con.execute(
+            "SELECT id, codename, name, created_at, owner_id, origin_template_id, "
+            "origin_template_version, origin_template_hash, "
+            "creation_idempotency_key, creation_request_fingerprint "
+            "FROM projects WHERE owner_id = ? AND creation_idempotency_key = ?",
+            [owner_id, idempotency_key],
+        ).fetchone()
+        if row is None:
+            return None
+        return InstantiatedProject(
+            record=ProjectRecord(
+                id=ProjectId(row[0]),
+                codename=row[1],
+                name=row[2],
+                created_at=row[3],
+                owner_id=row[4],
+            ),
+            origin=TemplateOrigin(
+                template_id=row[5],
+                template_version=row[6],
+                template_hash=row[7],
+                idempotency_key=row[8],
+                request_fingerprint=row[9],
+            ),
+        )
+
+    def find_project_from_template(
+        self, owner_id: str, template_id: str
+    ) -> ProjectRecord | None:
+        # ORDER BY created_at so a database that already holds several (rows
+        # predating the one-per-owner rule, or two racing requests that both
+        # passed the check) resolves to the SAME project every call rather than
+        # whichever DuckDB happens to hand back first.
+        row = self._con.execute(
+            "SELECT id, codename, name, created_at, owner_id FROM projects "
+            "WHERE owner_id = ? AND origin_template_id = ? "
+            "ORDER BY created_at, id LIMIT 1",
+            [owner_id, template_id],
+        ).fetchone()
+        if row is None:
+            return None
+        return ProjectRecord(
+            id=ProjectId(row[0]),
+            codename=row[1],
+            name=row[2],
+            created_at=row[3],
+            owner_id=row[4],
         )
 
     def create_snapshot(
@@ -201,8 +333,8 @@ class DuckdbProjectConfigRepository:
 
     def list_projects(self) -> list[ProjectRecord]:
         rows = self._con.execute(
-            "SELECT id, codename, name, created_at, owner_id FROM projects "
-            "ORDER BY created_at DESC"
+            "SELECT id, codename, name, created_at, owner_id, origin_template_id "
+            "FROM projects ORDER BY created_at DESC"
         ).fetchall()
         return [
             ProjectRecord(
@@ -211,9 +343,69 @@ class DuckdbProjectConfigRepository:
                 name=r[2],
                 created_at=r[3],
                 owner_id=r[4],
+                origin_template_id=r[5],
             )
             for r in rows
         ]
+
+    def list_projects_for_owner(self, owner_id: str) -> list[ProjectRecord]:
+        # Owner scoping in the QUERY (21_MULTI_USER.md §5.1): records the caller
+        # may not see never leave storage, rather than being loaded and filtered
+        # in the route.
+        rows = self._con.execute(
+            "SELECT id, codename, name, created_at, owner_id, origin_template_id "
+            "FROM projects WHERE owner_id = ? ORDER BY created_at DESC",
+            [owner_id],
+        ).fetchall()
+        return [
+            ProjectRecord(
+                id=ProjectId(r[0]),
+                codename=r[1],
+                name=r[2],
+                created_at=r[3],
+                owner_id=r[4],
+                origin_template_id=r[5],
+            )
+            for r in rows
+        ]
+
+    def adopt_unowned_projects(self, owner_id: str) -> int:
+        with atomic(self._con):
+            row = self._con.execute(
+                "SELECT COUNT(*) FROM projects WHERE owner_id IS NULL"
+            ).fetchone()
+            before = 0 if row is None else int(row[0])
+            self._con.execute(
+                "UPDATE projects SET owner_id = ? WHERE owner_id IS NULL",
+                [owner_id],
+            )
+            return before
+
+    def transfer_owner_and_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        owner_id: str,
+        config: dict[str, object],
+    ) -> None:
+        """Publish the transfer's authority + paths as one DuckDB commit."""
+
+        with atomic(self._con):
+            record = self._get_project_record(project_id)
+            if record is None:
+                raise UnknownProjectError(str(project_id))
+            try:
+                row = self._con.execute(
+                    "UPDATE projects SET owner_id = ?, draft_config_json = ? "
+                    "WHERE id = ? RETURNING id",
+                    [owner_id, json.dumps(config), str(project_id)],
+                ).fetchone()
+            except duckdb.ConstraintException as exc:
+                # The owner-scoped unique index is the final race arbiter. The
+                # whole transaction rolls back, including the path rewrite.
+                raise codename_conflict(record.codename) from exc
+            if row is None:
+                raise UnknownProjectError(str(project_id))
 
     def save_draft(
         self,
@@ -223,6 +415,7 @@ class DuckdbProjectConfigRepository:
         codename: str,
         config: dict[str, object],
         create_if_absent: bool = False,
+        owner_id: str | None = None,
     ) -> ProjectRecord:
         existing = self._get_project_record(project_id)
         payload = json.dumps(config)
@@ -243,32 +436,55 @@ class DuckdbProjectConfigRepository:
             # the FastAPI threadpool (its process-wide lock) so two concurrent
             # creates can't both claim the same free candidate.
             with atomic(self._con):
-                codename = free_codename(
+                assigned = free_codename(
                     codename,
-                    is_taken=lambda c: self._codename_taken_by_other(c, project_id),
+                    is_taken=lambda c: self._codename_taken_by_other(
+                        c, project_id, owner_id
+                    ),
                 )
+                # Keep the DRAFT's codename in step with the column we just
+                # assigned. Divergence here is not cosmetic: the apply path
+                # treats codename/name as immutable post-creation and compares
+                # the stored row against the config being applied, so a project
+                # whose draft says `x` while its row says `x_2` is refused on
+                # EVERY run, forever, with an "already exists" error naming a
+                # codename the user never chose. Owner scoping made this
+                # routine — the colliding project now belongs to someone else
+                # and is invisible, so the user cannot even see what they
+                # collided with.
+                if assigned != codename:
+                    payload = json.dumps({**config, "codename": assigned})
+                codename = assigned
+                # owner_id is stamped on INSERT only (21_MULTI_USER.md §5.1):
+                # never rewritten by a later autosave, so ownership cannot be
+                # silently reassigned through the draft path. In `disabled`
+                # mode the route passes None (legacy unowned); in enforced mode
+                # it always passes the authenticated user, so a create can
+                # never mint an unowned — invisible — project.
                 self._con.execute(
                     "INSERT INTO projects "
-                    "(id, codename, name, created_at, draft_config_json) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    [str(project_id), codename, name, now, payload],
+                    "(id, codename, name, created_at, draft_config_json, owner_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    [str(project_id), codename, name, now, payload, owner_id],
                 )
             return ProjectRecord(
                 id=project_id,
                 codename=codename,
                 name=name,
                 created_at=now,
+                owner_id=owner_id,
             )
-        # Authoring phase: name + config are freely editable. ``codename`` is a
-        # UNIQUE identity column, so a permissive draft autosave must NEVER 500
-        # on a clash with another project (the prior bug). Adopt a *changed*
-        # codename only when it's free; otherwise keep the existing one — the
-        # user's intended codename still rides in ``draft_config_json`` and is
-        # resolved authoritatively at apply. (Immutability after the first
-        # snapshot is enforced in routes/projects.py apply Phase 2a.)
+        # Authoring phase: name + config are freely editable. ``codename`` is
+        # unique per owner, so a permissive draft autosave must NEVER 500 on a
+        # clash with another of this owner's projects (the prior bug). Adopt a
+        # *changed* codename only when it is free; otherwise keep the existing
+        # one, and rewrite the draft to match below — the row and the draft
+        # diverging is what makes a project permanently unrunnable. (Immutability
+        # after the first snapshot is enforced in routes/projects.py apply
+        # Phase 2a.)
         new_codename = codename
         if codename != existing.codename and self._codename_taken_by_other(
-            codename, project_id
+            codename, project_id, existing.owner_id
         ):
             new_codename = existing.codename
         self._con.execute(
@@ -356,6 +572,20 @@ class DuckdbProjectConfigRepository:
                 "DELETE FROM projects WHERE id = ?",
                 [str(project_id)],
             )
+
+    def delete_project_if_present(self, project_id: ProjectId) -> bool:
+        """``delete_project``, but an absent project is success.
+
+        The resumable deletion service re-runs every stage after a crash, and
+        the authoritative row is the FIRST thing a project deletion removes —
+        so on a retry this is the normal case, not an error. ``delete_project``
+        keeps raising because its port contract and 404 mapping depend on it.
+        """
+
+        if self._get_project_record(project_id) is None:
+            return False
+        self.delete_project(project_id)
+        return True
 
 
 __all__ = ["DuckdbProjectConfigRepository"]

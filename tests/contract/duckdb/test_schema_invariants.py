@@ -88,6 +88,17 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         # Work-in-progress draft config: partial and permissive, distinct from
         # the immutable project_config_snapshot.
         "draft_config_json",
+        # Template provenance (21_MULTI_USER.md §6.4). The hash is of the
+        # template BEFORE personalization — the instantiated config differs by
+        # name and codename.
+        "origin_template_id",
+        "origin_template_version",
+        "origin_template_hash",
+        # Instantiation idempotency: the key finds the project a replay already
+        # created, the fingerprint distinguishes a replay from a DIFFERENT
+        # request reusing the same key.
+        "creation_idempotency_key",
+        "creation_request_fingerprint",
     },
     ("main", "project_config_snapshot"): {
         "id",

@@ -189,7 +189,7 @@ def test_factory_reset_deletes_all_projects_and_clears_fs(
     app.state.deployment = deployment
     response = TestClient(app).post(
         "/api/v1/system/reset",
-        json={"reseed_builtin_examples": False},
+        json={"confirm": "DELETE EVERYTHING"},
     )
     assert response.status_code == 204, response.text
 
@@ -204,11 +204,14 @@ def test_factory_reset_deletes_all_projects_and_clears_fs(
 
 
 @pytest.mark.integration
-def test_factory_reset_reseeds_builtin_example_when_enabled(tmp_path: Path) -> None:
-    """Factory reset returns the system to first-run state — which, when built-in
-    seeding is enabled (as in production), re-seeds the Las Palmas example. Without
-    this it would vanish from the project list until the next server restart."""
-    from ghsci.settings.examples import LAS_PALMAS_EXAMPLE_CODENAME
+def test_factory_reset_leaves_no_projects_and_re_seeds_nothing(tmp_path: Path) -> None:
+    """First-run state now means an EMPTY project list.
+
+    Reset used to re-seed the Las Palmas fixture, because a missing shared row
+    would have vanished from every user's list until the next restart. Templates
+    are packaged code, so a reset deployment offers the same catalog it always
+    did — there is nothing to restore, and nothing to recreate unowned.
+    """
 
     dep = DeploymentConfig.model_validate(
         {
@@ -217,7 +220,6 @@ def test_factory_reset_reseeds_builtin_example_when_enabled(tmp_path: Path) -> N
                 "global_db_path": str(tmp_path / "global.duckdb"),
                 "project_db_dir": str(tmp_path / "projects"),
             },
-            "executor": {"seed_builtin_examples": True},
         }
     )
     b = DuckdbBackend(dep)
@@ -225,10 +227,11 @@ def test_factory_reset_reseeds_builtin_example_when_enabled(tmp_path: Path) -> N
         _seed_applied_project(b, tmp_path, codename="alpha")
         app = create_app(b)
         app.state.deployment = dep
-        response = TestClient(app).post("/api/v1/system/reset")
+        response = TestClient(app).post(
+            "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+        )
         assert response.status_code == 204, response.text
-        codenames = [p.codename for p in b.project_config.list_projects()]
-        assert codenames == [LAS_PALMAS_EXAMPLE_CODENAME]  # only the re-seeded example
+        assert b.project_config.list_projects() == []
     finally:
         b.close()
 
@@ -256,7 +259,9 @@ def test_factory_reset_blocked_by_live_workflow(
     attach_workflow_plane(app, tmp_path)
     open_running_data_preparation(app.state.control_plane, pid)
 
-    response = TestClient(app).post("/api/v1/system/reset")
+    response = TestClient(app).post(
+        "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+    )
     assert response.status_code == 409, response.text
     # The 409 names the workflow rather than claiming "a run is in progress".
     assert "workflow" in response.json()["detail"]

@@ -24,6 +24,12 @@ This directory defines the target architecture for GHSCI's canonical spatial dat
 18. `18_FRONTEND_ARCHITECTURE.md` - SvelteKit route structure, state management (Svelte 5 runes), generated SDK, SSE consumption, components, MapLibre, JSON-Schema forms, i18n, accessibility, testing.
 19. `19_POPULATION_VERTICAL_SLICE.md` - first end-to-end canonical workflow.
 20. `20_MIGRATION_STRATEGY.md` - phased transition from the current codebase.
+21. `21_MULTI_USER.md` - invite-only identity, opaque sessions, administrator MFA,
+    owner-scoped projects, deletion/transfer lifecycle, and the single-worker
+    multi-user operating envelope.
+22. `22_PRODUCTION_READINESS.md` - real-user deployment contract: threat model,
+    security invariants, pilot and resilient-production gates, required evidence,
+    SLO/RPO/RTO, and phased hardening programme.
 
 ## Target system
 
@@ -80,6 +86,8 @@ flowchart TD
 | `14_SCENARIO_ARCHITECTURE.md` | Scenario data model + delta tables, scenario-aware repository overlays, worker propagation, fingerprint participation, comparison endpoints; v1 implements core behavior, Phase 9 covers UX polish |
 | `19_POPULATION_VERTICAL_SLICE.md` | First implementation slice after docs approval |
 | `20_MIGRATION_STRATEGY.md` | Rollout order and compatibility constraints |
+| `21_MULTI_USER.md` | Multi-user authentication, authorization, project isolation, admin operations, lifecycle and single-worker envelope |
+| `22_PRODUCTION_READINESS.md` | Controlled-pilot and resilient-production release gates, threat model, invariants, operational evidence and phase sequence |
 
 ## Design decisions already fixed
 

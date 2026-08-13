@@ -1,7 +1,18 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
 	<head>
 		<meta charset="utf-8" />
+		<!-- Appearance is resolved in three layers, in this order:
+		     1. this meta — the UA's default before any of our CSS or JS has run,
+		        and the fallback if the stylesheet fails to load;
+		     2. theme.js below — sets `class="dark"` + an inline `color-scheme`
+		        pre-paint, both of which outrank the meta and the CSS rules;
+		     3. `color-scheme` on :root/.dark in app.css — the steady-state fallback.
+		     The script is external and blocking on purpose: the CSP is
+		     `script-src 'self'` (hash mode), so an inline script here is blocked,
+		     and it must run before the first paint to avoid a theme flash. -->
+		<meta name="color-scheme" content="light dark" />
+		<script src="%sveltekit.assets%/theme.js"></script>
 		<!-- Draft placeholder icon (static/favicon.svg) — replace with the real brand mark later. -->
 		<link rel="icon" href="%sveltekit.assets%/favicon.svg" type="image/svg+xml" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />

@@ -21,6 +21,7 @@
 		tileSourceUrls
 	} from './layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { themeStore } from '$lib/stores/theme.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { ensurePmtilesProtocol } from './pmtilesProtocol';
 
@@ -44,7 +45,7 @@
 	const zoom = $derived(sourceZoomRange(layer));
 	const cutoff = $derived(resolveDisplayCutoff(layer, projectStore.config));
 	const values = $derived(displayedValues(layer.choropleth_stats?.percentiles ?? [], cutoff));
-	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
+	const paint = $derived(layerPaint(layer, prefsStore.prefs, values, themeStore.resolved));
 	const filter = $derived(layerFilter(layer, cutoff));
 </script>
 

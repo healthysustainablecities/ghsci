@@ -17,20 +17,21 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any, Literal
 
 import anyio
-from fastapi import APIRouter, Body, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api import maintenance_service
+from ghsci.api.auth_dependencies import require_recent_admin_gate
 from ghsci.api.dependencies import exclusive_maintenance_endpoint, get_db_gate
-from ghsci.api.errors import MaintenanceCleanupError
 from ghsci.api.maintenance_service import StorageUsage
 from ghsci.api.project_db import assert_not_busy
-from ghsci.storage.interfaces.backend import GlobalBackend
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
+
+_RECENT_ADMIN = Depends(require_recent_admin_gate)
 
 
 def _deployment(request: Request) -> Any:
@@ -98,7 +99,11 @@ def get_storage_usage(request: Request) -> StorageUsage:
     return maintenance_service.storage_usage(_deployment(request))
 
 
-@router.delete("/cache", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/cache",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_RECENT_ADMIN],
+)
 @exclusive_maintenance_endpoint
 async def clear_download_cache(request: Request) -> Response:
     """Clear the cross-project Tier-1 download cache (OSM extracts, population
@@ -122,7 +127,11 @@ async def clear_download_cache(request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.delete("/scratch", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/scratch",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_RECENT_ADMIN],
+)
 @exclusive_maintenance_endpoint
 async def clear_scratch(request: Request) -> Response:
     """Clear temporary/scratch files (orphaned run staging + worker logs). No
@@ -135,7 +144,11 @@ async def clear_scratch(request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.delete("/indicator-results", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/indicator-results",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_RECENT_ADMIN],
+)
 @exclusive_maintenance_endpoint
 async def clear_all_indicator_results(request: Request) -> Response:
     """Delete ALL indicator results across every project (features + config kept).
@@ -164,35 +177,42 @@ async def clear_all_indicator_results(request: Request) -> Response:
 
 
 class FactoryResetRequest(BaseModel):
-    """Optional body for ``POST /system/reset``. An omitted body means
-    ``reseed_builtin_examples=True`` (back-compat with body-less callers)."""
+    """Server-enforced acknowledgement for the deployment-wide data wipe."""
 
     model_config = ConfigDict(extra="forbid")
 
-    reseed_builtin_examples: bool = True
+    confirm: Literal["DELETE EVERYTHING"]
 
 
-@router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_RECENT_ADMIN],
+)
 @exclusive_maintenance_endpoint
-async def factory_reset(
-    request: Request,
-    body: Annotated[FactoryResetRequest | None, Body()] = None,
-) -> Response:
+async def factory_reset(body: FactoryResetRequest, request: Request) -> Response:
     """**Online factory reset** — logically reset the running deployment to first-run
     state: purge all global rows (schema + the global DB *file* retained), strictly
     clear the managed filesystem roots (downloads, scratch, staging, artifacts, project
-    DBs, uploads, lineage), and re-seed built-in examples unless the body opts out.
-    Physical deletion of the global DB file is the separate offline command.
+    DBs, uploads, lineage). Physical deletion of the global DB file is the separate
+    offline command.
+
+    Nothing is re-seeded. Templates are packaged code rather than project rows, so a
+    reset deployment offers the same catalog it always did — there is no fixture to
+    restore, and no unowned row to recreate.
 
     ``204`` on success; ``409`` if any workflow is live; ``409``
     ``maintenance_unsafe_configuration`` if a target fails path validation (no state
-    changed); ``500`` ``maintenance_cleanup_failed`` if cleanup/reseed didn't converge
+    changed); ``500`` ``maintenance_cleanup_failed`` if cleanup didn't converge
     (partially complete, safe to retry). Idempotent.
 
     The route owns coordination: it holds the **exclusive** maintenance lease for the
     whole operation (new mutations → 503) and phases the DB gate so the minutes-long
-    filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live)."""
-    reseed = True if body is None else body.reseed_builtin_examples
+    filesystem cleanup runs OUTSIDE the gate (keeping the watchdog's DB probe live).
+
+    The exact confirmation phrase is validated by this API, not only by the SPA:
+    direct HTTP clients face the same irreversible-action boundary."""
+    del body  # validation is the control; the phrase must never enter logs
     backend = request.app.state.backend
     deployment = _deployment(request)
     gate = get_db_gate(request)
@@ -232,22 +252,18 @@ async def factory_reset(
             plane.cache_catalog.forget_payloads_under(
                 str(Path(deployment.cache.dir).resolve())
             )
-
-        # Phase 3 — DB gate: optional strict example reseed.
-        if reseed:
-            await gate.run(
-                lambda: _strict_reseed(backend), label="system:reseed-examples"
-            )
+        if plane is not None:
+            # The isolation records live in the control plane, which this
+            # ONLINE reset keeps as a file (only the offline reset removes it),
+            # so they need an explicit logical purge (§7.2). Left behind they
+            # would describe projects that no longer exist — and a legacy
+            # mapping is a statement that some owner may read a path.
+            plane.isolation.purge_all_isolation_records()
+            # Same reasoning for the measured per-account footprint: the files
+            # it counted were deleted moments ago, so a surviving row would have
+            # the administration console report "4.2 GB, measured 14:32" for an
+            # account that now holds nothing. A confident wrong number carrying
+            # a plausible timestamp is worse than no number at all.
+            plane.user_usage.purge_all()
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-def _strict_reseed(backend: GlobalBackend, plane: Any | None = None) -> None:
-    """Strictly re-seed built-in examples; a failure to converge is reported as a
-    cleanup failure (the reset is safe to retry)."""
-    from ghsci.api.builtin_examples import reconcile_builtin_examples
-
-    try:
-        reconcile_builtin_examples(backend, plane, strict=True)
-    except Exception as exc:  # noqa: BLE001 - surface as a clean, retryable problem
-        raise MaintenanceCleanupError(["examples"]) from exc

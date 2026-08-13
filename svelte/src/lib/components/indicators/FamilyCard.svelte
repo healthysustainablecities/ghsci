@@ -25,7 +25,7 @@
 		type="button"
 		onclick={onToggle}
 		aria-expanded={!collapsed}
-		class="hover:bg-muted/40 flex w-full items-center gap-3 px-4 py-3 text-left"
+		class="hover:bg-accent flex w-full items-center gap-3 px-4 py-3 text-left"
 	>
 		<ChevronDown
 			class={cn(

@@ -116,13 +116,24 @@ The web app authors **one current project at a time**. `projectStore` is a runes
 - `localStorage` for the current-project pointer + draft cache, and user preferences (theme).
 - IndexedDB (via `idb-keyval` if needed) for offline cache of large catalogs — deferred until proven needed.
 
+### Appearance (`themeStore`)
+
+Light / dark / system, default system, implemented in `src/lib/stores/theme.svelte.ts` (key `ghsci_theme`). Three decisions worth not re-deriving:
+
+- **The pre-paint guard is an external script, `static/theme.js`, and must stay external.** The CSP is `script-src 'self'` in hash mode, and SvelteKit hashes only its own bootstrap — an inline no-flash script in `app.html` is blocked. A CI smoke check (`test -f build/theme.js`) pins it into the build, because if it vanished the SPA fallback would answer `/theme.js` with the HTML shell and `nosniff` would refuse to run it: no error, just a white flash for every dark-mode user. Note the script is injected *before* SvelteKit's CSP `<meta>`, so the meta never governs it — the real gates are the dev server's CSP header and the e2e `cspGuard` fixture, neither of which runs in CI.
+- **The theme is device-level, not account data.** It is deliberately absent from `resetAll`'s `PERSISTED_KEYS` and survives sign-out, the same standing as Paraglide's `PARAGLIDE_LOCALE`. Server-side per-user sync is an explicit non-goal.
+- **`static/` is not hashed**, so an updated `theme.js` sits behind Starlette's ETag/heuristic freshness for a window after deploy. Accepted: the file's contract (key, values, `system` fallback) is stable, so a stale copy paired with a new build still resolves sanely.
+
+Surfaces that can't read the CSS tokens take the resolved theme explicitly: the MapLibre basemap (`defaultBasemapStyleFor`), the map data-layer paint builders (a `theme` parameter — the paint modules stay Svelte-free so their unit tests run in the node project), CodeMirror (a `Compartment` swap), and svelte-sonner (which gets `resolved`, never `"system"`).
+
 ## API client
 
 **Generated SDK only.** Contract:
 
 - **Source of truth**: backend `openapi.json` (committed to the monorepo per `17_API_DESIGN.md`).
 - **Generator**: `openapi-typescript` + a thin typed `fetch` wrapper. Already configured: `npm run generate:api` produces typed clients under `src/lib/api/`.
-- **Hand-written API code is forbidden.** The thin wrapper (`src/lib/api/client.ts` or similar) handles base URL, auth header injection, idempotency-key generation per `17_API_DESIGN.md`, and error parsing (RFC 9457 problem+json → typed error objects).
+- **Hand-written API code is forbidden.** The thin wrapper (`src/lib/api/client.ts` or similar) handles base URL, idempotency-key generation per `17_API_DESIGN.md`, and error parsing (RFC 9457 problem+json → typed error objects).
+- **Authentication rides on a cookie, so the wrapper injects no header.** The session is `HttpOnly` (`21_MULTI_USER.md`) — deliberately unreadable from JavaScript, which is exactly what makes an XSS unable to exfiltrate it. What the wrapper does own is the **401 policy**: a 401 from a normal route redirects to `/login?next=<validated app-relative path>` exactly once, while a 401 from `/api/v1/auth/*` is passed through — `/me` answering 401 means "anonymous", and redirecting on it would loop the login page against itself.
 - **Errors are typed** by mapping `code` field per `17_API_DESIGN.md`'s error vocabulary to TypeScript discriminated union types. Components match on `error.code === "duplicate_run"` to render context-aware UI.
 - **Retry semantics**: idempotent reads retry on 5xx; non-idempotent writes retry only with the same `Idempotency-Key` (handled centrally in the wrapper).
 
@@ -160,7 +171,8 @@ Conventions:
 ```text
 src/lib/components/
   primitives/             # Button, Input, Select, Dialog, Toast, Card, Tabs
-  layout/                 # PageHeader, ProjectSwitcher, Sidebar
+  layout/                 # PageHeader, Sidebar
+  project/                # ProjectSelector (list + create form + template catalog)
   run/                    # RunBadge, RunProgressBar, RunTimeline, TaskList, RunEventStream
   scenario/               # ScenarioCard, DeltaEditor, ScenarioComparison
   indicator/              # IndicatorCard, IndicatorTable, ResultMap
