@@ -6,7 +6,7 @@
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline
-.PHONY: build dev run stop dump-openapi generate-api test-web-e2e check-api-port
+.PHONY: build dev run stop mail-dev dump-openapi generate-api test-web-e2e check-api-port
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
@@ -48,6 +48,7 @@ help:
 	@echo "  dev              API (auto-reload) + Vite dev server (http://localhost:5180)"
 	@echo "  run              built API serving the SPA too (http://localhost:8000)"
 	@echo "  stop             kill the dev/run stack (uvicorn + vite) + orphaned workers"
+	@echo "  mail-dev         loopback SMTP that prints invitations instead of sending them"
 
 # --- per-tier targets -------------------------------------------------------
 
@@ -236,7 +237,21 @@ stop:
 	@pkill -f 'ghsci\.orchestration\.worker$$' 2>/dev/null || true
 	@pkill -f 'uvicorn ghsci.api' 2>/dev/null || true
 	@pkill -f 'svelte/node_modules/.bin/vite' 2>/dev/null || true
+	@pkill -f 'aiosmtpd -n -l localhost' 2>/dev/null || true
 	@echo "Stopped ghsci dev stack + apply workers."
+
+# A loopback SMTP server that PRINTS what it receives instead of relaying it.
+# Run it in its own terminal alongside `make dev` whenever GHSCI_MAIL__MODE=smtp
+# is set locally, or every invitation records `failed` — which is honest, and
+# not what you want while testing.
+#
+# `aiosmtpd` is deliberately NOT in [test]: nothing in the suite needs it (the
+# unit tests inject a fake transport), and a dev convenience is a poor reason to
+# put a package in everybody's install. -u so the messages appear as they land.
+mail-dev:
+	@.venv/bin/python -c 'import aiosmtpd' 2>/dev/null || \
+		{ echo "aiosmtpd not installed. Run: .venv/bin/pip install aiosmtpd"; exit 1; }
+	.venv/bin/python -u -m aiosmtpd -n -l localhost:1025
 
 # Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
 # The canonical ENFORCED surface (21_MULTI_USER.md §4.0): auth routes are
