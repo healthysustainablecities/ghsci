@@ -1,8 +1,9 @@
 """Build the canonical GHSCI routable network from a prepared OSM PBF.
 
-The deployment-safe default remains the reference-complete OSMnx/XML builder.
-The opt-in ``columnar_v1`` builder preserves its scientific operation order
-without allocating XML or a NetworkX graph during construction.
+The certified ``columnar_v1`` builder is the default and preserves the deployed
+OSMnx scientific operation order without XML materialization or NetworkX
+allocation during construction. The OSMnx/XML builder remains an explicit
+rollback option.
 """
 
 from __future__ import annotations
@@ -18,16 +19,18 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
 from uuid import UUID
 
 import networkx as nx
+import shapely
 import shapely.wkb
 from pydantic import BaseModel, ConfigDict, PositiveInt, model_validator
 
 from ghsci.domain import NetworkProfile
+from ghsci.loaders import _artifact_cache as ac
 from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
@@ -57,7 +60,7 @@ if TYPE_CHECKING:
     from ghsci.spatial.columnar_network import ColumnarNetworkResult
 
 NETWORK_BUILDER_VERSION = "prepared-pbf-osmnx-v3"
-NETWORK_LOADER_VERSION = "feature-flagged-network-v4"
+NETWORK_LOADER_VERSION = "shared-columnar-network-v5"
 _OSMNX_SETTINGS_LOCK = threading.Lock()
 _log = logging.getLogger(__name__)
 
@@ -79,7 +82,7 @@ class NetworkLoaderParams(BaseModel):
     connection_threshold: PositiveInt | None = None
     target_crs: str | None = None
     apply_osmnx_simplify: bool = True
-    builder_backend: NetworkBuilderBackend = "legacy_osmnx_xml"
+    builder_backend: NetworkBuilderBackend = "columnar_v1"
     fallback_to_legacy_on_compatibility_error: bool = False
 
     @model_validator(mode="after")
@@ -122,6 +125,98 @@ def _canonical_value(value: Any) -> Any:
     if hasattr(value, "item"):
         return _canonical_value(value.item())
     return str(value)
+
+
+def _geometry_sha256(geometry: Any) -> str:
+    """Stable identity for geometrically equivalent cache boundaries."""
+
+    normalized = shapely.normalize(geometry)
+    return hashlib.sha256(shapely.to_wkb(normalized, output_dimension=2)).hexdigest()
+
+
+def _installed_version(distribution: str) -> str | None:
+    """Return optional runtime identity without breaking the legacy rollback."""
+
+    try:
+        return version(distribution)
+    except PackageNotFoundError:
+        return None
+
+
+def _network_artifact_key(
+    *,
+    input_pbf_sha256: str,
+    region_polygon: Any,
+    guarded_polygon: Any,
+    target_crs: str,
+    params: NetworkLoaderParams,
+    profile: Any,
+    osmnx_version: str,
+) -> tuple[str, dict[str, Any]]:
+    """Return the project-independent scientific cache identity and manifest."""
+
+    builder_versions = (
+        {
+            "requested": COLUMNAR_NETWORK_BUILDER_VERSION,
+            "fallback": NETWORK_BUILDER_VERSION,
+        }
+        if params.builder_backend == "columnar_v1"
+        and params.fallback_to_legacy_on_compatibility_error
+        else {
+            "requested": (
+                COLUMNAR_NETWORK_BUILDER_VERSION
+                if params.builder_backend == "columnar_v1"
+                else NETWORK_BUILDER_VERSION
+            )
+        }
+    )
+    manifest = {
+        "input_pbf_sha256": input_pbf_sha256,
+        "region_geometry_sha256": _geometry_sha256(region_polygon),
+        "guarded_geometry_sha256": _geometry_sha256(guarded_polygon),
+        "target_crs": target_crs,
+        "profile": profile.model_dump(mode="json"),
+        "options": {
+            "simplify": params.apply_osmnx_simplify,
+            "retain_all": params.retain_all,
+            "connection_threshold": params.connection_threshold,
+        },
+        "builder_backend": params.builder_backend,
+        "fallback_to_legacy_on_compatibility_error": (
+            params.fallback_to_legacy_on_compatibility_error
+        ),
+        "builder_versions": builder_versions,
+        "network_extractor_version": (
+            NETWORK_EXTRACTOR_VERSION
+            if params.builder_backend == "legacy_osmnx_xml"
+            or params.fallback_to_legacy_on_compatibility_error
+            else None
+        ),
+        "network_loader_version": NETWORK_LOADER_VERSION,
+        "osmnx_version": osmnx_version,
+        "table_runtime_versions": {
+            distribution: _installed_version(distribution)
+            for distribution in (
+                "geopandas",
+                "numpy",
+                "pandas",
+                "pyarrow",
+                "scipy",
+                "shapely",
+            )
+        },
+        "duckdb_version": (
+            _installed_version("duckdb")
+            if params.builder_backend == "columnar_v1"
+            else None
+        ),
+        "pyrosm_version": (
+            _installed_version("pyrosm")
+            if params.builder_backend == "columnar_v1"
+            else None
+        ),
+    }
+    return ac.fingerprint("prepared_street_network_v1", manifest), manifest
 
 
 def semantic_graph_sha256(graph: nx.MultiDiGraph[Any, Any]) -> str:
@@ -318,12 +413,11 @@ def _build_osmnx_graph(
     expectation_set=NetworkExpectations,
 )
 class NetworkLoader:
-    """Build and atomically publish the canonical OSMnx network artifact."""
+    """Build and atomically publish the canonical compact network artifact."""
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from ghsci.loaders import _artifact_cache as ac
         from ghsci.performance import current_task_performance
         from ghsci.roi._geometry import resolve_metric_crs
         from ghsci.spatial.network_io import (
@@ -342,10 +436,6 @@ class NetworkLoader:
             region_result, params.region_record_ref, loader_name="NetworkLoader"
         )
         target_crs = resolve_metric_crs(region_polygon, params.target_crs)
-        if ctx.artifact_dir is None:
-            raise ValueError(
-                "NetworkLoader: ctx.artifact_dir is required for durable artifacts."
-            )
 
         expectations = self._expectations()
         raw_asset = osm_result.raw_asset
@@ -586,36 +676,40 @@ class NetworkLoader:
                 },
             )
 
-        key = ac.fingerprint(
-            ctx.input_fingerprint,
-            input_pbf_sha256,
-            shapely.wkb.dumps(region_polygon).hex(),
-            target_crs,
-            params.model_dump(mode="json"),
-            profile.model_dump(mode="json"),
-            NETWORK_EXTRACTOR_VERSION,
-            NETWORK_BUILDER_VERSION,
-            COLUMNAR_NETWORK_BUILDER_VERSION,
-            NETWORK_LOADER_VERSION,
-            osmnx_version,
+        key, cache_identity = _network_artifact_key(
+            input_pbf_sha256=input_pbf_sha256,
+            region_polygon=region_polygon,
+            guarded_polygon=guarded_polygon,
+            target_crs=target_crs,
+            params=params,
+            profile=profile,
+            osmnx_version=osmnx_version,
         )
+        if ctx.cache_enabled and ctx.cache_dir is not None:
+            cache_base = ctx.cache_dir / "prepared_network"
+            landing_dir = cache_base / key[:2] / key
+            artifact_scope = "shared"
+        elif ctx.artifact_dir is not None:
+            # The global cache kill switch disables cross-project reuse, but a
+            # published sentinel must still point at durable project storage.
+            cache_base = ctx.artifact_dir / "graph"
+            landing_dir = cache_base / key
+            artifact_scope = "project"
+        else:
+            raise ValueError(
+                "NetworkLoader requires cache_dir or artifact_dir for durable "
+                "network publication."
+            )
         cached = ac.get_or_build_cached(
             ctx,
-            ctx.artifact_dir / "graph" / key,
+            landing_dir,
             ["nodes.parquet", "edges.parquet", "meta.json"],
             _build,
             artifact_key=key,
-            artifact_kind="street_network_graph",
+            artifact_kind="prepared_street_network",
             producer="ghsci.loaders.network",
             producer_version=NETWORK_LOADER_VERSION,
-            input_manifest={
-                "loader_input_fingerprint": ctx.input_fingerprint,
-                "input_pbf_sha256": input_pbf_sha256,
-                "target_crs": target_crs,
-                "profile": profile.model_dump(mode="json"),
-                "osmnx_version": osmnx_version,
-                "network_builder_backend": params.builder_backend,
-            },
+            input_manifest=cache_identity,
             force=ctx.force_refresh,
         )
         landing = cached.root_path
@@ -635,6 +729,8 @@ class NetworkLoader:
                 "nodes_path": str(landing / "nodes.parquet"),
                 "edges_path": str(landing / "edges.parquet"),
                 "artifact_format": "geoparquet",
+                "network_cache_key": key,
+                "network_artifact_scope": artifact_scope,
                 "retain_all": params.retain_all,
                 "connection_threshold": params.connection_threshold,
                 "apply_osmnx_simplify": params.apply_osmnx_simplify,

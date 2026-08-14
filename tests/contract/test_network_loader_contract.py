@@ -57,6 +57,7 @@ def _net_params(**kw: Any) -> NetworkLoaderParams:
     tests exercise sentinel/persistence plumbing, not PBF parsing."""
     kw.setdefault("target_crs", "EPSG:3857")
     kw.setdefault("apply_osmnx_simplify", False)
+    kw.setdefault("builder_backend", "legacy_osmnx_xml")
     return NetworkLoaderParams(**kw)
 
 
@@ -106,6 +107,32 @@ def _synthetic_walking_network() -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
         ["u", "v", "key"]
     )
     return nodes_df, edges_df
+
+
+def _synthetic_columnar_result() -> Any:
+    from ghsci.spatial.columnar_network import (
+        ColumnarNetworkResult,
+        NetworkStageCount,
+    )
+    from ghsci.storage.interfaces.osm_network import OsmNetworkReadStats
+
+    nodes, edges = _synthetic_walking_network()
+    nodes = nodes.reset_index().to_crs("EPSG:3857")
+    nodes["x"] = nodes.geometry.x
+    nodes["y"] = nodes.geometry.y
+    nodes = nodes[["osmid", "x", "y", "street_count", "geometry"]]
+    edges = edges.reset_index()[["u", "v", "key", "length", "geometry"]].to_crs(
+        "EPSG:3857"
+    )
+    counts = NetworkStageCount(nodes=len(nodes), edges=len(edges))
+    return ColumnarNetworkResult(
+        nodes=nodes,
+        edges=edges,
+        read_stats=OsmNetworkReadStats(8, 4, 4, 4, 4, 4, spill_bytes=0),
+        stage_counts={"final_component": counts},
+        stage_seconds={"pbf_read": 0.1, "total": 0.1},
+        peak_rss_bytes=1024,
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -317,6 +344,49 @@ def test_network_loader_round_trips_sentinel_through_backend(
     assert sentinel.attributes_json["artifact_format"] == "geoparquet"
     assert Path(sentinel.attributes_json["nodes_path"]).is_file()
     assert Path(sentinel.attributes_json["edges_path"]).is_file()
+
+
+@pytest.mark.contract
+def test_default_columnar_backend_round_trips_sentinel_through_backend(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend, project_id = project_backend
+    region_upstream = _make_region_upstream(backend)
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    net_ftype, net_source = _seed_network_feature_type_and_source(backend)
+    monkeypatch.setattr(
+        NetworkLoader,
+        "_build_columnar",
+        lambda self, **kwargs: _synthetic_columnar_result(),
+    )
+    monkeypatch.setattr(
+        NetworkLoader,
+        "_build_graph",
+        lambda self, **kwargs: pytest.fail("default must not invoke legacy"),
+    )
+    params = NetworkLoaderParams(
+        feature_type_id=str(net_ftype.id),
+        target_crs="EPSG:3857",
+        apply_osmnx_simplify=False,
+    )
+    assert params.builder_backend == "columnar_v1"
+    batch = NetworkLoader().derive(
+        _make_ctx(
+            project_id=project_id,
+            source_id=net_source.id,
+            work_root=tmp_path,
+            params=params.model_dump(),
+        ),
+        {"region": region_upstream, "osm": osm_upstream},
+    )
+    [sentinel] = backend.apply_curated_write_batch(batch)["features"]
+    assert (
+        sentinel.attributes_json["network_builder_backend_requested"] == "columnar_v1"
+    )
+    assert sentinel.attributes_json["network_builder_backend_used"] == "columnar_v1"
+    assert sentinel.attributes_json["network_artifact_scope"] == "project"
 
 
 @pytest.mark.contract

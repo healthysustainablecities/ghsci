@@ -79,18 +79,17 @@ class StreetNetworkConfig(BaseModel):
     indicator that needs raw shape-vertex topology."""
 
     builder_backend: NetworkBuilderBackend = Field(
-        default="legacy_osmnx_xml", json_schema_extra={"x-ui": {"advanced": True}}
+        default="columnar_v1", json_schema_extra={"x-ui": {"advanced": True}}
     )
-    """Street-network construction implementation. ``legacy_osmnx_xml`` is
-    the deployment-safe default. ``columnar_v1`` is the opt-in, graph-free
-    single-pass builder and must complete the representative-city rollout gate
-    before becoming the default."""
+    """Street-network construction implementation. ``columnar_v1`` is the
+    certified, graph-free default. ``legacy_osmnx_xml`` remains the explicit
+    rollback implementation."""
 
     fallback_to_legacy_on_compatibility_error: bool = Field(
         default=False, json_schema_extra={"x-ui": {"advanced": True}}
     )
-    """When the opt-in columnar backend is unavailable on the current runtime,
-    retry with the legacy builder. Only explicitly classified compatibility
+    """When the columnar backend is unavailable on the current runtime, retry
+    with the legacy builder. Only explicitly classified compatibility
     failures qualify; data corruption, empty topology, projection, parity, and
     resource failures always fail closed. Disabled by default so operator intent
     and benchmark results remain visible."""
