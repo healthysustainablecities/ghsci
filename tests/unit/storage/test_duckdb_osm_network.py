@@ -1,0 +1,201 @@
+"""DuckDB PBF-network adapter contracts."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import osmium
+import pandas as pd
+import pytest
+from shapely.geometry import box
+
+from ghsci.storage.duckdb.osm_network import (
+    DuckDbOsmPbfNetworkReader,
+    OsmPbfNetworkReadError,
+    _profile_predicate,
+)
+from ghsci.storage.interfaces.osm_network import (
+    OsmNetworkReadSpec,
+    OsmTagExclusion,
+)
+
+
+def _write_pbf(
+    path: Path,
+    *,
+    nodes: list[tuple[int, float, float]],
+    ways: list[tuple[int, list[int], dict[str, str]]],
+) -> None:
+    with osmium.SimpleWriter(str(path), overwrite=True) as writer:
+        for node_id, lon, lat in nodes:
+            writer.add_node(osmium.osm.mutable.Node(id=node_id, location=(lon, lat)))
+        for way_id, refs, tags in ways:
+            writer.add_way(osmium.osm.mutable.Way(id=way_id, nodes=refs, tags=tags))
+
+
+def _spec(*, bidirectional: bool = True) -> OsmNetworkReadSpec:
+    return OsmNetworkReadSpec(
+        required_tags=("highway",),
+        exclusions=(OsmTagExclusion(key="access", pattern="private"),),
+        bidirectional=bidirectional,
+    )
+
+
+@pytest.mark.unit
+def test_profile_predicate_rejects_unsafe_tag_keys() -> None:
+    spec = OsmNetworkReadSpec(
+        required_tags=("highway']; DROP TABLE raw_osm; --",),
+        exclusions=(),
+        bidirectional=True,
+    )
+    with pytest.raises(OsmPbfNetworkReadError) as exc:
+        _profile_predicate(spec)
+    assert exc.value.error_code == "osm_network_profile_invalid"
+
+
+@pytest.mark.unit
+def test_direction_builder_matches_osmnx_oneway_rules() -> None:
+    frame = pd.DataFrame(
+        {
+            "u": [1, 2, 3, 4],
+            "v": [2, 3, 4, 5],
+            "ux": [0.0, 1.0, 2.0, 3.0],
+            "uy": [0.0, 0.0, 0.0, 0.0],
+            "vx": [1.0, 2.0, 3.0, 4.0],
+            "vy": [0.0, 0.0, 0.0, 0.0],
+            "oneway": [None, "yes", "-1", None],
+            "junction": [None, None, None, "roundabout"],
+        }
+    )
+    reader = DuckDbOsmPbfNetworkReader()
+
+    walking = reader._directed_edges(frame, bidirectional=True)  # noqa: SLF001
+    assert list(zip(walking.u, walking.v, strict=True)) == [
+        (1, 2),
+        (2, 3),
+        (3, 4),
+        (4, 5),
+        (2, 1),
+        (3, 2),
+        (4, 3),
+        (5, 4),
+    ]
+
+    driving = reader._directed_edges(frame, bidirectional=False)  # noqa: SLF001
+    assert list(zip(driving.u, driving.v, strict=True)) == [
+        (1, 2),
+        (2, 3),
+        (4, 3),
+        (4, 5),
+        (2, 1),
+    ]
+
+
+@pytest.mark.unit
+def test_reader_filters_private_way_and_normalizes_coordinates(tmp_path: Path) -> None:
+    pbf = tmp_path / "network.osm.pbf"
+    _write_pbf(
+        pbf,
+        nodes=[
+            (1, 0.12345678, 0.1),
+            (2, 0.2, 0.1),
+            (3, 0.3, 0.1),
+        ],
+        ways=[
+            (10, [1, 1, 2], {"highway": "residential", "oneway": "yes"}),
+            (11, [2, 3], {"highway": "service", "access": "private"}),
+        ],
+    )
+    result = DuckDbOsmPbfNetworkReader(temp_parent=tmp_path / "spill").read(
+        pbf_path=pbf,
+        guarded_polygon=box(0.0, 0.0, 0.25, 0.2),
+        spec=_spec(),
+    )
+
+    assert result.stats.selected_ways == 1
+    assert result.stats.selected_nodes == 2
+    assert result.stats.forward_segments == 1
+    assert result.stats.directed_segments == 2
+    assert result.nodes.set_index("id").street_count.to_dict() == {1: 1, 2: 1}
+    assert result.nodes.loc[result.nodes.id == 1].geometry.iloc[0].x == 0.1234568
+    assert set(zip(result.edges.u, result.edges.v, strict=True)) == {(1, 2), (2, 1)}
+    assert not list((tmp_path / "spill").iterdir())
+
+    driving = DuckDbOsmPbfNetworkReader(temp_parent=tmp_path / "spill").read(
+        pbf_path=pbf,
+        guarded_polygon=box(0.0, 0.0, 0.25, 0.2),
+        spec=_spec(bidirectional=False),
+    )
+    assert list(zip(driving.edges.u, driving.edges.v, strict=True)) == [(1, 2)]
+    assert driving.nodes.set_index("id").street_count.to_dict() == {1: 1, 2: 1}
+
+
+@pytest.mark.unit
+def test_reader_fails_closed_on_missing_way_reference(tmp_path: Path) -> None:
+    pbf = tmp_path / "incomplete.osm.pbf"
+    _write_pbf(
+        pbf,
+        nodes=[(1, 0.1, 0.1)],
+        ways=[(10, [1, 999], {"highway": "residential"})],
+    )
+    with pytest.raises(OsmPbfNetworkReadError) as exc:
+        DuckDbOsmPbfNetworkReader(temp_parent=tmp_path).read(
+            pbf_path=pbf,
+            guarded_polygon=box(0.0, 0.0, 0.2, 0.2),
+            spec=_spec(),
+        )
+    assert exc.value.error_code == "osm_incomplete_way_references"
+
+
+@pytest.mark.unit
+def test_reader_counts_ring_and_parallel_physical_streets(tmp_path: Path) -> None:
+    pbf = tmp_path / "ring-and-parallels.osm.pbf"
+    _write_pbf(
+        pbf,
+        nodes=[(1, 0.1, 0.1), (2, 0.2, 0.1), (3, 0.15, 0.2)],
+        ways=[
+            (10, [1, 2, 3, 1], {"highway": "residential"}),
+            (11, [1, 2], {"highway": "residential"}),
+        ],
+    )
+    result = DuckDbOsmPbfNetworkReader(temp_parent=tmp_path / "spill").read(
+        pbf_path=pbf,
+        guarded_polygon=box(0.0, 0.0, 0.3, 0.3),
+        spec=_spec(),
+    )
+
+    assert result.stats.forward_segments == 4
+    assert result.stats.directed_segments == 8
+    # Ring closure contributes at both endpoint incidences, while a parallel
+    # physical way remains a distinct street.
+    assert result.nodes.set_index("id").street_count.to_dict() == {1: 3, 2: 3, 3: 2}
+    assert sum((result.edges.u == 1) & (result.edges.v == 2)) == 2
+    assert sum((result.edges.u == 2) & (result.edges.v == 1)) == 2
+
+
+@pytest.mark.unit
+def test_reader_returns_typed_error_for_empty_extract(tmp_path: Path) -> None:
+    pbf = tmp_path / "empty.osm.pbf"
+    _write_pbf(pbf, nodes=[(1, 0.1, 0.1)], ways=[])
+
+    with pytest.raises(OsmPbfNetworkReadError) as exc:
+        DuckDbOsmPbfNetworkReader(temp_parent=tmp_path / "spill").read(
+            pbf_path=pbf,
+            guarded_polygon=box(0.0, 0.0, 0.2, 0.2),
+            spec=_spec(),
+        )
+    assert exc.value.error_code == "osm_network_graph_empty"
+
+
+@pytest.mark.unit
+def test_reader_returns_typed_error_for_corrupt_pbf(tmp_path: Path) -> None:
+    pbf = tmp_path / "corrupt.osm.pbf"
+    pbf.write_bytes(b"not a pbf")
+
+    with pytest.raises(OsmPbfNetworkReadError) as exc:
+        DuckDbOsmPbfNetworkReader(temp_parent=tmp_path / "spill").read(
+            pbf_path=pbf,
+            guarded_polygon=box(0.0, 0.0, 0.2, 0.2),
+            spec=_spec(),
+        )
+    assert exc.value.error_code == "osm_pbf_invalid"
