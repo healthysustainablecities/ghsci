@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import osmium
 import pandas as pd
@@ -46,6 +47,18 @@ def test_profile_predicate_rejects_unsafe_tag_keys() -> None:
     spec = OsmNetworkReadSpec(
         required_tags=("highway']; DROP TABLE raw_osm; --",),
         exclusions=(),
+        bidirectional=True,
+    )
+    with pytest.raises(OsmPbfNetworkReadError) as exc:
+        _profile_predicate(spec)
+    assert exc.value.error_code == "osm_network_profile_invalid"
+
+
+@pytest.mark.unit
+def test_profile_predicate_rejects_invalid_regex() -> None:
+    spec = OsmNetworkReadSpec(
+        required_tags=("highway",),
+        exclusions=(OsmTagExclusion(key="access", pattern="["),),
         bidirectional=True,
     )
     with pytest.raises(OsmPbfNetworkReadError) as exc:
@@ -225,3 +238,44 @@ def test_reader_classifies_missing_spatial_runtime_as_compatibility_failure(
             spec=_spec(),
         )
     assert exc.value.error_code == "columnar_backend_unavailable"
+
+
+@pytest.mark.unit
+def test_reader_is_independent_of_pbf_element_order(tmp_path: Path) -> None:
+    pbf = tmp_path / "ways-before-nodes.osm.pbf"
+    with osmium.SimpleWriter(str(pbf), overwrite=True) as writer:
+        writer.add_way(
+            osmium.osm.mutable.Way(id=10, nodes=[1, 2], tags={"highway": "residential"})
+        )
+        writer.add_node(osmium.osm.mutable.Node(id=2, location=(0.2, 0.1)))
+        writer.add_node(osmium.osm.mutable.Node(id=1, location=(0.1, 0.1)))
+
+    result = DuckDbOsmPbfNetworkReader(
+        temp_parent=tmp_path / "spill", minimum_temp_free_bytes=0
+    ).read(
+        pbf_path=pbf,
+        guarded_polygon=box(0.0, 0.0, 0.3, 0.2),
+        spec=_spec(),
+    )
+    assert result.nodes.id.tolist() == [1, 2]
+    assert set(zip(result.edges.u, result.edges.v, strict=True)) == {(1, 2), (2, 1)}
+
+
+@pytest.mark.unit
+def test_reader_fails_admission_when_spill_capacity_is_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pbf = tmp_path / "network.osm.pbf"
+    pbf.touch()
+    monkeypatch.setattr(
+        "ghsci.storage.duckdb.osm_network.shutil.disk_usage",
+        lambda _path: SimpleNamespace(free=0),
+    )
+
+    with pytest.raises(OsmPbfNetworkReadError) as exc:
+        DuckDbOsmPbfNetworkReader(temp_parent=tmp_path / "spill").read(
+            pbf_path=pbf,
+            guarded_polygon=box(0.0, 0.0, 0.2, 0.2),
+            spec=_spec(),
+        )
+    assert exc.value.error_code == "columnar_temp_storage_exhausted"

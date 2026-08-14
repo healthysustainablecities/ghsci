@@ -187,6 +187,47 @@ def _canonicalize_edges(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     )
 
 
+def _street_counts_from_directed_edges(edges: gpd.GeoDataFrame) -> pd.Series:
+    """Reproduce OSMnx's undirected-view street count without a graph object.
+
+    OSMnx assigns edge keys independently in each direction, then counts the
+    keys visible through ``MultiDiGraph.to_undirected(as_view=True)``. Thus an
+    unordered endpoint pair contributes the larger of its two directional
+    multiplicities. A self-loop contributes twice, as it does when OSMnx
+    flattens the retained ``(u, u)`` tuple.
+    """
+
+    u = edges["u"].to_numpy(dtype=np.int64)
+    v = edges["v"].to_numpy(dtype=np.int64)
+    directed = pd.DataFrame(
+        {
+            "low": np.minimum(u, v),
+            "high": np.maximum(u, v),
+            "forward": u <= v,
+        }
+    )
+    undirected = (
+        directed.groupby(["low", "high", "forward"], sort=False)
+        .size()
+        .groupby(["low", "high"], sort=False)
+        .max()
+        .rename("count")
+        .reset_index()
+    )
+    # OSMnx converts all self-loop edges to keyless ``(u, u)`` tuples and
+    # places them in a set before counting. Consequently any number of loop
+    # edge keys at one node represents one physical loop (two incidences).
+    undirected.loc[undirected["low"] == undirected["high"], "count"] = 1
+    incident = pd.concat(
+        [
+            undirected[["low", "count"]].rename(columns={"low": "node"}),
+            undirected[["high", "count"]].rename(columns={"high": "node"}),
+        ],
+        ignore_index=True,
+    )
+    return incident.groupby("node", sort=False)["count"].sum()
+
+
 def build_columnar_network(
     *,
     reader: OsmPbfNetworkReader,
@@ -238,6 +279,12 @@ def build_columnar_network(
     else:
         stage_seconds["simplify"] = 0.0
     stages["guarded_simplified"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
+    # Match the deployed OSMnx operation order: street counts describe the
+    # simplified guarded graph and are attached before final-region truncation.
+    street_counts = _street_counts_from_directed_edges(edges)
+    nodes["street_count"] = (
+        street_counts.reindex(nodes["id"]).fillna(0).to_numpy(dtype=np.int64)
+    )
     stage_started = time.perf_counter()
     nodes, edges = _truncate_polygon(nodes, edges, region_polygon)
     stage_seconds["truncate"] = time.perf_counter() - stage_started

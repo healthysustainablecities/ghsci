@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
+import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +26,8 @@ from ghsci.storage.interfaces.osm_network import (
 _SAFE_TAG_KEY = re.compile(r"^[A-Za-z0-9_.:-]+$")
 _ONEWAY_VALUES = frozenset({"yes", "true", "1", "-1", "reverse", "T", "F"})
 _REVERSED_ONEWAY_VALUES = frozenset({"-1", "reverse", "T"})
+_TEMP_BASELINE_BYTES = 256 * 1024 * 1024
+_TEMP_BYTES_PER_PBF_BYTE = 12
 
 
 class OsmPbfNetworkReadError(ValueError):
@@ -46,6 +51,13 @@ def _profile_predicate(spec: OsmNetworkReadSpec) -> tuple[str, list[str]]:
     clauses = [f"{_tag_expression(key)} IS NOT NULL" for key in spec.required_tags]
     parameters: list[str] = []
     for rule in spec.exclusions:
+        try:
+            re.compile(rule.pattern)
+        except re.error as exc:
+            raise OsmPbfNetworkReadError(
+                f"Invalid regular expression for OSM tag {rule.key!r}.",
+                error_code="osm_network_profile_invalid",
+            ) from exc
         clauses.append(
             f"NOT regexp_matches(coalesce({_tag_expression(rule.key)}, ''), ?)"
         )
@@ -58,6 +70,20 @@ def _profile_predicate(spec: OsmNetworkReadSpec) -> tuple[str, list[str]]:
     return " AND ".join(clauses), parameters
 
 
+@contextmanager
+def _temporary_spill_directory(parent: Path | None) -> Iterator[str]:
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="ghsci-network-duckdb-", dir=parent
+        ) as spill_dir:
+            yield spill_dir
+    except OSError as exc:
+        raise OsmPbfNetworkReadError(
+            "Columnar network temporary storage is unavailable.",
+            error_code="columnar_temp_storage_unavailable",
+        ) from exc
+
+
 class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
     """Decode/filter one PBF scan with a bounded DuckDB working set."""
 
@@ -66,11 +92,15 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
         *,
         memory_limit_mib: int = 768,
         temp_parent: Path | None = None,
+        minimum_temp_free_bytes: int = _TEMP_BASELINE_BYTES,
     ) -> None:
         if memory_limit_mib < 256:  # noqa: PLR2004
             raise ValueError("memory_limit_mib must be at least 256")
         self._memory_limit_mib = memory_limit_mib
         self._temp_parent = temp_parent
+        if minimum_temp_free_bytes < 0:
+            raise ValueError("minimum_temp_free_bytes cannot be negative")
+        self._minimum_temp_free_bytes = minimum_temp_free_bytes
 
     def read(
         self,
@@ -87,11 +117,34 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
         predicate, predicate_params = _profile_predicate(spec)
         bounds = tuple(float(value) for value in guarded_polygon.bounds)
         if self._temp_parent is not None:
-            self._temp_parent.mkdir(parents=True, exist_ok=True)
+            try:
+                self._temp_parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise OsmPbfNetworkReadError(
+                    "Columnar network temporary storage cannot be created.",
+                    error_code="columnar_temp_storage_unavailable",
+                ) from exc
+        temp_root = self._temp_parent or Path(tempfile.gettempdir())
+        try:
+            free_bytes = shutil.disk_usage(temp_root).free
+        except OSError as exc:
+            raise OsmPbfNetworkReadError(
+                "Columnar network temporary storage capacity cannot be inspected.",
+                error_code="columnar_temp_storage_unavailable",
+            ) from exc
+        required_temp_bytes = max(
+            self._minimum_temp_free_bytes,
+            pbf_path.stat().st_size * _TEMP_BYTES_PER_PBF_BYTE + _TEMP_BASELINE_BYTES,
+        )
+        if free_bytes < required_temp_bytes:
+            raise OsmPbfNetworkReadError(
+                "Columnar network temporary storage has insufficient free space: "
+                f"requires at least {required_temp_bytes} bytes, found "
+                f"{free_bytes} bytes.",
+                error_code="columnar_temp_storage_exhausted",
+            )
 
-        with tempfile.TemporaryDirectory(
-            prefix="ghsci-network-duckdb-", dir=self._temp_parent
-        ) as spill_dir:
+        with _temporary_spill_directory(self._temp_parent) as spill_dir:
             connection = duckdb.connect()
             try:
                 try:
@@ -292,19 +345,31 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
             geometry=gpd.points_from_xy(node_frame["lon"], node_frame["lat"]),
             crs="EPSG:4326",
         )
-        physical_incidence = pd.Series(
-            np.concatenate(
-                [
-                    edge_frame["u"].to_numpy(dtype=np.int64),
-                    edge_frame["v"].to_numpy(dtype=np.int64),
-                ]
+        if spec.bidirectional:
+            physical_incidence = pd.Series(
+                np.concatenate(
+                    [
+                        edge_frame["u"].to_numpy(dtype=np.int64),
+                        edge_frame["v"].to_numpy(dtype=np.int64),
+                    ]
+                )
+            ).value_counts(sort=False)
+            nodes["street_count"] = (
+                physical_incidence.reindex(nodes["id"])
+                .fillna(0)
+                .to_numpy(dtype=np.int64)
             )
-        ).value_counts(sort=False)
-        nodes["street_count"] = (
-            physical_incidence.reindex(nodes["id"]).fillna(0).to_numpy(dtype=np.int64)
-        )
-        del node_frame, physical_incidence
-        edges = self._directed_edges(edge_frame, bidirectional=spec.bidirectional)
+            del node_frame, physical_incidence
+            edges = self._directed_edges(edge_frame, bidirectional=True)
+        else:
+            edges = self._directed_edges(edge_frame, bidirectional=False)
+            physical_incidence = self._osmnx_directed_street_counts(edges)
+            nodes["street_count"] = (
+                physical_incidence.reindex(nodes["id"])
+                .fillna(0)
+                .to_numpy(dtype=np.int64)
+            )
+            del node_frame, physical_incidence
         stats = OsmNetworkReadStats(
             source_objects=int(counts[0]),
             selected_ways=int(counts[1]),
@@ -315,6 +380,43 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
             spill_bytes=spill_bytes,
         )
         return RawDirectedNetwork(nodes=nodes, edges=edges, stats=stats)
+
+    @staticmethod
+    def _osmnx_directed_street_counts(edges: Any) -> Any:
+        """Match OSMnx's directed-key then undirected-view street semantics.
+
+        MultiDiGraph assigns integer keys independently for each direction.
+        ``to_undirected`` subsequently coalesces opposing edges with the same
+        key, so an unordered endpoint pair contributes the larger directional
+        multiplicity rather than the sum. This observable legacy behavior is
+        part of exact compatibility for cycling/driving profiles.
+        """
+
+        u = edges["u"].to_numpy(dtype=np.int64)
+        v = edges["v"].to_numpy(dtype=np.int64)
+        directed = pd.DataFrame(
+            {
+                "low": np.minimum(u, v),
+                "high": np.maximum(u, v),
+                "forward": u <= v,
+            }
+        )
+        directional_counts = (
+            directed.groupby(["low", "high", "forward"], sort=False)
+            .size()
+            .groupby(["low", "high"], sort=False)
+            .max()
+            .rename("count")
+            .reset_index()
+        )
+        incident = pd.concat(
+            [
+                directional_counts[["low", "count"]].rename(columns={"low": "node"}),
+                directional_counts[["high", "count"]].rename(columns={"high": "node"}),
+            ],
+            ignore_index=True,
+        )
+        return incident.groupby("node", sort=False)["count"].sum()
 
     @staticmethod
     def _directed_edges(edge_frame: Any, *, bidirectional: bool) -> Any:
