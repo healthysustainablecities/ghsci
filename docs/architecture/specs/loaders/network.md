@@ -20,29 +20,41 @@ expectation_fields: [expected_min_edges, expected_min_features, expected_min_nod
 ## Purpose and architecture
 
 `NetworkLoader` builds GHSCI's routable graph from the validated prepared PBF
-published by `OsmLoader`. The deployment-safe default path is:
+published by `OsmLoader`. The default path is:
 
 ```text
 uploaded or auto-downloaded PBF
   → durable consumer-complete AOI PBF + typed manifest
   → checksum and coverage validation
-  → sparse, reference-complete profile extraction
-  → OSM XML
-  → OSMnx graph semantics
+  → bounded DuckDB profile extraction
+  → graph-free simplification with OSMnx-compatible semantics
   → GeoParquet nodes + edges
 ```
 
-The opt-in `columnar_v1` path performs one bounded DuckDB PBF scan, sparse
+The `columnar_v1` path performs one bounded DuckDB PBF scan, sparse
 component selection, compiled graph-free simplification, truncation, street
-counts, projection, and direct GeoParquet publication. It has been certified for
-exact scientific equivalence on Rome but remains opt-in pending the
-representative-city gate. The PBF owns source identity, snapshot provenance, and
-offline reproducibility. Neither path queries Overpass.
+counts, projection, and direct GeoParquet publication. It is the certified
+default. The reference OSMnx/XML path remains selectable for rollback. The PBF
+owns source identity, snapshot provenance, and offline reproducibility. Neither
+path queries Overpass.
 
 The graph is stored as GeoArrow-encoded GeoParquet (`nodes.parquet` and
 `edges.parquet`) plus `meta.json`. A single curated `network` feature points to
-these artifacts. Routing consumers reconstruct the graph losslessly with
-`graph_from_gdfs`.
+these canonical compact artifacts. Consumers that still require NetworkX
+reconstruct it losslessly and lazily with `graph_from_gdfs`; construction and
+table-native consumers never allocate it.
+
+The prepared network is shared across projects through the immutable artifact
+cache. Its key contains the prepared-PBF content hash, normalized final and
+guarded geometry hashes, profile declaration/version, topology options, target
+CRS, requested backend, builder/loader versions, and relevant runtime library
+versions (including the table/geometry serialization stack). Project IDs,
+feature IDs, and ingestion IDs are intentionally absent.
+Legacy and columnar variants therefore coexist without collision, while two
+projects with identical scientific inputs reuse one generation. Catalog-backed
+hits validate the generation manifest and member sizes/checksums; corruption
+publishes a repaired immutable generation. The standard lease-safe shared-cache
+garbage collector and LRU budget policy own retirement and eviction.
 
 ## Inputs
 
@@ -75,7 +87,7 @@ is absent, malformed, or insufficient.
 | `connection_threshold` | `PositiveInt \| null` | `null` | Remove weak components smaller than this many nodes. |
 | `target_crs` | `str \| null` | `null` | Resolver-selected metric CRS; inferred when omitted. |
 | `apply_osmnx_simplify` | `bool` | `true` | Apply OSMnx topological simplification. |
-| `builder_backend` | `legacy_osmnx_xml \| columnar_v1` | `legacy_osmnx_xml` | Explicit construction backend. |
+| `builder_backend` | `legacy_osmnx_xml \| columnar_v1` | `columnar_v1` | Explicit construction backend. |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `false` | Retry legacy only for classified missing-runtime compatibility failures. |
 
 Source freshness belongs to the OSM PBF source, not to graph construction.

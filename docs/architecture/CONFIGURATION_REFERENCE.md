@@ -199,7 +199,7 @@ this into `NetworkLoaderParams` (§5.4), supplying identity + `target_crs` itsel
 | `profile` | `Literal["ghsci_pedestrian","walking","cycling","driving"]` | `"ghsci_pedestrian"` | Versioned travel-mode profile used to select OSM ways and set directionality. Changing it invalidates prepared data and downstream results. |
 | `origin_model` | `Literal["street_sample_points","grid"]` | `"street_sample_points"` | Where accessibility origins come from. `street_sample_points` (GHSCI method, Liu et al. 2022) interpolates points along the network every `interval_m`; `grid` (industry-standard — r5py / Conveyal / IPEA) places one origin per population grid-cell centroid. Both emit `sample_point` features into the **same** indicator graph — the selector never changes an indicator's definition; under `grid` each cell has exactly one origin so per-cell aggregation is an identity. |
 | `simplify` | `bool` | `True` | Run `osmnx.simplify_graph` (collapse degree-2 chain nodes into edge geometry) — the standard routable graph. `False` for raw shape-vertex topology. |
-| `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"legacy_osmnx_xml"` | Construction backend. The exact-parity columnar builder is opt-in until representative-city certification completes. |
+| `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Construction backend. The certified graph-free builder is the default; legacy remains an explicit rollback. |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `False` | If explicitly enabled, retry legacy only when the columnar runtime/dependency is unavailable. Scientific, source, projection, and resource failures never fall back. |
 | `retain_all` | `bool` | `False` | `False` keeps only the largest weakly-connected component; `True` keeps every island. |
 | `connection_threshold` | `PositiveInt \| None` | `None` | Drop weakly-connected components below this node count. |
@@ -632,7 +632,7 @@ configure `street_network`, not this model directly.
 | `connection_threshold` | `int \| None` | `None` | Drop weakly-connected components below this node count. |
 | `target_crs` | `str \| None` | `None` (normally resolver-set) | Metric CRS for the graph; inferred from the region when omitted. |
 | `apply_osmnx_simplify` | `bool` | `True` | Run `osmnx.simplify_graph` before projection, collapsing degree-2 chain nodes into edge geometry — the standard routable graph. |
-| `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"legacy_osmnx_xml"` | Explicit construction backend selector. |
+| `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Explicit construction backend selector. |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `False` | Narrow opt-in fallback for classified columnar compatibility failures only. |
 
 ### 5.4 `OsmLoaderParams`

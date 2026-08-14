@@ -181,12 +181,14 @@ def test_origin_model_rejects_unknown_value() -> None:
 @pytest.mark.unit
 def test_builder_defaults_and_fallback_invariant() -> None:
     config = StreetNetworkConfig()
-    assert config.builder_backend == "legacy_osmnx_xml"
+    assert config.builder_backend == "columnar_v1"
     assert config.fallback_to_legacy_on_compatibility_error is False
     with pytest.raises(ValidationError, match="requires builder_backend='columnar_v1'"):
-        StreetNetworkConfig(fallback_to_legacy_on_compatibility_error=True)
+        StreetNetworkConfig(
+            builder_backend="legacy_osmnx_xml",
+            fallback_to_legacy_on_compatibility_error=True,
+        )
     enabled = StreetNetworkConfig(
-        builder_backend="columnar_v1",
         fallback_to_legacy_on_compatibility_error=True,
     )
     assert enabled.fallback_to_legacy_on_compatibility_error is True

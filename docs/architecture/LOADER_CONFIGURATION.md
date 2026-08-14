@@ -180,7 +180,7 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 | `connection_threshold` | int \| None | `None` | `None` |
 | `target_crs` | str | resolver-set from `metric_crs` | local UTM if available (set project `metric_crs`) |
 | **`apply_osmnx_simplify`** (config: `simplify`) | bool | `True` | `True` |
-| `builder_backend` | `legacy_osmnx_xml` / `columnar_v1` | `legacy_osmnx_xml` | keep legacy until representative-city certification; opt in to benchmark columnar |
+| `builder_backend` | `legacy_osmnx_xml` / `columnar_v1` | `columnar_v1` | certified default; select legacy only for rollback |
 | `fallback_to_legacy_on_compatibility_error` | bool | `False` | `False`; enable only when deployment policy accepts an explicitly recorded compatibility fallback |
 
 > Configured via the typed top-level **`street_network`** section (profile,
@@ -205,10 +205,10 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 
 ### Pipeline order
 
-The default pipeline is PBF → sparse complete-way XML extraction → OSMnx. The
-opt-in columnar pipeline removes XML and NetworkX construction while preserving
+The default columnar pipeline removes XML and NetworkX construction while preserving
 the same guarded truncate, simplify, final truncate, street-count, and
-projection order. See `specs/loaders/network.md`.
+projection order. The PBF → sparse complete-way XML → OSMnx pipeline remains
+available as the explicit legacy backend. See `specs/loaders/network.md`.
 
 ---
 
