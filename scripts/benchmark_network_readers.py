@@ -46,10 +46,17 @@ METHODS = ("pbf_osmnx_xml", "pbf_osmnx_json")
 
 def _region(path: Path, *, buffer_m: float, target_crs: str) -> Any:
     import geopandas as gpd
+    from shapely.geometry import shape
 
     from ghsci.roi._geometry import buffer_polygon
 
-    geom = gpd.read_file(path).to_crs("EPSG:4326").geometry.union_all()
+    payload = json.loads(path.read_text())
+    if isinstance(payload, list):
+        if not payload or "geojson" not in payload[0]:
+            raise ValueError(f"Nominatim response {path} has no polygon result")
+        geom = shape(payload[0]["geojson"])
+    else:
+        geom = gpd.read_file(path).to_crs("EPSG:4326").geometry.union_all()
     return buffer_polygon(geom, buffer_m, crs=target_crs)
 
 
@@ -136,6 +143,29 @@ def _build_pbf_osmnx_xml(
         target_crs=target_crs,
     )
     return graph, manifest.to_dict()
+
+
+def _build_existing_osmnx_xml(
+    *, xml_path: Path, region: Any, target_crs: str
+) -> tuple[Any, dict[str, Any]]:
+    """Build the oracle from a frozen, reference-complete production XML."""
+
+    from ghsci.loaders.builtins.network import _build_osmnx_graph
+    from ghsci.loaders.builtins.network_profiles import resolve_profile
+
+    graph = _build_osmnx_graph(
+        xml_path=xml_path,
+        region_polygon=region,
+        profile=resolve_profile("ghsci_pedestrian"),
+        simplify=True,
+        retain_all=False,
+        connection_threshold=None,
+        target_crs=target_crs,
+    )
+    return graph, {
+        "source_xml": str(xml_path),
+        "source_xml_bytes": xml_path.stat().st_size,
+    }
 
 
 def _build_pbf_osmnx_json(
@@ -290,12 +320,19 @@ def _worker(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="ghsci-network-parity-") as tmp:
         if method == "pbf_osmnx_xml":
-            graph, details = _build_pbf_osmnx_xml(
-                pbf=args.pbf,
-                region=region,
-                target_crs=args.target_crs,
-                work_dir=Path(tmp),
-            )
+            if args.source_xml is None:
+                graph, details = _build_pbf_osmnx_xml(
+                    pbf=args.pbf,
+                    region=region,
+                    target_crs=args.target_crs,
+                    work_dir=Path(tmp),
+                )
+            else:
+                graph, details = _build_existing_osmnx_xml(
+                    xml_path=args.source_xml,
+                    region=region,
+                    target_crs=args.target_crs,
+                )
         elif method == "pbf_osmnx_json":
             graph, details = _build_pbf_osmnx_json(
                 pbf=args.pbf,
@@ -329,6 +366,8 @@ def _run_method(args: argparse.Namespace, method: str, output: Path) -> dict[str
         "--output",
         str(output),
     ]
+    if args.source_xml is not None:
+        command.extend(["--source-xml", str(args.source_xml)])
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
     started = time.perf_counter()
     process = subprocess.Popen(command, env=env)
@@ -490,6 +529,14 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Complete, timestamp-pinned OSM PBF covering the AOI plus 500 m guard.",
+    )
+    parser.add_argument(
+        "--source-xml",
+        type=Path,
+        help=(
+            "Frozen reference-complete production XML to use as the XML oracle; "
+            "skips PBF extraction without weakening the PBF coverage preflight."
+        ),
     )
     parser.add_argument("--region", type=Path, default=DEFAULT_REGION)
     parser.add_argument("--region-buffer-m", type=float, default=0.0)
