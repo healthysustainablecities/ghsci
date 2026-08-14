@@ -1,0 +1,312 @@
+"""Backend-neutral, graph-free street-network construction.
+
+The core consumes minimal directed tables through ``OsmPbfNetworkReader`` and
+never imports DuckDB. It preserves the current OSMnx scientific operation order
+while avoiding Python graph-object allocation in the build path.
+"""
+
+from __future__ import annotations
+
+import gc
+import hashlib
+import math
+import struct
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+
+from ghsci.storage.interfaces.osm_network import (
+    OsmNetworkReadSpec,
+    OsmNetworkReadStats,
+    OsmPbfNetworkReader,
+)
+
+COLUMNAR_NETWORK_BUILDER_VERSION = "columnar-network-v1"
+
+
+class ColumnarNetworkBuildError(ValueError):
+    def __init__(self, message: str, *, error_code: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
+@dataclass(frozen=True, slots=True)
+class ColumnarNetworkOptions:
+    simplify: bool = True
+    retain_all: bool = False
+    connection_threshold: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.connection_threshold is not None and self.connection_threshold < 1:
+            raise ValueError("connection_threshold must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkStageCount:
+    nodes: int
+    edges: int
+
+
+@dataclass(slots=True)
+class ColumnarNetworkResult:
+    nodes: gpd.GeoDataFrame
+    edges: gpd.GeoDataFrame
+    read_stats: OsmNetworkReadStats
+    stage_counts: dict[str, NetworkStageCount]
+
+
+def _validate_tables(nodes: Any, edges: Any) -> None:
+    node_columns = {"id", "street_count", "geometry"}
+    edge_columns = {"u", "v", "length", "geometry"}
+    if not isinstance(nodes, gpd.GeoDataFrame) or not node_columns.issubset(nodes):
+        raise ColumnarNetworkBuildError(
+            f"PBF reader node table must contain {sorted(node_columns)}.",
+            error_code="osm_network_reader_contract_invalid",
+        )
+    if not isinstance(edges, gpd.GeoDataFrame) or not edge_columns.issubset(edges):
+        raise ColumnarNetworkBuildError(
+            f"PBF reader edge table must contain {sorted(edge_columns)}.",
+            error_code="osm_network_reader_contract_invalid",
+        )
+    if nodes.crs is None or edges.crs is None:
+        raise ColumnarNetworkBuildError(
+            "PBF reader network tables must declare a CRS.",
+            error_code="osm_network_reader_contract_invalid",
+        )
+    if str(nodes.crs) != str(edges.crs):
+        raise ColumnarNetworkBuildError(
+            "PBF reader node and edge tables have different CRSs.",
+            error_code="osm_network_reader_contract_invalid",
+        )
+    if nodes["id"].duplicated().any():
+        raise ColumnarNetworkBuildError(
+            "PBF reader returned duplicate node IDs.",
+            error_code="osm_network_reader_contract_invalid",
+        )
+    node_ids = set(nodes["id"].tolist())
+    if not edges["u"].isin(node_ids).all() or not edges["v"].isin(node_ids).all():
+        raise ColumnarNetworkBuildError(
+            "PBF reader returned an edge with a missing endpoint.",
+            error_code="osm_incomplete_way_references",
+        )
+
+
+def _component_labels(
+    nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame
+) -> tuple[np.ndarray, np.ndarray]:
+    node_ids = nodes["id"].to_numpy(dtype=np.int64)
+    positions = pd.Series(np.arange(len(node_ids), dtype=np.int64), index=node_ids)
+    u = positions.reindex(edges["u"]).to_numpy(dtype=np.int64)
+    v = positions.reindex(edges["v"]).to_numpy(dtype=np.int64)
+    adjacency = coo_matrix(
+        (np.ones(len(u), dtype=np.uint8), (u, v)),
+        shape=(len(node_ids), len(node_ids)),
+    ).tocsr()
+    _, labels = connected_components(adjacency, directed=False)
+    return node_ids, labels
+
+
+def _filter_components(
+    nodes: gpd.GeoDataFrame,
+    edges: gpd.GeoDataFrame,
+    *,
+    largest_only: bool,
+    minimum_size: int | None = None,
+) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    if nodes.empty or edges.empty:
+        raise ColumnarNetworkBuildError(
+            "No routable network edges remain.",
+            error_code="osm_network_graph_empty",
+        )
+    node_ids, labels = _component_labels(nodes, edges)
+    sizes = np.bincount(labels)
+    if largest_only:
+        keep_label = int(np.argmax(sizes))
+        keep_mask = labels == keep_label
+    elif minimum_size is not None:
+        keep_mask = sizes[labels] >= minimum_size
+    else:
+        return nodes, edges
+    kept = set(node_ids[keep_mask].tolist())
+    if not kept:
+        raise ColumnarNetworkBuildError(
+            "Network component filtering removed every node.",
+            error_code="osm_network_graph_empty",
+        )
+    return (
+        nodes[nodes["id"].isin(kept)].reset_index(drop=True),
+        edges[edges["u"].isin(kept) & edges["v"].isin(kept)].reset_index(drop=True),
+    )
+
+
+def _truncate_polygon(
+    nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame, polygon: Any
+) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    kept_nodes = nodes[nodes.geometry.intersects(polygon)].reset_index(drop=True)
+    kept = set(kept_nodes["id"].tolist())
+    kept_edges = edges[edges["u"].isin(kept) & edges["v"].isin(kept)].reset_index(
+        drop=True
+    )
+    if kept_nodes.empty or kept_edges.empty:
+        raise ColumnarNetworkBuildError(
+            "No selected OSM network falls inside the analysis region.",
+            error_code="osm_network_graph_empty",
+        )
+    return kept_nodes, kept_edges
+
+
+def _canonicalize_edges(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    canonical = edges[["u", "v", "length", "geometry"]].copy()
+    tie = canonical.duplicated(["u", "v", "length"], keep=False)
+    canonical["_tie"] = ""
+    if tie.any():
+        canonical.loc[tie, "_tie"] = canonical.loc[tie].geometry.to_wkb(hex=True)
+    canonical = canonical.sort_values(
+        ["u", "v", "length", "_tie"], kind="stable"
+    ).reset_index(drop=True)
+    canonical["key"] = canonical.groupby(["u", "v"], sort=False).cumcount()
+    return gpd.GeoDataFrame(
+        canonical[["u", "v", "key", "length", "geometry"]],
+        geometry="geometry",
+        crs=edges.crs,
+    )
+
+
+def build_columnar_network(
+    *,
+    reader: OsmPbfNetworkReader,
+    pbf_path: Path,
+    region_polygon: Any,
+    guarded_polygon: Any,
+    read_spec: OsmNetworkReadSpec,
+    target_crs: str,
+    options: ColumnarNetworkOptions | None = None,
+) -> ColumnarNetworkResult:
+    options = options or ColumnarNetworkOptions()
+    raw = reader.read(
+        pbf_path=pbf_path,
+        guarded_polygon=guarded_polygon,
+        spec=read_spec,
+    )
+    nodes = raw.nodes
+    edges = raw.edges
+    read_stats = raw.stats
+    del raw
+    _validate_tables(nodes, edges)
+    stages = {"guarded_raw": NetworkStageCount(nodes=len(nodes), edges=len(edges))}
+
+    if not options.retain_all:
+        nodes, edges = _filter_components(nodes, edges, largest_only=True)
+    stages["guarded_component"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
+
+    if options.simplify:
+        try:
+            from pyrosm.graph_simplify import simplify_graph
+        except ImportError as exc:  # pragma: no cover - packaging gate catches this
+            raise ColumnarNetworkBuildError(
+                "The columnar network backend requires pyrosm 0.13 or newer.",
+                error_code="columnar_simplifier_unavailable",
+            ) from exc
+        nodes, edges = simplify_graph(nodes, edges)
+    stages["guarded_simplified"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
+    nodes, edges = _truncate_polygon(nodes, edges, region_polygon)
+    stages["final_truncated"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
+    if not options.retain_all:
+        nodes, edges = _filter_components(nodes, edges, largest_only=True)
+    if options.connection_threshold is not None:
+        nodes, edges = _filter_components(
+            nodes,
+            edges,
+            largest_only=False,
+            minimum_size=options.connection_threshold,
+        )
+    stages["final_component"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
+
+    gc.collect()
+
+    nodes = nodes.to_crs(target_crs)
+    edges = edges.to_crs(target_crs)
+    nodes = nodes.rename(columns={"id": "osmid"})
+    nodes["x"] = nodes.geometry.x
+    nodes["y"] = nodes.geometry.y
+    nodes = nodes[["osmid", "x", "y", "street_count", "geometry"]].sort_values("osmid")
+    edges = _canonicalize_edges(edges)
+    return ColumnarNetworkResult(
+        nodes=nodes.reset_index(drop=True),
+        edges=edges,
+        read_stats=read_stats,
+        stage_counts=stages,
+    )
+
+
+def semantic_network_tables_sha256(
+    nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame
+) -> str:
+    """Hash scientific content independently of incidental parallel-edge keys."""
+
+    digest = hashlib.sha256()
+    digest.update(b"network-v1\0nodes\0")
+    for row in nodes.sort_values("osmid").itertuples(index=False):
+        digest.update(str(row.osmid).encode())
+        digest.update(b"\0")
+        digest.update(struct.pack("!ddq", float(row.x), float(row.y), row.street_count))
+        geometry = row.geometry.wkb
+        digest.update(struct.pack("!Q", len(geometry)))
+        digest.update(geometry)
+    digest.update(b"\0edges\0")
+    canonical = _canonicalize_edges(edges)
+    for row in canonical.itertuples(index=False):
+        digest.update(str(row.u).encode())
+        digest.update(b"\0")
+        digest.update(str(row.v).encode())
+        digest.update(b"\0")
+        digest.update(struct.pack("!d", float(row.length)))
+        geometry = row.geometry.wkb
+        digest.update(struct.pack("!Q", len(geometry)))
+        digest.update(geometry)
+    return digest.hexdigest()
+
+
+def columnar_manifest(result: ColumnarNetworkResult) -> dict[str, Any]:
+    return {
+        "network_builder_version": COLUMNAR_NETWORK_BUILDER_VERSION,
+        "n_nodes": len(result.nodes),
+        "n_edges": len(result.edges),
+        "semantic_network_sha256": semantic_network_tables_sha256(
+            result.nodes, result.edges
+        ),
+        "read_stats": asdict(result.read_stats),
+        "stage_counts": {
+            name: asdict(count) for name, count in result.stage_counts.items()
+        },
+    }
+
+
+def validate_finite_network_tables(
+    nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame
+) -> None:
+    for label, frame in (("nodes", nodes), ("edges", edges)):
+        if len(frame) and not all(math.isfinite(value) for value in frame.total_bounds):
+            raise ColumnarNetworkBuildError(
+                f"Columnar network {label} contain non-finite coordinates.",
+                error_code="network_projection_invalid",
+            )
+
+
+__all__ = [
+    "COLUMNAR_NETWORK_BUILDER_VERSION",
+    "ColumnarNetworkBuildError",
+    "ColumnarNetworkOptions",
+    "ColumnarNetworkResult",
+    "NetworkStageCount",
+    "build_columnar_network",
+    "columnar_manifest",
+    "semantic_network_tables_sha256",
+    "validate_finite_network_tables",
+]

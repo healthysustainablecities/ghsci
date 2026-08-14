@@ -20,7 +20,11 @@ from ghsci.loaders.builtins._network_result import (
     load_network_graph,
     read_network_target_crs,
 )
-from ghsci.spatial.network_io import network_crs, write_network_parquet
+from ghsci.spatial.network_io import (
+    network_crs,
+    write_network_parquet,
+    write_network_tables_parquet,
+)
 
 
 def _graph(*, mixed: bool = False) -> nx.MultiDiGraph:
@@ -79,6 +83,32 @@ def test_write_is_geoarrow_and_byte_deterministic(tmp_path: Path) -> None:
     assert node_geo["columns"]["geometry"]["encoding"] == "point"
     assert edge_geo["columns"]["geometry"]["encoding"] == "linestring"
     # Same graph → identical bytes (stable content-address / idempotent landing).
+    assert (tmp_path / "n1.parquet").read_bytes() == (
+        tmp_path / "n2.parquet"
+    ).read_bytes()
+    assert (tmp_path / "e1.parquet").read_bytes() == (
+        tmp_path / "e2.parquet"
+    ).read_bytes()
+
+
+@pytest.mark.unit
+def test_columnar_table_writer_is_schema_bounded_and_deterministic(
+    tmp_path: Path,
+) -> None:
+    import osmnx as ox
+
+    nodes, edges = ox.graph_to_gdfs(_graph())
+    nodes = nodes.reset_index()[["osmid", "x", "y", "street_count", "geometry"]]
+    edges = edges.reset_index()[["u", "v", "key", "length", "geometry"]]
+    write_network_tables_parquet(
+        nodes, edges, tmp_path / "n1.parquet", tmp_path / "e1.parquet"
+    )
+    write_network_tables_parquet(
+        nodes.sample(frac=1),
+        edges.sample(frac=1),
+        tmp_path / "n2.parquet",
+        tmp_path / "e2.parquet",
+    )
     assert (tmp_path / "n1.parquet").read_bytes() == (
         tmp_path / "n2.parquet"
     ).read_bytes()

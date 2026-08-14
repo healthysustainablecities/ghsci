@@ -112,6 +112,35 @@ def write_network_parquet(graph: Any, nodes_path: Path, edges_path: Path) -> Non
     _write_geoparquet(edges_flat, edges_path)
 
 
+def write_network_tables_parquet(
+    nodes: Any, edges: Any, nodes_path: Path, edges_path: Path
+) -> None:
+    """Persist already-canonical network tables without constructing NetworkX.
+
+    This is the columnar counterpart to :func:`write_network_parquet`. It
+    accepts only the stable ``network_v1`` artifact columns and applies the same
+    finite-geometry and GeoArrow/WKB safeguards.
+    """
+
+    required_nodes = ["osmid", "x", "y", "street_count", "geometry"]
+    required_edges = ["u", "v", "key", "length", "geometry"]
+    missing_nodes = sorted(set(required_nodes) - set(nodes.columns))
+    missing_edges = sorted(set(required_edges) - set(edges.columns))
+    if missing_nodes or missing_edges:
+        raise ValueError(
+            "Network tables do not satisfy network_v1: "
+            f"missing node columns={missing_nodes}, edge columns={missing_edges}."
+        )
+    nodes_flat = nodes[required_nodes].sort_values("osmid").reset_index(drop=True)
+    edges_flat = (
+        edges[required_edges].sort_values(["u", "v", "key"]).reset_index(drop=True)
+    )
+    _assert_finite_geometry(nodes_flat, "nodes")
+    _assert_finite_geometry(edges_flat, "edges")
+    _write_geoparquet(nodes_flat, nodes_path)
+    _write_geoparquet(edges_flat, edges_path)
+
+
 def require_target_crs(attributes_json: dict[str, Any]) -> str:
     """The sentinel's ``target_crs``, or raise. The network is stored in its
     metric ``target_crs`` (NOT EPSG:4326 — see the sample_point CRS gotcha in
