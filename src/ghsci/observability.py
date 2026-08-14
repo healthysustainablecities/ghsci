@@ -71,6 +71,15 @@ STRUCTURED_LOG_FIELDS: tuple[str, ...] = (
     "out_of_bounds_count",
     "input_bytes",
     "output_bytes",
+    "network_builder",
+    "network_builder_used",
+    "fallback_used",
+    "error_code",
+    "edge_count",
+    "node_count",
+    "peak_rss_bytes",
+    "spill_bytes",
+    "stage_seconds",
 )
 
 # ``default=None`` not ``{}``: a mutable ContextVar default is shared across all

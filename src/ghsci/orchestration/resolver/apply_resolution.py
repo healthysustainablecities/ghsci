@@ -373,6 +373,10 @@ def _shape_osm_chain(
         "apply_osmnx_simplify": sn.simplify,
         "retain_all": sn.retain_all,
         "connection_threshold": sn.connection_threshold,
+        "builder_backend": sn.builder_backend,
+        "fallback_to_legacy_on_compatibility_error": (
+            sn.fallback_to_legacy_on_compatibility_error
+        ),
     }
 
     # ---- Accessibility chain (SamplePoint/Poi/OpenSpace) ----------

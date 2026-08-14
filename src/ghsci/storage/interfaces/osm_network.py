@@ -33,6 +33,7 @@ class OsmNetworkReadStats:
     guarded_nodes: int
     forward_segments: int
     directed_segments: int
+    spill_bytes: int = 0
 
 
 @dataclass(slots=True)

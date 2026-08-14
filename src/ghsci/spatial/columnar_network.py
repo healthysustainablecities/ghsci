@@ -10,7 +10,10 @@ from __future__ import annotations
 import gc
 import hashlib
 import math
+import resource
 import struct
+import sys
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -21,13 +24,12 @@ import pandas as pd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from ghsci.spatial.network_versions import COLUMNAR_NETWORK_BUILDER_VERSION
 from ghsci.storage.interfaces.osm_network import (
     OsmNetworkReadSpec,
     OsmNetworkReadStats,
     OsmPbfNetworkReader,
 )
-
-COLUMNAR_NETWORK_BUILDER_VERSION = "columnar-network-v1"
 
 
 class ColumnarNetworkBuildError(ValueError):
@@ -59,6 +61,13 @@ class ColumnarNetworkResult:
     edges: gpd.GeoDataFrame
     read_stats: OsmNetworkReadStats
     stage_counts: dict[str, NetworkStageCount]
+    stage_seconds: dict[str, float]
+    peak_rss_bytes: int
+
+
+def process_peak_rss_bytes() -> int:
+    peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    return peak if sys.platform == "darwin" else peak * 1024
 
 
 def _validate_tables(nodes: Any, edges: Any) -> None:
@@ -189,20 +198,30 @@ def build_columnar_network(
     options: ColumnarNetworkOptions | None = None,
 ) -> ColumnarNetworkResult:
     options = options or ColumnarNetworkOptions()
+    stage_seconds: dict[str, float] = {}
+    build_started = time.perf_counter()
+    stage_started = build_started
     raw = reader.read(
         pbf_path=pbf_path,
         guarded_polygon=guarded_polygon,
         spec=read_spec,
     )
+    stage_seconds["pbf_read"] = time.perf_counter() - stage_started
     nodes = raw.nodes
     edges = raw.edges
     read_stats = raw.stats
     del raw
+    stage_started = time.perf_counter()
     _validate_tables(nodes, edges)
+    stage_seconds["validate"] = time.perf_counter() - stage_started
     stages = {"guarded_raw": NetworkStageCount(nodes=len(nodes), edges=len(edges))}
 
     if not options.retain_all:
+        stage_started = time.perf_counter()
         nodes, edges = _filter_components(nodes, edges, largest_only=True)
+        stage_seconds["guarded_component"] = time.perf_counter() - stage_started
+    else:
+        stage_seconds["guarded_component"] = 0.0
     stages["guarded_component"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
 
     if options.simplify:
@@ -213,10 +232,17 @@ def build_columnar_network(
                 "The columnar network backend requires pyrosm 0.13 or newer.",
                 error_code="columnar_simplifier_unavailable",
             ) from exc
+        stage_started = time.perf_counter()
         nodes, edges = simplify_graph(nodes, edges)
+        stage_seconds["simplify"] = time.perf_counter() - stage_started
+    else:
+        stage_seconds["simplify"] = 0.0
     stages["guarded_simplified"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
+    stage_started = time.perf_counter()
     nodes, edges = _truncate_polygon(nodes, edges, region_polygon)
+    stage_seconds["truncate"] = time.perf_counter() - stage_started
     stages["final_truncated"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
+    stage_started = time.perf_counter()
     if not options.retain_all:
         nodes, edges = _filter_components(nodes, edges, largest_only=True)
     if options.connection_threshold is not None:
@@ -226,22 +252,31 @@ def build_columnar_network(
             largest_only=False,
             minimum_size=options.connection_threshold,
         )
+    stage_seconds["final_component"] = time.perf_counter() - stage_started
     stages["final_component"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
 
     gc.collect()
 
+    stage_started = time.perf_counter()
     nodes = nodes.to_crs(target_crs)
     edges = edges.to_crs(target_crs)
+    stage_seconds["project"] = time.perf_counter() - stage_started
+    stage_started = time.perf_counter()
     nodes = nodes.rename(columns={"id": "osmid"})
     nodes["x"] = nodes.geometry.x
     nodes["y"] = nodes.geometry.y
     nodes = nodes[["osmid", "x", "y", "street_count", "geometry"]].sort_values("osmid")
     edges = _canonicalize_edges(edges)
+    validate_finite_network_tables(nodes, edges)
+    stage_seconds["canonicalize"] = time.perf_counter() - stage_started
+    stage_seconds["total"] = time.perf_counter() - build_started
     return ColumnarNetworkResult(
         nodes=nodes.reset_index(drop=True),
         edges=edges,
         read_stats=read_stats,
         stage_counts=stages,
+        stage_seconds=stage_seconds,
+        peak_rss_bytes=process_peak_rss_bytes(),
     )
 
 
@@ -285,6 +320,8 @@ def columnar_manifest(result: ColumnarNetworkResult) -> dict[str, Any]:
         "stage_counts": {
             name: asdict(count) for name, count in result.stage_counts.items()
         },
+        "stage_seconds": dict(sorted(result.stage_seconds.items())),
+        "peak_rss_bytes": result.peak_rss_bytes,
     }
 
 
@@ -307,6 +344,7 @@ __all__ = [
     "NetworkStageCount",
     "build_columnar_network",
     "columnar_manifest",
+    "process_peak_rss_bytes",
     "semantic_network_tables_sha256",
     "validate_finite_network_tables",
 ]
