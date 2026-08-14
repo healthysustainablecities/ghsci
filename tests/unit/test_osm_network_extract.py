@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import osmium
 import pytest
 
@@ -226,3 +228,215 @@ def test_network_loader_builds_canonical_osmnx_graph_from_pbf(tmp_path: Path) ->
     assert all("street_count" in data for _, data in graph.nodes(data=True))
     assert manifest.selected_ways == 2
     assert len(semantic_graph_sha256(graph)) == 64
+
+
+@pytest.mark.unit
+def test_columnar_matches_legacy_for_high_latitude_directed_topology(
+    tmp_path: Path,
+) -> None:
+    """Synthetic Tromsø-like geometry exercises projection and drive direction.
+
+    This is adversarial coverage, not a substitute for the real high-latitude
+    city fixture required by the rollout matrix.
+    """
+    import geopandas as gpd
+    import shapely.geometry as sg
+
+    from ghsci.loaders.builtins.network import (
+        NetworkLoader,
+        NetworkLoaderParams,
+        _guard_polygon,
+    )
+    from ghsci.loaders.builtins.osm_network_extract import PbfMetadata
+    from ghsci.spatial.columnar_network import semantic_network_tables_sha256
+    from ghsci.spatial.network_io import (
+        write_network_parquet,
+        write_network_tables_parquet,
+    )
+
+    source = tmp_path / "high-latitude.osm.pbf"
+    _write_pbf(
+        source,
+        nodes=[
+            (1, 18.9000, 69.6400),
+            (2, 18.9010, 69.6400),
+            (3, 18.9010, 69.6410),
+            (4, 18.9000, 69.6410),
+            (5, 18.9020, 69.6400),
+            (6, 18.9015, 69.6415),
+            (7, 18.9005, 69.6415),
+        ],
+        ways=[
+            (
+                10,
+                [1, 2, 3, 4, 1],
+                {"highway": "residential", "oneway": "yes"},
+            ),
+            (11, [1, 2], {"highway": "residential", "oneway": "-1"}),
+            (12, [2, 5], {"highway": "residential"}),
+            (
+                13,
+                [3, 6, 7, 3],
+                {"highway": "residential", "junction": "roundabout"},
+            ),
+        ],
+    )
+    region = sg.box(18.8990, 69.6390, 18.9030, 69.6430)
+    params = NetworkLoaderParams(
+        feature_type_id="00000000-0000-0000-0000-000000000001",
+        profile="driving",
+        target_crs="EPSG:32634",
+    )
+    loader = NetworkLoader()
+    guard = _guard_polygon(region)
+    min_x, min_y, max_x, max_y = guard.bounds
+    required_bounds = (float(min_x), float(min_y), float(max_x), float(max_y))
+    legacy, _ = loader._build_graph(  # noqa: SLF001
+        pbf_path=source,
+        region_polygon=region,
+        params=params,
+        target_crs="EPSG:32634",
+        work_dir=tmp_path / "legacy-work",
+        required_bounds=required_bounds,
+        source_metadata=PbfMetadata(bounds=required_bounds, replication_timestamp=None),
+    )
+    columnar = loader._build_columnar(  # noqa: SLF001
+        pbf_path=source,
+        region_polygon=region,
+        guarded_polygon=guard,
+        params=params.model_copy(update={"builder_backend": "columnar_v1"}),
+        target_crs="EPSG:32634",
+        work_dir=tmp_path / "columnar-work",
+    )
+    write_network_parquet(
+        legacy, tmp_path / "legacy-nodes.parquet", tmp_path / "legacy-edges.parquet"
+    )
+    write_network_tables_parquet(
+        columnar.nodes,
+        columnar.edges,
+        tmp_path / "columnar-nodes.parquet",
+        tmp_path / "columnar-edges.parquet",
+    )
+    legacy_nodes = gpd.read_parquet(tmp_path / "legacy-nodes.parquet")
+    legacy_edges = gpd.read_parquet(tmp_path / "legacy-edges.parquet")
+
+    assert len(columnar.nodes) == len(legacy_nodes)
+    assert len(columnar.edges) == len(legacy_edges)
+    candidate_nodes = columnar.nodes.sort_values("osmid").reset_index(drop=True)
+    oracle_nodes = legacy_nodes.sort_values("osmid").reset_index(drop=True)
+    assert candidate_nodes.osmid.tolist() == oracle_nodes.osmid.tolist()
+    assert np.array_equal(candidate_nodes.street_count, oracle_nodes.street_count)
+    assert np.array_equal(
+        candidate_nodes.geometry.to_wkb(), oracle_nodes.geometry.to_wkb()
+    )
+    candidate_endpoints = Counter(
+        (int(row.u), int(row.v), float(row.length))
+        for row in columnar.edges.itertuples()
+    )
+    oracle_endpoints = Counter(
+        (int(row.u), int(row.v), float(row.length)) for row in legacy_edges.itertuples()
+    )
+    assert candidate_endpoints == oracle_endpoints
+    candidate_edges = Counter(
+        (int(row.u), int(row.v), float(row.length), row.geometry.wkb)
+        for row in columnar.edges.itertuples()
+    )
+    oracle_edges = Counter(
+        (int(row.u), int(row.v), float(row.length), row.geometry.wkb)
+        for row in legacy_edges.itertuples()
+    )
+    assert candidate_edges == oracle_edges
+    assert semantic_network_tables_sha256(
+        columnar.nodes, columnar.edges
+    ) == semantic_network_tables_sha256(legacy_nodes, legacy_edges)
+
+
+@pytest.mark.unit
+def test_columnar_recomputes_street_count_after_guarded_simplification(
+    tmp_path: Path,
+) -> None:
+    """A removed degree-two node must not leave a raw-graph street count."""
+    import geopandas as gpd
+    import shapely.geometry as sg
+
+    from ghsci.loaders.builtins.network import (
+        NetworkLoader,
+        NetworkLoaderParams,
+        _guard_polygon,
+    )
+    from ghsci.loaders.builtins.osm_network_extract import PbfMetadata
+    from ghsci.spatial.network_io import write_network_parquet
+
+    source = tmp_path / "directed-simplification.osm.pbf"
+    _write_pbf(
+        source,
+        nodes=[
+            (1, 7.0000, 45.0000),
+            (2, 7.0010, 45.0000),
+            (3, 7.0020, 45.0000),
+            (4, 7.0010, 45.0010),
+        ],
+        ways=[
+            (10, [1, 2, 3], {"highway": "residential", "oneway": "yes"}),
+            (11, [4, 2], {"highway": "residential", "oneway": "yes"}),
+            (12, [2, 4], {"highway": "residential", "oneway": "yes"}),
+        ],
+    )
+    region = sg.box(6.9990, 44.9990, 7.0030, 45.0020)
+    params = NetworkLoaderParams(
+        feature_type_id="00000000-0000-0000-0000-000000000001",
+        profile="driving",
+        target_crs="EPSG:32632",
+    )
+    loader = NetworkLoader()
+    guard = _guard_polygon(region)
+    required_bounds = tuple(float(value) for value in guard.bounds)
+    legacy, _ = loader._build_graph(  # noqa: SLF001
+        pbf_path=source,
+        region_polygon=region,
+        params=params,
+        target_crs="EPSG:32632",
+        work_dir=tmp_path / "legacy-work",
+        required_bounds=required_bounds,
+        source_metadata=PbfMetadata(bounds=required_bounds, replication_timestamp=None),
+    )
+    candidate = loader._build_columnar(  # noqa: SLF001
+        pbf_path=source,
+        region_polygon=region,
+        guarded_polygon=guard,
+        params=params.model_copy(update={"builder_backend": "columnar_v1"}),
+        target_crs="EPSG:32632",
+        work_dir=tmp_path / "columnar-work",
+    )
+    write_network_parquet(
+        legacy, tmp_path / "legacy-nodes.parquet", tmp_path / "legacy-edges.parquet"
+    )
+    legacy_nodes = gpd.read_parquet(tmp_path / "legacy-nodes.parquet")
+    expected = legacy_nodes.set_index("osmid")["street_count"].sort_index()
+    actual = candidate.nodes.set_index("osmid")["street_count"].sort_index()
+    assert actual.to_dict() == expected.to_dict()
+
+
+@pytest.mark.unit
+def test_columnar_street_count_collapses_parallel_directed_self_loops() -> None:
+    import geopandas as gpd
+    import shapely.geometry as sg
+
+    from ghsci.spatial.columnar_network import _street_counts_from_directed_edges
+
+    edges = gpd.GeoDataFrame(
+        {
+            "u": [1, 1, 1],
+            "v": [1, 1, 2],
+        },
+        geometry=[
+            sg.LineString([(0, 0), (1, 1), (0, 0)]),
+            sg.LineString([(0, 0), (-1, 1), (0, 0)]),
+            sg.LineString([(0, 0), (2, 0)]),
+        ],
+        crs="EPSG:4326",
+    )
+
+    # OSMnx's keyless self-loop set contributes two incidences, plus the
+    # ordinary edge: three streets at node 1 and one at node 2.
+    assert _street_counts_from_directed_edges(edges).to_dict() == {1: 3, 2: 1}

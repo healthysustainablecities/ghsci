@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "required_classifications": [
+    "small",
+    "medium",
+    "large",
+    "coastal",
+    "multipolygon",
+    "dense_parallel",
+    "real_high_latitude"
+  ],
+  "required_profiles": [
+    "ghsci_pedestrian",
+    "walking",
+    "cycling",
+    "driving"
+  ],
+  "fixtures": [
+    {
+      "id": "replace-with-sha-pinned-city",
+      "classifications": ["small"],
+      "pbf": "../data/path/to/prepared.osm.pbf",
+      "pbf_sha256": "replace-with-64-character-sha256",
+      "region": "../data/path/to/region.geojson",
+      "region_sha256": "replace-with-64-character-sha256",
+      "target_crs": "EPSG:32632",
+      "profile": "ghsci_pedestrian",
+      "minimum_p95_speedup": 2.0,
+      "max_peak_rss_bytes": 3221225472,
+      "max_spill_bytes": 2147483648
+    }
+  ]
+}
