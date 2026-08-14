@@ -94,9 +94,18 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
         ) as spill_dir:
             connection = duckdb.connect()
             try:
-                connection.execute(f"SET memory_limit = '{self._memory_limit_mib} MiB'")
-                connection.execute("SET temp_directory = ?", [spill_dir])
-                connection.execute("LOAD spatial")
+                try:
+                    connection.execute(
+                        f"SET memory_limit = '{self._memory_limit_mib} MiB'"
+                    )
+                    connection.execute("SET temp_directory = ?", [spill_dir])
+                    connection.execute("LOAD spatial")
+                except (duckdb.IOException, duckdb.CatalogException) as exc:
+                    raise OsmPbfNetworkReadError(
+                        "DuckDB spatial support is unavailable for the columnar "
+                        "network builder.",
+                        error_code="columnar_backend_unavailable",
+                    ) from exc
                 try:
                     connection.execute(
                         "CREATE TEMP TABLE raw_osm AS SELECT * FROM ST_ReadOSM(?)",
@@ -260,6 +269,16 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
                         (SELECT count(*) FROM forward_edges)
                     """
                 ).fetchone()
+                spill_bytes = sum(
+                    path.stat().st_size
+                    for path in Path(spill_dir).rglob("*")
+                    if path.is_file()
+                )
+            except duckdb.OutOfMemoryException as exc:
+                raise OsmPbfNetworkReadError(
+                    "Columnar network extraction exceeded its DuckDB memory limit.",
+                    error_code="columnar_resource_exhausted",
+                ) from exc
             finally:
                 connection.close()
 
@@ -293,6 +312,7 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
             guarded_nodes=int(counts[3]),
             forward_segments=int(counts[4]),
             directed_segments=len(edges),
+            spill_bytes=spill_bytes,
         )
         return RawDirectedNetwork(nodes=nodes, edges=edges, stats=stats)
 

@@ -95,6 +95,19 @@ def test_core_selects_largest_component_and_counts_guarded_streets() -> None:
     assert result.nodes.crs.to_string() == "EPSG:3857"
     assert result.stage_counts["guarded_raw"].nodes == 5
     assert result.stage_counts["final_component"].nodes == 3
+    assert set(result.stage_seconds) == {
+        "pbf_read",
+        "validate",
+        "guarded_component",
+        "simplify",
+        "truncate",
+        "final_component",
+        "project",
+        "canonicalize",
+        "total",
+    }
+    assert result.stage_seconds["total"] >= 0
+    assert result.peak_rss_bytes > 0
 
 
 @pytest.mark.unit

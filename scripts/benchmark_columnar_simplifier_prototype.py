@@ -115,6 +115,9 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         "semantic_network_sha256": semantic_network_tables_sha256(
             result.nodes, result.edges
         ),
+        "stage_seconds": dict(sorted(result.stage_seconds.items())),
+        "spill_bytes": result.read_stats.spill_bytes,
+        "core_peak_rss_bytes": result.peak_rss_bytes,
         "artifact_bytes": artifact_bytes,
         "wall_seconds": wall_seconds,
         "max_rss_mib": max_rss_mib,

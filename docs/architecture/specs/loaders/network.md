@@ -10,7 +10,7 @@ produces_feature_types: [network]
 produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: NetworkLoaderParams
-parameters_fields: [apply_osmnx_simplify, connection_threshold, feature_type_id, profile, region_record_ref, retain_all, target_crs]
+parameters_fields: [apply_osmnx_simplify, builder_backend, connection_threshold, fallback_to_legacy_on_compatibility_error, feature_type_id, profile, region_record_ref, retain_all, target_crs]
 expectation_set: NetworkExpectations
 expectation_fields: [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships]
 ---
@@ -20,7 +20,7 @@ expectation_fields: [expected_min_edges, expected_min_features, expected_min_nod
 ## Purpose and architecture
 
 `NetworkLoader` builds GHSCI's routable graph from the validated prepared PBF
-published by `OsmLoader`. There is one production path:
+published by `OsmLoader`. The deployment-safe default path is:
 
 ```text
 uploaded or auto-downloaded PBF
@@ -32,12 +32,12 @@ uploaded or auto-downloaded PBF
   → GeoParquet nodes + edges
 ```
 
-The PBF owns source identity, snapshot provenance, and offline reproducibility.
-OSMnx owns graph construction, directionality, simplification, truncation, street
-counts, and projection. The application never queries Overpass while building a
-network and has no alternative Pyrosm graph backend. This prevents two reader
-implementations from drifting while retaining the OSMnx normalization relied on
-by GHSCI indicators.
+The opt-in `columnar_v1` path performs one bounded DuckDB PBF scan, sparse
+component selection, compiled graph-free simplification, truncation, street
+counts, projection, and direct GeoParquet publication. It has been certified for
+exact scientific equivalence on Rome but remains opt-in pending the
+representative-city gate. The PBF owns source identity, snapshot provenance, and
+offline reproducibility. Neither path queries Overpass.
 
 The graph is stored as GeoArrow-encoded GeoParquet (`nodes.parquet` and
 `edges.parquet`) plus `meta.json`. A single curated `network` feature points to
@@ -75,14 +75,19 @@ is absent, malformed, or insufficient.
 | `connection_threshold` | `PositiveInt \| null` | `null` | Remove weak components smaller than this many nodes. |
 | `target_crs` | `str \| null` | `null` | Resolver-selected metric CRS; inferred when omitted. |
 | `apply_osmnx_simplify` | `bool` | `true` | Apply OSMnx topological simplification. |
+| `builder_backend` | `legacy_osmnx_xml \| columnar_v1` | `legacy_osmnx_xml` | Explicit construction backend. |
+| `fallback_to_legacy_on_compatibility_error` | `bool` | `false` | Retry legacy only for classified missing-runtime compatibility failures. |
 
-Reader selection, Overpass dates/freshness, and reader-specific filter overrides
-are intentionally not parameters. Source freshness belongs to the OSM PBF source,
-not to graph construction.
+Source freshness belongs to the OSM PBF source, not to graph construction.
+Fallback is never permitted for corrupt/incomplete data, empty topology,
+projection/parity failure, or resource exhaustion. Manifests record requested and
+used backends, fallback status, scientific identity, per-stage timings, RSS, and
+spill bytes.
 
 ## Extraction correctness and performance
 
-`osm_network_extract.py` uses three streaming passes over the prepared PBF:
+The legacy `osm_network_extract.py` path uses three streaming passes over the
+prepared PBF:
 
 1. collect node IDs inside the guarded acquisition bbox;
 2. select profile-matching ways touching any collected node and collect every
@@ -102,6 +107,11 @@ by QuackOSM and every network rebuild instead of rescanning the regional PBF.
 Profiles in `network_profiles.py` are the single source of truth. Each has a
 versioned predicate, directionality, and explicit useful node/way tags. The
 equivalent Overpass filter is generated only for parity tooling.
+
+The columnar path performs one `ST_ReadOSM` scan into a bounded temporary
+DuckDB, validates complete references, and transfers only minimal topology to
+Python. DuckDB is capped at 768 MiB and spills only into an isolated per-build
+directory that is removed after the build.
 
 ## OSMnx operation order
 
@@ -130,13 +140,14 @@ The artifact fingerprint includes:
 - input fingerprint and exact AOI WKB;
 - all validated parameters and the full versioned profile;
 - target CRS;
-- extractor, builder, and installed OSMnx versions.
+- extractor, loader, both builder, and installed OSMnx versions.
 
 The full SHA-256 is used as the artifact directory name. Publication is staged
 and atomically promoted. `force_refresh` rebuilds the same identity safely.
 `meta.json` records raw and prepared PBF hashes, the prepared-asset contract,
 PBF bounds/timestamp, profile/filter hashes, selected counts, OSMnx version, a
-deterministic semantic graph SHA, artifact SHA, CRS, and node/edge counts.
+deterministic semantic identity, requested/used backend and fallback status,
+artifact SHA, CRS, node/edge counts, stage timings, peak RSS, and spill bytes.
 
 ## Failures
 

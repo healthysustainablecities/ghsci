@@ -1,27 +1,31 @@
-"""Build the canonical GHSCI routable network from a raw OSM PBF.
+"""Build the canonical GHSCI routable network from a prepared OSM PBF.
 
-The PBF owns source identity and offline reproducibility. OSMnx owns graph
-semantics. There is deliberately one production path: a validated,
-reference-complete, profile-filtered OSM XML extract is passed through OSMnx's
-public ``graph_from_xml`` API, then processed in ``graph_from_polygon`` order.
+The deployment-safe default remains the reference-complete OSMnx/XML builder.
+The opt-in ``columnar_v1`` builder preserves its scientific operation order
+without allocating XML or a NetworkX graph during construction.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
+import resource
+import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, Literal, Self, cast
 from uuid import UUID
 
 import networkx as nx
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, PositiveInt
+from pydantic import BaseModel, ConfigDict, PositiveInt, model_validator
 
 from ghsci.domain import NetworkProfile
 from ghsci.loaders._fingerprint import stream_file_into
@@ -45,11 +49,22 @@ from ghsci.loaders.builtins.osm_network_extract import (
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
+from ghsci.spatial.network_versions import COLUMNAR_NETWORK_BUILDER_VERSION
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
+if TYPE_CHECKING:
+    from ghsci.spatial.columnar_network import ColumnarNetworkResult
+
 NETWORK_BUILDER_VERSION = "prepared-pbf-osmnx-v3"
+NETWORK_LOADER_VERSION = "feature-flagged-network-v4"
 _OSMNX_SETTINGS_LOCK = threading.Lock()
+_log = logging.getLogger(__name__)
+
+NetworkBuilderBackend = Literal["legacy_osmnx_xml", "columnar_v1"]
+_COLUMNAR_COMPATIBILITY_FAILURES = frozenset(
+    {"columnar_backend_unavailable", "columnar_simplifier_unavailable"}
+)
 
 
 class NetworkLoaderParams(BaseModel):
@@ -64,6 +79,20 @@ class NetworkLoaderParams(BaseModel):
     connection_threshold: PositiveInt | None = None
     target_crs: str | None = None
     apply_osmnx_simplify: bool = True
+    builder_backend: NetworkBuilderBackend = "legacy_osmnx_xml"
+    fallback_to_legacy_on_compatibility_error: bool = False
+
+    @model_validator(mode="after")
+    def _fallback_requires_columnar(self) -> Self:
+        if (
+            self.fallback_to_legacy_on_compatibility_error
+            and self.builder_backend != "columnar_v1"
+        ):
+            raise ValueError(
+                "fallback_to_legacy_on_compatibility_error requires "
+                "builder_backend='columnar_v1'"
+            )
+        return self
 
 
 class NetworkExpectations(ExpectationSet):
@@ -119,6 +148,11 @@ def semantic_graph_sha256(graph: nx.MultiDiGraph[Any, Any]) -> str:
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _process_peak_rss_bytes() -> int:
+    peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    return peak if sys.platform == "darwin" else peak * 1024
 
 
 @contextmanager
@@ -290,8 +324,12 @@ class NetworkLoader:
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
         from ghsci.loaders import _artifact_cache as ac
+        from ghsci.performance import current_task_performance
         from ghsci.roi._geometry import resolve_metric_crs
-        from ghsci.spatial.network_io import write_network_parquet
+        from ghsci.spatial.network_io import (
+            write_network_parquet,
+            write_network_tables_parquet,
+        )
         from ghsci.storage.errors import ExpectationSuiteFailed
 
         params = NetworkLoaderParams.model_validate(ctx.params)
@@ -342,16 +380,72 @@ class NetworkLoader:
         input_pbf_sha256 = prepared_osm.content_sha256
 
         def _build(staging: Path) -> None:
+            recorder = current_task_performance()
+            if recorder is not None:
+                recorder.sample_memory("network_start")
+            requested_backend = params.builder_backend
+            used_backend: NetworkBuilderBackend = requested_backend
+            fallback_used = False
+            fallback_error_code: str | None = None
+            graph: nx.MultiDiGraph[Any, Any] | None = None
+            columnar_result: ColumnarNetworkResult | None = None
+            extraction_manifest: NetworkExtractionManifest | None = None
+            extraction_payload: dict[str, Any] | None = None
+            backend_started = time.perf_counter()
+            legacy_build_seconds = 0.0
             try:
-                graph, extraction = self._build_graph(
-                    pbf_path=pbf_path,
-                    region_polygon=region_polygon,
-                    params=params,
-                    target_crs=target_crs,
-                    work_dir=ctx.work_dir / "network",
-                    required_bounds=required_bounds,
-                    source_metadata=source_metadata,
-                )
+                if requested_backend == "columnar_v1":
+                    try:
+                        columnar_result = self._build_columnar(
+                            pbf_path=pbf_path,
+                            region_polygon=region_polygon,
+                            guarded_polygon=guarded_polygon,
+                            params=params,
+                            target_crs=target_crs,
+                            work_dir=ctx.work_dir / "network-columnar",
+                        )
+                    except NetworkExtractionError as exc:
+                        if not (
+                            params.fallback_to_legacy_on_compatibility_error
+                            and exc.error_code in _COLUMNAR_COMPATIBILITY_FAILURES
+                        ):
+                            raise
+                        fallback_used = True
+                        fallback_error_code = exc.error_code
+                        used_backend = "legacy_osmnx_xml"
+                        _log.warning(
+                            "Columnar network builder is incompatible; using the "
+                            "explicitly enabled legacy fallback",
+                            extra={
+                                "event": "network_builder_fallback",
+                                "component": "loaders",
+                                "loader_role": "network",
+                                "network_builder": requested_backend,
+                                "network_builder_used": used_backend,
+                                "fallback_used": True,
+                                "error_code": exc.error_code,
+                            },
+                        )
+                if used_backend == "legacy_osmnx_xml":
+                    graph, extraction = self._build_graph(
+                        pbf_path=pbf_path,
+                        region_polygon=region_polygon,
+                        params=params,
+                        target_crs=target_crs,
+                        work_dir=ctx.work_dir / "network",
+                        required_bounds=required_bounds,
+                        source_metadata=source_metadata,
+                    )
+                    legacy_build_seconds = time.perf_counter() - backend_started
+                    extraction_manifest = extraction
+                else:
+                    assert columnar_result is not None
+                    extraction_payload = {
+                        "extractor_version": "duckdb-st-readosm-v1",
+                        "source_passes": 1,
+                        "xml_bytes": 0,
+                        **asdict(columnar_result.read_stats),
+                    }
             except NetworkExtractionError as exc:
                 raise ExpectationSuiteFailed(
                     f"NetworkLoader: {exc}",
@@ -362,8 +456,13 @@ class NetworkLoader:
                     },
                 ) from exc
 
-            built_nodes = graph.number_of_nodes()
-            built_edges = graph.number_of_edges()
+            if columnar_result is not None and used_backend == "columnar_v1":
+                built_nodes = len(columnar_result.nodes)
+                built_edges = len(columnar_result.edges)
+            else:
+                assert graph is not None
+                built_nodes = graph.number_of_nodes()
+                built_edges = graph.number_of_edges()
             if (
                 built_nodes < expectations.expected_min_nodes
                 or built_edges < expectations.expected_min_edges
@@ -381,14 +480,70 @@ class NetworkLoader:
                     },
                 )
 
+            if used_backend == "legacy_osmnx_xml":
+                assert extraction_manifest is not None
+                extraction_payload = extraction_manifest.to_dict()
+            assert extraction_payload is not None
+
             nodes_path = staging / "nodes.parquet"
             edges_path = staging / "edges.parquet"
-            write_network_parquet(graph, nodes_path, edges_path)
+            serialize_started = time.perf_counter()
+            if columnar_result is not None and used_backend == "columnar_v1":
+                from ghsci.spatial.columnar_network import columnar_manifest
+
+                write_network_tables_parquet(
+                    columnar_result.nodes,
+                    columnar_result.edges,
+                    nodes_path,
+                    edges_path,
+                )
+                columnar_metadata = columnar_manifest(columnar_result)
+                scientific_identity = {
+                    "semantic_network_sha256": columnar_metadata[
+                        "semantic_network_sha256"
+                    ]
+                }
+                builder_version = COLUMNAR_NETWORK_BUILDER_VERSION
+                stage_seconds = dict(sorted(columnar_result.stage_seconds.items()))
+                core_total = stage_seconds.pop("total")
+                peak_rss_bytes = max(
+                    columnar_result.peak_rss_bytes, _process_peak_rss_bytes()
+                )
+                spill_bytes = columnar_result.read_stats.spill_bytes
+            else:
+                assert graph is not None
+                write_network_parquet(graph, nodes_path, edges_path)
+                scientific_identity = {
+                    "semantic_graph_sha256": semantic_graph_sha256(graph)
+                }
+                builder_version = NETWORK_BUILDER_VERSION
+                stage_seconds = {"legacy_build": legacy_build_seconds}
+                core_total = legacy_build_seconds
+                peak_rss_bytes = _process_peak_rss_bytes()
+                spill_bytes = 0
+            stage_seconds["serialize_and_hash"] = (
+                time.perf_counter() - serialize_started
+            )
+            checksum_started = time.perf_counter()
             artifact_digest = hashlib.sha256()
             for part in (nodes_path, edges_path):
                 stream_file_into(artifact_digest, part)
+            stage_seconds["artifact_checksum"] = time.perf_counter() - checksum_started
+            stage_seconds["total"] = (
+                core_total
+                + stage_seconds["serialize_and_hash"]
+                + stage_seconds["artifact_checksum"]
+            )
+            if recorder is not None:
+                for name, seconds in stage_seconds.items():
+                    if name != "total":
+                        recorder.add_phase(f"network.{name}", seconds)
             manifest = {
-                "network_builder_version": NETWORK_BUILDER_VERSION,
+                "network_builder_version": builder_version,
+                "network_builder_backend_requested": requested_backend,
+                "network_builder_backend_used": used_backend,
+                "network_builder_fallback_used": fallback_used,
+                "network_builder_fallback_error_code": fallback_error_code,
                 "network_contract": "network_v1",
                 "osmnx_version": osmnx_version,
                 "source_pbf_sha256": source_sha256,
@@ -399,11 +554,37 @@ class NetworkLoader:
                 "target_crs": target_crs,
                 "n_nodes": built_nodes,
                 "n_edges": built_edges,
-                "semantic_graph_sha256": semantic_graph_sha256(graph),
+                **scientific_identity,
                 "artifact_sha256": artifact_digest.hexdigest(),
-                "extraction": extraction.to_dict(),
+                "extraction": extraction_payload,
+                "performance": {
+                    "stage_seconds": stage_seconds,
+                    "peak_rss_bytes": peak_rss_bytes,
+                    "spill_bytes": spill_bytes,
+                },
             }
             (staging / "meta.json").write_text(json.dumps(manifest, indent=2))
+            if recorder is not None:
+                recorder.sample_memory("network_end")
+                recorder.increment("network_nodes", built_nodes)
+                recorder.increment("network_edges", built_edges)
+                recorder.increment("network_fallbacks", int(fallback_used))
+            _log.info(
+                "Street-network artifact built",
+                extra={
+                    "event": "network_builder_complete",
+                    "component": "loaders",
+                    "loader_role": "network",
+                    "network_builder": requested_backend,
+                    "network_builder_used": used_backend,
+                    "fallback_used": fallback_used,
+                    "node_count": built_nodes,
+                    "edge_count": built_edges,
+                    "peak_rss_bytes": peak_rss_bytes,
+                    "spill_bytes": spill_bytes,
+                    "stage_seconds": stage_seconds,
+                },
+            )
 
         key = ac.fingerprint(
             ctx.input_fingerprint,
@@ -414,6 +595,8 @@ class NetworkLoader:
             profile.model_dump(mode="json"),
             NETWORK_EXTRACTOR_VERSION,
             NETWORK_BUILDER_VERSION,
+            COLUMNAR_NETWORK_BUILDER_VERSION,
+            NETWORK_LOADER_VERSION,
             osmnx_version,
         )
         cached = ac.get_or_build_cached(
@@ -424,13 +607,14 @@ class NetworkLoader:
             artifact_key=key,
             artifact_kind="street_network_graph",
             producer="ghsci.loaders.network",
-            producer_version=NETWORK_BUILDER_VERSION,
+            producer_version=NETWORK_LOADER_VERSION,
             input_manifest={
                 "loader_input_fingerprint": ctx.input_fingerprint,
                 "input_pbf_sha256": input_pbf_sha256,
                 "target_crs": target_crs,
                 "profile": profile.model_dump(mode="json"),
                 "osmnx_version": osmnx_version,
+                "network_builder_backend": params.builder_backend,
             },
             force=ctx.force_refresh,
         )
@@ -454,6 +638,10 @@ class NetworkLoader:
                 "retain_all": params.retain_all,
                 "connection_threshold": params.connection_threshold,
                 "apply_osmnx_simplify": params.apply_osmnx_simplify,
+                "builder_backend": params.builder_backend,
+                "fallback_to_legacy_on_compatibility_error": (
+                    params.fallback_to_legacy_on_compatibility_error
+                ),
             },
             valid_from=ctx.started_at,
         )
@@ -508,9 +696,75 @@ class NetworkLoader:
         )
         return graph, extraction
 
+    def _build_columnar(
+        self,
+        *,
+        pbf_path: Path,
+        region_polygon: Any,
+        guarded_polygon: Any,
+        params: NetworkLoaderParams,
+        target_crs: str,
+        work_dir: Path,
+    ) -> ColumnarNetworkResult:
+        from ghsci.spatial.columnar_network import (
+            ColumnarNetworkBuildError,
+            ColumnarNetworkOptions,
+            build_columnar_network,
+        )
+        from ghsci.storage.duckdb.osm_network import (
+            DuckDbOsmPbfNetworkReader,
+            OsmPbfNetworkReadError,
+        )
+        from ghsci.storage.interfaces.osm_network import (
+            OsmNetworkReadSpec,
+            OsmTagExclusion,
+        )
+
+        profile = resolve_profile(params.profile)
+        if params.apply_osmnx_simplify:
+            try:
+                from pyrosm.graph_simplify import simplify_graph as _simplify_graph
+            except ImportError as exc:
+                raise NetworkExtractionError(
+                    "The columnar network backend requires pyrosm 0.13.0.",
+                    error_code="columnar_simplifier_unavailable",
+                    context={"network_builder_backend": "columnar_v1"},
+                ) from exc
+            del _simplify_graph
+        spec = OsmNetworkReadSpec(
+            required_tags=profile.required_tags,
+            exclusions=tuple(
+                OsmTagExclusion(key=rule.key, pattern=rule.pattern)
+                for rule in profile.exclusions
+            ),
+            bidirectional=profile.bidirectional,
+        )
+        try:
+            return build_columnar_network(
+                reader=DuckDbOsmPbfNetworkReader(temp_parent=work_dir),
+                pbf_path=pbf_path,
+                region_polygon=region_polygon,
+                guarded_polygon=guarded_polygon,
+                read_spec=spec,
+                target_crs=target_crs,
+                options=ColumnarNetworkOptions(
+                    simplify=params.apply_osmnx_simplify,
+                    retain_all=params.retain_all,
+                    connection_threshold=params.connection_threshold,
+                ),
+            )
+        except (ColumnarNetworkBuildError, OsmPbfNetworkReadError) as exc:
+            raise NetworkExtractionError(
+                str(exc),
+                error_code=exc.error_code,
+                context={"network_builder_backend": "columnar_v1"},
+            ) from exc
+
 
 __all__ = [
     "NETWORK_BUILDER_VERSION",
+    "NETWORK_LOADER_VERSION",
+    "NetworkBuilderBackend",
     "NetworkExpectations",
     "NetworkLoader",
     "NetworkLoaderParams",

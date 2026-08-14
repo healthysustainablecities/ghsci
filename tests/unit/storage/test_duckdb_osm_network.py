@@ -199,3 +199,29 @@ def test_reader_returns_typed_error_for_corrupt_pbf(tmp_path: Path) -> None:
             spec=_spec(),
         )
     assert exc.value.error_code == "osm_pbf_invalid"
+
+
+@pytest.mark.unit
+def test_reader_classifies_missing_spatial_runtime_as_compatibility_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pbf = tmp_path / "network.osm.pbf"
+    pbf.touch()
+
+    class _Connection:
+        def execute(self, *_args, **_kwargs):
+            raise __import__("duckdb").CatalogException("spatial is unavailable")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "ghsci.storage.duckdb.osm_network.duckdb.connect", lambda: _Connection()
+    )
+    with pytest.raises(OsmPbfNetworkReadError) as exc:
+        DuckDbOsmPbfNetworkReader(temp_parent=tmp_path / "spill").read(
+            pbf_path=pbf,
+            guarded_polygon=box(0.0, 0.0, 0.2, 0.2),
+            spec=_spec(),
+        )
+    assert exc.value.error_code == "columnar_backend_unavailable"
