@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import shapely.geometry as sg
@@ -15,6 +16,7 @@ import shapely.wkb
 import yaml
 
 from ghsci.loaders.builtins._poi_conflation import (
+    _candidate_pairs,
     _haversine_m,
     conflate,
     normalize_name,
@@ -22,6 +24,7 @@ from ghsci.loaders.builtins._poi_conflation import (
 from ghsci.loaders.builtins.poi import (
     OsmRecord,
     _build_attributes,
+    _categories_sql,
     _CategorySpec,
     _classify,
     _collect_rule_keys,
@@ -35,6 +38,9 @@ from ghsci.loaders.taxonomies.match_expression import (
     Or,
     TagEq,
     TagIn,
+    TagMatches,
+    TagNotIn,
+    TagNotPresent,
     TagPresent,
 )
 
@@ -472,6 +478,123 @@ def test_collect_rule_keys_deduplicates_and_walks_recursive_grammar() -> None:
         "name",
     ):
         assert key in keys, f"missing key {key!r}"
+
+
+@pytest.mark.unit
+def test_compiled_sql_has_exact_python_rule_semantics() -> None:
+    """Pushdown may prune impossible rows, never a valid taxonomy match."""
+    from ghsci.storage.duckdb.spatial_session import spatial_session
+
+    rows = [
+        {"shop": "supermarket", "name": "Market One"},
+        {"amenity": "cafe", "name": "Cafe Two"},
+        {"building": "yes"},
+        {"irrelevant": "value"},
+    ]
+    expressions = [
+        TagEq(key="shop", value="supermarket"),
+        TagIn(key="amenity", values=["cafe", "restaurant"]),
+        TagPresent(key="name"),
+        TagNotIn(key="building", values=["yes", "retail"]),
+        TagNotPresent(key="shop"),
+        TagMatches(key="name", pattern=r"Cafe .*"),
+        Not(clause=TagMatches(key="name", pattern=r"Cafe .*")),
+        And(
+            clauses=[
+                TagPresent(key="name"),
+                Not(clause=TagEq(key="amenity", value="cafe")),
+            ]
+        ),
+        Or(
+            clauses=[
+                TagEq(key="shop", value="supermarket"),
+                TagEq(key="amenity", value="cafe"),
+            ]
+        ),
+        # Missing keys are False for TagEq, therefore True under Python ``not``.
+        Not(clause=TagEq(key="shop", value="supermarket")),
+    ]
+    with spatial_session() as con:
+        con.execute(
+            "CREATE TEMP TABLE tag_rows AS SELECT * FROM (VALUES "
+            "(0, MAP {'shop': 'supermarket', 'name': 'Market One'}),"
+            "(1, MAP {'amenity': 'cafe', 'name': 'Cafe Two'}),"
+            "(2, MAP {'building': 'yes'}),"
+            "(3, MAP {'irrelevant': 'value'})"
+            ") AS t(id, tags)"
+        )
+        for expression in expressions:
+            category = _CategorySpec(id="test", label="Test", rule=expression)
+            sql, binds = _categories_sql([category])
+            actual = {
+                row[0]
+                for row in con.execute(
+                    f"SELECT id FROM tag_rows WHERE {sql} ORDER BY id", binds
+                ).fetchall()
+            }
+            expected = {i for i, tags in enumerate(rows) if expression.matches(tags)}
+            assert expected <= actual, expression
+
+            def has_regex(node: object) -> bool:
+                if isinstance(node, TagMatches):
+                    return True
+                if hasattr(node, "clauses"):
+                    return any(has_regex(child) for child in node.clauses)
+                if hasattr(node, "clause"):
+                    return has_regex(node.clause)
+                return False
+
+            if not has_regex(expression):
+                assert actual == expected, expression
+
+
+@pytest.mark.unit
+def test_spherical_candidate_index_handles_antimeridian() -> None:
+    records = [
+        (None, SimpleNamespace(centroid_lon=179.9, centroid_lat=0.0)),
+        (None, SimpleNamespace(centroid_lon=-179.9, centroid_lat=0.0)),
+        (None, SimpleNamespace(centroid_lon=0.0, centroid_lat=0.0)),
+    ]
+    assert _candidate_pairs(records, 25_000).tolist() == [[0, 1]]
+
+
+@pytest.mark.unit
+def test_conflation_does_not_compare_spatially_distant_pairs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The indexed path is candidate-bounded rather than quadratic."""
+    import ghsci.loaders.builtins._poi_conflation as conflation_module
+
+    category = _CategorySpec(
+        id="cafe",
+        label="Cafe",
+        rule=TagEq(key="amenity", value="cafe"),
+        dedup_distance_m=25.0,
+    )
+    records = [
+        SimpleNamespace(
+            element_type="node",
+            element_id=str(i),
+            tags={"amenity": "cafe", "name": f"Cafe {i}"},
+            centroid_lon=i * 0.01,
+            centroid_lat=0.0,
+            raw_geometry_wkb_hex=None,
+        )
+        for i in range(1_000)
+    ]
+    calls = 0
+    original = conflation_module._haversine_m
+
+    def counted(*args: float) -> float:
+        nonlocal calls
+        calls += 1
+        return original(*args)
+
+    monkeypatch.setattr(conflation_module, "_haversine_m", counted)
+    result = conflate([(category, record) for record in records])
+
+    assert len(result.kept) == len(records)
+    assert calls == 0
 
 
 @pytest.mark.unit
