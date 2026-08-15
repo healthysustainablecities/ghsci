@@ -99,7 +99,7 @@ Four ideas explain most of the code:
 - **Applies run in a subprocess.** The geospatial native stack is heavy and
   fragile; isolating it means a crash fails one run instead of the server.
 
-The full architecture is 20 numbered documents in
+The full architecture is 23 numbered documents in
 [`docs/architecture/`](docs/architecture/), read in order. `CLAUDE.md` is a
 faster orientation to the codebase.
 
@@ -111,11 +111,12 @@ faster orientation to the codebase.
 |---|---|
 | [INSTALL.md](INSTALL.md) | Both install routes, configuration, verification, troubleshooting |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Server deployment: systemd, nginx, TLS, immutable releases, rollback, watchdog |
-| [docs/architecture/](docs/architecture/) | How it works — 20 numbered documents, in order |
+| [docs/architecture/](docs/architecture/) | How it works — 23 numbered documents, in order |
 | [docs/architecture/CONFIGURATION_REFERENCE.md](docs/architecture/CONFIGURATION_REFERENCE.md) | Every configuration field, with type and default |
 | [docs/architecture/LOADER_CONFIGURATION.md](docs/architecture/LOADER_CONFIGURATION.md) | Recipe-oriented cookbook for configuring data sources |
 | [docs/architecture/08_INDICATOR_AUTHORING.md](docs/architecture/08_INDICATOR_AUTHORING.md) | Adding or changing an indicator |
 | [docs/architecture/15_TESTING.md](docs/architecture/15_TESTING.md) | Test tiers and what belongs in each |
+| [docs/architecture/23_VECTORIZED_LOADER_ARCHITECTURE.md](docs/architecture/23_VECTORIZED_LOADER_ARCHITECTURE.md) | Required 2026 architecture for performant vector loaders |
 | [docs/adr/](docs/adr/) | Architecture decision records |
 | [TESTING.md](TESTING.md) | What we ask of closed-beta evaluators (not the developer test guide) |
 | [CHANGELOG.md](CHANGELOG.md) | One line per deployed build, keyed by `code_version` |

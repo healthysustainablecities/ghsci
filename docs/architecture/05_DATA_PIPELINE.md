@@ -15,6 +15,12 @@ The data pipeline converts validated project intent and raw sources into canonic
 - **Apply is snapshot-pinned.** Re-applying a 6-month-old config snapshot uses the source versions recorded in that snapshot, not whatever is currently upstream.
 - **Idempotency at the loader-run level.** Logically, loader work is identified by transformation steps and upstream/source fingerprints. In current v1, one `ingestion_run` is opened per loader invocation and carries the loader's declared `transformation_steps`; the deterministic `idempotency_key` prevents stale reuse when params, upstream loader outputs, source bytes, or code identity change.
 - **Loader chaining for derivation.** `upstream_loaders=["..."]` + `provider="derived"` is the pattern for grid generation, sample point generation, OSM-derived features, accessibility observations.
+- **Vector loaders are predicate-pushed, vectorized, and bounded.** New or
+  materially changed vector loaders follow
+  [`23_VECTORIZED_LOADER_ARCHITECTURE.md`](23_VECTORIZED_LOADER_ARCHITECTURE.md):
+  selective source SQL, bounded Arrow batches, native/binary geometry, bulk
+  indexed candidates plus exact predicates, early filters, and set-based atomic
+  publication.
 - **Network-derived metrics are computed by accessibility *indicators*, not a loader.** `direct` producer indicators (`sp_distance_<dest>_m`, `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`) read `FeatureInput(network/sample_point/destination)` + `ObservationInput(population_total)` and run the Dijkstra in-kernel at compute time; the Family-1 `sp_access_<x>_score` slugs are `composite` consumers reading those producers.
 - **OpenLineage events** at run-level by default; per-`ingestion_run` events are opt-in (`DeploymentConfig.lineage.emit_per_task=true`). When enabled, `run.runId = ingestion_run.id` and a `parentRun` facet points at the run-level event.
 
@@ -47,7 +53,7 @@ Every geospatial operation in the pipeline binds to a named, well-maintained lib
 | GTFS parsing + validation | **gtfs-kit** | See [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md#multi-step-external-loader-gtfsloader). |
 | Vector tile generation (materialization) | **PMTiles** via `tippecanoe` (Mapbox-derived) | PMTiles (Protomaps) is the modern serverless tile format; tippecanoe is the standard MVT generator from large vector inputs. |
 | Geometry validity repair | **shapely.make_valid** (GEOS 3.10+ MakeValid) | Standard topology repair. |
-| Spatial indexing in DuckDB | DuckDB **spatial extension** R-tree | DuckDB Labs' GEOS-backed spatial extension; R-tree on `geometry` columns. |
+| Spatial indexing | Shapely **STRtree** / SciPy **cKDTree** for transient arrays; DuckDB spatial joins/indexes where the query shape is supported | Candidate generation is indexed, followed by exact methodology predicates. DuckDB's persistent R-tree is not assumed to accelerate every spatial join. |
 
 **Stability constraint.** No library named above ships in v1 unless it is actively maintained and has a published v1+ release. If any of these reach EOL during v1 lifetime, the architecture is **not** invalidated — replacement is a localized loader-internal change, since indicator kernels never see these libraries.
 
@@ -397,7 +403,7 @@ Rules:
 - Published computed metrics go to `curated.indicator_result`.
 - Curated tables do not depend on source filenames for identity.
 - Current-row replacement is atomic and enforced by the repository layer (see `06_CANONICAL_DATA_MODEL.md`, "Current-row uniqueness").
-- **Spatial indexing.** `curated.feature.geometry` is indexed by an R-tree via the **DuckDB spatial extension** (`INSTALL spatial; LOAD spatial;`); the migration that creates the column also creates `CREATE INDEX feature_geom_idx ON curated.feature USING RTREE (geometry)` (or the backend-equivalent). Repository-level point-in-polygon and bbox-overlay queries (used by `SamplePointLoader` containment join, the `grouped_by` resolver, and serving views) rely on the index to stay sub-second at city scale. The DuckDB spatial R-tree was promoted from experimental in 2024–25 and is sufficient for v1 city-scale workloads; if a query path proves index-bound under load, fallback is repository-level explicit-bbox prefilter before the spatial join. PostgreSQL/PostGIS adapters use GiST instead — the migration template differs but the contract is identical: every queryable geometry column is spatially indexed.
+- **Spatial indexing.** `curated.feature.geometry` is indexed by an R-tree via the **DuckDB spatial extension** (`INSTALL spatial; LOAD spatial;`); the migration that creates the column also creates `CREATE INDEX feature_geom_idx ON curated.feature USING RTREE (geometry)` (or the backend-equivalent). Use it for supported index-scan shapes such as a column predicate against a constant geometry. Do not assume it accelerates arbitrary many-to-many spatial joins: DuckDB's R-tree index scan currently requires a constant geometry. Those paths use DuckDB's native spatial-join operators where supported, or explicit bulk candidate generation with STRtree/cKDTree followed by the exact predicate. PostgreSQL/PostGIS adapters use GiST instead — the migration template differs but the contract is identical: every queryable geometry column is spatially indexed.
 - **Geometry storage.** Geometries are stored as **WKB** (Well-Known Binary); DuckDB's spatial extension and PostGIS both accept WKB natively. Avoid WKT in storage (parsing overhead, larger size).
 
 Scenario boundary: **ingestion writes baseline only.** Scenario deltas flow through `ScenarioRepository` (see `14_SCENARIO_ARCHITECTURE.md`), never through ingestion. The pipeline does not branch on `scenario_id`.
