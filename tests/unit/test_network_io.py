@@ -24,7 +24,6 @@ from ghsci.indicators.builtins._accessibility_core import (
 )
 from ghsci.indicators.builtins.accessibility import _intersection_points
 from ghsci.loaders.builtins._network_result import (
-    load_network_graph,
     load_network_tables,
     read_network_target_crs,
 )
@@ -72,6 +71,27 @@ def _sentinel(
             "features": [SimpleNamespace(type_slug="network", attributes_json=attrs)]
         }
     )
+
+
+def _graph_from_parquet(nodes_path: Path, edges_path: Path, target_crs: str) -> object:
+    """Rebuild an osmnx graph from a written artifact — TEST-ONLY.
+
+    Production no longer reads networks as graphs (the legacy walk is gone, and
+    the accessibility indicators read canonical tables), so this lives here
+    rather than in `network_io`: it exists purely as the oracle the table
+    reader is checked against, and shipping it would be dead code.
+    """
+
+    import geopandas as gpd
+    import osmnx as ox
+
+    nodes_gdf = gpd.read_parquet(nodes_path).set_index("osmid")
+    edges_gdf = gpd.read_parquet(edges_path).set_index(["u", "v", "key"])
+    if nodes_gdf.crs is None:
+        nodes_gdf = nodes_gdf.set_crs(target_crs)
+    if edges_gdf.crs is None:
+        edges_gdf = edges_gdf.set_crs(target_crs)
+    return ox.graph_from_gdfs(nodes_gdf, edges_gdf, graph_attrs={"crs": target_crs})
 
 
 @pytest.mark.unit
@@ -131,8 +151,8 @@ def test_mixed_geometry_edges_do_not_crash(tmp_path: Path) -> None:
     without raising — GeoArrow promotes/encodes it, or we fall back to WKB."""
     g = _graph(mixed=True)
     write_network_parquet(g, tmp_path / "n.parquet", tmp_path / "e.parquet")
-    graph = load_network_graph(
-        _sentinel(tmp_path / "n.parquet", tmp_path / "e.parquet")
+    graph = _graph_from_parquet(
+        tmp_path / "n.parquet", tmp_path / "e.parquet", "EPSG:3857"
     )
     assert graph.number_of_nodes() == 4
     assert graph.number_of_edges() == 5
@@ -192,24 +212,24 @@ def test_network_crs_missing_graph_attr_raises_not_falls_back() -> None:
 
 
 @pytest.mark.unit
-def test_load_network_graph_missing_target_crs_raises(tmp_path: Path) -> None:
-    """The rebuild path refuses a sentinel without ``target_crs`` instead of
-    silently stamping EPSG:3857 onto the graph."""
+def test_reader_refuses_a_sentinel_without_target_crs(tmp_path: Path) -> None:
+    """The read path refuses a sentinel without ``target_crs`` instead of
+    silently stamping EPSG:3857 onto the tables."""
     g = _graph()
     write_network_parquet(g, tmp_path / "n.parquet", tmp_path / "e.parquet")
     sentinel = _sentinel(
         tmp_path / "n.parquet", tmp_path / "e.parquet", target_crs=None
     )
     with pytest.raises(ValueError, match="target_crs"):
-        load_network_graph(sentinel)
+        load_network_tables(sentinel)
 
 
 @pytest.mark.unit
 def test_round_trip_rebuilds_graph(tmp_path: Path) -> None:
     g = _graph()
     write_network_parquet(g, tmp_path / "n.parquet", tmp_path / "e.parquet")
-    graph = load_network_graph(
-        _sentinel(tmp_path / "n.parquet", tmp_path / "e.parquet")
+    graph = _graph_from_parquet(
+        tmp_path / "n.parquet", tmp_path / "e.parquet", "EPSG:3857"
     )
     assert graph.number_of_nodes() == g.number_of_nodes()
     assert graph.number_of_edges() == g.number_of_edges()
@@ -239,7 +259,9 @@ def test_table_native_routing_is_semantically_identical_to_graph_adapter(
     g = _graph()
     write_network_parquet(g, tmp_path / "n.parquet", tmp_path / "e.parquet")
     result = _sentinel(tmp_path / "n.parquet", tmp_path / "e.parquet")
-    graph = load_network_graph(result)
+    graph = _graph_from_parquet(
+        tmp_path / "n.parquet", tmp_path / "e.parquet", "EPSG:3857"
+    )
     tables = load_network_tables(result)
 
     graph_rx, graph_tree, graph_ids = _build_rx_network(graph)
@@ -263,7 +285,9 @@ def test_table_native_intersection_clusters_match_osmnx(tmp_path: Path) -> None:
     g = _graph()
     write_network_parquet(g, tmp_path / "n.parquet", tmp_path / "e.parquet")
     result = _sentinel(tmp_path / "n.parquet", tmp_path / "e.parquet")
-    graph = load_network_graph(result)
+    graph = _graph_from_parquet(
+        tmp_path / "n.parquet", tmp_path / "e.parquet", "EPSG:3857"
+    )
     tables = load_network_tables(result)
     graph_rx, graph_tree, _ = _build_rx_network(graph)
     table_rx, table_tree, _ = _build_rx_network_tables(tables)

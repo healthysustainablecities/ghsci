@@ -24,6 +24,15 @@ Add the line on the day the build ships, not later.
   preview band and value chip were near-black on a dark card — legible only by accident —
   and are now theme tokens. The `/preferences` link moved out of the project-scoped part
   of the top bar: appearance is an app setting and must be reachable with no project open.
+- Metro-scale performance, phase P3: the sample-point loader's street walk is
+  vectorized and reads the network GeoParquet directly — the osmnx graph is no
+  longer rebuilt inside the loader. The physical output (point set, geometry,
+  containment, populations, endpoint measures) is exact-parity with the previous
+  walk; the `point_index`-derived `source_record_ref` ids follow the new
+  deterministic order, so the first apply after this build re-keys each
+  project's sample points once (the orphan sweep retires the prior generation
+  automatically; `impl_version="2"` prevents stale no-op manifest reuse).
+  `GHSCI_LEGACY_EMIT=1` restores the previous walk at runtime.
 - Closed beta split into two rounds. Round 1 (running) is unscripted: no task list,
   no questionnaire, free-text reports by email or GitHub issue, triage and the weekly
   digest unchanged. The instrumented evaluation — GQM table, SEQ, SUS, CIT, think-aloud

@@ -36,7 +36,6 @@ from typing import Any
 # N simultaneous parquet reads + ``graph_from_gdfs`` builds of the same
 # city-sized graph (minutes of duplicate work and N× peak memory). The lock
 # makes the first caller build while the rest wait and then hit the cache.
-_GRAPH_BUILD_LOCK = threading.Lock()
 _TABLE_READ_LOCK = threading.Lock()
 
 
@@ -248,95 +247,50 @@ def _read_network_tables_cached(
 def network_tables_from_sentinel_attrs(attrs: dict[str, Any]) -> NetworkTables:
     """Load canonical tables from network sentinel attributes.
 
-    Unlike :func:`graph_from_sentinel_attrs`, this path never imports OSMnx or
-    allocates NetworkX node/edge dictionaries. The cold read is serialized so
-    concurrent indicator producers share one materialization.
+    Never imports OSMnx and never allocates NetworkX node/edge dictionaries —
+    since the legacy graph walk was retired this is the only way the network is
+    read. The cold read is serialized so concurrent indicator producers share
+    one materialization.
     """
-    nodes_path = Path(attrs["nodes_path"])
-    edges_path = Path(attrs["edges_path"])
-    for part in (nodes_path, edges_path):
-        if not part.is_file():
-            raise FileNotFoundError(f"network artifact {part!s} missing on disk.")
-    target_crs = require_target_crs(attrs)
     with _TABLE_READ_LOCK:
-        return _read_network_tables_cached(
-            str(nodes_path),
-            str(edges_path),
-            target_crs,
-            str(attrs.get("artifact_sha256", "")),
-        )
+        return _read_network_tables_cached(*_artifact_cache_key(attrs))
 
 
-@lru_cache(maxsize=16)
-def _build_graph_cached(
-    nodes_path: str, edges_path: str, target_crs: str, artifact_sha256: str
-) -> Any:
-    """Build (and cache) the osmnx graph from content-addressed GeoParquet.
+def _artifact_cache_key(attrs: dict[str, Any]) -> tuple[str, str, str, str]:
+    """Validated ``(nodes, edges, target_crs, sha)`` — the read cache's key.
 
-    Bounded LRU keyed by the artifact identity (paths are content/input-addressed
-    under ``artifact_dir`` and ``artifact_sha256`` pins the bytes), so the N
-    accessibility producer indicators that run in one worker process build the
-    graph **once** and reuse it — a transparent pure-function cache (same
-    content-addressed principle as the Tier-2 artifact cache), not shared mutable
-    state. The bound prevents unbounded growth in the long-lived API process.
-
-    Consumers treat the returned graph as **read-only** (the rustworkx/KDTree
-    build and edge walks never mutate it — the edge-index memo stamped onto the
-    graph is an idempotent, GIL-atomic dict write), so sharing one instance is
-    safe across the parallel indicator dispatcher's worker threads. Cold builds
-    are serialized by ``_GRAPH_BUILD_LOCK`` (see its comment).
+    Kept as its own step rather than inlined: the tuple IS an ``lru_cache``
+    key, so what goes into it and in what order is the cache's identity, and
+    the "missing on disk" message is asserted by tests.
     """
-    import geopandas as gpd
-    import osmnx as ox
 
-    nodes_gdf = gpd.read_parquet(nodes_path).set_index("osmid")
-    edges_gdf = gpd.read_parquet(edges_path).set_index(["u", "v", "key"])
-    if nodes_gdf.crs is None:
-        nodes_gdf = nodes_gdf.set_crs(target_crs)
-    if edges_gdf.crs is None:
-        edges_gdf = edges_gdf.set_crs(target_crs)
-    return ox.graph_from_gdfs(nodes_gdf, edges_gdf, graph_attrs={"crs": target_crs})
-
-
-def graph_from_sentinel_attrs(attrs: dict[str, Any]) -> Any:
-    """Load the routing graph from a network sentinel's ``attributes_json``
-    (``nodes_path``/``edges_path``/``target_crs``/``artifact_sha256``). The
-    single build path shared by the loader-result and feature-row entry points.
-    The ``target_crs`` and the parquet's embedded CRS are co-written from the
-    same graph, so the clean ``target_crs`` string is authoritative."""
     nodes_path = Path(attrs["nodes_path"])
     edges_path = Path(attrs["edges_path"])
     for part in (nodes_path, edges_path):
         if not part.is_file():
             raise FileNotFoundError(f"network artifact {part!s} missing on disk.")
-    target_crs = require_target_crs(attrs)
-    with _GRAPH_BUILD_LOCK:
-        return _build_graph_cached(
-            str(nodes_path),
-            str(edges_path),
-            target_crs,
-            str(attrs.get("artifact_sha256", "")),
-        )
+    return (
+        str(nodes_path),
+        str(edges_path),
+        require_target_crs(attrs),
+        str(attrs.get("artifact_sha256", "")),
+    )
 
 
-def load_network_graph_from_feature(sentinel_feature: Any) -> Any:
-    """Rebuild the osmnx graph from a ``network`` sentinel **feature row** (the
-    indicator entry point — the accessibility producers read the sentinel via
-    ``FeatureInput("network")``). ``sentinel_feature`` is a ``FeatureRow`` whose
-    ``attributes_json`` carries the artifact paths + ``target_crs``."""
+def _network_sentinel_attrs(sentinel_feature: Any, *, purpose: str) -> dict[str, Any]:
+    """``attributes_json`` off a ``network`` sentinel feature row, guarded."""
+
     if getattr(sentinel_feature, "type_slug", None) != "network":
         raise ValueError(
-            "expected a 'network' sentinel feature to load the routing graph; "
+            f"expected a 'network' sentinel feature to {purpose}; "
             f"got type_slug={getattr(sentinel_feature, 'type_slug', None)!r}."
         )
-    return graph_from_sentinel_attrs(sentinel_feature.attributes_json)
+    attrs: dict[str, Any] = sentinel_feature.attributes_json
+    return attrs
 
 
 def load_network_tables_from_feature(sentinel_feature: Any) -> NetworkTables:
     """Load canonical tables from a ``network`` sentinel feature row."""
-    if getattr(sentinel_feature, "type_slug", None) != "network":
-        raise ValueError(
-            "expected a 'network' sentinel feature to load network tables; "
-            f"got type_slug={getattr(sentinel_feature, 'type_slug', None)!r}."
-        )
-    return network_tables_from_sentinel_attrs(sentinel_feature.attributes_json)
+    return network_tables_from_sentinel_attrs(
+        _network_sentinel_attrs(sentinel_feature, purpose="load network tables")
+    )

@@ -258,6 +258,14 @@ class AnalysisRegionOverlap:
         cell, cell_area = self._validate_and_area(cell_4326)
         return self._fraction_given_area(cell, cell_area)
 
+    def fraction_given_area(self, cell_4326: Any, cell_area_km2: float) -> float:
+        """``fraction`` for a caller that already knows the cell's geodesic
+        area — the vectorized raster path row-caches it (one ``Geod`` call per
+        raster row; exact, because a north-up geographic lattice's cell shape
+        is longitude-translation invariant). The cell must be valid with
+        positive area; pixel boxes are by construction."""
+        return self._fraction_given_area(cell_4326, cell_area_km2)
+
     def evaluate(self, cells_4326: Iterable[Any]) -> tuple[list[float], list[float]]:
         """Batched ``(fractions, areas_km2)`` for many cells in **one** geodesic pass.
 

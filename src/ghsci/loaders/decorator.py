@@ -83,6 +83,17 @@ class LoaderSpec(BaseModel):
     """Validation suite class; sync evaluates against the
     Standardized asset before any Curated row is written."""
 
+    impl_version: str = "1"
+    """Implementation-semantics version of this loader's OUTPUT identity.
+
+    Folded into the ingestion idempotency key (only when != "1", so every
+    pre-existing key is untouched). Bump it when a code change alters what the
+    loader emits for identical inputs — e.g. a walk-order change that re-keys
+    ``source_record_ref`` — so the runner's no-op manifest reuse cannot
+    rehydrate a stale generation. A bump re-keys exactly this loader once per
+    project; the orphan sweep retires the prior generation on the next apply
+    (docs/architecture/PERF_VECTORIZED_LOADERS_PLAN.md, decision D2)."""
+
     @field_validator("provider", "integration_role")
     @classmethod
     def _non_empty(cls, value: str) -> str:
@@ -147,6 +158,7 @@ def source_loader(
     produces_observation_keys: list[str] | None = None,
     parameters: type[BaseModel] | None = None,
     expectation_set: type[ExpectationSet] | None = None,
+    impl_version: str = "1",
 ) -> Any:
     """Register a loader class.
 
@@ -173,6 +185,7 @@ def source_loader(
             produces_observation_keys=list(produces_observation_keys or []),
             parameters_model=parameters,
             expectation_set=expectation_set,
+            impl_version=impl_version,
         )
     except ValidationError as exc:
         # The first error message carries the salient detail; re-
