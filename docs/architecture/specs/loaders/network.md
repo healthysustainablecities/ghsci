@@ -139,6 +139,21 @@ The builder mirrors `graph_from_polygon` semantics:
 8. derive `street_count` from the guarded graph for final nodes;
 9. project to the metric CRS.
 
+## Consumer representation
+
+`nodes.parquet` and `edges.parquet` are the canonical `network_v1` consumer
+contract. Sampling walks edge rows directly. Accessibility and intersection
+metrics construct only their smallest required native structures: rustworkx
+for routing, SciPy KDTree for nearest nodes, and Shapely STRtree for nearest
+edges. Node Point geometry is not materialized because canonical `x`/`y`
+columns contain the same coordinates.
+
+The OSMnx/NetworkX read adapter remains available for explicit legacy and
+rollback tooling, but production consumers do not call it. The table-native
+and graph-adapter paths are certified with canonical hashes over OSM node
+identity, routing weights, edge geometry/orientation, and consolidated
+intersection centroids.
+
 The process-global OSMnx useful-tag settings are set explicitly under a lock and
 restored in `finally`, so concurrent builds cannot leak profile state.
 `consolidate_intersections(rebuild_graph=true)` is never used because it changes

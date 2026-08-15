@@ -231,8 +231,6 @@ def _count_region_intersections(
     boundary-straddling cells. v2 counts exactly the consolidated
     intersection points inside the analysis region — the quantity the
     covariate claims to measure."""
-    from ghsci.spatial.network_io import network_crs as _net_crs
-
     region_feat = _unbuffered_region(inputs["region"])
     if region_feat is None:
         return None
@@ -240,17 +238,17 @@ def _count_region_intersections(
     sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
     if sentinel is None:
         return None
-    graph, rx_graph, kdtree, _nid_to_idx, _edge_index = _routing_structures(sentinel)
+    network, rx_graph, kdtree, _nid_to_idx, _edge_index = _routing_structures(sentinel)
     if kdtree is None:
         return None
     points = _intersection_points(
         rx_graph=rx_graph,
         kdtree=kdtree,
         intersection_count_tolerance_m=tolerance_m,
-        graph=graph,
+        graph=network,
     )
     region_metric = _reproject(
-        polygon4326, src_crs=_CURATED_CRS, dst_crs=_net_crs(graph)
+        polygon4326, src_crs=_CURATED_CRS, dst_crs=network.target_crs
     )
     prepared = shapely.prepared.prep(region_metric)
     count = sum(

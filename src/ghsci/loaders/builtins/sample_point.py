@@ -296,16 +296,37 @@ class SamplePointLoader:
                 ctx, feature_type_id, reprojected, cell_pop, grid_region_prepared
             )
 
-        # ``street_sample_points`` walks every edge, so it needs the full graph.
+        # ``street_sample_points`` walks canonical edge rows directly. It does
+        # not need OSMnx/NetworkX: endpoint coordinates live in the node table
+        # and true polylines live in the edge table.
         # Codex slice-10.1 review #1 (HIGH) + round-2 #1 (HIGH): the network is
         # in its target_crs (metric, typ. EPSG:3857); the grid is in
         # ``params.grid_crs`` (typ. EPSG:4326). Reproject the grid cells INTO
         # the network CRS so containment runs in a single coordinate space
         # (a no-op when the CRSes match — pyproj short-circuits identity).
-        from ghsci.spatial.network_io import network_crs as _net_crs
+        network = self._load_network_graph(upstreams["network"])
+        table_native = hasattr(network, "target_crs")
+        if table_native:
+            network_crs = str(network.target_crs)
+            node_xy = {
+                row.osmid: (float(row.x), float(row.y))
+                for row in network.nodes.itertuples(index=False)
+            }
+            edge_rows = (
+                (row.u, row.v, row.key, row.geometry)
+                for row in network.edges.itertuples(index=False)
+            )
+        else:
+            # Compatibility seam for synthetic tests and explicit legacy
+            # callers. Production artifact loading always returns tables.
+            from ghsci.spatial.network_io import network_crs as _net_crs
 
-        graph = self._load_network_graph(upstreams["network"])
-        network_crs = _net_crs(graph)
+            network_crs = _net_crs(network)
+            node_xy = None
+            edge_rows = (
+                (u, v, key, data)
+                for u, v, key, data in network.edges(keys=True, data=True)
+            )
         reprojected = self._reproject_cells(grid_cells, params.grid_crs, network_crs)
 
         # Analysis-region origin clip (legacy ``urban_sample_points``): the network
@@ -375,8 +396,11 @@ class SamplePointLoader:
         seen_edges: set[tuple[frozenset[Any], Any]] = set()
 
         point_index = 0
-        for u, v, _key, edge_data in graph.edges(keys=True, data=True):
-            edge_geom = self._edge_geometry(graph, u, v, edge_data)
+        for u, v, _key, edge_payload in edge_rows:
+            if table_native:
+                edge_geom = self._table_edge_geometry(node_xy, u, v, edge_payload)
+            else:
+                edge_geom = self._edge_geometry(network, u, v, edge_payload)
             if edge_geom is None or edge_geom.length == 0:
                 continue
             undirected_key = (frozenset((u, v)), _key)
@@ -389,7 +413,10 @@ class SamplePointLoader:
             # legacy ``ST_LineLocatePoint`` of n1/n2. Per-point offsets are the
             # absolute difference against the sample point's own along-edge
             # distance (legacy ``ST_LineSubstring(LEAST/GREATEST(...))``).
-            llp_u, llp_v = self._endpoint_measures(graph, u, v, edge_geom)
+            if table_native:
+                llp_u, llp_v = self._table_endpoint_measures(node_xy, u, v, edge_geom)
+            else:
+                llp_u, llp_v = self._endpoint_measures(network, u, v, edge_geom)
             for sub_point, dist_along in self._walk_edge(edge_geom, params.interval_m):
                 # Assign the id from the absolute walk-position and advance
                 # the counter for EVERY sub-point, before the clip/dedup decision
@@ -573,11 +600,14 @@ class SamplePointLoader:
         return CuratedWriteBatch(features=features, relationships=relationships)
 
     def _load_network_graph(self, network_result: LoaderRunResult) -> Any:
-        """Rebuild the osmnx graph from the network sentinel's GeoArrow
-        GeoParquet nodes+edges (shared read path in ``_network_io``)."""
-        from ghsci.loaders.builtins._network_result import load_network_graph
+        """Load canonical tables (method name retained as a test seam).
 
-        return load_network_graph(network_result)
+        Older tests monkeypatch this private method with a synthetic NetworkX
+        graph. Production returns ``NetworkTables`` and never constructs one.
+        """
+        from ghsci.loaders.builtins._network_result import load_network_tables
+
+        return load_network_tables(network_result)
 
     def _network_target_crs(self, network_result: LoaderRunResult) -> str:
         """Read the network's metric CRS from the sentinel without rebuilding
@@ -725,6 +755,40 @@ class SamplePointLoader:
             u_pt = shapely.geometry.Point(graph.nodes[u]["x"], graph.nodes[u]["y"])
             v_pt = shapely.geometry.Point(graph.nodes[v]["x"], graph.nodes[v]["y"])
         except (KeyError, TypeError):
+            return 0.0, float(edge_geom.length)
+        return float(edge_geom.project(u_pt)), float(edge_geom.project(v_pt))
+
+    def _table_edge_geometry(
+        self,
+        node_xy: dict[Any, tuple[float, float]] | None,
+        u: Any,
+        v: Any,
+        geometry: Any,
+    ) -> BaseGeometry | None:
+        """Resolve one table edge's geometry without a graph object."""
+        if geometry is not None:
+            return cast(BaseGeometry, geometry)
+        if node_xy is None:
+            return None
+        try:
+            return shapely.geometry.LineString([node_xy[u], node_xy[v]])
+        except KeyError:
+            return None
+
+    def _table_endpoint_measures(
+        self,
+        node_xy: dict[Any, tuple[float, float]] | None,
+        u: Any,
+        v: Any,
+        edge_geom: BaseGeometry,
+    ) -> tuple[float, float]:
+        """Project table node coordinates onto an edge polyline."""
+        if node_xy is None:
+            return 0.0, float(edge_geom.length)
+        try:
+            u_pt = shapely.geometry.Point(node_xy[u])
+            v_pt = shapely.geometry.Point(node_xy[v])
+        except KeyError:
             return 0.0, float(edge_geom.length)
         return float(edge_geom.project(u_pt)), float(edge_geom.project(v_pt))
 
