@@ -168,7 +168,8 @@ class ExecutorSettings(BaseModel):
     peaks around 4 GB resident, so N simultaneous applies is N × 4 GB and the
     OOM killer picks the victim — usually the API.
 
-    Over the cap a phase **queues rather than fails**: the engine declines to
+    RAM and free scratch space may derive a stricter live ceiling. Over the cap
+    a phase **queues rather than fails**: the engine declines to
     promote it, leaving it ``pending`` with the workflow's own status
     unchanged, and the reconciliation sweep (every 2 s) advances it as soon as
     a slot frees. Nothing is rejected and nothing parks a thread.

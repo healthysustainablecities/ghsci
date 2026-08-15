@@ -130,6 +130,8 @@ def test_capacity_is_db_independent_without_deployment(tmp_path: Path) -> None:
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["effective_max"] == 0
+        assert body["scratch_derived_max"] is None
+        assert body["scratch_free_bytes"] == 0
         assert body["live_workers"] == 0
         assert body["workers"] == []
         assert body["total_memory_bytes"] > 0

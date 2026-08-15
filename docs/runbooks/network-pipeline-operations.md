@@ -5,6 +5,21 @@ metrics, mail, or external scheduler service.
 
 ## Pre-deployment gate
 
+Run the autonomous local qualification first. It loads
+`$GHSCI_APP_DIR/.env`, then `./.env`, with exported environment values taking
+precedence, and emits JSON that can be archived with the release:
+
+```bash
+make network-deployment-preflight
+make network-recovery-drill
+# or both, stopping on the first failure:
+make network-deployment-gate
+```
+
+No API, database, mail account, network connection, or external monitoring
+service is used. `preflight --env-file /path/to/.env` selects an explicit
+deployment file.
+
 1. Size the host from the observed end-to-end peak, not average usage. Rome
    reached 6,635,438,080 bytes (6.18 GiB) during a local example; the shipped
    12 GiB worker limit provides 1.94× headroom over that full-run observation.
@@ -64,6 +79,12 @@ legacy-compatible artifact. Preserve the failed run and diagnostics for review.
 ## Disaster-recovery drill
 
 Perform before first real-user deployment and quarterly thereafter:
+
+The packaged `make network-recovery-drill` is the safe first layer: it hard-kills
+a disposable parent and proves the production worker's real parent-liveness
+watchdog exits in under the configured timeout. It never opens GHSCI data. The
+live-host steps below remain necessary because only they exercise systemd,
+storage locks, and startup reconciliation together.
 
 1. Start a disposable project apply and record its run id and capacity entry.
 2. Kill the API process (not the worker). Confirm the worker exits through the

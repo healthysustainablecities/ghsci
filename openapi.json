@@ -8690,6 +8690,17 @@
             ],
             "title": "Memory Derived Max"
           },
+          "scratch_derived_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scratch Derived Max"
+          },
           "effective_max": {
             "type": "integer",
             "title": "Effective Max"
@@ -8705,6 +8716,10 @@
           "total_memory_bytes": {
             "type": "integer",
             "title": "Total Memory Bytes"
+          },
+          "scratch_free_bytes": {
+            "type": "integer",
+            "title": "Scratch Free Bytes"
           },
           "host_memory_reserve_bytes": {
             "type": "integer",
@@ -8739,10 +8754,12 @@
         "required": [
           "configured_max",
           "memory_derived_max",
+          "scratch_derived_max",
           "effective_max",
           "live_workers",
           "available_slots",
           "total_memory_bytes",
+          "scratch_free_bytes",
           "host_memory_reserve_bytes",
           "worker_memory_limit_bytes",
           "worker_scratch_limit_bytes",

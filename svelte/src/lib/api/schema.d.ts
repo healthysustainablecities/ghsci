@@ -3746,6 +3746,8 @@ export interface components {
             configured_max: number;
             /** Memory Derived Max */
             memory_derived_max: number | null;
+            /** Scratch Derived Max */
+            scratch_derived_max: number | null;
             /** Effective Max */
             effective_max: number;
             /** Live Workers */
@@ -3754,6 +3756,8 @@ export interface components {
             available_slots: number;
             /** Total Memory Bytes */
             total_memory_bytes: number;
+            /** Scratch Free Bytes */
+            scratch_free_bytes: number;
             /** Host Memory Reserve Bytes */
             host_memory_reserve_bytes: number;
             /** Worker Memory Limit Bytes */
