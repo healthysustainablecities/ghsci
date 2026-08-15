@@ -549,8 +549,48 @@ class SamplePointLoader:
         if params.clip_to_grid_cells:
             keep &= container >= 0
 
-        # Emit (stage-1: same pydantic writes as the legacy walk; columnar
-        # Arrow is plan phase P5).
+        # 6. Population policy before serialization.  The generic runner filter
+        # remains as a correctness backstop, but doing the same decision here
+        # avoids UUID5, WKB, dict, and relationship construction for origins it
+        # will inevitably discard.  On Rome this removes ~238k objects before
+        # the most allocation-heavy part of the loader.
+        threshold = params.origin_pop_threshold
+        if threshold.enabled and threshold.value is not None:
+            before_population = int(np.count_nonzero(keep))
+            survivors = np.flatnonzero(keep)
+            cell_known = np.fromiter(
+                (cell_id in cell_pop for cell_id in cell_ids),
+                dtype=bool,
+                count=len(cell_ids),
+            )
+            cell_population = np.fromiter(
+                (float(cell_pop.get(cell_id, 0.0)) for cell_id in cell_ids),
+                dtype=np.float64,
+                count=len(cell_ids),
+            )
+            survivor_cells = container[survivors]
+            has_cell = survivor_cells >= 0
+            known = np.zeros(survivors.size, dtype=bool)
+            populations = np.zeros(survivors.size, dtype=np.float64)
+            known[has_cell] = cell_known[survivor_cells[has_cell]]
+            populations[has_cell] = cell_population[survivor_cells[has_cell]]
+            population_keep = np.full(
+                survivors.size, threshold.on_missing == "keep", dtype=bool
+            )
+            population_keep[known] = np.round(populations[known]) >= float(
+                threshold.value
+            )
+            keep[survivors[~population_keep]] = False
+            if before_population and not keep.any():
+                raise ValueError(
+                    "SamplePointLoader: the ingestion Filter phase removed ALL "
+                    f"{before_population} feature(s). A configured threshold "
+                    "filtered out every feature — relax or disable it (e.g. "
+                    "lower the population/area threshold) and re-apply."
+                )
+
+        # Emit only final survivors: expensive object encoding is deliberately
+        # downstream of every spatial and population predicate.
         from ghsci.loaders.columnar import (
             ColumnarCuratedBatch,
             ColumnarFeatures,

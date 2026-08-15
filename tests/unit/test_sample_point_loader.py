@@ -591,6 +591,49 @@ def test_grid_origins_stamp_cell_population_and_threshold_filters_them(
 
 
 @pytest.mark.unit
+def test_street_origins_apply_population_threshold_before_encoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Street origins discard low-population cells before UUID/WKB emission."""
+    graph = _build_synthetic_graph()
+    grid_upstream = _make_grid_upstream(num_cells=4, populations=[5.0, 0.4, 2.0, 0.0])
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            grid_crs="EPSG:3857",
+            origin_pop_threshold=Threshold(enabled=True, value=1.0),
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "raster_grid": grid_upstream,
+        },
+    )
+
+    assert batch.features
+    assert all(
+        round(float(feature.attributes_json["cell_population"])) >= 1.0
+        for feature in batch.features
+    )
+    assert len(batch.relationships) == len(batch.features)
+    # The runner's generic policy filter remains idempotent as a backstop.
+    filtered = apply_filters(batch, SamplePointLoader.build_filters(ctx.params))
+    assert len(filtered.features) == len(batch.features)
+
+
+@pytest.mark.unit
 def test_grid_origin_model_ids_are_deterministic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
