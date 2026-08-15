@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from multiprocessing import get_context
 from pathlib import Path
@@ -117,6 +118,113 @@ def test_size_corruption_is_repaired_on_read(tmp_path: Path) -> None:
     assert repaired.outcome == "repaired"
     assert repaired.root_path != first.root_path
     assert (repaired.root_path / "data.bin").read_bytes() == b"healthy"
+
+
+def test_corrupt_active_generation_reactivates_intact_retired_generation(
+    tmp_path: Path,
+) -> None:
+    """Repair may select a generation that is already present in the catalog.
+
+    Re-publishing that immutable generation must reactivate it atomically rather
+    than violating the globally unique ``landing_path`` constraint.
+    """
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    landing = tmp_path / "objects" / "artifact"
+    builds = 0
+
+    def build(staging: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (staging / "data.bin").write_bytes(f"payload-{builds}".encode())
+
+    kwargs = dict(
+        artifact_key="8" * 64,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+    first = cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+    active = cache.get_or_build(landing, ["data.bin"], build, force=True, **kwargs)
+    (active.root_path / "data.bin").write_bytes(b"corrupt-and-wrong-size")
+
+    repaired = cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+
+    assert builds == 2
+    assert repaired.outcome == "repaired"
+    assert repaired.root_path == first.root_path
+    assert (repaired.root_path / "data.bin").read_bytes() == b"payload-1"
+    assert cache.get_or_build(landing, ["data.bin"], build, **kwargs).outcome == "hit"
+
+
+def test_intact_generation_with_corrupt_catalog_state_is_reactivated(
+    tmp_path: Path,
+) -> None:
+    """A prior failed validation may leave intact bytes marked corrupt.
+
+    Full orphan verification is allowed to restore that same generation; the
+    operation must be idempotent even though its path is already catalogued.
+    """
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    landing = tmp_path / "objects" / "artifact"
+    builds = 0
+
+    def build(staging: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (staging / "data.bin").write_bytes(b"payload")
+
+    kwargs = dict(
+        artifact_key="7" * 64,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+    first = cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+    cache._repo.mark_artifact_corrupt(  # noqa: SLF001 - fault-injection seam
+        "7" * 64, now=datetime.now(UTC)
+    )
+
+    repaired = cache.get_or_build(landing, ["data.bin"], build, **kwargs)
+
+    assert builds == 1
+    assert repaired.outcome == "repaired"
+    assert repaired.root_path == first.root_path
+    assert cache.get_or_build(landing, ["data.bin"], build, **kwargs).outcome == "hit"
+
+
+def test_generation_reactivation_rejects_cross_key_path_collision(
+    tmp_path: Path,
+) -> None:
+    """Idempotent repair must not permit one key to hijack another key's path."""
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    landing = tmp_path / "objects" / "artifact"
+
+    def build(staging: Path) -> None:
+        (staging / "data.bin").write_bytes(b"payload")
+
+    original_key = "6" * 64
+    cache.get_or_build(
+        landing,
+        ["data.bin"],
+        build,
+        artifact_key=original_key,
+        artifact_kind="test",
+        producer="test",
+        producer_version="1",
+    )
+    original = cache._repo.get_artifact(original_key)  # noqa: SLF001
+    assert original is not None
+    colliding = replace(
+        original,
+        artifact_key="5" * 64,
+        generation_id=str(uuid4()),
+    )
+
+    with pytest.raises(ValueError, match="cache generation identity collision"):
+        cache._repo.publish_artifact(colliding)  # noqa: SLF001
+
+    assert cache._repo.get_artifact("5" * 64) is None  # noqa: SLF001
+    assert cache._repo.get_artifact(original_key) == original  # noqa: SLF001
 
 
 def test_intact_unpublished_generation_is_adopted_not_rebuilt(tmp_path: Path) -> None:
