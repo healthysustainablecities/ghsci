@@ -26,6 +26,7 @@ which is precisely the metro-scale shape. Everything else keeps rows.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -59,7 +60,7 @@ class ColumnarFeatures:
 
     geometry_wkb_hex: list[str | bytes]
     source_record_ref: list[str]
-    attributes_json: list[dict[str, Any]]
+    attributes_json: Sequence[dict[str, Any]]
 
     feature_type_id: Any
     type_slug: str
@@ -175,6 +176,8 @@ class ColumnarCuratedBatch:
     rebuilding millions of Python objects immediately after bulk insertion.
     Upstream-producing columnar loaders keep the compatibility default.
     """
+    filters_applied: bool = False
+    """The loader already applied its feature policy before row encoding."""
 
     @property
     def n_features(self) -> int:
@@ -252,7 +255,7 @@ def apply_filters_columnar(
         ids=[f.ids[i] for i in kept_idx],
         geometry_wkb_hex=[f.geometry_wkb_hex[i] for i in kept_idx],
         source_record_ref=[f.source_record_ref[i] for i in kept_idx],
-        attributes_json=[f.attributes_json[i] for i in kept_idx],
+        attributes_json=[f.attributes_json[int(i)] for i in kept_idx],
         feature_type_id=f.feature_type_id,
         type_slug=f.type_slug,
         source_id=f.source_id,
@@ -302,6 +305,7 @@ def apply_filters_columnar(
         relationships=relationships,
         details_json=batch.details_json,
         materialize_applied_rows=batch.materialize_applied_rows,
+        filters_applied=batch.filters_applied,
     )
 
 
