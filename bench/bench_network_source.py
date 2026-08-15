@@ -5,13 +5,14 @@ Both merged mechanisms avoid rebuilding the osmnx graph, and both were written
 independently — one on `main` (PR #152), one on the columnar-network branch —
 so the merge needs a reason to keep one rather than a coin toss.
 
-  A. `graph_from_sentinel_attrs`  — the ORIGINAL. Rebuilds the NetworkX
-     MultiDiGraph. Present only as the parity oracle / GHSCI_LEGACY_EMIT
-     fallback; measured here as the baseline both alternatives replaced.
-  B. `read_network_artifact`      — main (#152). Returns paths + CRS; the
-     caller reads the GeoParquet itself.
-  C. `network_tables_from_sentinel_attrs` — the branch. Canonical node/edge
-     tables behind a bounded content-addressed LRU + a read lock.
+  A. osmnx graph rebuild — the ORIGINAL both alternatives replaced.
+  B. paths + `geopandas.read_parquet` — what PR #152 did.
+  C. `network_tables_from_sentinel_attrs` — canonical node/edge tables behind
+     a bounded content-addressed LRU + a read lock. THE ONE THAT SURVIVED.
+
+A and B no longer exist in the codebase: C won, and P7 then deleted the graph
+read path outright. They are reproduced inline below so this stays runnable —
+a benchmark that cannot be re-run is a claim, not evidence.
 
 Correctness first: B and C must describe the SAME network. The comparison is
 on node ids/coordinates and edge endpoints, read out of each representation,
@@ -99,16 +100,27 @@ def main() -> int:
         return network_io.network_tables_from_sentinel_attrs(dict(attrs))
 
     def cold_graph():
-        network_io._build_graph_cached.cache_clear()
-        return network_io.graph_from_sentinel_attrs(dict(attrs))
+        # Inlined: this is what `graph_from_sentinel_attrs` did before P7.
+        import geopandas as gpd
+        import osmnx as ox
+
+        nodes_gdf = gpd.read_parquet(attrs["nodes_path"]).set_index("osmid")
+        edges_gdf = gpd.read_parquet(attrs["edges_path"]).set_index(["u", "v", "key"])
+        if nodes_gdf.crs is None:
+            nodes_gdf = nodes_gdf.set_crs(attrs["target_crs"])
+        if edges_gdf.crs is None:
+            edges_gdf = edges_gdf.set_crs(attrs["target_crs"])
+        return ox.graph_from_gdfs(
+            nodes_gdf, edges_gdf, graph_attrs={"crs": attrs["target_crs"]}
+        )
 
     t_graph, m_graph, graph = _timed("A. osmnx graph (original)", cold_graph, repeats)
     t_tables, m_tables, tables = _timed(
         "C. canonical tables (branch)", cold_tables, repeats
     )
 
-    # B returns paths only; the caller then reads them. Measured as the read the
-    # caller must do, so the three numbers describe the same delivered work.
+    # B returned paths only; the caller then read them. Measured as the read the
+    # caller had to do, so the three numbers describe the same delivered work.
     import geopandas as gpd
 
     def cold_paths():
