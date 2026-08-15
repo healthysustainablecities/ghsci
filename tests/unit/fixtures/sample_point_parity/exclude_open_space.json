@@ -1,0 +1,148 @@
+{
+  "n_relationships": 13,
+  "points": [
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "2",
+        60.0,
+        40.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (60 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "2",
+        90.0,
+        10.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (90 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "4",
+        100.0,
+        0.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (0 100)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "4",
+        40.0,
+        60.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (0 40)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "4",
+        70.0,
+        30.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (0 70)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "2",
+        "3",
+        0.0,
+        100.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (100 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "2",
+        "3",
+        30.0,
+        70.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (100 30)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "2",
+        "3",
+        60.0,
+        40.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (100 60)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "2",
+        "3",
+        90.0,
+        10.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (100 90)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "3",
+        "4",
+        0.0,
+        100.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (100 100)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "3",
+        "4",
+        30.0,
+        70.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (70 100)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "3",
+        "4",
+        60.0,
+        40.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (40 100)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "3",
+        "4",
+        90.0,
+        10.0
+      ],
+      "parent": "2b7ce5c1-1c37-4be3-b8e9-ca60a7fe6f5e",
+      "wkt": "POINT (10 100)"
+    }
+  ]
+}

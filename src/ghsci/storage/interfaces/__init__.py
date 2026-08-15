@@ -77,6 +77,13 @@ from ghsci.storage.interfaces.observation import (
     QualityFlag,
     ValueType,
 )
+from ghsci.storage.interfaces.osm_network import (
+    OsmNetworkReadSpec,
+    OsmNetworkReadStats,
+    OsmPbfNetworkReader,
+    OsmTagExclusion,
+    RawDirectedNetwork,
+)
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     ProjectConfigRepository,
@@ -159,6 +166,10 @@ __all__ = [
     "ObservationRepository",
     "ObservationRow",
     "ObservationWrite",
+    "OsmNetworkReadSpec",
+    "OsmNetworkReadStats",
+    "OsmPbfNetworkReader",
+    "OsmTagExclusion",
     "OutputKind",
     "ProjectBackend",
     "ProjectConfigRepository",
@@ -169,6 +180,7 @@ __all__ = [
     "QuarantineRecordKind",
     "QuarantineRow",
     "QuarantineSummary",
+    "RawDirectedNetwork",
     "RelationshipKind",
     "RelationshipMetric",
     "RelationshipRow",

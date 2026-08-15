@@ -73,6 +73,10 @@ dependencies = [
     "psutil>=7.2.0",                  # native OSM extraction memory admission
     "gtfs-kit>=12.0.0",                # M9 GtfsLoader: per-stop headway over GTFS .zip
     "osmnx>=2.1.1",                    # canonical OSM graph semantics; follow latest stable on lock refresh
+    # Exact pin: the columnar network core relies on the compiled simplifier's
+    # OSMnx-compatible endpoint/chain semantics, certified on Rome at 0.13.0.
+    # Upgrade only with the representative-city semantic parity gate.
+    "pyrosm==0.13.0",
     "rustworkx>=0.17.0",               # M7 graph algorithms
     "scipy>=1.13.0",                   # M10.2 AccessibilityLoader: KDTree spatial index
     # NumPy 2.5 deprecated shape mutation still used by rasterio/exactextract's
@@ -275,6 +279,7 @@ module = [
     "rasterio.*",
     "gtfs_kit.*",
     "psutil.*",
+    "pyrosm.*",
     "scipy.*",
     # fiona is an optional geopandas engine extra — absent in CI (import-not-found)
     # but present locally (import-untyped). Treat as Any either way.

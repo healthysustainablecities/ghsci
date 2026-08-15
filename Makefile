@@ -7,6 +7,7 @@
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline
 .PHONY: build dev run stop mail-dev dump-openapi generate-api test-web-e2e check-api-port
+.PHONY: network-deployment-preflight network-recovery-drill network-deployment-gate
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
@@ -39,6 +40,7 @@ help:
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
 	@echo "  build-previews   regenerate the checked-in template previews"
+	@echo "  network-deployment-gate  host capacity preflight + parent-death drill"
 	@echo "  install-dev      pip install -e .[test]"
 	@echo ""
 	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
@@ -49,6 +51,14 @@ help:
 	@echo "  run              built API serving the SPA too (http://localhost:8000)"
 	@echo "  stop             kill the dev/run stack (uvicorn + vite) + orphaned workers"
 	@echo "  mail-dev         loopback SMTP that captures invitations instead of sending them"
+
+network-deployment-preflight:
+	$(PY) -m ghsci.tools.network_deployment_gate preflight
+
+network-recovery-drill:
+	$(PY) -m ghsci.tools.network_deployment_gate recovery-drill
+
+network-deployment-gate: network-deployment-preflight network-recovery-drill
 
 # --- per-tier targets -------------------------------------------------------
 

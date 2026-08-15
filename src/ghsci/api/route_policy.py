@@ -227,6 +227,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/runs/{run_id}/diagnostics", RoutePolicy.INDIRECT_OWNER),
     ("GET", "/api/v1/runs/{run_id}/incidents", RoutePolicy.INDIRECT_OWNER),
     ("GET", "/api/v1/system/admission", RoutePolicy.SYSTEM_ADMIN),
+    ("GET", "/api/v1/system/capacity", RoutePolicy.SYSTEM_ADMIN),
     ("DELETE", "/api/v1/system/cache", RoutePolicy.SYSTEM_ADMIN_RECENT),
     (
         "DELETE",

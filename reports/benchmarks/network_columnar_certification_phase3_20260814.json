@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "decision": "no_go_default_cutover",
+  "decision_reason": "required real_high_latitude fixture is missing",
+  "evidence_sha256": "0a92557cb75bea73394dc4041d46e0c44f3a7f83f8eac07092736b76d6c7bd47",
+  "matrix_sha256": "e37e9882e951075db4b548f5b6545cff9af44d336a03368678b0581d6e4ff353",
+  "implementation_sha256": "9829e011fcda8a538bfd2a5b26bce99f16cba7ae068894d002370282008ddfd0",
+  "git_revision_at_run": "0d01894afc6fb105b09fa0a98312d8e9646e2423",
+  "runtime": {
+    "python": "3.13.1",
+    "osmnx": "2.1.1",
+    "duckdb": "1.5.5",
+    "pyrosm": "0.13.0",
+    "platform": "macOS-15.6.1-arm64-arm-64bit-Mach-O"
+  },
+  "run_policy": {
+    "legacy_runs_per_fixture": 3,
+    "columnar_runs_per_fixture": 5,
+    "fresh_processes": 48,
+    "os_page_cache": "uncontrolled"
+  },
+  "gates": {
+    "city_gates_pass": true,
+    "profile_matrix_complete": true,
+    "classification_matrix_complete": false,
+    "missing_classifications": ["real_high_latitude"],
+    "default_cutover_authorized": false
+  },
+  "fixtures": [
+    {
+      "id": "las_palmas",
+      "profile": "ghsci_pedestrian",
+      "nodes": 11974,
+      "edges": 34234,
+      "legacy_p95_seconds": 6.819654307467863,
+      "columnar_p95_seconds": 0.7282628338783979,
+      "p95_speedup": 9.364276179177612,
+      "columnar_worst_peak_rss_bytes": 655884288,
+      "columnar_worst_spill_bytes": 0,
+      "semantic_network_sha256": "10b165debd8d06bbde154937e2704f047402bcf846dd38f3b27d56f27ff1ef81",
+      "gate_pass": true
+    },
+    {
+      "id": "las_palmas_walking",
+      "profile": "walking",
+      "nodes": 11630,
+      "edges": 32912,
+      "legacy_p95_seconds": 6.997766270535067,
+      "columnar_p95_seconds": 0.73335530012846,
+      "p95_speedup": 9.542122719109395,
+      "columnar_worst_peak_rss_bytes": 638189568,
+      "columnar_worst_spill_bytes": 0,
+      "semantic_network_sha256": "0d482f174efb1f8ee08b27be2f1f71a56d7f0850b76ac7918144ca1f07a71c5c",
+      "gate_pass": true
+    },
+    {
+      "id": "las_palmas_cycling",
+      "profile": "cycling",
+      "nodes": 8915,
+      "edges": 18346,
+      "legacy_p95_seconds": 5.6035757542122155,
+      "columnar_p95_seconds": 0.6773275751620531,
+      "p95_speedup": 8.273066031412554,
+      "columnar_worst_peak_rss_bytes": 620118016,
+      "columnar_worst_spill_bytes": 0,
+      "semantic_network_sha256": "948d3f0c128cfc31a987b1f794f0943ad593d48c49c61e0f6f5033e1feef83cb",
+      "gate_pass": true
+    },
+    {
+      "id": "las_palmas_driving",
+      "profile": "driving",
+      "nodes": 5167,
+      "edges": 9907,
+      "legacy_p95_seconds": 3.9119416332803665,
+      "columnar_p95_seconds": 0.5846281420439482,
+      "p95_speedup": 6.6913330918413,
+      "columnar_worst_peak_rss_bytes": 536346624,
+      "columnar_worst_spill_bytes": 0,
+      "semantic_network_sha256": "59fb60ff177f8910c62271a6f50a3269c5a1e8945892458c43731b49940f31c2",
+      "gate_pass": true
+    },
+    {
+      "id": "turin",
+      "profile": "ghsci_pedestrian",
+      "nodes": 35619,
+      "edges": 109658,
+      "legacy_p95_seconds": 19.203117275377735,
+      "columnar_p95_seconds": 1.4430641164071858,
+      "p95_speedup": 13.30718230537668,
+      "columnar_worst_peak_rss_bytes": 1067433984,
+      "columnar_worst_spill_bytes": 0,
+      "semantic_network_sha256": "6a12a99fdbb34eed41a142b319d535e16b0b2c58c2d784b1e2dd182d3261a7d5",
+      "gate_pass": true
+    },
+    {
+      "id": "rome",
+      "profile": "ghsci_pedestrian",
+      "nodes": 158435,
+      "edges": 452352,
+      "legacy_p95_seconds": 105.58064605826512,
+      "columnar_p95_seconds": 6.941120391897857,
+      "p95_speedup": 15.210893933133036,
+      "legacy_worst_peak_rss_bytes": 6911049728,
+      "columnar_worst_peak_rss_bytes": 3053322240,
+      "columnar_worst_spill_bytes": 501284864,
+      "semantic_network_sha256": "283240742ddf780c63fc57920bcd00ae9a46c4364219c2df6b2d2709a4dab703",
+      "gate_pass": true
+    }
+  ]
+}

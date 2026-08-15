@@ -180,9 +180,12 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 | `connection_threshold` | int \| None | `None` | `None` |
 | `target_crs` | str | resolver-set from `metric_crs` | local UTM if available (set project `metric_crs`) |
 | **`apply_osmnx_simplify`** (config: `simplify`) | bool | `True` | `True` |
+| `builder_backend` | `legacy_osmnx_xml` / `columnar_v1` | `columnar_v1` | certified default; select legacy only for rollback |
+| `fallback_to_legacy_on_compatibility_error` | bool | `False` | `False`; enable only when deployment policy accepts an explicitly recorded compatibility fallback |
 
 > Configured via the typed top-level **`street_network`** section (profile,
-> origin_model, simplify, retain_all, connection_threshold), not a
+> origin_model, simplify, retain_all, connection_threshold, builder_backend,
+> fallback_to_legacy_on_compatibility_error), not a
 > `network_overrides` dict. The `feature_type_id` / `region_record_ref` /
 > `target_crs` rows are resolver-owned. The profile's concrete edge filters come
 > from `network_profiles.NETWORK_PROFILES`. `origin_model` is forwarded by the
@@ -202,9 +205,10 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 
 ### Pipeline order
 
-The canonical pipeline is PBF → sparse complete-way XML extraction → OSMnx.
-It mirrors `graph_from_polygon`'s guarded truncate, simplify, final truncate,
-street-count, and projection order. See `specs/loaders/network.md`.
+The default columnar pipeline removes XML and NetworkX construction while preserving
+the same guarded truncate, simplify, final truncate, street-count, and
+projection order. The PBF → sparse complete-way XML → OSMnx pipeline remains
+available as the explicit legacy backend. See `specs/loaders/network.md`.
 
 ---
 
@@ -221,7 +225,7 @@ typed sections (`extra="forbid"`), so no key-stripping is needed.
 
 | Config section | Forwards to | Operator-facing keys |
 |---|---|---|
-| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold` (`intersection_count_tolerance_m` goes to the indicators — see below) |
+| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold`, `builder_backend`, `fallback_to_legacy_on_compatibility_error` (`intersection_count_tolerance_m` goes to the indicators — see below) |
 | `sample_points` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
 | `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
 | `open_space` | `OpenSpaceLoaderParams` | `metric_crs` (resolver-wired; rest are defaults) |

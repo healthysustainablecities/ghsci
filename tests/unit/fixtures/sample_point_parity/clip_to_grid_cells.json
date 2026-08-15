@@ -1,0 +1,181 @@
+{
+  "n_relationships": 16,
+  "points": [
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "2",
+        0.0,
+        100.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (0 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "2",
+        30.0,
+        70.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (30 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "2",
+        60.0,
+        40.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (60 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "2",
+        90.0,
+        10.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (90 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "4",
+        10.0,
+        90.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (0 10)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "4",
+        100.0,
+        0.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (0 100)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "4",
+        40.0,
+        60.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (0 40)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "4",
+        70.0,
+        30.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (0 70)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "2",
+        "3",
+        0.0,
+        100.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (100 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "2",
+        "3",
+        30.0,
+        70.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (100 30)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "2",
+        "3",
+        60.0,
+        40.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (100 60)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "2",
+        "3",
+        90.0,
+        10.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (100 90)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "3",
+        "4",
+        0.0,
+        100.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (100 100)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "3",
+        "4",
+        30.0,
+        70.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (70 100)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "3",
+        "4",
+        60.0,
+        40.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (40 100)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "3",
+        "4",
+        90.0,
+        10.0
+      ],
+      "parent": "3978223a-0870-478a-ada8-3741a5e21c77",
+      "wkt": "POINT (10 100)"
+    }
+  ]
+}

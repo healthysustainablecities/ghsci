@@ -985,16 +985,39 @@ def create_app_from_deployment(
             app.state.workflow_engine.advance(phase.workflow_run_id)
 
     def _apply_capacity_available() -> bool:
-        """Whether another apply worker fits under ``max_concurrent_applies``.
+        """Whether another apply worker fits operator, RAM, and disk limits.
 
         The engine calls this before promoting a phase; a False leaves the
         phase queued for the next reconciliation sweep. Deliberately reads the
-        supervisor rather than counting ``running`` phase rows: the memory
-        belongs to the subprocess, and an in-process phase (tests, dev) costs
-        none of it.
+        supervisor rather than counting ``running`` phase rows: RAM/scratch
+        belong to the subprocess, and an in-process phase (tests, dev) costs
+        none of either budget.
         """
+        import psutil
+
+        from ghsci.orchestration.resource_budget import (
+            available_storage_bytes,
+            effective_apply_capacity,
+        )
+
         live: int = app.state.worker_supervisor.live_count()
-        return live < deployment.executor.max_concurrent_applies
+        snapshots = app.state.worker_supervisor.snapshots()
+        executor = deployment.executor
+        capacity = effective_apply_capacity(
+            configured_max=executor.max_concurrent_applies,
+            total_memory_bytes=int(psutil.virtual_memory().total),
+            reserve_bytes=executor.host_memory_reserve_bytes,
+            worker_limit_bytes=executor.worker_memory_limit_bytes,
+            scratch_free_bytes=available_storage_bytes(
+                Path(deployment.storage.data_dir) / "scratch"
+            ),
+            worker_scratch_limit_bytes=executor.worker_scratch_limit_bytes,
+            live_workers=live,
+            live_scratch_bytes=tuple(
+                int(snapshot["scratch_bytes"]) for snapshot in snapshots
+            ),
+        )
+        return live < capacity
 
     # Both phases are wired, so a `required` workflow runs the whole chain
     # server-side. The callables are placeholders for the registry's own

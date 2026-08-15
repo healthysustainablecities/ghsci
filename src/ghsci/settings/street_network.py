@@ -26,9 +26,16 @@ typed ``sample_points`` section), not Layer-B intent.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveFloat,
+    PositiveInt,
+    model_validator,
+)
 
 from ghsci.domain import NetworkProfile
 
@@ -38,6 +45,7 @@ from ghsci.domain import NetworkProfile
 # population grid-cell centroid. Both produce ``sample_point`` features feeding
 # the same indicator graph.
 OriginModel = Literal["street_sample_points", "grid"]
+NetworkBuilderBackend = Literal["legacy_osmnx_xml", "columnar_v1"]
 
 
 class StreetNetworkConfig(BaseModel):
@@ -69,6 +77,34 @@ class StreetNetworkConfig(BaseModel):
     routing happens between intersections, and "intersections per km" /
     edge-length metrics behave correctly. Set ``False`` only for the rare
     indicator that needs raw shape-vertex topology."""
+
+    builder_backend: NetworkBuilderBackend = Field(
+        default="columnar_v1", json_schema_extra={"x-ui": {"advanced": True}}
+    )
+    """Street-network construction implementation. ``columnar_v1`` is the
+    certified, graph-free default. ``legacy_osmnx_xml`` remains the explicit
+    rollback implementation."""
+
+    fallback_to_legacy_on_compatibility_error: bool = Field(
+        default=False, json_schema_extra={"x-ui": {"advanced": True}}
+    )
+    """When the columnar backend is unavailable on the current runtime, retry
+    with the legacy builder. Only explicitly classified compatibility
+    failures qualify; data corruption, empty topology, projection, parity, and
+    resource failures always fail closed. Disabled by default so operator intent
+    and benchmark results remain visible."""
+
+    @model_validator(mode="after")
+    def _fallback_requires_columnar(self) -> Self:
+        if (
+            self.fallback_to_legacy_on_compatibility_error
+            and self.builder_backend != "columnar_v1"
+        ):
+            raise ValueError(
+                "fallback_to_legacy_on_compatibility_error requires "
+                "builder_backend='columnar_v1'"
+            )
+        return self
 
     retain_all: bool = False
     """``False`` (default) keeps only the largest weakly-connected component
