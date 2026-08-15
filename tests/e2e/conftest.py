@@ -126,6 +126,16 @@ def workflow_client(tmp_path: Path) -> Iterator[TestClient]:
                 "uploads_dir": str(tmp_path / "uploads"),
             },
             "cache": {"dir": str(tmp_path / "cache")},
+            # ``stub_apply_chain`` forces these workflows onto the in-process
+            # compatibility path, so no resource-limited worker subprocess is
+            # created.  Disable subprocess-only admission budgets here to keep
+            # this fixture hermetic on CI hosts whose free disk or RAM is below
+            # the production defaults.  Dedicated admission/resource suites
+            # exercise the real limits independently.
+            "executor": {
+                "worker_memory_limit_bytes": 0,
+                "worker_scratch_limit_bytes": 0,
+            },
             # Into the test's own tmp dir. The default is a path relative to the
             # working directory, so leaving it would have every deployment-backed
             # e2e test append run lineage into the repo's ./logs.
