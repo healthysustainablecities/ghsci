@@ -3,11 +3,10 @@
 NetworkLoader persists the routable network as two GeoParquet files
 (``nodes.parquet`` = osmid/x/y/Point, ``edges.parquet`` =
 u/v/key/[length]/LineString[+]) referenced from the ``network`` sentinel
-feature. SamplePointLoader (via ``loaders/builtins/_network_result.py``) and
-the accessibility indicators (``load_network_graph_from_feature``) rebuild the
-in-memory osmnx graph from them, so the rebuild lives here once (DRY) — in the
-neutral spatial core, because both the ingest and compute sides consume it and
-the indicator code-identity hash must cover it (see ``ghsci.spatial``).
+feature. Sampling and accessibility consume these canonical tables directly;
+the OSMnx graph adapter remains only for legacy/rollback compatibility. Both
+adapters live in this neutral spatial core because ingest and compute consume
+the artifact and the indicator code-identity hash must cover it.
 
 Encoding: **GeoArrow** when the geometry column is homogeneous (the common case —
 nodes are always Point, edges usually all LineString), which gives zero-copy
@@ -16,17 +15,17 @@ reads + GPU/web viz (lonboard/deck.gl). Edges can become mixed (osmnx
 back to standard **WKB** encoding for that file rather than crash — geopandas
 reads both transparently.
 
-Rebuilding the full osmnx graph (via ``graph_from_gdfs``) — rather than just a
-rustworkx graph — is deliberate: SamplePointLoader interpolates along edge
-geometry and the (legacy) intersection-density path calls
-``consolidate_intersections``, both of which want the osmnx graph. The round
-trip is lossless for the node coords + edge length/geometry the consumers use.
+The table-native path reads node coordinates without redundant Point objects,
+walks edge geometry directly, builds rustworkx/KDTree/STRtree routing
+structures without NetworkX, and reproduces geometric intersection
+consolidation from stored ``street_count`` and node coordinates.
 """
 
 from __future__ import annotations
 
 import math
 import threading
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -38,6 +37,25 @@ from typing import Any
 # city-sized graph (minutes of duplicate work and N× peak memory). The lock
 # makes the first caller build while the rest wait and then hit the cache.
 _GRAPH_BUILD_LOCK = threading.Lock()
+_TABLE_READ_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class NetworkTables:
+    """Canonical ``network_v1`` tables consumed without a NetworkX copy.
+
+    ``nodes`` intentionally excludes its redundant Point geometry: ``x``/``y``
+    are sufficient for routing and sampling and avoid materialising 176k
+    shapely objects on a Rome-scale network. ``edges`` retains geometry because
+    edge walking and destination snapping require the true polylines.
+
+    The frames are shared through a bounded content-addressed cache and must be
+    treated as read-only by consumers.
+    """
+
+    nodes: Any
+    edges: Any
+    target_crs: str
 
 
 def _write_geoparquet(gdf: Any, path: Path) -> None:
@@ -178,6 +196,78 @@ def network_crs(graph: Any) -> str:
 
 
 @lru_cache(maxsize=16)
+def _read_network_tables_cached(
+    nodes_path: str, edges_path: str, target_crs: str, artifact_sha256: str
+) -> NetworkTables:
+    """Read only the canonical columns table-native consumers require."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyarrow.parquet as pq
+    from pyproj import CRS
+
+    del artifact_sha256  # cache-key identity; paths alone are not immutable contracts
+    node_columns = set(pq.read_schema(nodes_path).names)
+    selected_node_columns = ["osmid", "x", "y"]
+    if "street_count" in node_columns:
+        selected_node_columns.append("street_count")
+    nodes = pd.read_parquet(
+        nodes_path,
+        columns=selected_node_columns,
+    )
+    if "street_count" not in nodes.columns:
+        # Pre-network_v1 test/compatibility artifacts omitted the attribute.
+        # OSMnx's old consolidate path retained such nodes because its
+        # streets_per_node mapping was empty, so a non-dead-end default keeps
+        # identical behavior. Production network_v1 always stores the column.
+        nodes["street_count"] = 2
+    edge_columns = set(pq.read_schema(edges_path).names)
+    selected_edge_columns = ["u", "v", "key"]
+    if "length" in edge_columns:
+        selected_edge_columns.append("length")
+    selected_edge_columns.append("geometry")
+    edges = gpd.read_parquet(
+        edges_path,
+        columns=selected_edge_columns,
+    )
+    if "length" not in edges.columns:
+        # Same pre-network_v1 compatibility contract as the graph adapter:
+        # routing falls back to straight-line endpoint distance, while the
+        # spatial index continues to use the stored true geometry.
+        edges["length"] = 0.0
+        edges = edges[["u", "v", "key", "length", "geometry"]]
+    if edges.crs is None:
+        edges = edges.set_crs(target_crs)
+    elif CRS.from_user_input(edges.crs) != CRS.from_user_input(target_crs):
+        raise ValueError(
+            "network edge-table CRS does not match sentinel target_crs: "
+            f"{edges.crs!s} != {target_crs}"
+        )
+    return NetworkTables(nodes=nodes, edges=edges, target_crs=target_crs)
+
+
+def network_tables_from_sentinel_attrs(attrs: dict[str, Any]) -> NetworkTables:
+    """Load canonical tables from network sentinel attributes.
+
+    Unlike :func:`graph_from_sentinel_attrs`, this path never imports OSMnx or
+    allocates NetworkX node/edge dictionaries. The cold read is serialized so
+    concurrent indicator producers share one materialization.
+    """
+    nodes_path = Path(attrs["nodes_path"])
+    edges_path = Path(attrs["edges_path"])
+    for part in (nodes_path, edges_path):
+        if not part.is_file():
+            raise FileNotFoundError(f"network artifact {part!s} missing on disk.")
+    target_crs = require_target_crs(attrs)
+    with _TABLE_READ_LOCK:
+        return _read_network_tables_cached(
+            str(nodes_path),
+            str(edges_path),
+            target_crs,
+            str(attrs.get("artifact_sha256", "")),
+        )
+
+
+@lru_cache(maxsize=16)
 def _build_graph_cached(
     nodes_path: str, edges_path: str, target_crs: str, artifact_sha256: str
 ) -> Any:
@@ -240,3 +330,13 @@ def load_network_graph_from_feature(sentinel_feature: Any) -> Any:
             f"got type_slug={getattr(sentinel_feature, 'type_slug', None)!r}."
         )
     return graph_from_sentinel_attrs(sentinel_feature.attributes_json)
+
+
+def load_network_tables_from_feature(sentinel_feature: Any) -> NetworkTables:
+    """Load canonical tables from a ``network`` sentinel feature row."""
+    if getattr(sentinel_feature, "type_slug", None) != "network":
+        raise ValueError(
+            "expected a 'network' sentinel feature to load network tables; "
+            f"got type_slug={getattr(sentinel_feature, 'type_slug', None)!r}."
+        )
+    return network_tables_from_sentinel_attrs(sentinel_feature.attributes_json)

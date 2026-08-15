@@ -12,7 +12,12 @@ from __future__ import annotations
 from typing import Any
 
 from ghsci.loaders.result import LoaderRunResult
-from ghsci.spatial.network_io import graph_from_sentinel_attrs, require_target_crs
+from ghsci.spatial.network_io import (
+    NetworkTables,
+    graph_from_sentinel_attrs,
+    network_tables_from_sentinel_attrs,
+    require_target_crs,
+)
 
 
 def _sentinel(network_result: LoaderRunResult, *, purpose: str) -> Any:
@@ -45,3 +50,9 @@ def load_network_graph(network_result: LoaderRunResult) -> Any:
     Raises if the sentinel, its ``target_crs``, or either file is missing."""
     sentinel = _sentinel(network_result, purpose="load the routing graph")
     return graph_from_sentinel_attrs(sentinel.attributes_json)
+
+
+def load_network_tables(network_result: LoaderRunResult) -> NetworkTables:
+    """Load the canonical node/edge tables without constructing NetworkX."""
+    sentinel = _sentinel(network_result, purpose="load the network tables")
+    return network_tables_from_sentinel_attrs(sentinel.attributes_json)

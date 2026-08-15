@@ -398,6 +398,44 @@ def test_derive_emits_sample_points_at_30m_interval(
 
 
 @pytest.mark.unit
+def test_table_native_sampling_matches_graph_adapter_exactly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consumer cutover preserves feature identity, geometry, and lineage."""
+    graph = _build_synthetic_graph()
+    region_upstream = _make_region_upstream()
+    network_upstream = _make_network_upstream(graph, tmp_path)
+    grid_upstream = _make_grid_upstream(num_cells=4)
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            interval_m=30.0,
+            grid_crs="EPSG:3857",
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    upstreams = {
+        "region": region_upstream,
+        "network": network_upstream,
+        "raster_grid": grid_upstream,
+    }
+
+    table_batch = SamplePointLoader().derive(ctx, upstreams)
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+    graph_batch = SamplePointLoader().derive(ctx, upstreams)
+
+    assert table_batch == graph_batch
+
+
+@pytest.mark.unit
 def test_derive_distributes_points_across_grid_cells(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

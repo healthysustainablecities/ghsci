@@ -15,7 +15,9 @@ own side, e.g. ``loaders/builtins/_network_result.py``).
 
 from ghsci.spatial.geo import reproject
 from ghsci.spatial.network_io import (
+    NetworkTables,
     load_network_graph_from_feature,
+    load_network_tables_from_feature,
     network_crs,
     require_target_crs,
     write_network_parquet,
@@ -23,7 +25,9 @@ from ghsci.spatial.network_io import (
 
 __all__ = [
     "load_network_graph_from_feature",
+    "load_network_tables_from_feature",
     "network_crs",
+    "NetworkTables",
     "reproject",
     "require_target_crs",
     "write_network_parquet",
