@@ -14,6 +14,7 @@ from ghsci.orchestration.resource_budget import (
     allocated_tree_bytes,
     effective_apply_capacity,
     memory_capacity,
+    scratch_capacity,
 )
 from ghsci.orchestration.worker_runner import WorkerHandle
 from ghsci.storage.ids import RunId
@@ -78,6 +79,37 @@ def test_zero_memory_limit_disables_ram_derived_capacity() -> None:
             worker_limit_bytes=0,
         )
         == 7
+    )
+
+
+def test_scratch_capacity_can_be_the_stricter_admission_limit() -> None:
+    gib = 1024**3
+    assert scratch_capacity(free_bytes=39 * gib, worker_limit_bytes=20 * gib) == 1
+    assert (
+        effective_apply_capacity(
+            configured_max=3,
+            total_memory_bytes=64 * gib,
+            reserve_bytes=2 * gib,
+            worker_limit_bytes=12 * gib,
+            scratch_free_bytes=39 * gib,
+            worker_scratch_limit_bytes=20 * gib,
+        )
+        == 1
+    )
+
+
+def test_scratch_capacity_reserves_only_live_workers_remaining_allowance() -> None:
+    gib = 1024**3
+    # Two live workers have each consumed 10 of their 20 GiB allowance. Free
+    # space is 40 GiB; reserve their remaining 20, leaving one new full slot.
+    assert (
+        scratch_capacity(
+            free_bytes=40 * gib,
+            worker_limit_bytes=20 * gib,
+            live_workers=2,
+            live_allocated_bytes=(10 * gib, 10 * gib),
+        )
+        == 3
     )
 
 

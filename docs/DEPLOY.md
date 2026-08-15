@@ -651,6 +651,11 @@ starts by taking the box off the network:
 process-wide DuckDB serializer, so these are the knobs that matter once more
 than one person is using the box.
 
+Before switching a release, run `make network-deployment-gate` from its source
+tree (or invoke `python -m ghsci.tools.network_deployment_gate` from the installed
+wheel). It validates the actual host RAM/data-volume capacity and performs a
+non-destructive parent-death recovery drill without contacting external services.
+
 | Setting | Default | Multi-user guidance |
 |---|---|---|
 | `GHSCI_SERVER__DB_MAX_PENDING_REQUESTS` | `16` | Raise to 32–48. An admission bound, not a resource bound — this is the one beta testers hit first. |
@@ -660,7 +665,7 @@ than one person is using the box.
 | `GHSCI_EXECUTOR__MAX_CONCURRENT_APPLIES` | `3` | The memory ceiling. Each apply peaks near 4 GB; over the cap a phase queues rather than failing. |
 | `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `12884901888` | Hard process-tree RSS limit. The 12 GiB default leaves headroom over the observed 6.18 GiB Rome end-to-end peak; `0` disables. |
 | `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `2147483648` | Held for API/OS. Installed RAM derives a stricter worker-slot limit automatically. |
-| `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `21474836480` | Hard allocated scratch growth per worker; `0` disables. |
+| `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `21474836480` | Hard allocated scratch growth per worker. Free space also limits live worker slots; `0` disables both controls. |
 | `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `configured` | Use `canary` for rollout and `legacy_osmnx_xml` for emergency rollback. |
 
 **Honest envelope:** 5–20 registered users is fine; **5–10 simultaneously

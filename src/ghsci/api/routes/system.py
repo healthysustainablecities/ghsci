@@ -81,10 +81,12 @@ class WorkerCapacityState(BaseModel):
 
     configured_max: int
     memory_derived_max: int | None
+    scratch_derived_max: int | None
     effective_max: int
     live_workers: int
     available_slots: int
     total_memory_bytes: int
+    scratch_free_bytes: int
     host_memory_reserve_bytes: int
     worker_memory_limit_bytes: int
     worker_scratch_limit_bytes: int
@@ -129,8 +131,10 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
     import psutil
 
     from ghsci.orchestration.resource_budget import (
+        available_storage_bytes,
         effective_apply_capacity,
         memory_capacity,
+        scratch_capacity,
     )
 
     deployment = _deployment(request)
@@ -139,10 +143,12 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
         return WorkerCapacityState(
             configured_max=0,
             memory_derived_max=None,
+            scratch_derived_max=None,
             effective_max=0,
             live_workers=0,
             available_slots=0,
             total_memory_bytes=int(psutil.virtual_memory().total),
+            scratch_free_bytes=0,
             host_memory_reserve_bytes=0,
             worker_memory_limit_bytes=0,
             worker_scratch_limit_bytes=0,
@@ -151,32 +157,52 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
             workers=[],
         )
     executor = deployment.executor
+    live = supervisor.live_count() if supervisor is not None else 0
+    snapshots = supervisor.snapshots() if supervisor is not None else []
     total = int(psutil.virtual_memory().total)
     derived = memory_capacity(
         total_memory_bytes=total,
         reserve_bytes=executor.host_memory_reserve_bytes,
         worker_limit_bytes=executor.worker_memory_limit_bytes,
     )
+    scratch_free = available_storage_bytes(
+        Path(deployment.storage.data_dir) / "scratch"
+    )
+    scratch_derived = scratch_capacity(
+        free_bytes=scratch_free,
+        worker_limit_bytes=executor.worker_scratch_limit_bytes,
+        live_workers=live,
+        live_allocated_bytes=tuple(
+            int(snapshot["scratch_bytes"]) for snapshot in snapshots
+        ),
+    )
     effective = effective_apply_capacity(
         configured_max=executor.max_concurrent_applies,
         total_memory_bytes=total,
         reserve_bytes=executor.host_memory_reserve_bytes,
         worker_limit_bytes=executor.worker_memory_limit_bytes,
+        scratch_free_bytes=scratch_free,
+        worker_scratch_limit_bytes=executor.worker_scratch_limit_bytes,
+        live_workers=live,
+        live_scratch_bytes=tuple(
+            int(snapshot["scratch_bytes"]) for snapshot in snapshots
+        ),
     )
-    live = supervisor.live_count() if supervisor is not None else 0
     return WorkerCapacityState(
         configured_max=executor.max_concurrent_applies,
         memory_derived_max=derived,
+        scratch_derived_max=scratch_derived,
         effective_max=effective,
         live_workers=live,
         available_slots=max(0, effective - live),
         total_memory_bytes=total,
+        scratch_free_bytes=scratch_free,
         host_memory_reserve_bytes=executor.host_memory_reserve_bytes,
         worker_memory_limit_bytes=executor.worker_memory_limit_bytes,
         worker_scratch_limit_bytes=executor.worker_scratch_limit_bytes,
         rollout_mode=executor.network_backend_rollout_mode,
         canary_percent=executor.network_backend_canary_percent,
-        workers=supervisor.snapshots() if supervisor is not None else [],
+        workers=snapshots,
     )
 
 
