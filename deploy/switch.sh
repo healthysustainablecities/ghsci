@@ -160,11 +160,38 @@ say "draining (up to ${DRAIN_TIMEOUT_S}s)"
 #   2. durable in-flight run rows  — a run whose worker outlives its request
 #   3. the process table           — a worker the global DB has not caught up on
 deadline=$(( $(date +%s) + DRAIN_TIMEOUT_S ))
+# An API that does not ANSWER is not the same as one that answers without
+# seeing the marker, and conflating them is how a failed start locks the box
+# out of every subsequent deploy — `switch.sh --rollback` included, since it
+# runs this same gate. A dead API has no in-flight requests by definition, so
+# it drains trivially; the misconfiguration below still aborts.
+#
+# Not on the first miss, though: a momentary blip while requests ARE in flight
+# would otherwise skip the lease check. Unreachable has to persist.
+unreachable_polls=0
+UNREACHABLE_POLLS_BEFORE_PROCEEDING=3
 while :; do
-  admission="$(curl -fsS "$API/api/v1/system/admission" 2>/dev/null || echo '{}')"
-  leases="$(printf '%s' "$admission" | grep -oE '"shared_lease_count":[0-9]+' | cut -d: -f2)"
-  blocked="$(printf '%s' "$admission" | grep -oE '"blocked":(true|false)' | cut -d: -f2)"
-  [ "$blocked" = "true" ] || die "API does not see the marker at $MARKER — is admission_marker_path configured?"
+  if admission="$(curl -fsS "$API/api/v1/system/admission" 2>/dev/null)"; then
+    unreachable_polls=0
+    blocked="$(printf '%s' "$admission" | grep -oE '"blocked":(true|false)' | cut -d: -f2)"
+    # Reachable but blind to the marker is a REAL misconfiguration — the API
+    # would keep admitting work while we tear the tree out from under it.
+    [ "$blocked" = "true" ] || die "API does not see the marker at $MARKER — is admission_marker_path configured?"
+    leases="$(printf '%s' "$admission" | grep -oE '"shared_lease_count":[0-9]+' | cut -d: -f2)"
+  else
+    unreachable_polls=$(( unreachable_polls + 1 ))
+    if [ "$unreachable_polls" -lt "$UNREACHABLE_POLLS_BEFORE_PROCEEDING" ]; then
+      echo "    API unreachable (${unreachable_polls}/${UNREACHABLE_POLLS_BEFORE_PROCEEDING}) — waiting"
+      sleep 3
+      continue
+    fi
+    if [ "$unreachable_polls" -eq "$UNREACHABLE_POLLS_BEFORE_PROCEEDING" ]; then
+      say "API is not answering — no in-flight requests to drain, continuing"
+    fi
+    leases=0
+  fi
+  # Checked either way: a worker outlives the request that started it, so the
+  # process table is the signal that survives the API being gone.
   workers="$(pgrep -fc 'ghsci\.orchestration\.worker' || true)"
   if [ "${leases:-1}" = "0" ] && [ "${workers:-0}" = "0" ]; then
     break
