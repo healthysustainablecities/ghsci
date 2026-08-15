@@ -29,6 +29,12 @@ from typing import Any
 
 from ghsci.diagnostics_log import BoundedRotatingWriter
 from ghsci.orchestration.events import publish_run_status, publish_task_transition
+from ghsci.orchestration.resource_budget import (
+    WorkerResourceBudget,
+    WorkerResourceSample,
+    allocated_tree_bytes,
+    sample_worker,
+)
 from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.orchestration.worker_ipc import (
     Heartbeat,
@@ -179,6 +185,8 @@ class WorkerHandle:
         log_writer: BoundedRotatingWriter | None = None,
         diagnostics_log_uri: str | None = None,
         timeout_s: float | None = None,
+        resource_budget: WorkerResourceBudget | None = None,
+        scratch_root: Path | None = None,
     ) -> None:
         self.run_id = run_id
         # Wall-clock ceiling. Without one, a loader wedged on a socket with
@@ -186,6 +194,16 @@ class WorkerHandle:
         # recovers it — the run stays 'running' and nothing surfaces why.
         self._timeout_s = timeout_s
         self._timer: threading.Timer | None = None
+        self._resource_budget = resource_budget or WorkerResourceBudget()
+        self._scratch_root = scratch_root
+        self._scratch_baseline = (
+            allocated_tree_bytes(scratch_root) if scratch_root is not None else 0
+        )
+        self._resource_stop = threading.Event()
+        self._resource_monitor: threading.Thread | None = None
+        self._resource_lock = threading.Lock()
+        self._resource_sample = WorkerResourceSample(rss_bytes=0, scratch_bytes=0)
+        self._termination_reason: str | None = None
         self.last_heartbeat_at: datetime | None = None
         """When this worker last reported being alive.
 
@@ -227,6 +245,16 @@ class WorkerHandle:
             self._timer = threading.Timer(self._timeout_s, self._on_timeout)
             self._timer.daemon = True
             self._timer.start()
+        if (
+            self._resource_budget.memory_bytes > 0
+            or self._resource_budget.scratch_bytes > 0
+        ):
+            self._resource_monitor = threading.Thread(
+                target=self._monitor_resources,
+                name=f"apply-resource-{self.run_id}",
+                daemon=True,
+            )
+            self._resource_monitor.start()
         if self._log_writer is not None and self._proc.stdout is not None:
             self._pump = threading.Thread(
                 target=self._pump_output, name=f"apply-log-{self.run_id}", daemon=True
@@ -242,7 +270,9 @@ class WorkerHandle:
             self.run_id,
             self._timeout_s,
         )
-        self.terminate()
+        self._terminate_for(
+            f"worker wall-clock budget exceeded: limit={self._timeout_s}s"
+        )
         # SIGTERM only flips a cancel flag the orchestrator polls BETWEEN tasks —
         # the worker's handler deliberately does not exit — so a process wedged
         # inside one never sees it, never closes its IPC pipe, and never reaches
@@ -258,6 +288,72 @@ class WorkerHandle:
                 _TIMEOUT_KILL_GRACE_S,
             )
             self.kill()
+
+    def _monitor_resources(self) -> None:
+        """Sample resource ownership until exit and enforce hard ceilings."""
+        budget = self._resource_budget
+        while not self._resource_stop.wait(budget.poll_interval_s):
+            if self._proc.poll() is not None or self.terminal_status is not None:
+                return
+            raw = sample_worker(
+                self.pid, self._scratch_root or Path("/__ghsci_no_scratch__")
+            )
+            sample = WorkerResourceSample(
+                rss_bytes=raw.rss_bytes,
+                scratch_bytes=max(0, raw.scratch_bytes - self._scratch_baseline),
+            )
+            with self._resource_lock:
+                self._resource_sample = sample
+            reason = None
+            if budget.memory_bytes and sample.rss_bytes > budget.memory_bytes:
+                reason = (
+                    "worker memory budget exceeded: "
+                    f"rss={sample.rss_bytes} limit={budget.memory_bytes} bytes"
+                )
+            elif budget.scratch_bytes and sample.scratch_bytes > budget.scratch_bytes:
+                reason = (
+                    "worker scratch budget exceeded: "
+                    f"allocated={sample.scratch_bytes} limit={budget.scratch_bytes} bytes"
+                )
+            if reason is not None:
+                _log.error("data-preparation run %s %s", self.run_id, reason)
+                self._terminate_for(reason)
+                if not self.completed.wait(_TIMEOUT_KILL_GRACE_S):
+                    self.kill()
+                return
+
+    def _terminate_for(self, reason: str) -> None:
+        # A pair of narrow legacy tests construct ``WorkerHandle`` through
+        # ``__new__`` to isolate timeout escalation. Keep that harness valid;
+        # production handles always have the lock from ``__init__``.
+        lock = getattr(self, "_resource_lock", None)
+        if lock is None:
+            self._termination_reason = reason
+        else:
+            with lock:
+                if self._termination_reason is None:
+                    self._termination_reason = reason
+        self.terminate()
+
+    def resource_snapshot(self) -> dict[str, Any]:
+        """Operator-safe current resource/liveness state (no host paths)."""
+        with self._resource_lock:
+            sample = self._resource_sample
+            reason = self._termination_reason
+        heartbeat_age = None
+        if self.last_heartbeat_at is not None:
+            heartbeat_age = max(
+                0.0, (datetime.now(UTC) - self.last_heartbeat_at).total_seconds()
+            )
+        return {
+            "run_id": str(self.run_id),
+            "project_id": str(self.project_id) if self.project_id is not None else None,
+            "pid": self.pid,
+            "rss_bytes": sample.rss_bytes,
+            "scratch_bytes": sample.scratch_bytes,
+            "heartbeat_age_s": heartbeat_age,
+            "termination_reason": reason,
+        }
 
     def _disarm_timeout(self) -> None:
         if self._timer is not None:
@@ -339,6 +435,16 @@ class WorkerHandle:
                         # state to replay onto the control plane.
                         self.last_heartbeat_at = event.ts
                         continue
+                    # A budget breach is parent-authoritative. SIGTERM asks the
+                    # worker to unwind cleanly, and that unwind may emit an
+                    # ordinary cancelled/failed RunComplete. Do not let it erase
+                    # the measured resource reason; EOF takes the crash-finalizer
+                    # path and records the run failed with that exact evidence.
+                    if isinstance(event, RunComplete):
+                        with self._resource_lock:
+                            terminated_for_budget = self._termination_reason is not None
+                        if terminated_for_budget:
+                            continue
                     status = apply_event(event, backend=self._backend, bus=self._bus)
                     if status is not None:
                         self.terminal_status = status
@@ -362,6 +468,7 @@ class WorkerHandle:
         # First, so a run that finishes just before its ceiling cannot be
         # signalled after the fact.
         self._disarm_timeout()
+        self._resource_stop.set()
         try:
             rc: int | None = self._proc.wait(timeout=30)
         except Exception:  # noqa: BLE001
@@ -408,7 +515,9 @@ class WorkerHandle:
     def _finalize_failed(self, rc: int | None) -> None:
         """The worker died without reporting a terminal run state — mark the run
         and any non-terminal tasks failed so polling/SSE see a terminal state."""
-        err = f"data-preparation worker exited (code={rc}) without a terminal run state"
+        err = self._termination_reason or (
+            f"data-preparation worker exited (code={rc}) without a terminal run state"
+        )
         now = datetime.now(UTC)
         # Fail the worker's in-flight tasks (worker-specific); the shared run-end
         # trio (complete_run → publish → clear cancellation) is delegated below.
@@ -528,6 +637,7 @@ def spawn_worker(
     bus: Any | None,
     on_done: Callable[[WorkerHandle], None] | None = None,
     timeout_s: float | None = None,
+    resource_budget: WorkerResourceBudget | None = None,
     inherit_fds: tuple[int, ...] = (),
     _argv: list[str] | None = None,
 ) -> WorkerHandle:
@@ -625,6 +735,8 @@ def spawn_worker(
 
     handle = WorkerHandle(
         timeout_s=timeout_s,
+        resource_budget=resource_budget,
+        scratch_root=Path(job.scratch_dir),
         run_id=job.run_id,
         project_id=job.project_id,
         proc=proc,
@@ -732,6 +844,7 @@ class WorkerSupervisor:
         backend: OrchestrationProgressBackend,
         bus: Any | None,
         timeout_s: float | None = None,
+        resource_budget: WorkerResourceBudget | None = None,
         inherit_fds: tuple[int, ...] = (),
         on_exit: Callable[[WorkerHandle], None] | None = None,
     ) -> WorkerHandle:
@@ -757,14 +870,18 @@ class WorkerSupervisor:
             self._spawning += 1
 
         try:
-            handle = self._spawn(
-                job,
-                backend=backend,
-                bus=bus,
-                on_done=_done,
-                timeout_s=timeout_s,
-                inherit_fds=inherit_fds,
-            )
+            spawn_kwargs: dict[str, Any] = {
+                "backend": backend,
+                "bus": bus,
+                "on_done": _done,
+                "timeout_s": timeout_s,
+                "inherit_fds": inherit_fds,
+            }
+            # Preserve compatibility with injected test/dev spawners predating
+            # budgets; production always supplies the configured value.
+            if resource_budget is not None:
+                spawn_kwargs["resource_budget"] = resource_budget
+            handle = self._spawn(job, **spawn_kwargs)
         except BaseException:
             with self._condition:
                 self._spawning -= 1
@@ -812,6 +929,12 @@ class WorkerSupervisor:
         """
         with self._lock:
             return len(self._workers) + len(self._reserved) + self._spawning
+
+    def snapshots(self) -> list[dict[str, Any]]:
+        """Point-in-time resource snapshots for active registered workers."""
+        with self._lock:
+            handles = list(self._workers.values())
+        return [handle.resource_snapshot() for handle in handles]
 
     def is_tracked(self, run_id: RunId) -> bool:
         """Whether a live worker for ``run_id`` owns the project DB read-write —

@@ -124,6 +124,18 @@ def test_storage_usage_returns_zero_without_deployment(tmp_path: Path) -> None:
 
 
 @pytest.mark.e2e
+def test_capacity_is_db_independent_without_deployment(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        response = TestClient(create_app(backend)).get("/api/v1/system/capacity")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["effective_max"] == 0
+        assert body["live_workers"] == 0
+        assert body["workers"] == []
+        assert body["total_memory_bytes"] > 0
+
+
+@pytest.mark.e2e
 def test_clear_cache_and_scratch_return_204(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(create_app(backend))

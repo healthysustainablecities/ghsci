@@ -3916,6 +3916,33 @@
         ]
       }
     },
+    "/api/v1/system/capacity": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Worker Capacity",
+        "description": "Admin-only, DB-independent worker budgets and live consumption.\n\nThis is deliberately local and dependency-free: it remains useful during a\ndatabase incident and can feed either the built-in UI or ordinary polling.",
+        "operationId": "get_worker_capacity_api_v1_system_capacity_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerCapacityState"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/system/storage": {
       "get": {
         "tags": [
@@ -8645,6 +8672,151 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WorkerCapacityState": {
+        "properties": {
+          "configured_max": {
+            "type": "integer",
+            "title": "Configured Max"
+          },
+          "memory_derived_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Derived Max"
+          },
+          "effective_max": {
+            "type": "integer",
+            "title": "Effective Max"
+          },
+          "live_workers": {
+            "type": "integer",
+            "title": "Live Workers"
+          },
+          "available_slots": {
+            "type": "integer",
+            "title": "Available Slots"
+          },
+          "total_memory_bytes": {
+            "type": "integer",
+            "title": "Total Memory Bytes"
+          },
+          "host_memory_reserve_bytes": {
+            "type": "integer",
+            "title": "Host Memory Reserve Bytes"
+          },
+          "worker_memory_limit_bytes": {
+            "type": "integer",
+            "title": "Worker Memory Limit Bytes"
+          },
+          "worker_scratch_limit_bytes": {
+            "type": "integer",
+            "title": "Worker Scratch Limit Bytes"
+          },
+          "rollout_mode": {
+            "type": "string",
+            "title": "Rollout Mode"
+          },
+          "canary_percent": {
+            "type": "integer",
+            "title": "Canary Percent"
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerResourceState"
+            },
+            "type": "array",
+            "title": "Workers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "configured_max",
+          "memory_derived_max",
+          "effective_max",
+          "live_workers",
+          "available_slots",
+          "total_memory_bytes",
+          "host_memory_reserve_bytes",
+          "worker_memory_limit_bytes",
+          "worker_scratch_limit_bytes",
+          "rollout_mode",
+          "canary_percent",
+          "workers"
+        ],
+        "title": "WorkerCapacityState",
+        "description": "Locally measured apply capacity and active worker resource usage."
+      },
+      "WorkerResourceState": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "pid": {
+            "type": "integer",
+            "title": "Pid"
+          },
+          "rss_bytes": {
+            "type": "integer",
+            "title": "Rss Bytes"
+          },
+          "scratch_bytes": {
+            "type": "integer",
+            "title": "Scratch Bytes"
+          },
+          "heartbeat_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat Age S"
+          },
+          "termination_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Termination Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "project_id",
+          "pid",
+          "rss_bytes",
+          "scratch_bytes",
+          "heartbeat_age_s",
+          "termination_reason"
+        ],
+        "title": "WorkerResourceState"
       },
       "WorkflowStateResponse": {
         "properties": {

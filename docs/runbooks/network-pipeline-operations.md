@@ -1,0 +1,81 @@
+# Street-network pipeline operations
+
+This runbook operates entirely on the GHSCI host. It requires no feature-flag,
+metrics, mail, or external scheduler service.
+
+## Pre-deployment gate
+
+1. Size the host from the certified peak, not average usage. The Rome Phase 5A
+   table-native certification peaked at 3,191 MiB; the shipped 6 GiB worker
+   limit provides 1.93× headroom. Keep 2 GiB reserved for the API/OS.
+2. Start the candidate and read admin-only `GET /api/v1/system/capacity`.
+   `effective_max` must be at least 1 and `available_slots` must agree with the
+   active run list. A zero means the host is intentionally too small for the
+   configured safety envelope—resize it or set measured, reviewed limits.
+3. Run one representative project with rollout mode `columnar_v1`. Confirm the
+   run completes, its network manifest names `columnar_v1`, heartbeat age stays
+   below 90 seconds, and peak RSS/scratch stay below 80% of their limits.
+4. Back up the control plane, project databases, artifact tree, and raw-source
+   cache. Verify the backup can be listed/read before enabling user traffic.
+
+## Canary rollout
+
+Set these environment values and restart the single API process through the
+normal drain/switch procedure:
+
+```dotenv
+GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE=canary
+GHSCI_EXECUTOR__NETWORK_BACKEND_CANARY_PERCENT=10
+GHSCI_EXECUTOR__NETWORK_BACKEND_CANARY_SALT=columnar-2026-08
+```
+
+Assignment is SHA-256 based and stable per project while the salt is fixed.
+Raise 10 → 25 → 50 → 100 only after a complete representative run at each
+stage. Compare completion rate, network task wall time, peak RSS, scratch bytes,
+and compatibility failures with the legacy cohort. Artifact identity includes
+the selected backend, so cohorts cannot cross-reuse network artifacts.
+
+## Immediate backend rollback
+
+Do not edit project snapshots. Set:
+
+```dotenv
+GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE=legacy_osmnx_xml
+```
+
+Then run the ordinary deploy drain and service restart. Existing workers finish
+under the backend recorded in their parameters; queued/new workers use legacy.
+Because backend is in the loader parameters, the retry builds or reuses only a
+legacy-compatible artifact. Preserve the failed run and diagnostics for review.
+
+## Alert and recovery decision table
+
+| Signal | Meaning | Action |
+|---|---|---|
+| `/health` fails repeatedly | API event loop/process unavailable | Let the systemd watchdog restart the API. Parent-liveness pipes terminate its workers. Startup reconciliation fails abandoned phase attempts. |
+| `/health` green, `/ready` red, live heartbeat < 90 s | Worker/DB contention may be legitimate | Do not restart. Watch task transitions and resource trend. |
+| Heartbeat > 90 s but resource values change | Native operation may still be progressing | Inspect durable run log; wait to 5 minutes unless its documented task deadline is lower. |
+| Heartbeat > 5 min and resources/task state unchanged | Probable wedge | Cancel the workflow. The parent sends TERM to the process group and force-kills after the grace period. Retry once; roll back backend if network-specific. |
+| `worker memory budget exceeded` | Process-tree RSS crossed hard limit | Keep evidence, use legacy rollback if candidate-specific, then resize or reduce concurrency only after profiling. Do not merely disable the limit. |
+| `worker scratch budget exceeded` | New allocated scratch crossed hard limit | Check runaway intermediates/free disk; clean scratch only after all workflows are idle. |
+| `effective_max=0` | Host cannot satisfy one worker plus reserve | Do not admit real users for applies. Increase RAM or set a lower empirically certified worker limit. |
+
+## Disaster-recovery drill
+
+Perform before first real-user deployment and quarterly thereafter:
+
+1. Start a disposable project apply and record its run id and capacity entry.
+2. Kill the API process (not the worker). Confirm the worker exits through the
+   parent-liveness pipe and no process retains the project database.
+3. Restart the API. Confirm startup reconciliation makes the abandoned attempt
+   terminal, the project is readable, and a retry can complete.
+4. Repeat by cancelling a live workflow. Confirm TERM reaches the process group,
+   the run becomes terminal, capacity returns to its prior value, and no scratch
+   or database lease remains.
+5. Force `legacy_osmnx_xml`, restart through the admission drain, and retry.
+   Confirm the manifest and diagnostics identify legacy and no columnar artifact
+   is accepted as the output.
+6. Restore canary/configured mode only after the failure evidence is archived.
+
+Pass criteria: no orphan worker, no non-terminal abandoned attempt, no stuck
+project lock, correct backend identity, and capacity fully recovered.
