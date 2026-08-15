@@ -490,7 +490,7 @@ def test_persisted_network_geoparquet_is_loadable_and_carries_expected_topology(
 
     import pyarrow.parquet as pq
 
-    from ghsci.loaders.builtins._network_result import load_network_graph
+    from ghsci.loaders.builtins._network_result import load_network_tables
 
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
@@ -528,11 +528,11 @@ def test_persisted_network_geoparquet_is_loadable_and_carries_expected_topology(
         batch=CuratedWriteBatch(),
         applied={"features": [sentinel]},
     )
-    graph = load_network_graph(result)
-    assert graph.number_of_nodes() == 4
-    assert graph.number_of_edges() == 4
-    # After project_graph, the graph CRS is the target metric CRS.
-    assert graph.graph["crs"] == "EPSG:3857"
+    tables = load_network_tables(result)
+    assert len(tables.nodes) == 4
+    assert len(tables.edges) == 4
+    # After project_graph, the artifact is in the target metric CRS.
+    assert tables.target_crs == "EPSG:3857"
 
 
 @pytest.mark.unit
@@ -885,12 +885,12 @@ def test_columnar_backend_writes_contract_and_telemetry(
     assert len(attrs["semantic_network_sha256"]) == 64
     assert Path(attrs["nodes_path"]).is_file()
     assert Path(attrs["edges_path"]).is_file()
-    from ghsci.spatial.network_io import graph_from_sentinel_attrs
+    from ghsci.spatial.network_io import network_tables_from_sentinel_attrs
 
-    rebuilt = graph_from_sentinel_attrs(attrs)
-    assert rebuilt.number_of_nodes() == 6
-    assert rebuilt.number_of_edges() == 5
-    assert rebuilt.graph["crs"] == "EPSG:3857"
+    rebuilt = network_tables_from_sentinel_attrs(attrs)
+    assert len(rebuilt.nodes) == 6
+    assert len(rebuilt.edges) == 5
+    assert rebuilt.target_crs == "EPSG:3857"
     metrics = recorder.snapshot()
     assert metrics.phases["network.pbf_read"] == pytest.approx(0.2)
     assert metrics.counters["network_nodes"] == 6

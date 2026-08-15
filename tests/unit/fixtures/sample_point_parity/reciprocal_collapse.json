@@ -1,0 +1,38 @@
+{
+  "n_relationships": 3,
+  "points": [
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "2",
+        0.0,
+        60.0
+      ],
+      "parent": "c66d806c-2f10-48a1-b910-9568655090f4",
+      "wkt": "POINT (0 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "2",
+        30.0,
+        30.0
+      ],
+      "parent": "c66d806c-2f10-48a1-b910-9568655090f4",
+      "wkt": "POINT (30 0)"
+    },
+    {
+      "cell_population": null,
+      "key": [
+        "1",
+        "2",
+        60.0,
+        0.0
+      ],
+      "parent": "c66d806c-2f10-48a1-b910-9568655090f4",
+      "wkt": "POINT (60 0)"
+    }
+  ]
+}
