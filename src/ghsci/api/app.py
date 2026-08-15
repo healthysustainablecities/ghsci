@@ -993,8 +993,19 @@ def create_app_from_deployment(
         belongs to the subprocess, and an in-process phase (tests, dev) costs
         none of it.
         """
+        import psutil
+
+        from ghsci.orchestration.resource_budget import effective_apply_capacity
+
         live: int = app.state.worker_supervisor.live_count()
-        return live < deployment.executor.max_concurrent_applies
+        executor = deployment.executor
+        capacity = effective_apply_capacity(
+            configured_max=executor.max_concurrent_applies,
+            total_memory_bytes=int(psutil.virtual_memory().total),
+            reserve_bytes=executor.host_memory_reserve_bytes,
+            worker_limit_bytes=executor.worker_memory_limit_bytes,
+        )
+        return live < capacity
 
     # Both phases are wired, so a `required` workflow runs the whole chain
     # server-side. The callables are placeholders for the registry's own

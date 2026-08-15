@@ -389,6 +389,16 @@ def launch_run(
             if _deployment is not None
             else None
         )
+        _resource_budget = None
+        if _deployment is not None:
+            from ghsci.orchestration.resource_budget import WorkerResourceBudget
+
+            executor = _deployment.executor
+            _resource_budget = WorkerResourceBudget(
+                memory_bytes=executor.worker_memory_limit_bytes,
+                scratch_bytes=executor.worker_scratch_limit_bytes,
+                poll_interval_s=executor.resource_poll_interval_s,
+            )
         try:
             supervisor = context.worker_supervisor
             if supervisor is None:
@@ -435,6 +445,7 @@ def launch_run(
                         backend=progress_backend or backend,
                         bus=context.event_bus,
                         timeout_s=_timeout_s,
+                        resource_budget=_resource_budget,
                         # The claim travels to the child here. Python keeps no
                         # object for an inherited descriptor, so the worker needs
                         # to know nothing about it.

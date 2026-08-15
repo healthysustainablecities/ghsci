@@ -175,6 +175,42 @@ class ExecutorSettings(BaseModel):
 
     Counted against live apply *subprocesses*, which is the resource that
     actually costs memory — in-process phases (tests, dev) are not capped."""
+    worker_memory_limit_bytes: int = Field(default=6_442_450_944, ge=0)
+    """Resident-memory ceiling for one apply process tree (default 6 GiB).
+
+    The parent samples the worker and every descendant; exceeding the ceiling
+    terminates the whole process group and records a resource-specific failure.
+    ``0`` disables enforcement. The default leaves measured headroom above the
+    3.2 GiB Rome columnar peak while preventing several workers from exhausting
+    a production host.
+    """
+    host_memory_reserve_bytes: int = Field(default=2_147_483_648, ge=0)
+    """Memory reserved for the API, DuckDB readers and the operating system.
+
+    Apply admission is the smaller of ``max_concurrent_applies`` and
+    ``(host RAM - reserve) / worker limit``. This uses installed RAM, not the
+    volatile ``available`` value, so queued work does not oscillate under load.
+    """
+    worker_scratch_limit_bytes: int = Field(default=21_474_836_480, ge=0)
+    """Allocated-disk ceiling under one worker's scratch root (default 20 GiB).
+
+    Allocated blocks are measured rather than logical sparse-file size. ``0``
+    disables enforcement.
+    """
+    resource_poll_interval_s: float = Field(default=2.0, ge=0.25, le=60.0)
+    """Parent-side worker memory/scratch sampling interval."""
+    network_backend_rollout_mode: Literal[
+        "configured", "legacy_osmnx_xml", "columnar_v1", "canary"
+    ] = "configured"
+    """Deployment override for the street-network backend.
+
+    ``configured`` respects each project. The two backend names force a box-wide
+    emergency choice. ``canary`` assigns projects deterministically according
+    to ``network_backend_canary_percent``; no external feature-flag service is
+    required. Changing this environment setting and restarting is the rollback.
+    """
+    network_backend_canary_percent: int = Field(default=0, ge=0, le=100)
+    network_backend_canary_salt: str = "ghsci-columnar-v1"
     indicator_workers: int = 1
     """Max indicator kernels computed concurrently within one indicator run
     (the orchestrator's thread pool). ``1`` (sequential) is the measured

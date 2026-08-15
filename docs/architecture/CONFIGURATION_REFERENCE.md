@@ -385,8 +385,16 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `cpu_workers` | `int` | `max(1, (os.cpu_count() or 2) - 1)` | Worker thread count. |
 | `io_concurrency` | `int` | `16` | Max concurrent I/O operations. |
 | `apply_concurrency_per_project` | `int` | `1` | Parallel applies per project. Defaults to 1 for single-tenant safety. |
-| `indicator_workers` | `int` | `max(1, min(4, cpu-1))` | Max indicator kernels computed concurrently within one indicator run (orchestrator thread pool). `1` = sequential dispatch. Parallelizes kernel compute; project-DB statements stay serialized. Capped at 4 by default because each concurrent worker rebuilds its own routing structures (rustworkx graph + KDTree + edge index), so peak memory grows with it. |
+| `max_concurrent_applies` | `int >= 1` | `3` | Operator ceiling on simultaneous apply subprocesses. RAM-derived capacity may reduce this; excess phases remain queued. |
+| `indicator_workers` | `int` | `1` | Max indicator kernels computed concurrently within one indicator run. Sequential is the measured optimum because the shared density computation and process-wide DuckDB lock dominate; raising it increases queued DB time and RSS without improving the certified workload. |
 | `run_timeout_s` | `int` | `7200` | Wall-clock ceiling on one data-preparation subprocess; `0` disables. Two hours is a crude outer bound, not an expected duration — a full chain is ~15 min on a city-sized region, and a slow-but-progressing large region must not be killed for being slow. Without it, a loader wedged on a socket with no read deadline hangs its run forever. |
+| `worker_memory_limit_bytes` | `int >= 0` | `6442450944` | Hard 6 GiB RSS ceiling for the complete apply process tree. Exceeding it terminates the process group and records the measured/allowed bytes. `0` disables enforcement. |
+| `host_memory_reserve_bytes` | `int >= 0` | `2147483648` | RAM withheld for the API, readers, and OS. Effective apply capacity is `min(max_concurrent_applies, floor((installed RAM - reserve) / worker limit))`. |
+| `worker_scratch_limit_bytes` | `int >= 0` | `21474836480` | Hard 20 GiB ceiling on allocated scratch growth during one worker. Sparse logical bytes do not count; symlinks are not followed. `0` disables enforcement. |
+| `resource_poll_interval_s` | `float` (0.25–60) | `2.0` | Parent-side memory and scratch sampling interval. |
+| `network_backend_rollout_mode` | `configured \| legacy_osmnx_xml \| columnar_v1 \| canary` | `configured` | Execution-time deployment override. `configured` respects project intent; named modes force the box; `canary` uses stable project assignment. |
+| `network_backend_canary_percent` | `int` (0–100) | `0` | Percentage of stable project buckets assigned to `columnar_v1` in canary mode. |
+| `network_backend_canary_salt` | `str` | `ghsci-columnar-v1` | Release-specific salt for deterministic SHA-256 project bucketing. Keep fixed during a rollout. |
 | `reconcile_orphaned_at_startup` | `bool` | `True` | Run orphan reconciliation pass during app construction. **Set `False`** for multi-worker uvicorn deployments to avoid split-brain. |
 | `apply_in_subprocess` | `bool` | `True` | Run each apply in a separate OS process rather than a thread in the API process. The apply loads a heavy native stack (DuckDB-spatial, GDAL, GEOS, PROJ, osmium/OSMnx, rasterio, Arrow); in-process alongside concurrent reads it caused native heap corruption that crashed the server. The worker owns the project DB exclusively for the run (DuckDB is single-writer per file), so Explore for that project is briefly unavailable. `False` is for tests that stub the loader chain in-process. |
 | `admission_marker_path` | `Path \| None` | `None` | Deploy-time drain barrier. While this file exists the API refuses **new** mutating work with `503` while existing leases drain to zero; reads are unaffected. Unset (default) the barrier is inert. Production sets `/opt/ghsci/.apply-blocked` — deliberately **outside** `data_dir`, so a factory reset cannot clear it. Assumes single-worker uvicorn (the lease count lives in one process's memory). See `docs/DEPLOY.md`. |
@@ -838,7 +846,15 @@ startup failure rather than a default.
 | `GHSCI_STORAGE__ALLOW_UNRESTRICTED_UPLOADS` | `storage.allow_unrestricted_uploads` |
 | `GHSCI_EXECUTOR__CPU_WORKERS` | `executor.cpu_workers` |
 | `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `executor.indicator_workers` |
+| `GHSCI_EXECUTOR__MAX_CONCURRENT_APPLIES` | `executor.max_concurrent_applies` |
 | `GHSCI_EXECUTOR__RUN_TIMEOUT_S` | `executor.run_timeout_s` |
+| `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `executor.worker_memory_limit_bytes` |
+| `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `executor.host_memory_reserve_bytes` |
+| `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `executor.worker_scratch_limit_bytes` |
+| `GHSCI_EXECUTOR__RESOURCE_POLL_INTERVAL_S` | `executor.resource_poll_interval_s` |
+| `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `executor.network_backend_rollout_mode` |
+| `GHSCI_EXECUTOR__NETWORK_BACKEND_CANARY_PERCENT` | `executor.network_backend_canary_percent` |
+| `GHSCI_EXECUTOR__NETWORK_BACKEND_CANARY_SALT` | `executor.network_backend_canary_salt` |
 | `GHSCI_MAIL__MODE` | `mail.mode` (`manual` \| `smtp`) |
 | `GHSCI_MAIL__TRANSPORT` | `mail.transport` (`tls` \| `starttls` \| `plain_dev`) |
 | `GHSCI_MAIL__HOST` | `mail.host` |

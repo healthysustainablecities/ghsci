@@ -121,6 +121,21 @@ def _resolve_worker_apply_args(
         canonical_region_params=job.canonical_region_params,
         canonical_gtfs_params=job.canonical_gtfs_params or [],
     )
+    from ghsci.orchestration.network_rollout import select_network_backend
+
+    rollout = deployment.executor
+    street_network = getattr(config, "street_network", None)
+    backend = (
+        select_network_backend(
+            project_id=str(job.project_id),
+            configured=street_network.builder_backend,
+            mode=rollout.network_backend_rollout_mode,
+            canary_percent=rollout.network_backend_canary_percent,
+            salt=rollout.network_backend_canary_salt,
+        )
+        if street_network is not None
+        else None
+    )
     return resolve_apply_args(
         config,
         project_backend,
@@ -128,6 +143,7 @@ def _resolve_worker_apply_args(
         population_cache_dir=deployment.cache.dir_for("population"),
         gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
         transitland_api_key=deployment.gtfs.transitland_api_key,
+        network_builder_backend=backend,
     )
 
 

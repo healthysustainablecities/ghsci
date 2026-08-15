@@ -1800,6 +1800,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Worker Capacity
+         * @description Admin-only, DB-independent worker budgets and live consumption.
+         *
+         *     This is deliberately local and dependency-free: it remains useful during a
+         *     database incident and can feed either the built-in UI or ordinary polling.
+         */
+        get: operations["get_worker_capacity_api_v1_system_capacity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/storage": {
         parameters: {
             query?: never;
@@ -3713,6 +3736,53 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WorkerCapacityState
+         * @description Locally measured apply capacity and active worker resource usage.
+         */
+        WorkerCapacityState: {
+            /** Configured Max */
+            configured_max: number;
+            /** Memory Derived Max */
+            memory_derived_max: number | null;
+            /** Effective Max */
+            effective_max: number;
+            /** Live Workers */
+            live_workers: number;
+            /** Available Slots */
+            available_slots: number;
+            /** Total Memory Bytes */
+            total_memory_bytes: number;
+            /** Host Memory Reserve Bytes */
+            host_memory_reserve_bytes: number;
+            /** Worker Memory Limit Bytes */
+            worker_memory_limit_bytes: number;
+            /** Worker Scratch Limit Bytes */
+            worker_scratch_limit_bytes: number;
+            /** Rollout Mode */
+            rollout_mode: string;
+            /** Canary Percent */
+            canary_percent: number;
+            /** Workers */
+            workers: components["schemas"]["WorkerResourceState"][];
+        };
+        /** WorkerResourceState */
+        WorkerResourceState: {
+            /** Run Id */
+            run_id: string;
+            /** Project Id */
+            project_id: string | null;
+            /** Pid */
+            pid: number;
+            /** Rss Bytes */
+            rss_bytes: number;
+            /** Scratch Bytes */
+            scratch_bytes: number;
+            /** Heartbeat Age S */
+            heartbeat_age_s: number | null;
+            /** Termination Reason */
+            termination_reason: string | null;
         };
         /**
          * WorkflowStateResponse
@@ -6192,6 +6262,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdmissionState"];
+                };
+            };
+        };
+    };
+    get_worker_capacity_api_v1_system_capacity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerCapacityState"];
                 };
             };
         };

@@ -30,6 +30,19 @@ def test_env_vars_override_via_nested_delimiter(
 
 
 @pytest.mark.unit
+def test_executor_resource_and_rollout_env_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES", "0")
+    monkeypatch.setenv(
+        "GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE", "legacy_osmnx_xml"
+    )
+    cfg = DeploymentConfig()
+    assert cfg.executor.worker_memory_limit_bytes == 0
+    assert cfg.executor.network_backend_rollout_mode == "legacy_osmnx_xml"
+
+
+@pytest.mark.unit
 def test_geocoding_defaults() -> None:
     geo = DeploymentConfig().geocoding
     assert geo.provider == "nominatim"
