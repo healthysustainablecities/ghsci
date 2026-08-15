@@ -146,20 +146,21 @@ def test_columnar_apply_matches_row_apply(tmp_path: Path) -> None:
 
 def test_columnar_identical_reapply_is_noop(tmp_path: Path) -> None:
     rows, _digest, extra = _run(tmp_path, "noop", columnar=True, reapply=True)
-    first_ids = [str(r.id) for r in extra["applied"]["features"]]
-    second_ids = [str(r.id) for r in extra["applied2"]["features"]]
-    assert first_ids == second_ids  # branch-1 no-op preserved every id
+    # sample_point is terminal and deliberately returns a compact applied
+    # result; canonical ids and digest prove the no-op instead of reconstructing
+    # one Python object per row.
+    assert extra["applied"]["features"] == []
+    assert extra["applied2"]["features"] == []
     assert extra["digest1"] == extra["digest2"]
     assert len(rows) == 16
 
 
-def test_columnar_applied_rows_duck_typed_for_downstream(tmp_path: Path) -> None:
-    """The lite applied rows must satisfy the downstream-loader read contract
-    (the exact attributes SamplePointLoader reads off grid/network results)."""
-    _rows, _digest, extra = _run(tmp_path, "duck", columnar=True)
-    for r in extra["applied"]["features"]:
-        assert r.type_slug == "sample_point"
-        assert r.source_record_ref.startswith("sp_")
-        assert isinstance(r.attributes_json, dict)
-        assert r.geometry_wkb_hex
-        assert r.is_current
+def test_terminal_sample_points_skip_applied_row_reconstruction(tmp_path: Path) -> None:
+    """Indicators consume canonical tables, so terminal rows stay in DuckDB."""
+    rows, _digest, extra = _run(tmp_path, "compact", columnar=True)
+    assert len(rows) == 16
+    assert extra["applied"] == {
+        "features": [],
+        "observations": [],
+        "relationships": [],
+    }
