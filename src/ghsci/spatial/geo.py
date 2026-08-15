@@ -12,6 +12,8 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
+import numpy as np
+import shapely
 import shapely.ops
 
 
@@ -36,3 +38,25 @@ def reproject(geom: Any, *, src_crs: str, dst_crs: str) -> Any:
     if src_crs == dst_crs:
         return geom
     return shapely.ops.transform(_transformer(src_crs, dst_crs).transform, geom)
+
+
+def reproject_many(geometries: Any, *, src_crs: str, dst_crs: str) -> np.ndarray:
+    """Reproject a geometry array with one PROJ call over its coordinate buffer.
+
+    ``shapely.ops.transform`` recursively crosses the Python boundary once per
+    geometry.  At metro scale that overhead dominates otherwise cheap CRS math.
+    Shapely 2's coordinate-array API lets PROJ transform every coordinate in a
+    single vectorized operation while preserving geometry order and structure.
+    """
+    result = np.asarray(geometries, dtype=object)
+    if src_crs == dst_crs or result.size == 0:
+        return result
+    result = result.copy()
+    coordinates = shapely.get_coordinates(result)
+    if coordinates.size == 0:
+        return result
+    x, y = _transformer(src_crs, dst_crs).transform(
+        coordinates[:, 0], coordinates[:, 1]
+    )
+    transformed = np.column_stack((x, y))
+    return shapely.set_coordinates(result, transformed)
