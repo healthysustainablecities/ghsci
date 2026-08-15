@@ -46,6 +46,10 @@ from ghsci.storage.interfaces.observation import (
 )
 
 
+def _as_hex_wkb(value: str | bytes) -> str:
+    return value.hex().upper() if isinstance(value, bytes) else value
+
+
 @dataclass
 class ColumnarFeatures:
     """One curated feature per index; batch-uniform fields are scalars."""
@@ -53,7 +57,7 @@ class ColumnarFeatures:
     ids: list[Any]
     """Provisional (deterministic uuid5) feature ids, one per row."""
 
-    geometry_wkb_hex: list[str]
+    geometry_wkb_hex: list[str | bytes]
     source_record_ref: list[str]
     attributes_json: list[dict[str, Any]]
 
@@ -76,7 +80,7 @@ class ColumnarFeatures:
                 type_slug=self.type_slug,
                 source_id=self.source_id,
                 ingestion_run_id=self.ingestion_run_id,
-                geometry_wkb_hex=self.geometry_wkb_hex[i],
+                geometry_wkb_hex=_as_hex_wkb(self.geometry_wkb_hex[i]),
                 name=self.name,
                 source_record_ref=self.source_record_ref[i],
                 attributes_json=self.attributes_json[i],
@@ -163,6 +167,14 @@ class ColumnarCuratedBatch:
     observations: ColumnarObservations | None = None
     relationships: ColumnarRelationships | None = None
     details_json: dict[str, Any] = field(default_factory=dict)
+    materialize_applied_rows: bool = True
+    """Return per-row storage objects after apply.
+
+    Metro terminal layers such as ``sample_point`` are consumed from canonical
+    DuckDB tables, not from ``LoaderRunResult.applied``.  They opt out to avoid
+    rebuilding millions of Python objects immediately after bulk insertion.
+    Upstream-producing columnar loaders keep the compatibility default.
+    """
 
     @property
     def n_features(self) -> int:
@@ -289,6 +301,7 @@ def apply_filters_columnar(
         observations=observations,
         relationships=relationships,
         details_json=batch.details_json,
+        materialize_applied_rows=batch.materialize_applied_rows,
     )
 
 

@@ -598,9 +598,11 @@ class SamplePointLoader:
         )
 
         kept = np.flatnonzero(keep)
-        wkbs = sh.to_wkb(pts[kept], hex=True)
+        # Keep compact binary WKB through the Arrow boundary. Hex doubles the
+        # geometry payload and creates one large Python string per point.
+        wkbs = sh.to_wkb(pts[kept], hex=False)
         col_ids: list[Any] = []
-        col_wkb: list[str] = []
+        col_wkb: list[str | bytes] = []
         col_ref: list[str] = []
         col_attrs: list[dict[str, Any]] = []
         rel_parent: list[Any] = []
@@ -628,7 +630,7 @@ class SamplePointLoader:
             )
             # Metric network CRS, NOT 4326 — the sample_point CRS contract
             # (see the legacy walk's comment).
-            col_wkb.append(wkb.decode() if isinstance(wkb, bytes) else wkb)
+            col_wkb.append(bytes(wkb))
             col_ref.append(source_record_ref)
             col_attrs.append(attrs)
             if cidx >= 0:
@@ -653,7 +655,9 @@ class SamplePointLoader:
             valid_from=ctx.started_at,
         )
         return ColumnarCuratedBatch(
-            features=features_col, relationships=relationships_col
+            features=features_col,
+            relationships=relationships_col,
+            materialize_applied_rows=False,
         )
 
     def _emit_grid_origins(
