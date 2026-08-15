@@ -302,6 +302,77 @@ class SqliteCacheCatalogRepository:
 
     def publish_artifact(self, artifact: CacheArtifactRecord) -> None:
         with atomic(self._con):
+            existing = fetch_all(
+                self._con,
+                "SELECT g.generation_id, g.artifact_key, a.artifact_kind, "
+                "g.producer, g.producer_version, g.landing_path, "
+                "g.input_manifest_json, g.size_bytes, g.created_at "
+                "FROM cache_artifact_generations g JOIN cache_artifacts a "
+                "ON a.artifact_key = g.artifact_key "
+                "WHERE g.generation_id = ? OR g.landing_path = ?",
+                (artifact.generation_id, artifact.landing_path),
+            )
+            if existing:
+                # Repair can legitimately select an intact retired generation.
+                # Reactivation is safe only when both unique identities and all
+                # immutable manifest-backed metadata still describe that exact
+                # generation. A cross-key/path collision remains a hard error.
+                row = existing[0]
+                expected_identity = (
+                    artifact.generation_id,
+                    artifact.artifact_key,
+                    artifact.artifact_kind,
+                    artifact.producer,
+                    artifact.producer_version,
+                    artifact.landing_path,
+                    to_json_text(artifact.input_manifest),
+                    artifact.size_bytes,
+                    to_timestamp_text(artifact.created_at),
+                )
+                actual_identity = tuple(
+                    row[name]
+                    for name in (
+                        "generation_id",
+                        "artifact_key",
+                        "artifact_kind",
+                        "producer",
+                        "producer_version",
+                        "landing_path",
+                        "input_manifest_json",
+                        "size_bytes",
+                        "created_at",
+                    )
+                )
+                actual_members = tuple(
+                    tuple(member)
+                    for member in fetch_all(
+                        self._con,
+                        "SELECT member_name, content_sha256, size_bytes, role "
+                        "FROM cache_artifact_members WHERE generation_id = ? "
+                        "ORDER BY member_name",
+                        (artifact.generation_id,),
+                    )
+                )
+                expected_members = tuple(
+                    sorted(
+                        (
+                            member.member_name,
+                            member.content_sha256,
+                            member.size_bytes,
+                            member.role,
+                        )
+                        for member in artifact.members
+                    )
+                )
+                if (
+                    len(existing) != 1
+                    or actual_identity != expected_identity
+                    or actual_members != expected_members
+                ):
+                    raise ValueError(
+                        "cache generation identity collision for "
+                        f"{artifact.landing_path}"
+                    )
             self._con.execute(
                 "INSERT INTO cache_artifacts "
                 "(artifact_key, artifact_kind, active_generation_id, last_accessed_at) "
@@ -315,51 +386,69 @@ class SqliteCacheCatalogRepository:
                     to_timestamp_text(artifact.last_accessed_at),
                 ),
             )
-            self._con.execute(
-                "INSERT INTO cache_artifact_generations "
-                "(generation_id, artifact_key, producer, producer_version, "
-                "landing_path, input_manifest_json, state, size_bytes, created_at, "
-                "verified_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    artifact.generation_id,
-                    artifact.artifact_key,
-                    artifact.producer,
-                    artifact.producer_version,
-                    artifact.landing_path,
-                    to_json_text(artifact.input_manifest),
-                    artifact.state,
-                    artifact.size_bytes,
-                    to_timestamp_text(artifact.created_at),
+            if existing:
+                self._con.execute(
+                    "UPDATE cache_artifact_generations SET state = ?, "
+                    "retired_at = NULL, verified_at = ? WHERE generation_id = ?",
                     (
-                        to_timestamp_text(artifact.verified_at)
-                        if artifact.verified_at is not None
-                        else None
+                        artifact.state,
+                        (
+                            to_timestamp_text(artifact.verified_at)
+                            if artifact.verified_at is not None
+                            else None
+                        ),
+                        artifact.generation_id,
                     ),
-                    to_json_text(artifact.metadata),
-                ),
-            )
-            self._con.executemany(
-                "INSERT INTO cache_artifact_members "
-                "(generation_id, member_name, content_sha256, size_bytes, role) "
-                "VALUES (?, ?, ?, ?, ?)",
-                [
+                )
+            else:
+                self._con.execute(
+                    "INSERT INTO cache_artifact_generations "
+                    "(generation_id, artifact_key, producer, producer_version, "
+                    "landing_path, input_manifest_json, state, size_bytes, "
+                    "created_at, verified_at, metadata_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         artifact.generation_id,
-                        member.member_name,
-                        member.content_sha256,
-                        member.size_bytes,
-                        member.role,
-                    )
-                    for member in artifact.members
-                ],
-            )
+                        artifact.artifact_key,
+                        artifact.producer,
+                        artifact.producer_version,
+                        artifact.landing_path,
+                        to_json_text(artifact.input_manifest),
+                        artifact.state,
+                        artifact.size_bytes,
+                        to_timestamp_text(artifact.created_at),
+                        (
+                            to_timestamp_text(artifact.verified_at)
+                            if artifact.verified_at is not None
+                            else None
+                        ),
+                        to_json_text(artifact.metadata),
+                    ),
+                )
+                self._con.executemany(
+                    "INSERT INTO cache_artifact_members "
+                    "(generation_id, member_name, content_sha256, size_bytes, role) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    [
+                        (
+                            artifact.generation_id,
+                            member.member_name,
+                            member.content_sha256,
+                            member.size_bytes,
+                            member.role,
+                        )
+                        for member in artifact.members
+                    ],
+                )
             self._con.execute(
                 "UPDATE cache_artifact_generations SET retired_at = ? "
                 "WHERE generation_id = (SELECT active_generation_id "
-                "FROM cache_artifacts WHERE artifact_key = ?)",
+                "FROM cache_artifacts WHERE artifact_key = ?) "
+                "AND generation_id <> ?",
                 (
                     to_timestamp_text(artifact.created_at),
                     artifact.artifact_key,
+                    artifact.generation_id,
                 ),
             )
             self._con.execute(
