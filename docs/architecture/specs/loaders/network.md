@@ -122,8 +122,22 @@ equivalent Overpass filter is generated only for parity tooling.
 
 The columnar path performs one `ST_ReadOSM` scan into a bounded temporary
 DuckDB, validates complete references, and transfers only minimal topology to
-Python. DuckDB is capped at 768 MiB and spills only into an isolated per-build
-directory that is removed after the build.
+Python. It spills only into an isolated per-build directory that is removed
+after the build.
+
+The DuckDB working set is bounded per host rather than by a fixed number:
+128 MiB per core, floored at 768 MiB and capped at 4 GiB, with threads bounded
+in turn so each holds at least 64 MiB of that budget. DuckDB partitions hash
+joins and window operators per thread, so the unspillable share of a query
+grows with the core count, and a fixed cap that suits a small box runs out of
+memory on a large one — a metro-scale AOI that completed on 16 threads under
+the former fixed 768 MiB failed on 32 and again on 64. The ceiling stays far
+inside `executor.worker_memory_limit_bytes`, which is the budget being spent.
+
+Insertion order is not preserved. Every result the reader returns carries an
+explicit total `ORDER BY` (`id`; `source_order, position`), so nothing depends
+on scan order, and preserving it is what makes the large intermediates
+unspillable.
 
 ## OSMnx operation order
 
