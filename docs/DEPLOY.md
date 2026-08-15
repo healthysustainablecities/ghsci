@@ -658,7 +658,7 @@ than one person is using the box.
 | `GHSCI_SERVER__DB_ADMISSION_TIMEOUT_S` | `2.0` | Raise to 4–5. A slow layers-manifest build legitimately exceeds two seconds. |
 | `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `1` | Leave at 1. Peak memory is `concurrent applies × indicator_workers`. |
 | `GHSCI_EXECUTOR__MAX_CONCURRENT_APPLIES` | `3` | The memory ceiling. Each apply peaks near 4 GB; over the cap a phase queues rather than failing. |
-| `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `6442450944` | Hard process-tree RSS limit. Keep at least 1.5× the certified city peak; `0` disables. |
+| `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `12884901888` | Hard process-tree RSS limit. The 12 GiB default leaves headroom over the observed 6.18 GiB Rome end-to-end peak; `0` disables. |
 | `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `2147483648` | Held for API/OS. Installed RAM derives a stricter worker-slot limit automatically. |
 | `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `21474836480` | Hard allocated scratch growth per worker; `0` disables. |
 | `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `configured` | Use `canary` for rollout and `legacy_osmnx_xml` for emergency rollback. |

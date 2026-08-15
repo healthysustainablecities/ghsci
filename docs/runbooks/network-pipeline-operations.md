@@ -5,9 +5,10 @@ metrics, mail, or external scheduler service.
 
 ## Pre-deployment gate
 
-1. Size the host from the certified peak, not average usage. The Rome Phase 5A
-   table-native certification peaked at 3,191 MiB; the shipped 6 GiB worker
-   limit provides 1.93× headroom. Keep 2 GiB reserved for the API/OS.
+1. Size the host from the observed end-to-end peak, not average usage. Rome
+   reached 6,635,438,080 bytes (6.18 GiB) during a local example; the shipped
+   12 GiB worker limit provides 1.94× headroom over that full-run observation.
+   Keep 2 GiB reserved for the API/OS.
 2. Start the candidate and read admin-only `GET /api/v1/system/capacity`.
    `effective_max` must be at least 1 and `available_slots` must agree with the
    active run list. A zero means the host is intentionally too small for the

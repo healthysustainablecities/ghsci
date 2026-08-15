@@ -175,14 +175,14 @@ class ExecutorSettings(BaseModel):
 
     Counted against live apply *subprocesses*, which is the resource that
     actually costs memory — in-process phases (tests, dev) are not capped."""
-    worker_memory_limit_bytes: int = Field(default=6_442_450_944, ge=0)
-    """Resident-memory ceiling for one apply process tree (default 6 GiB).
+    worker_memory_limit_bytes: int = Field(default=12_884_901_888, ge=0)
+    """Resident-memory ceiling for one apply process tree (default 12 GiB).
 
     The parent samples the worker and every descendant; exceeding the ceiling
     terminates the whole process group and records a resource-specific failure.
     ``0`` disables enforcement. The default leaves measured headroom above the
-    3.2 GiB Rome columnar peak while preventing several workers from exhausting
-    a production host.
+    the 6.18 GiB observed Rome end-to-end peak while preventing several workers
+    from exhausting a production host.
     """
     host_memory_reserve_bytes: int = Field(default=2_147_483_648, ge=0)
     """Memory reserved for the API, DuckDB readers and the operating system.
