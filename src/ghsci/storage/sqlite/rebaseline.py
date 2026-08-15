@@ -1,17 +1,20 @@
-"""Reconcile a pre-deployment database with an edited migration baseline.
+"""Reconcile a LOCAL, pre-release database with an edited migration baseline.
 
-Two rules in this project pull against each other during development:
+Narrower than it once was. Migrations used to be split into "disposable"
+series, whose schema changes were made by editing the baseline that declared
+the table, and the identity series, which migrated forward. That split cost a
+production outage — the disposable series turned out to hold real work, and
+editing `global/0001` and `control_sqlite/0001` left the runner refusing to
+open databases it could no longer identify.
 
-* migrations for the DISPOSABLE series are **final-state baselines** — no
-  ALTER, no DROP, and a schema change is made by editing the file that declares
-  the table. (The identity series is not disposable: `auth.sqlite` outlives
-  every reset, so it migrates forward with additive `ALTER TABLE … ADD COLUMN`
-  and is never edited once applied. This tool cannot help it, and refuses to
-  try — see the row guard below.);
-* the runner treats a changed checksum as **drift** and refuses to open the
-  database, because after a release that is exactly what it is.
+Every series is forward-only now, so editing an applied migration is a mistake
+that `tests/unit/storage/test_migration_checksums.py` fails in CI. What remains
+for this tool is the case before anything has shipped: a migration you are
+still writing, against a local database you can afford to lose.
 
-Both are right. Together they mean every baseline edit bricks the local
+The rest of the reasoning below is unchanged, because the mechanism is: the
+runner treats a changed checksum as drift and refuses to open the database, so
+an edit bricks the local
 databases, and the only documented recovery — delete them — costs the operator
 their accounts, their invites and their TOTP enrollment every time.
 
