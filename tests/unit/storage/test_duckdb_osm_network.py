@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import osmium
 import pandas as pd
@@ -11,8 +12,12 @@ import pytest
 from shapely.geometry import box
 
 from ghsci.storage.duckdb.osm_network import (
+    _MEMORY_CEILING_MIB,
+    _MEMORY_FLOOR_MIB,
     DuckDbOsmPbfNetworkReader,
     OsmPbfNetworkReadError,
+    _configure_session,
+    _host_memory_limit_mib,
     _profile_predicate,
 )
 from ghsci.storage.interfaces.osm_network import (
@@ -259,6 +264,60 @@ def test_reader_is_independent_of_pbf_element_order(tmp_path: Path) -> None:
     )
     assert result.nodes.id.tolist() == [1, 2]
     assert set(zip(result.edges.u, result.edges.v, strict=True)) == {(1, 2), (2, 1)}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("cores", "expected"),
+    [
+        (1, _MEMORY_FLOOR_MIB),
+        (4, _MEMORY_FLOOR_MIB),
+        (16, 2048),
+        (64, _MEMORY_CEILING_MIB),
+    ],
+)
+def test_memory_limit_scales_with_the_host(
+    cores: int, expected: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fixed cap fails on exactly the boxes that build the large cities.
+
+    DuckDB partitions hash joins and window operators per thread, so the part
+    of the working set that cannot spill grows with the core count. The same
+    metro-scale AOI that completed on 16 threads under the old fixed 768 MiB
+    ran out of memory on 32 and again on 64.
+    """
+
+    monkeypatch.setattr("ghsci.storage.duckdb.osm_network.os.cpu_count", lambda: cores)
+    assert _host_memory_limit_mib() == expected
+
+
+@pytest.mark.unit
+def test_session_trades_scan_order_for_spillable_intermediates() -> None:
+    """Every result carries an explicit total ORDER BY, so order is free here.
+
+    Keeping insertion order is what pins the large intermediates in memory.
+    Dropping it is the difference between a metro AOI completing and failing,
+    and the thread bound keeps each thread's share of the budget allocatable.
+
+    That DuckDB accepts these statements is covered by every other test in this
+    module, which reads through the real configured session.
+    """
+
+    issued: list[tuple[str, list[object]]] = []
+
+    class _Recorder:
+        def execute(self, sql: str, parameters: list[object] | None = None) -> None:
+            issued.append((sql, parameters or []))
+
+    _configure_session(
+        cast("Any", _Recorder()), memory_limit_mib=1024, spill_dir="/spill"
+    )
+
+    assert ("SET preserve_insertion_order = false", []) in issued
+    # 1024 MiB / 64 MiB per thread.
+    assert ("SET threads = ?", [16]) in issued
+    assert ("SET memory_limit = '1024 MiB'", []) in issued
+    assert ("SET temp_directory = ?", ["/spill"]) in issued
 
 
 @pytest.mark.unit

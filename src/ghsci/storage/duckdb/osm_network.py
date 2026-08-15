@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import tempfile
@@ -27,7 +28,62 @@ _SAFE_TAG_KEY = re.compile(r"^[A-Za-z0-9_.:-]+$")
 _ONEWAY_VALUES = frozenset({"yes", "true", "1", "-1", "reverse", "T", "F"})
 _REVERSED_ONEWAY_VALUES = frozenset({"-1", "reverse", "T"})
 _TEMP_BASELINE_BYTES = 256 * 1024 * 1024
-_TEMP_BYTES_PER_PBF_BYTE = 12
+_TEMP_BYTES_PER_PBF_BYTE = 20
+"""Spill rises as the memory limit falls, so this is sized for the floor.
+
+Measured against a 387 MB PBF over a region-wide AOI: 18x at the 768 MiB
+floor, 11x at the 4 GiB ceiling. The guard covers the worst case a host can
+be configured into, with headroom for peak over final on-disk size.
+"""
+
+_MEMORY_FLOOR_MIB = 768
+_MEMORY_CEILING_MIB = 4096
+_MIB_PER_THREAD = 128
+_MIN_MIB_PER_THREAD = 64
+
+
+def _host_memory_limit_mib() -> int:
+    """Scale the working set with the host, because DuckDB's own use scales.
+
+    A fixed 768 MiB was sized against small AOIs on a small machine. DuckDB
+    partitions hash joins and window operators per thread, so the working set
+    a query cannot spill grows with the core count: the same metro-scale AOI
+    that completes on 16 threads runs out of memory on 32 and again on 64.
+    A cap chosen without reference to the box therefore fails on the big ones,
+    which are exactly where the large cities get built.
+
+    The ceiling matches ``PRAGMA memory_limit`` in ``storage/duckdb/connection``
+    and stays far inside ``executor.worker_memory_limit_bytes`` (12 GiB), which
+    is the budget this reader is actually spending.
+    """
+
+    return max(
+        _MEMORY_FLOOR_MIB,
+        min(_MEMORY_CEILING_MIB, (os.cpu_count() or 1) * _MIB_PER_THREAD),
+    )
+
+
+def _configure_session(
+    connection: duckdb.DuckDBPyConnection,
+    *,
+    memory_limit_mib: int,
+    spill_dir: str,
+) -> None:
+    """Bound the working set, the fan-out, and where the overflow goes."""
+
+    connection.execute(f"SET memory_limit = '{memory_limit_mib} MiB'")
+    # A thread whose share of the limit is too small cannot even allocate its
+    # partition of a hash join, and DuckDB reports that as running out of
+    # memory rather than as over-parallelism. Bound the fan-out by the budget.
+    connection.execute(
+        "SET threads = ?", [max(1, memory_limit_mib // _MIN_MIB_PER_THREAD)]
+    )
+    # Every result this reader takes back to Python carries an explicit total
+    # ORDER BY (``id``; ``source_order, position``), so nothing depends on scan
+    # order — and preserving it is what makes the large intermediates
+    # unspillable. Without this the metro-scale AOIs run out of memory.
+    connection.execute("SET preserve_insertion_order = false")
+    connection.execute("SET temp_directory = ?", [spill_dir])
 
 
 class OsmPbfNetworkReadError(ValueError):
@@ -90,10 +146,12 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
     def __init__(
         self,
         *,
-        memory_limit_mib: int = 768,
+        memory_limit_mib: int | None = None,
         temp_parent: Path | None = None,
         minimum_temp_free_bytes: int = _TEMP_BASELINE_BYTES,
     ) -> None:
+        if memory_limit_mib is None:
+            memory_limit_mib = _host_memory_limit_mib()
         if memory_limit_mib < 256:  # noqa: PLR2004
             raise ValueError("memory_limit_mib must be at least 256")
         self._memory_limit_mib = memory_limit_mib
@@ -148,10 +206,11 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
             connection = duckdb.connect()
             try:
                 try:
-                    connection.execute(
-                        f"SET memory_limit = '{self._memory_limit_mib} MiB'"
+                    _configure_session(
+                        connection,
+                        memory_limit_mib=self._memory_limit_mib,
+                        spill_dir=spill_dir,
                     )
-                    connection.execute("SET temp_directory = ?", [spill_dir])
                     connection.execute("LOAD spatial")
                 except (duckdb.IOException, duckdb.CatalogException) as exc:
                     raise OsmPbfNetworkReadError(
@@ -329,7 +388,8 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
                 )
             except duckdb.OutOfMemoryException as exc:
                 raise OsmPbfNetworkReadError(
-                    "Columnar network extraction exceeded its DuckDB memory limit.",
+                    "Columnar network extraction exceeded its DuckDB memory "
+                    f"limit of {self._memory_limit_mib} MiB.",
                     error_code="columnar_resource_exhausted",
                 ) from exc
             finally:
