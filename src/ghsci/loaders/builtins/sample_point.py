@@ -349,12 +349,26 @@ class SamplePointLoader:
           grid-clip, with dedup before open-space so a consumed junction
           point still shadows its duplicates.
         """
+        import time
+
         import numpy as np
         import pandas as pd
         import shapely as sh
         from shapely.strtree import STRtree
 
         from ghsci.loaders.builtins._network_result import load_network_tables
+
+        stage_started = time.perf_counter()
+        stages: dict[str, float] = {}
+        counts_by_stage: dict[str, int] = {}
+
+        def mark(stage: str, count: int | None = None) -> None:
+            nonlocal stage_started
+            now = time.perf_counter()
+            stages[stage] = round(now - stage_started, 6)
+            stage_started = now
+            if count is not None:
+                counts_by_stage[stage] = count
 
         # Canonical tables rather than raw parquet paths. Measured on a
         # 176k-node / 497k-edge artifact: 177.8 ms / +0 MB against 217.3 ms /
@@ -370,6 +384,7 @@ class SamplePointLoader:
         # `nodes` carries x/y and deliberately NOT a Point geometry column —
         # not materialising 176k shapely objects is most of the memory win.
         nodes_xy = tables.nodes.set_index("osmid")[["x", "y"]]
+        mark("network_load", len(edges_gdf))
 
         u_all = edges_gdf["u"].to_numpy()
         v_all = edges_gdf["v"].to_numpy()
@@ -461,6 +476,7 @@ class SamplePointLoader:
             llp_v[have_uv] = sh.line_locate_point(geoms[have_uv], v_pts[have_uv])
         n1_dist = np.abs(dists - llp_u[edge_of_point])
         n2_dist = np.abs(dists - llp_v[edge_of_point])
+        mark("edge_prepare_interpolate", total)
 
         # The walk-position counter: assigned to EVERY point before any
         # filter (the legacy invariant that keeps survivor ids stable across
@@ -482,6 +498,7 @@ class SamplePointLoader:
             )
             sh.prepare(region_metric)
             keep &= sh.covers(region_metric, pts)
+        mark("analysis_clip", int(np.count_nonzero(keep)))
 
         # 2. Coincident-junction dedup: mm-rounded, first-wins in walk order
         # among clip survivors — BEFORE open-space, so a junction point
@@ -493,6 +510,7 @@ class SamplePointLoader:
             ry = np.round(sh.get_y(pts[surv]), 3)
             dup = pd.DataFrame({"x": rx, "y": ry}).duplicated(keep="first").to_numpy()
             keep[surv[dup]] = False
+        mark("deduplicate", int(np.count_nonzero(keep)))
 
         # 3. Open-space exclusion (boundary-inclusive ``intersects``).
         if params.exclude_open_space:
@@ -511,6 +529,7 @@ class SamplePointLoader:
                 surv = np.flatnonzero(keep)
                 hit_pt, _hit_poly = os_tree.query(pts[surv], predicate="intersects")
                 keep[surv[np.unique(hit_pt)]] = False
+        mark("open_space_filter", int(np.count_nonzero(keep)))
 
         # 4. Containment: cells reprojected in ONE coordinate pass, bulk
         # STRtree query + elementwise ``covers`` verify, lowest cell index
@@ -548,6 +567,7 @@ class SamplePointLoader:
         # 5. Grid clip: drop points no cell covers (needs ``container``).
         if params.clip_to_grid_cells:
             keep &= container >= 0
+        mark("grid_containment", int(np.count_nonzero(keep)))
 
         # 6. Population policy before serialization.  The generic runner filter
         # remains as a correctness backstop, but doing the same decision here
@@ -588,11 +608,11 @@ class SamplePointLoader:
                     "filtered out every feature — relax or disable it (e.g. "
                     "lower the population/area threshold) and re-apply."
                 )
+        mark("population_filter", int(np.count_nonzero(keep)))
 
         # Emit only final survivors: expensive object encoding is deliberately
         # downstream of every spatial and population predicate.
         from ghsci.loaders.columnar import (
-            ColumnarCuratedBatch,
             ColumnarFeatures,
             ColumnarRelationships,
         )
@@ -654,9 +674,19 @@ class SamplePointLoader:
             derived_from_ingestion_run_id=ctx.ingestion_run_id,
             valid_from=ctx.started_at,
         )
+        mark("encode", len(col_ids))
         return ColumnarCuratedBatch(
             features=features_col,
             relationships=relationships_col,
+            details_json={
+                "performance": {
+                    "pipeline": "street_sample_points_columnar_v3",
+                    "stages_seconds": stages,
+                    "counts": counts_by_stage,
+                    "features": len(col_ids),
+                    "relationships": len(rel_parent),
+                }
+            },
             materialize_applied_rows=False,
         )
 

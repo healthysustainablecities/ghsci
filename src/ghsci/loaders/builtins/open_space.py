@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -547,6 +548,15 @@ class OpenSpaceLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
+        started = time.perf_counter()
+        stages: dict[str, float] = {}
+
+        def mark(stage: str) -> None:
+            nonlocal started
+            now = time.perf_counter()
+            stages[stage] = round(now - started, 6)
+            started = now
+
         params = OpenSpaceLoaderParams.model_validate(ctx.params)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
@@ -567,11 +577,13 @@ class OpenSpaceLoader:
         source_polys = list(
             self._read_osm_polygons(parquet_path=osm_parquet, aoi_polygon=region_4326)
         )
+        mark("source_scan_decode")
         metric_geoms = reproject_many(
             [row[3] for row in source_polys],
             src_crs="EPSG:4326",
             dst_crs=metric_crs,
         )
+        mark("reproject")
         all_polys = [
             (etype, eid, tags, geom)
             for (etype, eid, tags, _), geom in zip(
@@ -580,10 +592,15 @@ class OpenSpaceLoader:
         ]
 
         spaces = self._build_open_spaces(all_polys, _DEFINITION)
+        mark("inclusion_exclusion")
         _flag_morphology(spaces, _DEFINITION)
+        mark("morphology")
         _flag_acceptable_linear(spaces, _DEFINITION)
+        mark("acceptable_linear")
         _flag_within_public(spaces)
+        mark("public_containment")
         public_aos = _cluster_public_aos(spaces, _DEFINITION)
+        mark("cluster_dissolve")
         _LOG.info(
             "open_space: %d AOI polygons → %d candidates → %d public AOS",
             len(all_polys),
@@ -621,7 +638,21 @@ class OpenSpaceLoader:
                     valid_from=ctx.started_at,
                 )
             )
-        return CuratedWriteBatch(features=features)
+        mark("encode")
+        return CuratedWriteBatch(
+            features=features,
+            details_json={
+                "performance": {
+                    "pipeline": "open_space_vectorized_v2",
+                    "stages_seconds": stages,
+                    "counts": {
+                        "source_polygons": len(source_polys),
+                        "candidates": len(spaces),
+                        "features": len(features),
+                    },
+                }
+            },
+        )
 
     def _build_open_spaces(
         self,
