@@ -252,19 +252,8 @@ def network_tables_from_sentinel_attrs(attrs: dict[str, Any]) -> NetworkTables:
     allocates NetworkX node/edge dictionaries. The cold read is serialized so
     concurrent indicator producers share one materialization.
     """
-    nodes_path = Path(attrs["nodes_path"])
-    edges_path = Path(attrs["edges_path"])
-    for part in (nodes_path, edges_path):
-        if not part.is_file():
-            raise FileNotFoundError(f"network artifact {part!s} missing on disk.")
-    target_crs = require_target_crs(attrs)
     with _TABLE_READ_LOCK:
-        return _read_network_tables_cached(
-            str(nodes_path),
-            str(edges_path),
-            target_crs,
-            str(attrs.get("artifact_sha256", "")),
-        )
+        return _read_network_tables_cached(*_artifact_cache_key(attrs))
 
 
 @lru_cache(maxsize=16)
@@ -298,25 +287,49 @@ def _build_graph_cached(
     return ox.graph_from_gdfs(nodes_gdf, edges_gdf, graph_attrs={"crs": target_crs})
 
 
+def _artifact_cache_key(attrs: dict[str, Any]) -> tuple[str, str, str, str]:
+    """Validated ``(nodes, edges, target_crs, sha)`` — the key BOTH readers use.
+
+    Extracted because the graph reader and the table reader had this prelude
+    twice, verbatim. The duplication mattered beyond tidiness: the tuple is an
+    ``lru_cache`` key, so the two copies drifting by one element would quietly
+    split the cache instead of failing, and the "missing on disk" message is
+    asserted by tests against both paths.
+    """
+
+    nodes_path = Path(attrs["nodes_path"])
+    edges_path = Path(attrs["edges_path"])
+    for part in (nodes_path, edges_path):
+        if not part.is_file():
+            raise FileNotFoundError(f"network artifact {part!s} missing on disk.")
+    return (
+        str(nodes_path),
+        str(edges_path),
+        require_target_crs(attrs),
+        str(attrs.get("artifact_sha256", "")),
+    )
+
+
+def _network_sentinel_attrs(sentinel_feature: Any, *, purpose: str) -> dict[str, Any]:
+    """``attributes_json`` off a ``network`` sentinel feature row, guarded."""
+
+    if getattr(sentinel_feature, "type_slug", None) != "network":
+        raise ValueError(
+            f"expected a 'network' sentinel feature to {purpose}; "
+            f"got type_slug={getattr(sentinel_feature, 'type_slug', None)!r}."
+        )
+    attrs: dict[str, Any] = sentinel_feature.attributes_json
+    return attrs
+
+
 def graph_from_sentinel_attrs(attrs: dict[str, Any]) -> Any:
     """Load the routing graph from a network sentinel's ``attributes_json``
     (``nodes_path``/``edges_path``/``target_crs``/``artifact_sha256``). The
     single build path shared by the loader-result and feature-row entry points.
     The ``target_crs`` and the parquet's embedded CRS are co-written from the
     same graph, so the clean ``target_crs`` string is authoritative."""
-    nodes_path = Path(attrs["nodes_path"])
-    edges_path = Path(attrs["edges_path"])
-    for part in (nodes_path, edges_path):
-        if not part.is_file():
-            raise FileNotFoundError(f"network artifact {part!s} missing on disk.")
-    target_crs = require_target_crs(attrs)
     with _GRAPH_BUILD_LOCK:
-        return _build_graph_cached(
-            str(nodes_path),
-            str(edges_path),
-            target_crs,
-            str(attrs.get("artifact_sha256", "")),
-        )
+        return _build_graph_cached(*_artifact_cache_key(attrs))
 
 
 def load_network_graph_from_feature(sentinel_feature: Any) -> Any:
@@ -324,19 +337,13 @@ def load_network_graph_from_feature(sentinel_feature: Any) -> Any:
     indicator entry point — the accessibility producers read the sentinel via
     ``FeatureInput("network")``). ``sentinel_feature`` is a ``FeatureRow`` whose
     ``attributes_json`` carries the artifact paths + ``target_crs``."""
-    if getattr(sentinel_feature, "type_slug", None) != "network":
-        raise ValueError(
-            "expected a 'network' sentinel feature to load the routing graph; "
-            f"got type_slug={getattr(sentinel_feature, 'type_slug', None)!r}."
-        )
-    return graph_from_sentinel_attrs(sentinel_feature.attributes_json)
+    return graph_from_sentinel_attrs(
+        _network_sentinel_attrs(sentinel_feature, purpose="load the routing graph")
+    )
 
 
 def load_network_tables_from_feature(sentinel_feature: Any) -> NetworkTables:
     """Load canonical tables from a ``network`` sentinel feature row."""
-    if getattr(sentinel_feature, "type_slug", None) != "network":
-        raise ValueError(
-            "expected a 'network' sentinel feature to load network tables; "
-            f"got type_slug={getattr(sentinel_feature, 'type_slug', None)!r}."
-        )
-    return network_tables_from_sentinel_attrs(sentinel_feature.attributes_json)
+    return network_tables_from_sentinel_attrs(
+        _network_sentinel_attrs(sentinel_feature, purpose="load network tables")
+    )
