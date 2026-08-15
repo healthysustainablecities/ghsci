@@ -430,7 +430,13 @@ def test_table_native_sampling_matches_graph_adapter_exactly(
     table_batch = SamplePointLoader().derive(ctx, upstreams)
     graph_batch = SamplePointLoader().derive(ctx, upstreams)
 
-    assert table_batch == graph_batch
+    assert table_batch.model_copy(
+        update={"details_json": {}}
+    ) == graph_batch.model_copy(update={"details_json": {}})
+    performance = table_batch.details_json["performance"]
+    assert performance["pipeline"] == "street_sample_points_columnar_v3"
+    assert performance["features"] == len(table_batch.features)
+    assert all(value >= 0 for value in performance["stages_seconds"].values())
 
 
 @pytest.mark.unit
