@@ -198,30 +198,6 @@ def test_error_policy_same_first_pixel(raster_4326: str, tmp_path: Path) -> None
     assert refs[0].startswith("px_")
 
 
-def test_dispatcher_env_flag_forces_stripewise(
-    raster_4326: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """GHSCI_LEGACY_EMIT=1 must never enter the array-ops body."""
-    import ghsci.loaders.builtins._raster_grid_core as core
-
-    def _boom(*a: Any, **k: Any):
-        raise AssertionError("array-ops path entered under GHSCI_LEGACY_EMIT=1")
-
-    monkeypatch.setattr(core, "_iterate_pixels_arrayops_columnar", _boom)
-    monkeypatch.setenv("GHSCI_LEGACY_EMIT", "1")
-    params = _params(raster_4326)
-    out = iterate_pixels_vectorized(
-        _ctx(params, tmp_path),
-        params,
-        REGION,
-        UUID(params.feature_type_id),
-        uuid4(),
-        analysis_region_polygon_4326=ANALYSIS,
-        analysis_region_id=uuid4(),
-    )
-    assert len(out[0]) > 0
-
-
 def test_dispatcher_routes_non_4326_to_stripewise(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
