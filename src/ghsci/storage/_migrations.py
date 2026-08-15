@@ -69,13 +69,15 @@ class MigrationChecksumMismatch(MigrationError):
         super().__init__(
             f"checksum drift on already-applied migration {migration_id!r}: "
             f"applied={applied_checksum} file={file_checksum}. "
-            "If this migration has shipped, author a new numbered one — "
-            "always the answer for auth.sqlite, whose series is applied on "
-            "running deployments. "
-            "If you edited a pre-release baseline of a disposable series, run "
-            "`make rebaseline REBASELINE_ARGS=--apply` to reconcile this "
-            "database (it refuses to rebuild any table that holds rows; drop "
-            "the argument to see the report first)."
+            "An applied migration is history: author the NEXT numbered one "
+            "instead of editing this file. Every series is forward-only — "
+            "`tests/unit/storage/test_migration_checksums.py` catches the edit "
+            "in CI, and reaching this message means a database somewhere "
+            "already applied the old bytes. "
+            "If this is a local database you can afford to lose and the "
+            "migration has NOT shipped, `make rebaseline REBASELINE_ARGS=--apply` "
+            "reconciles it (SQLite only; it refuses to rebuild any table that "
+            "holds rows — drop the argument to see the report first)."
         )
         self.migration_id = migration_id
         self.applied_checksum = applied_checksum

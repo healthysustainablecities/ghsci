@@ -6,7 +6,7 @@
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline
-.PHONY: build dev run stop mail-dev dump-openapi generate-api test-web-e2e check-api-port
+.PHONY: build dev run stop mail-dev migration-checksums dump-openapi generate-api test-web-e2e check-api-port
 .PHONY: network-deployment-preflight network-recovery-drill network-deployment-gate
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
@@ -284,6 +284,17 @@ mail-dev:
 # The canonical ENFORCED surface (21_MULTI_USER.md §4.0): auth routes are
 # conditionally mounted, so the published schema comes from the hermetic
 # documentation app, never from whatever mode the developer's env is in.
+# Regenerate src/ghsci/migrations/CHECKSUMS.txt. Run this when ADDING a
+# migration; never to "fix" a failure on an existing one — that failure is the
+# point (tests/unit/storage/test_migration_checksums.py).
+migration-checksums:
+	@$(PY) -c "import hashlib,pathlib; \
+root=pathlib.Path('src/ghsci/migrations'); v1=root/'v1'; \
+head=[l for l in (root/'CHECKSUMS.txt').read_text().splitlines() if l.startswith('#') or not l.strip()]; \
+rows=[f\"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(v1)}\" for p in sorted(v1.rglob('*.sql'))]; \
+(root/'CHECKSUMS.txt').write_text(chr(10).join(head+rows)+chr(10)); \
+print(f'recorded {len(rows)} migrations')"
+
 dump-openapi:
 	.venv/bin/python -c "import json,sys; from ghsci.api.docs_app import build_documentation_app; sys.stdout.write(json.dumps(build_documentation_app().openapi(), indent=2)+chr(10))" > openapi.json
 
