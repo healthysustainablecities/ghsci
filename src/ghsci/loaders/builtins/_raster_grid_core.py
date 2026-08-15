@@ -39,10 +39,14 @@ from ghsci.roi._geometry import (
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
+from ghsci.storage.interfaces.observation import ObservationWrite, QualityFlag
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
+
+import logging
+
+_CORE_LOG = logging.getLogger("ghsci.loaders.raster_grid.core")
 
 _MAX_STRIPE_PIXELS = 1_000_000
 """Soft cap on the pixels held in one stripe read by the vectorised pixel path.
@@ -669,7 +673,7 @@ def _iterate_pixels_scalar_reference(
     return cells, observations, relationships
 
 
-def iterate_pixels_vectorized(
+def _iterate_pixels_stripewise(
     ctx: LoaderContext,
     params: RasterGridLoaderParams,
     region_polygon_4326: Any,
@@ -890,11 +894,439 @@ def iterate_pixels_vectorized(
     return cells, observations, relationships
 
 
+def iterate_pixels_vectorized(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    region_polygon_4326: Any,
+    feature_type_id: FeatureTypeId,
+    region_id: FeatureId,
+    *,
+    analysis_region_polygon_4326: Any | None = None,
+    analysis_region_id: FeatureId | None = None,
+) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+    """``raster_pixels`` entry point: array-ops fast path for north-up
+    EPSG:4326 rasters (every shipped population preset), the stripewise
+    per-cell path for everything else.
+
+    The dispatch is a correctness guard, not just a perf split: the fast
+    path's row-cached geodesic area is exact only on a geographic north-up
+    lattice (cell shape is longitude-translation invariant along a row).
+    ``GHSCI_LEGACY_EMIT=1`` forces the stripewise path — the runtime escape
+    hatch of plan decision D1 — and the choice is logged either way so task
+    telemetry can attribute regressions to the path that actually ran.
+
+    Thin row view over ``iterate_pixels_vectorized_columnar`` (one dispatch,
+    one emit source — plan P5, decision D3): the stripewise fallback already
+    yields rows; the array-ops path materializes its columns.
+    """
+    from ghsci.loaders.types import CuratedWriteBatch
+
+    batch = iterate_pixels_vectorized_columnar(
+        ctx,
+        params,
+        region_polygon_4326,
+        feature_type_id,
+        region_id,
+        analysis_region_polygon_4326=analysis_region_polygon_4326,
+        analysis_region_id=analysis_region_id,
+    )
+    rows = batch if isinstance(batch, CuratedWriteBatch) else batch.materialize()
+    return list(rows.features), list(rows.observations), list(rows.relationships)
+
+
+def iterate_pixels_vectorized_columnar(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    region_polygon_4326: Any,
+    feature_type_id: FeatureTypeId,
+    region_id: FeatureId,
+    *,
+    analysis_region_polygon_4326: Any | None = None,
+    analysis_region_id: FeatureId | None = None,
+) -> Any:
+    """Columnar twin of ``iterate_pixels_vectorized`` (plan P5): the fast
+    path returns a ``ColumnarCuratedBatch``; the legacy/non-4326 routes fall
+    back to the stripewise row triple wrapped in a ``CuratedWriteBatch`` (the
+    runner accepts both forms)."""
+    import os
+
+    import rasterio
+
+    from ghsci.loaders.types import CuratedWriteBatch
+
+    fallback = None
+    if os.environ.get("GHSCI_LEGACY_EMIT") == "1":
+        _CORE_LOG.info("raster_pixels: GHSCI_LEGACY_EMIT=1 -> stripewise path")
+        fallback = True
+    else:
+        with rasterio.open(params.source_path) as probe:
+            epsg = probe.crs.to_epsg() if probe.crs is not None else None
+        if epsg != 4326:
+            _CORE_LOG.info(
+                "raster_pixels: source CRS EPSG:%s is not 4326 -> stripewise path",
+                epsg,
+            )
+            fallback = True
+    if fallback:
+        cells, observations, relationships = _iterate_pixels_stripewise(
+            ctx,
+            params,
+            region_polygon_4326,
+            feature_type_id,
+            region_id,
+            analysis_region_polygon_4326=analysis_region_polygon_4326,
+            analysis_region_id=analysis_region_id,
+        )
+        return CuratedWriteBatch(
+            features=cells,
+            observations=observations,
+            relationships=relationships,
+        )
+    return _iterate_pixels_arrayops_columnar(
+        ctx,
+        params,
+        region_polygon_4326,
+        feature_type_id,
+        region_id,
+        analysis_region_polygon_4326=analysis_region_polygon_4326,
+        analysis_region_id=analysis_region_id,
+    )
+
+
+def _iterate_pixels_arrayops(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    region_polygon_4326: Any,
+    feature_type_id: FeatureTypeId,
+    region_id: FeatureId,
+    *,
+    analysis_region_polygon_4326: Any | None = None,
+    analysis_region_id: FeatureId | None = None,
+) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+    """Row-materialized view of the array-ops path (test/oracle surface and
+    the ``iterate_pixels_vectorized`` row contract). The single emit source is
+    ``_iterate_pixels_arrayops_columnar``; this wrapper materializes its
+    columns into the exact pydantic triple stage-1 produced — parity between
+    the two forms is by construction (plan P5, decision D3)."""
+    batch = _iterate_pixels_arrayops_columnar(
+        ctx,
+        params,
+        region_polygon_4326,
+        feature_type_id,
+        region_id,
+        analysis_region_polygon_4326=analysis_region_polygon_4326,
+        analysis_region_id=analysis_region_id,
+    )
+    rows = batch.materialize()
+    return list(rows.features), list(rows.observations), list(rows.relationships)
+
+
+def _iterate_pixels_arrayops_columnar(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    region_polygon_4326: Any,
+    feature_type_id: FeatureTypeId,
+    region_id: FeatureId,
+    *,
+    analysis_region_polygon_4326: Any | None = None,
+    analysis_region_id: FeatureId | None = None,
+) -> Any:
+    """Array-ops ``raster_pixels`` path for north-up EPSG:4326 rasters.
+
+    Same outputs as ``_iterate_pixels_stripewise`` — same row-major order,
+    values, WKB, fractions, areas, ids — with the per-cell Python replaced by
+    Shapely-2/numpy array operations:
+
+    - pixel boxes, value gates and the NoData pre-gate as whole-stripe arrays;
+    - acquisition + analysis overlap resolved by bulk prepared ``covers`` /
+      ``intersects``; only true boundary cells pay a geodesic intersection;
+    - the geodesic cell area computed ONCE PER RASTER ROW (exact on this
+      lattice — longitude-translation invariance; measured delta 0.0 against
+      the per-cell computation on the GHS-POP tile) and reused as both the
+      fraction denominator and the ``area_km2`` stamp;
+    - EPSG:4326 source means the stored footprint IS the pixel box — no
+      densify/reproject step exists on this lattice (``to_4326_densified``
+      short-circuits identically in the stripewise path).
+
+    ``nodata_policy`` semantics are preserved exactly, including the
+    row-major "first offending pixel" determinism of ``"error"`` (stripes are
+    walked top-to-bottom; within a stripe the offending mask is scanned in
+    flat row-major order).
+    """
+    import numpy as np
+    import rasterio
+    import shapely as _sh
+
+    from ghsci.loaders.columnar import (
+        ColumnarCuratedBatch,
+        ColumnarFeatures,
+        ColumnarObservations,
+        ColumnarRelationships,
+    )
+
+    col_ids: list[Any] = []
+    col_wkb: list[str] = []
+    col_ref: list[str] = []
+    col_attrs: list[dict[str, Any]] = []
+    col_value: list[float | None] = []
+    col_quality: list[QualityFlag] = []
+    col_lineage: list[dict[str, Any]] = []
+    rel_child: list[int] = []
+    analysis_polygon = (
+        region_polygon_4326
+        if analysis_region_polygon_4326 is None
+        else analysis_region_polygon_4326
+    )
+    analysis_id = region_id if analysis_region_id is None else analysis_region_id
+    overlap = AnalysisRegionOverlap(analysis_polygon)
+
+    # Prepared copy for the bulk covers/intersects pre-gates. The authoritative
+    # boundary fractions still come from ``overlap`` so make_valid/polygonal
+    # coercion semantics stay identical to the stripewise path.
+    analysis_prepared = _sh.make_valid(analysis_polygon)
+    _sh.prepare(analysis_prepared)
+
+    with rasterio.open(params.source_path) as src:
+        raster_crs_str = str(src.crs)
+        source_profile = validate_raster_source(
+            src,
+            band=params.band,
+            source_path=str(params.source_path),
+        )
+        window, region_in_raster = resolve_region_window(
+            src,
+            params,
+            region_polygon_4326,
+            source_profile=source_profile,
+        )
+        _sh.prepare(region_in_raster)
+        window_transform = src.window_transform(window)
+        px_size_x = abs(window_transform.a)
+        px_size_y = abs(window_transform.e)
+        col_off = int(window.col_off)
+
+        # Geodesic area per GLOBAL raster row, filled lazily per stripe.
+        row_area_km2: dict[int, float] = {}
+
+        for band_data, stripe, stripe_transform in iter_region_stripes(
+            src,
+            params,
+            window,
+            max_stripe_pixels=_MAX_STRIPE_PIXELS,
+            source_profile=source_profile,
+        ):
+            origin_x = stripe_transform.c
+            origin_y = stripe_transform.f
+            stripe_row_off = int(stripe.row_off)
+            s_rows, s_cols = band_data.shape[0], band_data.shape[1]
+
+            flat = band_data.astype("float64", copy=False).ravel()
+            finite = np.isfinite(flat)
+
+            rr = np.repeat(np.arange(s_rows), s_cols)
+            cc = np.tile(np.arange(s_cols), s_rows)
+            minx = origin_x + cc * px_size_x
+            maxx = minx + px_size_x
+            maxy = origin_y - rr * px_size_y
+            miny = maxy - px_size_y
+            boxes = _sh.box(minx, miny, maxx, maxy)
+
+            # Pre-gate: NoData pixels survive only when they intersect the
+            # analysis region (source CRS == 4326 == analysis CRS here).
+            keep = finite | _sh.intersects(analysis_prepared, boxes)
+            keep_idx = np.flatnonzero(keep)
+            if keep_idx.size == 0:
+                continue
+
+            kept_boxes = boxes[keep_idx]
+
+            # Acquisition gate + planar overlap fraction (stripewise semantics).
+            if params.pixel_inclusion == "centroid":
+                inside = _sh.contains(region_in_raster, _sh.centroid(kept_boxes))
+                acq = inside.astype("float64")
+                sub = inside
+            else:
+                covered = _sh.covers(region_in_raster, kept_boxes)
+                touching = ~covered & _sh.intersects(region_in_raster, kept_boxes)
+                acq = covered.astype("float64")
+                if touching.any():
+                    t_idx = np.flatnonzero(touching)
+                    inter = _sh.intersection(kept_boxes[t_idx], region_in_raster)
+                    box_area = _sh.area(kept_boxes[t_idx])
+                    inter_area = _sh.area(inter)
+                    with np.errstate(invalid="ignore", divide="ignore"):
+                        acq[t_idx] = np.where(
+                            box_area > 0.0, inter_area / box_area, 0.0
+                        )
+                sub = acq > 0.0
+                if params.min_intersection_pct is not None:
+                    sub &= acq >= params.min_intersection_pct
+            keep_idx = keep_idx[sub]
+            if keep_idx.size == 0:
+                continue
+            acq = acq[sub]
+            kept_boxes = kept_boxes[sub]
+
+            # Analysis fraction: bulk short-circuit for covered/disjoint, the
+            # authoritative geodesic ratio (via ``overlap``) only for true
+            # boundary cells, with the denominator row-cached.
+            covered_a = _sh.covers(analysis_prepared, kept_boxes)
+            intersects_a = _sh.intersects(analysis_prepared, kept_boxes)
+            ana = covered_a.astype("float64")
+            boundary = ~covered_a & intersects_a
+
+            rows_glob = stripe_row_off + rr[keep_idx]
+            cols_glob = col_off + cc[keep_idx]
+
+            areas = np.empty(keep_idx.size, dtype="float64")
+            for rg in np.unique(rows_glob):
+                mask = rows_glob == rg
+                key = int(rg)
+                if key not in row_area_km2:
+                    first = int(np.flatnonzero(mask)[0])
+                    row_area_km2[key] = geodesic_area_km2(kept_boxes[first])
+                areas[mask] = row_area_km2[key]
+
+            for b in np.flatnonzero(boundary):
+                ana[b] = overlap.fraction_given_area(kept_boxes[b], areas[b])
+
+            values = flat[keep_idx]
+
+            # Pre-emit threshold (plan D4): when the ingest threshold is
+            # enabled, drop sub-threshold cells BEFORE the per-cell emit loop
+            # — the exact numpy mirror of ``ThresholdFilter.keep`` over the
+            # value that WOULD be stamped, so
+            # ``emit(mask(pixels)) == filter(emit(pixels))`` (property-tested).
+            # The Filter phase still runs afterwards as an idempotent second
+            # pass. NoData pixels resolve exactly as the loop would:
+            # ``"zero"`` inside the analysis region compares 0.0 numerically;
+            # ``"missing"`` inside the region follows ``on_missing``;
+            # ``"error"`` keeps the offending pixel so the loop still raises
+            # on the first one in row-major order. NaN outside the analysis
+            # region is dropped by the loop either way.
+            t = params.threshold
+            if t.enabled and t.value is not None:
+                finite_v = np.isfinite(values)
+                cmp = np.round(values) if params.round_value else values
+                keep_thr = np.zeros(keep_idx.size, dtype=bool)
+                keep_thr[finite_v] = cmp[finite_v] >= t.value
+                nan_inside = ~finite_v & (ana > 0.0)
+                if params.nodata_policy == "zero":
+                    keep_thr[nan_inside] = 0.0 >= t.value
+                elif params.nodata_policy == "missing":
+                    keep_thr[nan_inside] = t.on_missing == "keep"
+                else:  # "error": must reach the loop and raise
+                    keep_thr[nan_inside] = True
+                if not keep_thr.all():
+                    keep_idx = keep_idx[keep_thr]
+                    kept_boxes = kept_boxes[keep_thr]
+                    acq = acq[keep_thr]
+                    ana = ana[keep_thr]
+                    areas = areas[keep_thr]
+                    values = values[keep_thr]
+                    rows_glob = rows_glob[keep_thr]
+                    cols_glob = cols_glob[keep_thr]
+                if keep_idx.size == 0:
+                    continue
+
+            stripe_wkb = _sh.to_wkb(kept_boxes, hex=True)
+            for i in range(keep_idx.size):
+                value = accept_value(float(values[i]), params)
+                analysis_overlap = float(ana[i])
+                row_global = int(rows_glob[i])
+                col_global = int(cols_glob[i])
+
+                if value is None:
+                    if analysis_overlap <= 0.0:
+                        continue
+                    value = resolve_partial_nodata_value(
+                        params,
+                        valid_value_sum=0.0,
+                        record_ref=f"px_{row_global}_{col_global}",
+                        detail=(
+                            "the source raster has no data there (the pixel is "
+                            "NaN or at the NoData value)"
+                        ),
+                    )
+
+                # Column appends — the exact fields (and attribute insertion
+                # order) ``emit_cell`` stamps, minus the per-cell pydantic.
+                record_ref = f"px_{row_global}_{col_global}"
+                idx = len(col_ref)
+                col_ids.append(
+                    feature_id_for(feature_type_id, ctx.source_id, record_ref)
+                )
+                wkb = stripe_wkb[i]
+                col_wkb.append(wkb.decode() if isinstance(wkb, bytes) else wkb)
+                col_ref.append(record_ref)
+                col_attrs.append(
+                    {
+                        "row": row_global,
+                        "col": col_global,
+                        "acquisition_region_overlap_fraction": float(acq[i]),
+                        "analysis_region_overlap_fraction": analysis_overlap,
+                        "area_km2": float(areas[i]),
+                        params.attribute_key: value,
+                    }
+                )
+                col_value.append(value)
+                col_quality.append("ok" if value is not None else "null")
+                col_lineage.append(
+                    {
+                        "band": params.band,
+                        "nodata_policy": params.nodata_policy,
+                        "row": row_global,
+                        "col": col_global,
+                        "raster_crs": raster_crs_str,
+                    }
+                )
+                if analysis_overlap > 0.0:
+                    rel_child.append(idx)
+
+    n = len(col_ref)
+    features_col = ColumnarFeatures(
+        ids=col_ids,
+        geometry_wkb_hex=col_wkb,
+        source_record_ref=col_ref,
+        attributes_json=col_attrs,
+        feature_type_id=feature_type_id,
+        type_slug="grid_cell",
+        source_id=ctx.source_id,
+        ingestion_run_id=ctx.ingestion_run_id,
+        valid_from=ctx.started_at,
+    )
+    observations_col = ColumnarObservations(
+        feature_idx=np.arange(n, dtype=np.int64),
+        value_numeric=col_value,
+        quality_flag=col_quality,
+        lineage_json=col_lineage,
+        attribute_key=params.attribute_key,
+        unit=params.unit,
+        source_id=ctx.source_id,
+        ingestion_run_id=ctx.ingestion_run_id,
+        valid_from=ctx.started_at,
+    )
+    relationships_col = ColumnarRelationships(
+        parent_ids=[analysis_id] * len(rel_child),
+        child_idx=np.asarray(rel_child, dtype=np.int64),
+        relationship_kind="spatial_containment",
+        derived_from_ingestion_run_id=ctx.ingestion_run_id,
+        valid_from=ctx.started_at,
+    )
+    return ColumnarCuratedBatch(
+        features=features_col,
+        observations=observations_col,
+        relationships=relationships_col,
+    )
+
+
 __all__ = [
     "accept_value",
     "emit_cell",
     "iter_region_stripes",
     "iterate_pixels_vectorized",
+    "iterate_pixels_vectorized_columnar",
+    "_iterate_pixels_stripewise",
     "open_region_window",
     "resolve_region_window",
     "stripe_height",

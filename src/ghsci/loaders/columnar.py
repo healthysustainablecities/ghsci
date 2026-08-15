@@ -1,0 +1,302 @@
+"""Columnar curated-write batches — plan P5 (decision D3, stage 2).
+
+The two metro-scale hot loaders (RasterGridLoader's pixel path,
+SamplePointLoader's street walk) emit millions of rows whose only production
+consumer is the storage layer's Arrow bulk insert. Building three pydantic
+models per row just to read their attributes back out is ~70 % of stage-1
+emit cost and the dominant RSS term. This module is the columnar contract
+between those loaders and the runner/storage:
+
+- ``ColumnarFeatures`` / ``ColumnarObservations`` / ``ColumnarRelationships``
+  hold per-row values as parallel lists/arrays, with batch-uniform values
+  (feature type, source, run id, timestamps, units…) stored ONCE as scalars.
+- ``ColumnarCuratedBatch`` is what a loader's ``derive_columnar`` returns.
+  ``materialize()`` produces the exact ``CuratedWriteBatch`` the stage-1
+  row emit produced — same objects field-for-field — so ``derive()`` keeps
+  its historical row contract for tests and direct callers, and parity
+  between the two forms is definitional, not re-implemented.
+- ``apply_filters_columnar`` mirrors ``loaders.filters.apply_filters``
+  (ThresholdFilter semantics) over the columnar form, cascading dropped
+  features to their observations/relationships exactly like the row version.
+
+Scope note: this is deliberately NOT a general replacement for
+``CuratedWriteBatch`` — only uniform single-feature-type batches use it,
+which is precisely the metro-scale shape. Everything else keeps rows.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+import numpy as np
+
+from ghsci.loaders.filters import FeatureFilter
+from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.feature_relationship import (
+    RelationshipKind,
+    RelationshipWrite,
+)
+from ghsci.storage.interfaces.observation import (
+    ObservationWrite,
+    QualityFlag,
+    ValueType,
+)
+
+
+@dataclass
+class ColumnarFeatures:
+    """One curated feature per index; batch-uniform fields are scalars."""
+
+    ids: list[Any]
+    """Provisional (deterministic uuid5) feature ids, one per row."""
+
+    geometry_wkb_hex: list[str]
+    source_record_ref: list[str]
+    attributes_json: list[dict[str, Any]]
+
+    feature_type_id: Any
+    type_slug: str
+    source_id: Any
+    ingestion_run_id: Any
+    valid_from: datetime
+    name: str | None = None
+    """Uniform name (both hot loaders emit None)."""
+
+    def __len__(self) -> int:
+        return len(self.ids)
+
+    def to_writes(self) -> list[FeatureWrite]:
+        return [
+            FeatureWrite(
+                id=self.ids[i],
+                feature_type_id=self.feature_type_id,
+                type_slug=self.type_slug,
+                source_id=self.source_id,
+                ingestion_run_id=self.ingestion_run_id,
+                geometry_wkb_hex=self.geometry_wkb_hex[i],
+                name=self.name,
+                source_record_ref=self.source_record_ref[i],
+                attributes_json=self.attributes_json[i],
+                valid_from=self.valid_from,
+            )
+            for i in range(len(self.ids))
+        ]
+
+
+@dataclass
+class ColumnarObservations:
+    """One observation per index, attached to ``features[feature_idx[i]]``."""
+
+    feature_idx: np.ndarray
+    value_numeric: list[float | None]
+    quality_flag: list[QualityFlag]
+    lineage_json: list[dict[str, Any]]
+
+    attribute_key: str
+    unit: str
+    source_id: Any
+    ingestion_run_id: Any
+    valid_from: datetime
+    value_type: ValueType = "numeric"
+
+    def __len__(self) -> int:
+        return len(self.feature_idx)
+
+    def to_writes(self, features: ColumnarFeatures) -> list[ObservationWrite]:
+        return [
+            ObservationWrite(
+                feature_id=features.ids[int(self.feature_idx[i])],
+                source_id=self.source_id,
+                ingestion_run_id=self.ingestion_run_id,
+                attribute_key=self.attribute_key,
+                value_type=self.value_type,
+                value_numeric=self.value_numeric[i],
+                quality_flag=self.quality_flag[i],
+                unit=self.unit,
+                valid_from=self.valid_from,
+                lineage_json=self.lineage_json[i],
+            )
+            for i in range(len(self.feature_idx))
+        ]
+
+
+@dataclass
+class ColumnarRelationships:
+    """``parent -> features[child_idx[i]]`` spatial-containment style edges.
+
+    ``parent_ids`` holds ALREADY-PERSISTED upstream ids (the analysis region,
+    the grid cells) — never same-batch provisional handles — so only the
+    child side needs resolution against the applied feature ids.
+    """
+
+    parent_ids: list[Any]
+    child_idx: np.ndarray
+
+    relationship_kind: RelationshipKind
+    derived_from_ingestion_run_id: Any
+    valid_from: datetime
+
+    def __len__(self) -> int:
+        return len(self.parent_ids)
+
+    def to_writes(self, features: ColumnarFeatures) -> list[RelationshipWrite]:
+        return [
+            RelationshipWrite(
+                parent_feature_id=self.parent_ids[i],
+                child_feature_id=features.ids[int(self.child_idx[i])],
+                relationship_kind=self.relationship_kind,
+                derived_from_ingestion_run_id=self.derived_from_ingestion_run_id,
+                valid_from=self.valid_from,
+            )
+            for i in range(len(self.parent_ids))
+        ]
+
+
+@dataclass
+class ColumnarCuratedBatch:
+    """Columnar sibling of ``CuratedWriteBatch``; ``materialize()`` bridges."""
+
+    features: ColumnarFeatures
+    observations: ColumnarObservations | None = None
+    relationships: ColumnarRelationships | None = None
+    details_json: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def n_features(self) -> int:
+        return len(self.features)
+
+    @property
+    def n_observations(self) -> int:
+        return 0 if self.observations is None else len(self.observations)
+
+    @property
+    def n_relationships(self) -> int:
+        return 0 if self.relationships is None else len(self.relationships)
+
+    def materialize(self) -> CuratedWriteBatch:
+        """The exact row batch the stage-1 emit produced (single source of
+        truth for both forms — parity is by construction)."""
+        return CuratedWriteBatch(
+            features=self.features.to_writes(),
+            observations=(
+                []
+                if self.observations is None
+                else self.observations.to_writes(self.features)
+            ),
+            relationships=(
+                []
+                if self.relationships is None
+                else self.relationships.to_writes(self.features)
+            ),
+            details_json=self.details_json,
+        )
+
+
+def batch_counts(
+    batch: CuratedWriteBatch | ColumnarCuratedBatch,
+) -> tuple[int, int, int]:
+    """(features, observations, relationships) for either batch form."""
+    if isinstance(batch, ColumnarCuratedBatch):
+        return batch.n_features, batch.n_observations, batch.n_relationships
+    return len(batch.features), len(batch.observations), len(batch.relationships)
+
+
+def apply_filters_columnar(
+    batch: ColumnarCuratedBatch, filters: list[FeatureFilter]
+) -> ColumnarCuratedBatch:
+    """Columnar mirror of ``loaders.filters.apply_filters``: drop features any
+    filter rejects, cascading their observations and relationships. Filter
+    predicates read only ``attributes_json`` (the ``FeatureFilter`` contract),
+    so a lightweight per-row shim carries the attrs dict to ``keep``."""
+    if not filters:
+        return batch
+
+    class _AttrShim:
+        __slots__ = ("attributes_json",)
+
+        def __init__(self, attrs: dict[str, Any]) -> None:
+            self.attributes_json = attrs
+
+    f = batch.features
+    keep = np.fromiter(
+        (
+            all(flt.keep(_AttrShim(attrs)) for flt in filters)  # type: ignore[arg-type]
+            for attrs in f.attributes_json
+        ),
+        dtype=np.bool_,
+        count=len(f),
+    )
+    if keep.all():
+        return batch
+
+    kept_idx = np.flatnonzero(keep)
+    old_to_new = np.full(len(f), -1, dtype=np.int64)
+    old_to_new[kept_idx] = np.arange(kept_idx.size)
+
+    features = ColumnarFeatures(
+        ids=[f.ids[i] for i in kept_idx],
+        geometry_wkb_hex=[f.geometry_wkb_hex[i] for i in kept_idx],
+        source_record_ref=[f.source_record_ref[i] for i in kept_idx],
+        attributes_json=[f.attributes_json[i] for i in kept_idx],
+        feature_type_id=f.feature_type_id,
+        type_slug=f.type_slug,
+        source_id=f.source_id,
+        ingestion_run_id=f.ingestion_run_id,
+        valid_from=f.valid_from,
+        name=f.name,
+    )
+
+    observations = batch.observations
+    if observations is not None:
+        o_keep = keep[observations.feature_idx]
+        observations = ColumnarObservations(
+            feature_idx=old_to_new[observations.feature_idx[o_keep]],
+            value_numeric=[
+                v for v, k in zip(observations.value_numeric, o_keep, strict=True) if k
+            ],
+            quality_flag=[
+                v for v, k in zip(observations.quality_flag, o_keep, strict=True) if k
+            ],
+            lineage_json=[
+                v for v, k in zip(observations.lineage_json, o_keep, strict=True) if k
+            ],
+            attribute_key=observations.attribute_key,
+            unit=observations.unit,
+            source_id=observations.source_id,
+            ingestion_run_id=observations.ingestion_run_id,
+            valid_from=observations.valid_from,
+            value_type=observations.value_type,
+        )
+
+    relationships = batch.relationships
+    if relationships is not None:
+        r_keep = keep[relationships.child_idx]
+        relationships = ColumnarRelationships(
+            parent_ids=[
+                p for p, k in zip(relationships.parent_ids, r_keep, strict=True) if k
+            ],
+            child_idx=old_to_new[relationships.child_idx[r_keep]],
+            relationship_kind=relationships.relationship_kind,
+            derived_from_ingestion_run_id=relationships.derived_from_ingestion_run_id,
+            valid_from=relationships.valid_from,
+        )
+
+    return ColumnarCuratedBatch(
+        features=features,
+        observations=observations,
+        relationships=relationships,
+        details_json=batch.details_json,
+    )
+
+
+__all__ = [
+    "ColumnarCuratedBatch",
+    "ColumnarFeatures",
+    "ColumnarObservations",
+    "ColumnarRelationships",
+    "apply_filters_columnar",
+    "batch_counts",
+]
