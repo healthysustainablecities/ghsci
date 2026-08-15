@@ -93,22 +93,27 @@ def test_discover_rejects_missing_directory(tmp_path: Path) -> None:
         discover_migrations(tmp_path / "does-not-exist")
 
 
-#: The four rewrites a DISPOSABLE baseline must never contain. It states its
-#: final shape directly, so an `ALTER` in one is a history nobody needs.
+#: The four rewrites no migration may contain, in any series. Each one destroys
+#: or rewrites data that a deployed database already holds.
 _REWRITE = (
     r"DROP\s+(?:TABLE|INDEX)|UPDATE\s+[^;]+\s+SET|"
     r"CREATE\s+(?:TABLE|INDEX|SCHEMA)\s+IF\s+NOT\s+EXISTS"
 )
-_FORBIDDEN = re.compile(rf"\b(?:ALTER\s+TABLE|{_REWRITE})\b", re.IGNORECASE | re.DOTALL)
-#: The identity series is the one that is NOT disposable: `auth.sqlite` survives
-#: every data reset by construction (`0001_identity.sql`), so its migrations are
-#: applied on running deployments and can never be edited afterwards. A series
-#: like that cannot state a final shape — it can only move forward, which is
-#: what `MigrationChecksumMismatch` already tells an operator to do. So one
-#: additive form is permitted here, and ONLY that one: `RENAME TO`,
-#: `DROP COLUMN` and `ADD CONSTRAINT` stay forbidden, as do the other three
-#: rewrites, because destroying data in the store that outlives every reset is
-#: precisely what this test exists to prevent.
+#: EVERY series is forward-only now, not just identity.
+#:
+#: `auth.sqlite` was the only one treated that way, on the grounds that the
+#: others were "disposable" — dev databases you delete and rebuild, so a schema
+#: change could be made by editing the baseline that declares the table. That
+#: premise was false for any deployment holding real work. Editing
+#: `global/0001` and `control_sqlite/0001` to scope project codenames by owner
+#: bricked production: the runner saw checksum drift on an already-applied
+#: migration and refused to open the database, which is exactly what it should
+#: do. The recovery was a data reset.
+#:
+#: So the rule is uniform. One additive form is permitted — `ALTER TABLE … ADD
+#: COLUMN` — and only that one: `RENAME TO`, `DROP COLUMN` and `ADD CONSTRAINT`
+#: stay forbidden, as do the four rewrites, because destroying data in a store
+#: somebody is using is precisely what this test exists to prevent.
 _FORBIDDEN_FORWARD_ONLY = re.compile(
     rf"\b(?:ALTER\s+TABLE(?!\s+\w+\s+ADD\s+COLUMN)|{_REWRITE})\b",
     re.IGNORECASE | re.DOTALL,
@@ -116,19 +121,13 @@ _FORBIDDEN_FORWARD_ONLY = re.compile(
 
 
 @pytest.mark.unit
-def test_clean_start_baselines_have_no_historical_rewrites() -> None:
-    """A disposable-schema baseline states the final shape directly; the
-    identity series migrates forward. See the constants above."""
+def test_migrations_never_rewrite_history() -> None:
+    """Every series migrates forward; none may rewrite what is already applied.
+    See the constants above."""
 
     root = Path(__file__).resolve().parents[3] / "src/ghsci/migrations/v1"
     for path in sorted(root.rglob("*.sql")):
-        # Per path, not per pattern: a regex cannot be conditional on where the
-        # file it is matching lives.
-        forbidden = (
-            _FORBIDDEN_FORWARD_ONLY
-            if path.is_relative_to(root / "auth")
-            else _FORBIDDEN
-        )
+        forbidden = _FORBIDDEN_FORWARD_ONLY
         body = "\n".join(
             line
             for line in path.read_text().splitlines()
@@ -160,8 +159,6 @@ def test_the_forward_only_carve_out_is_only_for_adding_columns() -> None:
         "UPDATE auth_invite SET purpose = 'invite'",
     ):
         assert _FORBIDDEN_FORWARD_ONLY.search(destructive) is not None, destructive
-    # And the disposable series keeps the original, stricter rule.
-    assert _FORBIDDEN.search("ALTER TABLE t ADD COLUMN x TEXT") is not None
 
 
 @pytest.mark.unit
