@@ -57,7 +57,7 @@ RasterGridLoader) reprojects on the fly via shapely + pyproj.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -85,6 +85,76 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 
 _LOG = logging.getLogger("ghsci.loaders.sample_point")
+
+
+class _SamplePointAttributes(Sequence[dict[str, Any]]):
+    """Typed sample columns with on-demand compatibility dictionaries.
+
+    Storage consumes each mapping once while encoding a bounded Arrow batch.
+    NumPy-backed values avoid retaining one Python dict with duplicated keys
+    for every metro-scale origin.
+    """
+
+    __slots__ = (
+        "_cell_ids",
+        "_cell_pop",
+        "_container",
+        "_edge_of_point",
+        "_kept",
+        "_n1_dist",
+        "_n2_dist",
+        "_point_index",
+        "_u",
+        "_v",
+    )
+
+    def __init__(
+        self,
+        *,
+        kept: Any,
+        edge_of_point: Any,
+        u: Any,
+        v: Any,
+        point_index: Any,
+        n1_dist: Any,
+        n2_dist: Any,
+        container: Any,
+        cell_ids: list[Any],
+        cell_pop: dict[Any, float],
+    ) -> None:
+        self._kept = kept
+        self._edge_of_point = edge_of_point
+        self._u = u
+        self._v = v
+        self._point_index = point_index
+        self._n1_dist = n1_dist
+        self._n2_dist = n2_dist
+        self._container = container
+        self._cell_ids = cell_ids
+        self._cell_pop = cell_pop
+
+    def __len__(self) -> int:
+        return len(self._kept)
+
+    def __getitem__(self, index: int | slice) -> Any:
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        point = int(self._kept[index])
+        edge = int(self._edge_of_point[point])
+        attrs: dict[str, Any] = {
+            "edge_u": str(self._u[edge]),
+            "edge_v": str(self._v[edge]),
+            "point_index": int(self._point_index[point]),
+            "n1": str(self._u[edge]),
+            "n2": str(self._v[edge]),
+            "n1_distance": float(self._n1_dist[point]),
+            "n2_distance": float(self._n2_dist[point]),
+        }
+        cell_index = int(self._container[point])
+        if cell_index >= 0 and self._cell_ids[cell_index] in self._cell_pop:
+            attrs["cell_population"] = self._cell_pop[self._cell_ids[cell_index]]
+        return attrs
+
 
 # ---------------------------------------------------------------------
 # Loader params + expectations.
@@ -624,27 +694,14 @@ class SamplePointLoader:
         col_ids: list[Any] = []
         col_wkb: list[str | bytes] = []
         col_ref: list[str] = []
-        col_attrs: list[dict[str, Any]] = []
         rel_parent: list[Any] = []
         rel_child: list[int] = []
         for j, k in enumerate(kept):
-            e = edge_of_point[k]
             source_record_ref = (
                 f"{params.source_record_ref_prefix}_{point_index[k]:08d}"
             )
             cidx = int(container[k])
             wkb = wkbs[j]
-            attrs: dict[str, Any] = {
-                "edge_u": str(u_e[e]),
-                "edge_v": str(v_e[e]),
-                "point_index": int(point_index[k]),
-                "n1": str(u_e[e]),
-                "n2": str(v_e[e]),
-                "n1_distance": float(n1_dist[k]),
-                "n2_distance": float(n2_dist[k]),
-            }
-            if cidx >= 0 and cell_ids[cidx] in cell_pop:
-                attrs[self._CELL_POPULATION_ATTR] = cell_pop[cell_ids[cidx]]
             col_ids.append(
                 feature_id_for(feature_type_id, ctx.source_id, source_record_ref)
             )
@@ -652,7 +709,6 @@ class SamplePointLoader:
             # (see the legacy walk's comment).
             col_wkb.append(bytes(wkb))
             col_ref.append(source_record_ref)
-            col_attrs.append(attrs)
             if cidx >= 0:
                 rel_parent.append(cell_ids[cidx])
                 rel_child.append(j)
@@ -660,7 +716,18 @@ class SamplePointLoader:
             ids=col_ids,
             geometry_wkb_hex=col_wkb,
             source_record_ref=col_ref,
-            attributes_json=col_attrs,
+            attributes_json=_SamplePointAttributes(
+                kept=kept,
+                edge_of_point=edge_of_point,
+                u=u_e,
+                v=v_e,
+                point_index=point_index,
+                n1_dist=n1_dist,
+                n2_dist=n2_dist,
+                container=container,
+                cell_ids=cell_ids,
+                cell_pop=cell_pop,
+            ),
             feature_type_id=feature_type_id,
             type_slug="sample_point",
             source_id=ctx.source_id,
@@ -688,6 +755,7 @@ class SamplePointLoader:
                 }
             },
             materialize_applied_rows=False,
+            filters_applied=True,
         )
 
     def _emit_grid_origins(

@@ -35,6 +35,8 @@ from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.storage.duckdb._shared import bulk_insert_arrow, retire_current_by_ids
 from ghsci.storage.duckdb.transactions import atomic
 
+_ARROW_WRITE_BATCH_ROWS = 100_000
+
 
 @dataclass(slots=True)
 class LiteRow:
@@ -239,38 +241,43 @@ def _apply_features(
 
     if insert_pos:
         binary_geometry = isinstance(f.geometry_wkb_hex[insert_pos[0]], bytes)
-        con.register(
-            "_feat_bulk_insert",
-            pa.table(
-                {
-                    "id": insert_ids,
-                    "geometry_wkb": [f.geometry_wkb_hex[i] for i in insert_pos],
-                    "source_record_ref": [refs[i] for i in insert_pos],
-                    "attributes_json": [
-                        json.dumps(f.attributes_json[i] or {}) for i in insert_pos
-                    ],
-                }
-            ),
-        )
-        try:
-            # Batch-uniform values stay SQL scalars rather than becoming seven
-            # repeated Python/Arrow columns.  At 2.5M rows this avoids millions
-            # of duplicate references and conversions at the memory peak.
-            con.execute(
-                "INSERT INTO curated.feature ("
-                " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
-                " geometry, name, source_record_ref, attributes_json, "
-                " valid_from, valid_to, is_current, created_at) "
-                "SELECT CAST(id AS UUID), CAST(? AS UUID), ?, CAST(? AS UUID), "
-                f" CAST(? AS UUID), "
-                f"{'ST_GeomFromWKB' if binary_geometry else 'ST_GeomFromHEXWKB'}"
-                "(geometry_wkb), ?, "
-                " source_record_ref, attributes_json, ?, NULL, TRUE, ? "
-                "FROM _feat_bulk_insert",
-                [ftype, f.type_slug, src, run_id, f.name, f.valid_from, now],
+        # Materialize JSON and Arrow buffers in bounded windows.  The input may
+        # expose lazy typed attributes, so peak memory is independent of city
+        # row count for this conversion and insert boundary.
+        for start in range(0, len(insert_pos), _ARROW_WRITE_BATCH_ROWS):
+            stop = min(start + _ARROW_WRITE_BATCH_ROWS, len(insert_pos))
+            positions = insert_pos[start:stop]
+            con.register(
+                "_feat_bulk_insert",
+                pa.table(
+                    {
+                        "id": insert_ids[start:stop],
+                        "geometry_wkb": [f.geometry_wkb_hex[i] for i in positions],
+                        "source_record_ref": [refs[i] for i in positions],
+                        "attributes_json": [
+                            json.dumps(f.attributes_json[i] or {}) for i in positions
+                        ],
+                    }
+                ),
             )
-        finally:
-            con.unregister("_feat_bulk_insert")
+            try:
+                # Batch-uniform values stay SQL scalars rather than becoming
+                # seven repeated Python/Arrow columns.
+                con.execute(
+                    "INSERT INTO curated.feature ("
+                    " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
+                    " geometry, name, source_record_ref, attributes_json, "
+                    " valid_from, valid_to, is_current, created_at) "
+                    "SELECT CAST(id AS UUID), CAST(? AS UUID), ?, CAST(? AS UUID), "
+                    f" CAST(? AS UUID), "
+                    f"{'ST_GeomFromWKB' if binary_geometry else 'ST_GeomFromHEXWKB'}"
+                    "(geometry_wkb), ?, "
+                    " source_record_ref, attributes_json, ?, NULL, TRUE, ? "
+                    "FROM _feat_bulk_insert",
+                    [ftype, f.type_slug, src, run_id, f.name, f.valid_from, now],
+                )
+            finally:
+                con.unregister("_feat_bulk_insert")
 
     if batch.materialize_applied_rows:
         for i in range(n):

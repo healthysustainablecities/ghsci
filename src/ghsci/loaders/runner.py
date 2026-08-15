@@ -748,6 +748,8 @@ class LoaderRunner:
             apply_filters_columnar,
         )
 
+        if isinstance(batch, ColumnarCuratedBatch) and batch.filters_applied:
+            return batch
         if isinstance(batch, ColumnarCuratedBatch):
             filtered_col = apply_filters_columnar(batch, filters)
             if batch.n_features and not filtered_col.n_features:

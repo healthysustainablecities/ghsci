@@ -164,3 +164,15 @@ def test_terminal_sample_points_skip_applied_row_reconstruction(tmp_path: Path) 
         "observations": [],
         "relationships": [],
     }
+
+
+def test_feature_apply_streams_multiple_arrow_batches(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """A batch boundary must not alter canonical rows or relationships."""
+    from ghsci.storage.duckdb import columnar_apply
+
+    monkeypatch.setattr(columnar_apply, "_ARROW_WRITE_BATCH_ROWS", 5)
+    rows, _digest, extra = _run(tmp_path, "streamed", columnar=True)
+    assert len(rows) == 16
+    assert len(extra["rels"]) == 16
