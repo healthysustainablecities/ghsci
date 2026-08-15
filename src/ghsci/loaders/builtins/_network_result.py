@@ -46,8 +46,9 @@ def read_network_target_crs(network_result: LoaderRunResult) -> str:
 
 def load_network_graph(network_result: LoaderRunResult) -> Any:
     """Rebuild the osmnx graph from the upstream ``network`` sentinel's
-    GeoParquet nodes+edges (loader-result entry point — SamplePointLoader).
-    Raises if the sentinel, its ``target_crs``, or either file is missing."""
+    GeoParquet nodes+edges (loader-result entry point — SamplePointLoader's
+    legacy walk). Raises if the sentinel, its ``target_crs``, or either file
+    is missing."""
     sentinel = _sentinel(network_result, purpose="load the routing graph")
     return graph_from_sentinel_attrs(sentinel.attributes_json)
 
