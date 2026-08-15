@@ -433,6 +433,20 @@ def data_preparation_thunks(
         def build_orch() -> tuple[Any, Any]:
             project_backend = backend.open_project_backend(project_id)
             project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+            network_backend = None
+            if context.deployment is not None:
+                from ghsci.orchestration.network_rollout import (
+                    select_network_backend,
+                )
+
+                rollout = context.deployment.executor
+                network_backend = select_network_backend(
+                    project_id=str(project_id),
+                    configured=config.street_network.builder_backend,
+                    mode=rollout.network_backend_rollout_mode,
+                    canary_percent=rollout.network_backend_canary_percent,
+                    salt=rollout.network_backend_canary_salt,
+                )
             args = resolve_apply_args(
                 config,
                 project_backend,
@@ -440,6 +454,7 @@ def data_preparation_thunks(
                 population_cache_dir=paths.population_cache_dir,
                 gtfs_cache_dir=paths.gtfs_cache_dir,
                 transitland_api_key=paths.transitland_api_key,
+                network_builder_backend=network_backend,
             )
             progress = WorkflowProgressBackend(
                 workflows=workflows,

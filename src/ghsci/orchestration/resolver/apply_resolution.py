@@ -110,6 +110,7 @@ def resolve_apply_args(
     population_cache_dir: Any | None = None,
     gtfs_cache_dir: Any | None = None,
     transitland_api_key: str | None = None,
+    network_builder_backend: str | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -147,6 +148,7 @@ def resolve_apply_args(
         population_cache_dir=population_cache_dir,
         gtfs_cache_dir=gtfs_cache_dir,
         transitland_api_key=transitland_api_key,
+        network_builder_backend=network_builder_backend,
     )
 
 
@@ -158,6 +160,7 @@ def _shape_apply_args(
     population_cache_dir: Any | None,
     gtfs_cache_dir: Any | None,
     transitland_api_key: str | None,
+    network_builder_backend: str | None,
 ) -> ResolvedApplyArgs:
     """Pure: ``(config, provisioned ids, canonical params) → ResolvedApplyArgs``."""
     from ghsci.settings.region import RegionFromFile as _RegionFromFile
@@ -291,6 +294,7 @@ def _shape_apply_args(
         params_by_role=params_by_role,
         gtfs_cache_dir=gtfs_cache_dir,
         transitland_api_key=transitland_api_key,
+        network_builder_backend=network_builder_backend,
     )
 
     return ResolvedApplyArgs(
@@ -321,6 +325,7 @@ def _shape_osm_chain(
     params_by_role: dict[str, dict[str, Any]],
     gtfs_cache_dir: Any | None = None,
     transitland_api_key: str | None = None,
+    network_builder_backend: str | None = None,
 ) -> None:
     """Extend ``loader_classes`` + ``params_by_role`` with the OSM-dependent
     chain (OsmLoader, NetworkLoader, accessibility chain, optional GtfsLoader).
@@ -373,6 +378,13 @@ def _shape_osm_chain(
         "apply_osmnx_simplify": sn.simplify,
         "retain_all": sn.retain_all,
         "connection_threshold": sn.connection_threshold,
+        # A deployment rollout override is resolved at execution time. It is
+        # present in the ordinary loader params, so manifests/cache identity
+        # remain truthful and a rollback cannot reuse candidate artifacts.
+        "builder_backend": network_builder_backend or sn.builder_backend,
+        "fallback_to_legacy_on_compatibility_error": (
+            sn.fallback_to_legacy_on_compatibility_error
+        ),
     }
 
     # ---- Accessibility chain (SamplePoint/Poi/OpenSpace) ----------

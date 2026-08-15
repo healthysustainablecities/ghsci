@@ -884,6 +884,19 @@
       "additionalProperties": false,
       "description": "How the routable street network is built from OSM (Layer B intent).",
       "properties": {
+        "builder_backend": {
+          "default": "columnar_v1",
+          "description": "Street-network construction implementation. ``columnar_v1`` is the\ncertified, graph-free default. ``legacy_osmnx_xml`` remains the explicit\nrollback implementation.",
+          "enum": [
+            "legacy_osmnx_xml",
+            "columnar_v1"
+          ],
+          "title": "Builder Backend",
+          "type": "string",
+          "x-ui": {
+            "advanced": true
+          }
+        },
         "connection_threshold": {
           "anyOf": [
             {
@@ -897,6 +910,15 @@
           "default": null,
           "description": "Drop weakly-connected components below this node count. ``None``\n(default) keeps whatever the largest-component / ``retain_all`` logic\nproduced.",
           "title": "Connection Threshold"
+        },
+        "fallback_to_legacy_on_compatibility_error": {
+          "default": false,
+          "description": "When the columnar backend is unavailable on the current runtime, retry\nwith the legacy builder. Only explicitly classified compatibility\nfailures qualify; data corruption, empty topology, projection, parity, and\nresource failures always fail closed. Disabled by default so operator intent\nand benchmark results remain visible.",
+          "title": "Fallback To Legacy On Compatibility Error",
+          "type": "boolean",
+          "x-ui": {
+            "advanced": true
+          }
         },
         "intersection_count_tolerance_m": {
           "anyOf": [
@@ -1153,7 +1175,9 @@
     "street_network": {
       "$ref": "#/$defs/StreetNetworkConfig",
       "default": {
+        "builder_backend": "columnar_v1",
         "connection_threshold": null,
+        "fallback_to_legacy_on_compatibility_error": false,
         "intersection_count_tolerance_m": 12.0,
         "origin_model": "street_sample_points",
         "profile": "ghsci_pedestrian",

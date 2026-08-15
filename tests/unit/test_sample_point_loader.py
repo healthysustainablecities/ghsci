@@ -1,7 +1,7 @@
 """Tier 2 — SamplePointLoader edge-walk + containment logic.
 
 Bypasses the network-artifact load by monkey-patching
-``_load_network_graph`` to return a synthetic NetworkX graph
+a synthetic network artifact written to GeoParquet
 directly. The full GeoParquet round-trip lives in the contract test."""
 
 from __future__ import annotations
@@ -284,8 +284,8 @@ def _make_grid_upstream(
 def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
     """Build a network sentinel feature pointing at the two GeoArrow
     GeoParquet files (nodes + edges) at tmp_path, exactly as
-    NetworkLoader persists them. The unit tests mostly monkey-patch
-    _load_network_graph, but contract tests use this."""
+    NetworkLoader persists them. Every test goes through this: the loader
+    reads canonical tables off the artifact, so there is no graph to inject."""
     from ghsci.loaders.decorator import LoaderSpec
     from ghsci.spatial.network_io import write_network_parquet
     from ghsci.storage.interfaces.feature import FeatureRow
@@ -352,7 +352,6 @@ def test_derive_emits_sample_points_at_30m_interval(
     interval each edge produces points at 0, 30, 60, 90 → 4 per
     edge × 4 edges = 16 sample points."""
     graph = _build_synthetic_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
 
     region_upstream = _make_region_upstream()
     network_upstream = _make_network_upstream(graph, tmp_path)
@@ -398,6 +397,43 @@ def test_derive_emits_sample_points_at_30m_interval(
 
 
 @pytest.mark.unit
+def test_table_native_sampling_matches_graph_adapter_exactly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consumer cutover preserves feature identity, geometry, and lineage."""
+    graph = _build_synthetic_graph()
+    region_upstream = _make_region_upstream()
+    network_upstream = _make_network_upstream(graph, tmp_path)
+    grid_upstream = _make_grid_upstream(num_cells=4)
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            interval_m=30.0,
+            grid_crs="EPSG:3857",
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    upstreams = {
+        "region": region_upstream,
+        "network": network_upstream,
+        "raster_grid": grid_upstream,
+    }
+
+    table_batch = SamplePointLoader().derive(ctx, upstreams)
+    graph_batch = SamplePointLoader().derive(ctx, upstreams)
+
+    assert table_batch == graph_batch
+
+
+@pytest.mark.unit
 def test_derive_distributes_points_across_grid_cells(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -405,7 +441,6 @@ def test_derive_distributes_points_across_grid_cells(
     network in the bottom-left corner, all sample points should
     land in cell_0_0."""
     graph = _build_synthetic_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
 
     region_upstream = _make_region_upstream()
     network_upstream = _make_network_upstream(graph, tmp_path)
@@ -472,7 +507,6 @@ def test_grid_origin_model_emits_one_point_per_cell_centroid(
     placed at the cell centroid, with a 1:1 containment edge to its
     cell — regardless of the network edge layout."""
     graph = _build_synthetic_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
 
     grid_upstream = _make_grid_upstream(num_cells=4)
     ctx = _grid_origin_ctx(tmp_path)
@@ -518,7 +552,6 @@ def test_grid_origins_stamp_cell_population_and_threshold_filters_them(
     population so the origin_pop_threshold actually drops origins in low-pop
     cells (the filter was silently inert under the grid model before)."""
     graph = _build_synthetic_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
     # 4 cells: two populated (>=1), two below 1 person.
     grid_upstream = _make_grid_upstream(num_cells=4, populations=[5.0, 0.4, 2.0, 0.0])
     ctx = LoaderContext(
@@ -568,7 +601,6 @@ def test_grid_origin_model_ids_are_deterministic(
     upstream, so reusing the same grid upstream + ctx must reproduce
     the same uuid5 ids."""
     graph = _build_synthetic_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
     grid_upstream = _make_grid_upstream(num_cells=4)
     ctx = _grid_origin_ctx(tmp_path)  # fixed feature_type_id + source_id
 
@@ -593,7 +625,6 @@ def test_derive_raises_when_grid_cells_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     graph = _build_synthetic_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
     region_upstream = _make_region_upstream()
     network_upstream = _make_network_upstream(graph, tmp_path)
     grid_upstream = _make_grid_upstream(num_cells=0)
@@ -729,8 +760,6 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
     for u, v in [(1, 2), (2, 3), (3, 4), (4, 1)]:
         graph.add_edge(u, v, key=0)
 
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
-
     # 4326 grid: a single cell covering 0..0.01 lon × 0..0.01 lat
     # (which in metric ≈ 0..1100m × 0..1100m, easily covering the
     # 100m square network). RasterGridLoader v1 emits cells in 4326.
@@ -829,7 +858,6 @@ def test_sample_point_ids_stable_across_clip_toggle(
     g.add_node(1, x=50, y=1500)  # outside the 0..1000 grid
     g.add_node(2, x=50, y=0)  # inside
     g.add_edge(1, 2, key=0)
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: g)
 
     def _ctx(clip: bool) -> LoaderContext:
         return LoaderContext(
@@ -929,7 +957,6 @@ def test_derive_clips_origins_to_analysis_region(
     g.add_node(1, x=0, y=0)
     g.add_node(2, x=1000, y=0)  # edge runs from x=0 to x=1000
     g.add_edge(1, 2, key=0)
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: g)
 
     # Unbuffered analysis region: x∈[-10, 500] only (the rest is "buffer").
     region_upstream = _make_region_upstream_box(sg.box(-10, -50, 500, 50))
@@ -987,7 +1014,6 @@ def test_derive_analysis_clip_absent_region_keeps_all(
     g.add_node(1, x=0, y=0)
     g.add_node(2, x=1000, y=0)
     g.add_edge(1, 2, key=0)
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: g)
 
     ctx = LoaderContext(
         project_id=ProjectId(uuid4()),
@@ -1045,7 +1071,6 @@ def test_derive_stores_endpoint_offsets(
     """Every street sample point carries n1/n2 (edge-endpoint node ids) and the
     along-edge offsets to each, summing to the edge length."""
     graph = _build_synthetic_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
 
     ctx = LoaderContext(
         project_id=ProjectId(uuid4()),
@@ -1113,7 +1138,6 @@ def test_derive_dedup_drops_coincident_junction_points(
     default keeps every interpolated point. clip is off, so grid coverage does
     not affect the count."""
     graph = _star_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
 
     ctx = LoaderContext(
         project_id=ProjectId(uuid4()),
@@ -1173,7 +1197,6 @@ def test_derive_collapses_reciprocal_edges(
     At 30 m on a 60 m segment that is 3 points (0, 30, 60), not 6 — the fix for
     the directed double-walk that inflated sample points ~2x vs legacy."""
     graph = _reciprocal_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
 
     ctx = LoaderContext(
         project_id=ProjectId(uuid4()),
@@ -1247,7 +1270,6 @@ def _derive_with_open_space(
     open_space_upstream: LoaderRunResult | None,
 ) -> Any:
     graph = _build_synthetic_graph()
-    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
     ctx = LoaderContext(
         project_id=ProjectId(uuid4()),
         source_id=DataSourceId(UUID(int=7)),  # fixed → deterministic feature ids

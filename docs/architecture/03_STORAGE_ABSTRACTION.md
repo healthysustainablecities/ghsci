@@ -79,6 +79,16 @@ The v1 inventory splits into two tiers (per [`02_DATABASE_ARCHITECTURE.md`](02_D
 
 The list grows additively as the canonical schema grows; adding a port is a localized change (one Protocol + one adapter + one contract test suite).
 
+`OsmPbfNetworkReader` is a read-only source adapter port rather than a
+canonical persistence repository. It accepts a typed network profile and a
+guarded polygon, then returns minimal directed node/edge tables plus extraction
+statistics. PBF decoding and DuckDB SQL remain in
+`storage/duckdb/osm_network.py`; component filtering, simplification,
+truncation, projection, and canonical hashing remain in the backend-neutral
+spatial core. This boundary prevents the fast network builder from coupling
+scientific processing to DuckDB while avoiding a NetworkX object graph during
+construction.
+
 `ScenarioRepository` operations:
 
 - `create_scenario(*, project_id, name, description, parent_scenario_id=None, config_snapshot_id, created_by) -> ScenarioId`

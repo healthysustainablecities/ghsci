@@ -427,9 +427,11 @@ ships a timer (`ghsci-watchdog.timer`, every 30 s) that runs `ghsci-watchdog.sh`
 - **Readiness → `GET /api/v1/ready`** (log-only, **never restarts**). One bounded DB probe through the gate.
   Persistent failure is logged to journald under tag `ghsci-readiness` and nothing else.
 
-**Manual DB-deadlock recovery (temporary).** A readiness failure cannot yet be told apart from a legitimately
-busy DB (a long apply holds the process-wide DuckDB lock), so it is **not** auto-restarted. If `/health` is green
-but `/ready` fails persistently and no run is making progress, recover by hand:
+**DB-deadlock recovery.** A readiness failure alone cannot be told apart from a legitimately
+busy DB (a long apply holds the process-wide DuckDB lock), so it is **not** an automatic restart signal. Check
+the admin-only `GET /api/v1/system/capacity`: active workers expose heartbeat age and resource consumption without
+touching DuckDB. If `/health` is green, `/ready` fails persistently, and every active worker heartbeat is stale,
+recover by hand:
 
 ```
 journalctl -t ghsci-readiness -n 20     # confirm persistent readiness failure
@@ -437,8 +439,9 @@ journalctl -u ghsci-api -n 100          # look for an in-flight apply / stuck ru
 systemctl restart ghsci-api             # last resort — may drop in-flight apply work
 ```
 
-A future change (Part B) adds an independent run-progress signal so DB-deadlock recovery can be automated safely
-(restart only on readiness failure **and** verified absence of progress).
+Do not restart merely because every slot is occupied: a full worker pool queues
+new phases intentionally. Follow the decision table in
+[`runbooks/network-pipeline-operations.md`](runbooks/network-pipeline-operations.md).
 
 **Corrupted global DuckDB.** If the journal shows `database has been invalidated because of a previous fatal
 error ... must be restarted` (every write 500s while reads still work), the on-disk `global.duckdb` is corrupt
@@ -648,6 +651,11 @@ starts by taking the box off the network:
 process-wide DuckDB serializer, so these are the knobs that matter once more
 than one person is using the box.
 
+Before switching a release, run `make network-deployment-gate` from its source
+tree (or invoke `python -m ghsci.tools.network_deployment_gate` from the installed
+wheel). It validates the actual host RAM/data-volume capacity and performs a
+non-destructive parent-death recovery drill without contacting external services.
+
 | Setting | Default | Multi-user guidance |
 |---|---|---|
 | `GHSCI_SERVER__DB_MAX_PENDING_REQUESTS` | `16` | Raise to 32–48. An admission bound, not a resource bound — this is the one beta testers hit first. |
@@ -655,9 +663,14 @@ than one person is using the box.
 | `GHSCI_SERVER__DB_ADMISSION_TIMEOUT_S` | `2.0` | Raise to 4–5. A slow layers-manifest build legitimately exceeds two seconds. |
 | `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `1` | Leave at 1. Peak memory is `concurrent applies × indicator_workers`. |
 | `GHSCI_EXECUTOR__MAX_CONCURRENT_APPLIES` | `3` | The memory ceiling. Each apply peaks near 4 GB; over the cap a phase queues rather than failing. |
+| `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `12884901888` | Hard process-tree RSS limit. The 12 GiB default leaves headroom over the observed 6.18 GiB Rome end-to-end peak; `0` disables. |
+| `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `2147483648` | Held for API/OS. Installed RAM derives a stricter worker-slot limit automatically. |
+| `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `21474836480` | Hard allocated scratch growth per worker. Free space also limits live worker slots; `0` disables both controls. |
+| `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `configured` | Use `canary` for rollout and `legacy_osmnx_xml` for emergency rollback. |
 
 **Honest envelope:** 5–20 registered users is fine; **5–10 simultaneously
 active** (browsing results, editing config) is the comfort zone with the
 settings above; **2–3 simultaneous applies** is the ceiling and it is
-memory-bound. A user mid-apply loses Explore for *that* project for roughly
+memory-bound. On a smaller host the API automatically admits fewer (possibly
+zero) workers; inspect `/api/v1/system/capacity` before go-live. A user mid-apply loses Explore for *that* project for roughly
 fifteen minutes — the UI shows a "building" state for exactly this.

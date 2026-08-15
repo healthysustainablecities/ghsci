@@ -285,9 +285,8 @@ class SamplePointLoader:
         """Columnar ``derive`` (plan P5): identical decision tree, but the
         vectorized street walk returns its columns instead of materializing
         pydantic rows. Non-columnar branches (the ``grid`` origin model, the
-        ``GHSCI_LEGACY_EMIT=1`` walk) return the row batch — the runner
-        handles both forms."""
-        import os
+        grid origin model) returns the row batch — the runner handles both
+        forms."""
 
         params = SamplePointLoaderParams.model_validate(ctx.params)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
@@ -310,232 +309,9 @@ class SamplePointLoader:
             return self._emit_grid_origins(
                 ctx, feature_type_id, reprojected, cell_pop, grid_region_prepared
             )
-        if os.environ.get("GHSCI_LEGACY_EMIT") == "1":
-            _LOG.info("sample_points: GHSCI_LEGACY_EMIT=1 -> legacy graph walk")
-            return self._derive_street_legacy(
-                ctx, params, feature_type_id, grid_cells, cell_pop, upstreams
-            )
         return self._derive_street_arrayops_columnar(
             ctx, params, feature_type_id, grid_cells, cell_pop, upstreams
         )
-
-    def _derive_street_legacy(
-        self,
-        ctx: LoaderContext,
-        params: SamplePointLoaderParams,
-        feature_type_id: FeatureTypeId,
-        grid_cells: list[tuple[Any, str, BaseGeometry]],
-        cell_pop: dict[Any, float],
-        upstreams: dict[str, Any],
-    ) -> CuratedWriteBatch:
-        """The original per-edge/per-point graph walk — retained verbatim as
-        the parity oracle and the ``GHSCI_LEGACY_EMIT=1`` runtime fallback
-        (plan decision D1). New behaviour goes in ``_derive_street_arrayops_columnar``;
-        this body changes only if the *method* changes."""
-        # ``street_sample_points`` walks every edge, so it needs the full graph.
-        # Codex slice-10.1 review #1 (HIGH) + round-2 #1 (HIGH): the network is
-        # in its target_crs (metric, typ. EPSG:3857); the grid is in
-        # ``params.grid_crs`` (typ. EPSG:4326). Reproject the grid cells INTO
-        # the network CRS so containment runs in a single coordinate space
-        # (a no-op when the CRSes match — pyproj short-circuits identity).
-        from ghsci.spatial.network_io import network_crs as _net_crs
-
-        graph = self._load_network_graph(upstreams["network"])
-        network_crs = _net_crs(graph)
-        reprojected = self._reproject_cells(grid_cells, params.grid_crs, network_crs)
-
-        # Analysis-region origin clip (legacy ``urban_sample_points``): the network
-        # spans the buffered acquisition region, so origins must be clipped to the
-        # unbuffered analysis region or buffer points pollute reported indicators.
-        analysis_region_prepared = self._analysis_region_prepared(
-            upstreams, params.analysis_region_record_ref, network_crs
-        )
-
-        # Open-space exclusion (legacy ``DELETE … USING open_space_areas``):
-        # polygons are canonical EPSG:4326 (like grid cells) → reproject into
-        # the network CRS where sample points live. Only loaded when enabled so
-        # the knob costs nothing off and the upstream result is not required
-        # by direct-derive callers that never enable it.
-        open_space_polygons: list[BaseGeometry] = []
-        open_space_tree: Any | None = None
-        if params.exclude_open_space:
-            open_space_result = upstreams.get("open_space")
-            if open_space_result is None:
-                raise ValueError(
-                    "SamplePointLoader: exclude_open_space=True requires the "
-                    "'open_space' upstream loader in the apply chain."
-                )
-            open_space_polygons = [
-                _reproject_to(polygon, src_crs="EPSG:4326", dst_crs=network_crs)
-                for polygon in self._load_open_space_polygons(open_space_result)
-            ]
-            if open_space_polygons:
-                from shapely.strtree import STRtree
-
-                open_space_tree = STRtree(open_space_polygons)
-
-        cell_polygons = [(cell_id, polygon) for cell_id, _ref, polygon in reprojected]
-        # Build an STRtree over the reprojected cell polygons for
-        # fast O(log n) point-in-polygon queries. Replaces the
-        # previous O(n × m) linear scan: a typical city has ~1M
-        # sample points × ~10k grid cells = 10B containment ops
-        # without the index; with STRtree it drops to ~10M ops
-        # (~1000× speedup at city scale, negligible difference at
-        # the test scale). Same primitive M8 slice 5 OpenSpaceLoader
-        # uses for cluster connectivity.
-        cell_tree = self._build_cell_tree(cell_polygons)
-
-        # Walk edges; emit sample points at fixed metric interval.
-        # We use a fresh deterministic source_record_ref per point
-        # so re-applies retire-and-replace cleanly.
-        features: list[FeatureWrite] = []
-        relationships: list[RelationshipWrite] = []
-
-        # Dedup of geometrically-coincident junction points (legacy v0
-        # ``_07_locate_origins_destinations`` ``DELETE … st_equals``): edges that
-        # share a start node each emit a point at that node's coordinates. The
-        # seen-set drops the duplicates (legacy regime only; opt-in like
-        # ``clip_to_grid_cells``). Rounded to mm to coalesce float noise.
-        seen_coords: set[tuple[float, float]] = set()
-
-        # Collapse reciprocal edges: an osmnx ``MultiDiGraph`` stores every
-        # two-way street as BOTH ``u→v`` and ``v→u`` (pedestrian networks are
-        # 100% reciprocal). Walking ``graph.edges()`` directed would sample each
-        # physical street twice (~2x the sample points, e.g. Las Palmas 69k vs
-        # legacy 34k). Sample each segment ONCE by skipping an undirected pair
-        # already walked. Keyed on ``(frozenset((u, v)), key)`` so a genuine
-        # parallel edge (same direction, different key) is kept while the
-        # reciprocal (opposite direction, same key) is dropped. Always on — this
-        # is correct for every profile (routing stays undirected regardless) and
-        # is a sampling-grain fix, not a method choice, so not a config switch.
-        seen_edges: set[tuple[frozenset[Any], Any]] = set()
-
-        point_index = 0
-        for u, v, _key, edge_data in graph.edges(keys=True, data=True):
-            edge_geom = self._edge_geometry(graph, u, v, edge_data)
-            if edge_geom is None or edge_geom.length == 0:
-                continue
-            undirected_key = (frozenset((u, v)), _key)
-            if undirected_key in seen_edges:
-                continue
-            seen_edges.add(undirected_key)
-            # Project the two endpoint nodes onto the edge geometry ONCE per edge.
-            # ``project`` returns the along-edge arc length of each endpoint (0 or
-            # length, robust to OSMnx storing the geometry reversed vs u→v) — the
-            # legacy ``ST_LineLocatePoint`` of n1/n2. Per-point offsets are the
-            # absolute difference against the sample point's own along-edge
-            # distance (legacy ``ST_LineSubstring(LEAST/GREATEST(...))``).
-            llp_u, llp_v = self._endpoint_measures(graph, u, v, edge_geom)
-            for sub_point, dist_along in self._walk_edge(edge_geom, params.interval_m):
-                # Assign the id from the absolute walk-position and advance
-                # the counter for EVERY sub-point, before the clip/dedup decision
-                # below. If the counter only advanced for kept points, toggling
-                # clip_to_grid_cells / dedup_coincident would shift every
-                # following point's source_record_ref (and thus its deterministic
-                # feature_id), breaking scenario replay across a flag change.
-                current_index = point_index
-                point_index += 1
-                # Clip origins to the unbuffered analysis region (legacy
-                # ``urban_sample_points``). After the index increment so a
-                # clipped point still advances the deterministic id counter
-                # (same rationale as the clip/dedup decisions below).
-                if (
-                    analysis_region_prepared is not None
-                    and not analysis_region_prepared.covers(sub_point)
-                ):
-                    continue
-                if params.dedup_coincident:
-                    coord_key = (round(sub_point.x, 3), round(sub_point.y, 3))
-                    if coord_key in seen_coords:
-                        continue
-                    seen_coords.add(coord_key)
-                # Open-space exclusion AFTER dedup — the legacy sequence
-                # (dedup → open-space delete → pop threshold), so a junction
-                # point consumed by dedup still shadows its duplicates even
-                # when it is itself dropped here. Boundary-inclusive
-                # ``intersects`` like legacy ``ST_Intersects``.
-                if open_space_tree is not None and self._intersects_any(
-                    sub_point, open_space_tree, open_space_polygons
-                ):
-                    continue
-                n1_distance = abs(dist_along - llp_u)
-                n2_distance = abs(dist_along - llp_v)
-                # Containment: point-in-polygon via the STRtree.
-                # First matching cell wins (sample points should
-                # fall in exactly one cell; on a shared boundary
-                # the lowest-index match is deterministic across
-                # re-applies given fixed input ordering).
-                container = self._find_container_via_tree(
-                    sub_point, cell_tree, cell_polygons
-                )
-                # Legacy GHSCI v0 parity: when region.buffer_m is set,
-                # the network is built from the buffered region and
-                # extends outside the urban
-                # polygon; without clipping, sample points along
-                # those buffer edges get density observations that
-                # corrupt within-city z-scores. clip_to_grid_cells
-                # drops sample points outside the grid_cell set
-                # (which RasterGridLoader clips to the urban polygon).
-                if params.clip_to_grid_cells and container is None:
-                    continue
-                source_record_ref = (
-                    f"{params.source_record_ref_prefix}_{current_index:08d}"
-                )
-                feature_id = feature_id_for(
-                    feature_type_id, ctx.source_id, source_record_ref
-                )
-                features.append(
-                    FeatureWrite(
-                        id=feature_id,
-                        feature_type_id=feature_type_id,
-                        type_slug="sample_point",
-                        source_id=ctx.source_id,
-                        ingestion_run_id=ctx.ingestion_run_id,
-                        # ``sub_point`` is in the network's metric CRS (typ.
-                        # EPSG:3857), NOT canonical 4326 — sample_point is the one
-                        # curated layer stored in metric CRS (CLAUDE.md "sample_point
-                        # CRS" gotcha). Do NOT reproject to 4326 here; map read paths
-                        # transform FROM this CRS via ``_layer_crs.layer_geometry_crs``.
-                        geometry_wkb_hex=wkb_hex(sub_point),
-                        name=None,
-                        source_record_ref=source_record_ref,
-                        attributes_json={
-                            "edge_u": str(u),
-                            "edge_v": str(v),
-                            "point_index": current_index,
-                            # Two-node interpolation inputs (legacy parity). n1/n2
-                            # are the edge-endpoint OSMnx node ids; the offsets are
-                            # the along-edge metres from this point to each. Stored
-                            # always (harmless metadata; the modern nearest_node
-                            # snap ignores them).
-                            "n1": str(u),
-                            "n2": str(v),
-                            "n1_distance": float(n1_distance),
-                            "n2_distance": float(n2_distance),
-                            # The containing cell's population, for the origin
-                            # threshold (Filter phase). Absent when the point is
-                            # outside the grid or its cell has no population.
-                            **(
-                                {self._CELL_POPULATION_ATTR: cell_pop[container]}
-                                if container is not None and container in cell_pop
-                                else {}
-                            ),
-                        },
-                        valid_from=ctx.started_at,
-                    )
-                )
-                if container is not None:
-                    relationships.append(
-                        RelationshipWrite(
-                            parent_feature_id=container,
-                            child_feature_id=feature_id,
-                            relationship_kind="spatial_containment",
-                            derived_from_ingestion_run_id=ctx.ingestion_run_id,
-                            valid_from=ctx.started_at,
-                        )
-                    )
-
-        return CuratedWriteBatch(features=features, relationships=relationships)
 
     def _derive_street_arrayops_columnar(
         self,
@@ -573,21 +349,27 @@ class SamplePointLoader:
           grid-clip, with dedup before open-space so a consumed junction
           point still shadows its duplicates.
         """
-        import geopandas as gpd
         import numpy as np
         import pandas as pd
         import shapely as sh
         from shapely.strtree import STRtree
 
-        from ghsci.loaders.builtins._network_result import read_network_artifact
+        from ghsci.loaders.builtins._network_result import load_network_tables
 
-        nodes_path, edges_path, network_crs = read_network_artifact(
-            upstreams["network"]
-        )
-        edges_gdf = gpd.read_parquet(edges_path, columns=["u", "v", "key", "geometry"])
-        nodes_gdf = gpd.read_parquet(
-            nodes_path, columns=["osmid", "geometry"]
-        ).set_index("osmid")
+        # Canonical tables rather than raw parquet paths. Measured on a
+        # 176k-node / 497k-edge artifact: 177.8 ms / +0 MB against 217.3 ms /
+        # +98 MB for reading the files here, and 0.1 ms once cached — which is
+        # what the N accessibility producers sharing one worker actually pay.
+        # It also validates the edge CRS against the sentinel, which reading
+        # the paths does not. Both forms were verified to describe the same
+        # network exactly (ids, coordinates and edge geometry) before the
+        # switch; see bench/bench_network_source.py.
+        tables = load_network_tables(upstreams["network"])
+        network_crs = tables.target_crs
+        edges_gdf = tables.edges
+        # `nodes` carries x/y and deliberately NOT a Point geometry column —
+        # not materialising 176k shapely objects is most of the memory win.
+        nodes_xy = tables.nodes.set_index("osmid")[["x", "y"]]
 
         u_all = edges_gdf["u"].to_numpy()
         v_all = edges_gdf["v"].to_numpy()
@@ -599,28 +381,17 @@ class SamplePointLoader:
         # is skipped, exactly like the legacy ``None`` return.
         missing_geom = np.array([g is None for g in geoms], dtype=bool)
         if missing_geom.any():
-            mu = nodes_gdf.geometry.reindex(u_all[missing_geom]).to_numpy()
-            mv = nodes_gdf.geometry.reindex(v_all[missing_geom]).to_numpy()
-            have_nodes = np.array(
-                [a is not None and b is not None for a, b in zip(mu, mv, strict=True)],
-                dtype=bool,
-            )
+            mu = nodes_xy.reindex(u_all[missing_geom])
+            mv = nodes_xy.reindex(v_all[missing_geom])
+            # A missing endpoint is NaN after the reindex, where the previous
+            # geometry-backed read produced None — same condition, same skip.
+            have_nodes = (mu.notna().all(axis=1) & mv.notna().all(axis=1)).to_numpy()
             synth = np.full(missing_geom.sum(), None, dtype=object)
             if have_nodes.any():
                 coords = np.stack(
                     [
-                        np.column_stack(
-                            [
-                                [a.x for a in mu[have_nodes]],
-                                [a.y for a in mu[have_nodes]],
-                            ]
-                        ),
-                        np.column_stack(
-                            [
-                                [b.x for b in mv[have_nodes]],
-                                [b.y for b in mv[have_nodes]],
-                            ]
-                        ),
+                        mu.to_numpy()[have_nodes],
+                        mv.to_numpy()[have_nodes],
                     ],
                     axis=1,
                 )
@@ -673,15 +444,16 @@ class SamplePointLoader:
         # Endpoint arc-length measures per edge (legacy ``_endpoint_measures``:
         # missing node coordinates fall back to (0, length), geometry assumed
         # u->v in that rare defensive case).
-        u_pts = nodes_gdf.geometry.reindex(u_e).to_numpy()
-        v_pts = nodes_gdf.geometry.reindex(v_e).to_numpy()
-        have_uv = np.array(
-            [
-                a is not None and b is not None
-                for a, b in zip(u_pts, v_pts, strict=True)
-            ],
-            dtype=bool,
-        )
+        u_xy = nodes_xy.reindex(u_e)
+        v_xy = nodes_xy.reindex(v_e)
+        have_uv = (u_xy.notna().all(axis=1) & v_xy.notna().all(axis=1)).to_numpy()
+        # Points built only for the endpoints actually used, from x/y; the
+        # canonical node table carries no geometry column by design.
+        u_pts = np.full(len(u_e), None, dtype=object)
+        v_pts = np.full(len(v_e), None, dtype=object)
+        if have_uv.any():
+            u_pts[have_uv] = sh.points(u_xy.to_numpy()[have_uv])
+            v_pts[have_uv] = sh.points(v_xy.to_numpy()[have_uv])
         llp_u = np.zeros(len(geoms))
         llp_v = lengths.copy()
         if have_uv.any():
@@ -915,13 +687,6 @@ class SamplePointLoader:
             )
         return CuratedWriteBatch(features=features, relationships=relationships)
 
-    def _load_network_graph(self, network_result: LoaderRunResult) -> Any:
-        """Rebuild the osmnx graph from the network sentinel's GeoArrow
-        GeoParquet nodes+edges (shared read path in ``_network_io``)."""
-        from ghsci.loaders.builtins._network_result import load_network_graph
-
-        return load_network_graph(network_result)
-
     def _network_target_crs(self, network_result: LoaderRunResult) -> str:
         """Read the network's metric CRS from the sentinel without rebuilding
         the graph (used by the ``grid`` origin model, which needs only the CRS)."""
@@ -1068,6 +833,40 @@ class SamplePointLoader:
             u_pt = shapely.geometry.Point(graph.nodes[u]["x"], graph.nodes[u]["y"])
             v_pt = shapely.geometry.Point(graph.nodes[v]["x"], graph.nodes[v]["y"])
         except (KeyError, TypeError):
+            return 0.0, float(edge_geom.length)
+        return float(edge_geom.project(u_pt)), float(edge_geom.project(v_pt))
+
+    def _table_edge_geometry(
+        self,
+        node_xy: dict[Any, tuple[float, float]] | None,
+        u: Any,
+        v: Any,
+        geometry: Any,
+    ) -> BaseGeometry | None:
+        """Resolve one table edge's geometry without a graph object."""
+        if geometry is not None:
+            return cast(BaseGeometry, geometry)
+        if node_xy is None:
+            return None
+        try:
+            return shapely.geometry.LineString([node_xy[u], node_xy[v]])
+        except KeyError:
+            return None
+
+    def _table_endpoint_measures(
+        self,
+        node_xy: dict[Any, tuple[float, float]] | None,
+        u: Any,
+        v: Any,
+        edge_geom: BaseGeometry,
+    ) -> tuple[float, float]:
+        """Project table node coordinates onto an edge polyline."""
+        if node_xy is None:
+            return 0.0, float(edge_geom.length)
+        try:
+            u_pt = shapely.geometry.Point(node_xy[u])
+            v_pt = shapely.geometry.Point(node_xy[v])
+        except KeyError:
             return 0.0, float(edge_geom.length)
         return float(edge_geom.project(u_pt)), float(edge_geom.project(v_pt))
 

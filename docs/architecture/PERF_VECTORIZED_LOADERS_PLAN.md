@@ -41,7 +41,7 @@ physical-exact (points)** outputs and 10–12× wall, 2–5× RSS gains.
 **D1 — legacy path stays as oracle and fallback.** The repo already keeps a
 scalar reference as the raster test oracle. Extend that pattern: the current
 per-item implementations remain in-tree, exercised by parity tests against the
-vectorized paths, and selectable at runtime via `GHSCI_LEGACY_EMIT=1`
+vectorized paths, and (until P7) selectable at runtime via `GHSCI_LEGACY_EMIT=1`
 (env escape hatch, logged loudly) until P7 removes them. No silent switch: the
 task telemetry records which path ran.
 
@@ -226,7 +226,7 @@ scalar oracle only where it already lived (tests).
 
 Each phase: PR from this branch, sweep + parity evidence pasted in the PR,
 deploy to the remote server behind its normal release flow.
-`GHSCI_LEGACY_EMIT=1` reverts the hot paths at runtime without a rollback
+`GHSCI_LEGACY_EMIT=1` reverted the hot paths at runtime without a rollback (removed in P7)
 deploy (P2–P4). P5 ships with the stage-1 emit retained as the flag target.
 P3's re-key is forward-only (rollback re-keys back — same one-time cost).
 

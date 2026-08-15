@@ -36,14 +36,11 @@ the generic ``ghsci.indicators.config.indicator_params_by_slug`` overlays
 ``project_config.indicators.overrides[slug]`` on each indicator's parameter-model
 defaults (the indicator analogue of the loaders' ``params_by_role``).
 
-**Graph build** is memoized at the artifact level by
-``ghsci.spatial.network_io._build_graph_cached`` (keyed on the network artifact's content
-hash), so the ~10 producers that run sequentially in one worker process rebuild
-the osmnx graph **once** and reuse it. The cheap per-producer rebuild of the
-rustworkx ``PyGraph`` + KDTree over that shared graph is left un-cached (O(V+E),
-milliseconds) — the expensive parquet read + ``graph_from_gdfs`` is the part
-worth memoizing, and the bounded LRU there keeps the long-lived API process from
-growing without bound.
+**Routing preparation** reads canonical node/edge tables without constructing
+OSMnx/NetworkX. A bounded artifact-content cache shares those tables, then the
+run-scoped routing-prep cache shares one rustworkx graph template, KDTree,
+edge STRtree, and sample-point snap across the ~10 sibling producers. Each
+producer receives only a private native rustworkx copy for super-source routing.
 
 **Null metrics**: a sample point with no destination reachable within the search
 radius (or a category with zero destinations in the AOI) yields a
@@ -75,8 +72,8 @@ from ghsci.indicators.builtins._accessibility_config import (
 )
 from ghsci.indicators.builtins._accessibility_core import (
     _batch_nearest_distance,
-    _build_edge_index,
-    _build_rx_network,
+    _build_edge_index_tables,
+    _build_rx_network_tables,
     _EdgeIndex,
     _interpolate_density,
     _interpolate_distance,
@@ -86,6 +83,12 @@ from ghsci.indicators.builtins._accessibility_core import (
     _reproject,
     _snap_points_to_nodes,
     _SPEndpoints,
+)
+from ghsci.indicators.builtins._accessibility_core import (
+    _build_edge_index as _build_edge_index,
+)
+from ghsci.indicators.builtins._accessibility_core import (
+    _build_rx_network as _build_rx_network,
 )
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.idl import (
@@ -103,30 +106,25 @@ from ghsci.indicators.idl import (
 def _routing_structures(
     sentinel_feature: Any,
 ) -> tuple[Any, Any, Any, dict[Any, int], _EdgeIndex]:
-    """``(osmnx_graph, rx_graph, kdtree, nid_to_idx, edge_index)`` for the network the
-    sentinel feature points at.
+    """``(tables, rx_graph, kdtree, nid_to_idx, edge_index)`` for the network.
 
-    ``_build_rx_network`` no longer returns a node-coordinate array at all — nobody
+    ``_build_rx_network_tables`` does not return a node-coordinate array — nobody
     consumed it, and ``kdtree.data`` already exposes the same coordinates.
 
     The KDTree snaps ORIGINS (sample points, which sit on the network); the edge index
     snaps DESTINATIONS to their nearest edge so the walk along the street to the door can
     be charged (see ``_batch_nearest_distance``).
 
-    The osmnx graph is loaded via ``ghsci.spatial.network_io.load_network_graph_from_feature``
-    — which is memoized at the artifact-content level (one parquet read +
-    ``graph_from_gdfs`` per network artifact, reused across the sibling
-    producers in this process). The rustworkx ``PyGraph`` + KDTree are rebuilt
-    per call (O(V+E), cheap) over that shared graph. The edge index is NOT cheap
-    (~0.35 s of STRtree build on a city network) and is memoized on the graph
-    itself — see ``_build_edge_index``.
+    Canonical tables are memoized at artifact-content level. No OSMnx graph or
+    NetworkX dictionaries are built. The rustworkx graph, KDTree, and edge
+    STRtree are constructed once in the shared routing-prep cache.
     """
-    from ghsci.spatial.network_io import load_network_graph_from_feature
+    from ghsci.spatial.network_io import load_network_tables_from_feature
 
-    graph = load_network_graph_from_feature(sentinel_feature)
-    rx_graph, kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
-    return graph, rx_graph, kdtree, nid_to_idx, edge_index
+    tables = load_network_tables_from_feature(sentinel_feature)
+    rx_graph, kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
+    return tables, rx_graph, kdtree, nid_to_idx, edge_index
 
 
 @dataclass(frozen=True)
@@ -139,7 +137,7 @@ class _RoutingCtx:
     graph), so holding the un-snapped points too was a field nothing read."""
 
     sentinel: Any
-    graph: Any
+    network: Any
     rx_graph: Any
     kdtree: Any
     edge_index: _EdgeIndex
@@ -191,7 +189,7 @@ def _sample_lineage_digest(sample_point_rows: Any) -> str:
 
 
 def _shared_routing_prep(
-    sentinel: Any, graph: Any, sample_point_rows: Any
+    sentinel: Any, network: Any, sample_point_rows: Any
 ) -> _SharedRoutingPrep | None:
     """Build-or-reuse the shared prep. The cold build runs under the lock (the
     sibling producers block briefly, then all hit); ``None`` (empty network /
@@ -207,7 +205,7 @@ def _shared_routing_prep(
         cached = _ROUTING_PREP_CACHE.get(key)
         if cached is not None:
             return cached
-        rx_template, kdtree, nid_to_idx = _build_rx_network(graph)
+        rx_template, kdtree, nid_to_idx = _build_rx_network_tables(network)
         if kdtree is None:
             return None
         sample_points = _load_sample_points(sample_point_rows)
@@ -220,12 +218,12 @@ def _shared_routing_prep(
             # real dicts for any isinstance(..., dict) consumer while still
             # refusing mutation (see _input_cache.FrozenDict).
             nid_to_idx=FrozenDict(nid_to_idx),
-            edge_index=_build_edge_index(graph, nid_to_idx),
+            edge_index=_build_edge_index_tables(network, nid_to_idx),
             sp_node_ids=tuple(_map_sample_points_to_nodes(kdtree, sample_points)),
             sp_endpoints=FrozenDict(
                 _load_sample_point_endpoints(sample_point_rows, nid_to_idx)
             ),
-            net_crs=_network_crs(graph),
+            net_crs=_network_crs(network),
         )
         if len(_ROUTING_PREP_CACHE) >= _ROUTING_PREP_CACHE_MAX:
             _ROUTING_PREP_CACHE.pop(next(iter(_ROUTING_PREP_CACHE)))
@@ -233,10 +231,12 @@ def _shared_routing_prep(
         return prep
 
 
-def _network_crs(graph: Any) -> str:
+def _network_crs(network: Any) -> str:
+    if hasattr(network, "target_crs"):
+        return str(network.target_crs)
     from ghsci.spatial.network_io import network_crs as _net_crs
 
-    return _net_crs(graph)
+    return _net_crs(network)
 
 
 def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
@@ -246,7 +246,7 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
     when the sentinel, the network nodes, or the sample points are absent —
     the producer then yields nothing (its result_set is empty-but-succeeded)."""
     from ghsci.performance import task_performance_phase
-    from ghsci.spatial.network_io import load_network_graph_from_feature
+    from ghsci.spatial.network_io import load_network_tables_from_feature
 
     with task_performance_phase("kernel.routing_prep"):
         sentinel = next(
@@ -254,13 +254,13 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
         )
         if sentinel is None:
             return None
-        graph = load_network_graph_from_feature(sentinel)
-        shared = _shared_routing_prep(sentinel, graph, inputs["sample_points"])
+        network = load_network_tables_from_feature(sentinel)
+        shared = _shared_routing_prep(sentinel, network, inputs["sample_points"])
         if shared is None:
             return None
         return _RoutingCtx(
             sentinel=sentinel,
-            graph=graph,
+            network=network,
             # Native structure copy (payload dicts shared read-only): the
             # producer's super-source add/remove mutates only its own copy.
             rx_graph=shared.rx_template.copy(),
@@ -581,6 +581,27 @@ def _intersection_points(
     published reference."""
     import numpy as np
 
+    if (
+        intersection_count_tolerance_m is not None
+        and graph is not None
+        and hasattr(graph, "nodes")
+        and hasattr(graph, "target_crs")
+    ):
+        import geopandas as gpd
+
+        eligible = graph.nodes.loc[graph.nodes["street_count"] > 1]
+        if len(eligible) == 0:
+            return np.empty((0, 2), dtype=np.float64)
+        points = gpd.GeoSeries(
+            gpd.points_from_xy(eligible["x"], eligible["y"]),
+            crs=graph.target_crs,
+        )
+        merged = points.buffer(float(intersection_count_tolerance_m)).union_all()
+        polygons = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
+        return np.asarray(
+            [(polygon.centroid.x, polygon.centroid.y) for polygon in polygons],
+            dtype=np.float64,
+        ).reshape(-1, 2)
     if intersection_count_tolerance_m is not None and graph is not None:
         import osmnx as ox
 
@@ -707,7 +728,7 @@ def _build_density_node_attrs(
 # memoizing the result means the per-sample buffer Dijkstra runs once *total*
 # across the two density producers (matching the former single-pass loader)
 # rather than once per producer. Bounded content-addressed memo mirroring
-# ``spatial.network_io._build_graph_cached`` (``lru_cache`` can't be used — the inputs
+# the table/routing caches (``lru_cache`` can't be used here — the inputs
 # are unhashable); the cache only needs to span the sibling producers of one
 # compute run.
 _DensityPerSample = dict[Any, tuple[float, float]]
@@ -790,7 +811,7 @@ def _compute_density_per_sample(
         grid_cells_crs=_CURATED_CRS,
         network_crs=ctx.net_crs,
         intersection_count_tolerance_m=params.intersection_count_tolerance_m,
-        graph=ctx.graph,
+        graph=ctx.network,
     )
 
     buffer_m = params.density_buffer_m

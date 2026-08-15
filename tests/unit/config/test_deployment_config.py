@@ -16,6 +16,7 @@ def test_defaults_are_self_consistent() -> None:
     assert cfg.storage.backend == "duckdb"
     assert cfg.lineage.emit_per_task is False  # off by default in v1
     assert cfg.executor.apply_concurrency_per_project == 1
+    assert cfg.executor.worker_memory_limit_bytes == 12 * 1024**3
 
 
 @pytest.mark.unit
@@ -27,6 +28,19 @@ def test_env_vars_override_via_nested_delimiter(
     cfg = DeploymentConfig()
     assert cfg.server.port == 9001
     assert cfg.lineage.emit_per_task is True
+
+
+@pytest.mark.unit
+def test_executor_resource_and_rollout_env_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES", "0")
+    monkeypatch.setenv(
+        "GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE", "legacy_osmnx_xml"
+    )
+    cfg = DeploymentConfig()
+    assert cfg.executor.worker_memory_limit_bytes == 0
+    assert cfg.executor.network_backend_rollout_mode == "legacy_osmnx_xml"
 
 
 @pytest.mark.unit

@@ -88,6 +88,52 @@ def _build_rx_network(graph: Any) -> tuple[Any, Any, dict[Any, int]]:
     return rx_graph, kdtree, nid_to_idx
 
 
+def _build_rx_network_tables(tables: Any) -> tuple[Any, Any, dict[Any, int]]:
+    """Build routing primitives directly from canonical ``network_v1`` tables.
+
+    This is scientifically equivalent to :func:`_build_rx_network` but avoids
+    the intermediate OSMnx/NetworkX object, which duplicates every node and
+    directed edge into Python dictionaries before they are immediately folded
+    into the undirected rustworkx graph.
+    """
+    import numpy as np
+    import rustworkx as rx
+    from scipy.spatial import KDTree
+
+    rx_graph = rx.PyGraph(multigraph=False)
+    nid_to_idx: dict[Any, int] = {}
+    coords: list[tuple[float, float]] = []
+    node_xy: dict[Any, tuple[float, float]] = {}
+    for row in tables.nodes.itertuples(index=False):
+        xy = (float(row.x), float(row.y))
+        idx = rx_graph.add_node({"osmnx_id": row.osmid})
+        nid_to_idx[row.osmid] = idx
+        node_xy[row.osmid] = xy
+        coords.append(xy)
+
+    edge_min_len: dict[tuple[int, int], float] = {}
+    for row in tables.edges.itertuples(index=False):
+        ui = nid_to_idx.get(row.u)
+        vi = nid_to_idx.get(row.v)
+        if ui is None or vi is None or ui == vi:
+            continue
+        key = (min(ui, vi), max(ui, vi))
+        length = float(row.length or 0.0)
+        if length == 0.0:
+            u_xy = node_xy[row.u]
+            v_xy = node_xy[row.v]
+            length = math.hypot(u_xy[0] - v_xy[0], u_xy[1] - v_xy[1])
+        current = edge_min_len.get(key)
+        if current is None or length < current:
+            edge_min_len[key] = length
+    for (a, b), length in edge_min_len.items():
+        rx_graph.add_edge(a, b, length)
+
+    coords_arr = np.asarray(coords, dtype=float).reshape(-1, 2)
+    kdtree = KDTree(coords_arr) if len(coords_arr) > 0 else None
+    return rx_graph, kdtree, nid_to_idx
+
+
 def _snap_points_to_nodes(
     kdtree: Any, points: list[shapely.geometry.Point]
 ) -> list[int]:
@@ -197,6 +243,38 @@ def _build_edge_index(graph: Any, nid_to_idx: dict[Any, int]) -> _EdgeIndex:
     index = _EdgeIndex(tree=tree, geoms=geoms, endpoints=endpoints, lengths=lengths)
     graph.graph[_EDGE_INDEX_CACHE_KEY] = index
     return index
+
+
+def _build_edge_index_tables(tables: Any, nid_to_idx: dict[Any, int]) -> _EdgeIndex:
+    """Build the destination-snap STRtree directly from network tables."""
+    import shapely
+    from shapely.geometry import LineString
+
+    node_xy = {
+        row.osmid: (float(row.x), float(row.y))
+        for row in tables.nodes.itertuples(index=False)
+    }
+    geoms: list[Any] = []
+    endpoints: list[tuple[int, int]] = []
+    lengths: list[float] = []
+    for row in tables.edges.itertuples(index=False):
+        ui = nid_to_idx.get(row.u)
+        vi = nid_to_idx.get(row.v)
+        u_xy = node_xy.get(row.u)
+        v_xy = node_xy.get(row.v)
+        if ui is None or vi is None or ui == vi or u_xy is None or v_xy is None:
+            continue
+        geom = row.geometry
+        if geom is None or geom.geom_type != "LineString" or geom.length == 0:
+            geom = LineString([u_xy, v_xy])
+        first = geom.coords[0]
+        if math.dist(first, u_xy) > math.dist(first, v_xy):
+            ui, vi = vi, ui
+        geoms.append(geom)
+        endpoints.append((ui, vi))
+        lengths.append(float(geom.length))
+    tree = shapely.STRtree(geoms) if geoms else None
+    return _EdgeIndex(tree=tree, geoms=geoms, endpoints=endpoints, lengths=lengths)
 
 
 def _snap_points_to_edges(
@@ -536,7 +614,9 @@ __all__ = [
     "_batch_nearest_distance",
     "_bounded_dijkstra_distances",
     "_build_edge_index",
+    "_build_edge_index_tables",
     "_build_rx_network",
+    "_build_rx_network_tables",
     "_edge_length",
     "_interpolate_density",
     "_interpolate_distance",
