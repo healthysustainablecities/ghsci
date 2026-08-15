@@ -910,10 +910,11 @@ def iterate_pixels_vectorized(
 
     The dispatch is a correctness guard, not just a perf split: the fast
     path's row-cached geodesic area is exact only on a geographic north-up
-    lattice (cell shape is longitude-translation invariant along a row).
-    ``GHSCI_LEGACY_EMIT=1`` forces the stripewise path — the runtime escape
-    hatch of plan decision D1 — and the choice is logged either way so task
-    telemetry can attribute regressions to the path that actually ran.
+    lattice (cell shape is longitude-translation invariant along a row). So
+    the stripewise route is NOT legacy — it is the required path for any
+    raster that is not north-up 4326, and it stays. The choice is logged
+    either way so task telemetry can attribute a regression to the path that
+    actually ran.
 
     Thin row view over ``iterate_pixels_vectorized_columnar`` (one dispatch,
     one emit source — plan P5, decision D3): the stripewise fallback already
@@ -948,25 +949,19 @@ def iterate_pixels_vectorized_columnar(
     path returns a ``ColumnarCuratedBatch``; the legacy/non-4326 routes fall
     back to the stripewise row triple wrapped in a ``CuratedWriteBatch`` (the
     runner accepts both forms)."""
-    import os
-
     import rasterio
 
     from ghsci.loaders.types import CuratedWriteBatch
 
     fallback = None
-    if os.environ.get("GHSCI_LEGACY_EMIT") == "1":
-        _CORE_LOG.info("raster_pixels: GHSCI_LEGACY_EMIT=1 -> stripewise path")
+    with rasterio.open(params.source_path) as probe:
+        epsg = probe.crs.to_epsg() if probe.crs is not None else None
+    if epsg != 4326:
+        _CORE_LOG.info(
+            "raster_pixels: source CRS EPSG:%s is not 4326 -> stripewise path",
+            epsg,
+        )
         fallback = True
-    else:
-        with rasterio.open(params.source_path) as probe:
-            epsg = probe.crs.to_epsg() if probe.crs is not None else None
-        if epsg != 4326:
-            _CORE_LOG.info(
-                "raster_pixels: source CRS EPSG:%s is not 4326 -> stripewise path",
-                epsg,
-            )
-            fallback = True
     if fallback:
         cells, observations, relationships = _iterate_pixels_stripewise(
             ctx,
