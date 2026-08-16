@@ -3,13 +3,20 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+import pytest
+
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.execution_class import execution_class_for_spec
 from tests.perf.certify_indicator_execution import (
     ComparisonThresholds,
     catalog_execution_inventory,
     compare_reports,
-    execution_class_for_spec,
 )
+
+# Without this these four tests are selected by NO target: pytest.ini sets
+# --strict-markers and `make test-unit` filters `-m unit`, so an unmarked file
+# under tests/unit/ is silently dead. These were dead from the day they landed.
+pytestmark = pytest.mark.unit
 
 
 def _report() -> dict[str, Any]:
@@ -82,3 +89,28 @@ def test_comparison_rejects_fast_candidate_without_required_memory_gain() -> Non
         thresholds=ComparisonThresholds(max_incremental_rss_bytes=10_000),
     )
     assert any("memory improvement gate failed" in failure for failure in failures)
+
+
+def test_weighted_rollup_uses_tight_already_fast_class_budgets() -> None:
+    baseline = _report()
+    baseline["indicator_slug"] = "pop_walkability"
+    baseline["execution_class"] = "relational_rollup.weighted_mean"
+    baseline["summary"].update(
+        median_wall_seconds=0.065,
+        p95_wall_seconds=0.067,
+        median_incremental_peak_rss_bytes=45_000_000,
+        median_fingerprint_inputs_seconds=0.00003,
+    )
+    candidate = deepcopy(baseline)
+    candidate["summary"].update(
+        median_wall_seconds=0.049,
+        p95_wall_seconds=0.051,
+        median_incremental_peak_rss_bytes=35_000_000,
+    )
+    assert compare_reports(baseline, candidate) == []
+
+    candidate["summary"]["median_wall_seconds"] = 0.060
+    assert any(
+        "wall-time improvement gate failed" in failure
+        for failure in compare_reports(baseline, candidate)
+    )
