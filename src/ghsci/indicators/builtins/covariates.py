@@ -364,7 +364,9 @@ def compute_intersections_per_sqkm(
     aggregation_method="sum",
     inputs={
         "region": FeatureInput(feature_type_slug="region"),
-        "sample_points": FeatureInput(feature_type_slug="sample_point"),
+        "sample_points": FeatureInput(
+            feature_type_slug="sample_point", projection="spatial"
+        ),
         "network": FeatureInput(feature_type_slug="network"),
     },
 )
@@ -519,8 +521,12 @@ def compute_region_population(
     valid_min=0.0,
     aggregation_method="sum",
     inputs={
-        "cells": FeatureInput(feature_type_slug="grid_cell"),
-        "pts": FeatureInput(feature_type_slug="sample_point", grouped_by="grid_cell"),
+        "cells": FeatureInput(feature_type_slug="grid_cell", projection="ids"),
+        "pts": FeatureInput(
+            feature_type_slug="sample_point",
+            grouped_by="grid_cell",
+            aggregation="count",
+        ),
     },
 )
 def compute_grid_sample_point_count(
@@ -528,13 +534,13 @@ def compute_grid_sample_point_count(
     inputs: dict[str, Any],
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
-    # ``pts`` is grouped_by="grid_cell" → dict[grid_cell_id, list[row]], keyed only by
+    # ``pts`` is a database-side count keyed only by
     # cells that HAVE sample points. Iterate the full cell set so empty cells emit 0.
     pts_by_cell = inputs["pts"]
-    for cell in inputs["cells"]:
+    for cell_id in inputs["cells"]:
         yield IndicatorResultRow(
-            feature_id=cell.id,
-            value=len(pts_by_cell.get(cell.id, [])),
+            feature_id=cell_id,
+            value=pts_by_cell.get(cell_id, 0),
             quality_flag="ok",
         )
 

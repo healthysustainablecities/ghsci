@@ -192,6 +192,20 @@ class FeatureRelationshipRepository(Protocol):
         aggregation pushdown, which is itself gated on the baseline path.
         """
 
+    def count_current_children_by_parent(
+        self,
+        *,
+        relationship_kind: RelationshipKind,
+        child_type_slug: str,
+        parent_type_slug: str,
+    ) -> dict[FeatureId, int]:
+        """Count baseline current direct children per current parent in SQL.
+
+        Only parents with at least one matching child are returned. Callers that
+        need explicit zeroes iterate their independently projected parent ids.
+        """
+        ...
+
     def list_relationships_by_kind(
         self,
         *,

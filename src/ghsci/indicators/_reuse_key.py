@@ -33,7 +33,7 @@ import logging
 from typing import Any
 
 from ghsci._hashing import canonical_digest
-from ghsci.indicators._input_fingerprint import indicator_code_version
+from ghsci.indicators import _input_fingerprint
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
@@ -245,7 +245,7 @@ def _compute(
             "reuse_key_schema": 1,
             "slug": spec.slug,
             "version": spec.version,
-            "code_version": indicator_code_version(spec),
+            "code_version": _input_fingerprint.indicator_code_version(spec),
             "scenario_id": None,
             "network_mode": network_mode,
             "params": params,

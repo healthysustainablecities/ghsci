@@ -538,10 +538,13 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
         aggregation_method="mean",
         inputs={
             "network": FeatureInput(feature_type_slug="network"),
-            "sample_points": FeatureInput(feature_type_slug="sample_point"),
+            "sample_points": FeatureInput(
+                feature_type_slug="sample_point", projection="spatial"
+            ),
             "destinations": FeatureInput(
                 feature_type_slug=dest.type_slug,
                 required=dest.dest_required,
+                projection="spatial",
             ),
         },
         parameters=DistanceProducerParams,
@@ -969,8 +972,12 @@ def _build_density(
         aggregation_method="mean",
         inputs={
             "network": FeatureInput(feature_type_slug="network"),
-            "sample_points": FeatureInput(feature_type_slug="sample_point"),
-            "grid_cells": FeatureInput(feature_type_slug="grid_cell"),
+            "sample_points": FeatureInput(
+                feature_type_slug="sample_point", projection="spatial"
+            ),
+            "grid_cells": FeatureInput(
+                feature_type_slug="grid_cell", projection="spatial"
+            ),
             "pop": ObservationInput(
                 attribute_key="population_total",
                 feature_type_slug="grid_cell",

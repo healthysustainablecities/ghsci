@@ -849,6 +849,28 @@ class DuckdbFeatureRelationshipRepository:
         )
         return f"{row[0]}|{row[1]}"
 
+    def count_current_children_by_parent(
+        self,
+        *,
+        relationship_kind: RelationshipKind,
+        child_type_slug: str,
+        parent_type_slug: str,
+    ) -> dict[FeatureId, int]:
+        """Vectorized baseline containment count with endpoint-currency guards."""
+        rows = self._con.execute(
+            "SELECT r.parent_feature_id, count(*) "
+            "FROM curated.feature_relationship r "
+            "JOIN curated.feature pf ON pf.id = r.parent_feature_id "
+            "  AND pf.is_current = TRUE AND pf.type_slug = ? "
+            "JOIN curated.feature cf ON cf.id = r.child_feature_id "
+            "  AND cf.is_current = TRUE AND cf.type_slug = ? "
+            "WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
+            "  AND r.relationship_kind = ? "
+            "GROUP BY r.parent_feature_id",
+            [parent_type_slug, child_type_slug, relationship_kind],
+        ).fetchall()
+        return {FeatureId(parent_id): int(count) for parent_id, count in rows}
+
     def list_relationship_lineage_by_kind(
         self,
         *,
