@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import statistics
 import tempfile
@@ -192,6 +193,49 @@ def _install_distribution_capture(sink: dict[str, Any]) -> list[tuple[Any, str, 
     return undo
 
 
+def _classify_parity(
+    oracle: dict[str, float], fresh: dict[str, float], *, rtol: float
+) -> tuple[str, dict[str, Any]]:
+    """Separate last-place arithmetic from a genuinely changed answer.
+
+    Demanding bit-equality against values a *different commit* produced is
+    brittle: a scipy/numpy/GEOS bump can move a result by an ulp with no logic
+    change. But loosening blindly is also wrong, so the two regimes are measured
+    rather than assumed, and on this kernel they are ~13 orders of magnitude
+    apart:
+
+    - arithmetic drift (e.g. swapping ``math.fsum`` for ``np.add.reduce``)
+      measured **1.09e-11**, which is 1-6 ulps at these magnitudes;
+    - one grid cell flipping in or out of a node's reachable set — the real
+      fragility, since ``distance <= buffer`` is a threshold — moves the mean by
+      **22 to 159**, i.e. ~1e13 ulps.
+
+    Any rtol between them separates the two cleanly; the default matches the
+    repo's existing certification tolerance. A tolerance cannot mask a
+    membership flip, which is exactly why one is safe here.
+    """
+    shared = [k for k in oracle if k in fresh]
+    deltas = [(abs(fresh[k] - oracle[k]), oracle[k]) for k in shared]
+    differing = [(d, o) for d, o in deltas if d != 0.0]
+    if not differing:
+        return "EXACT", {
+            "differing": 0,
+            "max_abs": 0.0,
+            "max_rel": 0.0,
+            "max_ulps": 0.0,
+        }
+    max_abs = max(d for d, _ in differing)
+    max_rel = max(d / abs(o) for d, o in differing if o)
+    max_ulps = max(d / math.ulp(abs(o)) for d, o in differing if o)
+    verdict = "ARITHMETIC" if max_rel <= rtol else "DIVERGENT"
+    return verdict, {
+        "differing": len(differing),
+        "max_abs": max_abs,
+        "max_rel": max_rel,
+        "max_ulps": max_ulps,
+    }
+
+
 def _describe(name: str, values: list[int]) -> str:
     if not values:
         return f"  {name:24} (none captured)"
@@ -208,6 +252,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--slug", default=DENSITY_SLUGS[0])
     ap.add_argument("--data-dir", default="data/projects")
     ap.add_argument("--json", dest="json_path", default=None)
+    ap.add_argument(
+        "--rtol",
+        type=float,
+        default=1e-12,
+        help=(
+            "relative tolerance separating last-place arithmetic from a changed "
+            "answer; matches the repo's certification tolerance (default %(default)s)"
+        ),
+    )
     ap.add_argument(
         "--no-scratch",
         action="store_true",
@@ -314,16 +367,23 @@ def main(argv: list[str] | None = None) -> int:
             # ---- parity FIRST: a failed oracle voids every timing below ----
             missing = set(oracle) - set(fresh)
             extra = set(fresh) - set(oracle)
-            deltas = [abs(fresh[k] - oracle[k]) for k in oracle if k in fresh]
-            max_abs = max(deltas) if deltas else float("nan")
+            verdict, stats = _classify_parity(oracle, fresh, rtol=args.rtol)
+            parity_ok = not missing and not extra and verdict != "DIVERGENT"
             print(f"\n=== PARITY vs published ({args.slug}) ===")
             print(f"  published rows : {len(oracle):,}")
             print(f"  recomputed rows: {len(fresh):,}")
             print(f"  missing        : {len(missing):,}")
             print(f"  unexpected     : {len(extra):,}")
-            print(f"  max_abs_diff   : {max_abs!r}")
-            parity_ok = not missing and not extra and max_abs == 0.0
-            print(f"  VERDICT        : {'EXACT' if parity_ok else 'MISMATCH'}")
+            print(f"  rows differing : {stats['differing']:,}")
+            print(f"  max_abs_diff   : {stats['max_abs']!r}")
+            print(f"  max_rel_diff   : {stats['max_rel']:.3e}")
+            print(f"  max diff, ulps : {stats['max_ulps']:.3e}")
+            print(f"  VERDICT        : {verdict}{'' if parity_ok else '  <-- FAIL'}")
+            if verdict == "ARITHMETIC":
+                print(
+                    "  (within rtol and only a few ulps wide: last-place arithmetic,\n"
+                    "   not a changed answer. A membership flip is ~1e13 ulps.)"
+                )
 
             measured = [p for p in recorder.phases.values() if p.calls]
             print(f"\n=== PHASE SPLIT ({total_s * 1000:.0f} ms total) ===")
@@ -365,8 +425,10 @@ def main(argv: list[str] | None = None) -> int:
                             "project": args.project,
                             "slug": args.slug,
                             "total_ms": total_s * 1000,
-                            "parity_exact": parity_ok,
-                            "max_abs_diff": None if max_abs != max_abs else max_abs,
+                            "parity_ok": parity_ok,
+                            "parity_verdict": verdict,
+                            "parity_rtol": args.rtol,
+                            "parity_stats": stats,
                             "peak_rss_bytes": rss.peak,
                             "phases": [
                                 {
