@@ -20,14 +20,11 @@ The grammar (a discriminated union of expression types):
 - ``not_``: ``{type: "not", clause: ...}`` → negation
 - ``select_preset``: ``{preset_id}`` → resolve via vendored Layer 1; reuses the iD preset's tag predicate
 
-The loader runs each rule via ``MatchExpression.matches(tags_dict)``,
-evaluating the expression in Python against the candidate rows that
-survive the DuckDB tag-key + AOI pre-filter (see ``PoiLoader`` /
-``OpenSpaceLoader``). The single-city AOI bounds the candidate set, so
-the matcher runs on a small, already-filtered population. (A full
-expression→SQL pushdown was scoped for country-scale extracts and
-deferred — not a product target; the AOI pre-filter already bounds
-materialization.)
+The loader compiles resolved rules to parameterized DuckDB predicates for
+source pushdown and evaluates ``MatchExpression.matches(tags_dict)`` again
+against survivors. Python remains the authoritative, database-independent
+taxonomy semantics; the SQL compiler is an optimization whose exact parity
+for every grammar operator is contract-tested.
 """
 
 from __future__ import annotations
@@ -107,8 +104,9 @@ class TagMatches(_BaseExpr):
     """``re.fullmatch(pattern, tags[key])``. Small escape hatch
     for stable regex needs (e.g. matching a family of related
     tag values like ``shop=^(supermarket|hypermarket)$``). Pure
-    Python at evaluation time; the SQL translation falls back
-    to a regex via DuckDB ``regexp_full_match``."""
+    Python at evaluation time. Because Python ``re`` and DuckDB's RE2 engine
+    are not equivalent, SQL pushdown conservatively checks key presence and
+    the Python classifier remains the exact oracle."""
 
     type: Literal["tag_matches"] = "tag_matches"
     key: str

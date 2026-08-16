@@ -9,11 +9,13 @@ equivalence on real data by the Tier-5 parity tests.
 from __future__ import annotations
 
 import pytest
+import shapely
 import shapely.geometry as sg
 
 from ghsci.loaders.builtins._open_space_def import LEGACY
 from ghsci.loaders.builtins.open_space import (
     _OS,
+    OpenSpaceLoader,
     _area_ha,
     _cluster_public_aos,
     _connected_components,
@@ -66,6 +68,35 @@ def test_exclusion_matches_legacy_mask() -> None:
     assert _is_excluded({"access": "private"}, D)
     assert _is_excluded({"landuse": "industrial"}, D)
     assert not _is_excluded({"leisure": "park"}, D)
+
+
+def test_localized_exclusion_matches_citywide_mask_exactly() -> None:
+    """The STRtree optimization must change search cost, never topology."""
+    parks = [
+        ("way", "1", {"leisure": "park"}, sg.box(0, 0, 100, 100)),
+        ("way", "2", {"leisure": "park"}, sg.box(200, 0, 300, 100)),
+        ("way", "3", {"leisure": "park"}, sg.box(400, 0, 500, 100)),
+    ]
+    exclusions = [
+        ("way", "10", {"access": "private"}, sg.box(25, -10, 75, 110)),
+        # Envelope-disjoint from every candidate: it must never enter a local mask.
+        ("way", "11", {"landuse": "industrial"}, sg.box(10_000, 0, 10_100, 100)),
+        # Completely removes the third park, exercising stable output indexing.
+        ("way", "12", {"access": "private"}, sg.box(390, -10, 510, 110)),
+    ]
+    rows = parks + exclusions
+    actual = OpenSpaceLoader()._build_open_spaces(rows, D)
+
+    mask = sg.MultiPolygon([row[3] for row in exclusions])
+    expected = [park[3].difference(mask) for park in parks]
+    expected = [geometry for geometry in expected if not geometry.is_empty]
+
+    assert len(actual) == len(expected) == 2
+    assert [space.idx for space in actual] == [0, 1]
+    assert all(
+        shapely.normalize(space.geom).wkb == shapely.normalize(geometry).wkb
+        for space, geometry in zip(actual, expected, strict=True)
+    )
 
 
 # --- Water + public-access predicates --------------------------------------

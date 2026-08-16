@@ -17,10 +17,11 @@ Metro-scale differences from the row path, deliberate:
 - membership predicates (FK validation, retire-by-ids) run against Arrow-
   registered relations instead of bound ``IN`` lists — the row-value binder
   pathology documented in ``feature.py`` starts far below 1.5 M ids;
-- ``applied`` rows are built from the write-side columns (plus the no-op
-  branch's existing rows) as lightweight slotted objects — no re-SELECT of
-  every inserted row, no per-row pydantic. Consumers duck-read attributes
-  (``_upstreams``/downstream loaders), so the lighter type is contract-safe.
+- when requested, ``applied`` rows are built from the write-side columns as
+  lightweight slotted objects — no re-SELECT of every inserted row and no
+  per-row pydantic. Terminal metro layers opt out of reconstruction entirely;
+- existing-feature reconciliation streams bounded database result windows and
+  retains only aligned ids/booleans, never a city-scale row dictionary.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.storage.duckdb._shared import bulk_insert_arrow, retire_current_by_ids
 from ghsci.storage.duckdb.transactions import atomic
 
-_LOOKUP_CHUNK = 5000
+_ARROW_WRITE_BATCH_ROWS = 100_000
 
 
 @dataclass(slots=True)
@@ -141,38 +142,66 @@ def _apply_features(
     src = str(f.source_id)
     run_id = str(f.ingestion_run_id)
 
-    # Duplicate-identity rejection (scalar type/source → refs alone decide).
-    seen: dict[str, int] = {}
-    for idx, ref in enumerate(f.source_record_ref):
-        if ref in seen:
+    refs = f.source_record_ref
+    import pyarrow as pa
+
+    # One registered Arrow relation replaces both the Python duplicate dict and
+    # hundreds of 5k-element ``IN`` queries at metro scale.  DuckDB performs the
+    # identity work as a set operation and scans curated.feature once.
+    con.register(
+        "_feat_input_refs",
+        pa.table({"row_idx": range(n), "source_record_ref": refs}),
+    )
+    try:
+        duplicate = con.execute(
+            "SELECT source_record_ref, min(row_idx), max(row_idx) "
+            "FROM _feat_input_refs GROUP BY source_record_ref "
+            "HAVING count(*) > 1 ORDER BY min(row_idx) LIMIT 1"
+        ).fetchone()
+        if duplicate is not None:
             from ghsci.storage.errors import PreconditionFailedError
 
             raise PreconditionFailedError(
-                f"FeatureWrite batch has duplicate identity tuples: "
-                f"writes #{seen[ref]} and #{idx} share "
+                "FeatureWrite batch has duplicate identity tuples: "
+                f"writes #{duplicate[1]} and #{duplicate[2]} share "
                 f"(feature_type_id={ftype!r}, source_id={src!r}, "
-                f"source_record_ref={ref!r})",
+                f"source_record_ref={duplicate[0]!r})",
             )
-        seen[ref] = idx
 
-    # Existing-current lookup, chunked exactly like the row path.
-    existing: dict[str, tuple[Any, ...]] = {}
-    from ghsci.storage.duckdb._shared import placeholders
+        existing_ids: list[str | None] = [None] * n
+        unchanged: list[bool] = [False] * n
+        cursor = con.execute(
+            "SELECT i.row_idx, f.id, f.type_slug, f.name, f.attributes_json, "
+            "ST_AsWKB(f.geometry) "
+            "FROM curated.feature f JOIN _feat_input_refs i USING "
+            "(source_record_ref) WHERE f.is_current = TRUE "
+            "AND f.feature_type_id = ? AND f.source_id = ? "
+            "ORDER BY i.row_idx",
+            [ftype, src],
+        )
+        while rows := cursor.fetchmany(_ARROW_WRITE_BATCH_ROWS):
+            for row_idx, existing_id, type_slug, name, attrs_json, geometry in rows:
+                i = int(row_idx)
+                existing_ids[i] = str(existing_id)
+                unchanged[i] = (
+                    type_slug == f.type_slug
+                    and name == f.name
+                    and json.loads(attrs_json or "{}") == (f.attributes_json[i] or {})
+                    and bytes(geometry) == f.geometry_wkb[i]
+                )
 
-    refs = f.source_record_ref
-    for start in range(0, n, _LOOKUP_CHUNK):
-        chunk = refs[start : start + _LOOKUP_CHUNK]
-        ph = placeholders(len(chunk))
-        rows = con.execute(
-            "SELECT source_record_ref, id, type_slug, name, attributes_json, "
-            "ST_AsHEXWKB(geometry) "
-            "FROM curated.feature "
+        # Run-scoped orphan retirement uses the same registered relation; no
+        # second deduplicated Python list or Arrow table is allocated.
+        con.execute(
+            "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "
             "WHERE is_current = TRUE AND feature_type_id = ? AND source_id = ? "
-            f"AND source_record_ref IN ({ph})",
-            [ftype, src, *chunk],
-        ).fetchall()
-        for row in rows:
-            existing[row[0]] = row
+            "AND source_record_ref NOT IN "
+            "(SELECT source_record_ref FROM _feat_input_refs) "
+            "AND ingestion_run_id::VARCHAR <> ?",
+            [now, ftype, src, run_id],
+        )
+    finally:
+        con.unregister("_feat_input_refs")
 
     applied_ids: list[str] = []
     applied_rows: list[LiteRow] = []
@@ -180,32 +209,19 @@ def _apply_features(
     insert_ids: list[str] = []
     retire_refs: list[str] = []
 
-    if not existing:
-        # First-apply fast path: every row inserts under its provisional id.
-        insert_pos = list(range(n))
-        insert_ids = [str(i) for i in f.ids]
-        applied_ids = insert_ids
-    else:
-        for i in range(n):
-            ref = refs[i]
-            row = existing.get(ref)
-            if row is not None:
-                attrs = f.attributes_json[i] or {}
-                if (
-                    row[2] == f.type_slug
-                    and row[3] == f.name
-                    and json.loads(row[4] or "{}") == attrs
-                    and (row[5] or "").upper() == f.geometry_wkb_hex[i].upper()
-                ):
-                    applied_ids.append(str(row[1]))  # branch 1: no-op
-                    continue
-                retire_refs.append(ref)  # branch 3: retire + fresh id
-                new_id = str(uuid4())
-            else:
-                new_id = str(f.ids[i])  # branch 2: first insert
-            applied_ids.append(new_id)
-            insert_pos.append(i)
-            insert_ids.append(new_id)
+    for i in range(n):
+        existing_id = existing_ids[i]
+        if existing_id is not None and unchanged[i]:
+            applied_ids.append(existing_id)  # branch 1: no-op
+            continue
+        if existing_id is not None:
+            retire_refs.append(refs[i])  # branch 3: retire + fresh id
+            new_id = str(uuid4())
+        else:
+            new_id = str(f.ids[i])  # branch 2: first insert
+        applied_ids.append(new_id)
+        insert_pos.append(i)
+        insert_ids.append(new_id)
 
     if retire_refs:
         retire_current_by_ids(
@@ -218,78 +234,45 @@ def _apply_features(
             extra_params=[ftype, src],
         )
 
-    # Run-scoped orphan retirement — identical statement to the row path.
-    import pyarrow as pa
-
-    con.register("_feat_keep_refs", pa.table({"ref": list(set(refs))}))
-    con.register("_feat_keep_runs", pa.table({"run": [run_id]}))
-    try:
-        con.execute(
-            "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "
-            "WHERE is_current = TRUE AND feature_type_id = ? AND source_id = ? "
-            "AND source_record_ref NOT IN (SELECT ref FROM _feat_keep_refs) "
-            "AND ingestion_run_id::VARCHAR NOT IN "
-            "(SELECT run FROM _feat_keep_runs)",
-            [now, ftype, src],
-        )
-    finally:
-        con.unregister("_feat_keep_refs")
-        con.unregister("_feat_keep_runs")
-
     if insert_pos:
-        m = len(insert_pos)
-        bulk_insert_arrow(
-            con,
-            relation="_feat_bulk_insert",
-            columns={
-                "id": insert_ids,
-                "feature_type_id": [ftype] * m,
-                "type_slug": [f.type_slug] * m,
-                "source_id": [src] * m,
-                "ingestion_run_id": [run_id] * m,
-                "geometry_wkb_hex": [f.geometry_wkb_hex[i] for i in insert_pos],
-                "name": [f.name] * m,
-                "source_record_ref": [refs[i] for i in insert_pos],
-                "attributes_json": [
-                    json.dumps(f.attributes_json[i] or {}) for i in insert_pos
-                ],
-                "valid_from": [f.valid_from] * m,
-                "valid_to": [None] * m,
-                "is_current": [True] * m,
-                "created_at": [now] * m,
-            },
-            insert_sql=(
-                "INSERT INTO curated.feature ("
-                " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
-                " geometry, name, source_record_ref, attributes_json, "
-                " valid_from, valid_to, is_current, created_at) "
-                "SELECT id, feature_type_id, type_slug, source_id, "
-                " ingestion_run_id, ST_GeomFromHEXWKB(geometry_wkb_hex), "
-                " name, source_record_ref, attributes_json, "
-                " valid_from, valid_to, is_current, created_at "
-                "FROM _feat_bulk_insert"
-            ),
-        )
-
-    for i in range(n):
-        row = existing.get(refs[i]) if existing else None
-        if row is not None and applied_ids[i] == str(row[1]):
-            applied_rows.append(
-                LiteRow(
-                    id=row[1],
-                    feature_type_id=f.feature_type_id,
-                    type_slug=row[2],
-                    source_id=f.source_id,
-                    ingestion_run_id=f.ingestion_run_id,
-                    geometry_wkb_hex=row[5],
-                    name=row[3],
-                    source_record_ref=refs[i],
-                    attributes_json=json.loads(row[4] or "{}"),
-                    valid_from=f.valid_from,
-                    created_at=now,
-                )
+        # Materialize JSON and Arrow buffers in bounded windows.  The input may
+        # expose lazy typed attributes, so peak memory is independent of city
+        # row count for this conversion and insert boundary.
+        for start in range(0, len(insert_pos), _ARROW_WRITE_BATCH_ROWS):
+            stop = min(start + _ARROW_WRITE_BATCH_ROWS, len(insert_pos))
+            positions = insert_pos[start:stop]
+            con.register(
+                "_feat_bulk_insert",
+                pa.table(
+                    {
+                        "id": insert_ids[start:stop],
+                        "geometry_wkb": [f.geometry_wkb[i] for i in positions],
+                        "source_record_ref": [refs[i] for i in positions],
+                        "attributes_json": [
+                            json.dumps(f.attributes_json[i] or {}) for i in positions
+                        ],
+                    }
+                ),
             )
-        else:
+            try:
+                # Batch-uniform values stay SQL scalars rather than becoming
+                # seven repeated Python/Arrow columns.
+                con.execute(
+                    "INSERT INTO curated.feature ("
+                    " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
+                    " geometry, name, source_record_ref, attributes_json, "
+                    " valid_from, valid_to, is_current, created_at) "
+                    "SELECT CAST(id AS UUID), CAST(? AS UUID), ?, CAST(? AS UUID), "
+                    " CAST(? AS UUID), ST_GeomFromWKB(geometry_wkb), ?, "
+                    " source_record_ref, attributes_json, ?, NULL, TRUE, ? "
+                    "FROM _feat_bulk_insert",
+                    [ftype, f.type_slug, src, run_id, f.name, f.valid_from, now],
+                )
+            finally:
+                con.unregister("_feat_bulk_insert")
+
+    if batch.materialize_applied_rows:
+        for i in range(n):
             applied_rows.append(
                 LiteRow(
                     id=applied_ids[i],
@@ -297,7 +280,7 @@ def _apply_features(
                     type_slug=f.type_slug,
                     source_id=f.source_id,
                     ingestion_run_id=f.ingestion_run_id,
-                    geometry_wkb_hex=f.geometry_wkb_hex[i],
+                    geometry_wkb_hex=f.geometry_wkb[i].hex().upper(),
                     name=f.name,
                     source_record_ref=refs[i],
                     attributes_json=f.attributes_json[i],
@@ -392,7 +375,6 @@ def _apply_relationships(
     r = batch.relationships
     if r is None or len(r) == 0:
         return []
-    from ghsci.storage._closure_read import assert_acyclic_containment
     from ghsci.storage.duckdb.feature_relationship import (
         _retire_relationships_with_retired_endpoints,
     )
@@ -401,9 +383,38 @@ def _apply_relationships(
     parents = [str(p) for p in r.parent_ids]
     children = [applied_ids[int(i)] for i in r.child_idx]
 
-    _validate_feature_ids_current_bulk(
-        con, parents + children, entity="feature_relationship"
+    import pyarrow as pa
+
+    # Validate both endpoint columns without concatenating them into a third
+    # multi-million-element Python list.
+    con.register(
+        "_col_rel_endpoints",
+        pa.table({"parent_id": parents, "child_id": children}),
     )
+    try:
+        endpoint_status = con.execute(
+            "WITH endpoints AS ("
+            " SELECT parent_id AS id FROM _col_rel_endpoints UNION "
+            " SELECT child_id AS id FROM _col_rel_endpoints"
+            ") SELECT "
+            " count(*) FILTER (WHERE f.id IS NULL), "
+            " count(*) FILTER (WHERE f.id IS NOT NULL AND NOT f.is_current) "
+            "FROM endpoints e LEFT JOIN curated.feature f "
+            "ON f.id = CAST(e.id AS UUID)"
+        ).fetchone()
+    finally:
+        con.unregister("_col_rel_endpoints")
+    if endpoint_status[0]:
+        raise ValueError(
+            "feature_relationship: "
+            f"{endpoint_status[0]} referenced feature id(s) do not exist in "
+            "curated.feature"
+        )
+    if endpoint_status[1]:
+        raise ValueError(
+            "feature_relationship: "
+            f"{endpoint_status[1]} referenced feature id(s) are not current"
+        )
 
     # The columnar loaders emit the containment fast case: children are this
     # batch's fresh features and never parents. Guard the assumption rather
@@ -414,21 +425,65 @@ def _apply_relationships(
             "only (no intra-batch parent/child chains); use the row path."
         )
 
-    parent_of = {
-        str(c): str(p)
-        for c, p in con.execute(
-            "SELECT child_feature_id, parent_feature_id "
-            "FROM curated.feature_relationship "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND relationship_kind = ?",
+    # A cycle is impossible when none of the proposed children is currently a
+    # parent.  This is the normal grid->sample-point shape and avoids loading
+    # the complete containment graph into a Python dict.  Preserve the general
+    # safety check as a rare fallback for non-terminal columnar children.
+    _register_ids(con, "_col_rel_candidate_children", children)
+    try:
+        child_is_parent = con.execute(
+            "SELECT EXISTS (SELECT 1 FROM curated.feature_relationship r "
+            "JOIN _col_rel_candidate_children c "
+            "ON r.parent_feature_id::VARCHAR = c.id "
+            "WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
+            "AND r.relationship_kind = ?)",
             [kind],
-        ).fetchall()
-    }
-    for p, c in zip(parents, children, strict=True):
-        assert_acyclic_containment(parent_of, p, c, context={"parent": p, "child": c})
+        ).fetchone()[0]
+    finally:
+        con.unregister("_col_rel_candidate_children")
+    if child_is_parent:
+        # Traverse existing descendants in DuckDB rather than loading the
+        # complete containment forest into a Python dictionary. UNION (not
+        # UNION ALL) also guarantees termination if corrupt legacy data already
+        # contains a cycle.
+        con.register(
+            "_col_rel_cycle_input",
+            pa.table(
+                {
+                    "edge_idx": range(len(parents)),
+                    "parent_id": parents,
+                    "child_id": children,
+                }
+            ),
+        )
+        try:
+            cycle = con.execute(
+                "WITH RECURSIVE walk(edge_idx, node_id) AS ("
+                " SELECT edge_idx, CAST(child_id AS UUID) "
+                " FROM _col_rel_cycle_input "
+                " UNION "
+                " SELECT w.edge_idx, r.child_feature_id "
+                " FROM walk w JOIN curated.feature_relationship r "
+                " ON r.parent_feature_id = w.node_id "
+                " WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
+                " AND r.relationship_kind = ?"
+                ") SELECT i.parent_id, i.child_id "
+                "FROM walk w JOIN _col_rel_cycle_input i USING (edge_idx) "
+                "WHERE w.node_id = CAST(i.parent_id AS UUID) LIMIT 1",
+                [kind],
+            ).fetchone()
+        finally:
+            con.unregister("_col_rel_cycle_input")
+        if cycle is not None:
+            from ghsci.storage.errors import CycleDetectedError
+
+            raise CycleDetectedError(
+                "containment cycle would be created",
+                context={"parent": cycle[0], "child": cycle[1]},
+            )
 
     # One-parent-per-child retire, registered anti-join form.
-    _register_ids(con, "_col_rel_children", list(set(children)))
+    _register_ids(con, "_col_rel_children", children)
     try:
         con.execute(
             "UPDATE curated.feature_relationship "
@@ -443,8 +498,35 @@ def _apply_relationships(
         con.unregister("_col_rel_children")
 
     m = len(children)
-    new_ids = [str(uuid4()) for _ in range(m)]
     run_id = str(r.derived_from_ingestion_run_id)
+    if not batch.materialize_applied_rows:
+        con.register(
+            "_rel_bulk_edges",
+            pa.table(
+                {
+                    "parent_feature_id": parents,
+                    "child_feature_id": children,
+                }
+            ),
+        )
+        try:
+            con.execute(
+                "INSERT INTO curated.feature_relationship ("
+                " id, parent_feature_id, child_feature_id, relationship_kind, "
+                " relationship_metric, distance_m, derived_from_ingestion_run_id, "
+                " scenario_id, is_removal, metadata_json, valid_from, valid_to, "
+                " is_current, created_at) "
+                "SELECT uuid(), CAST(parent_feature_id AS UUID), "
+                " CAST(child_feature_id AS UUID), ?, NULL, NULL, CAST(? AS UUID), "
+                " NULL, FALSE, '{}', ?, NULL, TRUE, ? FROM _rel_bulk_edges",
+                [kind, run_id, r.valid_from, now],
+            )
+        finally:
+            con.unregister("_rel_bulk_edges")
+        _retire_relationships_with_retired_endpoints(con, now=now, kind=kind)
+        return []
+
+    new_ids = [str(uuid4()) for _ in range(m)]
     bulk_insert_arrow(
         con,
         relation="_rel_bulk_insert",

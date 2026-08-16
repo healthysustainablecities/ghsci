@@ -12,6 +12,8 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import networkx as nx
+import numpy as np
+import pandas as pd
 import pytest
 import shapely.geometry as sg
 import shapely.wkb
@@ -20,6 +22,7 @@ from pydantic import ValidationError
 from ghsci.loaders.builtins.sample_point import (
     SamplePointLoader,
     SamplePointLoaderParams,
+    _endpoint_coordinate_arrays,
 )
 from ghsci.loaders.filters import apply_filters
 from ghsci.loaders.result import LoaderRunResult
@@ -68,6 +71,21 @@ def test_params_require_grid_crs_explicitly() -> None:
 # ---------------------------------------------------------------------
 # Walk-edge logic (pure-Python; no graph needed).
 # ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_endpoint_lookup_is_positional_with_repeated_street_nodes() -> None:
+    """Pandas must not align the repeated u/v endpoint labels as a join."""
+    nodes = pd.DataFrame(
+        {"osmid": [0, 1, 2], "x": [0.0, 1.0, 2.0], "y": [0.0, 0.0, 0.0]}
+    ).set_index("osmid")
+    u = np.asarray([0, 0, 1, 1])
+    v = np.asarray([1, 2, 0, 2])
+
+    u_values, v_values, valid = _endpoint_coordinate_arrays(nodes, u, v)
+
+    assert u_values.shape == v_values.shape == (4, 2)
+    assert valid.tolist() == [True, True, True, True]
 
 
 @pytest.mark.unit
@@ -430,7 +448,13 @@ def test_table_native_sampling_matches_graph_adapter_exactly(
     table_batch = SamplePointLoader().derive(ctx, upstreams)
     graph_batch = SamplePointLoader().derive(ctx, upstreams)
 
-    assert table_batch == graph_batch
+    assert table_batch.model_copy(
+        update={"details_json": {}}
+    ) == graph_batch.model_copy(update={"details_json": {}})
+    performance = table_batch.details_json["performance"]
+    assert performance["pipeline"] == "street_sample_points_columnar_v3"
+    assert performance["features"] == len(table_batch.features)
+    assert all(value >= 0 for value in performance["stages_seconds"].values())
 
 
 @pytest.mark.unit
@@ -588,6 +612,49 @@ def test_grid_origins_stamp_cell_population_and_threshold_filters_them(
     assert kept == [2.0, 5.0]
     # Containment edges of the dropped origins cascade away.
     assert len(filtered.relationships) == 2
+
+
+@pytest.mark.unit
+def test_street_origins_apply_population_threshold_before_encoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Street origins discard low-population cells before UUID/WKB emission."""
+    graph = _build_synthetic_graph()
+    grid_upstream = _make_grid_upstream(num_cells=4, populations=[5.0, 0.4, 2.0, 0.0])
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            grid_crs="EPSG:3857",
+            origin_pop_threshold=Threshold(enabled=True, value=1.0),
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "raster_grid": grid_upstream,
+        },
+    )
+
+    assert batch.features
+    assert all(
+        round(float(feature.attributes_json["cell_population"])) >= 1.0
+        for feature in batch.features
+    )
+    assert len(batch.relationships) == len(batch.features)
+    # The runner's generic policy filter remains idempotent as a backstop.
+    filtered = apply_filters(batch, SamplePointLoader.build_filters(ctx.params))
+    assert len(filtered.features) == len(batch.features)
 
 
 @pytest.mark.unit

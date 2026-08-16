@@ -33,14 +33,13 @@ landed in the slice-3 plan refinements):
 * Address flattening: ``addr:*`` tags → ``attributes_json["addr"]``
   dict.
 
-Pure-Python evaluation of MatchExpressions (rather than translating
-to SQL) is intentional: city-scale POI extracts are <100k features
-in practice, the evaluator is dict-lookup-bound (sub-second), and
-the resulting test suite needs no DuckDB at all for the
-categorization logic. A DuckDB tag-key + AOI pre-filter (below)
-already bounds what materializes into Python; a full
-expression→SQL pushdown was scoped for country-scale extracts and
-deferred (not a product target).
+MatchExpressions are compiled to parameterized DuckDB predicates for
+source pushdown, then evaluated again by the pure-Python grammar as the
+authoritative categorization rule. This two-gate design prevents broad
+OSM extracts from materializing impossible candidates without coupling
+scientific taxonomy semantics to a database implementation; tests prove exact
+pushdown for compatible operators and no false-negative pruning for conservative
+fallbacks such as Python regular expressions.
 
 Upstreams: ``["region", "osm"]``. ``upstreams["osm"]`` carries the
 OsmLoader ``LoaderRunResult.standardized_asset`` (the GeoParquet
@@ -52,6 +51,7 @@ gate" pattern).
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
@@ -73,8 +73,17 @@ from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.taxonomies.id_presets import PresetRegistry, load_preset_registry
 from ghsci.loaders.taxonomies.match_expression import (
+    And,
     MatchExpression,
+    Not,
+    Or,
     SelectPreset,
+    TagEq,
+    TagIn,
+    TagMatches,
+    TagNotIn,
+    TagNotPresent,
+    TagPresent,
 )
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -103,7 +112,7 @@ class _CategorySpec(BaseModel):
     id: str
     label: str
     rule: MatchExpression
-    dedup_distance_m: float = 25.0
+    dedup_distance_m: float = Field(default=25.0, ge=0.0)
     prefer: str = "either"
 
     @field_validator("prefer")
@@ -426,6 +435,15 @@ class PoiLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
+        stage_started = time.perf_counter()
+        stages: dict[str, float] = {}
+
+        def mark(stage: str) -> None:
+            nonlocal stage_started
+            now = time.perf_counter()
+            stages[stage] = round(now - stage_started, 6)
+            stage_started = now
+
         params = PoiLoaderParams.model_validate(ctx.params)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
@@ -460,16 +478,19 @@ class PoiLoader:
             overlay_path=overlay_yaml,
             preset_registry=preset_registry,
         )
+        mark("taxonomy_load")
 
         records = list(
             self._read_osm_parquet(
                 parquet_path=osm_parquet,
                 aoi_polygon=region_polygon,
-                rule_keys=_collect_rule_keys(categories),
+                categories=categories,
             )
         )
+        mark("source_scan_decode")
 
         matches = _classify(records, categories)
+        mark("classify")
         # THE conflation seam (see PoiLoaderParams.conflation): one call,
         # one gate — the strategy is removable/replaceable without touching
         # anything else in this pipeline.
@@ -480,6 +501,7 @@ class PoiLoader:
             deduped = result.kept
         else:
             deduped = matches
+        mark("conflate")
         records_by_ref = {(r.element_type, r.element_id): r for r in records}
 
         features: list[FeatureWrite] = []
@@ -518,25 +540,40 @@ class PoiLoader:
                     valid_from=ctx.started_at,
                 )
             )
+        mark("encode")
 
-        return CuratedWriteBatch(features=features)
+        return CuratedWriteBatch(
+            features=features,
+            details_json={
+                "performance": {
+                    "pipeline": "poi_vectorized_v2",
+                    "stages_seconds": stages,
+                    "counts": {
+                        "source_candidates": len(records),
+                        "category_matches": len(matches),
+                        "features": len(features),
+                    },
+                }
+            },
+        )
 
     def _read_osm_parquet(
         self,
         *,
         parquet_path: Path,
         aoi_polygon: Any,
-        rule_keys: set[str],
+        categories: list[_CategorySpec],
     ) -> Iterable[OsmRecord]:
         """Stream OSM objects from the QuackOSM Standardized
         GeoParquet into ``OsmRecord`` instances.
 
         Uses DuckDB-spatial (per the v1 storage constraint: no
         application code touches PBF/parquet directly except via the
-        DuckDB scan). Pre-filters rows in SQL to those whose ``tags``
-        carry at least one key referenced by any active rule —
-        bounds the materialization to "potentially classifiable"
-        objects regardless of how broad QuackOSM's tag retention was.
+        DuckDB scan). Compiles the resolved taxonomy to a parameterized
+        SQL candidate predicate before geometry decode. Operators with
+        identical DuckDB/Python semantics are exact; regex expressions
+        use a conservative key-presence fallback so the authoritative
+        Python classifier cannot lose a match.
 
         DuckDB-spatial reads QuackOSM's standardized parquet via the
         ``parquet`` reader; the ``geometry`` column is WKB-encoded.
@@ -544,18 +581,11 @@ class PoiLoader:
         ``ghsci.storage.duckdb.spatial_session`` rather than importing
         ``duckdb`` directly per the 03_STORAGE_ABSTRACTION.md rule
         (single audit point for the spatial bootstrap)."""
-        # Build a `tags` ANY-key filter so SQL prunes obviously-
-        # irrelevant rows (e.g. a generic building polygon with no
-        # shop/amenity tag). Conservative — relies on `element_at`
-        # which returns NULL when the key is absent.
-        if rule_keys:
-            key_clause = " OR ".join(
-                "element_at(tags, ?) IS NOT NULL" for _ in rule_keys
-            )
-            binds: list[Any] = list(rule_keys)
-        else:
-            key_clause = "TRUE"
-            binds = []
+        # Compile the complete resolved taxonomy to a parameterized predicate.
+        # Python classification remains authoritative and auditable, while SQL
+        # no longer materializes rows that merely share a rule key but cannot
+        # satisfy any category.
+        rule_clause, binds = _categories_sql(categories)
 
         # Geometry contract:
         # - The POI feature_type is registered as ``geometry_family=
@@ -583,10 +613,10 @@ class PoiLoader:
             parquet_path,
             aoi_wkb_hex,
             select_sql="""tags,
-            ST_AsHEXWKB(point_geom) AS point_hex,
+            ST_AsWKB(point_geom) AS point_wkb,
             ST_X(point_geom) AS lon,
             ST_Y(point_geom) AS lat,
-            ST_AsHEXWKB(geometry) AS raw_hex""",
+            ST_AsWKB(geometry) AS raw_wkb""",
             derived_sql="""CASE
                     WHEN ST_GeometryType(geometry) = 'POINT'
                         THEN geometry
@@ -595,31 +625,98 @@ class PoiLoader:
                     )
                 END AS point_geom""",
             derived_binds=(aoi_wkb_hex,),
-            extra_where=f"AND ({key_clause})",
+            extra_where=f"AND ({rule_clause})",
             where_binds=tuple(binds),
         )
-        for element_type, element_id, tags_map, point_hex, lon, lat, raw_hex in rows:
+        for element_type, element_id, tags_map, point_wkb, lon, lat, raw_wkb in rows:
             yield OsmRecord(
                 element_type=element_type,
                 element_id=element_id,
                 tags=dict(tags_map) if tags_map else {},
-                geometry_wkb_hex=str(point_hex).upper(),
+                geometry_wkb_hex=bytes(point_wkb).hex().upper(),
                 centroid_lon=float(lon),
                 centroid_lat=float(lat),
                 # Original source geometry — the conflation containment
                 # rule needs the real polygon, never a point proxy.
-                raw_geometry_wkb_hex=str(raw_hex).upper() if raw_hex else None,
+                raw_geometry_wkb_hex=(
+                    bytes(raw_wkb).hex().upper() if raw_wkb else None
+                ),
             )
 
 
-def _collect_rule_keys(categories: list[_CategorySpec]) -> set[str]:
-    """Walk every rule and collect the OSM tag keys it references.
-    Used for the SQL pre-filter — drops parquet rows whose ``tags``
-    map carries none of the keys any rule cares about."""
-    keys: set[str] = set()
-    for cat in categories:
-        _walk_keys(cat.rule, keys)
-    return keys
+def _expression_sql(expr: MatchExpression, binds: list[Any]) -> tuple[str, bool]:
+    """Return candidate SQL and whether it exactly mirrors Python semantics.
+
+    DuckDB uses RE2 while the authoritative grammar uses Python ``re``. Regex
+    nodes therefore compile conservatively to key presence. Boolean composition
+    preserves candidate-superset semantics; negating an inexact predicate falls
+    back to TRUE because negating a superset could create false negatives.
+    """
+
+    def value(key: str) -> str:
+        binds.append(key)
+        return "map_extract_value(tags, ?)"
+
+    if isinstance(expr, TagEq):
+        column = value(expr.key)
+        binds.append(expr.value)
+        return f"{column} = ?", True
+    if isinstance(expr, TagIn):
+        if not expr.values:
+            return "FALSE", True
+        column = value(expr.key)
+        binds.extend(expr.values)
+        return f"{column} IN ({', '.join('?' for _ in expr.values)})", True
+    if isinstance(expr, TagPresent):
+        return f"{value(expr.key)} IS NOT NULL", True
+    if isinstance(expr, TagNotIn):
+        if not expr.values:
+            return "TRUE", True
+        null_column = value(expr.key)
+        value_column = value(expr.key)
+        binds.extend(expr.values)
+        placeholders = ", ".join("?" for _ in expr.values)
+        return (
+            f"({null_column} IS NULL OR {value_column} NOT IN ({placeholders}))",
+            True,
+        )
+    if isinstance(expr, TagNotPresent):
+        return f"{value(expr.key)} IS NULL", True
+    if isinstance(expr, TagMatches):
+        return f"{value(expr.key)} IS NOT NULL", False
+    if isinstance(expr, And):
+        if not expr.clauses:
+            return "TRUE", True
+        compiled = [_expression_sql(clause, binds) for clause in expr.clauses]
+        return (
+            " AND ".join(f"({sql})" for sql, _exact in compiled),
+            all(exact for _sql, exact in compiled),
+        )
+    if isinstance(expr, Or):
+        if not expr.clauses:
+            return "FALSE", True
+        compiled = [_expression_sql(clause, binds) for clause in expr.clauses]
+        return (
+            " OR ".join(f"({sql})" for sql, _exact in compiled),
+            all(exact for _sql, exact in compiled),
+        )
+    if isinstance(expr, Not):
+        bind_start = len(binds)
+        child_sql, exact = _expression_sql(expr.clause, binds)
+        if not exact:
+            del binds[bind_start:]
+            return "TRUE", False
+        return f"NOT COALESCE(({child_sql}), FALSE)", True
+    raise TypeError(f"unresolved or unsupported POI expression: {type(expr).__name__}")
+
+
+def _categories_sql(categories: list[_CategorySpec]) -> tuple[str, list[Any]]:
+    binds: list[Any] = []
+    if not categories:
+        return "FALSE", binds
+    compiled = [_expression_sql(category.rule, binds) for category in categories]
+    sql = " OR ".join(f"({expression})" for expression, _exact in compiled)
+    return sql, binds
 
 
 def _walk_keys(expr: Any, sink: set[str]) -> None:
