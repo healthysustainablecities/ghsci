@@ -47,6 +47,7 @@ from ghsci.storage.ids import (
     TaskRunId,
 )
 from ghsci.storage.interfaces.indicator_result import (
+    IndicatorResultBatch,
     IndicatorResultRow,
     IndicatorResultSetRow,
 )
@@ -217,6 +218,101 @@ class DuckdbIndicatorResultRepository:
                 completed_at=completed_at,
                 lineage_json=lineage_json,
             )
+
+    def write_batch_and_complete(
+        self,
+        result_set_id: IndicatorResultSetId,
+        batch: IndicatorResultBatch,
+        *,
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        with atomic(self._con):
+            self._ensure_result_set_exists(result_set_id)
+            self._write_indicator_result_batch(result_set_id, batch)
+            return self.complete_result_set(
+                result_set_id,
+                status="succeeded",
+                completed_at=completed_at,
+                lineage_json=lineage_json,
+            )
+
+    def _write_indicator_result_batch(
+        self,
+        result_set_id: IndicatorResultSetId,
+        batch: IndicatorResultBatch,
+    ) -> int:
+        """Validate and insert one Arrow-compatible batch without row models."""
+        import pyarrow as pa
+
+        columns: dict[str, Any] = {
+            # Feed UUID strings directly into Arrow instead of retaining a
+            # second city-sized Python string list beside the kernel's feature
+            # IDs and Arrow buffers.
+            "feature_id": pa.array(
+                (str(feature_id) for feature_id in batch.feature_ids),
+                type=pa.string(),
+            ),
+            "value_numeric": batch.values,
+        }
+        quality_is_scalar = isinstance(batch.quality_flags, str)
+        if not quality_is_scalar:
+            columns["quality_flag"] = batch.quality_flags
+        relation = "_ires_columnar_batch"
+        self._con.register(relation, pa.table(columns))
+        try:
+            with task_performance_phase("persist_results.validate_batch"):
+                duplicates = self._con.execute(
+                    f"SELECT feature_id FROM {relation} "
+                    "GROUP BY feature_id HAVING count(*) > 1 LIMIT 5"
+                ).fetchall()
+                if duplicates:
+                    examples = sorted(str(row[0]) for row in duplicates)
+                    raise PreconditionFailedError(
+                        "indicator_result batch feature_ids must be unique; "
+                        f"examples: {examples}",
+                        context={"duplicate_feature_ids": examples},
+                    )
+                missing = self._con.execute(
+                    f"SELECT b.feature_id FROM {relation} b "
+                    "LEFT JOIN curated.feature f "
+                    "ON f.id = CAST(b.feature_id AS UUID) "
+                    "WHERE f.id IS NULL LIMIT 5"
+                ).fetchall()
+                if missing:
+                    raise NotFoundError(
+                        "indicator_result batch references unknown feature_id(s): "
+                        f"{sorted(str(row[0]) for row in missing)}"
+                    )
+
+            quality_sql = "?" if quality_is_scalar else "quality_flag"
+            params: list[Any] = [
+                str(result_set_id),
+                batch.value_type,
+                batch.unit,
+            ]
+            if quality_is_scalar:
+                params.append(batch.quality_flags)
+            params.extend(
+                [
+                    batch.confidence,
+                    json.dumps(batch.lineage_json),
+                    batch.computed_at,
+                ]
+            )
+            with task_performance_phase("persist_results.insert_batch"):
+                self._con.execute(
+                    "INSERT INTO curated.indicator_result ("
+                    f"{_RESULT_COLUMNS}) "
+                    "SELECT uuid(), CAST(? AS UUID), CAST(feature_id AS UUID), "
+                    "?, value_numeric, NULL, NULL, ?, "
+                    f"{quality_sql}, ?, 'ok', CAST(? AS JSON), ? "
+                    f"FROM {relation}",
+                    params,
+                )
+        finally:
+            self._con.unregister(relation)
+        return len(batch.feature_ids)
 
     def _ensure_result_set_exists(self, result_set_id: IndicatorResultSetId) -> None:
         existing = self._con.execute(

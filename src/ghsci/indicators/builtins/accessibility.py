@@ -52,9 +52,7 @@ the legacy loader's null-observation behaviour.
 
 from __future__ import annotations
 
-import hashlib
 import math
-import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -62,6 +60,8 @@ from typing import Any, cast
 import shapely.geometry
 import shapely.wkb
 
+from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+from ghsci.indicators._input_cache import FrozenDict
 from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
     _DENSITY_PRODUCERS,
@@ -105,6 +105,7 @@ from ghsci.indicators.idl import (
 
 def _routing_structures(
     sentinel_feature: Any,
+    shared_artifacts: RunScopedArtifactCache | None = None,
 ) -> tuple[Any, Any, Any, dict[Any, int], _EdgeIndex]:
     """``(tables, rx_graph, kdtree, nid_to_idx, edge_index)`` for the network.
 
@@ -121,7 +122,7 @@ def _routing_structures(
     """
     from ghsci.spatial.network_io import load_network_tables_from_feature
 
-    tables = load_network_tables_from_feature(sentinel_feature)
+    tables = load_network_tables_from_feature(sentinel_feature, shared_artifacts)
     rx_graph, kdtree, nid_to_idx = _build_rx_network_tables(tables)
     edge_index = _build_edge_index_tables(tables, nid_to_idx)
     return tables, rx_graph, kdtree, nid_to_idx, edge_index
@@ -165,53 +166,26 @@ class _SharedRoutingPrep:
     net_crs: str
 
 
-# Content-addressed memo mirroring _DENSITY_PER_SAMPLE_CACHE below: ~10
-# producers per phase repeat a 103k-point WKB decode + KDTree build + snap +
-# endpoint parse (measured 15-22 s accumulated per producer pair on Turin).
-# Key = (network artifact sha, sample-point lineage digest) — the digest, not
-# the artifact alone, so a scenario overlay that rewrites sample points can
-# never be served another overlay's snap.
-_ROUTING_PREP_CACHE: dict[tuple[str, str], _SharedRoutingPrep] = {}
-_ROUTING_PREP_CACHE_MAX = 4
-_ROUTING_PREP_LOCK = threading.Lock()
-
-
-def _sample_lineage_digest(sample_point_rows: Any) -> str:
-    """Cheap identity of the resolved sample-point set: (id, ingestion_run_id)
-    per row in query order (~10 ms at 103k rows, vs ~seconds of decode+snap)."""
-    digest = hashlib.sha256()
-    for feat in sample_point_rows:
-        if getattr(feat, "type_slug", None) != "sample_point":
-            continue
-        digest.update(str(feat.id).encode())
-        digest.update(str(feat.ingestion_run_id).encode())
-    return digest.hexdigest()
+# ~10 producers per phase repeat a 103k-point WKB decode + KDTree build + snap
+# without the run-scoped shared-artifact tier.
 
 
 def _shared_routing_prep(
-    sentinel: Any, network: Any, sample_point_rows: Any
+    sentinel: Any,
+    network: Any,
+    sample_point_rows: Any,
+    shared_artifacts: RunScopedArtifactCache | None = None,
 ) -> _SharedRoutingPrep | None:
-    """Build-or-reuse the shared prep. The cold build runs under the lock (the
-    sibling producers block briefly, then all hit); ``None`` (empty network /
-    no sample points) is never cached — it is cheap to re-derive and must not
-    mask a later legitimate build."""
-    from ghsci.indicators._input_cache import FrozenDict
+    """Build or reuse the routing prep through the engine's shared tier."""
 
-    key = (
-        str(sentinel.attributes_json.get("artifact_sha256", "")),
-        _sample_lineage_digest(sample_point_rows),
-    )
-    with _ROUTING_PREP_LOCK:
-        cached = _ROUTING_PREP_CACHE.get(key)
-        if cached is not None:
-            return cached
+    def compute() -> _SharedRoutingPrep | None:
         rx_template, kdtree, nid_to_idx = _build_rx_network_tables(network)
         if kdtree is None:
             return None
         sample_points = _load_sample_points(sample_point_rows)
         if not sample_points:
             return None
-        prep = _SharedRoutingPrep(
+        return _SharedRoutingPrep(
             rx_template=rx_template,
             kdtree=kdtree,
             # FrozenDict, not MappingProxyType: shared payloads must stay
@@ -225,10 +199,17 @@ def _shared_routing_prep(
             ),
             net_crs=_network_crs(network),
         )
-        if len(_ROUTING_PREP_CACHE) >= _ROUTING_PREP_CACHE_MAX:
-            _ROUTING_PREP_CACHE.pop(next(iter(_ROUTING_PREP_CACHE)))
-        _ROUTING_PREP_CACHE[key] = prep
-        return prep
+
+    if shared_artifacts is None:
+        return compute()
+    # The resolver freezes and shares this exact input object for the same
+    # phase, so its run-local identity is sufficient and avoids rehashing every
+    # sample-point row once per sibling producer.
+    key = (
+        str(sentinel.attributes_json.get("artifact_sha256", "")),
+        id(sample_point_rows),
+    )
+    return shared_artifacts.get_or_compute("routing_prep", key, compute)
 
 
 def _network_crs(network: Any) -> str:
@@ -239,7 +220,10 @@ def _network_crs(network: Any) -> str:
     return _net_crs(network)
 
 
-def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
+def _prepare_routing(
+    inputs: dict[str, Any],
+    shared_artifacts: RunScopedArtifactCache | None = None,
+) -> _RoutingCtx | None:
     """Shared kernel prologue for both the distance and density producers:
     locate the ``network`` sentinel, reuse (or build once) the shared routing
     prep, and hand this producer a private rustworkx copy. Returns ``None``
@@ -254,8 +238,13 @@ def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
         )
         if sentinel is None:
             return None
-        network = load_network_tables_from_feature(sentinel)
-        shared = _shared_routing_prep(sentinel, network, inputs["sample_points"])
+        network = load_network_tables_from_feature(sentinel, shared_artifacts)
+        shared = _shared_routing_prep(
+            sentinel,
+            network,
+            inputs["sample_points"],
+            shared_artifacts,
+        )
         if shared is None:
             return None
         return _RoutingCtx(
@@ -433,12 +422,18 @@ def _matches_predicate(feat: Any, dest: _DestSpec) -> bool:
 
 
 def _distance_kernel(
-    inputs: dict[str, Any], params: DistanceProducerParams, dest: _DestSpec
+    inputs: dict[str, Any],
+    params: DistanceProducerParams,
+    dest: _DestSpec,
+    kernel_ctx: IndicatorContext | None = None,
 ) -> Iterable[IndicatorResultRow]:
     """Shared body for every distance producer: load the shared routing graph,
     snap sample points, run that category's multi-source Dijkstra, yield one
     numeric (or null) ``IndicatorResultRow`` per sample point."""
-    ctx = _prepare_routing(inputs)
+    ctx = _prepare_routing(
+        inputs,
+        None if kernel_ctx is None else kernel_ctx.shared_artifacts,
+    )
     if ctx is None:
         return
 
@@ -517,7 +512,7 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
         inputs: dict[str, Any],
         params: Any,
     ) -> Iterable[IndicatorResultRow]:
-        return _distance_kernel(inputs, params, dest)
+        return _distance_kernel(inputs, params, dest, ctx)
 
     kwargs = dict(
         slug=dest.producer_slug,
@@ -563,6 +558,7 @@ def _intersection_points(
     kdtree: Any,
     intersection_count_tolerance_m: float | None,
     graph: Any,
+    shared_artifacts: RunScopedArtifactCache | None = None,
 ) -> Any:
     """Intersection locations as an ``(n, 2)`` float array in the graph CRS.
 
@@ -584,27 +580,35 @@ def _intersection_points(
     published reference."""
     import numpy as np
 
-    if (
-        intersection_count_tolerance_m is not None
-        and graph is not None
-        and hasattr(graph, "nodes")
-        and hasattr(graph, "target_crs")
-    ):
-        import geopandas as gpd
+    if graph is not None and hasattr(graph, "nodes") and hasattr(graph, "target_crs"):
+        if intersection_count_tolerance_m is None:
+            eligible = graph.nodes.loc[
+                graph.nodes["street_count"] >= 3,
+                ["x", "y"],
+            ]
+            if len(eligible) > 0 or rx_graph is None:
+                return eligible.to_numpy(dtype=np.float64, copy=True).reshape(-1, 2)
+            # Pre-network_v1 compatibility artifacts have no persisted
+            # street_count (the table reader supplies 2). Their caller still
+            # carries the reconstructed graph, so retain the degree fallback.
+            # Production network_v1 artifacts return above without it.
+        else:
+            tolerance = float(intersection_count_tolerance_m)
+            artifact_identity = str(getattr(graph, "artifact_sha256", "")) or (
+                f"nodes:{id(graph.nodes)}"
+            )
+            key = (artifact_identity, tolerance)
 
-        eligible = graph.nodes.loc[graph.nodes["street_count"] > 1]
-        if len(eligible) == 0:
-            return np.empty((0, 2), dtype=np.float64)
-        points = gpd.GeoSeries(
-            gpd.points_from_xy(eligible["x"], eligible["y"]),
-            crs=graph.target_crs,
-        )
-        merged = points.buffer(float(intersection_count_tolerance_m)).union_all()
-        polygons = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
-        return np.asarray(
-            [(polygon.centroid.x, polygon.centroid.y) for polygon in polygons],
-            dtype=np.float64,
-        ).reshape(-1, 2)
+            def compute() -> Any:
+                result = _consolidate_table_intersections(graph.nodes, tolerance)
+                # Shared arrays are read-only so a consumer cannot corrupt a later
+                # sibling's spatial counts through the memo.
+                result.setflags(write=False)
+                return result
+
+            if shared_artifacts is None:
+                return compute()
+            return shared_artifacts.get_or_compute("intersection_points", key, compute)
     if intersection_count_tolerance_m is not None and graph is not None:
         import osmnx as ox
 
@@ -630,6 +634,107 @@ def _intersection_points(
     return np.array(degree_ge3, dtype=np.float64).reshape(-1, 2)
 
 
+def _consolidate_table_intersections(nodes: Any, tolerance_m: float) -> Any:
+    """Consolidate eligible table-native nodes without one global overlay.
+
+    OSMnx's published consolidation semantics are retained exactly: buffer
+    every non-dead-end node by ``tolerance_m``, dissolve touching buffers, and
+    return each dissolved polygon's centroid. The former implementation sent
+    the complete city to GEOS as one ``union_all`` operation, whose overlay
+    cost and peak memory grow badly on metropolitan networks.
+
+    A cKDTree radius join first partitions the buffers into independent
+    connected components. Components farther than ``2 * tolerance`` cannot
+    intersect, so dissolving each component separately is mathematically
+    equivalent to the global union while bounding every overlay working set.
+    The polygon union remains necessary for the exact legacy centroid (the
+    arithmetic mean is not equivalent for overlapping buffers).
+    """
+    import numpy as np
+    import shapely
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    eligible = nodes.loc[nodes["street_count"] > 1, ["x", "y"]]
+    coordinates = eligible.to_numpy(dtype=np.float64, copy=False)
+    size = len(coordinates)
+    if size == 0:
+        return np.empty((0, 2), dtype=np.float64)
+    if size == 1:
+        return np.array(coordinates, dtype=np.float64, copy=True)
+
+    candidate_pairs = cKDTree(coordinates).query_pairs(
+        2.0 * tolerance_m,
+        output_type="ndarray",
+    )
+    if len(candidate_pairs) == 0:
+        return np.array(coordinates, dtype=np.float64, copy=True)
+
+    adjacency = coo_matrix(
+        (
+            np.ones(len(candidate_pairs), dtype=np.uint8),
+            (candidate_pairs[:, 0], candidate_pairs[:, 1]),
+        ),
+        shape=(size, size),
+    ).tocsr()
+    _component_count, labels = connected_components(adjacency, directed=False)
+    order = np.argsort(labels, kind="stable")
+    boundaries = np.flatnonzero(np.diff(labels[order])) + 1
+    components = np.split(order, boundaries)
+
+    centroids: list[tuple[float, float]] = []
+    singleton_indices = np.fromiter(
+        (int(component[0]) for component in components if len(component) == 1),
+        dtype=np.int64,
+    )
+    # Preserve GEOS's legacy buffered-polygon centroid coordinates even for
+    # isolated nodes (important for boundary-exclusive ST_Contains parity),
+    # but cap the live geometry batch so a sparse million-node network cannot
+    # recreate the former all-city peak.
+    for start in range(0, len(singleton_indices), 50_000):
+        singleton_coordinates = coordinates[singleton_indices[start : start + 50_000]]
+        singleton_buffers = shapely.buffer(
+            shapely.points(
+                singleton_coordinates[:, 0],
+                singleton_coordinates[:, 1],
+            ),
+            tolerance_m,
+            quad_segs=16,
+        )
+        singleton_centroids = shapely.centroid(singleton_buffers)
+        centroids.extend(
+            zip(
+                map(float, shapely.get_x(singleton_centroids)),
+                map(float, shapely.get_y(singleton_centroids)),
+                strict=True,
+            )
+        )
+    for component in components:
+        if len(component) == 1:
+            continue
+        component_coordinates = coordinates[component]
+        # Build buffers one connected component at a time. GeoPandas.buffer
+        # uses 16 quadrant segments, so pin that value for legacy parity. The
+        # largest live geometry batch is now one local cluster rather than all
+        # metropolitan nodes, which is the peak-memory improvement.
+        component_buffers = shapely.buffer(
+            shapely.points(
+                component_coordinates[:, 0],
+                component_coordinates[:, 1],
+            ),
+            tolerance_m,
+            quad_segs=16,
+        )
+        merged = shapely.union_all(component_buffers)
+        polygons = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
+        centroids.extend(
+            (float(polygon.centroid.x), float(polygon.centroid.y))
+            for polygon in polygons
+        )
+    return np.asarray(centroids, dtype=np.float64).reshape(-1, 2)
+
+
 def _build_density_node_attrs(
     *,
     rx_graph: Any,
@@ -640,6 +745,7 @@ def _build_density_node_attrs(
     network_crs: str,
     intersection_count_tolerance_m: float | None,
     graph: Any,
+    shared_artifacts: RunScopedArtifactCache | None = None,
 ) -> tuple[
     dict[int, list[Any]],
     dict[Any, float],
@@ -659,6 +765,7 @@ def _build_density_node_attrs(
         kdtree=kdtree,
         intersection_count_tolerance_m=intersection_count_tolerance_m,
         graph=graph,
+        shared_artifacts=shared_artifacts,
     )
 
     node_to_cells: dict[int, list[Any]] = {}
@@ -725,26 +832,9 @@ def _build_density_node_attrs(
     )
 
 
-# Per-sample density values, computed ONCE for both producers. The population
-# and intersection densities share the network artifact, grid cells, population,
-# intersection tolerance, and buffer — so computing them together and
-# memoizing the result means the per-sample buffer Dijkstra runs once *total*
-# across the two density producers (matching the former single-pass loader)
-# rather than once per producer. Bounded content-addressed memo mirroring
-# the table/routing caches (``lru_cache`` can't be used here — the inputs
-# are unhashable); the cache only needs to span the sibling producers of one
-# compute run.
+# Per-sample density values are computed once for both producers through the
+# same run-scoped artifact tier used by routing preparation and intersections.
 _DensityPerSample = dict[Any, tuple[float, float]]
-_DENSITY_PER_SAMPLE_CACHE: dict[
-    tuple[str, float, str, str, str], _DensityPerSample
-] = {}
-_DENSITY_PER_SAMPLE_CACHE_MAX = 4
-# The two density producers can run CONCURRENTLY under the parallel indicator
-# dispatcher; without the lock both would miss the cold cache and each run the
-# full per-node buffer Dijkstra (the single most expensive kernel section) in
-# duplicate. First caller computes under the lock, the sibling then hits the
-# cache. Reentrancy is not needed (the body never re-enters the memo).
-_DENSITY_PER_SAMPLE_LOCK = threading.Lock()
 
 
 def _density_per_sample(
@@ -753,55 +843,50 @@ def _density_per_sample(
     grid_cells: list[Any],
     cell_pop: dict[Any, float],
     params: DensityProducerParams,
+    shared_artifacts: RunScopedArtifactCache | None = None,
 ) -> _DensityPerSample:
     """``{sample_point_id: (pop_density, intersection_density)}`` — both metrics
     in a single pass, memoized (thread-safely) so the two density producers share
     it. The network artifact pins the sample-point set (they're derived from it),
     so the key need not enumerate sample points."""
-    # Content-address the population by sha256 (not ``hash()`` — that is
-    # PYTHONHASHSEED-randomised and collision-prone as a key element). Within a
-    # run ``artifact_sha256`` already pins the inputs; the cell_pop signature
-    # future-proofs the memo against a same-network-different-population call
-    # (e.g. a scenario overlay) reusing a stale result.
-    cell_pop_sig = hashlib.sha256(
-        repr(sorted((str(k), v) for k, v in cell_pop.items())).encode("utf-8")
-    ).hexdigest()
+
+    def compute() -> _DensityPerSample:
+        return _compute_density_per_sample(
+            ctx,
+            grid_cells=grid_cells,
+            cell_pop=cell_pop,
+            params=params,
+            shared_artifacts=shared_artifacts,
+        )
+
+    if shared_artifacts is None:
+        return compute()
+    # Canonical inputs are frozen and single-flight-shared for exactly the same
+    # orchestration phase as this derived cache. Their run-local identities are
+    # therefore safe key components and avoid sorting + serialising a city-scale
+    # population mapping merely to discover that the sibling producer has the
+    # same object. Include both geometry and population identities so scenario
+    # overlays cannot cross-hit.
     key = (
         str(ctx.sentinel.attributes_json.get("artifact_sha256", "")),
+        id(grid_cells),
+        id(cell_pop),
         params.density_buffer_m,
         repr(params.intersection_count_tolerance_m),
         params.sample_point_snap,
-        cell_pop_sig,
     )
-    from ghsci.performance import task_performance_phase
-
-    # Split lock queueing from compute so telemetry shows the sibling producer
-    # as waiting, not computing (it blocks here while the first caller runs the
-    # cold body, then hits the memo).
-    with task_performance_phase("kernel.density_wait"):
-        _DENSITY_PER_SAMPLE_LOCK.acquire()
-    try:
-        cached = _DENSITY_PER_SAMPLE_CACHE.get(key)
-        if cached is not None:
-            return cached
-        with task_performance_phase("kernel.density_compute"):
-            return _compute_density_per_sample(
-                ctx, key=key, grid_cells=grid_cells, cell_pop=cell_pop, params=params
-            )
-    finally:
-        _DENSITY_PER_SAMPLE_LOCK.release()
+    return shared_artifacts.get_or_compute("density_per_sample", key, compute)
 
 
 def _compute_density_per_sample(
     ctx: _RoutingCtx,
     *,
-    key: tuple[str, float, str, str, str],
     grid_cells: list[Any],
     cell_pop: dict[Any, float],
     params: DensityProducerParams,
+    shared_artifacts: RunScopedArtifactCache | None = None,
 ) -> _DensityPerSample:
-    """Cold-cache body of :func:`_density_per_sample` — runs under
-    ``_DENSITY_PER_SAMPLE_LOCK`` and stores its result under ``key``."""
+    """Cold-cache body of :func:`_density_per_sample`."""
     (
         node_to_cells,
         cell_pop_per_sqkm,
@@ -815,6 +900,7 @@ def _compute_density_per_sample(
         network_crs=ctx.net_crs,
         intersection_count_tolerance_m=params.intersection_count_tolerance_m,
         graph=ctx.network,
+        shared_artifacts=shared_artifacts,
     )
 
     buffer_m = params.density_buffer_m
@@ -896,23 +982,23 @@ def _compute_density_per_sample(
         else:
             out[sp_id] = _node_density(source_node)
 
-    if len(_DENSITY_PER_SAMPLE_CACHE) >= _DENSITY_PER_SAMPLE_CACHE_MAX:
-        # Bounded eviction — drop the oldest entry (insertion-ordered dict).
-        _DENSITY_PER_SAMPLE_CACHE.pop(next(iter(_DENSITY_PER_SAMPLE_CACHE)))
-    _DENSITY_PER_SAMPLE_CACHE[key] = out
-    return out
+    # The run-scoped artifact cache shares values by reference. Freeze the
+    # mapping so sibling producers cannot mutate one another's derived state.
+    return cast("_DensityPerSample", FrozenDict(out))
 
 
 def _density_kernel(
     inputs: dict[str, Any],
     params: DensityProducerParams,
     attribute_kind: str,
+    kernel_ctx: IndicatorContext | None = None,
 ) -> Iterable[IndicatorResultRow]:
     """Per-sample-point neighbourhood density (population or intersection) within
     ``density_buffer_m`` network distance. Both densities are computed together
     by ``_density_per_sample`` (memoized — the second producer reuses the first's
     single pass); ``attribute_kind`` selects which to emit."""
-    ctx = _prepare_routing(inputs)
+    shared_artifacts = None if kernel_ctx is None else kernel_ctx.shared_artifacts
+    ctx = _prepare_routing(inputs, shared_artifacts)
     if ctx is None:
         return
     per_sample = _density_per_sample(
@@ -920,6 +1006,7 @@ def _density_kernel(
         grid_cells=inputs["grid_cells"],
         cell_pop=inputs["pop"],
         params=params,
+        shared_artifacts=shared_artifacts,
     )
     idx = 0 if attribute_kind == "population" else 1
     for sp_id, values in per_sample.items():
@@ -947,7 +1034,7 @@ def _build_density(
         inputs: dict[str, Any],
         params: Any,
     ) -> Iterable[IndicatorResultRow]:
-        return _density_kernel(inputs, params, attribute_kind)
+        return _density_kernel(inputs, params, attribute_kind, ctx)
 
     kwargs = dict(
         slug=slug,

@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.indicators._result_writer import to_persisted_rows
+from ghsci.indicators._result_writer import auto_columnar_batch, to_persisted_rows
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import FeatureInput, IndicatorResultRow
@@ -78,3 +78,16 @@ def test_null_quality_flag_rejects_non_null_value() -> None:
 def test_declared_value_type_is_enforced() -> None:
     with pytest.raises(IndicatorWorkerError, match="non-string"):
         _persist(1.0, _spec(value_type="text"))
+
+
+def test_large_uniform_numeric_rows_adapt_to_columnar_batch() -> None:
+    rows = [_row(float(index)) for index in range(1_024)]
+    batch = auto_columnar_batch(_spec(value_type="numeric"), rows)
+    assert batch is not None
+    assert len(batch.feature_ids) == len(batch.values) == 1_024
+
+
+def test_heterogeneous_quality_stays_on_row_path() -> None:
+    rows = [_row(float(index)) for index in range(1_024)]
+    rows[-1] = _row(1.0, quality_flag="suspect")
+    assert auto_columnar_batch(_spec(value_type="numeric"), rows) is None

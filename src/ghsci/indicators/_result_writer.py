@@ -18,14 +18,122 @@ from pydantic import BaseModel
 
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
+from ghsci.indicators.idl import IndicatorResultBatch as KernelResultBatch
 from ghsci.indicators.idl import IndicatorResultRow
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId
+from ghsci.storage.interfaces.indicator_result import (
+    IndicatorResultBatch as PersistedIndicatorResultBatch,
+)
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow as PersistedIndicatorResultRow,
 )
 from ghsci.storage.interfaces.observation import ValueType
 
 _log = logging.getLogger(__name__)
+_AUTO_COLUMNAR_MIN_ROWS = 1_024
+
+
+def auto_columnar_batch(
+    spec: IndicatorSpec,
+    rows: list[IndicatorResultRow],
+) -> KernelResultBatch | None:
+    """Adapt a large uniform numeric row result to the columnar fast path.
+
+    This engine-level fallback means existing indicator authors receive bulk
+    persistence automatically. Performance-critical shared kernels can return
+    ``IndicatorResultBatch`` directly and also avoid per-row model creation.
+    """
+    if len(rows) < _AUTO_COLUMNAR_MIN_ROWS or spec.value_type not in {
+        "numeric",
+        "integer",
+    }:
+        return None
+    first = rows[0]
+    if first.value is None or first.quality_flag == "null":
+        return None
+    quality_flag = first.quality_flag
+    confidence = first.confidence
+    lineage_json = first.lineage_json
+    for row in rows[1:]:
+        if (
+            row.value is None
+            or row.quality_flag != quality_flag
+            or row.confidence != confidence
+            or row.lineage_json != lineage_json
+        ):
+            return None
+    return KernelResultBatch(
+        feature_ids=[row.feature_id for row in rows],
+        values=[row.value for row in rows],
+        quality_flag=quality_flag,
+        confidence=confidence,
+        lineage_json=dict(lineage_json),
+    )
+
+
+def to_persisted_batch(
+    spec: IndicatorSpec,
+    result_set_id: IndicatorResultSetId,
+    batch: KernelResultBatch,
+) -> PersistedIndicatorResultBatch:
+    """Validate and map a numeric columnar kernel batch without row models."""
+    import numpy as np
+
+    if spec.value_type not in {"numeric", "integer"}:
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r}: columnar batches currently support "
+            "numeric/integer value types"
+        )
+    try:
+        values = np.asarray(batch.values, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r}: columnar values are not numeric"
+        ) from exc
+    if values.ndim != 1:
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r}: columnar values must be one-dimensional"
+        )
+    if not np.all(np.isfinite(values)):
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r}: columnar numeric values must be finite"
+        )
+    if spec.value_type == "integer" and not np.all(values == np.trunc(values)):
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r}: non-integral value in integer batch"
+        )
+
+    out_of_bounds = np.zeros(len(values), dtype=bool)
+    if spec.valid_min is not None:
+        out_of_bounds |= values < spec.valid_min
+    if spec.valid_max is not None:
+        out_of_bounds |= values > spec.valid_max
+    quality_flags: Any = batch.quality_flag
+    violation_count = int(np.count_nonzero(out_of_bounds))
+    if violation_count:
+        quality_flags = np.where(out_of_bounds, "suspect", batch.quality_flag)
+        _log.warning(
+            "indicator %s produced %d batched value(s) outside its declared range",
+            spec.slug,
+            violation_count,
+            extra={
+                "event": "indicator_values_out_of_bounds",
+                "component": "indicators",
+                "indicator_slug": spec.slug,
+                "out_of_bounds_count": violation_count,
+            },
+        )
+    return PersistedIndicatorResultBatch(
+        result_set_id=result_set_id,
+        feature_ids=batch.feature_ids,
+        values=values,
+        value_type=spec.value_type,
+        unit=spec.unit,
+        quality_flags=quality_flags,
+        confidence=batch.confidence,
+        lineage_json=dict(batch.lineage_json or {}),
+        computed_at=datetime.now(UTC),
+    )
 
 
 def _is_out_of_bounds(value: float | None, spec: IndicatorSpec) -> bool:
@@ -237,8 +345,10 @@ def map_value_to_columns(value: Any, value_type: ValueType) -> dict[str, Any]:
 
 
 __all__ = [
+    "auto_columnar_batch",
     "iter_persisted_rows",
     "map_value_to_columns",
     "to_persisted_rows",
+    "to_persisted_batch",
     "validate_kernel_row_value",
 ]

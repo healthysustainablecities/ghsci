@@ -25,14 +25,12 @@ import sys
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from ghsci.indicators.decorator import indicator
-from ghsci.indicators.idl import IndicatorContext, IndicatorResultRow
+from ghsci.indicators.decorator import KernelOutput, indicator
+from ghsci.indicators.idl import IndicatorContext
 
 # A kernel body: the ``(ctx, inputs, params) -> rows`` callable an indicator
 # delegates to — shared across a table's rows, or closed over per-row state.
-KernelBody = Callable[
-    [IndicatorContext, dict[str, Any], Any], Iterable[IndicatorResultRow]
-]
+KernelBody = Callable[[IndicatorContext, dict[str, Any], Any], KernelOutput]
 
 # Describe one table row: the ``indicator(...)`` kwargs (must include ``"slug"``)
 # plus the kernel body to run for that row.
@@ -73,7 +71,7 @@ def _named_kernel(body: KernelBody, *, slug: str, module: str) -> KernelBody:
         ctx: IndicatorContext,
         inputs: dict[str, Any],
         params: Any,
-    ) -> Iterable[IndicatorResultRow]:
+    ) -> KernelOutput:
         return body(ctx, inputs, params)
 
     _kernel.__module__ = module
