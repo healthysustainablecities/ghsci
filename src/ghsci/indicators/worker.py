@@ -39,6 +39,7 @@ from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorContext, IndicatorResultBatch
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.performance import current_task_performance, task_performance_phase
+from ghsci.storage.duckdb.scratch import DuckdbAnalyticalScratch
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IndicatorResultSetId,
@@ -209,10 +210,20 @@ class IndicatorWorker:
             )
 
         phase = "build_context"
+        # One disposable in-memory database per indicator, for kernels that
+        # reduce a large intermediate relationally. Lazy: an indicator that
+        # never touches it never opens a connection. Closed in the outer
+        # ``finally`` so a failing kernel cannot leak it.
+        scratch = DuckdbAnalyticalScratch()
         try:
             with task_performance_phase("build_context"):
                 ctx = self._build_context(
-                    spec, rs.id, effective_task_id, scenario_id, network_mode
+                    spec,
+                    rs.id,
+                    effective_task_id,
+                    scenario_id,
+                    network_mode,
+                    scratch=scratch,
                 )
             phase = "kernel"
             kernel_inputs = {
@@ -296,6 +307,8 @@ class IndicatorWorker:
                     "failed to mark result_set %s failed after kernel error", rs.id
                 )
             raise
+        finally:
+            scratch.close()
 
     # ---- internals --------------------------------------------------
 
@@ -320,6 +333,7 @@ class IndicatorWorker:
         task_id: TaskId,
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
+        scratch: Any | None = None,
     ) -> IndicatorContext:
         return IndicatorContext(
             project_id=self._project_id,
@@ -333,6 +347,7 @@ class IndicatorWorker:
             work_dir=self._scratch_dir / spec.slug / "work",
             artifacts_dir=self._scratch_dir / spec.slug / "artifacts",
             shared_artifacts=self._artifact_cache,
+            scratch=scratch,
         )
 
 
