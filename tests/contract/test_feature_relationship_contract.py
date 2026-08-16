@@ -74,6 +74,32 @@ def test_single_edge_creates_one_closure_row(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
+def test_count_current_children_by_parent(project_backend: Any) -> None:
+    """SQL count pushdown filters by both endpoint types and omits zero parents."""
+    [region, empty_region], _, _, _ = seed_features(
+        project_backend, count=2, type_slug="region"
+    )
+    [cell_a, cell_b, cell_c], _, _, cell_run = seed_features(
+        project_backend, count=3, type_slug="grid_cell"
+    )
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [
+            containment(region, cell_a, run_id=cell_run),
+            containment(region, cell_b, run_id=cell_run),
+            containment(region, cell_c, run_id=cell_run),
+        ]
+    )
+
+    counts = project_backend.feature_relationship.count_current_children_by_parent(
+        relationship_kind="spatial_containment",
+        child_type_slug="grid_cell",
+        parent_type_slug="region",
+    )
+    assert counts == {region: 3}
+    assert empty_region not in counts
+
+
+@pytest.mark.contract
 def test_direct_relationship_write_to_retired_feature_fails(
     project_backend: Any,
 ) -> None:

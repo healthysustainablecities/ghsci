@@ -50,6 +50,7 @@ from ghsci.storage.interfaces.feature import (
     FeatureGeoJSONRow,
     FeatureRow,
     FeatureWrite,
+    SpatialFeature,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.scenario_overlay import (
@@ -497,6 +498,69 @@ class DuckdbFeatureRepository:
             )
         )
         return f"{row[0]}|{row[1]}"
+
+    def list_current_feature_ids(
+        self,
+        *,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> list[FeatureId]:
+        """Project only ids; keep million-row identity reads columnar in DuckDB."""
+        if scenario_id is None:
+            return [
+                FeatureId(row[0])
+                for row in self._con.execute(
+                    "SELECT id FROM curated.feature "
+                    "WHERE is_current = TRUE AND type_slug = ? ORDER BY created_at, id",
+                    [feature_type_slug],
+                ).fetchall()
+            ]
+        # Scenario overlays are Python-domain operations in v1. Preserve their
+        # semantics, while the production baseline path stays projection-only.
+        return [
+            row.id
+            for row in self.list_current_features(
+                feature_type_slug=feature_type_slug, scenario_id=scenario_id
+            )
+        ]
+
+    def list_current_spatial_features(
+        self,
+        *,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> list[SpatialFeature]:
+        """Read only fields consumed by spatial indicator kernels."""
+        if scenario_id is None:
+            rows = self._con.execute(
+                "SELECT id, ingestion_run_id, type_slug, ST_AsHEXWKB(geometry), "
+                "attributes_json "
+                "FROM curated.feature WHERE is_current = TRUE AND type_slug = ? "
+                "ORDER BY created_at, id",
+                [feature_type_slug],
+            ).fetchall()
+            return [
+                SpatialFeature(
+                    id=FeatureId(row[0]),
+                    ingestion_run_id=IngestionRunId(row[1]),
+                    type_slug=row[2],
+                    geometry_wkb_hex=row[3],
+                    attributes_json=coerce_json(row[4]) or {},
+                )
+                for row in rows
+            ]
+        return [
+            SpatialFeature(
+                id=row.id,
+                ingestion_run_id=row.ingestion_run_id,
+                type_slug=row.type_slug,
+                geometry_wkb_hex=row.geometry_wkb_hex,
+                attributes_json=row.attributes_json,
+            )
+            for row in self.list_current_features(
+                feature_type_slug=feature_type_slug, scenario_id=scenario_id
+            )
+        ]
 
     def digest_current_feature_attribute(
         self, *, feature_type_slug: str, attribute_key: str

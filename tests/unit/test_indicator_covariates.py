@@ -173,6 +173,8 @@ def test_grid_sample_point_count_registers_grid_grain_in_shared_family() -> None
     # Grouped by the materialised sample_point -> grid_cell containment edge; no network
     # input, so no reprojection.
     assert spec.inputs["pts"].grouped_by == "grid_cell"
+    assert spec.inputs["pts"].aggregation == "count"
+    assert spec.inputs["cells"].projection == "ids"
     assert "network" not in spec.inputs
     # One concept at two grains: shares its metric_family with the region twin.
     assert spec.metric_family == "sample_point_count"
@@ -555,9 +557,9 @@ def test_grid_sample_point_count_emits_zero_for_empty_cells() -> None:
     must emit ``0``, not be omitted."""
     full = _feat("grid_cell", sg.box(0.0, 0.0, 0.01, 0.01))
     empty = _feat("grid_cell", sg.box(0.01, 0.0, 0.02, 0.01))
-    # grouped_by="grid_cell" resolves to a dict keyed ONLY by cells with ≥1 child.
-    pts = {full.id: [object(), object(), object()]}
-    inputs = {"cells": [full, empty], "pts": pts}
+    # Database aggregation returns only parents with at least one child.
+    pts = {full.id: 3}
+    inputs = {"cells": [full.id, empty.id], "pts": pts}
     rows = {
         r.feature_id: r.value
         for r in compute_grid_sample_point_count(None, inputs, None)

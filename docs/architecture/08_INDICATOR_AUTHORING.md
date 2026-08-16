@@ -166,9 +166,21 @@ This keeps `grouped_by` semantically clean (it means "walk the containment tree"
 
 ### Projection pushdown (`projection`)
 
-`ObservationInput` and `IndicatorResultInput` accept an optional `projection`
-hint that skips Pydantic row materialization when the kernel only needs the
-per-feature scalar:
+`FeatureInput`, `ObservationInput`, and `IndicatorResultInput` accept narrow
+projection hints that skip full Pydantic row materialization:
+
+- `FeatureInput(projection="ids")` — `tuple[FeatureId, ...]`; no geometry,
+  attributes, source, or SCD columns are selected.
+- `FeatureInput(projection="spatial")` — compact tuple rows containing only
+  `id`, `ingestion_run_id`, `type_slug`, `geometry_wkb_hex`, and
+  `attributes_json`. The ingestion lineage keeps content-addressed kernel caches
+  correct. Use this for
+  geometry kernels that do not inspect source/SCD lineage fields.
+- `FeatureInput(grouped_by="…", aggregation="count")` — direct-containment
+  `COUNT(*) GROUP BY parent_feature_id` in the database; the kernel receives
+  `dict[parent_id, int]`. Parents with zero children are intentionally absent,
+  so pair it with an ID projection of the parent set when explicit zero rows
+  are required.
 
 - `projection="values"` — the worker reads only `(feature_id, value_numeric)` and hands the kernel `inputs[alias]` as a `dict[FeatureId, float]` (non-null values only).
 - `projection="values_with_nulls"` — same, but includes feature_ids whose value is null, as `dict[FeatureId, float | None]`. Family 1 access scores use this so an origin that can't reach its destination arrives as `None` and is scored 0 (counted in the grid mean) rather than dropped by the NULL filter.
@@ -177,6 +189,15 @@ This is a measured optimization (≈70% of Family 1 and ≈35% of Family 3
 composite wall-clock at medium scale). **`projection` is mutually exclusive with
 `grouped_by`** — the two describe different resolution paths, and combining them
 is rejected at decorator time (a config error, not a silent no-op).
+
+The feature pushdowns are measured as well. On a 442,538-sample-point project,
+the old grid count resolved 268,270 full cell rows, 442,538 full point rows, and
+442,538 relationship models: 13.25 s and 4.03 GB peak RSS. ID + count pushdown
+resolved the same result in 0.55 s and 308 MB (24× faster, 92% less memory).
+The compact spatial projection reduced the point read from 5.26 s / 2.33 GB to
+2.06 s / 1.30 GB. These are the default authoring patterns for large feature
+sets; a full `FeatureInput` is reserved for kernels that genuinely consume its
+source or SCD fields.
 
 ## Concrete schemas
 

@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from ghsci._hashing import canonical_digest
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
@@ -24,6 +25,7 @@ from ghsci.indicators.idl import (
 )
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.storage.ids import ScenarioId
+from ghsci.storage.interfaces.feature import SpatialFeature
 
 _log = logging.getLogger("ghsci.indicators.input_resolver")
 
@@ -69,6 +71,7 @@ class _ResolvedInput:
     weight_observations: list[Any] = field(default_factory=list)
     weight_multipliers: dict[Any, float | None] = field(default_factory=dict)
     upstream_result_set: Any | None = None
+    database_digests: dict[str, str] = field(default_factory=dict)
 
 
 def _empty_ir_container(input_obj: IndicatorResultInput) -> Any:
@@ -215,6 +218,81 @@ class InputResolver:
         scenario_id: ScenarioId | None,
     ) -> _ResolvedInput:
         """Spatial objects of one feature type (scenario-overlaid)."""
+        if input_obj.projection == "ids":
+            if scenario_id is None:
+                ids = self._cached(
+                    ("feature_ids", input_obj.feature_type_slug, "None"),
+                    lambda: self._backend.feature.list_current_feature_ids(
+                        feature_type_slug=input_obj.feature_type_slug
+                    ),
+                )
+                digest = self._feature_digest(input_obj.feature_type_slug)
+            else:
+                full_rows = self._current_features(
+                    input_obj.feature_type_slug, scenario_id
+                )
+                ids = [row.id for row in full_rows]
+                digest = self._projected_lineage_digest(full_rows)
+            digests = {"features": digest}
+            return _ResolvedInput(data=ids, database_digests=digests)
+        if input_obj.projection == "spatial":
+            if scenario_id is None:
+                rows = self._cached(
+                    ("spatial_features", input_obj.feature_type_slug, "None"),
+                    lambda: self._backend.feature.list_current_spatial_features(
+                        feature_type_slug=input_obj.feature_type_slug
+                    ),
+                )
+                digest = self._feature_digest(input_obj.feature_type_slug)
+            else:
+                full_rows = self._current_features(
+                    input_obj.feature_type_slug, scenario_id
+                )
+                rows = [
+                    SpatialFeature(
+                        id=row.id,
+                        ingestion_run_id=row.ingestion_run_id,
+                        type_slug=row.type_slug,
+                        geometry_wkb_hex=row.geometry_wkb_hex,
+                        attributes_json=row.attributes_json,
+                    )
+                    for row in full_rows
+                ]
+                digest = self._projected_lineage_digest(full_rows)
+            digests = {"features": digest}
+            return _ResolvedInput(data=rows, database_digests=digests)
+        if input_obj.aggregation == "count" and scenario_id is None:
+            assert input_obj.grouped_by is not None
+            self._validate_direct_grouping(
+                alias=alias,
+                indicator_slug=spec.slug,
+                child_type_slug=input_obj.feature_type_slug,
+                parent_type_slug=input_obj.grouped_by,
+            )
+            counts = self._cached(
+                (
+                    "feature_child_counts",
+                    input_obj.feature_type_slug,
+                    input_obj.grouped_by,
+                ),
+                lambda: (
+                    self._backend.feature_relationship.count_current_children_by_parent(
+                        relationship_kind="spatial_containment",
+                        child_type_slug=input_obj.feature_type_slug,
+                        parent_type_slug=input_obj.grouped_by,
+                    )
+                ),
+            )
+            return _ResolvedInput(
+                data=counts,
+                database_digests={
+                    "features": self._feature_digest(input_obj.feature_type_slug),
+                    "relationships": self._relationship_digest(
+                        input_obj.feature_type_slug
+                    ),
+                    "parents": self._feature_digest(input_obj.grouped_by),
+                },
+            )
         rows = self._current_features(input_obj.feature_type_slug, scenario_id)
         return self._grouped_or_flat(
             rows,
@@ -224,6 +302,34 @@ class InputResolver:
             child_type_slug=input_obj.feature_type_slug,
             upstream_rs=None,
             scenario_id=scenario_id,
+        )
+
+    def _feature_digest(self, feature_type_slug: str) -> str:
+        digest: str = self._cached(
+            ("digest_features", feature_type_slug),
+            lambda: self._backend.feature.digest_current_features(
+                feature_type_slug=feature_type_slug
+            ),
+        )
+        return digest
+
+    def _relationship_digest(self, child_type_slug: str) -> str:
+        digest: str = self._cached(
+            ("digest_rels", child_type_slug),
+            lambda: (
+                self._backend.feature_relationship.digest_current_relationship_lineage(
+                    relationship_kind="spatial_containment",
+                    child_type_slug=child_type_slug,
+                )
+            ),
+        )
+        return digest
+
+    @staticmethod
+    def _projected_lineage_digest(rows: Any) -> str:
+        """Fingerprint a scenario-overlaid projection before dropping wide rows."""
+        return canonical_digest(
+            sorted((str(row.id), str(row.ingestion_run_id)) for row in rows)
         )
 
     def _resolve_observation(

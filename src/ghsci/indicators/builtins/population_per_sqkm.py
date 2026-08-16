@@ -52,7 +52,7 @@ from ghsci.roi._geometry import geodesic_area_km2
             attribute_key="population_total",
             feature_type_slug="grid_cell",
         ),
-        "cells": FeatureInput(feature_type_slug="grid_cell"),
+        "cells": FeatureInput(feature_type_slug="grid_cell", projection="spatial"),
     },
 )
 def compute_population_per_sqkm(
