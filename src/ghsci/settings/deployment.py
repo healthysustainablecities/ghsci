@@ -176,14 +176,26 @@ class ExecutorSettings(BaseModel):
 
     Counted against live apply *subprocesses*, which is the resource that
     actually costs memory — in-process phases (tests, dev) are not capped."""
-    worker_memory_limit_bytes: int = Field(default=12_884_901_888, ge=0)
-    """Resident-memory ceiling for one apply process tree (default 12 GiB).
+    worker_memory_limit_bytes: int = Field(default=25_769_803_776, ge=0)
+    """Resident-memory ceiling for one apply process tree (default 24 GiB).
 
     The parent samples the worker and every descendant; exceeding the ceiling
     terminates the whole process group and records a resource-specific failure.
-    ``0`` disables enforcement. The default leaves measured headroom above the
-    the 6.18 GiB observed Rome end-to-end peak while preventing several workers
-    from exhausting a production host.
+    ``0`` disables enforcement.
+
+    This ceiling has now been raised twice by the same evidence: a real city
+    exceeded it. Rome was observed at 6.18 GiB when the envelope was first
+    enforced, hit the 6 GiB ceiling, and hit the 12 GiB one at 12.02 GiB — an
+    overshoot of 21 MB, which is a ceiling set at the observed peak rather than
+    above it. A ceiling calibrated to the largest run seen so far is guaranteed
+    to be wrong for the next larger city, and its failure mode is a killed run
+    rather than a slow one.
+
+    So this is deliberately not a tight fit. It exists to stop one runaway
+    process from taking down a shared host, not to police normal work, and it
+    does not need to be accurate to do that job. Raising it costs concurrency
+    rather than safety: admission divides host RAM by this number, so a larger
+    per-worker ceiling admits fewer simultaneous applies on the same box.
     """
     host_memory_reserve_bytes: int = Field(default=2_147_483_648, ge=0)
     """Memory reserved for the API, DuckDB readers and the operating system.
@@ -192,11 +204,16 @@ class ExecutorSettings(BaseModel):
     ``(host RAM - reserve) / worker limit``. This uses installed RAM, not the
     volatile ``available`` value, so queued work does not oscillate under load.
     """
-    worker_scratch_limit_bytes: int = Field(default=21_474_836_480, ge=0)
-    """Allocated-disk ceiling under one worker's scratch root (default 20 GiB).
+    worker_scratch_limit_bytes: int = Field(default=42_949_672_960, ge=0)
+    """Allocated-disk ceiling under one worker's scratch root (default 40 GiB).
 
     Allocated blocks are measured rather than logical sparse-file size. ``0``
     disables enforcement.
+
+    Raised with the memory ceiling, and for a related reason: the columnar
+    network reader spills more as its memory limit falls, up to 20x the PBF,
+    so the two budgets trade against each other. A scratch ceiling tight
+    enough to bite would convert a spill into a killed run.
     """
     resource_poll_interval_s: float = Field(default=2.0, ge=0.25, le=60.0)
     """Parent-side worker memory/scratch sampling interval."""
