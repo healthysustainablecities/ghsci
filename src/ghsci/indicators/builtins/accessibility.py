@@ -83,6 +83,7 @@ from ghsci.indicators.builtins._accessibility_core import (
     _reproject,
     _snap_points_to_nodes,
     _SPEndpoints,
+    iter_reachable_pair_blocks,
 )
 from ghsci.indicators.builtins._accessibility_core import (
     _build_edge_index as _build_edge_index,
@@ -844,6 +845,7 @@ def _density_per_sample(
     cell_pop: dict[Any, float],
     params: DensityProducerParams,
     shared_artifacts: RunScopedArtifactCache | None = None,
+    scratch: Any = None,
 ) -> _DensityPerSample:
     """``{sample_point_id: (pop_density, intersection_density)}`` — both metrics
     in a single pass, memoized (thread-safely) so the two density producers share
@@ -857,6 +859,7 @@ def _density_per_sample(
             cell_pop=cell_pop,
             params=params,
             shared_artifacts=shared_artifacts,
+            scratch=scratch,
         )
 
     if shared_artifacts is None:
@@ -878,6 +881,130 @@ def _density_per_sample(
     return shared_artifacts.get_or_compute("density_per_sample", key, compute)
 
 
+def _densities_for_nodes(
+    ctx: _RoutingCtx,
+    nodes: list[int],
+    *,
+    node_to_cells: dict[int, list[Any]],
+    cell_pop_per_sqkm: dict[Any, float],
+    cell_int_per_sqkm: dict[Any, float],
+    buffer_m: float,
+    scratch: Any,
+) -> dict[int, tuple[float, float]]:
+    """``{node_idx: (pop_density, intersection_density)}`` for ``nodes``, reduced
+    relationally.
+
+    The per-node value is the ``unique_cell_mean``: the mean density over the
+    DISTINCT grid cells reachable within ``buffer_m``. That is a join plus a
+    grouped distinct — 27.6 M reachability pairs at Turin scale — so it runs as
+    one hash aggregate over Arrow instead of ~32 k Python set comprehensions.
+
+    Two properties the caller depends on:
+
+    - **Bit-exact.** The relational stage carries no floats: it only resolves
+      which distinct cells each node touches. The mean itself is ``math.fsum``,
+      which is correctly rounded and therefore order-independent — DuckDB's own
+      float aggregates are neither (measured: ``sum`` differs across input order
+      in 2,497/3,000 groups, ``kahan_sum`` in 219/5,000), so they are not used
+      here. ``np.mean``/``np.add.reduce`` are pairwise and equally unusable.
+    - **Partial by design.** Returns ``{}`` when there is no scratch database
+      (direct kernel unit calls) and omits nothing else; the caller's lazy
+      per-node path recomputes anything missing, so this stays an optimisation
+      rather than a correctness precondition.
+    """
+    if not nodes or not node_to_cells or scratch is None:
+        return {}
+    import math
+
+    import numpy as np
+    import pyarrow as pa
+
+    # Dense cell indices. ``cell_pop_per_sqkm``/``cell_int_per_sqkm`` are keyed
+    # by cell id and may be MISSING a cell that node_to_cells references (a cell
+    # with no usable area still maps nodes), which is why the row path reads them
+    # with ``.get(c, 0.0)`` — a zero contribution that still counts toward the
+    # divisor. Zero-filled dense arrays reproduce that exactly.
+    cell_index: dict[Any, int] = {}
+    pair_nodes: list[int] = []
+    pair_cells: list[int] = []
+    for node, cells in node_to_cells.items():
+        for cell in cells:
+            idx = cell_index.get(cell)
+            if idx is None:
+                idx = len(cell_index)
+                cell_index[cell] = idx
+            pair_nodes.append(int(node))
+            pair_cells.append(idx)
+    pop = np.zeros(len(cell_index), dtype=np.float64)
+    inten = np.zeros(len(cell_index), dtype=np.float64)
+    for cell, idx in cell_index.items():
+        pop[idx] = cell_pop_per_sqkm.get(cell, 0.0)
+        inten[idx] = cell_int_per_sqkm.get(cell, 0.0)
+
+    # Collect the blocks as int32 arrays and bind them to DuckDB once. Streaming
+    # each block through an INSERT instead costs more than it saves: the pairs are
+    # 8 bytes each (220 MB at Turin's 27.6 M, against the ~2.6 GB the Python
+    # set-of-ints form held), and one zero-copy Arrow bind lets the hash aggregate
+    # see the whole relation and parallelise over it.
+    block_sources: list[Any] = []
+    block_targets: list[Any] = []
+    for sources_block, targets_block in iter_reachable_pair_blocks(
+        ctx.rx_graph, nodes, buffer_m
+    ):
+        block_sources.append(sources_block)
+        block_targets.append(targets_block)
+    if not block_sources:
+        return dict.fromkeys(nodes, (0.0, 0.0))
+    # ChunkedArray, not np.concatenate: the blocks are already contiguous int32
+    # buffers, so chunking binds them in place instead of copying 220 MB twice.
+    scratch.register(
+        "_reach",
+        pa.table(
+            {
+                "s": pa.chunked_array([pa.array(b) for b in block_sources]),
+                "d": pa.chunked_array([pa.array(b) for b in block_targets]),
+            }
+        ),
+    )
+    del block_sources, block_targets
+
+    scratch.register(
+        "_node_cell",
+        pa.table(
+            {
+                "n": np.asarray(pair_nodes, dtype=np.int32),
+                "c": np.asarray(pair_cells, dtype=np.int32),
+            }
+        ),
+    )
+    grouped = scratch.arrow(
+        "SELECT s, c FROM _reach JOIN _node_cell ON _reach.d = _node_cell.n "
+        "GROUP BY s, c ORDER BY s, c"
+    )
+    sources = grouped.column("s").to_numpy(zero_copy_only=False)
+    cells_out = grouped.column("c").to_numpy(zero_copy_only=False)
+    pop_values = pop[cells_out]
+    int_values = inten[cells_out]
+
+    out: dict[int, tuple[float, float]] = {}
+    boundaries = [*(np.flatnonzero(np.diff(sources)) + 1).tolist(), len(sources)]
+    previous = 0
+    for boundary in boundaries:
+        count = boundary - previous
+        if count <= 0:
+            continue
+        out[int(sources[previous])] = (
+            math.fsum(pop_values[previous:boundary].tolist()) / count,
+            math.fsum(int_values[previous:boundary].tolist()) / count,
+        )
+        previous = boundary
+    # A node whose reach touches no mapped cell has an empty ``touched`` set and
+    # scores zero — it simply never appears in the grouped output.
+    for node in nodes:
+        out.setdefault(int(node), (0.0, 0.0))
+    return out
+
+
 def _compute_density_per_sample(
     ctx: _RoutingCtx,
     *,
@@ -885,6 +1012,7 @@ def _compute_density_per_sample(
     cell_pop: dict[Any, float],
     params: DensityProducerParams,
     shared_artifacts: RunScopedArtifactCache | None = None,
+    scratch: Any = None,
 ) -> _DensityPerSample:
     """Cold-cache body of :func:`_density_per_sample`."""
     (
@@ -929,10 +1057,26 @@ def _compute_density_per_sample(
         if endpoints.n2_idx is not None:
             nodes_to_reach.add(endpoints.n2_idx)
 
-    reach_by_node: dict[int, set[int]] = _reachable_nodes_batch(
-        ctx.rx_graph, sorted(nodes_to_reach), buffer_m
-    )
+    prefetch = sorted(nodes_to_reach)
+    # The scratch database changes only HOW the reachable sets are reduced to a
+    # per-node mean, never whether the traversal is batched: without it the
+    # prefetch still runs as one batched native search and the reduction happens
+    # in Python below. Dropping to single-source searches here would cost the
+    # 8.9x the batch exists for.
     density_by_node: dict[int, tuple[float, float]] = {}
+    reach_by_node: dict[int, set[int]] = {}
+    if scratch is not None:
+        density_by_node = _densities_for_nodes(
+            ctx,
+            prefetch,
+            node_to_cells=node_to_cells,
+            cell_pop_per_sqkm=cell_pop_per_sqkm,
+            cell_int_per_sqkm=cell_int_per_sqkm,
+            buffer_m=buffer_m,
+            scratch=scratch,
+        )
+    else:
+        reach_by_node = _reachable_nodes_batch(ctx.rx_graph, prefetch, buffer_m)
 
     def _reach(source_node: int) -> set[int]:
         cached_reach = reach_by_node.get(source_node)
@@ -1007,6 +1151,10 @@ def _density_kernel(
         cell_pop=inputs["pop"],
         params=params,
         shared_artifacts=shared_artifacts,
+        # getattr: lightweight stand-in contexts in unit tests carry only the
+        # fields they exercise, and a missing scratch correctly means "reduce in
+        # Python" rather than an error.
+        scratch=getattr(kernel_ctx, "scratch", None),
     )
     idx = 0 if attribute_kind == "population" else 1
     for sp_id, values in per_sample.items():

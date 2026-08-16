@@ -1461,3 +1461,105 @@ def test_prepare_routing_rebuilds_for_a_different_sample_set(
     assert prep_a is not None and prep_b is not None
     assert [sid for sid, _ in prep_a.sp_node_ids] == [sp_a.id]
     assert [sid for sid, _ in prep_b.sp_node_ids] == [sp_b.id]
+
+
+def test_relational_density_reduction_is_exactly_rounded() -> None:
+    """The scratch path must reduce with correctly-rounded summation.
+
+    ``unique_cell_mean`` is a mean over a *set* of cells, so the summation order
+    is an implementation detail — but only an exactly-rounded sum makes the
+    result independent of it. CPython's ``sum`` (Neumaier since 3.12) and
+    ``math.fsum`` agree; DuckDB's ``sum``/``kahan_sum`` and numpy's pairwise
+    ``mean`` do not, and swapping the reduction for one of those would silently
+    move every published density value while looking like a pure refactor.
+
+    This pins the property the ``max_abs_diff == 0.0`` parity gate depends on.
+    """
+    import numpy as np
+
+    rng = np.random.default_rng(20260816)
+    for _ in range(200):
+        size = int(rng.integers(2, 400))
+        # A realistic per-cell density spread: many near-empty cells alongside
+        # dense ones is exactly where naive summation drifts.
+        values = np.concatenate(
+            [rng.random(size // 2) * 50.0, rng.random(size - size // 2) * 45_000.0]
+        )
+        shuffled = values[rng.permutation(size)]
+        assert math.fsum(values.tolist()) == math.fsum(shuffled.tolist()), (
+            "fsum must not depend on summation order"
+        )
+        assert sum(values.tolist()) == math.fsum(values.tolist()), (
+            "the row path's sum() and the relational path's fsum() must agree"
+        )
+
+
+def test_relational_and_row_density_paths_agree(tmp_path: Path) -> None:
+    """The scratch reduction and the Python reduction must agree bit-for-bit.
+
+    Sized to actually bite: a star graph whose centre reaches 300 cells over
+    unit-length edges, with densities spanning near-zero to tens of thousands.
+    That is where pairwise summation drifts from correctly-rounded — swapping
+    ``math.fsum`` for ``np.mean``/``np.add.reduce`` fails this test, and on the
+    real Turin project the same swap moves published values by ~1.1e-11.
+    A handful of cells would not detect it.
+    """
+    import networkx as nx
+
+    from ghsci.storage.duckdb.scratch import DuckdbAnalyticalScratch
+
+    leaves = 300
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:4326"
+    graph.add_node(0, x=0.0, y=0.0)
+    for i in range(1, leaves + 1):
+        graph.add_node(i, x=float(i * 100), y=0.0)
+        # Unit-length edges: every leaf is one metre away over the network, so
+        # the buffer reaches all of them regardless of how far apart they plot.
+        graph.add_edge(0, i, length=1.0)
+    sentinel = _network_sentinel(graph, tmp_path)
+
+    cells, pop = [], {}
+    for i in range(leaves + 1):
+        cell_id = uuid4()
+        centre = float(i * 100)
+        cells.append(
+            _grid_cell_feat(
+                cell_id,
+                sg.box(centre - 40, -40, centre + 40, 40),
+                area_km2=0.0064,
+            )
+        )
+        # Mixed magnitudes: half near-empty, half dense.
+        pop[cell_id] = 0.31 if i % 2 else 1.0 + i * 293.7
+    inputs = {
+        "network": [sentinel],
+        "sample_points": [_feat("sample_point", sg.Point(0, 0))],
+        "grid_cells": cells,
+        "pop": pop,
+    }
+    params = DensityProducerParams(
+        density_buffer_m=200.0, intersection_count_tolerance_m=None
+    )
+
+    row_ctx = SimpleNamespace(shared_artifacts=RunScopedArtifactCache(), scratch=None)
+    row_rows = list(_density_kernel(inputs, params, "population", row_ctx))
+
+    scratch = DuckdbAnalyticalScratch()
+    try:
+        relational_ctx = SimpleNamespace(
+            shared_artifacts=RunScopedArtifactCache(), scratch=scratch
+        )
+        relational_rows = list(
+            _density_kernel(inputs, params, "population", relational_ctx)
+        )
+    finally:
+        scratch.close()
+
+    assert [r.feature_id for r in row_rows] == [r.feature_id for r in relational_rows]
+    assert any(r.value for r in row_rows), "fixture produced only zero densities"
+    for row, relational in zip(row_rows, relational_rows, strict=True):
+        assert row.value == relational.value, (
+            f"row and relational density differ for {row.feature_id}: "
+            f"{row.value!r} vs {relational.value!r}"
+        )
