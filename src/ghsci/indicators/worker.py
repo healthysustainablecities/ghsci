@@ -25,15 +25,20 @@ from uuid import uuid4
 
 from ghsci._hashing import canonical_digest
 from ghsci._params import validate_params
+from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import InputResolver
-from ghsci.indicators._result_writer import iter_persisted_rows
+from ghsci.indicators._result_writer import (
+    auto_columnar_batch,
+    iter_persisted_rows,
+    to_persisted_batch,
+)
 from ghsci.indicators._reuse_key import compute_reuse_key
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
-from ghsci.indicators.idl import IndicatorContext
+from ghsci.indicators.idl import IndicatorContext, IndicatorResultBatch
 from ghsci.indicators.registry import IndicatorRegistry
-from ghsci.performance import task_performance_phase
+from ghsci.performance import current_task_performance, task_performance_phase
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IndicatorResultSetId,
@@ -48,9 +53,10 @@ _log = logging.getLogger("ghsci.indicators.worker")
 class IndicatorWorker:
     """Single-indicator imperative shell.
 
-    The worker is stateless across invocations — one call resolves inputs, runs
-    the kernel, persists results. The planner + orchestrator own multi-indicator
-    scheduling.
+    Durable state is repository-owned. A worker may share immutable canonical
+    inputs and derived artifacts across the indicators of one orchestration
+    phase; both caches are run-scoped and are released by the orchestrator.
+    The planner + orchestrator own multi-indicator scheduling.
     """
 
     def __init__(
@@ -63,6 +69,7 @@ class IndicatorWorker:
         scratch_dir: Path,
         code_version: str = "v1",
         input_cache: Any | None = None,
+        artifact_cache: RunScopedArtifactCache | None = None,
     ) -> None:
         self._backend = project_backend
         self._project_id = project_id
@@ -76,6 +83,7 @@ class IndicatorWorker:
         # reuse-key digests share the same cache so each distinct digest runs
         # once per phase.
         self._input_cache = input_cache
+        self._artifact_cache = artifact_cache or RunScopedArtifactCache()
         self._resolver = InputResolver(
             project_backend, registry, input_cache=input_cache
         )
@@ -217,7 +225,21 @@ class IndicatorWorker:
             # test_parallel_dispatch_runs_independent_producers_concurrently
             # deadlocks on exactly that. Only the row *mapping* streams.
             with task_performance_phase("kernel"):
-                kernel_rows = list(kernel(ctx, kernel_inputs, params))
+                kernel_output = kernel(ctx, kernel_inputs, params)
+                kernel_rows: IndicatorResultBatch | list[Any]
+                output_mode: str
+                if isinstance(kernel_output, IndicatorResultBatch):
+                    kernel_rows = kernel_output
+                    output_mode = "columnar_explicit"
+                else:
+                    materialized = list(kernel_output)
+                    adapted = auto_columnar_batch(spec, materialized)
+                    kernel_rows = adapted or materialized
+                    output_mode = "columnar_adapted" if adapted else "rows"
+                recorder = current_task_performance()
+                if recorder is not None:
+                    recorder.increment(f"result_mode_{output_mode}")
+                    recorder.increment("result_row_count", len(kernel_rows))
             phase = "persist_results"
             # Audit trail: on the reuse-key path the persisted
             # input_fingerprint is the structural key, so record the detailed
@@ -236,6 +258,13 @@ class IndicatorWorker:
                         )
                     }
             with task_performance_phase("persist_results"):
+                if isinstance(kernel_rows, IndicatorResultBatch):
+                    return self._backend.indicator_result.write_batch_and_complete(
+                        rs.id,
+                        to_persisted_batch(spec, rs.id, kernel_rows),
+                        completed_at=datetime.now(UTC),
+                        lineage_json=completion_lineage,
+                    )
                 persisted_rows = iter_persisted_rows(spec, rs.id, kernel_rows)
                 return self._backend.indicator_result.write_results_and_complete(
                     rs.id,
@@ -303,6 +332,7 @@ class IndicatorWorker:
             network_mode=network_mode,
             work_dir=self._scratch_dir / spec.slug / "work",
             artifacts_dir=self._scratch_dir / spec.slug / "artifacts",
+            shared_artifacts=self._artifact_cache,
         )
 
 

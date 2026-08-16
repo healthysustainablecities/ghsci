@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -22,6 +23,7 @@ import shapely.geometry as sg
 import shapely.wkb
 from pydantic import ValidationError
 
+from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators.builtins.accessibility import (
     DESTINATION_CATEGORIES,
     DensityProducerParams,
@@ -1038,7 +1040,8 @@ def test_density_producers_share_one_single_pass(
     # nodes" rather than "one single-source call per distinct node". The
     # single-source spy stays: it is the interpolation fallback, and it firing
     # here would mean the prefetch missed a node it should have enumerated.
-    acc._DENSITY_PER_SAMPLE_CACHE.clear()
+    shared_artifacts = RunScopedArtifactCache()
+    kernel_ctx = SimpleNamespace(shared_artifacts=shared_artifacts)
     batch_calls: list[list[int]] = []
     single_calls = {"n": 0}
     orig_batch = acc._reachable_nodes_batch
@@ -1055,8 +1058,8 @@ def test_density_producers_share_one_single_pass(
     monkeypatch.setattr(acc, "_reachable_nodes_batch", _counting_batch)
     monkeypatch.setattr(acc, "_reachable_nodes", _counting_single)
 
-    pop_rows = list(_density_kernel(inputs, params, "population"))
-    int_rows = list(_density_kernel(inputs, params, "intersection"))
+    pop_rows = list(_density_kernel(inputs, params, "population", kernel_ctx))
+    int_rows = list(_density_kernel(inputs, params, "intersection", kernel_ctx))
 
     # One pass total, shared by both producers: a single batched search over the
     # 2 distinct snapped nodes — NOT once per sample point (3) per producer
@@ -1416,8 +1419,9 @@ def test_prepare_routing_shares_prep_but_privatizes_the_rx_graph(
     )
     inputs = {"network": [sentinel], "sample_points": [sp]}
 
-    first = _prepare_routing(inputs)
-    second = _prepare_routing(inputs)
+    shared_artifacts = RunScopedArtifactCache()
+    first = _prepare_routing(inputs, shared_artifacts)
+    second = _prepare_routing(inputs, shared_artifacts)
     assert first is not None and second is not None
 
     # Shared, immutable prep — one build served both.
@@ -1447,8 +1451,13 @@ def test_prepare_routing_rebuilds_for_a_different_sample_set(
     sp_a = _feat("sample_point", sg.Point(0, 0))
     sp_b = _feat("sample_point", sg.Point(200, 0))
 
-    prep_a = _prepare_routing({"network": [sentinel], "sample_points": [sp_a]})
-    prep_b = _prepare_routing({"network": [sentinel], "sample_points": [sp_b]})
+    shared_artifacts = RunScopedArtifactCache()
+    prep_a = _prepare_routing(
+        {"network": [sentinel], "sample_points": [sp_a]}, shared_artifacts
+    )
+    prep_b = _prepare_routing(
+        {"network": [sentinel], "sample_points": [sp_b]}, shared_artifacts
+    )
     assert prep_a is not None and prep_b is not None
     assert [sid for sid, _ in prep_a.sp_node_ids] == [sp_a.id]
     assert [sid for sid, _ in prep_b.sp_node_ids] == [sp_b.id]

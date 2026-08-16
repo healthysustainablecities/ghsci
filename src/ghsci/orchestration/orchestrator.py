@@ -685,9 +685,11 @@ class Orchestrator:
         # indicators resolve the same canonical projections (sample points
         # ×12, population ×18, containment edges per grouped input on the
         # Turin catalog); each shared projection is now queried once.
+        from ghsci.indicators._artifact_cache import RunScopedArtifactCache
         from ghsci.indicators._input_cache import RunScopedInputCache
 
         input_cache = RunScopedInputCache()
+        artifact_cache = RunScopedArtifactCache()
         worker = IndicatorWorker(
             project_backend=self._project,
             project_id=self._project_id,
@@ -696,6 +698,7 @@ class Orchestrator:
             scratch_dir=self._scratch_dir_or_raise(),
             code_version=self._code_version,
             input_cache=input_cache,
+            artifact_cache=artifact_cache,
         )
 
         try:
@@ -707,6 +710,7 @@ class Orchestrator:
             # report terminal status while the tile build still writes
             # serving assets against this backend.
             input_cache.clear()
+            artifact_cache.clear()
             self._join_pmtiles(pmtiles_thread)
         if indicators_failed:
             any_failed = True

@@ -1,0 +1,86 @@
+# Indicator Performance Architecture
+
+Status: **normative** for new or materially changed indicators.
+
+This document defines the common execution architecture for indicator performance. The objective is not to hand-tune every slug. The engine provides efficient defaults, indicator families expose reusable work once, and one catalog-wide benchmark automatically covers every registered indicator.
+
+The architecture follows the same principles used by modern analytical and geospatial systems: reduce data before Python, represent large data columnarly, vectorize homogeneous work, share immutable derived artifacts within a run, bound cache lifetime, and measure the complete production path.
+
+## Performance tiers
+
+Use the earliest tier that can solve the operation:
+
+1. **Storage pushdown.** Filters, projections, joins, counts, and grouped aggregates execute in DuckDB against only required columns. Do not load geometries or result rows merely to count them.
+2. **Run-scoped shared artifacts.** Expensive derived structures used by sibling indicators—spatial indexes, routing graphs, node tables, factorisations, transformed geometries, or shared family outputs—are computed once through `RunScopedArtifactCache`.
+3. **Vectorized kernels.** Homogeneous arrays use NumPy, Arrow, Shapely ufuncs/STRtree, SciPy spatial indexes, or native graph batches. Python loops remain acceptable only over small groups or genuinely irregular control flow.
+4. **Columnar result transport.** Large homogeneous numeric/integer results use `IndicatorResultBatch`; the worker validates ranges as arrays and the repository performs `INSERT ... SELECT` from Arrow. Existing row kernels are automatically adapted when their output is large and uniform.
+
+This is a decision order, not a requirement to use every tier. A scalar regional aggregate should normally finish in storage or return one row; a million-cell numeric indicator should normally use pushdown plus a columnar batch.
+
+## Shared artifact contract
+
+`RunScopedArtifactCache` is the only cache for derived indicator work and immutable artifact decodes used by indicator execution. Canonical repository reads use `RunScopedInputCache` instead.
+
+- The orchestrator creates one artifact cache per indicator phase and clears it deterministically when the phase ends.
+- Keys identify all inputs and parameters that affect the value. A content digest is preferred; identity of an immutable canonical input is valid only within the same run-scoped cache.
+- A namespace names the reusable computation family, not an indicator slug.
+- Per-key single-flight locking prevents sibling tasks from computing the same cold artifact concurrently.
+- Exceptions are never cached.
+- Retention is bounded. No module-global or process-lifetime data cache is allowed.
+- Values are shared by reference and must be immutable. A consumer that needs mutation makes a private copy.
+
+The cache records hit, miss, wait, and compute telemetry automatically. This makes duplicated family work visible without indicator-specific instrumentation.
+
+## Kernel and result contract
+
+The authoring surface supports two output shapes:
+
+| Shape | Use it for | Engine behavior |
+|---|---|---|
+| `Iterable[IndicatorResultRow]` | small, sparse, nullable, text/JSON, or heterogeneous results | streamed row validation and batched repository writes |
+| `IndicatorResultBatch` | large, dense, homogeneous numeric/integer results | vectorized validation and Arrow/DuckDB persistence |
+
+The worker may adapt a sufficiently large uniform row result to the columnar path. Performance-critical kernels should return `IndicatorResultBatch` directly so they also avoid allocating one Pydantic object per feature.
+
+Result transport is an execution detail. Both paths preserve the same durable schema, feature-ID validation, range flags, lineage, transactionality, and result-set lifecycle.
+
+## Geospatial rules
+
+- Reproject once per reusable dataset, not once per feature or indicator.
+- Build a spatial index once per shared geometry set and use bulk predicates or indexed queries.
+- Avoid materializing a full routing graph for topology-only indicators; load node tables when edges and weights are irrelevant.
+- Run graph searches for unique sources in native batches, then fan results back to features.
+- Partition unions and overlays by connected component, tile, or spatial bin when this preserves semantics; never create an unbounded all-to-all intermediate.
+- Keep geometry as WKB/Arrow until geometry operations are required, and project only required columns.
+- Preserve exact boundary predicates and prove parity when replacing a spatial algorithm.
+
+## Automatic qualification
+
+Performance is evaluated at two levels:
+
+1. **Execution-class tests** validate shared primitives: single-flight and bounded cache behavior, columnar validation/persistence, transaction rollback, vectorized range handling, and row-path parity. A fix here benefits every indicator in the class.
+2. **Catalog-wide end-to-end benchmark** (`tests/perf/test_indicator_benchmarks.py`) parametrizes over the registry in dependency order. Adding an indicator automatically adds a production-path measurement; no per-slug benchmark file is required.
+
+Benchmark metadata includes category, computation kind, result grain, value type, result rows, dataset scale, and optional peak memory. Runtime telemetry adds result transport mode, row count, shared-artifact hits/misses, phase timings, SQL statement count, and RSS samples. Regressions should be grouped first by execution class and phase; inspect an individual slug only when it is an outlier after shared causes are excluded.
+
+Synthetic benchmarks must represent scale classes (small, medium, city-scale) and preserve input shape, selectivity, and cardinality. Timing a tiny geometry or a warm duplicate-run lookup is not evidence for city-scale performance.
+
+## Review checklist
+
+- Can the computation be pushed into a projection or grouped query?
+- Is a sibling indicator deriving the same structure or family output?
+- Is the cache run-scoped, bounded, single-flight, correctly keyed, and immutable?
+- Does the kernel avoid per-row Pydantic/geospatial object construction at large cardinality?
+- Are spatial and graph operations bulk/indexed and intermediates bounded?
+- Does the output use the appropriate row or columnar path?
+- Do parity tests cover values, nulls, quality flags, boundaries, and duplicates?
+- Does the catalog-wide benchmark and task telemetry expose its workload class without custom instrumentation?
+
+## Prohibited patterns
+
+- Module-global data caches or caches whose lifetime is the server process.
+- Re-reading or rebuilding the same artifact independently in sibling indicators.
+- `iterrows`, row-wise geometry transforms, or one SQL statement per result at city scale.
+- Full graph construction for a node-only statistic.
+- Unbounded Cartesian spatial joins, unions, or Python result-object lists when a columnar path applies.
+- Raising a memory ceiling as the primary performance fix. Limits remain a safety backstop; algorithms and representations must fit below them with operational headroom.

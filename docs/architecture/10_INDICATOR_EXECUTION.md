@@ -91,7 +91,15 @@ The `input_fingerprint` automatically captures relationship state because the re
 3. **Build the `IndicatorContext`** (see "Context shape" below).
 4. **Open the result set**: insert one row in `indicator_result_set` with `status='running'`, the planned `input_fingerprint`, the resolved `parameters_json`, the `config_snapshot_id`, the `code_version`, and a `lineage_json` blob recording the resolved inputs.
 5. **Invoke the kernel**: `kernel(ctx, inputs, params) → Iterable[IndicatorResultRow]`.
-6. **Write result rows** through `IndicatorResultRepository.write_indicator_results(result_set_id, rows)`. The repository selects the correct value column (`value_numeric` / `value_text` / `value_json`) based on the indicator's declared `value_type` (see the value-column-union invariant in `06_CANONICAL_DATA_MODEL.md`) and validates every `feature_id` against `curated.feature` (app-layer FK).
+6. **Write results** through the repository's row or columnar path. Small, sparse,
+   nullable, or heterogeneous outputs use `IndicatorResultRow`; large homogeneous
+   numeric/integer outputs use `IndicatorResultBatch` and Arrow-backed
+   `INSERT ... SELECT`. The worker automatically adapts large uniform row output
+   where possible. Both paths enforce the value-column-union invariant in
+   `06_CANONICAL_DATA_MODEL.md`, validate every `feature_id` against
+   `curated.feature` (app-layer FK), and commit atomically. The normative
+   selection and performance rules are in
+   [`24_INDICATOR_PERFORMANCE.md`](24_INDICATOR_PERFORMANCE.md).
 7. **Close the result set** via `IndicatorResultRepository.complete_result_set(...)`: update to `status='succeeded'`, record `completed_at`, and (if applicable) mark superseded prior result sets as `stale`.
 8. **Optionally trigger materializers** declared in `materializations_json`. V1 is lazy-on-request only — see "Materialization" below.
 
@@ -127,14 +135,21 @@ Where:
 
 - `inputs` is a typed object with one attribute per `input_alias` declared by the decorator. Each attribute has a stable shape per `input_kind`: - `feature` → an iterable / DataFrame / GeoDataFrame of feature rows with `feature_id`, `geometry`, and metadata. - `observation` → an iterable / DataFrame of observation rows with `feature_id`, value, unit, `valid_at`, lineage. - `indicator_result` → an iterable / DataFrame of upstream result rows keyed by `feature_id`. - `asset` → a `FileAssetHandle` (path, format, CRS metadata) — read-only. - `parameter` → the resolved parameter value.
 - `params` carries the resolved, validated parameters (decorator defaults merged with config and caller overrides).
-- `IndicatorResultRow` is a typed tuple: `(feature_id, value, quality_flag, confidence, lineage)`. Value is single-typed; the worker assigns it to the correct `indicator_result` value column.
+- `IndicatorResultRow` is the typed sparse/heterogeneous shape:
+  `(feature_id, value, quality_flag, confidence, lineage)`.
+- `IndicatorResultBatch` is the typed dense numeric/integer shape: aligned
+  feature-ID and value arrays plus shared quality, confidence, and lineage.
+  The worker assigns either shape to the same durable `indicator_result` value
+  columns.
 
 Kernel rules:
 
 - **No canonical I/O.** The kernel must not import `duckdb` for project DB reads or writes, must not call repository ports, must not read or write `curated.*` or `serving.*`, and must not register file assets. Anything durable is the worker's job.
 - **No file system writes outside `ctx.work_dir` / `ctx.artifacts_dir`.** Scratch files are allowed; anything else is a bug.
 - **Pure-ish.** Determinism is expected (same inputs + same params → same result rows). Non-determinism (random sampling, tie-breaking) must be parameterized so the planner's fingerprint captures it.
-- **Stream-friendly.** The return type is `Iterable[IndicatorResultRow]`, so large results can be yielded incrementally; the worker batches into the bulk-write repository call.
+- **Scale-appropriate.** Kernels return `Iterable[IndicatorResultRow]` for
+  sparse or heterogeneous data and `IndicatorResultBatch` for large homogeneous
+  numeric/integer data. See `24_INDICATOR_PERFORMANCE.md`.
 - **No cross-indicator imports.** A derived/composite indicator declares its upstream via `IndicatorResultInput`, never via `import` of another indicator module's kernel.
 
 This contract is what makes indicator code portable across DuckDB and a later PostgreSQL backend without rewriting kernels: the kernel never sees a backend.

@@ -33,6 +33,9 @@ This directory defines the target architecture for GHSCI's canonical spatial dat
 23. `23_VECTORIZED_LOADER_ARCHITECTURE.md` - normative 2026 architecture for
     predicate-pushed, vectorized, bounded-Arrow vector loaders and their parity,
     memory, telemetry, and deployment gates.
+24. `24_INDICATOR_PERFORMANCE.md` - normative shared performance architecture
+    for storage pushdown, run-scoped derived artifacts, vectorized kernels,
+    columnar results, telemetry, and catalog-wide qualification.
 
 ## Target system
 
@@ -92,6 +95,7 @@ flowchart TD
 | `21_MULTI_USER.md` | Multi-user authentication, authorization, project isolation, admin operations, lifecycle and single-worker envelope |
 | `22_PRODUCTION_READINESS.md` | Controlled-pilot and resilient-production release gates, threat model, invariants, operational evidence and phase sequence |
 | `23_VECTORIZED_LOADER_ARCHITECTURE.md` | Required architecture and review checklist for new or materially changed vector loaders |
+| `24_INDICATOR_PERFORMANCE.md` | Required execution tiers, shared-artifact contract, result transport, geospatial rules, and automatic performance qualification for indicators |
 
 ## Design decisions already fixed
 
