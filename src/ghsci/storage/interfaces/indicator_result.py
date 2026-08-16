@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -84,6 +85,21 @@ class IndicatorResultRow(BaseModel):
         return self
 
 
+@dataclass(frozen=True)
+class IndicatorResultBatch:
+    """Validated columnar storage shape for one uniform result batch."""
+
+    result_set_id: IndicatorResultSetId
+    feature_ids: Sequence[Any]
+    values: Any
+    value_type: ValueType
+    unit: str | None
+    quality_flags: QualityFlag | Sequence[QualityFlag]
+    confidence: float | None
+    lineage_json: dict[str, Any]
+    computed_at: datetime
+
+
 class IndicatorResultRepository(Protocol):
     """Result-set lifecycle + bulk write of result rows."""
 
@@ -138,6 +154,16 @@ class IndicatorResultRepository(Protocol):
         so a completion failure cannot leave partially written rows attached to a
         failed result_set.
         """
+
+    def write_batch_and_complete(
+        self,
+        result_set_id: IndicatorResultSetId,
+        batch: IndicatorResultBatch,
+        *,
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        """Atomically persist a columnar batch and complete its result set."""
 
     def complete_result_set(
         self,
@@ -318,6 +344,7 @@ class IndicatorResultRepository(Protocol):
 
 
 __all__ = [
+    "IndicatorResultBatch",
     "IndicatorResultRepository",
     "IndicatorResultRow",
     "IndicatorResultSetRow",

@@ -48,6 +48,7 @@ from ghsci.storage.interfaces.indicator_catalog import (
     IndicatorInputRow,
 )
 from ghsci.storage.interfaces.indicator_result import (
+    IndicatorResultBatch,
     IndicatorResultRow,
 )
 from ghsci.storage.interfaces.report import (
@@ -397,6 +398,33 @@ def test_write_results_and_complete(project_backend: Any) -> None:
         rs.id, status="succeeded", completed_at=datetime.now(UTC)
     )
     assert completed.status == "succeeded"
+
+
+@pytest.mark.contract
+def test_write_columnar_batch_and_complete(project_backend: Any) -> None:
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = _open_set(project_backend, mode="walking", fp="columnar")
+    completed = project_backend.indicator_result.write_batch_and_complete(
+        rs.id,
+        IndicatorResultBatch(
+            result_set_id=rs.id,
+            feature_ids=[feat_id],
+            values=[42.0],
+            value_type="numeric",
+            unit="count",
+            quality_flags="ok",
+            confidence=None,
+            lineage_json={"execution": "columnar"},
+            computed_at=datetime.now(UTC),
+        ),
+        completed_at=datetime.now(UTC),
+    )
+    assert completed.status == "succeeded"
+    rows = project_backend.indicator_result.list_results(rs.id)
+    assert len(rows) == 1
+    assert rows[0].value_numeric == 42.0
+    assert rows[0].lineage_json == {"execution": "columnar"}
 
 
 @pytest.mark.contract

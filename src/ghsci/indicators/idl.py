@@ -9,11 +9,15 @@ hand-written JSON Schema is forbidden.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
+from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
@@ -309,6 +313,15 @@ class IndicatorContext(BaseModel):
     walk/bike/car results coexist; kernels are mode-blind by contract."""
     work_dir: Path
     artifacts_dir: Path
+    shared_artifacts: SkipJsonSchema[RunScopedArtifactCache | None] = Field(
+        default=None,
+        exclude=True,
+    )
+    """Immutable derived artifacts shared by sibling kernels in this phase.
+
+    This is an execution primitive, not a repository port. Direct kernel unit
+    calls may leave it ``None``.
+    """
 
 
 # ---- Kernel-yielded result row --------------------------------------
@@ -353,6 +366,34 @@ class IndicatorResultRow(BaseModel):
         return self
 
 
+@dataclass(frozen=True)
+class IndicatorResultBatch:
+    """Columnar kernel output for high-cardinality, uniform-quality results.
+
+    This execution transport avoids constructing one Pydantic object per
+    feature. The worker still applies the indicator's value-type and range
+    contract, and storage validates feature integrity atomically. Rows with
+    heterogeneous quality/lineage remain on ``IndicatorResultRow``; kernels
+    may split those into separate future batches rather than weakening this
+    fast path's simple invariant.
+    """
+
+    feature_ids: Sequence[Any]
+    values: Sequence[Any]
+    quality_flag: QualityFlag = "ok"
+    confidence: float | None = None
+    lineage_json: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        if len(self.feature_ids) != len(self.values):
+            raise ValueError("feature_ids and values must have identical lengths")
+        if self.quality_flag == "null":
+            raise ValueError("columnar batches do not encode null values")
+
+    def __len__(self) -> int:
+        return len(self.feature_ids)
+
+
 # Kernel-yielded result rows must be distinguishable from the
 # storage-shape ``IndicatorResultRow``. Kernel code imports from
 # ``ghsci.indicators``; storage code imports from
@@ -387,6 +428,7 @@ __all__ = [
     "FeatureInput",
     "IndicatorContext",
     "IndicatorResultInput",
+    "IndicatorResultBatch",
     "IndicatorResultRow",
     "InputBase",
     "ObservationInput",
