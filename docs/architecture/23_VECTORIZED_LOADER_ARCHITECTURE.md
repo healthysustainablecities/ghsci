@@ -128,6 +128,9 @@ The working-set target is `O(batch + index + required numeric arrays)`, not
   engine boundary.
 - Hex WKB is forbidden on high-volume paths: it doubles payload bytes and adds
   per-row string objects and conversions.
+- A columnar batch has one explicit geometry encoding. Mixed ``str | bytes``
+  containers and first-row encoding inference are forbidden; validate the
+  binary-WKB invariant at the batch boundary.
 - Reproject a complete Shapely/GeoArrow coordinate array through one cached
   pyproj transformer. Never call reprojection once per feature.
 - Repair validity once, immediately before the first operation that requires
@@ -161,8 +164,10 @@ Apply analysis-area, topology, containment, nodata, and policy thresholds before
 - JSON encoding;
 - relationship creation.
 
-If the generic runner filter remains as a backstop, mark an exact early filter
-as already applied and prove idempotence against the generic filter.
+If the generic runner filter remains as a backstop, record the exact versioned
+identity of every early-applied policy. The runner may skip only identities it
+recognizes exactly; changed or unknown future filters must still run. Prove
+idempotence and changed-policy behavior against the generic filter.
 
 ### 2.7 Keep attributes typed until staging
 
@@ -177,6 +182,9 @@ representation.
 - Register one Arrow relation and use SQL joins/grouping for duplicate and
   existing-row checks; do not issue thousands of `IN (...)` queries.
 - Validate foreign keys and invariants as relational operations.
+- Reconcile existing rows through set-wise SQL and bounded result windows;
+  never materialize city-scale geometry/JSON rows in `fetchall()` or a Python
+  dictionary.
 - Keep UUID generation set-wise where identity semantics permit it.
 - Stage batches inside one transaction. Retire the previous generation and
   publish the new generation only when all batches and relationships succeed.

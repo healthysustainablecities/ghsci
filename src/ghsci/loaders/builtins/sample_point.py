@@ -72,7 +72,11 @@ from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._upstreams import decode_wkb_hex
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
+from ghsci.loaders.filters import (
+    FeatureFilter,
+    ThresholdFilter,
+    preapplied_filter_identities,
+)
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -85,6 +89,22 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 
 _LOG = logging.getLogger("ghsci.loaders.sample_point")
+
+
+def _endpoint_coordinate_arrays(nodes_xy: Any, u: Any, v: Any) -> tuple[Any, Any, Any]:
+    """Return aligned endpoint coordinates and a positional validity mask.
+
+    Endpoint labels repeat across ordinary street edges. Convert each pandas
+    validity Series to an array before combining so label alignment cannot
+    expand the result through a duplicate-index join.
+    """
+    u_xy = nodes_xy.reindex(u)
+    v_xy = nodes_xy.reindex(v)
+    return (
+        u_xy.to_numpy(),
+        v_xy.to_numpy(),
+        u_xy.notna().all(axis=1).to_numpy() & v_xy.notna().all(axis=1).to_numpy(),
+    )
 
 
 class _SamplePointAttributes(Sequence[dict[str, Any]]):
@@ -529,16 +549,14 @@ class SamplePointLoader:
         # Endpoint arc-length measures per edge (legacy ``_endpoint_measures``:
         # missing node coordinates fall back to (0, length), geometry assumed
         # u->v in that rare defensive case).
-        u_xy = nodes_xy.reindex(u_e)
-        v_xy = nodes_xy.reindex(v_e)
-        have_uv = (u_xy.notna().all(axis=1) & v_xy.notna().all(axis=1)).to_numpy()
         # Points built only for the endpoints actually used, from x/y; the
         # canonical node table carries no geometry column by design.
         u_pts = np.full(len(u_e), None, dtype=object)
         v_pts = np.full(len(v_e), None, dtype=object)
+        u_values, v_values, have_uv = _endpoint_coordinate_arrays(nodes_xy, u_e, v_e)
         if have_uv.any():
-            u_pts[have_uv] = sh.points(u_xy.to_numpy()[have_uv])
-            v_pts[have_uv] = sh.points(v_xy.to_numpy()[have_uv])
+            u_pts[have_uv] = sh.points(u_values[have_uv])
+            v_pts[have_uv] = sh.points(v_values[have_uv])
         llp_u = np.zeros(len(geoms))
         llp_v = lengths.copy()
         if have_uv.any():
@@ -692,7 +710,7 @@ class SamplePointLoader:
         # geometry payload and creates one large Python string per point.
         wkbs = sh.to_wkb(pts[kept], hex=False)
         col_ids: list[Any] = []
-        col_wkb: list[str | bytes] = []
+        col_wkb: list[bytes] = []
         col_ref: list[str] = []
         rel_parent: list[Any] = []
         rel_child: list[int] = []
@@ -714,7 +732,7 @@ class SamplePointLoader:
                 rel_child.append(j)
         features_col = ColumnarFeatures(
             ids=col_ids,
-            geometry_wkb_hex=col_wkb,
+            geometry_wkb=col_wkb,
             source_record_ref=col_ref,
             attributes_json=_SamplePointAttributes(
                 kept=kept,
@@ -755,7 +773,9 @@ class SamplePointLoader:
                 }
             },
             materialize_applied_rows=False,
-            filters_applied=True,
+            preapplied_filter_identities=preapplied_filter_identities(
+                self.build_filters(ctx.params)
+            ),
         )
 
     def _emit_grid_origins(

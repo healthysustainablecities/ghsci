@@ -344,14 +344,12 @@ def conflate(
         edges: dict[int, list[tuple[int, str, float]]] = {}
         max_candidate_m = cat.dedup_distance_m if is_pt else containment_cap_m
         candidate_pairs = _candidate_pairs(ordered, max_candidate_m)
-        candidate_distances: dict[tuple[int, int], float] = {}
         for i_raw, j_raw in candidate_pairs:
             i, j = int(i_raw), int(j_raw)
             ri, rj = ordered[i][1], ordered[j][1]
             d = _haversine_m(
                 ri.centroid_lon, ri.centroid_lat, rj.centroid_lon, rj.centroid_lat
             )
-            candidate_distances[(i, j)] = d
             mixed_shape = (ri.element_type in ("way", "relation")) != (
                 rj.element_type in ("way", "relation")
             )
@@ -412,7 +410,13 @@ def conflate(
             if i not in survivor_set or j not in survivor_set:
                 continue
             ri, rj = ordered[i][1], ordered[j][1]
-            d = candidate_distances[(i, j)]
+            # Keep no Python tuple-keyed distance cache: dense urban candidate
+            # sets can contain millions of pairs. Exact distance is cheap to
+            # recompute for the much smaller survivor subset and keeps working
+            # memory in NumPy's compact pair array.
+            d = _haversine_m(
+                ri.centroid_lon, ri.centroid_lat, rj.centroid_lon, rj.centroid_lat
+            )
             if d <= cat.dedup_distance_m and _possible_duplicate(
                 ri, rj, is_pt_category=is_pt
             ):

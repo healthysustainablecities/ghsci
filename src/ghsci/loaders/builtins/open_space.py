@@ -44,6 +44,7 @@ import logging
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -74,6 +75,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 
 _DEFINITION = osdef.LEGACY
 _LOG = logging.getLogger("ghsci.loaders.open_space")
+_GEOMETRY_BATCH_ROWS = 50_000
 
 
 # ---------------------------------------------------------------------
@@ -571,25 +573,39 @@ class OpenSpaceLoader:
 
         metric_crs = resolve_metric_crs(region_4326, params.metric_crs)
 
-        # Read only polygons that can participate as an inclusion or exclusion,
-        # then cross the Python/PROJ boundary once for the complete coordinate
-        # buffer instead of once per geometry.
-        source_polys = list(
+        # Decode and reproject in bounded vector batches. This retains the one
+        # metric geometry collection needed by the downstream spatial indexes,
+        # but never holds complete 4326 and metric collections simultaneously.
+        source_iter = iter(
             self._read_osm_polygons(parquet_path=osm_parquet, aoi_polygon=region_4326)
         )
-        mark("source_scan_decode")
-        metric_geoms = reproject_many(
-            [row[3] for row in source_polys],
-            src_crs="EPSG:4326",
-            dst_crs=metric_crs,
-        )
-        mark("reproject")
-        all_polys = [
-            (etype, eid, tags, geom)
-            for (etype, eid, tags, _), geom in zip(
-                source_polys, metric_geoms, strict=True
+        all_polys: list[tuple[str, str, dict[str, str], BaseGeometry]] = []
+        source_count = 0
+        source_seconds = 0.0
+        reproject_seconds = 0.0
+        while True:
+            stage_started = time.perf_counter()
+            source_batch = list(islice(source_iter, _GEOMETRY_BATCH_ROWS))
+            source_seconds += time.perf_counter() - stage_started
+            if not source_batch:
+                break
+            source_count += len(source_batch)
+            stage_started = time.perf_counter()
+            metric_geoms = reproject_many(
+                [row[3] for row in source_batch],
+                src_crs="EPSG:4326",
+                dst_crs=metric_crs,
             )
-        ]
+            reproject_seconds += time.perf_counter() - stage_started
+            all_polys.extend(
+                (etype, eid, tags, geom)
+                for (etype, eid, tags, _), geom in zip(
+                    source_batch, metric_geoms, strict=True
+                )
+            )
+        stages["source_scan_decode"] = round(source_seconds, 6)
+        stages["reproject"] = round(reproject_seconds, 6)
+        started = time.perf_counter()
 
         spaces = self._build_open_spaces(all_polys, _DEFINITION)
         mark("inclusion_exclusion")
@@ -646,7 +662,7 @@ class OpenSpaceLoader:
                     "pipeline": "open_space_vectorized_v2",
                     "stages_seconds": stages,
                     "counts": {
-                        "source_polygons": len(source_polys),
+                        "source_polygons": source_count,
                         "candidates": len(spaces),
                         "features": len(features),
                     },

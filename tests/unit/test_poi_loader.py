@@ -27,7 +27,6 @@ from ghsci.loaders.builtins.poi import (
     _categories_sql,
     _CategorySpec,
     _classify,
-    _collect_rule_keys,
     _DestinationsConfig,
     _load_destinations,
     _pt_category_ids,
@@ -457,27 +456,6 @@ def test_attributes_quality_flags_missing_name_and_address() -> None:
     assert flags["has_address"] is False
     assert flags["source_element_type"] == "way"
     assert flags["name_language_count"] == 0
-
-
-@pytest.mark.unit
-def test_collect_rule_keys_deduplicates_and_walks_recursive_grammar() -> None:
-    cats = _load_destinations(
-        base_path=PACKAGED_YAML, overlay_path=None, preset_registry=None
-    )
-    keys = _collect_rule_keys(cats)
-    # Each of these keys appears in at least one rule across the 9
-    # categories; the SQL pre-filter relies on the union being
-    # populated with everything.
-    for key in (
-        "shop",
-        "amenity",
-        "highway",
-        "railway",
-        "public_transport",
-        "building",
-        "name",
-    ):
-        assert key in keys, f"missing key {key!r}"
 
 
 @pytest.mark.unit

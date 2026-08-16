@@ -15,12 +15,22 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pytest
+
 from ghsci.loaders.builtins.sample_point import (
     SamplePointLoader,
     SamplePointLoaderParams,
 )
-from ghsci.loaders.columnar import ColumnarCuratedBatch
+from ghsci.loaders.columnar import (
+    ColumnarCuratedBatch,
+    ColumnarFeatures,
+    ColumnarRelationships,
+)
+from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.storage.errors import CycleDetectedError
 from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from tests._support.duckdb_backend import duckdb_backend
 from tests.contract.test_sample_point_loader_contract import (
     _make_grid_upstream,
@@ -31,7 +41,11 @@ from tests.contract.test_sample_point_loader_contract import (
 
 
 def _run(
-    tmp_path: Path, sub: str, columnar: bool, reapply: bool = False
+    tmp_path: Path,
+    sub: str,
+    columnar: bool,
+    reapply: bool = False,
+    change_first: bool = False,
 ) -> tuple[Any, Any, dict[str, Any]]:
     from uuid import uuid4 as _uuid4
 
@@ -61,6 +75,12 @@ def _run(
         applied = backend.apply_curated_write_batch(batch)
         extra: dict[str, Any] = {"applied": applied}
         if reapply:
+            extra["ids_before"] = {
+                row.source_record_ref: str(row.id)
+                for row in backend.feature.list_current_features(
+                    feature_type_slug="sample_point"
+                )
+            }
             extra["digest1"] = backend.feature.digest_current_features(
                 feature_type_slug="sample_point"
             )
@@ -69,6 +89,12 @@ def _run(
                 if columnar
                 else (loader.derive(ctx, upstreams))
             )
+            if change_first:
+                assert isinstance(batch2, ColumnarCuratedBatch)
+                attributes = [dict(value) for value in batch2.features.attributes_json]
+                attributes[0]["contract_change"] = True
+                batch2.features.attributes_json = attributes
+                extra["changed_ref"] = batch2.features.source_record_ref[0]
             extra["applied2"] = backend.apply_curated_write_batch(batch2)
             extra["digest2"] = backend.feature.digest_current_features(
                 feature_type_slug="sample_point"
@@ -173,6 +199,97 @@ def test_feature_apply_streams_multiple_arrow_batches(
     from ghsci.storage.duckdb import columnar_apply
 
     monkeypatch.setattr(columnar_apply, "_ARROW_WRITE_BATCH_ROWS", 5)
-    rows, _digest, extra = _run(tmp_path, "streamed", columnar=True)
+    rows, _digest, extra = _run(tmp_path, "streamed", columnar=True, reapply=True)
     assert len(rows) == 16
     assert len(extra["rels"]) == 16
+    assert extra["digest1"] == extra["digest2"]
+
+
+def test_columnar_changed_reapply_replaces_only_changed_identity(
+    tmp_path: Path,
+) -> None:
+    rows, _digest, extra = _run(
+        tmp_path,
+        "changed",
+        columnar=True,
+        reapply=True,
+        change_first=True,
+    )
+    ids_after = {row.source_record_ref: str(row.id) for row in rows}
+    changed_ref = extra["changed_ref"]
+
+    assert ids_after[changed_ref] != extra["ids_before"][changed_ref]
+    assert {
+        ref: feature_id for ref, feature_id in ids_after.items() if ref != changed_ref
+    } == {
+        ref: feature_id
+        for ref, feature_id in extra["ids_before"].items()
+        if ref != changed_ref
+    }
+
+
+def test_columnar_relationship_cycle_check_stays_set_based(tmp_path: Path) -> None:
+    """The rare existing-parent fallback rejects a cycle without graph fetchall."""
+    import numpy as np
+    import shapely
+
+    from ghsci.storage.ids import FeatureId, ProjectId
+
+    with duckdb_backend(tmp_path / "cycle") as b:
+        backend = b.open_project_backend(ProjectId(uuid4()))
+        feature_type, source = _seed_sample_point_feature_type_and_source(backend)
+        run_id = IngestionRunId(uuid4())
+        valid_from = datetime.now(UTC)
+        a_id, b_id = FeatureId(uuid4()), FeatureId(uuid4())
+        point_wkb = bytes(shapely.to_wkb(shapely.Point(0, 0), hex=False))
+        point_hex = point_wkb.hex().upper()
+        backend.apply_curated_write_batch(
+            CuratedWriteBatch(
+                features=[
+                    FeatureWrite(
+                        id=feature_id,
+                        feature_type_id=feature_type.id,
+                        type_slug="sample_point",
+                        source_id=source.id,
+                        ingestion_run_id=run_id,
+                        geometry_wkb_hex=point_hex,
+                        source_record_ref=ref,
+                        attributes_json={},
+                        valid_from=valid_from,
+                    )
+                    for feature_id, ref in ((a_id, "a"), (b_id, "b"))
+                ],
+                relationships=[
+                    RelationshipWrite(
+                        parent_feature_id=a_id,
+                        child_feature_id=b_id,
+                        relationship_kind="spatial_containment",
+                        derived_from_ingestion_run_id=run_id,
+                        valid_from=valid_from,
+                    )
+                ],
+            )
+        )
+        cycle = ColumnarCuratedBatch(
+            features=ColumnarFeatures(
+                ids=[a_id],
+                geometry_wkb=[point_wkb],
+                source_record_ref=["a"],
+                attributes_json=[{}],
+                feature_type_id=feature_type.id,
+                type_slug="sample_point",
+                source_id=source.id,
+                ingestion_run_id=run_id,
+                valid_from=valid_from,
+            ),
+            relationships=ColumnarRelationships(
+                parent_ids=[b_id],
+                child_idx=np.asarray([0], dtype=np.int64),
+                relationship_kind="spatial_containment",
+                derived_from_ingestion_run_id=run_id,
+                valid_from=valid_from,
+            ),
+        )
+
+        with pytest.raises(CycleDetectedError):
+            backend.apply_curated_write_batch(cycle)

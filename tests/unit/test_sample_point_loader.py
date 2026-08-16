@@ -12,6 +12,8 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import networkx as nx
+import numpy as np
+import pandas as pd
 import pytest
 import shapely.geometry as sg
 import shapely.wkb
@@ -20,6 +22,7 @@ from pydantic import ValidationError
 from ghsci.loaders.builtins.sample_point import (
     SamplePointLoader,
     SamplePointLoaderParams,
+    _endpoint_coordinate_arrays,
 )
 from ghsci.loaders.filters import apply_filters
 from ghsci.loaders.result import LoaderRunResult
@@ -68,6 +71,21 @@ def test_params_require_grid_crs_explicitly() -> None:
 # ---------------------------------------------------------------------
 # Walk-edge logic (pure-Python; no graph needed).
 # ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_endpoint_lookup_is_positional_with_repeated_street_nodes() -> None:
+    """Pandas must not align the repeated u/v endpoint labels as a join."""
+    nodes = pd.DataFrame(
+        {"osmid": [0, 1, 2], "x": [0.0, 1.0, 2.0], "y": [0.0, 0.0, 0.0]}
+    ).set_index("osmid")
+    u = np.asarray([0, 0, 1, 1])
+    v = np.asarray([1, 2, 0, 2])
+
+    u_values, v_values, valid = _endpoint_coordinate_arrays(nodes, u, v)
+
+    assert u_values.shape == v_values.shape == (4, 2)
+    assert valid.tolist() == [True, True, True, True]
 
 
 @pytest.mark.unit
