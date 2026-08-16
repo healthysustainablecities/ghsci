@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-migrations
+.PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-perf-certify test-perf-certify-compare test-migrations
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline
 .PHONY: build dev run stop mail-dev migration-checksums dump-openapi generate-api test-web-e2e check-api-port
 .PHONY: network-deployment-preflight network-recovery-drill network-deployment-gate
@@ -111,6 +111,23 @@ test-perf-memory:
 #   make test-perf-compare A=reports/benchmarks/20260101.json B=reports/benchmarks/20260201.json
 test-perf-compare:
 	$(PY) -m pytest_benchmark compare $(A) $(B)
+
+# Production-shaped execution-class certification.  The fixture is reusable so
+# BASELINE and CANDIDATE must run against identical canonical UUIDs and rows.
+# Start small locally; CI/scheduled certification sets CERT_SCALE=melbourne.
+CERT_SCALE ?= small
+CERT_DIR ?= reports/certification
+CERT_FIXTURE ?= $(CERT_DIR)/$(CERT_SCALE).duckdb
+CERT_OUTPUT ?= $(CERT_DIR)/$(CERT_SCALE)-$(shell git rev-parse --short HEAD).json
+CERT_TRIALS ?= 3
+
+test-perf-certify:
+	@mkdir -p $(CERT_DIR)
+	@test -f $(CERT_FIXTURE) || $(PY) -m tests.perf.certify_indicator_execution prepare --scale $(CERT_SCALE) --fixture $(CERT_FIXTURE)
+	$(PY) -m tests.perf.certify_indicator_execution run --fixture $(CERT_FIXTURE) --output $(CERT_OUTPUT) --trials $(CERT_TRIALS)
+
+test-perf-certify-compare:
+	$(PY) -m tests.perf.certify_indicator_execution compare $(BASELINE) $(CANDIDATE)
 
 # Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
 # invariants suite. Acceptance gate for M3.

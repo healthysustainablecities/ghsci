@@ -19,6 +19,66 @@ benchmark captures:
 - Dataset dimensions (grid_cells, sample_points)
 - Spec metadata (category, computation_kind, result_grain, value_type)
 
+The catalog sweep is intentionally a broad smoke benchmark. Quantitative
+acceptance of a shared execution-path optimization uses the separate
+production-shaped certification harness described below; a tiny synthetic
+catalog run is not city-scale evidence.
+
+## Execution-class certification
+
+`tests/perf/certify_indicator_execution.py` measures a physical execution
+class against one immutable DuckDB fixture. It currently certifies the
+sample-point to grid-cell mean class represented by `local_walkability`, which
+also covers the other twelve generated grid rollups.
+
+Unlike the catalog sweep, certification:
+
+- creates 1.38 million sample points for the `melbourne` scale using set-based
+  SQL rather than slow Python row construction;
+- clones the same fixture for every trial so duplicate guards and mutations
+  cannot contaminate later measurements;
+- runs the production `IndicatorWorker` path in a subprocess;
+- samples process-tree RSS externally, avoiding `tracemalloc` timing bias;
+- records existing task phase telemetry;
+- validates the SQL mean independently;
+- snapshots canonical result rows so structure/flags are exact and floating
+  values must match the declared `1e-12` tolerance; and
+- compares a candidate against explicit relative and absolute time/memory gates.
+
+```bash
+# Fast local smoke (200 cells / 1,200 points).
+make test-perf-certify CERT_SCALE=small CERT_TRIALS=3
+
+# Production-shaped baseline (13,000 cells / 1.38M points).
+make test-perf-certify CERT_SCALE=melbourne CERT_TRIALS=5
+
+# The baseline and candidate must use the SAME fixture file.
+make test-perf-certify-compare \
+  BASELINE=reports/certification/baseline.json \
+  CANDIDATE=reports/certification/candidate.json
+```
+
+The first certification class has these Phase-0 acceptance budgets:
+
+| Metric | Candidate gate |
+|---|---:|
+| median wall time | at least 5x faster than baseline |
+| p95 wall time | <= 5 s |
+| median incremental peak RSS | at least 75% lower than baseline |
+| incremental peak RSS | <= 1 GiB |
+| fingerprint phase | <= 250 ms |
+| canonical results | exact structure/flags; numeric parity at `1e-12` |
+
+Reports record both a semantic fixture identity and the physical file SHA-256.
+The physical checksum detects mutation during one run; deterministic feature
+IDs and the semantic identity allow the same fixture definition to be rebuilt
+on another commit. Comparison refuses different semantic fixtures even when
+their dimensions happen to match.
+
+The frozen Phase-0 Melbourne measurements for the deployed reference commit are
+recorded in
+[`baselines/indicator-execution-e99c30e.md`](baselines/indicator-execution-e99c30e.md).
+
 Single-shot timing (`rounds=1, iterations=1`) per indicator: the
 worker's duplicate-run guard short-circuits second invocations, so
 multi-round timing would measure cache lookups rather than kernel

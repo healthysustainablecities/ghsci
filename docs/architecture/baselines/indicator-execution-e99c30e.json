@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "reference_commit": "e99c30e1eefb9ab7a2fb63bc99f3e44eab033cf5",
+  "fixture_identity": "3712eb9871dad11c8e04d5c0177f06bffa74d7c269d811c9b7747391fc69c69f",
+  "fixture": {
+    "generator_version": 1,
+    "scale": "melbourne",
+    "grid_cells": 13000,
+    "sample_points": 1380000
+  },
+  "indicator_slug": "local_walkability",
+  "execution_class": "relational_rollup.mean",
+  "environment": {
+    "platform": "macOS-15.6.1-arm64",
+    "logical_cpus": 16,
+    "configured_duckdb_threads": 8,
+    "physical_memory_bytes": 68719476736,
+    "duckdb_version": "1.5.5"
+  },
+  "trials": 3,
+  "summary": {
+    "median_wall_seconds": 7.676172207575291,
+    "p95_wall_seconds": 7.701472595892847,
+    "worst_wall_seconds": 7.704283750150353,
+    "median_incremental_peak_rss_bytes": 1987592192,
+    "worst_incremental_peak_rss_bytes": 2008219648,
+    "median_resolve_inputs_seconds": 4.995657959021628,
+    "median_fingerprint_inputs_seconds": 2.1961941672489047,
+    "median_kernel_seconds": 0.022158999927341938,
+    "median_persist_results_seconds": 0.04763170797377825,
+    "median_db_execute_seconds": 4.5028163767419755,
+    "median_db_statement_count": 29
+  }
+}
