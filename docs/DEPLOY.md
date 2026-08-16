@@ -663,10 +663,17 @@ non-destructive parent-death recovery drill without contacting external services
 | `GHSCI_SERVER__DB_ADMISSION_TIMEOUT_S` | `2.0` | Raise to 4–5. A slow layers-manifest build legitimately exceeds two seconds. |
 | `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `1` | Leave at 1. Peak memory is `concurrent applies × indicator_workers`. |
 | `GHSCI_EXECUTOR__MAX_CONCURRENT_APPLIES` | `3` | The memory ceiling. Each apply peaks near 4 GB; over the cap a phase queues rather than failing. |
-| `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `12884901888` | Hard process-tree RSS limit. The 12 GiB default leaves headroom over the observed 6.18 GiB Rome end-to-end peak; `0` disables. |
+| `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `25769803776` | Hard process-tree RSS limit, 24 GiB. Deliberately loose: it exists to stop a runaway process taking down a shared host, not to police normal work. Raised twice after a real city exceeded it — Rome hit the 12 GiB ceiling at 12.02 GiB. `0` disables. |
 | `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `2147483648` | Held for API/OS. Installed RAM derives a stricter worker-slot limit automatically. |
-| `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `21474836480` | Hard allocated scratch growth per worker. Free space also limits live worker slots; `0` disables both controls. |
+| `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `42949672960` | Hard allocated scratch growth per worker, 40 GiB. The columnar reader spills up to 20x the PBF, more as its memory limit falls, so this trades against the memory ceiling. Free space also limits live worker slots; `0` disables both controls. |
 | `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `configured` | Use `canary` for rollout and `legacy_osmnx_xml` for emergency rollback. |
+
+The immutable-release switch applies narrow migrations to the persistent host
+`.env` before restarting the API. It upgrades only the retired shipped defaults
+for the worker envelope (12→24 GiB memory and 20→40 GiB scratch); absent settings
+use the current application defaults, and operator-customized values are never
+rewritten. This is required because `/opt/ghsci/.env` intentionally survives
+every release and would otherwise pin an obsolete ceiling indefinitely.
 
 **Honest envelope:** 5–20 registered users is fine; **5–10 simultaneously
 active** (browsing results, editing config) is the comfort zone with the

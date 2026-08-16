@@ -20,10 +20,14 @@ No API, database, mail account, network connection, or external monitoring
 service is used. `preflight --env-file /path/to/.env` selects an explicit
 deployment file.
 
-1. Size the host from the observed end-to-end peak, not average usage. Rome
-   reached 6,635,438,080 bytes (6.18 GiB) during a local example; the shipped
-   12 GiB worker limit provides 1.94× headroom over that full-run observation.
-   Keep 2 GiB reserved for the API/OS.
+1. Size the host from the observed end-to-end peak, not average usage, and do
+   not treat the last observed peak as the ceiling. Rome was measured at
+   6,635,438,080 bytes (6.18 GiB) locally, then later exceeded a 12 GiB ceiling
+   at 12.02 GiB — a 21 MB overshoot, which is what a limit calibrated *to* the
+   observed peak rather than well above it looks like when it fires. The
+   shipped worker limit is 24 GiB, deliberately loose; it bounds a runaway
+   process, it does not certify a city fits. Keep 2 GiB reserved for the
+   API/OS.
 2. Start the candidate and read admin-only `GET /api/v1/system/capacity`.
    `effective_max` must be at least 1 and `available_slots` must agree with the
    active run list. A zero means the host is intentionally too small for the
