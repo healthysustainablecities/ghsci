@@ -53,6 +53,35 @@ class FeatureInput(_InputCommon):
 
     input_kind: Literal["feature"] = "feature"
     feature_type_slug: str
+    projection: Literal["ids", "spatial"] | None = None
+    """Optional narrow projection for kernels that need identity only.
+
+    ``"ids"`` resolves directly to a tuple of ``FeatureId`` values without
+    selecting geometry, JSON attributes, or constructing ``FeatureRow`` models.
+    ``"spatial"`` keeps only identity, type, geometry, and attributes in a
+    compact tuple instead of a full SCD/source-lineage Pydantic model.
+    """
+    aggregation: Literal["count"] | None = None
+    """Database-side aggregation for direct containment groups.
+
+    ``"count"`` requires ``grouped_by`` and resolves to
+    ``dict[parent_feature_id, int]``.  It exists for kernels that need only the
+    number of children, avoiding a full child-row and relationship materialisation.
+    """
+
+    @model_validator(mode="after")
+    def _validate_feature_pushdown(self) -> FeatureInput:
+        if self.projection is not None and self.aggregation is not None:
+            raise ValueError(
+                "FeatureInput projection and aggregation are mutually exclusive"
+            )
+        if self.projection is not None and self.grouped_by is not None:
+            raise ValueError(
+                "FeatureInput projection cannot be combined with grouped_by"
+            )
+        if self.aggregation is not None and self.grouped_by is None:
+            raise ValueError("FeatureInput aggregation requires grouped_by")
+        return self
 
 
 class FeatureAttributeInput(_InputCommon):

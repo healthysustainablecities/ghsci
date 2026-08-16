@@ -254,6 +254,29 @@ def test_indicator_registry_rejects_duplicate_slug() -> None:
 
 
 @pytest.mark.decorator
+def test_feature_input_rejects_projection_with_grouping_or_aggregation() -> None:
+    with pytest.raises(ValidationError, match="cannot be combined"):
+        FeatureInput(
+            feature_type_slug="grid_cell",
+            projection="ids",
+            grouped_by="region",
+        )
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        FeatureInput(
+            feature_type_slug="grid_cell",
+            projection="ids",
+            aggregation="count",
+            grouped_by="region",
+        )
+
+
+@pytest.mark.decorator
+def test_feature_count_aggregation_requires_grouping() -> None:
+    with pytest.raises(ValidationError, match="requires grouped_by"):
+        FeatureInput(feature_type_slug="grid_cell", aggregation="count")
+
+
+@pytest.mark.decorator
 def test_observation_input_rejects_projection_with_grouped_by() -> None:
     with pytest.raises(ValidationError, match="mutually exclusive"):
         ObservationInput(

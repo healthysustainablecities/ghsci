@@ -152,6 +152,47 @@ def test_bulk_insert_features_returns_current_rows(project_backend: Any) -> None
 
 
 @pytest.mark.contract
+def test_list_current_feature_ids_matches_wide_read(project_backend: Any) -> None:
+    """The narrow projection must preserve the exact current identity set."""
+    ftype, src, run = _seed(project_backend)
+    project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="a"),
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="b"),
+        ]
+    )
+    ids = project_backend.feature.list_current_feature_ids(
+        feature_type_slug="grid_cell"
+    )
+    rows = project_backend.feature.list_current_features(feature_type_slug="grid_cell")
+    assert ids == [row.id for row in rows]
+
+
+@pytest.mark.contract
+def test_spatial_feature_projection_matches_wide_read(project_backend: Any) -> None:
+    """Compact spatial rows retain every field a geometry kernel can consume."""
+    ftype, src, run = _seed(project_backend)
+    project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run).model_copy(
+                update={"attributes_json": {"area_km2": 1.25}}
+            )
+        ]
+    )
+    [wide] = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    [spatial] = project_backend.feature.list_current_spatial_features(
+        feature_type_slug="grid_cell"
+    )
+    assert spatial.id == wide.id
+    assert spatial.ingestion_run_id == wide.ingestion_run_id
+    assert spatial.type_slug == wide.type_slug
+    assert spatial.geometry_wkb_hex == wide.geometry_wkb_hex
+    assert spatial.attributes_json == wide.attributes_json
+
+
+@pytest.mark.contract
 def test_bulk_insert_features_retires_prior_current(project_backend: Any) -> None:
     """Architectural invariant: only ONE current row per identity.
 

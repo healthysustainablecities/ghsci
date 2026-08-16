@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -47,6 +47,16 @@ class FeatureRow(BaseModel):
     valid_to: datetime | None = None
     is_current: bool
     created_at: datetime
+
+
+class SpatialFeature(NamedTuple):
+    """Compact spatial projection plus the lineage needed for cache identity."""
+
+    id: FeatureId
+    ingestion_run_id: IngestionRunId
+    type_slug: str
+    geometry_wkb_hex: str
+    attributes_json: dict[str, Any]
 
 
 class FeatureWrite(BaseModel):
@@ -180,6 +190,24 @@ class FeatureRepository(Protocol):
         composes overlays manually.
         """
 
+    def list_current_feature_ids(
+        self,
+        *,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> list[FeatureId]:
+        """Current feature identities without geometry or model materialisation."""
+        ...
+
+    def list_current_spatial_features(
+        self,
+        *,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> list[SpatialFeature]:
+        """Current spatial rows without unused source and SCD state fields."""
+        ...
+
     def count_current_features_by_type(
         self,
         *,
@@ -266,4 +294,5 @@ __all__ = [
     "FeatureRepository",
     "FeatureRow",
     "FeatureWrite",
+    "SpatialFeature",
 ]

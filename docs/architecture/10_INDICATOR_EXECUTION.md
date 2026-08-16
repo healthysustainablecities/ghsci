@@ -78,7 +78,7 @@ The worker is the only layer that performs canonical I/O. It is the imperative s
 Per node in the plan, the worker executes:
 
 1. **Open a storage session** via the storage manager.
-2. **Resolve typed inputs** through repository ports: - `FeatureInput` → `FeatureRepository.list_current_features(...)` - `ObservationInput` → `ObservationRepository.list_current_observations(...)` - `IndicatorResultInput` → `IndicatorResultRepository.list_values_for_set(...)` / `aggregate_by_parent(...)` (or the current view) - `AssetInput` → `FileAssetRepository.get(...)` - `ParameterInput` → already resolved by the planner The result is a typed `Inputs` object indexed by `input_alias`.
+2. **Resolve typed inputs** through repository ports: - full `FeatureInput` → `FeatureRepository.list_current_features(...)`; `projection="ids"` → `list_current_feature_ids(...)`; `projection="spatial"` → `list_current_spatial_features(...)`; `aggregation="count"` → `FeatureRelationshipRepository.count_current_children_by_parent(...)` - `ObservationInput` → `ObservationRepository.list_current_observations(...)` - `IndicatorResultInput` → `IndicatorResultRepository.list_values_for_set(...)` / `aggregate_by_parent(...)` (or the current view) - `AssetInput` → `FileAssetRepository.get(...)` - `ParameterInput` → already resolved by the planner The result is a typed `Inputs` object indexed by `input_alias`.
 
 **`grouped_by` resolution.** When an `IndicatorResultInput` or `ObservationInput` declares `grouped_by=<parent_feature_type_slug>`, the worker performs an additional step:
    1. Read the underlying child rows as above (with `scenario_id` flowing through).

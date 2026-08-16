@@ -190,6 +190,80 @@ def test_resolver_queries_each_shared_projection_once() -> None:
     }
 
 
+def test_resolver_uses_narrow_feature_count_pushdowns() -> None:
+    """The grid count path must never fall back to geometry/row materialisation."""
+    from types import SimpleNamespace
+
+    from ghsci.indicators._input_resolver import InputResolver
+    from ghsci.indicators.idl import FeatureInput
+
+    class _Feature:
+        def list_current_feature_ids(self, **kwargs):
+            return ["cell-1", "cell-2"]
+
+        def list_current_spatial_features(self, **kwargs):
+            return [("compact",)]
+
+        def digest_current_features(self, *, feature_type_slug):
+            return f"digest:{feature_type_slug}"
+
+        def list_current_features(self, **kwargs):
+            raise AssertionError("wide feature read must not run")
+
+    class _Relationships:
+        def count_current_children_by_parent(self, **kwargs):
+            return {"cell-1": 3}
+
+        def digest_current_relationship_lineage(self, **kwargs):
+            return "digest:relationships"
+
+    backend = SimpleNamespace(
+        feature=_Feature(),
+        feature_relationship=_Relationships(),
+        feature_type=SimpleNamespace(
+            get_by_slug=lambda slug: SimpleNamespace(parent_type_slug="grid_cell")
+        ),
+    )
+
+    class _Spec:
+        slug = "grid_sample_point_count"
+        inputs = {
+            "cells": FeatureInput(feature_type_slug="grid_cell", projection="ids"),
+            "pts": FeatureInput(
+                feature_type_slug="sample_point",
+                grouped_by="grid_cell",
+                aggregation="count",
+            ),
+        }
+
+    resolved = InputResolver(backend, registry=None).resolve(  # type: ignore[arg-type]
+        _Spec(),
+        scenario_id=None,  # type: ignore[arg-type]
+    )
+    assert resolved["cells"].data == ["cell-1", "cell-2"]
+    assert resolved["pts"].data == {"cell-1": 3}
+    assert resolved["pts"].relationships == []
+    assert resolved["pts"].database_digests == {
+        "features": "digest:sample_point",
+        "relationships": "digest:relationships",
+        "parents": "digest:grid_cell",
+    }
+
+    spatial_spec = SimpleNamespace(
+        slug="spatial",
+        inputs={
+            "points": FeatureInput(
+                feature_type_slug="sample_point", projection="spatial"
+            )
+        },
+    )
+    spatial = InputResolver(backend, registry=None).resolve(  # type: ignore[arg-type]
+        spatial_spec, scenario_id=None
+    )
+    assert spatial["points"].data == [("compact",)]
+    assert spatial["points"].database_digests == {"features": "digest:sample_point"}
+
+
 class _ShapeBackend:
     """Non-empty typed data for every resolver payload shape, so the
     fingerprint exercises its values branch, its rows branch, its

@@ -196,6 +196,13 @@ def compute_input_fingerprint(
     for alias, resolved in resolved_inputs.items():
         entry: dict[str, Any] = {}
         declared = spec.inputs.get(alias)
+        if resolved.database_digests:
+            # Projection/aggregation pushdowns deliberately never materialise the
+            # rows they summarize. Repository digests encode the same current-row
+            # and relationship lineage and are retained as the compute audit term.
+            entry["database_digests"] = dict(sorted(resolved.database_digests.items()))
+            payload["inputs"][alias] = entry
+            continue
         # ``FeatureAttributeInput`` is dispatched on its **declared type**, not on the
         # runtime shape of ``resolved.data``. Shape-sniffing is what made this branch
         # fragile in the first place: the ``elif`` below admits a dict only when every
