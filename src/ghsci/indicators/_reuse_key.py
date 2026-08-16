@@ -42,6 +42,7 @@ from ghsci.indicators.idl import (
     IndicatorResultInput,
     ObservationInput,
 )
+from ghsci.performance import current_task_performance
 from ghsci.storage.ids import ScenarioId
 
 _log = logging.getLogger("ghsci.indicators.reuse_key")
@@ -61,9 +62,10 @@ def compute_reuse_key(
     """The structural reuse key, or ``None`` when the cheap path cannot
     cover this spec faithfully (caller falls back to full resolution)."""
     if scenario_id is not None:
+        _count("reuse_key_bail_scenario")
         return None
     try:
-        return _compute(
+        key = _compute(
             spec,
             params,
             backend=backend,
@@ -72,7 +74,14 @@ def compute_reuse_key(
             unavailable=unavailable_upstreams or set(),
             input_cache=input_cache,
         )
-    except _Unsupported:
+        # A ``None`` from _compute means a required upstream was missing; that
+        # origin has already named itself, so only success is counted here.
+        # Exactly one reuse_key_* counter fires per call.
+        if key is not None:
+            _count("reuse_key_derived")
+        return key
+    except _Unsupported as exc:
+        _count(f"reuse_key_bail_{exc.reason}")
         return None
     except Exception:
         # Any surprise means "not cheaply provable unchanged" — full path.
@@ -81,11 +90,28 @@ def compute_reuse_key(
             spec.slug,
             exc_info=True,
         )
+        _count("reuse_key_bail_derivation_error")
         return None
 
 
 class _Unsupported(Exception):
-    """This spec has a shape the cheap key cannot digest faithfully."""
+    """This spec has a shape the cheap key cannot digest faithfully.
+
+    The reason is required, not decorative: it becomes the counter name that
+    says WHY an indicator lost the constant-time path, so an erosion of catalog
+    coverage names its own cause instead of showing up as an unexplained
+    slowdown."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _count(name: str) -> None:
+    """Record one reuse-key outcome on the ambient task recorder, if bound."""
+    recorder = current_task_performance()
+    if recorder is not None:
+        recorder.increment(name)
 
 
 def _compute(
@@ -162,7 +188,7 @@ def _compute(
                 )
         elif isinstance(input_obj, ObservationInput):
             if input_obj.feature_type_slug is None:
-                raise _Unsupported
+                raise _Unsupported("observation_missing_feature_type")
             if (
                 input_obj.projection in ("values", "values_with_nulls")
                 and input_obj.grouped_by is None
@@ -238,7 +264,7 @@ def _compute(
         else:
             # An input shape this digest cannot describe bails to _Unsupported,
             # which means "recompute" — the safe direction.
-            raise _Unsupported
+            raise _Unsupported("unknown_input_kind")
         inputs_payload[alias] = entry
 
     return canonical_digest(
@@ -274,6 +300,7 @@ def _indicator_result_terms(
     if input_obj.dependency_indicator_slug in unavailable:
         if not input_obj.required:
             return {"upstream": "unavailable"}
+        _count("reuse_key_bail_upstream_unavailable_required")
         return None
     # Same lookup the resolver performs; NOT cached in the run-scoped cache —
     # result sets are created during the phase and this must see them.
@@ -285,6 +312,7 @@ def _indicator_result_terms(
     if upstream_rs is None:
         if not input_obj.required:
             return {"upstream": "absent"}
+        _count("reuse_key_bail_upstream_result_set_absent_required")
         return None
     entry: dict[str, Any] = {
         "upstream": (str(upstream_rs.id), upstream_rs.input_fingerprint)
@@ -296,10 +324,10 @@ def _indicator_result_terms(
     if input_obj.aggregation == "weighted_mean":
         weight_obs = spec.inputs.get(input_obj.weight_input or "")
         if weight_obs is None or not isinstance(weight_obs, ObservationInput):
-            raise _Unsupported
+            raise _Unsupported("weight_input_not_observation")
         weight_type = weight_obs.feature_type_slug
         if weight_type is None:
-            raise _Unsupported
+            raise _Unsupported("weight_missing_feature_type")
         entry["weights"] = cached(
             ("digest_obs_rows", weight_obs.attribute_key, weight_type),
             lambda: backend.observation.digest_current_observations(
@@ -310,7 +338,7 @@ def _indicator_result_terms(
         if input_obj.weight_multiplier_input is not None:
             multiplier = spec.inputs.get(input_obj.weight_multiplier_input)
             if multiplier is None or not isinstance(multiplier, FeatureAttributeInput):
-                raise _Unsupported
+                raise _Unsupported("weight_multiplier_not_feature_attribute")
             entry["weight_multipliers"] = cached(
                 ("digest_feat_attr", weight_type, multiplier.attribute_key),
                 lambda: backend.feature.digest_current_feature_attribute(

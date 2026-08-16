@@ -77,6 +77,57 @@ The generation table is metadata, not a cache:
 This makes fingerprint cost proportional to the number of declared inputs,
 not city cardinality, while preserving deterministic cache invalidation.
 
+## The fast path is measured, not assumed
+
+Both efficiencies above degrade **silently** by construction: input resolution
+falls back from a SQL pushdown to materialising Python rows whenever a
+declaration shape is unsupported, and the reuse key returns `None` at seven
+sites. In both cases the values are identical and only the cost changes, so no
+correctness test can notice. Each therefore publishes what it actually did, as
+counters on the task's existing `TaskPerformanceRecorder` — a free-form
+`counters` dict, so no schema change and no new machinery.
+
+| Counter | Meaning |
+|---|---|
+| `input_strategy_<strategy>` | one per resolved alias; `*_pushdown` ran in SQL, `*_rows_*` / `*_materialized` / `rollup_python` came back as Python rows |
+| `execution_class_<class>` | the class the **resolved plan** executed as; a `_python` suffix means a declared pushdown degraded |
+| `execution_class_mismatch` | observed ≠ declared on a baseline (non-scenario) run |
+| `reuse_key_derived` | the O(1) identity path produced a fingerprint |
+| `reuse_key_bail_<reason>` | it could not, and why — exactly one fires per call |
+
+Two derivations of the execution class are kept deliberately independent:
+`execution_class_for_spec` (what the declaration promises, and the stable string
+the certification baselines budget against) and `observed_execution_class` (what
+resolution did). **Their disagreement is the signal** — collapsing them into one
+function would delete the guarantee while looking like a simplification.
+
+`tests/unit/test_catalog_execution_contract.py` pins both across the whole
+catalog. Scenario runs record the class but are exempt from the mismatch
+counter: the overlay rewrites rows in Python by design, so flagging it would be
+a standing false alarm rather than a finding.
+
+Known limits, so nobody reads more into the counters than they carry: a
+reuse-key hit skips resolution entirely and therefore records no
+`execution_class_*` at all (`reuse_key_derived` on that task is what explains
+the absence), and the DuckDB adapters' own scenario fallbacks are invisible to a
+resolver-level label.
+
+### Fused relational validation
+
+Set-based operators must not repeat a high-cardinality join merely to validate
+the rows they aggregate. When invalid input requires a concrete witness for a
+domain error, the grouped query carries a deterministic filtered witness (for
+example, the first invalid child id and its weight) beside the aggregate. The
+adapter applies the shared domain validator to that bounded witness after the
+query. This preserves fail-closed errors and avoids a separate validation scan.
+
+The population-weighted rollup is the reference implementation: one statement
+joins indicator values, containment, current features, population observations,
+and boundary multipliers; it returns each regional weighted mean plus any
+invalid weight/multiplier witness. A contract test pins the repository method to
+one existence guard and one fused statement so the duplicated join cannot
+silently return.
+
 ## Geospatial rules
 
 - Reproject once per reusable dataset, not once per feature or indicator.
@@ -111,10 +162,11 @@ stable. Both relative improvement and absolute deployment budgets must pass.
 Correctness is a hard prerequisite: a candidate with different rows never
 receives a performance score.
 
-The first certified class is `relational_rollup.mean` (the thirteen
-sample-point to grid-cell generated rollups). Further physical operators add a
-class fixture and thresholds here, rather than adding one-off benchmarks for
-individual slugs.
+The certified relational classes are `relational_rollup.mean` (the thirteen
+sample-point to grid-cell generated rollups) and
+`relational_rollup.weighted_mean` (the thirteen population-weighted regional
+rollups). Further physical operators add a class fixture and thresholds here,
+rather than adding one-off benchmarks for individual slugs.
 
 ## Review checklist
 

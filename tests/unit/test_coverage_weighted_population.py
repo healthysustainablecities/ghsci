@@ -140,6 +140,7 @@ def _fingerprint(multipliers: dict[Any, float | None]) -> str:
             weight_observations=[],
             weight_multipliers=multipliers,
             upstream_result_set=_RS(),
+            strategy="rollup_pushdown",
         )
     }
     return compute_input_fingerprint(_rollup_spec(), {}, resolved, None)
@@ -207,7 +208,9 @@ def _pop_per_sqkm_fingerprint(
     held fixed — so any digest difference can only have come from the fractions."""
     spec = indicator_registry.get_spec("pop_per_sqkm")
     resolved = {
-        "cell_overlap": _ResolvedInput(data=grouped_overlap, relationships=[]),
+        "cell_overlap": _ResolvedInput(
+            data=grouped_overlap, relationships=[], strategy="feature_attribute_grouped"
+        ),
     }
     return compute_input_fingerprint(spec, {}, resolved, None)
 
