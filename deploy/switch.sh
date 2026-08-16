@@ -202,6 +202,17 @@ while :; do
 done
 say "drained"
 
+# The host .env intentionally survives immutable releases, so retired values
+# copied from an old production example otherwise override new application
+# defaults forever.  Run the CANDIDATE's narrow migration while the old service
+# is still healthy: a migration failure aborts before we stop it.  The helper
+# upgrades only exact retired defaults and leaves every operator-selected value
+# untouched.  This particular migration prevents a stale 12 GiB ceiling from
+# killing every indicator task before computation can begin.
+say "migrating retired host configuration defaults"
+"$TARGET/venv/bin/python" "$TARGET/source/deploy/migrate_host_env.py" \
+  "$APP_DIR/.env" || die "host configuration migration failed"
+
 say "stopping services"
 sudo systemctl stop ghsci-api
 
