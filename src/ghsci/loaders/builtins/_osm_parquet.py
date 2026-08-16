@@ -99,11 +99,14 @@ def iter_osm_rows(
 
     with spatial_session() as con:
         cursor = con.execute(sql, binds)
-        for row in cursor.fetchall():
-            element_type, _, element_id = str(row[0]).partition("/")
-            if not element_type or not element_id:
-                continue
-            yield (element_type, element_id, *row[1:])
+        # ``fetchall`` duplicates the complete AOI result into Python memory.
+        # Keep a bounded working set while retaining the load-bearing SQL order.
+        while rows := cursor.fetchmany(65_536):
+            for row in rows:
+                element_type, _, element_id = str(row[0]).partition("/")
+                if not element_type or not element_id:
+                    continue
+                yield (element_type, element_id, *row[1:])
 
 
 __all__ = ["iter_osm_rows"]

@@ -41,12 +41,15 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import numpy as np
 import shapely
 import shapely.geometry
 import shapely.ops
@@ -66,12 +69,13 @@ from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
 from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.settings.threshold import Threshold
-from ghsci.spatial.geo import reproject
+from ghsci.spatial.geo import reproject, reproject_many
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
 _DEFINITION = osdef.LEGACY
 _LOG = logging.getLogger("ghsci.loaders.open_space")
+_GEOMETRY_BATCH_ROWS = 50_000
 
 
 # ---------------------------------------------------------------------
@@ -494,11 +498,12 @@ def _connected_components(geoms: list[BaseGeometry]) -> list[list[int]]:
             parent[ri] = rj
 
     tree = STRtree(geoms)
-    for i, geom in enumerate(geoms):
-        for j in tree.query(geom, predicate="intersects"):
-            jj = int(j)
-            if jj > i:
-                union(i, jj)
+    # One GEOS bulk query avoids one Python/GEOS transition per polygon.
+    pairs = tree.query(np.asarray(geoms, dtype=object), predicate="intersects")
+    for i, j in zip(pairs[0], pairs[1], strict=True):
+        ii, jj = int(i), int(j)
+        if jj > ii:
+            union(ii, jj)
     comps: dict[int, list[int]] = {}
     for i in range(n):
         comps.setdefault(find(i), []).append(i)
@@ -545,6 +550,15 @@ class OpenSpaceLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
+        started = time.perf_counter()
+        stages: dict[str, float] = {}
+
+        def mark(stage: str) -> None:
+            nonlocal started
+            now = time.perf_counter()
+            stages[stage] = round(now - started, 6)
+            started = now
+
         params = OpenSpaceLoaderParams.model_validate(ctx.params)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
@@ -559,19 +573,50 @@ class OpenSpaceLoader:
 
         metric_crs = resolve_metric_crs(region_4326, params.metric_crs)
 
-        # Read all AOI polygons (4326), reproject to the metric CRS.
-        all_polys = [
-            (etype, eid, tags, reproject(g, src_crs="EPSG:4326", dst_crs=metric_crs))
-            for etype, eid, tags, g in self._read_osm_polygons(
-                parquet_path=osm_parquet, aoi_polygon=region_4326
+        # Decode and reproject in bounded vector batches. This retains the one
+        # metric geometry collection needed by the downstream spatial indexes,
+        # but never holds complete 4326 and metric collections simultaneously.
+        source_iter = iter(
+            self._read_osm_polygons(parquet_path=osm_parquet, aoi_polygon=region_4326)
+        )
+        all_polys: list[tuple[str, str, dict[str, str], BaseGeometry]] = []
+        source_count = 0
+        source_seconds = 0.0
+        reproject_seconds = 0.0
+        while True:
+            stage_started = time.perf_counter()
+            source_batch = list(islice(source_iter, _GEOMETRY_BATCH_ROWS))
+            source_seconds += time.perf_counter() - stage_started
+            if not source_batch:
+                break
+            source_count += len(source_batch)
+            stage_started = time.perf_counter()
+            metric_geoms = reproject_many(
+                [row[3] for row in source_batch],
+                src_crs="EPSG:4326",
+                dst_crs=metric_crs,
             )
-        ]
+            reproject_seconds += time.perf_counter() - stage_started
+            all_polys.extend(
+                (etype, eid, tags, geom)
+                for (etype, eid, tags, _), geom in zip(
+                    source_batch, metric_geoms, strict=True
+                )
+            )
+        stages["source_scan_decode"] = round(source_seconds, 6)
+        stages["reproject"] = round(reproject_seconds, 6)
+        started = time.perf_counter()
 
         spaces = self._build_open_spaces(all_polys, _DEFINITION)
+        mark("inclusion_exclusion")
         _flag_morphology(spaces, _DEFINITION)
+        mark("morphology")
         _flag_acceptable_linear(spaces, _DEFINITION)
+        mark("acceptable_linear")
         _flag_within_public(spaces)
+        mark("public_containment")
         public_aos = _cluster_public_aos(spaces, _DEFINITION)
+        mark("cluster_dissolve")
         _LOG.info(
             "open_space: %d AOI polygons → %d candidates → %d public AOS",
             len(all_polys),
@@ -609,7 +654,21 @@ class OpenSpaceLoader:
                     valid_from=ctx.started_at,
                 )
             )
-        return CuratedWriteBatch(features=features)
+        mark("encode")
+        return CuratedWriteBatch(
+            features=features,
+            details_json={
+                "performance": {
+                    "pipeline": "open_space_vectorized_v2",
+                    "stages_seconds": stages,
+                    "counts": {
+                        "source_polygons": source_count,
+                        "candidates": len(spaces),
+                        "features": len(features),
+                    },
+                }
+            },
+        )
 
     def _build_open_spaces(
         self,
@@ -623,24 +682,43 @@ class OpenSpaceLoader:
         if mask is not None and not mask.is_valid:
             mask = shapely.make_valid(mask)
 
+        included = [row for row in all_polys if _is_included(row[2], d)]
+        results: list[BaseGeometry | None] = [row[3] for row in included]
+        if mask is not None and included:
+            # Subtracting one city-wide MultiPolygon makes GEOS compare every
+            # candidate with thousands of irrelevant components.  Decompose the
+            # exact mask, bulk-query its STRtree, and difference each candidate
+            # only against components whose envelopes intersect it.
+            mask_parts = _polygon_parts(mask)
+            if mask_parts:
+                candidates = np.asarray([row[3] for row in included], dtype=object)
+                pairs = STRtree(mask_parts).query(candidates)
+                relevant: dict[int, list[BaseGeometry]] = {}
+                for candidate_idx, mask_idx in zip(pairs[0], pairs[1], strict=True):
+                    relevant.setdefault(int(candidate_idx), []).append(
+                        mask_parts[int(mask_idx)]
+                    )
+                for candidate_idx, parts in relevant.items():
+                    local_mask = (
+                        parts[0] if len(parts) == 1 else shapely.ops.unary_union(parts)
+                    )
+                    results[candidate_idx] = _polygonal_or_none(
+                        included[candidate_idx][3].difference(local_mask)
+                    )
+
         spaces: list[_OS] = []
-        idx = 0
-        for etype, eid, tags, geom in all_polys:
-            if not _is_included(tags, d):
-                continue
-            if mask is None:
-                g: BaseGeometry | None = geom
-            else:
-                # ``difference`` can return a GeometryCollection mixing polygons
-                # with degenerate line/point slivers; keep only the polygonal
-                # area so downstream covered_by / area predicates stay sane.
-                g = _polygonal_or_none(geom.difference(mask))
+        for (etype, eid, tags, _geom), g in zip(included, results, strict=True):
             if g is None or g.is_empty:
                 continue
             spaces.append(
-                _OS(element_type=etype, element_id=eid, tags=tags, geom=g, idx=idx)
+                _OS(
+                    element_type=etype,
+                    element_id=eid,
+                    tags=tags,
+                    geom=g,
+                    idx=len(spaces),
+                )
             )
-            idx += 1
         return spaces
 
     def _read_osm_polygons(
@@ -652,13 +730,14 @@ class OpenSpaceLoader:
             parquet_path,
             aoi_polygon.wkb_hex.upper(),
             select_sql="""tags,
-            ST_AsHEXWKB(geometry) AS geom_hex""",
+            ST_AsWKB(geometry) AS geom_wkb""",
             extra_where=(
-                "AND ST_GeometryType(geometry) IN ('POLYGON', 'MULTIPOLYGON')"
+                "AND ST_GeometryType(geometry) IN ('POLYGON', 'MULTIPOLYGON') "
+                f"AND ({_tag_prefilter_sql(_DEFINITION)})"
             ),
         )
-        for element_type, element_id, tags_map, geom_hex in rows:
-            geom = _upstreams.decode_wkb_hex(str(geom_hex))
+        for element_type, element_id, tags_map, geom_wkb in rows:
+            geom = shapely.from_wkb(bytes(geom_wkb))
             # Real OSM has self-intersecting rings; heal them up front (no-op
             # when valid) so the downstream union/difference/intersection/
             # covered_by overlays can't raise GEOSException and abort the run.
@@ -670,6 +749,46 @@ class OpenSpaceLoader:
                 dict(tags_map) if tags_map else {},
                 geom,
             )
+
+
+def _sql_string(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _tag_value(key: str) -> str:
+    return f"map_extract_value(tags, {_sql_string(key)})"
+
+
+def _tag_in(key: str, values: Iterable[str]) -> str:
+    members = ", ".join(_sql_string(value) for value in sorted(values))
+    return f"{_tag_value(key)} IN ({members})"
+
+
+def _tag_prefilter_sql(d: osdef.OpenSpaceDefinition) -> str:
+    """Static SQL predicate for every tag that can enter either legacy pool."""
+    clauses = [
+        *(_tag_value(key) + " IS NOT NULL" for key in d.include_present_keys),
+        _tag_in("place", d.include_place),
+        _tag_in("highway", d.include_highway),
+        _tag_in("landuse", d.landuse),
+        _tag_in("boundary", d.boundary),
+        *(_tag_value(key) + " IS NOT NULL" for key in d.exclude_present_keys),
+        _tag_in("access", d.exclude_access),
+        _tag_in("landuse", d.exclude_landuse),
+    ]
+    return " OR ".join(f"({clause})" for clause in clauses)
+
+
+def _polygon_parts(geometry: BaseGeometry) -> list[BaseGeometry]:
+    """Flatten a valid mask to polygon components without changing its area."""
+    if geometry.is_empty:
+        return []
+    if geometry.geom_type == "Polygon":
+        return [geometry]
+    parts: list[BaseGeometry] = []
+    for part in getattr(geometry, "geoms", ()):  # MultiPolygon/collection
+        parts.extend(_polygon_parts(part))
+    return parts
 
 
 __all__ = [

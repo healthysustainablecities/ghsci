@@ -26,13 +26,14 @@ which is precisely the metro-scale shape. Everything else keeps rows.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 import numpy as np
 
-from ghsci.loaders.filters import FeatureFilter
+from ghsci.loaders.filters import FeatureFilter, FilterIdentity
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import (
@@ -48,14 +49,14 @@ from ghsci.storage.interfaces.observation import (
 
 @dataclass
 class ColumnarFeatures:
-    """One curated feature per index; batch-uniform fields are scalars."""
+    """One curated feature per index; geometries are canonical binary WKB."""
 
     ids: list[Any]
     """Provisional (deterministic uuid5) feature ids, one per row."""
 
-    geometry_wkb_hex: list[str]
+    geometry_wkb: Sequence[bytes]
     source_record_ref: list[str]
-    attributes_json: list[dict[str, Any]]
+    attributes_json: Sequence[dict[str, Any]]
 
     feature_type_id: Any
     type_slug: str
@@ -64,6 +65,10 @@ class ColumnarFeatures:
     valid_from: datetime
     name: str | None = None
     """Uniform name (both hot loaders emit None)."""
+
+    def __post_init__(self) -> None:
+        if not all(isinstance(value, bytes) for value in self.geometry_wkb):
+            raise TypeError("ColumnarFeatures.geometry_wkb requires binary WKB bytes")
 
     def __len__(self) -> int:
         return len(self.ids)
@@ -76,7 +81,7 @@ class ColumnarFeatures:
                 type_slug=self.type_slug,
                 source_id=self.source_id,
                 ingestion_run_id=self.ingestion_run_id,
-                geometry_wkb_hex=self.geometry_wkb_hex[i],
+                geometry_wkb_hex=self.geometry_wkb[i].hex().upper(),
                 name=self.name,
                 source_record_ref=self.source_record_ref[i],
                 attributes_json=self.attributes_json[i],
@@ -163,6 +168,16 @@ class ColumnarCuratedBatch:
     observations: ColumnarObservations | None = None
     relationships: ColumnarRelationships | None = None
     details_json: dict[str, Any] = field(default_factory=dict)
+    materialize_applied_rows: bool = True
+    """Return per-row storage objects after apply.
+
+    Metro terminal layers such as ``sample_point`` are consumed from canonical
+    DuckDB tables, not from ``LoaderRunResult.applied``.  They opt out to avoid
+    rebuilding millions of Python objects immediately after bulk insertion.
+    Upstream-producing columnar loaders keep the compatibility default.
+    """
+    preapplied_filter_identities: frozenset[FilterIdentity] = frozenset()
+    """Exact, versioned filter policies already applied before row encoding."""
 
     @property
     def n_features(self) -> int:
@@ -238,9 +253,9 @@ def apply_filters_columnar(
 
     features = ColumnarFeatures(
         ids=[f.ids[i] for i in kept_idx],
-        geometry_wkb_hex=[f.geometry_wkb_hex[i] for i in kept_idx],
+        geometry_wkb=[f.geometry_wkb[int(i)] for i in kept_idx],
         source_record_ref=[f.source_record_ref[i] for i in kept_idx],
-        attributes_json=[f.attributes_json[i] for i in kept_idx],
+        attributes_json=[f.attributes_json[int(i)] for i in kept_idx],
         feature_type_id=f.feature_type_id,
         type_slug=f.type_slug,
         source_id=f.source_id,
@@ -289,6 +304,8 @@ def apply_filters_columnar(
         observations=observations,
         relationships=relationships,
         details_json=batch.details_json,
+        materialize_applied_rows=batch.materialize_applied_rows,
+        preapplied_filter_identities=batch.preapplied_filter_identities,
     )
 
 

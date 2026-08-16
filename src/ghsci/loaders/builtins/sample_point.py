@@ -57,7 +57,7 @@ RasterGridLoader) reprojects on the fly via shapely + pyproj.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -72,7 +72,11 @@ from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._upstreams import decode_wkb_hex
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
+from ghsci.loaders.filters import (
+    FeatureFilter,
+    ThresholdFilter,
+    preapplied_filter_identities,
+)
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -85,6 +89,92 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 
 _LOG = logging.getLogger("ghsci.loaders.sample_point")
+
+
+def _endpoint_coordinate_arrays(nodes_xy: Any, u: Any, v: Any) -> tuple[Any, Any, Any]:
+    """Return aligned endpoint coordinates and a positional validity mask.
+
+    Endpoint labels repeat across ordinary street edges. Convert each pandas
+    validity Series to an array before combining so label alignment cannot
+    expand the result through a duplicate-index join.
+    """
+    u_xy = nodes_xy.reindex(u)
+    v_xy = nodes_xy.reindex(v)
+    return (
+        u_xy.to_numpy(),
+        v_xy.to_numpy(),
+        u_xy.notna().all(axis=1).to_numpy() & v_xy.notna().all(axis=1).to_numpy(),
+    )
+
+
+class _SamplePointAttributes(Sequence[dict[str, Any]]):
+    """Typed sample columns with on-demand compatibility dictionaries.
+
+    Storage consumes each mapping once while encoding a bounded Arrow batch.
+    NumPy-backed values avoid retaining one Python dict with duplicated keys
+    for every metro-scale origin.
+    """
+
+    __slots__ = (
+        "_cell_ids",
+        "_cell_pop",
+        "_container",
+        "_edge_of_point",
+        "_kept",
+        "_n1_dist",
+        "_n2_dist",
+        "_point_index",
+        "_u",
+        "_v",
+    )
+
+    def __init__(
+        self,
+        *,
+        kept: Any,
+        edge_of_point: Any,
+        u: Any,
+        v: Any,
+        point_index: Any,
+        n1_dist: Any,
+        n2_dist: Any,
+        container: Any,
+        cell_ids: list[Any],
+        cell_pop: dict[Any, float],
+    ) -> None:
+        self._kept = kept
+        self._edge_of_point = edge_of_point
+        self._u = u
+        self._v = v
+        self._point_index = point_index
+        self._n1_dist = n1_dist
+        self._n2_dist = n2_dist
+        self._container = container
+        self._cell_ids = cell_ids
+        self._cell_pop = cell_pop
+
+    def __len__(self) -> int:
+        return len(self._kept)
+
+    def __getitem__(self, index: int | slice) -> Any:
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        point = int(self._kept[index])
+        edge = int(self._edge_of_point[point])
+        attrs: dict[str, Any] = {
+            "edge_u": str(self._u[edge]),
+            "edge_v": str(self._v[edge]),
+            "point_index": int(self._point_index[point]),
+            "n1": str(self._u[edge]),
+            "n2": str(self._v[edge]),
+            "n1_distance": float(self._n1_dist[point]),
+            "n2_distance": float(self._n2_dist[point]),
+        }
+        cell_index = int(self._container[point])
+        if cell_index >= 0 and self._cell_ids[cell_index] in self._cell_pop:
+            attrs["cell_population"] = self._cell_pop[self._cell_ids[cell_index]]
+        return attrs
+
 
 # ---------------------------------------------------------------------
 # Loader params + expectations.
@@ -349,12 +439,26 @@ class SamplePointLoader:
           grid-clip, with dedup before open-space so a consumed junction
           point still shadows its duplicates.
         """
+        import time
+
         import numpy as np
         import pandas as pd
         import shapely as sh
         from shapely.strtree import STRtree
 
         from ghsci.loaders.builtins._network_result import load_network_tables
+
+        stage_started = time.perf_counter()
+        stages: dict[str, float] = {}
+        counts_by_stage: dict[str, int] = {}
+
+        def mark(stage: str, count: int | None = None) -> None:
+            nonlocal stage_started
+            now = time.perf_counter()
+            stages[stage] = round(now - stage_started, 6)
+            stage_started = now
+            if count is not None:
+                counts_by_stage[stage] = count
 
         # Canonical tables rather than raw parquet paths. Measured on a
         # 176k-node / 497k-edge artifact: 177.8 ms / +0 MB against 217.3 ms /
@@ -370,6 +474,7 @@ class SamplePointLoader:
         # `nodes` carries x/y and deliberately NOT a Point geometry column —
         # not materialising 176k shapely objects is most of the memory win.
         nodes_xy = tables.nodes.set_index("osmid")[["x", "y"]]
+        mark("network_load", len(edges_gdf))
 
         u_all = edges_gdf["u"].to_numpy()
         v_all = edges_gdf["v"].to_numpy()
@@ -444,16 +549,14 @@ class SamplePointLoader:
         # Endpoint arc-length measures per edge (legacy ``_endpoint_measures``:
         # missing node coordinates fall back to (0, length), geometry assumed
         # u->v in that rare defensive case).
-        u_xy = nodes_xy.reindex(u_e)
-        v_xy = nodes_xy.reindex(v_e)
-        have_uv = (u_xy.notna().all(axis=1) & v_xy.notna().all(axis=1)).to_numpy()
         # Points built only for the endpoints actually used, from x/y; the
         # canonical node table carries no geometry column by design.
         u_pts = np.full(len(u_e), None, dtype=object)
         v_pts = np.full(len(v_e), None, dtype=object)
+        u_values, v_values, have_uv = _endpoint_coordinate_arrays(nodes_xy, u_e, v_e)
         if have_uv.any():
-            u_pts[have_uv] = sh.points(u_xy.to_numpy()[have_uv])
-            v_pts[have_uv] = sh.points(v_xy.to_numpy()[have_uv])
+            u_pts[have_uv] = sh.points(u_values[have_uv])
+            v_pts[have_uv] = sh.points(v_values[have_uv])
         llp_u = np.zeros(len(geoms))
         llp_v = lengths.copy()
         if have_uv.any():
@@ -461,6 +564,7 @@ class SamplePointLoader:
             llp_v[have_uv] = sh.line_locate_point(geoms[have_uv], v_pts[have_uv])
         n1_dist = np.abs(dists - llp_u[edge_of_point])
         n2_dist = np.abs(dists - llp_v[edge_of_point])
+        mark("edge_prepare_interpolate", total)
 
         # The walk-position counter: assigned to EVERY point before any
         # filter (the legacy invariant that keeps survivor ids stable across
@@ -482,6 +586,7 @@ class SamplePointLoader:
             )
             sh.prepare(region_metric)
             keep &= sh.covers(region_metric, pts)
+        mark("analysis_clip", int(np.count_nonzero(keep)))
 
         # 2. Coincident-junction dedup: mm-rounded, first-wins in walk order
         # among clip survivors — BEFORE open-space, so a junction point
@@ -493,6 +598,7 @@ class SamplePointLoader:
             ry = np.round(sh.get_y(pts[surv]), 3)
             dup = pd.DataFrame({"x": rx, "y": ry}).duplicated(keep="first").to_numpy()
             keep[surv[dup]] = False
+        mark("deduplicate", int(np.count_nonzero(keep)))
 
         # 3. Open-space exclusion (boundary-inclusive ``intersects``).
         if params.exclude_open_space:
@@ -511,6 +617,7 @@ class SamplePointLoader:
                 surv = np.flatnonzero(keep)
                 hit_pt, _hit_poly = os_tree.query(pts[surv], predicate="intersects")
                 keep[surv[np.unique(hit_pt)]] = False
+        mark("open_space_filter", int(np.count_nonzero(keep)))
 
         # 4. Containment: cells reprojected in ONE coordinate pass, bulk
         # STRtree query + elementwise ``covers`` verify, lowest cell index
@@ -548,57 +655,97 @@ class SamplePointLoader:
         # 5. Grid clip: drop points no cell covers (needs ``container``).
         if params.clip_to_grid_cells:
             keep &= container >= 0
+        mark("grid_containment", int(np.count_nonzero(keep)))
 
-        # Emit (stage-1: same pydantic writes as the legacy walk; columnar
-        # Arrow is plan phase P5).
+        # 6. Population policy before serialization.  The generic runner filter
+        # remains as a correctness backstop, but doing the same decision here
+        # avoids UUID5, WKB, dict, and relationship construction for origins it
+        # will inevitably discard.  On Rome this removes ~238k objects before
+        # the most allocation-heavy part of the loader.
+        threshold = params.origin_pop_threshold
+        if threshold.enabled and threshold.value is not None:
+            before_population = int(np.count_nonzero(keep))
+            survivors = np.flatnonzero(keep)
+            cell_known = np.fromiter(
+                (cell_id in cell_pop for cell_id in cell_ids),
+                dtype=bool,
+                count=len(cell_ids),
+            )
+            cell_population = np.fromiter(
+                (float(cell_pop.get(cell_id, 0.0)) for cell_id in cell_ids),
+                dtype=np.float64,
+                count=len(cell_ids),
+            )
+            survivor_cells = container[survivors]
+            has_cell = survivor_cells >= 0
+            known = np.zeros(survivors.size, dtype=bool)
+            populations = np.zeros(survivors.size, dtype=np.float64)
+            known[has_cell] = cell_known[survivor_cells[has_cell]]
+            populations[has_cell] = cell_population[survivor_cells[has_cell]]
+            population_keep = np.full(
+                survivors.size, threshold.on_missing == "keep", dtype=bool
+            )
+            population_keep[known] = np.round(populations[known]) >= float(
+                threshold.value
+            )
+            keep[survivors[~population_keep]] = False
+            if before_population and not keep.any():
+                raise ValueError(
+                    "SamplePointLoader: the ingestion Filter phase removed ALL "
+                    f"{before_population} feature(s). A configured threshold "
+                    "filtered out every feature — relax or disable it (e.g. "
+                    "lower the population/area threshold) and re-apply."
+                )
+        mark("population_filter", int(np.count_nonzero(keep)))
+
+        # Emit only final survivors: expensive object encoding is deliberately
+        # downstream of every spatial and population predicate.
         from ghsci.loaders.columnar import (
-            ColumnarCuratedBatch,
             ColumnarFeatures,
             ColumnarRelationships,
         )
 
         kept = np.flatnonzero(keep)
-        wkbs = sh.to_wkb(pts[kept], hex=True)
+        # Keep compact binary WKB through the Arrow boundary. Hex doubles the
+        # geometry payload and creates one large Python string per point.
+        wkbs = sh.to_wkb(pts[kept], hex=False)
         col_ids: list[Any] = []
-        col_wkb: list[str] = []
+        col_wkb: list[bytes] = []
         col_ref: list[str] = []
-        col_attrs: list[dict[str, Any]] = []
         rel_parent: list[Any] = []
         rel_child: list[int] = []
         for j, k in enumerate(kept):
-            e = edge_of_point[k]
             source_record_ref = (
                 f"{params.source_record_ref_prefix}_{point_index[k]:08d}"
             )
             cidx = int(container[k])
             wkb = wkbs[j]
-            attrs: dict[str, Any] = {
-                "edge_u": str(u_e[e]),
-                "edge_v": str(v_e[e]),
-                "point_index": int(point_index[k]),
-                "n1": str(u_e[e]),
-                "n2": str(v_e[e]),
-                "n1_distance": float(n1_dist[k]),
-                "n2_distance": float(n2_dist[k]),
-            }
-            if cidx >= 0 and cell_ids[cidx] in cell_pop:
-                attrs[self._CELL_POPULATION_ATTR] = cell_pop[cell_ids[cidx]]
             col_ids.append(
                 feature_id_for(feature_type_id, ctx.source_id, source_record_ref)
             )
             # Metric network CRS, NOT 4326 — the sample_point CRS contract
             # (see the legacy walk's comment).
-            col_wkb.append(wkb.decode() if isinstance(wkb, bytes) else wkb)
+            col_wkb.append(bytes(wkb))
             col_ref.append(source_record_ref)
-            col_attrs.append(attrs)
             if cidx >= 0:
                 rel_parent.append(cell_ids[cidx])
                 rel_child.append(j)
         features_col = ColumnarFeatures(
             ids=col_ids,
-            geometry_wkb_hex=col_wkb,
+            geometry_wkb=col_wkb,
             source_record_ref=col_ref,
-            attributes_json=col_attrs,
+            attributes_json=_SamplePointAttributes(
+                kept=kept,
+                edge_of_point=edge_of_point,
+                u=u_e,
+                v=v_e,
+                point_index=point_index,
+                n1_dist=n1_dist,
+                n2_dist=n2_dist,
+                container=container,
+                cell_ids=cell_ids,
+                cell_pop=cell_pop,
+            ),
             feature_type_id=feature_type_id,
             type_slug="sample_point",
             source_id=ctx.source_id,
@@ -612,8 +759,23 @@ class SamplePointLoader:
             derived_from_ingestion_run_id=ctx.ingestion_run_id,
             valid_from=ctx.started_at,
         )
+        mark("encode", len(col_ids))
         return ColumnarCuratedBatch(
-            features=features_col, relationships=relationships_col
+            features=features_col,
+            relationships=relationships_col,
+            details_json={
+                "performance": {
+                    "pipeline": "street_sample_points_columnar_v3",
+                    "stages_seconds": stages,
+                    "counts": counts_by_stage,
+                    "features": len(col_ids),
+                    "relationships": len(rel_parent),
+                }
+            },
+            materialize_applied_rows=False,
+            preapplied_filter_identities=preapplied_filter_identities(
+                self.build_filters(ctx.params)
+            ),
         )
 
     def _emit_grid_origins(

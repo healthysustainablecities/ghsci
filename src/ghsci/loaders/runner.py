@@ -40,7 +40,11 @@ from ghsci.loaders._ingestion import (
 )
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
-from ghsci.loaders.filters import FeatureFilter, apply_filters
+from ghsci.loaders.filters import (
+    FeatureFilter,
+    ThresholdFilter,
+    apply_filters,
+)
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
@@ -749,7 +753,17 @@ class LoaderRunner:
         )
 
         if isinstance(batch, ColumnarCuratedBatch):
-            filtered_col = apply_filters_columnar(batch, filters)
+            remaining_filters = [
+                flt
+                for flt in filters
+                if not (
+                    isinstance(flt, ThresholdFilter)
+                    and flt.identity() in batch.preapplied_filter_identities
+                )
+            ]
+            if not remaining_filters:
+                return batch
+            filtered_col = apply_filters_columnar(batch, remaining_filters)
             if batch.n_features and not filtered_col.n_features:
                 raise ValueError(
                     f"{cls.__name__}: the ingestion Filter phase removed ALL "

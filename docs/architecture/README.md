@@ -30,6 +30,9 @@ This directory defines the target architecture for GHSCI's canonical spatial dat
 22. `22_PRODUCTION_READINESS.md` - real-user deployment contract: threat model,
     security invariants, pilot and resilient-production gates, required evidence,
     SLO/RPO/RTO, and phased hardening programme.
+23. `23_VECTORIZED_LOADER_ARCHITECTURE.md` - normative 2026 architecture for
+    predicate-pushed, vectorized, bounded-Arrow vector loaders and their parity,
+    memory, telemetry, and deployment gates.
 
 ## Target system
 
@@ -88,6 +91,7 @@ flowchart TD
 | `20_MIGRATION_STRATEGY.md` | Rollout order and compatibility constraints |
 | `21_MULTI_USER.md` | Multi-user authentication, authorization, project isolation, admin operations, lifecycle and single-worker envelope |
 | `22_PRODUCTION_READINESS.md` | Controlled-pilot and resilient-production release gates, threat model, invariants, operational evidence and phase sequence |
+| `23_VECTORIZED_LOADER_ARCHITECTURE.md` | Required architecture and review checklist for new or materially changed vector loaders |
 
 ## Design decisions already fixed
 

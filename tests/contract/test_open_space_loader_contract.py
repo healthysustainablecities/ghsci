@@ -271,3 +271,32 @@ def test_deterministic_feature_ids_across_reapply(
     first = _derive(backend, project_id, tmp_path)
     second = _derive(backend, project_id, tmp_path / "again")
     assert {f.id for f in first.features} == {f.id for f in second.features}
+
+
+@pytest.mark.contract
+def test_bounded_reprojection_batches_preserve_open_space_output(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Crossing multiple geometry batches must not change scientific output."""
+    import ghsci.loaders.builtins.open_space as open_space_module
+
+    backend, project_id = project_backend
+    baseline = _derive(backend, project_id, tmp_path / "baseline")
+    monkeypatch.setattr(open_space_module, "_GEOMETRY_BATCH_ROWS", 2)
+    streamed = _derive(backend, project_id, tmp_path / "streamed")
+
+    def canonical(batch: CuratedWriteBatch) -> dict[str, tuple[bytes, dict[str, Any]]]:
+        return {
+            feature.source_record_ref: (
+                shapely.normalize(
+                    shapely.wkb.loads(bytes.fromhex(feature.geometry_wkb_hex))
+                ).wkb,
+                feature.attributes_json,
+            )
+            for feature in batch.features
+        }
+
+    assert canonical(streamed) == canonical(baseline)
+    assert streamed.details_json["performance"]["counts"]["source_polygons"] > 2

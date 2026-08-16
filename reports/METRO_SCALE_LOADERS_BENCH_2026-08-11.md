@@ -227,3 +227,39 @@ Turin telemetry); prototype scope pins the raster path to EPSG:4326 north-up
 products (the shipped population presets) — other CRSs keep the current path
 until vectorized reprojection is added; `nodata_policy` variants beyond
 `"zero"` unimplemented in the prototype (trivial to add).
+
+## Post-review revalidation (2026-08-16)
+
+The production columnar path was rerun after standardizing staging geometry on
+binary WKB, replacing city-scale existing-row materialization with bounded
+`fetchmany(100_000)` reconciliation, and fixing duplicated-index alignment in
+reciprocal street endpoint lookup. The benchmark now reports produced counts
+from terminal columnar batches (which deliberately do not reconstruct applied
+Python rows) and measures identical reapplication separately.
+
+Command:
+
+```bash
+/usr/bin/time -l env PYTHONPATH=src:. .venv/bin/python \
+  bench/bench_e2e.py columnar 40 200
+```
+
+Representative 40 km workload, second run on the same workstation:
+
+| Measure | Result |
+|---|---:|
+| Grid cells | 264,563 |
+| Sample points | 318,400 |
+| Containment relationships | 307,224 |
+| Grid derive / cold persist | 1.44 s / 5.01 s |
+| Sample-point derive / cold persist | 2.68 s / 2.90 s |
+| **Cold derive + persist total** | **12.03 s** |
+| Identical grid / sample-point reapply | 5.20 s / 2.00 s |
+| Peak process RSS | 2,573.9 MiB |
+
+The historical same-workload columnar result was 15.9 s and the pre-columnar
+row path was 96.3 s, making this run 24% faster than the prior columnar result
+and 8.0x faster than the row baseline. Peak RSS remains within the earlier
+2.61 GB envelope. The command completed without an application memory-budget
+event; host-level swap counters were unavailable inside the managed sandbox,
+so no stronger no-swap claim is made from this local run.

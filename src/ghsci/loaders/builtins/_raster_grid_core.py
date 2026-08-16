@@ -1060,7 +1060,7 @@ def _iterate_pixels_arrayops_columnar(
     )
 
     col_ids: list[Any] = []
-    col_wkb: list[str] = []
+    col_wkb: list[bytes] = []
     col_ref: list[str] = []
     col_attrs: list[dict[str, Any]] = []
     col_value: list[float | None] = []
@@ -1224,7 +1224,7 @@ def _iterate_pixels_arrayops_columnar(
                 if keep_idx.size == 0:
                     continue
 
-            stripe_wkb = _sh.to_wkb(kept_boxes, hex=True)
+            stripe_wkb = _sh.to_wkb(kept_boxes, hex=False)
             for i in range(keep_idx.size):
                 value = accept_value(float(values[i]), params)
                 analysis_overlap = float(ana[i])
@@ -1252,7 +1252,7 @@ def _iterate_pixels_arrayops_columnar(
                     feature_id_for(feature_type_id, ctx.source_id, record_ref)
                 )
                 wkb = stripe_wkb[i]
-                col_wkb.append(wkb.decode() if isinstance(wkb, bytes) else wkb)
+                col_wkb.append(bytes(wkb))
                 col_ref.append(record_ref)
                 col_attrs.append(
                     {
@@ -1281,7 +1281,7 @@ def _iterate_pixels_arrayops_columnar(
     n = len(col_ref)
     features_col = ColumnarFeatures(
         ids=col_ids,
-        geometry_wkb_hex=col_wkb,
+        geometry_wkb=col_wkb,
         source_record_ref=col_ref,
         attributes_json=col_attrs,
         feature_type_id=feature_type_id,

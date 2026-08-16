@@ -26,6 +26,7 @@ from uuid import uuid4
 
 BENCH_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BENCH_DIR))
+sys.path.insert(0, str(BENCH_DIR.parent))
 
 from fixtures import (  # noqa: E402
     GHS_TILE,
@@ -143,12 +144,16 @@ def main(mode: str, side_km: float, n_side: int) -> None:
         t1 = time.perf_counter()
         applied_grid = backend.apply_curated_write_batch(batch)
         t2 = time.perf_counter()
-        n_cells = len(applied_grid["features"])
+        warm_grid_started = time.perf_counter()
+        backend.apply_curated_write_batch(batch)
+        warm_grid_s = time.perf_counter() - warm_grid_started
+        n_cells = batch.n_features
         out.update(
             {
                 "grid_cells": n_cells,
                 "grid_derive_s": round(t1 - t0, 2),
                 "grid_persist_s": round(t2 - t1, 2),
+                "grid_reapply_s": round(warm_grid_s, 2),
             }
         )
         print(json.dumps(out), flush=True)
@@ -177,14 +182,21 @@ def main(mode: str, side_km: float, n_side: int) -> None:
         t3 = time.perf_counter()
         sp_batch = sp_loader.derive_columnar(sp_ctx, upstreams)
         t4 = time.perf_counter()
-        applied_sp = backend.apply_curated_write_batch(sp_batch)
+        backend.apply_curated_write_batch(sp_batch)
         t5 = time.perf_counter()
+        warm_sp_started = time.perf_counter()
+        backend.apply_curated_write_batch(sp_batch)
+        warm_sp_s = time.perf_counter() - warm_sp_started
         out.update(
             {
-                "points": len(applied_sp["features"]),
-                "rels": len(applied_sp["relationships"]),
+                # Terminal metro batches intentionally reconstruct no applied
+                # Python rows; the columnar batch carries the authoritative
+                # produced counts.
+                "points": sp_batch.n_features,
+                "rels": sp_batch.n_relationships,
                 "points_derive_s": round(t4 - t3, 2),
                 "points_persist_s": round(t5 - t4, 2),
+                "points_reapply_s": round(warm_sp_s, 2),
                 "total_s": round((t2 - t0) + (t5 - t3), 2),
                 "peak_rss_mb": round(rss_mb(), 1),
             }

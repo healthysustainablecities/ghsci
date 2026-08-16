@@ -287,6 +287,32 @@ def _possible_duplicate(a: Any, b: Any, *, is_pt_category: bool) -> bool:
     return not na and not nb  # both unnamed within radius
 
 
+def _candidate_pairs(records: list[tuple[Any, Any]], radius_m: float) -> Any:
+    """Deterministic spherical KD-tree candidate pairs within ``radius_m``.
+
+    Unit-sphere XYZ coordinates make the index correct across the antimeridian
+    and near the poles. The chord radius is only a conservative candidate gate;
+    the evidence loop retains the authoritative haversine distance and rule cap.
+    """
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    if len(records) < 2:
+        return np.empty((0, 2), dtype=np.int64)
+    lon = np.radians([record.centroid_lon for _, record in records])
+    lat = np.radians([record.centroid_lat for _, record in records])
+    cos_lat = np.cos(lat)
+    xyz = np.column_stack((cos_lat * np.cos(lon), cos_lat * np.sin(lon), np.sin(lat)))
+    angular_radius = radius_m / 6_371_008.8
+    chord_radius = 2.0 * math.sin(angular_radius / 2.0)
+    pairs = cKDTree(xyz).query_pairs(chord_radius, output_type="ndarray")
+    if pairs.size == 0:
+        return np.empty((0, 2), dtype=np.int64)
+    # query_pairs returns i<j; lexicographic order reproduces the former nested
+    # loop exactly, keeping survivor/merge provenance deterministic.
+    return pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
+
+
 def conflate(
     pairs: list[tuple[Any, Any]],
     *,
@@ -315,38 +341,39 @@ def conflate(
         # and no shop/PT destination polygon approaches 500 m across. The
         # cap keeps the shapely containment tests O(candidates), not O(n²).
         containment_cap_m = max(cat.dedup_distance_m, 250.0)
-        n = len(ordered)
         edges: dict[int, list[tuple[int, str, float]]] = {}
-        for i in range(n):
-            for j in range(i + 1, n):
-                ri, rj = ordered[i][1], ordered[j][1]
-                d = _haversine_m(
-                    ri.centroid_lon, ri.centroid_lat, rj.centroid_lon, rj.centroid_lat
-                )
-                mixed_shape = (ri.element_type in ("way", "relation")) != (
-                    rj.element_type in ("way", "relation")
-                )
-                cap = (
-                    containment_cap_m
-                    if (not is_pt and mixed_shape)
-                    else (cat.dedup_distance_m)
-                )
-                if d > cap:
-                    continue
-                rule = _pair_rule(
-                    ri,
-                    rj,
-                    d,
-                    radius_m=cat.dedup_distance_m,
-                    is_pt_category=is_pt,
-                    stop_area_pairs=stop_area_pairs,
-                )
-                if rule is not None:
-                    edges.setdefault(i, []).append((j, rule, d))
-                    edges.setdefault(j, []).append((i, rule, d))
+        max_candidate_m = cat.dedup_distance_m if is_pt else containment_cap_m
+        candidate_pairs = _candidate_pairs(ordered, max_candidate_m)
+        for i_raw, j_raw in candidate_pairs:
+            i, j = int(i_raw), int(j_raw)
+            ri, rj = ordered[i][1], ordered[j][1]
+            d = _haversine_m(
+                ri.centroid_lon, ri.centroid_lat, rj.centroid_lon, rj.centroid_lat
+            )
+            mixed_shape = (ri.element_type in ("way", "relation")) != (
+                rj.element_type in ("way", "relation")
+            )
+            cap = (
+                containment_cap_m
+                if (not is_pt and mixed_shape)
+                else (cat.dedup_distance_m)
+            )
+            if d > cap:
+                continue
+            rule = _pair_rule(
+                ri,
+                rj,
+                d,
+                radius_m=cat.dedup_distance_m,
+                is_pt_category=is_pt,
+                stop_area_pairs=stop_area_pairs,
+            )
+            if rule is not None:
+                edges.setdefault(i, []).append((j, rule, d))
+                edges.setdefault(j, []).append((i, rule, d))
 
         absorbed: dict[int, tuple[int, str, float]] = {}
-        for i in range(n):
+        for i in range(len(ordered)):
             if i in absorbed:
                 continue
             # ``i`` survives; absorb direct neighbours not yet absorbed.
@@ -354,7 +381,7 @@ def conflate(
                 if j > i and j not in absorbed:
                     absorbed[j] = (i, rule, d)
 
-        for i in range(n):
+        for i in range(len(ordered)):
             if i in absorbed:
                 continue
             cat_i, rec_i = ordered[i]
@@ -376,22 +403,28 @@ def conflate(
                 )
 
         # Flags: suspicious unmerged pairs among survivors.
-        survivors = [i for i in range(n) if i not in absorbed]
-        for ai in range(len(survivors)):
-            for bi in range(ai + 1, len(survivors)):
-                i, j = survivors[ai], survivors[bi]
-                ri, rj = ordered[i][1], ordered[j][1]
-                d = _haversine_m(
-                    ri.centroid_lon, ri.centroid_lat, rj.centroid_lon, rj.centroid_lat
-                )
-                if d <= cat.dedup_distance_m and _possible_duplicate(
-                    ri, rj, is_pt_category=is_pt
-                ):
-                    if is_pt and d > _PT_PAIR_AUTO_M:
-                        continue  # same-kind stops beyond 10 m: normal fabric
-                    result.possible_duplicates.setdefault(
-                        (ri.element_type, ri.element_id), []
-                    ).append(f"{rj.element_type}/{rj.element_id}")
+        survivors = [i for i in range(len(ordered)) if i not in absorbed]
+        survivor_set = set(survivors)
+        for i_raw, j_raw in candidate_pairs:
+            i, j = int(i_raw), int(j_raw)
+            if i not in survivor_set or j not in survivor_set:
+                continue
+            ri, rj = ordered[i][1], ordered[j][1]
+            # Keep no Python tuple-keyed distance cache: dense urban candidate
+            # sets can contain millions of pairs. Exact distance is cheap to
+            # recompute for the much smaller survivor subset and keeps working
+            # memory in NumPy's compact pair array.
+            d = _haversine_m(
+                ri.centroid_lon, ri.centroid_lat, rj.centroid_lon, rj.centroid_lat
+            )
+            if d <= cat.dedup_distance_m and _possible_duplicate(
+                ri, rj, is_pt_category=is_pt
+            ):
+                if is_pt and d > _PT_PAIR_AUTO_M:
+                    continue  # same-kind stops beyond 10 m: normal fabric
+                result.possible_duplicates.setdefault(
+                    (ri.element_type, ri.element_id), []
+                ).append(f"{rj.element_type}/{rj.element_id}")
 
     return result
 
