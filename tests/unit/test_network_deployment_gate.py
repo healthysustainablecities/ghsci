@@ -9,7 +9,14 @@ pytestmark = pytest.mark.unit
 GIB = 1024**3
 
 
-def _evaluate(config: DeploymentConfig, *, ram: int = 32 * GIB, disk: int = 40 * GIB):
+def _evaluate(config: DeploymentConfig, *, ram: int = 64 * GIB, disk: int = 96 * GIB):
+    """A host sized for the shipped envelope, which is what the gate checks.
+
+    Doubling the per-worker ceilings doubles the host needed for the same
+    concurrency — admission divides RAM and free scratch by them — so this
+    fixture grew with them rather than the assertions shrinking to match.
+    """
+
     return evaluate_preflight(
         config,
         total_memory_bytes=ram,
@@ -47,11 +54,11 @@ def test_unsafe_executor_settings_fail_closed(
 
 def test_host_and_disk_capacity_each_fail_closed() -> None:
     config = DeploymentConfig()
-    no_ram = _evaluate(config, ram=13 * GIB)
+    no_ram = _evaluate(config, ram=25 * GIB)
     assert no_ram["host"]["effective_apply_capacity"] == 0
     assert no_ram["verdict"] == "fail"
 
-    no_disk = _evaluate(config, disk=19 * GIB)
+    no_disk = _evaluate(config, disk=39 * GIB)
     assert no_disk["verdict"] == "fail"
     assert any(
         item["name"] == "scratch_apply_capacity" and item["status"] == "fail"
