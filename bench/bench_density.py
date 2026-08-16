@@ -208,6 +208,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--slug", default=DENSITY_SLUGS[0])
     ap.add_argument("--data-dir", default="data/projects")
     ap.add_argument("--json", dest="json_path", default=None)
+    ap.add_argument(
+        "--no-scratch",
+        action="store_true",
+        help=(
+            "force the in-process row reduction (the fallback every direct kernel "
+            "call takes) instead of the relational one, to prove they agree at "
+            "city scale rather than only on the unit fixture"
+        ),
+    )
     args = ap.parse_args(argv)
 
     source_db = Path(args.data_dir) / args.project / "project.duckdb"
@@ -252,6 +261,21 @@ def main(argv: list[str] | None = None) -> int:
             recorder.install_kernel_probe(indicator_registry, args.slug)
             sink: dict[str, Any] = {}
             undo = _install_distribution_capture(sink)
+            if args.no_scratch:
+                import ghsci.indicators.builtins.accessibility as _acc
+
+                # Force scratch=None so the memo takes the batched row
+                # reduction. Stubbing _densities_for_nodes instead would drop to
+                # per-node single-source searches, which is a third path and not
+                # the fallback we want to certify.
+                original_compute = _acc._compute_density_per_sample
+
+                def _row_only(*a: Any, **k: Any) -> Any:
+                    k["scratch"] = None
+                    return original_compute(*a, **k)
+
+                _acc._compute_density_per_sample = _row_only
+                undo.append((_acc, "_compute_density_per_sample", original_compute))
 
             worker = IndicatorWorker(
                 project_backend=pb,
