@@ -1,0 +1,687 @@
+"""Reproducible execution-class certification for high-cardinality indicators.
+
+This is intentionally separate from ``test_indicator_benchmarks.py``.  The
+catalog sweep is a useful, inexpensive smoke benchmark; this module certifies a
+physical execution class against an immutable, production-shaped DuckDB fixture.
+
+The controller runs every measured trial in a fresh subprocess against a clone
+of the same fixture.  It samples process-tree RSS externally (``tracemalloc``
+changes the workload), persists worker phase telemetry, and records a canonical
+result snapshot.  A later implementation is accepted only when ``compare`` sees
+the same result structure and tolerance-equivalent values and its time/memory
+gates pass.
+
+Typical workflow::
+
+    python -m tests.perf.certify_indicator_execution prepare \
+        --scale melbourne --fixture reports/certification/melbourne.duckdb
+    python -m tests.perf.certify_indicator_execution run \
+        --fixture reports/certification/melbourne.duckdb \
+        --output reports/certification/baseline.json --trials 5
+    python -m tests.perf.certify_indicator_execution compare \
+        reports/certification/baseline.json \
+        reports/certification/candidate.json
+
+The fixture is deliberately minimal: it contains the canonical rows needed by
+the sample-point -> grid-cell mean execution class, not a synthetic road network.
+That makes 1.38 million-row certification fast to seed and keeps the measured
+signal focused on resolver, lineage, aggregation, kernel, and persistence work.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+
+import psutil
+
+from ghsci.indicators import indicator_registry
+from ghsci.indicators.idl import FeatureInput, IndicatorResultInput
+from ghsci.indicators.worker import IndicatorWorker
+from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
+from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.duckdb.backend import DuckdbProjectBackend
+from ghsci.storage.duckdb.connection import open_connection
+from ghsci.storage.duckdb.migrations import MigrationRunner
+from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
+
+REPORT_SCHEMA_VERSION = 1
+REFERENCE_COMMIT = "e99c30e1eefb9ab7a2fb63bc99f3e44eab033cf5"
+FIXTURE_GENERATOR_VERSION = 1
+Scale = Literal["small", "medium", "melbourne", "stress"]
+
+_SCALES: dict[Scale, tuple[int, int]] = {
+    "small": (200, 1_200),
+    "medium": (5_000, 100_000),
+    "melbourne": (13_000, 1_380_000),
+    "stress": (50_000, 5_000_000),
+}
+
+_PROJECT_MIGRATIONS = (
+    Path(__file__).resolve().parents[2] / "src/ghsci/migrations/v1/project"
+)
+_FIXTURE_MANIFEST_SUFFIX = ".manifest.json"
+
+
+@dataclass(frozen=True)
+class ComparisonThresholds:
+    """Phase-0 gates; later phases may tighten them, never silently relax them."""
+
+    max_candidate_to_baseline_wall_ratio: float = 0.20
+    max_candidate_to_baseline_peak_rss_ratio: float = 0.25
+    max_p95_wall_seconds: float = 5.0
+    max_fingerprint_seconds: float = 0.25
+    max_incremental_rss_bytes: int = 1_073_741_824
+
+
+def execution_class_for_spec(spec: Any) -> str:
+    """Stable physical-workload class used by reports and regression gates."""
+    inputs = tuple(spec.inputs.values())
+    grouped_results = [
+        item
+        for item in inputs
+        if isinstance(item, IndicatorResultInput)
+        and item.grouped_by is not None
+        and item.aggregation is not None
+    ]
+    if grouped_results:
+        aggregations = sorted({str(item.aggregation) for item in grouped_results})
+        return "relational_rollup." + "+".join(aggregations)
+    if any(
+        isinstance(item, FeatureInput)
+        and item.grouped_by is not None
+        and item.aggregation == "count"
+        for item in inputs
+    ):
+        return "relational_feature.count"
+    return f"kernel.{spec.computation_kind}.{spec.result_grain}"
+
+
+def catalog_execution_inventory() -> dict[str, list[str]]:
+    inventory: dict[str, list[str]] = {}
+    for spec in indicator_registry.all_specs():
+        inventory.setdefault(execution_class_for_spec(spec), []).append(spec.slug)
+    return {key: sorted(value) for key, value in sorted(inventory.items())}
+
+
+def compare_reports(
+    baseline: dict[str, Any],
+    candidate: dict[str, Any],
+    *,
+    thresholds: ComparisonThresholds | None = None,
+) -> list[str]:
+    """Return gate failures; an empty list means the candidate is certified."""
+    limits = thresholds or ComparisonThresholds()
+    failures: list[str] = []
+    for key in ("fixture_identity", "indicator_slug", "execution_class"):
+        if baseline.get(key) != candidate.get(key):
+            failures.append(
+                f"{key} mismatch: baseline={baseline.get(key)!r} "
+                f"candidate={candidate.get(key)!r}"
+            )
+    if baseline.get("canonical_structure_sha256") != candidate.get(
+        "canonical_structure_sha256"
+    ):
+        failures.append("canonical indicator result structure differs")
+    failures.extend(
+        _result_snapshot_failures(
+            baseline.get("canonical_results", []),
+            candidate.get("canonical_results", []),
+        )
+    )
+    if baseline.get("result_rows") != candidate.get("result_rows"):
+        failures.append("result row count differs")
+
+    b_wall = float(baseline["summary"]["median_wall_seconds"])
+    c_wall = float(candidate["summary"]["median_wall_seconds"])
+    if b_wall <= 0 or c_wall / b_wall > limits.max_candidate_to_baseline_wall_ratio:
+        failures.append(
+            "wall-time improvement gate failed: "
+            f"baseline={b_wall:.6f}s candidate={c_wall:.6f}s"
+        )
+    if float(candidate["summary"]["p95_wall_seconds"]) > limits.max_p95_wall_seconds:
+        failures.append("candidate p95 wall time exceeds absolute budget")
+
+    b_rss = int(baseline["summary"]["median_incremental_peak_rss_bytes"])
+    c_rss = int(candidate["summary"]["median_incremental_peak_rss_bytes"])
+    if b_rss <= 0 or c_rss / b_rss > limits.max_candidate_to_baseline_peak_rss_ratio:
+        failures.append(
+            f"memory improvement gate failed: baseline={b_rss} candidate={c_rss} bytes"
+        )
+    if c_rss > limits.max_incremental_rss_bytes:
+        failures.append("candidate incremental RSS exceeds absolute budget")
+
+    fingerprint = float(
+        candidate["summary"].get("median_fingerprint_inputs_seconds", 0.0)
+    )
+    if fingerprint > limits.max_fingerprint_seconds:
+        failures.append("candidate fingerprint phase exceeds absolute budget")
+    return failures
+
+
+def _deployment_for(db_path: Path) -> DeploymentConfig:
+    root = db_path.parent / ".certification-runtime"
+    return DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(root),
+                "global_db_path": str(root / "global.duckdb"),
+                "project_db_dir": str(root / "projects"),
+            },
+            "executor": {"cpu_workers": max(1, min(8, os.cpu_count() or 1))},
+        }
+    )
+
+
+def _open_project(db_path: Path, project_id: ProjectId) -> tuple[Any, Any]:
+    deployment = _deployment_for(db_path)
+    raw = open_connection(db_path, deployment=deployment)
+    MigrationRunner(raw, load_spatial=False).apply_directory(_PROJECT_MIGRATIONS)
+    con = ThreadSafeConnection(raw)
+    return con, DuckdbProjectBackend(project_id, con)
+
+
+def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
+    n_cells, n_points = _SCALES[scale]
+
+    def deterministic_id(name: str) -> UUID:
+        return uuid5(
+            NAMESPACE_URL,
+            f"ghsci-certification-v{FIXTURE_GENERATOR_VERSION}:{scale}:{name}",
+        )
+
+    project_id = ProjectId(deterministic_id("project"))
+    con, pb = _open_project(db_path, project_id)
+    try:
+        pb.indicator_catalog.sync(indicator_registry.to_manifest())
+        ids = {
+            name: str(deterministic_id(name))
+            for name in ("source", "run", "region", "upstream")
+        }
+        con.execute(
+            "INSERT INTO curated.feature_type "
+            "(id, type_slug, name, geometry_family, parent_type_slug) VALUES "
+            "(md5('cert-feature-type:region')::UUID, "
+            " 'region', 'Region', 'polygon', NULL), "
+            "(md5('cert-feature-type:grid-cell')::UUID, "
+            " 'grid_cell', 'Grid cell', 'polygon', 'region'), "
+            "(md5('cert-feature-type:sample-point')::UUID, "
+            " 'sample_point', 'Sample point', 'point', 'grid_cell')"
+        )
+        con.execute(
+            "CREATE TEMP TABLE _bench_grid AS "
+            "SELECT i::BIGINT AS i, md5('cert-grid:' || i)::UUID AS id "
+            "FROM range(?) t(i)",
+            [n_cells],
+        )
+        con.execute(
+            "CREATE TEMP TABLE _bench_point AS "
+            "SELECT i::BIGINT AS i, md5('cert-point:' || i)::UUID AS id, "
+            "       floor(i * ?::DOUBLE / ?::DOUBLE)::BIGINT AS cell_i "
+            "FROM range(?) t(i)",
+            [n_cells, n_points, n_points],
+        )
+        con.execute(
+            "INSERT INTO curated.feature "
+            "(id, feature_type_id, type_slug, source_id, ingestion_run_id, geometry, "
+            " source_record_ref, attributes_json, valid_from, is_current) "
+            "SELECT ?::UUID, ft.id, 'region', ?::UUID, ?::UUID, "
+            "ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 1,0 0))'), "
+            "'cert-region', '{}', CURRENT_TIMESTAMP, TRUE "
+            "FROM curated.feature_type ft WHERE ft.type_slug = 'region'",
+            [ids["region"], ids["source"], ids["run"]],
+        )
+        con.execute(
+            "INSERT INTO curated.feature "
+            "(id, feature_type_id, type_slug, source_id, ingestion_run_id, geometry, "
+            " source_record_ref, attributes_json, valid_from, is_current) "
+            "SELECT g.id, ft.id, 'grid_cell', ?::UUID, ?::UUID, ST_Point(0, 0), "
+            "'cert-grid-' || g.i, "
+            "'{\"analysis_region_overlap_fraction\":1.0}', "
+            "CURRENT_TIMESTAMP, TRUE FROM _bench_grid g "
+            "CROSS JOIN (SELECT id FROM curated.feature_type "
+            "            WHERE type_slug='grid_cell') ft",
+            [ids["source"], ids["run"]],
+        )
+        con.execute(
+            "INSERT INTO curated.feature "
+            "(id, feature_type_id, type_slug, source_id, ingestion_run_id, geometry, "
+            " source_record_ref, attributes_json, valid_from, is_current) "
+            "SELECT p.id, ft.id, 'sample_point', ?::UUID, ?::UUID, ST_Point(0, 0), "
+            "'cert-point-' || p.i, '{}', CURRENT_TIMESTAMP, TRUE "
+            "FROM _bench_point p CROSS JOIN "
+            "(SELECT id FROM curated.feature_type WHERE type_slug='sample_point') ft",
+            [ids["source"], ids["run"]],
+        )
+        con.execute(
+            "INSERT INTO curated.feature_relationship "
+            "(id, parent_feature_id, child_feature_id, relationship_kind, "
+            " derived_from_ingestion_run_id, metadata_json, valid_from, is_current) "
+            "SELECT md5('cert-point-grid-rel:' || p.i)::UUID, "
+            "g.id, p.id, 'spatial_containment', ?::UUID, '{}', "
+            "CURRENT_TIMESTAMP, TRUE FROM _bench_point p "
+            "JOIN _bench_grid g ON g.i = p.cell_i",
+            [ids["run"]],
+        )
+        con.execute(
+            "INSERT INTO curated.feature_relationship "
+            "(id, parent_feature_id, child_feature_id, relationship_kind, "
+            " derived_from_ingestion_run_id, metadata_json, valid_from, is_current) "
+            "SELECT md5('cert-grid-region-rel:' || g.i)::UUID, "
+            "?::UUID, g.id, 'spatial_containment', ?::UUID, '{}', "
+            "CURRENT_TIMESTAMP, TRUE FROM _bench_grid g",
+            [ids["region"], ids["run"]],
+        )
+        con.execute(
+            "INSERT INTO curated.observation "
+            "(id, feature_id, source_id, ingestion_run_id, attribute_key, value_type, "
+            " value_numeric, unit, quality_flag, lineage_json, valid_from, is_current) "
+            "SELECT md5('cert-population:' || g.i)::UUID, "
+            "g.id, ?::UUID, ?::UUID, 'population_total', 'numeric', "
+            "50.0 + (g.i % 4951), 'people', 'ok', '{}', CURRENT_TIMESTAMP, TRUE "
+            "FROM _bench_grid g",
+            [ids["source"], ids["run"]],
+        )
+        con.execute(
+            "INSERT INTO curated.indicator_result_set "
+            "(id, indicator_slug, task_run_id, config_snapshot_id, parameters_hash, "
+            " parameters_json, input_fingerprint, code_version, status, lineage_json, "
+            " completed_at) VALUES "
+            "(?::UUID, 'sp_walkability_index', uuid(), uuid(), 'cert-params', '{}', "
+            " 'cert-upstream', 'certification-v1', 'succeeded', '{}', CURRENT_TIMESTAMP)",
+            [ids["upstream"]],
+        )
+        con.execute(
+            "INSERT INTO curated.indicator_result "
+            "(id, result_set_id, feature_id, value_type, value_numeric, unit, "
+            " quality_flag, status, lineage_json) "
+            "SELECT md5('cert-upstream-result:' || p.i)::UUID, "
+            "?::UUID, p.id, 'numeric', "
+            "       ((p.i % 2001)::DOUBLE - 1000.0) / 100.0, "
+            "       'index', 'ok', 'ok', '{}' FROM _bench_point p",
+            [ids["upstream"]],
+        )
+        con.execute("CHECKPOINT")
+    finally:
+        pb.close()
+
+    digest = _sha256_file(db_path)
+    fixture_identity = hashlib.sha256(
+        json.dumps(
+            {
+                "generator_version": FIXTURE_GENERATOR_VERSION,
+                "scale": scale,
+                "grid_cells": n_cells,
+                "sample_points": n_points,
+            },
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+    manifest = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "scale": scale,
+        "grid_cells": n_cells,
+        "sample_points": n_points,
+        "project_id": str(project_id),
+        "fixture_identity": fixture_identity,
+        "fixture_file_sha256": digest,
+        "reference_commit": REFERENCE_COMMIT,
+        "execution_inventory": catalog_execution_inventory(),
+    }
+    _manifest_path(db_path).write_text(json.dumps(manifest, indent=2, sort_keys=True))
+    return manifest
+
+
+def _canonical_result_snapshot(
+    con: Any, result_set_id: UUID
+) -> tuple[str, list[list[Any]]]:
+    rows = con.execute(
+        "SELECT feature_id::VARCHAR, value_type, value_numeric, value_text, "
+        "       value_json::VARCHAR, unit, quality_flag, confidence, status "
+        "FROM curated.indicator_result WHERE result_set_id = ? "
+        "ORDER BY feature_id",
+        [str(result_set_id)],
+    ).fetchall()
+    structure_hasher = hashlib.sha256()
+    snapshot: list[list[Any]] = []
+    for row in rows:
+        (
+            feature_id,
+            value_type,
+            numeric,
+            text_value,
+            json_value,
+            unit,
+            quality,
+            confidence,
+            status,
+        ) = row
+        canonical = [
+            feature_id,
+            value_type,
+            float(numeric) if numeric is not None else None,
+            text_value,
+            json_value,
+            unit,
+            quality,
+            float(confidence) if confidence is not None else None,
+            status,
+        ]
+        snapshot.append(canonical)
+        structure = [
+            feature_id,
+            value_type,
+            numeric is not None,
+            text_value,
+            json_value,
+            unit,
+            quality,
+            confidence is not None,
+            status,
+        ]
+        structure_hasher.update(json.dumps(structure, separators=(",", ":")).encode())
+        structure_hasher.update(b"\n")
+    return structure_hasher.hexdigest(), snapshot
+
+
+def _result_snapshot_failures(
+    expected: list[list[Any]], actual: list[list[Any]]
+) -> list[str]:
+    """Exact structural parity plus the declared numeric tolerance."""
+    if len(expected) != len(actual):
+        return [
+            f"canonical result length differs: expected={len(expected)} "
+            f"actual={len(actual)}"
+        ]
+    for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
+        for field in (0, 1, 3, 4, 5, 6, 8):
+            if left[field] != right[field]:
+                return [f"canonical result differs at row {index}, field {field}"]
+        for field in (2, 7):
+            lhs, rhs = left[field], right[field]
+            if lhs is None or rhs is None:
+                if lhs is not rhs:
+                    return [f"canonical numeric null differs at row {index}"]
+            elif not math.isclose(float(lhs), float(rhs), rel_tol=1e-12, abs_tol=1e-12):
+                return [
+                    f"canonical numeric value differs at row {index}: "
+                    f"expected={lhs!r} actual={rhs!r}"
+                ]
+    return []
+
+
+def _assert_mean_parity(con: Any, result_set_id: UUID) -> None:
+    mismatch = con.execute(
+        "WITH expected AS ("
+        " SELECT fr.parent_feature_id AS feature_id, AVG(ir.value_numeric) AS value "
+        " FROM curated.indicator_result ir "
+        " JOIN curated.indicator_result_set rs ON rs.id=ir.result_set_id "
+        " JOIN curated.feature_relationship fr ON fr.child_feature_id=ir.feature_id "
+        " WHERE rs.indicator_slug='sp_walkability_index' AND rs.status='succeeded' "
+        "   AND fr.is_current AND fr.scenario_id IS NULL "
+        "   AND fr.relationship_kind='spatial_containment' "
+        " GROUP BY fr.parent_feature_id"
+        "), actual AS ("
+        " SELECT feature_id, value_numeric AS value FROM curated.indicator_result "
+        " WHERE result_set_id=?"
+        ") SELECT count(*) FROM expected e FULL JOIN actual a USING(feature_id) "
+        "WHERE e.feature_id IS NULL OR a.feature_id IS NULL "
+        "   OR abs(e.value - a.value) > 1e-12 + 1e-12 * abs(e.value)",
+        [str(result_set_id)],
+    ).fetchone()[0]
+    if mismatch:
+        raise AssertionError(f"mean parity failed for {mismatch} grid-cell results")
+
+
+def _worker(db_path: Path, manifest_path: Path, output: Path) -> int:
+    manifest = json.loads(manifest_path.read_text())
+    project_id = ProjectId(UUID(manifest["project_id"]))
+    con, pb = _open_project(db_path, project_id)
+    recorder = TaskPerformanceRecorder()
+    process = psutil.Process()
+    rss_before = int(process.memory_info().rss)
+    started = time.perf_counter()
+    try:
+        worker = IndicatorWorker(
+            project_backend=pb,
+            project_id=project_id,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            registry=indicator_registry,
+            scratch_dir=db_path.parent / "scratch",
+        )
+        with bind_task_performance(recorder):
+            result_set = worker.run_indicator(
+                "local_walkability", task_id=TaskId(uuid4())
+            )
+        elapsed = time.perf_counter() - started
+        _assert_mean_parity(con, result_set.id)
+        structure_digest, results = _canonical_result_snapshot(con, result_set.id)
+        metrics = recorder.snapshot().model_dump(mode="json")
+        payload = {
+            "wall_seconds": elapsed,
+            "rss_before_compute_bytes": rss_before,
+            "rss_after_compute_bytes": int(process.memory_info().rss),
+            "canonical_structure_sha256": structure_digest,
+            "canonical_results": results,
+            "result_rows": len(results),
+            "performance": metrics,
+        }
+        output.write_text(json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+    finally:
+        pb.close()
+
+
+def _process_tree_rss(root: psutil.Process) -> int:
+    processes = [root]
+    try:
+        processes.extend(root.children(recursive=True))
+    except (psutil.NoSuchProcess, psutil.AccessDenied, PermissionError):
+        pass
+    total = 0
+    for process in processes:
+        try:
+            total += int(process.memory_info().rss)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, PermissionError):
+            continue
+    return total
+
+
+def _run_trial(fixture: Path, manifest_path: Path) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix="ghsci-cert-") as tmp:
+        root = Path(tmp)
+        trial_db = root / "trial.duckdb"
+        worker_output = root / "worker.json"
+        shutil.copy2(fixture, trial_db)
+        command = [
+            sys.executable,
+            "-m",
+            "tests.perf.certify_indicator_execution",
+            "_worker",
+            "--fixture",
+            str(trial_db),
+            "--manifest",
+            str(manifest_path),
+            "--output",
+            str(worker_output),
+        ]
+        child = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[2])
+        process = psutil.Process(child.pid)
+        peak_rss = 0
+        while child.poll() is None:
+            peak_rss = max(peak_rss, _process_tree_rss(process))
+            time.sleep(0.05)
+        peak_rss = max(peak_rss, _process_tree_rss(process))
+        if child.returncode != 0:
+            raise RuntimeError(f"certification worker exited {child.returncode}")
+        trial: dict[str, Any] = json.loads(worker_output.read_text())
+        trial["peak_process_tree_rss_bytes"] = peak_rss
+        trial["incremental_peak_rss_bytes"] = max(
+            0, peak_rss - int(trial["rss_before_compute_bytes"])
+        )
+        return trial
+
+
+def _percentile(values: list[float], percentile: float) -> float:
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    position = (len(ordered) - 1) * percentile
+    low = math.floor(position)
+    high = math.ceil(position)
+    if low == high:
+        return ordered[low]
+    fraction = position - low
+    return ordered[low] * (1 - fraction) + ordered[high] * fraction
+
+
+def _summarize_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
+    walls = [float(t["wall_seconds"]) for t in trials]
+    rss = [int(t["incremental_peak_rss_bytes"]) for t in trials]
+    fingerprint = [
+        float(t["performance"]["phases"].get("fingerprint_inputs", 0.0)) for t in trials
+    ]
+    return {
+        "median_wall_seconds": statistics.median(walls),
+        "p95_wall_seconds": _percentile(walls, 0.95),
+        "worst_wall_seconds": max(walls),
+        "median_incremental_peak_rss_bytes": int(statistics.median(rss)),
+        "worst_incremental_peak_rss_bytes": max(rss),
+        "median_fingerprint_inputs_seconds": statistics.median(fingerprint),
+    }
+
+
+def _run_certification(
+    fixture: Path, output: Path, *, trials: int, warmups: int
+) -> dict[str, Any]:
+    manifest_path = _manifest_path(fixture)
+    manifest = json.loads(manifest_path.read_text())
+    actual_fixture_digest = _sha256_file(fixture)
+    if actual_fixture_digest != manifest["fixture_file_sha256"]:
+        raise ValueError(
+            "fixture changed after preparation; refusing invalid comparison"
+        )
+    for _ in range(warmups):
+        _run_trial(fixture, manifest_path)
+    measured = [_run_trial(fixture, manifest_path) for _ in range(trials)]
+    structure_digests = {trial["canonical_structure_sha256"] for trial in measured}
+    row_counts = {trial["result_rows"] for trial in measured}
+    canonical_results = measured[0].pop("canonical_results")
+    snapshot_failures: list[str] = []
+    for trial in measured[1:]:
+        snapshot_failures.extend(
+            _result_snapshot_failures(canonical_results, trial.pop("canonical_results"))
+        )
+    if len(structure_digests) != 1 or len(row_counts) != 1 or snapshot_failures:
+        raise AssertionError("trials produced non-deterministic results")
+    report = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "reference_commit": REFERENCE_COMMIT,
+        "git_commit": _git_commit(),
+        "fixture_identity": manifest["fixture_identity"],
+        "fixture_file_sha256": actual_fixture_digest,
+        "fixture": manifest,
+        "indicator_slug": "local_walkability",
+        "execution_class": "relational_rollup.mean",
+        "canonical_structure_sha256": next(iter(structure_digests)),
+        "canonical_results": canonical_results,
+        "result_rows": next(iter(row_counts)),
+        "trials": measured,
+        "summary": _summarize_trials(measured),
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, sort_keys=True))
+    return report
+
+
+def _git_commit() -> str:
+    completed = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=Path(__file__).resolve().parents[2],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return completed.stdout.strip() or "unknown"
+
+
+def _sha256_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def _manifest_path(fixture: Path) -> Path:
+    return fixture.with_suffix(fixture.suffix + _FIXTURE_MANIFEST_SUFFIX)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    prepare = sub.add_parser("prepare")
+    prepare.add_argument("--scale", choices=tuple(_SCALES), default="melbourne")
+    prepare.add_argument("--fixture", type=Path, required=True)
+    run = sub.add_parser("run")
+    run.add_argument("--fixture", type=Path, required=True)
+    run.add_argument("--output", type=Path, required=True)
+    run.add_argument("--trials", type=int, default=5)
+    run.add_argument("--warmups", type=int, default=1)
+    compare = sub.add_parser("compare")
+    compare.add_argument("baseline", type=Path)
+    compare.add_argument("candidate", type=Path)
+    worker = sub.add_parser("_worker")
+    worker.add_argument("--fixture", type=Path, required=True)
+    worker.add_argument("--manifest", type=Path, required=True)
+    worker.add_argument("--output", type=Path, required=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    if args.command == "prepare":
+        args.fixture.parent.mkdir(parents=True, exist_ok=True)
+        if args.fixture.exists():
+            raise FileExistsError(f"fixture already exists: {args.fixture}")
+        manifest = _seed_fixture(args.fixture, scale=args.scale)
+        print(json.dumps(manifest, indent=2, sort_keys=True))
+        return 0
+    if args.command == "run":
+        if args.trials < 1 or args.warmups < 0:
+            raise ValueError("trials must be >=1 and warmups must be >=0")
+        report = _run_certification(
+            args.fixture, args.output, trials=args.trials, warmups=args.warmups
+        )
+        print(json.dumps(report["summary"], indent=2, sort_keys=True))
+        return 0
+    if args.command == "compare":
+        baseline = json.loads(args.baseline.read_text())
+        candidate = json.loads(args.candidate.read_text())
+        failures = compare_reports(baseline, candidate)
+        if failures:
+            print("Certification failed:", file=sys.stderr)
+            for failure in failures:
+                print(f"- {failure}", file=sys.stderr)
+            return 1
+        print("Certification passed: results match and all performance gates passed.")
+        return 0
+    return _worker(args.fixture, args.manifest, args.output)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
