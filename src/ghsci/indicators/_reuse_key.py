@@ -1,16 +1,17 @@
-"""Cheap structural reuse key: the input fingerprint computed inside DuckDB.
+"""Cheap structural reuse key from canonical input identity proofs.
 
 The detailed fingerprint (``_input_fingerprint``) is O(input rows) in Python
 AFTER full input resolution — on Turin, a fully-cached 55-indicator
 validation still paid ~30-60 s of resolution + hashing. This module derives
-a key encoding the SAME change signals from per-alias SQL digests
-(``count | md5(sorted identity pairs)`` computed by the repositories), so an
-unchanged indicator is recognised without materialising a single row.
+a key encoding the SAME change signals from per-alias repository proofs. Normal
+proofs are transactionally maintained scoped generations; repositories retain
+deterministic row-digest fallbacks for missing generation rows. An unchanged
+indicator is therefore recognised without materialising a single row.
 
 Correctness stance — conservative by construction:
 
-- Every signal the detailed fingerprint hashes has a digest term here: row
-  lineage per feature/observation alias, projected observation VALUES,
+- Every signal the detailed fingerprint hashes has an identity term here: row
+  state per feature/observation alias, projected observation values,
   feature-attribute VALUES, relationship lineage for grouped inputs (plus
   the parent type's row digest, covering the resolver's parent-validity
   filter), upstream ``(result_set_id, input_fingerprint)`` pairs, weight

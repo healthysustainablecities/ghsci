@@ -44,6 +44,36 @@ The worker may adapt a sufficiently large uniform row result to the columnar pat
 
 Result transport is an execution detail. Both paths preserve the same durable schema, feature-ID validation, range flags, lineage, transactionality, and result-set lifecycle.
 
+## Constant-time input identity
+
+Baseline indicator reuse and audit fingerprints use transactionally maintained,
+scoped generations instead of rescanning or materializing high-cardinality row
+lineage. A fingerprint is a version vector containing only the generations for
+the declared inputs: feature type, `(feature type, observation attribute)`,
+`(child feature type, relationship kind)`, and scenario. Grouped upstream
+results additionally include the upstream result-set id and its input
+fingerprint. Parent feature generations are included whenever a relationship
+query filters current parents.
+
+The generation table is metadata, not a cache:
+
+- Every canonical row and columnar writer bumps affected scopes inside the same
+  DuckDB transaction as the mutation. A rollback therefore rolls back both.
+- Exact feature no-ops do not bump a generation. Observation and relationship
+  replacement writes do, because they retire and insert canonical rows.
+- Existing databases are backfilled by the schema migration. If a scope row is
+  absent, the repository fails safely to the legacy deterministic row digest.
+  Direct writes to canonical tables are prohibited: mutating an existing scope
+  outside a supported writer would bypass its generation and cannot be detected.
+- A generation may over-invalidate a narrower projection, but it must never
+  under-invalidate. Scope refinement is allowed only with mutation and parity
+  tests covering every legal writer.
+- Generation UUIDs are opaque identity tokens. Code must not infer ordering or
+  time from them; `changed_at` is operational metadata only.
+
+This makes fingerprint cost proportional to the number of declared inputs,
+not city cardinality, while preserving deterministic cache invalidation.
+
 ## Geospatial rules
 
 - Reproject once per reusable dataset, not once per feature or indicator.
@@ -91,6 +121,7 @@ individual slugs.
 - Does the kernel avoid per-row Pydantic/geospatial object construction at large cardinality?
 - Are spatial and graph operations bulk/indexed and intermediates bounded?
 - Does the output use the appropriate row or columnar path?
+- Does every canonical mutation bump each affected input generation in the same transaction?
 - Do parity tests cover values, nulls, quality flags, boundaries, and duplicates?
 - Does the catalog-wide benchmark and task telemetry expose its workload class without custom instrumentation?
 

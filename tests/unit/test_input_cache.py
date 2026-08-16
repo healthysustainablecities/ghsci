@@ -264,6 +264,72 @@ def test_resolver_uses_narrow_feature_count_pushdowns() -> None:
     assert spatial["points"].database_digests == {"features": "digest:sample_point"}
 
 
+def test_grouped_indicator_result_uses_database_proofs_not_lineage_rows() -> None:
+    """All thirteen mean rollups share this resolver path."""
+    from types import SimpleNamespace
+
+    from ghsci.indicators._input_resolver import InputResolver
+    from ghsci.indicators.idl import IndicatorResultInput
+
+    upstream = SimpleNamespace(id="rs-upstream", input_fingerprint="fp-upstream")
+
+    class _Feature:
+        def digest_current_features(self, *, feature_type_slug):
+            return f"feature-generation:{feature_type_slug}"
+
+        def list_current_features(self, **kwargs):
+            raise AssertionError("parent rows must not materialize")
+
+    class _Relationships:
+        def digest_current_relationship_lineage(self, **kwargs):
+            return "relationship-generation:sample-grid"
+
+        def list_relationship_lineage_by_kind(self, **kwargs):
+            raise AssertionError("relationship lineage must not materialize")
+
+    class _Results:
+        def find_current_succeeded_result_set(self, **kwargs):
+            return upstream
+
+        def aggregate_by_parent(self, *args, **kwargs):
+            return {"grid-1": 2.5}
+
+    class _Kernel:
+        __indicator_spec__ = SimpleNamespace(result_grain="sample_point")
+
+    backend = SimpleNamespace(
+        feature=_Feature(),
+        feature_relationship=_Relationships(),
+        indicator_result=_Results(),
+        feature_type=SimpleNamespace(
+            get_by_slug=lambda slug: SimpleNamespace(parent_type_slug="grid_cell")
+        ),
+    )
+    registry = SimpleNamespace(get=lambda slug: _Kernel())
+    spec = SimpleNamespace(
+        slug="local_walkability",
+        inputs={
+            "values": IndicatorResultInput(
+                dependency_indicator_slug="sp_walkability_index",
+                grouped_by="grid_cell",
+                aggregation="mean",
+            )
+        },
+    )
+
+    resolved = InputResolver(backend, registry=registry).resolve(
+        spec, scenario_id=None
+    )["values"]
+
+    assert resolved.data == {"grid-1": 2.5}
+    assert resolved.relationships == []
+    assert resolved.database_digests == {
+        "upstream_result_set": "rs-upstream|fp-upstream",
+        "relationships": "relationship-generation:sample-grid",
+        "parents": "feature-generation:grid_cell",
+    }
+
+
 class _ShapeBackend:
     """Non-empty typed data for every resolver payload shape, so the
     fingerprint exercises its values branch, its rows branch, its
