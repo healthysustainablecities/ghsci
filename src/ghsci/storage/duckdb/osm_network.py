@@ -53,8 +53,9 @@ def _host_memory_limit_mib() -> int:
     which are exactly where the large cities get built.
 
     The ceiling matches ``PRAGMA memory_limit`` in ``storage/duckdb/connection``
-    and stays far inside ``executor.worker_memory_limit_bytes`` (12 GiB), which
-    is the budget this reader is actually spending.
+    and stays far inside ``executor.worker_memory_limit_bytes``, which is the
+    budget this reader is actually spending — it is in-process, so what DuckDB
+    holds is worker RSS.
     """
 
     return max(
