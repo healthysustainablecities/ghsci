@@ -55,6 +55,12 @@ from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.duckdb.backend import DuckdbProjectBackend
 from ghsci.storage.duckdb.connection import open_connection
+from ghsci.storage.duckdb.input_generation import (
+    bump_generations,
+    feature_term,
+    observation_term,
+    relationship_term,
+)
 from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
@@ -314,6 +320,20 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
             "       ((p.i % 2001)::DOUBLE - 1000.0) / 100.0, "
             "       'index', 'ok', 'ok', '{}' FROM _bench_point p",
             [ids["upstream"]],
+        )
+        # Direct SQL is appropriate for a performance fixture, but production
+        # canonical writers publish these generations transactionally. Mirror
+        # that publication explicitly so certification exercises the fast proof.
+        bump_generations(
+            con,
+            [
+                feature_term("region"),
+                feature_term("grid_cell"),
+                feature_term("sample_point"),
+                observation_term("grid_cell", "population_total"),
+                relationship_term("sample_point", "spatial_containment"),
+                relationship_term("grid_cell", "spatial_containment"),
+            ],
         )
         con.execute("CHECKPOINT")
     finally:

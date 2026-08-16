@@ -457,8 +457,13 @@ class InputResolver:
                 child_type_slug=child_type_slug,
                 parent_type_slug=input_obj.grouped_by,
             )
-            weight_obs_rows: list[Any] = []
-            multipliers: dict[Any, float | None] = {}
+            database_digests = {
+                "upstream_result_set": (
+                    f"{upstream_rs.id}|{upstream_rs.input_fingerprint}"
+                ),
+                "relationships": self._relationship_digest(child_type_slug),
+                "parents": self._feature_digest(input_obj.grouped_by),
+            }
             if input_obj.aggregation == "weighted_mean":
                 # Family 5 weighted mean. The weight comes from a sibling
                 # ObservationInput named via weight_input; the coverage multiplier,
@@ -472,30 +477,19 @@ class InputResolver:
                     weight_feature_type_slug=weight_type,
                     weight_multiplier_feature_attribute=multiplier_key,
                 )
-                # The pushdown reads the *current* weight observations
-                # inside SQL; capture their lineage so a population
-                # re-ingest (new ingestion_run_id) invalidates this
-                # cache even when the upstream result_set + containment
-                # are unchanged. Kernel never sees these rows.
-                # Lineage-only projection: these rows exist purely to be hashed
-                # (id, ingestion_run_id) into the fingerprint — the kernel gets
-                # the pushdown's aggregated dict. Building full ObservationRows
-                # cost a Pydantic validation + json.loads per row for two fields.
-                weight_obs_rows = self._cached(
-                    ("obs_lineage", weight_key, weight_type),
-                    lambda: self._backend.observation.list_current_observation_lineage(
-                        attribute_key=weight_key,
-                        feature_type_slug=weight_type,
+                database_digests["weights"] = self._cached(
+                    ("digest_obs_rows", weight_key, weight_type),
+                    lambda: self._backend.observation.digest_current_observations(
+                        attribute_key=weight_key, feature_type_slug=weight_type
                     ),
                 )
-                # Same story for the multiplier, and it is easy to forget because the
-                # multiplier lives in SQL as a JSON extract rather than as a row: the
-                # pushdown reads the *current* overlap fractions, so without their
-                # values in the fingerprint, changing only the fractions would leave
-                # every population-weighted regional result frozen.
                 if multiplier_key is not None:
-                    multipliers = self._feature_attribute_values(
-                        weight_type, multiplier_key, scenario_id
+                    database_digests["weight_multipliers"] = self._cached(
+                        ("digest_feat_attr", weight_type, multiplier_key),
+                        lambda: self._backend.feature.digest_current_feature_attribute(
+                            feature_type_slug=weight_type,
+                            attribute_key=multiplier_key,
+                        ),
                     )
             else:
                 agg_map = self._backend.indicator_result.aggregate_by_parent(
@@ -503,25 +497,15 @@ class InputResolver:
                     parent_type_slug=input_obj.grouped_by,
                     agg=input_obj.aggregation,
                 )
-            relationships = self._relationships_for_grouping(
-                child_type_slug=child_type_slug,
-                parent_type_slug=input_obj.grouped_by,
-                scenario_id=scenario_id,
-            )
-            # The fingerprint contribution for the pushdown path is the
-            # upstream result_set's identity, the effective child→parent
-            # relationship lineage, AND (for weighted_mean) the weight
-            # observation lineage + coverage multipliers. Without the
-            # relationships, a containment change with unchanged upstream values
-            # could reuse a stale result; without the weight lineage, a
-            # population change could do the same; without the multipliers, a
-            # boundary re-derivation could too.
+            # The aggregate query consumes all high-cardinality inputs inside
+            # DuckDB. Their transactionally maintained generations encode the
+            # same invalidation signals without materialising lineage rows in
+            # Python. Missing generations stay safe because repository digest
+            # methods fall back to the legacy row digest.
             return _ResolvedInput(
                 data=agg_map,
-                relationships=relationships,
-                weight_observations=weight_obs_rows,
-                weight_multipliers=multipliers,
                 upstream_result_set=upstream_rs,
+                database_digests=database_digests,
             )
         # Scenario path (Slice 2 generalisation): the SQL pushdown above
         # is gated on ``scenario_id is None`` because it cannot apply the
