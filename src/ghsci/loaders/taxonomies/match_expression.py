@@ -104,8 +104,9 @@ class TagMatches(_BaseExpr):
     """``re.fullmatch(pattern, tags[key])``. Small escape hatch
     for stable regex needs (e.g. matching a family of related
     tag values like ``shop=^(supermarket|hypermarket)$``). Pure
-    Python at evaluation time; the SQL translation falls back
-    to a regex via DuckDB ``regexp_full_match``."""
+    Python at evaluation time. Because Python ``re`` and DuckDB's RE2 engine
+    are not equivalent, SQL pushdown conservatively checks key presence and
+    the Python classifier remains the exact oracle."""
 
     type: Literal["tag_matches"] = "tag_matches"
     key: str

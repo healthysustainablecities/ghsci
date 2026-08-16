@@ -17,10 +17,11 @@ Metro-scale differences from the row path, deliberate:
 - membership predicates (FK validation, retire-by-ids) run against Arrow-
   registered relations instead of bound ``IN`` lists — the row-value binder
   pathology documented in ``feature.py`` starts far below 1.5 M ids;
-- ``applied`` rows are built from the write-side columns (plus the no-op
-  branch's existing rows) as lightweight slotted objects — no re-SELECT of
-  every inserted row, no per-row pydantic. Consumers duck-read attributes
-  (``_upstreams``/downstream loaders), so the lighter type is contract-safe.
+- when requested, ``applied`` rows are built from the write-side columns as
+  lightweight slotted objects — no re-SELECT of every inserted row and no
+  per-row pydantic. Terminal metro layers opt out of reconstruction entirely;
+- existing-feature reconciliation streams bounded database result windows and
+  retains only aligned ids/booleans, never a city-scale row dictionary.
 """
 
 from __future__ import annotations
@@ -67,10 +68,6 @@ class LiteRow:
     child_feature_id: Any = None
     relationship_kind: str | None = None
     derived_from_ingestion_run_id: Any = None
-
-
-def _as_hex_wkb(value: str | bytes) -> str:
-    return value.hex().upper() if isinstance(value, bytes) else value
 
 
 def _register_ids(con: Any, name: str, ids: list[str]) -> None:
@@ -171,15 +168,27 @@ def _apply_features(
                 f"source_record_ref={duplicate[0]!r})",
             )
 
-        rows = con.execute(
-            "SELECT source_record_ref, id, type_slug, name, attributes_json, "
-            "ST_AsHEXWKB(geometry) "
+        existing_ids: list[str | None] = [None] * n
+        unchanged: list[bool] = [False] * n
+        cursor = con.execute(
+            "SELECT i.row_idx, f.id, f.type_slug, f.name, f.attributes_json, "
+            "ST_AsWKB(f.geometry) "
             "FROM curated.feature f JOIN _feat_input_refs i USING "
             "(source_record_ref) WHERE f.is_current = TRUE "
-            "AND f.feature_type_id = ? AND f.source_id = ?",
+            "AND f.feature_type_id = ? AND f.source_id = ? "
+            "ORDER BY i.row_idx",
             [ftype, src],
-        ).fetchall()
-        existing: dict[str, tuple[Any, ...]] = {row[0]: row for row in rows}
+        )
+        while rows := cursor.fetchmany(_ARROW_WRITE_BATCH_ROWS):
+            for row_idx, existing_id, type_slug, name, attrs_json, geometry in rows:
+                i = int(row_idx)
+                existing_ids[i] = str(existing_id)
+                unchanged[i] = (
+                    type_slug == f.type_slug
+                    and name == f.name
+                    and json.loads(attrs_json or "{}") == (f.attributes_json[i] or {})
+                    and bytes(geometry) == f.geometry_wkb[i]
+                )
 
         # Run-scoped orphan retirement uses the same registered relation; no
         # second deduplicated Python list or Arrow table is allocated.
@@ -200,33 +209,19 @@ def _apply_features(
     insert_ids: list[str] = []
     retire_refs: list[str] = []
 
-    if not existing:
-        # First-apply fast path: every row inserts under its provisional id.
-        insert_pos = list(range(n))
-        insert_ids = [str(i) for i in f.ids]
-        applied_ids = insert_ids
-    else:
-        for i in range(n):
-            ref = refs[i]
-            row = existing.get(ref)
-            if row is not None:
-                attrs = f.attributes_json[i] or {}
-                if (
-                    row[2] == f.type_slug
-                    and row[3] == f.name
-                    and json.loads(row[4] or "{}") == attrs
-                    and (row[5] or "").upper()
-                    == _as_hex_wkb(f.geometry_wkb_hex[i]).upper()
-                ):
-                    applied_ids.append(str(row[1]))  # branch 1: no-op
-                    continue
-                retire_refs.append(ref)  # branch 3: retire + fresh id
-                new_id = str(uuid4())
-            else:
-                new_id = str(f.ids[i])  # branch 2: first insert
-            applied_ids.append(new_id)
-            insert_pos.append(i)
-            insert_ids.append(new_id)
+    for i in range(n):
+        existing_id = existing_ids[i]
+        if existing_id is not None and unchanged[i]:
+            applied_ids.append(existing_id)  # branch 1: no-op
+            continue
+        if existing_id is not None:
+            retire_refs.append(refs[i])  # branch 3: retire + fresh id
+            new_id = str(uuid4())
+        else:
+            new_id = str(f.ids[i])  # branch 2: first insert
+        applied_ids.append(new_id)
+        insert_pos.append(i)
+        insert_ids.append(new_id)
 
     if retire_refs:
         retire_current_by_ids(
@@ -240,7 +235,6 @@ def _apply_features(
         )
 
     if insert_pos:
-        binary_geometry = isinstance(f.geometry_wkb_hex[insert_pos[0]], bytes)
         # Materialize JSON and Arrow buffers in bounded windows.  The input may
         # expose lazy typed attributes, so peak memory is independent of city
         # row count for this conversion and insert boundary.
@@ -252,7 +246,7 @@ def _apply_features(
                 pa.table(
                     {
                         "id": insert_ids[start:stop],
-                        "geometry_wkb": [f.geometry_wkb_hex[i] for i in positions],
+                        "geometry_wkb": [f.geometry_wkb[i] for i in positions],
                         "source_record_ref": [refs[i] for i in positions],
                         "attributes_json": [
                             json.dumps(f.attributes_json[i] or {}) for i in positions
@@ -269,9 +263,7 @@ def _apply_features(
                     " geometry, name, source_record_ref, attributes_json, "
                     " valid_from, valid_to, is_current, created_at) "
                     "SELECT CAST(id AS UUID), CAST(? AS UUID), ?, CAST(? AS UUID), "
-                    f" CAST(? AS UUID), "
-                    f"{'ST_GeomFromWKB' if binary_geometry else 'ST_GeomFromHEXWKB'}"
-                    "(geometry_wkb), ?, "
+                    " CAST(? AS UUID), ST_GeomFromWKB(geometry_wkb), ?, "
                     " source_record_ref, attributes_json, ?, NULL, TRUE, ? "
                     "FROM _feat_bulk_insert",
                     [ftype, f.type_slug, src, run_id, f.name, f.valid_from, now],
@@ -281,39 +273,21 @@ def _apply_features(
 
     if batch.materialize_applied_rows:
         for i in range(n):
-            row = existing.get(refs[i]) if existing else None
-            if row is not None and applied_ids[i] == str(row[1]):
-                applied_rows.append(
-                    LiteRow(
-                        id=row[1],
-                        feature_type_id=f.feature_type_id,
-                        type_slug=row[2],
-                        source_id=f.source_id,
-                        ingestion_run_id=f.ingestion_run_id,
-                        geometry_wkb_hex=row[5],
-                        name=row[3],
-                        source_record_ref=refs[i],
-                        attributes_json=json.loads(row[4] or "{}"),
-                        valid_from=f.valid_from,
-                        created_at=now,
-                    )
+            applied_rows.append(
+                LiteRow(
+                    id=applied_ids[i],
+                    feature_type_id=f.feature_type_id,
+                    type_slug=f.type_slug,
+                    source_id=f.source_id,
+                    ingestion_run_id=f.ingestion_run_id,
+                    geometry_wkb_hex=f.geometry_wkb[i].hex().upper(),
+                    name=f.name,
+                    source_record_ref=refs[i],
+                    attributes_json=f.attributes_json[i],
+                    valid_from=f.valid_from,
+                    created_at=now,
                 )
-            else:
-                applied_rows.append(
-                    LiteRow(
-                        id=applied_ids[i],
-                        feature_type_id=f.feature_type_id,
-                        type_slug=f.type_slug,
-                        source_id=f.source_id,
-                        ingestion_run_id=f.ingestion_run_id,
-                        geometry_wkb_hex=_as_hex_wkb(f.geometry_wkb_hex[i]),
-                        name=f.name,
-                        source_record_ref=refs[i],
-                        attributes_json=f.attributes_json[i],
-                        valid_from=f.valid_from,
-                        created_at=now,
-                    )
-                )
+            )
     return applied_ids, applied_rows
 
 
@@ -468,21 +442,44 @@ def _apply_relationships(
     finally:
         con.unregister("_col_rel_candidate_children")
     if child_is_parent:
-        from ghsci.storage._closure_read import assert_acyclic_containment
-
-        parent_of = {
-            str(c): str(p)
-            for c, p in con.execute(
-                "SELECT child_feature_id, parent_feature_id "
-                "FROM curated.feature_relationship "
-                "WHERE is_current = TRUE AND scenario_id IS NULL "
-                "AND relationship_kind = ?",
+        # Traverse existing descendants in DuckDB rather than loading the
+        # complete containment forest into a Python dictionary. UNION (not
+        # UNION ALL) also guarantees termination if corrupt legacy data already
+        # contains a cycle.
+        con.register(
+            "_col_rel_cycle_input",
+            pa.table(
+                {
+                    "edge_idx": range(len(parents)),
+                    "parent_id": parents,
+                    "child_id": children,
+                }
+            ),
+        )
+        try:
+            cycle = con.execute(
+                "WITH RECURSIVE walk(edge_idx, node_id) AS ("
+                " SELECT edge_idx, CAST(child_id AS UUID) "
+                " FROM _col_rel_cycle_input "
+                " UNION "
+                " SELECT w.edge_idx, r.child_feature_id "
+                " FROM walk w JOIN curated.feature_relationship r "
+                " ON r.parent_feature_id = w.node_id "
+                " WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
+                " AND r.relationship_kind = ?"
+                ") SELECT i.parent_id, i.child_id "
+                "FROM walk w JOIN _col_rel_cycle_input i USING (edge_idx) "
+                "WHERE w.node_id = CAST(i.parent_id AS UUID) LIMIT 1",
                 [kind],
-            ).fetchall()
-        }
-        for p, c in zip(parents, children, strict=True):
-            assert_acyclic_containment(
-                parent_of, p, c, context={"parent": p, "child": c}
+            ).fetchone()
+        finally:
+            con.unregister("_col_rel_cycle_input")
+        if cycle is not None:
+            from ghsci.storage.errors import CycleDetectedError
+
+            raise CycleDetectedError(
+                "containment cycle would be created",
+                context={"parent": cycle[0], "child": cycle[1]},
             )
 
     # One-parent-per-child retire, registered anti-join form.

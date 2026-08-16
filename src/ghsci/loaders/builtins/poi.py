@@ -719,19 +719,6 @@ def _categories_sql(categories: list[_CategorySpec]) -> tuple[str, list[Any]]:
     return sql, binds
 
 
-def _collect_rule_keys(categories: list[_CategorySpec]) -> set[str]:
-    """Walk every rule and collect its referenced OSM tag keys.
-
-    Kept as taxonomy introspection for validation and tests. Source pruning
-    uses :func:`_categories_sql`, which is substantially more selective while
-    retaining conservative fallbacks for expressions such as Python regexes.
-    """
-    keys: set[str] = set()
-    for cat in categories:
-        _walk_keys(cat.rule, keys)
-    return keys
-
-
 def _walk_keys(expr: Any, sink: set[str]) -> None:
     if hasattr(expr, "key"):
         sink.add(expr.key)
