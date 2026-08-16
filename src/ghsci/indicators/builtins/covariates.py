@@ -50,6 +50,7 @@ import shapely.prepared
 import shapely.wkb
 from pydantic import BaseModel, ConfigDict, PositiveFloat
 
+from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     effective_population_weight,
@@ -66,12 +67,16 @@ from ghsci.indicators.idl import (
     FeatureAttributeInput,
     FeatureInput,
     IndicatorContext,
+    IndicatorResultBatch,
     IndicatorResultRow,
     ObservationInput,
 )
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.roi._geometry import geodesic_area_km2
-from ghsci.spatial.network_io import require_target_crs
+from ghsci.spatial.network_io import (
+    load_network_tables_from_feature,
+    require_target_crs,
+)
 
 # Region features are canonical EPSG:4326 (per 06_CANONICAL_DATA_MODEL.md);
 # reprojected into the network metric CRS for the node/sample-point clip.
@@ -213,7 +218,9 @@ def compute_pop_per_sqkm(
 
 
 def _count_region_intersections(
-    inputs: dict[str, Any], tolerance_m: float | None
+    inputs: dict[str, Any],
+    tolerance_m: float | None,
+    shared_artifacts: RunScopedArtifactCache | None = None,
 ) -> tuple[Any, int, float] | None:
     """``(region_feature, intersection_count_inside_region, area_km2)`` or None.
 
@@ -238,14 +245,28 @@ def _count_region_intersections(
     sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
     if sentinel is None:
         return None
-    network, rx_graph, kdtree, _nid_to_idx, _edge_index = _routing_structures(sentinel)
-    if kdtree is None:
-        return None
+    # The default consolidated covariate needs node coordinates only. Building
+    # the rustworkx graph, edge STRtree, KDTree and node-id map here used to
+    # scan/materialise the complete edge artifact for a region-level count,
+    # then repeat that work for density. The table reader projects just
+    # osmid/x/y/street_count and is content-cached across sibling indicators.
+    network = load_network_tables_from_feature(sentinel, shared_artifacts)
+    rx_graph = None
+    kdtree = None
+    if tolerance_m is None:
+        # Compatibility for opt-in degree counting and old artifacts whose
+        # node table predates persisted street_count. This is not the default
+        # production path.
+        network, rx_graph, kdtree, _nid_to_idx, _edge_index = _routing_structures(
+            sentinel,
+            shared_artifacts,
+        )
     points = _intersection_points(
         rx_graph=rx_graph,
         kdtree=kdtree,
         intersection_count_tolerance_m=tolerance_m,
         graph=network,
+        shared_artifacts=shared_artifacts,
     )
     region_metric = _reproject(
         polygon4326, src_crs=_CURATED_CRS, dst_crs=network.target_crs
@@ -285,7 +306,11 @@ def compute_intersection_count(
     inputs: dict[str, Any],
     params: IntersectionCountParams,
 ) -> Iterable[IndicatorResultRow]:
-    result = _count_region_intersections(inputs, params.intersection_count_tolerance_m)
+    result = _count_region_intersections(
+        inputs,
+        params.intersection_count_tolerance_m,
+        None if ctx is None else ctx.shared_artifacts,
+    )
     if result is None:
         return
     region_feat, count, _area_km2 = result
@@ -325,7 +350,11 @@ def compute_intersections_per_sqkm(
     inputs: dict[str, Any],
     params: IntersectionCountParams,
 ) -> Iterable[IndicatorResultRow]:
-    result = _count_region_intersections(inputs, params.intersection_count_tolerance_m)
+    result = _count_region_intersections(
+        inputs,
+        params.intersection_count_tolerance_m,
+        None if ctx is None else ctx.shared_artifacts,
+    )
     if result is None:
         return
     region_feat, count, area_km2 = result
@@ -533,16 +562,15 @@ def compute_grid_sample_point_count(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
     params: Any,
-) -> Iterable[IndicatorResultRow]:
+) -> IndicatorResultBatch:
     # ``pts`` is a database-side count keyed only by
     # cells that HAVE sample points. Iterate the full cell set so empty cells emit 0.
     pts_by_cell = inputs["pts"]
-    for cell_id in inputs["cells"]:
-        yield IndicatorResultRow(
-            feature_id=cell_id,
-            value=pts_by_cell.get(cell_id, 0),
-            quality_flag="ok",
-        )
+    cell_ids = inputs["cells"]
+    return IndicatorResultBatch(
+        feature_ids=cell_ids,
+        values=[pts_by_cell.get(cell_id, 0) for cell_id in cell_ids],
+    )
 
 
 __all__ = [

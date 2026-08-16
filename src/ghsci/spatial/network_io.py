@@ -24,19 +24,23 @@ consolidation from stored ``street_count`` and node coordinates.
 from __future__ import annotations
 
 import math
-import threading
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
-# Serializes cold graph builds. ``lru_cache`` alone is thread-safe for the
-# cache dict but does NOT prevent concurrent callers from BOTH running the
-# body on a cold key — with the parallel indicator dispatcher that would mean
-# N simultaneous parquet reads + ``graph_from_gdfs`` builds of the same
-# city-sized graph (minutes of duplicate work and N× peak memory). The lock
-# makes the first caller build while the rest wait and then hit the cache.
-_TABLE_READ_LOCK = threading.Lock()
+_T = TypeVar("_T")
+
+
+class _ArtifactCache(Protocol):
+    """Structural port that keeps the neutral spatial core indicator-agnostic."""
+
+    def get_or_compute(
+        self,
+        namespace: str,
+        key: Hashable,
+        compute: Callable[[], _T],
+    ) -> _T: ...
 
 
 @dataclass(frozen=True)
@@ -48,13 +52,14 @@ class NetworkTables:
     shapely objects on a Rome-scale network. ``edges`` retains geometry because
     edge walking and destination snapping require the true polylines.
 
-    The frames are shared through a bounded content-addressed cache and must be
-    treated as read-only by consumers.
+    The frames are shared through a run-scoped content-addressed cache and must
+    be treated as read-only by consumers.
     """
 
     nodes: Any
     edges: Any
     target_crs: str
+    artifact_sha256: str
 
 
 def _write_geoparquet(gdf: Any, path: Path) -> None:
@@ -194,8 +199,7 @@ def network_crs(graph: Any) -> str:
     return crs if isinstance(crs, str) else str(crs)
 
 
-@lru_cache(maxsize=16)
-def _read_network_tables_cached(
+def _read_network_tables(
     nodes_path: str, edges_path: str, target_crs: str, artifact_sha256: str
 ) -> NetworkTables:
     """Read only the canonical columns table-native consumers require."""
@@ -204,7 +208,6 @@ def _read_network_tables_cached(
     import pyarrow.parquet as pq
     from pyproj import CRS
 
-    del artifact_sha256  # cache-key identity; paths alone are not immutable contracts
     node_columns = set(pq.read_schema(nodes_path).names)
     selected_node_columns = ["osmid", "x", "y"]
     if "street_count" in node_columns:
@@ -241,27 +244,42 @@ def _read_network_tables_cached(
             "network edge-table CRS does not match sentinel target_crs: "
             f"{edges.crs!s} != {target_crs}"
         )
-    return NetworkTables(nodes=nodes, edges=edges, target_crs=target_crs)
+    return NetworkTables(
+        nodes=nodes,
+        edges=edges,
+        target_crs=target_crs,
+        artifact_sha256=artifact_sha256,
+    )
 
 
-def network_tables_from_sentinel_attrs(attrs: dict[str, Any]) -> NetworkTables:
+def network_tables_from_sentinel_attrs(
+    attrs: dict[str, Any],
+    artifact_cache: _ArtifactCache | None = None,
+) -> NetworkTables:
     """Load canonical tables from network sentinel attributes.
 
     Never imports OSMnx and never allocates NetworkX node/edge dictionaries —
     since the legacy graph walk was retired this is the only way the network is
-    read. The cold read is serialized so concurrent indicator producers share
-    one materialization.
+    read. Indicator execution supplies its phase-owned single-flight cache so
+    concurrent sibling producers share one materialization without retaining
+    whole city networks for the server process lifetime.
     """
-    with _TABLE_READ_LOCK:
-        return _read_network_tables_cached(*_artifact_cache_key(attrs))
+    key = _artifact_cache_key(attrs)
+    if artifact_cache is None:
+        return _read_network_tables(*key)
+    return artifact_cache.get_or_compute(
+        "network_tables",
+        key,
+        lambda: _read_network_tables(*key),
+    )
 
 
 def _artifact_cache_key(attrs: dict[str, Any]) -> tuple[str, str, str, str]:
-    """Validated ``(nodes, edges, target_crs, sha)`` — the read cache's key.
+    """Validated ``(nodes, edges, target_crs, sha)`` artifact identity.
 
-    Kept as its own step rather than inlined: the tuple IS an ``lru_cache``
-    key, so what goes into it and in what order is the cache's identity, and
-    the "missing on disk" message is asserted by tests.
+    Kept as its own step because the tuple is the run-scoped cache key; what
+    goes into it and in what order defines identity, and the "missing on disk"
+    message is asserted by tests.
     """
 
     nodes_path = Path(attrs["nodes_path"])
@@ -289,8 +307,12 @@ def _network_sentinel_attrs(sentinel_feature: Any, *, purpose: str) -> dict[str,
     return attrs
 
 
-def load_network_tables_from_feature(sentinel_feature: Any) -> NetworkTables:
+def load_network_tables_from_feature(
+    sentinel_feature: Any,
+    artifact_cache: _ArtifactCache | None = None,
+) -> NetworkTables:
     """Load canonical tables from a ``network`` sentinel feature row."""
     return network_tables_from_sentinel_attrs(
-        _network_sentinel_attrs(sentinel_feature, purpose="load network tables")
+        _network_sentinel_attrs(sentinel_feature, purpose="load network tables"),
+        artifact_cache,
     )

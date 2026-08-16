@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
     IndicatorContext,
+    IndicatorResultBatch,
     IndicatorResultInput,
     IndicatorResultRow,
     InputBase,
@@ -244,7 +245,8 @@ class IndicatorSpec(BaseModel):
             )
 
 
-KernelFn = Callable[[IndicatorContext, Any, Any], Iterable[IndicatorResultRow]]
+KernelOutput = Iterable[IndicatorResultRow] | IndicatorResultBatch
+KernelFn = Callable[[IndicatorContext, Any, Any], KernelOutput]
 """Type alias for the kernel signature the worker invokes."""
 
 
@@ -333,5 +335,6 @@ __all__ = [
     "IndicatorDefinitionError",
     "IndicatorSpec",
     "KernelFn",
+    "KernelOutput",
     "indicator",
 ]

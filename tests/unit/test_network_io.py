@@ -305,6 +305,14 @@ def test_table_native_intersection_clusters_match_osmnx(tmp_path: Path) -> None:
         graph=tables,
     )
 
-    assert sorted(map(tuple, table_points)) == pytest.approx(
-        sorted(map(tuple, graph_points))
-    )
+    # GEOS may start an otherwise identical circular ring at a different
+    # vertex, leaving harmless ~1e-16 centroid noise. Pair spatially (rounded
+    # coordinate key) before the approximate numeric comparison.
+    def spatial_key(point: tuple[float, float]) -> tuple[float, float]:
+        return (round(float(point[0]), 9), round(float(point[1]), 9))
+
+    table_sorted = sorted(map(tuple, table_points), key=spatial_key)
+    graph_sorted = sorted(map(tuple, graph_points), key=spatial_key)
+    assert len(table_sorted) == len(graph_sorted)
+    for table_point, graph_point in zip(table_sorted, graph_sorted, strict=True):
+        assert table_point == pytest.approx(graph_point)

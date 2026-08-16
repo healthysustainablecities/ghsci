@@ -458,6 +458,35 @@ def test_intersection_count_consolidates_cluster_centroids(tmp_path: Path) -> No
     assert degree_based[0].value == 2  # both degree-≥3 centres count
 
 
+def test_consolidated_region_count_never_builds_edge_routing_structures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default region covariate is a node-table operation, not routing."""
+    import ghsci.indicators.builtins.covariates as covariates
+    from tests._support.network_graphs import two_centre_cluster_graph
+
+    graph = two_centre_cluster_graph(origin=(10.0, 10.0))
+    sentinel = _network_sentinel(graph, tmp_path)
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.002, 0.002),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+
+    def refuse_routing(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("regional intersection count built the edge graph")
+
+    monkeypatch.setattr(covariates, "_routing_structures", refuse_routing)
+    rows = list(
+        compute_intersection_count(
+            None,
+            {"region": [region], "network": [sentinel]},
+            IntersectionCountParams(intersection_count_tolerance_m=12.0),
+        )
+    )
+    assert rows[0].value == 1
+
+
 def test_intersections_per_sqkm_divides_by_region_area(tmp_path: Path) -> None:
     graph = _intersection_graph()
     sentinel = _network_sentinel(graph, tmp_path)
@@ -560,8 +589,6 @@ def test_grid_sample_point_count_emits_zero_for_empty_cells() -> None:
     # Database aggregation returns only parents with at least one child.
     pts = {full.id: 3}
     inputs = {"cells": [full.id, empty.id], "pts": pts}
-    rows = {
-        r.feature_id: r.value
-        for r in compute_grid_sample_point_count(None, inputs, None)
-    }
+    batch = compute_grid_sample_point_count(None, inputs, None)
+    rows = dict(zip(batch.feature_ids, batch.values, strict=True))
     assert rows == {full.id: 3, empty.id: 0}
