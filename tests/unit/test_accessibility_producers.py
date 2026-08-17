@@ -1563,3 +1563,67 @@ def test_relational_and_row_density_paths_agree(tmp_path: Path) -> None:
             f"row and relational density differ for {row.feature_id}: "
             f"{row.value!r} vs {relational.value!r}"
         )
+
+
+def test_density_falls_back_when_the_scratch_database_fails(tmp_path: Path) -> None:
+    """A scratch failure must degrade to the row path, not fail the indicator.
+
+    The scratch database is an optimisation and carries a memory ceiling so that
+    exceeding it raises here rather than tripping the worker's external RSS kill.
+    That only helps if the raise is caught: the row reduction produces
+    bit-identical values, so falling back costs time and nothing else.
+
+    Without the guard this test raises RuntimeError instead of returning rows.
+    """
+    import networkx as nx
+
+    from ghsci.storage.duckdb.scratch import DuckdbAnalyticalScratch
+
+    class _FailingScratch(DuckdbAnalyticalScratch):
+        def register(self, name: str, relation: Any) -> None:
+            raise RuntimeError("simulated scratch exhaustion")
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:4326"
+    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0)]:
+        graph.add_node(nid, x=x, y=y)
+    for u, v in [(0, 1), (0, 2)]:
+        graph.add_edge(u, v, length=100.0)
+    sentinel = _network_sentinel(graph, tmp_path)
+
+    cell_id = uuid4()
+    inputs = {
+        "network": [sentinel],
+        "sample_points": [_feat("sample_point", sg.Point(0, 0))],
+        "grid_cells": [
+            _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
+        ],
+        "pop": {cell_id: 1000.0},
+    }
+    params = DensityProducerParams(
+        density_buffer_m=200.0, intersection_count_tolerance_m=None
+    )
+
+    healthy = list(
+        _density_kernel(
+            inputs,
+            params,
+            "population",
+            SimpleNamespace(shared_artifacts=RunScopedArtifactCache(), scratch=None),
+        )
+    )
+    degraded = list(
+        _density_kernel(
+            inputs,
+            params,
+            "population",
+            SimpleNamespace(
+                shared_artifacts=RunScopedArtifactCache(), scratch=_FailingScratch()
+            ),
+        )
+    )
+
+    assert degraded, "a scratch failure must still produce results"
+    assert [r.feature_id for r in degraded] == [r.feature_id for r in healthy]
+    for fallback, expected in zip(degraded, healthy, strict=True):
+        assert fallback.value == expected.value
