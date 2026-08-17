@@ -214,3 +214,107 @@ jobs:
           path: reports/test-results/integration.xml
           if-no-files-found: error
           retention-days: 14
+
+  indicator-perf:
+    name: Indicator performance (city-scale certification)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Full history: the timing gate compares this commit against its merge
+      # base, and a shallow clone has no merge base to find.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
+          restore-keys: ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[test]
+
+      # Machine-independent, and therefore the part that always gates: this runs
+      # the production IndicatorWorker path end to end and asserts the canonical
+      # results against an independently recomputed SQL aggregate. A wrong
+      # answer fails here regardless of how fast the runner is.
+      # City scale, not the small smoke fixture, and that is a measured choice:
+      # over 5 independent certifications of one commit, small-scale RSS varied
+      # 12.4% against a 15% gate — flaky by construction — while melbourne varied
+      # 4.7% (wall 2.6% and 5.8%). Melbourne is also only ~8 s including the
+      # 1.38M-row fixture build, so the usual reason to prefer a smaller gate
+      # does not apply.
+      - name: Certify HEAD (both relational classes)
+        run: |
+          make test-perf-certify CERT_SCALE=melbourne CERT_TRIALS=3 \
+            CERT_SLUG=local_walkability CERT_OUTPUT=reports/certification/head-mean.json
+          make test-perf-certify CERT_SCALE=melbourne CERT_TRIALS=3 \
+            CERT_SLUG=pop_walkability CERT_OUTPUT=reports/certification/head-weighted.json
+
+      # Timing is a RATIO against the base, so both measurements must come from
+      # the same runner — a stored baseline from another machine would fail every
+      # comparison regardless of what changed (see docs/architecture/BENCHMARKS.md).
+      # The base is measured from a worktree with PYTHONPATH pointing at its own
+      # src/, so it runs its own code rather than the editable install of HEAD.
+      # It builds its OWN fixture rather than sharing HEAD's: the fixture now
+      # ships a seeded upstream that only the current harness knows to clear, so
+      # an older harness handed HEAD's fixture would hit the duplicate guard and
+      # "certify" a stored result without running a kernel.
+      - name: Measure the merge base on this same runner
+        id: base
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          BASE=$(git merge-base HEAD "origin/${{ github.base_ref || 'main' }}")
+          echo "base commit: $BASE"
+          git worktree add /tmp/base-tree "$BASE"
+          cd /tmp/base-tree
+          PYTHONPATH=/tmp/base-tree/src python -m tests.perf.certify_indicator_execution \
+            prepare --scale melbourne --fixture /tmp/base-cert/melbourne.duckdb
+          PYTHONPATH=/tmp/base-tree/src python -m tests.perf.certify_indicator_execution \
+            run --fixture /tmp/base-cert/melbourne.duckdb \
+            --output "$GITHUB_WORKSPACE/reports/certification/base-mean.json" --trials 3
+
+      # A regression gate, not an improvement gate: parity passes, a slowdown
+      # does not. Skipped (loudly) when the base could not be measured or the
+      # fixture identity differs — a PR that edits the harness or the seeder has
+      # no comparable baseline, and pretending otherwise would be worse than
+      # saying so.
+      - name: Gate against the merge base
+        run: |
+          set -euo pipefail
+          if [ ! -f reports/certification/base-mean.json ]; then
+            echo "::warning::perf timing gate SKIPPED — the merge base could not be"
+            echo "::warning::measured (harness changed, or base predates it)."
+            echo "::warning::HEAD certification still ran and passed."
+            exit 0
+          fi
+          BASE_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/base-mean.json)
+          HEAD_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/head-mean.json)
+          if [ "$BASE_ID" != "$HEAD_ID" ]; then
+            echo "::warning::perf timing gate SKIPPED — fixture identity differs, so the"
+            echo "::warning::two measurements are not comparable. This PR changed the"
+            echo "::warning::seeder or the harness."
+            exit 0
+          fi
+          make test-perf-certify-compare CERT_MODE=regression \
+            BASELINE=reports/certification/base-mean.json \
+            CANDIDATE=reports/certification/head-mean.json
+
+      - name: Upload certification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: indicator-certification-melbourne
+          path: reports/certification/*.json
+          if-no-files-found: warn
+          retention-days: 14
