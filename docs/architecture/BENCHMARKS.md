@@ -91,6 +91,24 @@ gets switched off, taking the real signal with it.
 | fingerprint phase | <= 250 ms | <= 250 ms, if the baseline was |
 | canonical results | exact structure/flags; numeric parity at `1e-12` | identical |
 
+### Measured variance decides the gate scale
+
+The original plan required benchmark variance below 10% before any gate could be
+trusted. Measured, five independent certifications of one unchanged commit on
+one machine:
+
+| Scale | wall spread | incremental RSS spread |
+|---|---:|---:|
+| `small` (200 cells / 1,200 points) | 2.6% | **12.4%** |
+| `melbourne` (13,000 cells / 1.38M points) | 5.8% | **4.7%** |
+
+Small-scale RSS varies more than the 15% regression budget can absorb, so a gate
+built on it would fail at random. City scale is both steadier and more
+representative, and — the reason the smaller fixture looked attractive in the
+first place — it is not slow: about 8 s end to end including the 1.38M-row
+fixture build. **The gates therefore run at `melbourne`, not `small`.** The small
+fixture remains useful as a local smoke test.
+
 ### Ratio gates are machine-relative
 
 **A committed report cannot gate a different machine.** The wall and RSS gates
