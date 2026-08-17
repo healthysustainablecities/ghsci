@@ -43,6 +43,7 @@ _PROJECT_TABLES = {
     "catalog.scenario",
     "catalog.phase_output_marker",
     "catalog.loader_output_manifest",
+    "catalog.input_generation",
     "curated.feature_type",
     "curated.feature",
     "curated.observation",
@@ -275,6 +276,12 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "validation_result_json",
         "invalidates_json",
         "committed_at",
+    },
+    ("catalog", "input_generation"): {
+        "domain",
+        "scope_key",
+        "generation",
+        "changed_at",
     },
     ("curated", "feature_type"): {
         "id",

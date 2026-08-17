@@ -23,6 +23,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_all_dicts,
     fetch_one_dict,
 )
+from ghsci.storage.duckdb.input_generation import bump_generations, scenario_term
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import (
     CycleDetectedError,
@@ -257,6 +258,7 @@ class DuckdbScenarioRepository:
                         delta.created_at,
                     ],
                 )
+            bump_generations(self._con, [scenario_term(scenario_id)])
 
     def list_deltas(self, scenario_id: ScenarioId) -> list[ScenarioDelta]:
         existing = self._con.execute(

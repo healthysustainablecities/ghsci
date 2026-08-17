@@ -19,6 +19,132 @@ benchmark captures:
 - Dataset dimensions (grid_cells, sample_points)
 - Spec metadata (category, computation_kind, result_grain, value_type)
 
+The catalog sweep is intentionally a broad smoke benchmark. Quantitative
+acceptance of a shared execution-path optimization uses the separate
+production-shaped certification harness described below; a tiny synthetic
+catalog run is not city-scale evidence.
+
+## Execution-class certification
+
+`tests/perf/certify_indicator_execution.py` measures a physical execution
+class against one immutable DuckDB fixture. Two classes are certified:
+`relational_rollup.mean` (`--indicator-slug local_walkability`, covering the
+thirteen generated grid rollups) and `relational_rollup.weighted_mean`
+(`--indicator-slug pop_walkability`, covering the thirteen population-weighted
+regional rollups). Each writes its own report — the slug is part of the output
+filename because the two are different certificates.
+
+Unlike the catalog sweep, certification:
+
+- creates 1.38 million sample points for the `melbourne` scale using set-based
+  SQL rather than slow Python row construction;
+- clones the same fixture for every trial so duplicate guards and mutations
+  cannot contaminate later measurements;
+- runs the production `IndicatorWorker` path in a subprocess;
+- samples process-tree RSS externally, avoiding `tracemalloc` timing bias;
+- records existing task phase telemetry;
+- validates the SQL mean independently;
+- snapshots canonical result rows so structure/flags are exact and floating
+  values must match the declared `1e-12` tolerance; and
+- compares a candidate against explicit relative and absolute time/memory gates.
+
+```bash
+# Fast local smoke (200 cells / 1,200 points) — about 3 s end to end.
+make test-perf-certify CERT_SCALE=small CERT_TRIALS=3
+
+# The weighted class.
+make test-perf-certify CERT_SCALE=small CERT_SLUG=pop_walkability
+
+# Production-shaped baseline (13,000 cells / 1.38M points).
+make test-perf-certify CERT_SCALE=melbourne CERT_TRIALS=5
+
+make test-perf-certify-compare BASELINE=... CANDIDATE=... CERT_MODE=regression
+```
+
+### Two modes, because there are two questions
+
+`compare` answers one of two different questions and the budgets are not the
+same. Conflating them is why this could not gate anything for a long time.
+
+| Mode | Question | Wall budget | Same commit vs itself |
+|---|---|---|---|
+| `improvement` | did this optimization deliver? | ratio <= class target (0.20 default) | **fails**, by design |
+| `regression` | did an unrelated change make things worse? | ratio <= 1.15 | passes |
+
+`improvement` is for certifying one change against the commit it replaces.
+`regression` is what a gate runs. Correctness is checked identically in both: a
+candidate with different rows, flags or structure is never certified, however
+fast it got.
+
+Absolute budgets (p95 wall, incremental RSS, fingerprint) are deployment limits.
+In `improvement` they are unconditional. In `regression` they fire only if the
+**baseline was within budget** — a baseline that already breached one is a
+pre-existing condition, and a gate that stays red for something no commit caused
+gets switched off, taking the real signal with it.
+
+| Metric | `improvement` gate | `regression` gate |
+|---|---:|---:|
+| median wall time | >= 5x faster | <= 1.15x slower |
+| median incremental peak RSS | >= 75% lower | <= 1.15x higher |
+| p95 wall time | <= 5 s | <= 5 s, if the baseline was |
+| incremental peak RSS | <= 1 GiB | <= 1 GiB, if the baseline was |
+| fingerprint phase | <= 250 ms | <= 250 ms, if the baseline was |
+| canonical results | exact structure/flags; numeric parity at `1e-12` | identical |
+
+### Measured variance decides the gate scale
+
+The original plan required benchmark variance below 10% before any gate could be
+trusted. Measured, five independent certifications of one unchanged commit on
+one machine:
+
+| Scale | wall spread | incremental RSS spread |
+|---|---:|---:|
+| `small` (200 cells / 1,200 points) | 2.6% | **12.4%** |
+| `melbourne` (13,000 cells / 1.38M points) | 5.8% | **4.7%** |
+
+Small-scale RSS varies more than the 15% regression budget can absorb, so a gate
+built on it would fail at random. City scale is both steadier and more
+representative, and — the reason the smaller fixture looked attractive in the
+first place — it is not slow: about 8 s end to end including the 1.38M-row
+fixture build. **The gates therefore run at `melbourne`, not `small`.** The small
+fixture remains useful as a local smoke test.
+
+### Ratio gates are machine-relative
+
+**A committed report cannot gate a different machine.** The wall and RSS gates
+are `candidate / baseline`, so a runner twice as slow as the one that produced
+the baseline fails every comparison regardless of what changed. A pull-request
+gate must therefore measure the merge base AND the head **in the same job on the
+same runner**; at ~3 s per small-scale certification that is affordable. Only a
+scheduled job pinned to stable hardware can meaningfully compare against a
+stored report.
+
+What IS machine-independent, and belongs in a pull-request gate as ordinary unit
+tests: the canonical result parity, and the execution-class and
+input-strategy contract in `tests/unit/test_catalog_execution_contract.py`.
+
+Reports record both a semantic fixture identity and the physical file SHA-256.
+The physical checksum is verified once, before the trials, and detects a fixture
+edited after preparation; the trials themselves run on clones. The semantic
+identity hashes the scale dimensions **and the seeder's own source**, so editing
+the seeding SQL without bumping `FIXTURE_GENERATOR_VERSION` can no longer leave
+two semantically different fixtures sharing an identity. That is also what makes
+cross-machine comparison legitimate: two runners cannot share a fixture file, but
+the seeder is deterministic (`uuid5` + set-based SQL), so equal identity means
+equal data.
+
+Reports also carry `trials` and `min_rss_samples`. Read them: `p95_wall_seconds`
+over the default 3-5 trials is effectively the maximum, not a percentile, and a
+low sample count means the RSS peak rests on very few observations.
+
+The frozen Phase-0 Melbourne measurements for the deployed reference commit are
+recorded in
+[`baselines/indicator-execution-e99c30e.md`](baselines/indicator-execution-e99c30e.md).
+**Those Phase-0/1/2 baseline files are hand-transcribed historical records, not
+harness output** — their schema does not match what `_summarize_trials` emits.
+Treat them as documentation of what was measured at the time; new baselines
+should be the harness's own JSON, committed verbatim.
+
 Single-shot timing (`rounds=1, iterations=1`) per indicator: the
 worker's duplicate-run guard short-circuits second invocations, so
 multi-round timing would measure cache lookups rather than kernel

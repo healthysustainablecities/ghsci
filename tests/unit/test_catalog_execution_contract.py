@@ -1,0 +1,314 @@
+"""Tier 2 — the whole catalog keeps its fast execution path.
+
+Two silent-degradation modes motivate this file, and neither was detectable
+before it existed:
+
+1. ``InputResolver`` falls back from a SQL pushdown to materialising Python rows
+   whenever a declaration shape is unsupported. An indicator that trips this
+   takes an O(input rows) path and **every other test still passes** — the
+   values are identical, only the cost changes.
+2. ``compute_reuse_key`` returns ``None`` at seven sites, each dropping an
+   indicator back to full resolve-and-fingerprint. Nothing counted them, so the
+   fraction of the catalog actually getting the constant-time path was unknown.
+
+The backend here is a pure-Python stub: no DuckDB, no I/O. It answers every port
+call with an empty projection, which is all the resolver needs to decide *which
+path it would take* — the decision is what is under test, not the data.
+
+That the stub is faithful is checked, not assumed. Resolving the same catalog
+against the real Turin project (103,476 sample points / 38,545 grid cells)
+produced an identical strategy distribution — 26 rollup pushdowns, 22 spatial,
+19 feature rows, 17 result values, and the rest as pinned below — with zero
+mismatches and 55/55 reuse keys derived. A stub that took different branches
+than production would make this whole file decorative.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from ghsci.indicators import indicator_registry
+from ghsci.indicators._input_resolver import InputResolver
+from ghsci.indicators._reuse_key import compute_reuse_key
+from ghsci.indicators.execution_class import (
+    execution_class_for_spec,
+    observed_execution_class,
+)
+from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
+from ghsci.storage.ids import ScenarioId
+
+pytestmark = pytest.mark.unit
+
+
+class _AlwaysEqual:
+    """Stands in for a parent type slug.
+
+    ``_validate_direct_grouping`` checks that a grouped input's parent type is
+    the child's declared parent. Pinning the real hierarchy here would make this
+    file a second copy of the feature-type catalog; comparing equal to anything
+    keeps the test about resolution strategy, which is its subject.
+    """
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    def __hash__(self) -> int:
+        return 0
+
+
+class _ResultSet:
+    id = UUID("11111111-1111-1111-1111-111111111111")
+    input_fingerprint = "upstream-fingerprint"
+    status = "succeeded"
+
+
+_UPSTREAM = _ResultSet()
+"""Module-level singleton: a default argument may not call it (ruff B008), and
+every test wants the same stand-in upstream anyway."""
+
+
+class _FeatureTypeRepo:
+    def get_by_slug(self, type_slug: str) -> Any:
+        return type("_FT", (), {"parent_type_slug": _AlwaysEqual()})()
+
+
+class _FeatureRepo:
+    def list_current_feature_ids(self, **_: Any) -> list[Any]:
+        return []
+
+    def list_current_spatial_features(self, **_: Any) -> list[Any]:
+        return []
+
+    def list_current_features(self, **_: Any) -> list[Any]:
+        return []
+
+    def list_current_feature_attribute(self, **_: Any) -> dict[Any, Any]:
+        return {}
+
+    def digest_current_features(self, **_: Any) -> str:
+        return "d"
+
+    def digest_current_feature_attribute(self, **_: Any) -> str:
+        return "d"
+
+
+class _ObservationRepo:
+    def list_current_values(self, **_: Any) -> dict[Any, Any]:
+        return {}
+
+    def list_current_observations(self, **_: Any) -> list[Any]:
+        return []
+
+    def digest_current_observations(self, **_: Any) -> str:
+        return "d"
+
+    def digest_current_values(self, **_: Any) -> str:
+        return "d"
+
+
+class _RelationshipRepo:
+    def count_current_children_by_parent(self, **_: Any) -> dict[Any, int]:
+        return {}
+
+    def list_relationship_lineage_by_kind(self, **_: Any) -> list[Any]:
+        return []
+
+    def list_relationships_by_kind(self, **_: Any) -> list[Any]:
+        return []
+
+    def digest_current_relationship_lineage(self, **_: Any) -> str:
+        return "d"
+
+
+class _IndicatorResultRepo:
+    def __init__(self, *, result_set: Any = None) -> None:
+        self._rs = result_set
+
+    def find_current_succeeded_result_set(self, **_: Any) -> Any:
+        return self._rs
+
+    def aggregate_by_parent(self, *a: Any, **k: Any) -> dict[Any, float]:
+        return {}
+
+    def aggregate_weighted_by_parent(self, *a: Any, **k: Any) -> dict[Any, float]:
+        return {}
+
+    def list_values_for_set(self, *a: Any, **k: Any) -> dict[Any, Any]:
+        return {}
+
+    def list_results(self, *a: Any, **k: Any) -> list[Any]:
+        return []
+
+
+class _Backend:
+    def __init__(self, *, upstream: Any = None) -> None:
+        self.feature = _FeatureRepo()
+        self.feature_type = _FeatureTypeRepo()
+        self.observation = _ObservationRepo()
+        self.feature_relationship = _RelationshipRepo()
+        self.indicator_result = _IndicatorResultRepo(result_set=upstream)
+
+
+def _resolver(*, upstream: Any = _UPSTREAM) -> InputResolver:
+    return InputResolver(_Backend(upstream=upstream), indicator_registry)
+
+
+def _strategies(spec: Any, *, scenario_id: ScenarioId | None = None) -> dict[str, str]:
+    resolved = _resolver().resolve(spec, scenario_id=scenario_id)
+    return {alias: item.strategy for alias, item in resolved.items()}
+
+
+# ---- S1: no indicator silently loses its pushdown --------------------
+
+
+def test_every_indicator_resolves_to_its_declared_execution_class() -> None:
+    """The declared class is a promise; this is the check that it is kept.
+
+    Fails when a resolver guard narrows — deleting the aggregate pushdown, or
+    widening the ``scenario_id is None`` condition on it — because the 26 rollup
+    slugs then report ``relational_rollup.*.python``. pytest names every slug
+    that degraded, so the blast radius is visible in the failure itself.
+    """
+    degraded: dict[str, tuple[str, str]] = {}
+    for spec in indicator_registry.all_specs():
+        observed = observed_execution_class(spec, _strategies(spec))
+        declared = execution_class_for_spec(spec)
+        if observed != declared:
+            degraded[spec.slug] = (declared, observed)
+    assert not degraded, (
+        "indicators lost their declared execution class "
+        f"(declared -> observed): {degraded}"
+    )
+
+
+def test_catalog_pushdown_coverage_does_not_erode() -> None:
+    """Pin how many aliases reach SQL, so a quiet demotion is a failing diff.
+
+    The class test above is family-level: an alias flipping from
+    ``result_values_pushdown`` to ``result_rows_flat`` keeps the same class and
+    slips past it. This counts strategies instead, so dropping
+    ``projection="values"`` from a spec — a one-word edit that silently
+    materialises every upstream row — fails here.
+    """
+    counts: dict[str, int] = {}
+    for spec in indicator_registry.all_specs():
+        for strategy in _strategies(spec).values():
+            counts[strategy] = counts.get(strategy, 0) + 1
+    # 94 resolved aliases across 55 indicators (weight and coverage-multiplier
+    # aliases are consumed by the aggregation and never resolved on their own).
+    assert counts == {
+        "rollup_pushdown": 26,
+        "feature_spatial_pushdown": 22,
+        "feature_rows_flat": 19,
+        "result_values_pushdown": 17,
+        "feature_attribute_grouped": 2,
+        "observation_rows_flat": 2,
+        "observation_rows_grouped": 2,
+        "observation_values_pushdown": 2,
+        "feature_count_pushdown": 1,
+        "feature_ids_pushdown": 1,
+    }, (
+        "catalog input-resolution strategies changed. A demotion (a *_pushdown "
+        "count falling, a *_rows_* count rising) is a silent performance "
+        "regression — do not update this expectation to make it pass without "
+        f"establishing which is which. Got: {sorted(counts.items())}"
+    )
+
+
+def test_resolution_records_execution_class_and_strategy_counters() -> None:
+    """The telemetry is the deliverable — assert it, not just the derivation."""
+    spec = indicator_registry.get_spec("local_walkability")
+    recorder = TaskPerformanceRecorder()
+    with bind_task_performance(recorder):
+        _resolver().resolve(spec, scenario_id=None)
+    counters = recorder.snapshot().counters
+    assert counters == {
+        "input_strategy_rollup_pushdown": 1,
+        "execution_class_relational_rollup_mean": 1,
+    }, counters
+
+
+def test_a_degraded_resolution_is_visible_at_runtime() -> None:
+    """A scenario forces the Python aggregate — the degradation must show.
+
+    This is the positive control for the whole mechanism: if
+    ``observed_execution_class`` were ever "simplified" into a wrapper over
+    ``execution_class_for_spec``, it could no longer report ``.python`` and this
+    fails. The mismatch counter stays silent because scenario degradation is
+    by design, not an accident.
+    """
+    spec = indicator_registry.get_spec("local_walkability")
+    recorder = TaskPerformanceRecorder()
+    with bind_task_performance(recorder):
+        _resolver().resolve(spec, scenario_id=ScenarioId(uuid4()))
+    counters = recorder.snapshot().counters
+    assert counters.get("input_strategy_rollup_python") == 1, counters
+    assert counters.get("execution_class_relational_rollup_mean_python") == 1, counters
+    assert "execution_class_mismatch" not in counters, (
+        "scenario degradation is unavoidable and must not raise a false alarm"
+    )
+
+
+# ---- S2: the constant-time reuse key still covers the catalog --------
+
+
+def test_reuse_key_covers_the_whole_catalog() -> None:
+    """Every indicator gets the O(1) identity path, and erosion names itself.
+
+    Phase 1 made unchanged-result detection constant-time; nothing pinned how
+    much of the catalog actually qualifies. A new indicator with a shape the
+    cheap key cannot digest fails here with its own ``reuse_key_bail_*`` reason
+    rather than merely getting quietly slower.
+    """
+    bailed: dict[str, list[str]] = {}
+    for spec in indicator_registry.all_specs():
+        recorder = TaskPerformanceRecorder()
+        with bind_task_performance(recorder):
+            key = compute_reuse_key(
+                spec,
+                {},
+                backend=_Backend(upstream=_UPSTREAM),
+                registry=indicator_registry,
+                scenario_id=None,
+                network_mode=None,
+            )
+        counters = recorder.snapshot().counters
+        if key is None or "reuse_key_derived" not in counters:
+            bailed[spec.slug] = sorted(counters)
+    assert not bailed, f"indicators lost the constant-time reuse key: {bailed}"
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "upstream", "expected"),
+    [
+        (ScenarioId(uuid4()), _UPSTREAM, "reuse_key_bail_scenario"),
+        (None, None, "reuse_key_bail_upstream_result_set_absent_required"),
+    ],
+)
+def test_each_reuse_key_bail_names_its_reason(
+    scenario_id: ScenarioId | None, upstream: Any, expected: str
+) -> None:
+    """A bail must say why, and exactly one counter may fire.
+
+    Fails if a reason string is renamed without updating callers, if an origin
+    stops counting, or if two counters fire for one call (which would make any
+    aggregate fraction wrong).
+    """
+    spec = indicator_registry.get_spec("local_walkability")
+    recorder = TaskPerformanceRecorder()
+    with bind_task_performance(recorder):
+        key = compute_reuse_key(
+            spec,
+            {},
+            backend=_Backend(upstream=upstream),
+            registry=indicator_registry,
+            scenario_id=scenario_id,
+            network_mode=None,
+        )
+    counters = recorder.snapshot().counters
+    assert key is None
+    reuse_counters = {k: v for k, v in counters.items() if k.startswith("reuse_key_")}
+    assert reuse_counters == {expected: 1}, reuse_counters

@@ -35,6 +35,11 @@ from ghsci.storage.duckdb._shared import (
     placeholders,
     retire_current_by_ids,
 )
+from ghsci.storage.duckdb.input_generation import (
+    bump_generations,
+    feature_term,
+    read_generation,
+)
 from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
@@ -221,6 +226,7 @@ class DuckdbFeatureRepository:
                     existing_by_identity[key] = row
 
         with atomic(self._con):
+            mutated_type_slugs: set[str] = set()
             # Decide each write's fate against the pre-fetched map.
             # Three branches (see commentary block below):
             # 1. existing matches identity + content → no-op, preserve id
@@ -310,7 +316,7 @@ class DuckdbFeatureRepository:
                 self._con.register("_feat_keep_refs", ref_table)
                 self._con.register("_feat_keep_runs", run_table)
                 try:
-                    self._con.execute(
+                    update_result = self._con.execute(
                         "UPDATE curated.feature SET valid_to = ?, "
                         "is_current = FALSE "
                         "WHERE is_current = TRUE "
@@ -322,6 +328,14 @@ class DuckdbFeatureRepository:
                         "(SELECT run FROM _feat_keep_runs)",
                         [now, ftype, src],
                     )
+                    updated = update_result.fetchone()
+                    if updated is not None and int(updated[0]) > 0:
+                        mutated_type_slugs.update(
+                            w.type_slug
+                            for w in writes
+                            if str(w.feature_type_id) == ftype
+                            and str(w.source_id) == src
+                        )
                 finally:
                     self._con.unregister("_feat_keep_refs")
                     self._con.unregister("_feat_keep_runs")
@@ -333,6 +347,7 @@ class DuckdbFeatureRepository:
             # See observation.py for the same pattern (3.5x faster at
             # Las Palmas accessibility apply: 23.7s → 6.7s on 290k rows).
             if inserts:
+                mutated_type_slugs.update(w.type_slug for _, w in inserts)
                 n = len(inserts)
                 bulk_insert_arrow(
                     self._con,
@@ -368,6 +383,10 @@ class DuckdbFeatureRepository:
                         "FROM _feat_bulk_insert"
                     ),
                 )
+
+            bump_generations(
+                self._con, (feature_term(slug) for slug in mutated_type_slugs)
+            )
 
         if not new_ids:
             return []
@@ -488,6 +507,9 @@ class DuckdbFeatureRepository:
         (same table, same currency filter) so the digest changes precisely when
         the fingerprint's row-lineage tuples would. Backs the indicators'
         cheap reuse key — no Python row materialization."""
+        generation = read_generation(self._con, feature_term(feature_type_slug))
+        if generation is not None:
+            return f"generation:{generation}"
         row = fetch_one_row(
             self._con.execute(
                 "SELECT count(*), COALESCE(md5(string_agg("
@@ -569,6 +591,9 @@ class DuckdbFeatureRepository:
         re-derivation that changes only the number must change this digest.
         Mirrors ``list_current_feature_attribute``'s baseline read: same
         ``->>`` extract, same TRY_CAST, NULL kept distinct from 0.0."""
+        generation = read_generation(self._con, feature_term(feature_type_slug))
+        if generation is not None:
+            return f"generation:{generation}"
         row = fetch_one_row(
             self._con.execute(
                 "SELECT count(*), COALESCE(md5(string_agg("

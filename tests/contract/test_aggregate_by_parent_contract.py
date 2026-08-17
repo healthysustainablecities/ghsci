@@ -22,6 +22,7 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -385,12 +386,17 @@ def test_aggregate_weighted_by_parent_mean(project_backend: Any) -> None:
     )
 
     _seed_weight_observations(pb, child_ids, [100.0, 300.0, 100.0, 100.0])
-    result = pb.indicator_result.aggregate_weighted_by_parent(
-        rs.id,
-        parent_type_slug="grid_cell",
-        weight_attribute_key="population_total",
-        weight_feature_type_slug="sample_point",
-    )
+    recorder = TaskPerformanceRecorder()
+    with bind_task_performance(recorder):
+        result = pb.indicator_result.aggregate_weighted_by_parent(
+            rs.id,
+            parent_type_slug="grid_cell",
+            weight_attribute_key="population_total",
+            weight_feature_type_slug="sample_point",
+        )
+    # One existence guard plus one fused validate-and-aggregate statement. A
+    # third statement means the city-scale participating join was duplicated.
+    assert recorder.snapshot().db_statement_count == 2
     assert result[parents[0].id] == pytest.approx((0.2 * 100 + 0.4 * 300) / 400)
     assert result[parents[1].id] == pytest.approx((0.6 * 100 + 0.8 * 100) / 200)
 

@@ -780,22 +780,37 @@ class DuckdbIndicatorResultRepository:
             parent_type_slug,
         ]
 
-        # Find the first offender, then let the shared helpers phrase the complaint —
-        # so the SQL and Python paths reject the same rows with the same words.
-        offender = self._con.execute(
-            participating + " SELECT child_id, weight, multiplier FROM participating "
-            "WHERE weight IS NULL OR NOT isfinite(weight) OR weight < 0 "
-            "   OR multiplier IS NULL OR NOT isfinite(multiplier) "
-            "   OR multiplier < 0 OR multiplier > 1 "
-            "LIMIT 1",
+        # Validate and aggregate in one physical join. The former implementation
+        # executed ``participating`` twice: once with LIMIT 1 for validation, then
+        # again for the weighted aggregate. ``first(... ORDER BY child_id) FILTER``
+        # carries one deterministic invalid-row witness per parent alongside the
+        # aggregate, so Python can keep using the shared validation/error helpers
+        # without a second city-scale scan.
+        invalid = (
+            "weight IS NULL OR NOT isfinite(weight) OR weight < 0 "
+            "OR multiplier IS NULL OR NOT isfinite(multiplier) "
+            "OR multiplier < 0 OR multiplier > 1"
+        )
+        rows = self._con.execute(
+            participating + " SELECT parent_id, "
+            "       SUM(value * weight * multiplier) "
+            "       / NULLIF(SUM(weight * multiplier), 0) AS weighted_mean, "
+            f"      first(child_id ORDER BY child_id) FILTER (WHERE {invalid}) "
+            "         AS invalid_child_id, "
+            f"      first(weight ORDER BY child_id) FILTER (WHERE {invalid}) "
+            "         AS invalid_weight, "
+            f"      first(multiplier ORDER BY child_id) FILTER (WHERE {invalid}) "
+            "         AS invalid_multiplier "
+            "FROM participating GROUP BY parent_id",
             base_params,
-        ).fetchone()
-        if offender is not None:
-            child_id, weight, multiplier = offender
-            context = (
-                f"aggregate_weighted_by_parent (baseline path), "
-                f"result_set_id={result_set_id!r}"
-            )
+        ).fetchall()
+        context = (
+            f"aggregate_weighted_by_parent (baseline path), "
+            f"result_set_id={result_set_id!r}"
+        )
+        for _, _, child_id, weight, multiplier in rows:
+            if child_id is None:
+                continue
             validated_population_weight(weight, feature_id=child_id, context=context)
             validated_multiplier(
                 multiplier,
@@ -804,14 +819,6 @@ class DuckdbIndicatorResultRepository:
                 or "weight multiplier",
                 context=context,
             )
-
-        rows = self._con.execute(
-            participating + " SELECT parent_id, "
-            "       SUM(value * weight * multiplier) "
-            "       / NULLIF(SUM(weight * multiplier), 0) "
-            "FROM participating GROUP BY parent_id",
-            base_params,
-        ).fetchall()
         return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
 
 

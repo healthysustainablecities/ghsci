@@ -35,6 +35,13 @@ from ghsci.storage.duckdb._shared import (
     retire_current_by_ids,
     validate_feature_ids_current,
 )
+from ghsci.storage.duckdb.input_generation import (
+    bump_generations,
+    feature_term,
+    feature_types_for_ids,
+    read_generation,
+    relationship_term,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     FeatureId,
@@ -170,6 +177,9 @@ class DuckdbFeatureRelationshipRepository:
 
         with atomic(self._con):
             self._validate_feature_ids_exist(writes)
+            child_types = feature_types_for_ids(
+                self._con, (write.child_feature_id for write in writes)
+            )
 
             transitive = [w for w in writes if _is_transitive(w.relationship_kind)]
             proximity = [w for w in writes if not _is_transitive(w.relationship_kind)]
@@ -198,6 +208,16 @@ class DuckdbFeatureRelationshipRepository:
                 _retire_relationships_with_retired_endpoints(
                     self._con, now=now, kind=kind
                 )
+            bump_generations(
+                self._con,
+                (
+                    relationship_term(
+                        child_types[str(write.child_feature_id)],
+                        write.relationship_kind,
+                    )
+                    for write in writes
+                ),
+            )
 
         if not inserted_ids:
             return []
@@ -832,6 +852,15 @@ class DuckdbFeatureRelationshipRepository:
         hashes, with ``list_relationship_lineage_by_kind``'s exact predicate
         (both endpoint currency joins, baseline ``scenario_id IS NULL``).
         Backs the indicators' cheap reuse key."""
+        relationship_generation = read_generation(
+            self._con, relationship_term(child_type_slug, relationship_kind)
+        )
+        child_generation = read_generation(self._con, feature_term(child_type_slug))
+        if relationship_generation is not None and child_generation is not None:
+            return (
+                f"generations:relationship={relationship_generation};"
+                f"child_features={child_generation}"
+            )
         row = fetch_one_row(
             self._con.execute(
                 "SELECT count(*), COALESCE(md5(string_agg("

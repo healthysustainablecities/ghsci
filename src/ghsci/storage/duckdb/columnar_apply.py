@@ -34,6 +34,12 @@ from uuid import uuid4
 
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.storage.duckdb._shared import bulk_insert_arrow, retire_current_by_ids
+from ghsci.storage.duckdb.input_generation import (
+    bump_generations,
+    feature_term,
+    observation_term,
+    relationship_term,
+)
 from ghsci.storage.duckdb.transactions import atomic
 
 _ARROW_WRITE_BATCH_ROWS = 100_000
@@ -111,7 +117,9 @@ def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, lis
     """Apply the columnar batch atomically; return applied lite rows."""
     now = datetime.now(UTC)
     with atomic(con):
-        applied_ids, applied_features = _apply_features(con, batch, now)
+        applied_ids, applied_features, features_changed = _apply_features(
+            con, batch, now
+        )
         # Same inter-repo hygiene ordering as the row path.
         con.execute(
             "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "
@@ -126,6 +134,22 @@ def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, lis
         _retire_relationships_with_retired_endpoints(con, now=now)
         applied_obs = _apply_observations(con, batch, applied_ids, now)
         applied_rels = _apply_relationships(con, batch, applied_ids, now)
+        generation_terms = []
+        if features_changed:
+            generation_terms.append(feature_term(batch.features.type_slug))
+        if batch.observations is not None and len(batch.observations) > 0:
+            generation_terms.append(
+                observation_term(
+                    batch.features.type_slug, batch.observations.attribute_key
+                )
+            )
+        if batch.relationships is not None and len(batch.relationships) > 0:
+            generation_terms.append(
+                relationship_term(
+                    batch.features.type_slug, batch.relationships.relationship_kind
+                )
+            )
+        bump_generations(con, generation_terms)
     return {
         "features": applied_features,
         "observations": applied_obs,
@@ -135,7 +159,7 @@ def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, lis
 
 def _apply_features(
     con: Any, batch: ColumnarCuratedBatch, now: datetime
-) -> tuple[list[str], list[LiteRow]]:
+) -> tuple[list[str], list[LiteRow], bool]:
     f = batch.features
     n = len(f)
     ftype = str(f.feature_type_id)
@@ -152,6 +176,7 @@ def _apply_features(
         "_feat_input_refs",
         pa.table({"row_idx": range(n), "source_record_ref": refs}),
     )
+    orphan_changed = False
     try:
         duplicate = con.execute(
             "SELECT source_record_ref, min(row_idx), max(row_idx) "
@@ -192,7 +217,7 @@ def _apply_features(
 
         # Run-scoped orphan retirement uses the same registered relation; no
         # second deduplicated Python list or Arrow table is allocated.
-        con.execute(
+        orphan_result = con.execute(
             "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "
             "WHERE is_current = TRUE AND feature_type_id = ? AND source_id = ? "
             "AND source_record_ref NOT IN "
@@ -200,6 +225,8 @@ def _apply_features(
             "AND ingestion_run_id::VARCHAR <> ?",
             [now, ftype, src, run_id],
         )
+        orphan_count = orphan_result.fetchone()
+        orphan_changed = orphan_count is not None and int(orphan_count[0]) > 0
     finally:
         con.unregister("_feat_input_refs")
 
@@ -288,7 +315,7 @@ def _apply_features(
                     created_at=now,
                 )
             )
-    return applied_ids, applied_rows
+    return applied_ids, applied_rows, bool(insert_pos) or orphan_changed
 
 
 def _apply_observations(
