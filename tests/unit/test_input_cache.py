@@ -264,6 +264,96 @@ def test_resolver_uses_narrow_feature_count_pushdowns() -> None:
     assert spatial["points"].database_digests == {"features": "digest:sample_point"}
 
 
+def test_scenario_feature_count_resolves_to_counts_not_grouped_rows() -> None:
+    """The scenario twin of the pushdown above must deliver the SAME SHAPE.
+
+    The SQL count is baseline-only, so a scenario used to fall through to the
+    grouped-rows path, which ignores ``aggregation`` entirely — the kernel got
+    ``dict[parent, list[FeatureRow]]`` where it does arithmetic on a number.
+
+    The overlay here exercises both directions, because the feature and
+    relationship overlays are independent: ``p2`` is removed while its containment
+    edge survives (counting edges would still count it), and ``p3`` is added with a
+    ``relationship_add`` placing it in cell-2 (counting baseline rows would miss
+    it). Only the effective intersection gives cell-1 → 1, cell-2 → 2.
+    """
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators._input_resolver import InputResolver
+    from ghsci.indicators.builtins.covariates import compute_grid_sample_point_count
+    from ghsci.storage.ids import ScenarioId
+
+    def _feature(fid: str) -> Any:
+        return SimpleNamespace(id=fid, ingestion_run_id=f"ing-{fid}")
+
+    def _edge(parent: str, child: str) -> Any:
+        return SimpleNamespace(
+            id=f"rel-{parent}-{child}",
+            parent_feature_id=parent,
+            child_feature_id=child,
+            derived_from_ingestion_run_id=f"ing-rel-{child}",
+        )
+
+    # Post-overlay: p2 removed, p3 added. cell-3 has no points at all.
+    overlaid = {
+        "sample_point": [_feature("p1"), _feature("p3"), _feature("p4")],
+        "grid_cell": [_feature("cell-1"), _feature("cell-2"), _feature("cell-3")],
+    }
+
+    class _Feature:
+        def list_current_features(self, *, feature_type_slug, scenario_id):
+            assert scenario_id is not None, "scenario read must carry the scenario"
+            return overlaid[feature_type_slug]
+
+    class _Relationships:
+        def list_relationships_by_kind(self, *, scenario_id, **_: Any):
+            assert scenario_id is not None
+            # ``p2``'s edge outlives the feature_remove — the overlays are separate.
+            return [
+                _edge("cell-1", "p1"),
+                _edge("cell-1", "p2"),
+                _edge("cell-2", "p3"),
+                _edge("cell-2", "p4"),
+            ]
+
+        def count_current_children_by_parent(self, **_: Any):
+            raise AssertionError("baseline SQL count cannot see the overlay")
+
+    backend = SimpleNamespace(
+        feature=_Feature(),
+        feature_relationship=_Relationships(),
+        feature_type=SimpleNamespace(
+            get_by_slug=lambda slug: SimpleNamespace(parent_type_slug="grid_cell")
+        ),
+    )
+
+    spec = indicator_registry.get_spec("grid_sample_point_count")
+    resolved = InputResolver(backend, registry=indicator_registry).resolve(  # type: ignore[arg-type]
+        spec, scenario_id=ScenarioId(uuid4())
+    )
+
+    assert resolved["pts"].data == {"cell-1": 1, "cell-2": 2}
+    assert resolved["pts"].strategy == "feature_count_python"
+    # Lineage still rides the sidecar (no baseline-only digests under a scenario).
+    assert len(resolved["pts"].relationships) == 4
+    assert resolved["pts"].database_digests == {}
+
+    # The consumer is the point: it does ``pts_by_cell.get(cell_id, 0)`` and puts
+    # the result straight into a numeric result row.
+    batch = compute_grid_sample_point_count(
+        None,  # type: ignore[arg-type]
+        {alias: item.data for alias, item in resolved.items()},
+        None,
+    )
+    assert dict(zip(batch.feature_ids, batch.values, strict=True)) == {
+        "cell-1": 1,
+        "cell-2": 2,
+        "cell-3": 0,
+    }
+
+
 def test_grouped_indicator_result_uses_database_proofs_not_lineage_rows() -> None:
     """All thirteen mean rollups share this resolver path."""
     from types import SimpleNamespace

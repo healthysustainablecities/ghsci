@@ -89,7 +89,7 @@ counters on the task's existing `TaskPerformanceRecorder` — a free-form
 
 | Counter | Meaning |
 |---|---|
-| `input_strategy_<strategy>` | one per resolved alias; `*_pushdown` ran in SQL, `*_rows_*` / `*_materialized` / `rollup_python` came back as Python rows |
+| `input_strategy_<strategy>` | one per resolved alias; `*_pushdown` ran in SQL, `*_rows_*` / `*_materialized` / `rollup_python` / `feature_count_python` came back as Python rows |
 | `execution_class_<class>` | the class the **resolved plan** executed as; a `_python` suffix means a declared pushdown degraded |
 | `execution_class_mismatch` | observed ≠ declared on a baseline (non-scenario) run |
 | `reuse_key_derived` | the O(1) identity path produced a fingerprint |
