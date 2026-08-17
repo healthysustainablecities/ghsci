@@ -27,12 +27,10 @@ from ghsci.storage.ids import (
     FeatureTypeId,
     IndicatorResultSetId,
     IngestionRunId,
-    ObservationId,
     ProjectId,
     TaskId,
 )
 from ghsci.storage.interfaces.feature import FeatureRow
-from ghsci.storage.interfaces.observation import ObservationRow
 
 
 def _make_cell(
@@ -49,22 +47,6 @@ def _make_cell(
         geometry_wkb_hex=wkb_hex,
         source_record_ref=f"cell_{bbox[0]}_{bbox[1]}",
         attributes_json={},
-        valid_from=datetime.now(UTC),
-        is_current=True,
-        created_at=datetime.now(UTC),
-    )
-
-
-def _make_observation(feat_id: FeatureId, value: float) -> ObservationRow:
-    return ObservationRow(
-        id=ObservationId(uuid4()),
-        feature_id=feat_id,
-        source_id=DataSourceId(uuid4()),
-        ingestion_run_id=IngestionRunId(uuid4()),
-        attribute_key="population_total",
-        value_type="numeric",
-        value_numeric=value,
-        unit="people",
         valid_from=datetime.now(UTC),
         is_current=True,
         created_at=datetime.now(UTC),
@@ -91,7 +73,7 @@ def test_density_matches_geodesic_area_for_unit_square() -> None:
     ≈ 12,308.78 km² (WGS84). Population 12,308,778 → density ≈ 1000."""
     feat_id = FeatureId(uuid4())
     cells = [_make_cell(feat_id, (0.0, 0.0, 1.0, 1.0))]
-    obs = [_make_observation(feat_id, 12_308_778.0)]
+    obs = {feat_id: 12_308_778.0}
 
     rows = list(
         compute_population_per_sqkm(
@@ -116,7 +98,7 @@ def test_kernel_emits_one_row_per_observation() -> None:
     cells = [
         _make_cell(feat_ids[i], (i * 0.5, 0.0, (i + 1) * 0.5, 0.5)) for i in range(4)
     ]
-    obs = [_make_observation(feat_ids[i], 100.0 * (i + 1)) for i in range(4)]
+    obs = {feat_ids[i]: 100.0 * (i + 1) for i in range(4)}
 
     rows = list(
         compute_population_per_sqkm(
@@ -134,7 +116,7 @@ def test_kernel_skips_observation_with_no_matching_cell() -> None:
     real_id = FeatureId(uuid4())
     orphan_id = FeatureId(uuid4())
     cells = [_make_cell(real_id, (0.0, 0.0, 1.0, 1.0))]
-    obs = [_make_observation(orphan_id, 500.0), _make_observation(real_id, 500.0)]
+    obs = {orphan_id: 500.0, real_id: 500.0}
 
     rows = list(
         compute_population_per_sqkm(
@@ -146,28 +128,18 @@ def test_kernel_skips_observation_with_no_matching_cell() -> None:
 
 @pytest.mark.unit
 def test_kernel_skips_null_value_observations() -> None:
-    """An observation with value_numeric=None doesn't produce a row
-    (the kernel doesn't emit a quality_flag='null' fallback in v1)."""
+    """A null population doesn't produce a row (the kernel doesn't emit a
+    quality_flag='null' fallback in v1).
+
+    Under the declared ``projection="values"`` a None can't arrive — the NULL
+    filter is in the SQL WHERE clause. This pins the kernel's own guard, which
+    is what a flip to ``"values_with_nulls"`` would rely on."""
     feat_id = FeatureId(uuid4())
     cells = [_make_cell(feat_id, (0.0, 0.0, 1.0, 1.0))]
 
-    null_obs = ObservationRow(
-        id=ObservationId(uuid4()),
-        feature_id=feat_id,
-        source_id=DataSourceId(uuid4()),
-        ingestion_run_id=IngestionRunId(uuid4()),
-        attribute_key="population_total",
-        value_type="numeric",
-        value_numeric=None,
-        quality_flag="null",
-        unit="people",
-        valid_from=datetime.now(UTC),
-        is_current=True,
-        created_at=datetime.now(UTC),
-    )
     rows = list(
         compute_population_per_sqkm(
-            _make_ctx(), {"cells": cells, "pop": [null_obs]}, params={}
+            _make_ctx(), {"cells": cells, "pop": {feat_id: None}}, params={}
         )
     )
     assert rows == []
@@ -179,7 +151,7 @@ def test_kernel_is_deterministic() -> None:
     depends on this."""
     feat_id = FeatureId(uuid4())
     cells = [_make_cell(feat_id, (0.0, 0.0, 0.5, 0.5))]
-    obs = [_make_observation(feat_id, 1234.5)]
+    obs = {feat_id: 1234.5}
 
     rows1 = list(
         compute_population_per_sqkm(
@@ -213,7 +185,7 @@ def test_density_correct_at_high_latitude_reykjavik() -> None:
     feat_id = FeatureId(uuid4())
     # 1° box near Reykjavik, ~5389 km² geodesic.
     cells = [_make_cell(feat_id, (-22.0, 64.0, -21.0, 65.0))]
-    obs = [_make_observation(feat_id, 100_000.0)]
+    obs = {feat_id: 100_000.0}
 
     rows = list(
         compute_population_per_sqkm(
