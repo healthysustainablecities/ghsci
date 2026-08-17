@@ -52,6 +52,7 @@ the legacy loader's null-observation behaviour.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -98,6 +99,8 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
+
+_log = logging.getLogger("ghsci.indicators.accessibility")
 
 # ---------------------------------------------------------------------
 # Routing-structure build (shared graph + rustworkx PyGraph + KDTree).
@@ -1066,16 +1069,31 @@ def _compute_density_per_sample(
     density_by_node: dict[int, tuple[float, float]] = {}
     reach_by_node: dict[int, set[int]] = {}
     if scratch is not None:
-        density_by_node = _densities_for_nodes(
-            ctx,
-            prefetch,
-            node_to_cells=node_to_cells,
-            cell_pop_per_sqkm=cell_pop_per_sqkm,
-            cell_int_per_sqkm=cell_int_per_sqkm,
-            buffer_m=buffer_m,
-            scratch=scratch,
-        )
-    else:
+        try:
+            density_by_node = _densities_for_nodes(
+                ctx,
+                prefetch,
+                node_to_cells=node_to_cells,
+                cell_pop_per_sqkm=cell_pop_per_sqkm,
+                cell_int_per_sqkm=cell_int_per_sqkm,
+                buffer_m=buffer_m,
+                scratch=scratch,
+            )
+        except Exception:
+            # The scratch database is an optimisation, never a dependency: it
+            # carries a memory ceiling precisely so that exceeding it raises
+            # here instead of tripping the worker's external RSS kill. The row
+            # reduction below produces bit-identical values (pinned by
+            # test_relational_and_row_density_paths_agree), so falling back
+            # costs time and nothing else — failing the indicator outright
+            # would be strictly worse.
+            _log.warning(
+                "relational density reduction failed; falling back to the "
+                "in-process path",
+                exc_info=True,
+            )
+            density_by_node = {}
+    if not density_by_node:
         reach_by_node = _reachable_nodes_batch(ctx.rx_graph, prefetch, buffer_m)
 
     def _reach(source_node: int) -> set[int]:

@@ -29,6 +29,15 @@ import duckdb
 
 from ghsci.storage.duckdb.transactions import serialization_lock
 
+_MEMORY_LIMIT = "2GB"
+"""Ceiling for one indicator's scratch database.
+
+Generous against the workload it exists for — the density reduction binds ~220 MB
+of Arrow at Turin scale — and deliberately well under the worker's own RSS
+budget, so exceeding it raises a catchable DuckDB error rather than tripping the
+external SIGTERM that would take the whole run down.
+"""
+
 
 class DuckdbAnalyticalScratch:
     """One indicator's disposable in-memory DuckDB.
@@ -37,14 +46,26 @@ class DuckdbAnalyticalScratch:
     scratch pays nothing.
     """
 
-    def __init__(self, *, threads: int | None = None) -> None:
+    def __init__(
+        self, *, threads: int | None = None, memory_limit: str = _MEMORY_LIMIT
+    ) -> None:
         self._con: duckdb.DuckDBPyConnection | None = None
         self._threads = threads
+        self._memory_limit = memory_limit
         self._registered: list[str] = []
 
     def _connection(self) -> duckdb.DuckDBPyConnection:
         if self._con is None:
             con = duckdb.connect(":memory:")
+            # This connection does NOT go through `connection.configure_pragmas`,
+            # which is the funnel for every *canonical* connection — it would
+            # apply spatial and project-shaped settings this scratch has no use
+            # for. But the resource ceiling is not optional: without an explicit
+            # limit DuckDB helps itself to ~80% of host RAM and every core, and
+            # the worker's own RSS ceiling is enforced externally by SIGTERM
+            # (`worker_runner`), so an overshoot KILLS the run instead of raising
+            # something a kernel can catch and fall back from.
+            con.execute(f"PRAGMA memory_limit = '{self._memory_limit}'")
             if self._threads is not None:
                 con.execute(f"PRAGMA threads={int(self._threads)}")
             self._con = con
