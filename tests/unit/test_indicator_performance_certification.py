@@ -114,3 +114,74 @@ def test_weighted_rollup_uses_tight_already_fast_class_budgets() -> None:
         "wall-time improvement gate failed" in failure
         for failure in compare_reports(baseline, candidate)
     )
+
+
+def test_regression_mode_certifies_an_unchanged_commit() -> None:
+    """The gate CI needs, and the one the improvement gate cannot be.
+
+    ``improvement`` demands the class speedup, so comparing a commit with itself
+    fails it — correct for "did this optimization deliver?", and useless for
+    "did anything rot?". Without a mode that passes on parity there is no gate
+    to put in CI at all.
+    """
+    report = _report()
+    assert compare_reports(report, deepcopy(report), mode="regression") == []
+    # Same inputs, other question: still expected to fail.
+    assert compare_reports(report, deepcopy(report), mode="improvement") != []
+
+
+def test_regression_mode_rejects_a_material_slowdown() -> None:
+    """A 30% slowdown fails; noise-level drift does not."""
+    baseline = _report()
+    slower = deepcopy(baseline)
+    slower["summary"]["median_wall_seconds"] = (
+        baseline["summary"]["median_wall_seconds"] * 1.30
+    )
+    failures = compare_reports(baseline, slower, mode="regression")
+    assert any("wall-time regression gate failed" in f for f in failures), failures
+
+    within_budget = deepcopy(baseline)
+    within_budget["summary"]["median_wall_seconds"] = (
+        baseline["summary"]["median_wall_seconds"] * 1.05
+    )
+    assert compare_reports(baseline, within_budget, mode="regression") == []
+
+
+def test_regression_mode_still_rejects_a_wrong_answer() -> None:
+    """Correctness is not traded for speed in either mode.
+
+    A candidate that is fast and wrong must never certify — the whole point of
+    checking rows, flags and structure before the clock.
+    """
+    baseline = _report()
+    wrong = deepcopy(baseline)
+    wrong["result_rows"] = int(baseline["result_rows"]) - 1
+    wrong["summary"]["median_wall_seconds"] = 0.0001
+    failures = compare_reports(baseline, wrong, mode="regression")
+    assert "result row count differs" in failures, failures
+
+
+def test_regression_mode_ignores_a_budget_the_baseline_already_broke() -> None:
+    """A pre-existing breach is not this commit's regression.
+
+    The absolute budgets are deployment limits. If the baseline already exceeds
+    one, every subsequent commit would fail the gate for something none of them
+    caused — and a permanently red gate gets switched off, taking the real
+    signal with it. The ratio budgets still catch drift.
+    """
+    baseline = _report()  # deliberately over every absolute budget
+    assert float(baseline["summary"]["p95_wall_seconds"]) > 5.0
+    assert compare_reports(baseline, deepcopy(baseline), mode="regression") == []
+
+
+def test_regression_mode_catches_newly_crossing_a_budget() -> None:
+    """Crossing the line for the first time IS this commit's regression."""
+    baseline = _report()
+    baseline["summary"]["p95_wall_seconds"] = 1.0
+    baseline["summary"]["median_wall_seconds"] = 1.0
+    baseline["summary"]["median_fingerprint_inputs_seconds"] = 0.01
+    candidate = deepcopy(baseline)
+    # Within the 15% ratio budget, but over the 5 s absolute deployment limit.
+    candidate["summary"]["p95_wall_seconds"] = 5.5
+    failures = compare_reports(baseline, candidate, mode="regression")
+    assert "candidate p95 wall time exceeds absolute budget" in failures, failures

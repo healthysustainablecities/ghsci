@@ -27,9 +27,12 @@ catalog run is not city-scale evidence.
 ## Execution-class certification
 
 `tests/perf/certify_indicator_execution.py` measures a physical execution
-class against one immutable DuckDB fixture. It currently certifies the
-sample-point to grid-cell mean class represented by `local_walkability`, which
-also covers the other twelve generated grid rollups.
+class against one immutable DuckDB fixture. Two classes are certified:
+`relational_rollup.mean` (`--indicator-slug local_walkability`, covering the
+thirteen generated grid rollups) and `relational_rollup.weighted_mean`
+(`--indicator-slug pop_walkability`, covering the thirteen population-weighted
+regional rollups). Each writes its own report — the slug is part of the output
+filename because the two are different certificates.
 
 Unlike the catalog sweep, certification:
 
@@ -46,38 +49,83 @@ Unlike the catalog sweep, certification:
 - compares a candidate against explicit relative and absolute time/memory gates.
 
 ```bash
-# Fast local smoke (200 cells / 1,200 points).
+# Fast local smoke (200 cells / 1,200 points) — about 3 s end to end.
 make test-perf-certify CERT_SCALE=small CERT_TRIALS=3
+
+# The weighted class.
+make test-perf-certify CERT_SCALE=small CERT_SLUG=pop_walkability
 
 # Production-shaped baseline (13,000 cells / 1.38M points).
 make test-perf-certify CERT_SCALE=melbourne CERT_TRIALS=5
 
-# The baseline and candidate must use the SAME fixture file.
-make test-perf-certify-compare \
-  BASELINE=reports/certification/baseline.json \
-  CANDIDATE=reports/certification/candidate.json
+make test-perf-certify-compare BASELINE=... CANDIDATE=... CERT_MODE=regression
 ```
 
-The first certification class has these Phase-0 acceptance budgets:
+### Two modes, because there are two questions
 
-| Metric | Candidate gate |
-|---|---:|
-| median wall time | at least 5x faster than baseline |
-| p95 wall time | <= 5 s |
-| median incremental peak RSS | at least 75% lower than baseline |
-| incremental peak RSS | <= 1 GiB |
-| fingerprint phase | <= 250 ms |
-| canonical results | exact structure/flags; numeric parity at `1e-12` |
+`compare` answers one of two different questions and the budgets are not the
+same. Conflating them is why this could not gate anything for a long time.
+
+| Mode | Question | Wall budget | Same commit vs itself |
+|---|---|---|---|
+| `improvement` | did this optimization deliver? | ratio <= class target (0.20 default) | **fails**, by design |
+| `regression` | did an unrelated change make things worse? | ratio <= 1.15 | passes |
+
+`improvement` is for certifying one change against the commit it replaces.
+`regression` is what a gate runs. Correctness is checked identically in both: a
+candidate with different rows, flags or structure is never certified, however
+fast it got.
+
+Absolute budgets (p95 wall, incremental RSS, fingerprint) are deployment limits.
+In `improvement` they are unconditional. In `regression` they fire only if the
+**baseline was within budget** — a baseline that already breached one is a
+pre-existing condition, and a gate that stays red for something no commit caused
+gets switched off, taking the real signal with it.
+
+| Metric | `improvement` gate | `regression` gate |
+|---|---:|---:|
+| median wall time | >= 5x faster | <= 1.15x slower |
+| median incremental peak RSS | >= 75% lower | <= 1.15x higher |
+| p95 wall time | <= 5 s | <= 5 s, if the baseline was |
+| incremental peak RSS | <= 1 GiB | <= 1 GiB, if the baseline was |
+| fingerprint phase | <= 250 ms | <= 250 ms, if the baseline was |
+| canonical results | exact structure/flags; numeric parity at `1e-12` | identical |
+
+### Ratio gates are machine-relative
+
+**A committed report cannot gate a different machine.** The wall and RSS gates
+are `candidate / baseline`, so a runner twice as slow as the one that produced
+the baseline fails every comparison regardless of what changed. A pull-request
+gate must therefore measure the merge base AND the head **in the same job on the
+same runner**; at ~3 s per small-scale certification that is affordable. Only a
+scheduled job pinned to stable hardware can meaningfully compare against a
+stored report.
+
+What IS machine-independent, and belongs in a pull-request gate as ordinary unit
+tests: the canonical result parity, and the execution-class and
+input-strategy contract in `tests/unit/test_catalog_execution_contract.py`.
 
 Reports record both a semantic fixture identity and the physical file SHA-256.
-The physical checksum detects mutation during one run; deterministic feature
-IDs and the semantic identity allow the same fixture definition to be rebuilt
-on another commit. Comparison refuses different semantic fixtures even when
-their dimensions happen to match.
+The physical checksum is verified once, before the trials, and detects a fixture
+edited after preparation; the trials themselves run on clones. The semantic
+identity hashes the scale dimensions **and the seeder's own source**, so editing
+the seeding SQL without bumping `FIXTURE_GENERATOR_VERSION` can no longer leave
+two semantically different fixtures sharing an identity. That is also what makes
+cross-machine comparison legitimate: two runners cannot share a fixture file, but
+the seeder is deterministic (`uuid5` + set-based SQL), so equal identity means
+equal data.
+
+Reports also carry `trials` and `min_rss_samples`. Read them: `p95_wall_seconds`
+over the default 3-5 trials is effectively the maximum, not a percentile, and a
+low sample count means the RSS peak rests on very few observations.
 
 The frozen Phase-0 Melbourne measurements for the deployed reference commit are
 recorded in
 [`baselines/indicator-execution-e99c30e.md`](baselines/indicator-execution-e99c30e.md).
+**Those Phase-0/1/2 baseline files are hand-transcribed historical records, not
+harness output** — their schema does not match what `_summarize_trials` emits.
+Treat them as documentation of what was measured at the time; new baselines
+should be the harness's own JSON, committed verbatim.
 
 Single-shot timing (`rounds=1, iterations=1`) per indicator: the
 worker's duplicate-run guard short-circuits second invocations, so
