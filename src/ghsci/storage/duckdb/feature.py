@@ -863,12 +863,14 @@ class DuckdbFeatureRepository:
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
+        aggregate_block_m: float | None = None,
     ) -> None:
         """Database-native, streaming build-plane export for PMTiles."""
         self._tiles.export_layer_flatgeobuf(
             type_slug=type_slug,
             output_path=output_path,
             include_observation=include_observation,
+            aggregate_block_m=aggregate_block_m,
         )
 
 

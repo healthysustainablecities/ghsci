@@ -1,10 +1,16 @@
-"""Per-layer tile-build policy — what tippecanoe is allowed to discard.
+"""Per-layer tile-build policy — how each layer meets tippecanoe's budgets.
 
-Tile budgets are met by CHOOSING A REPRESENTATION, never by dropping analytical
-features. These tests pin that distinction at the command line tippecanoe is
-actually invoked with, because the loss is otherwise invisible: a build that
-silently drops the densest population cells still produces a valid archive that
-renders beautifully and no longer sums to the region's population.
+Tile budgets are met by CHOOSING A REPRESENTATION, never by silently deleting
+analytical features. These tests pin that distinction at the command line
+tippecanoe is actually invoked with, because the loss is otherwise invisible: a
+build that silently drops the densest population cells still produces a valid
+archive that renders beautifully and no longer sums to the region's population.
+
+The contract (see ``FeaturePolicy``): tiles are complete wherever they fit the
+budget; over-budget tiles degrade by representation (aggregate blocks for the
+grid pyramid, densest-first thinning for points) and every emitted feature
+keeps its real ``id`` property so the client's feature-state join and hover
+resolve at every zoom.
 """
 
 from __future__ import annotations
@@ -15,27 +21,33 @@ import pytest
 
 from ghsci.spatial.pmtiles import (
     DEFAULT_TILE_BUILDS,
+    PYRAMID_DIVISOR,
+    PYRAMID_NATIVE_Z,
     TileBuildSpec,
+    _sweep_stale_temps,
     _tippecanoe_command,
+    pyramid_block_m,
 )
 
 pytestmark = [pytest.mark.unit]
 
 _DROP_FLAGS = ("--drop-densest-as-needed", "--extend-zooms-if-still-dropping")
 
-# What a "complete" build must pass. The first two lift tippecanoe's per-tile
-# ceilings; the third disarms its point-thinning default, which is independent of
-# any ceiling and which the first two do not touch. Asserting only the ceilings is
-# how a layer shipped as "complete" while showing 863 of 33,598 points at z10.
-_COMPLETE_FLAGS = ("--no-feature-limit", "--no-tile-size-limit", "--drop-rate=1")
+# What a pyramid stage must pass: its input was already aggregated to fit, so
+# tippecanoe's own ceilings stay lifted and nothing may be dropped. The first
+# two lift the per-tile ceilings; --drop-rate=1 disarms point thinning, which
+# is independent of any ceiling. Asserting only the ceilings is how a layer
+# once shipped as "complete" while showing 863 of 33,598 points at z10.
+_NO_LOSS_FLAGS = ("--no-feature-limit", "--no-tile-size-limit", "--drop-rate=1")
 
 
-def _command(spec: TileBuildSpec) -> list[str]:
+def _command(spec: TileBuildSpec, **kwargs) -> list[str]:
     return _tippecanoe_command(
         executable="tippecanoe",
         source=Path("in.fgb"),
         output=Path("out.pmtiles"),
         spec=spec,
+        **kwargs,
     )
 
 
@@ -44,53 +56,71 @@ def _spec(type_slug: str) -> TileBuildSpec:
     return spec
 
 
-def test_population_cells_are_never_dropped() -> None:
-    """Every grid cell carries a share of the region's population, so discarding
-    the densest ones to fit a tile budget deletes people from the map.
+def test_grid_cells_build_as_a_pyramid_with_no_stage_losses() -> None:
+    """Grid overview zooms are fed pre-aggregated blocks, so no tippecanoe
+    stage may drop anything: a dropped block tears a visible hole in the
+    choropleth, and a dropped native cell deletes people from the map.
 
-    Omitting ``--drop-densest-as-needed`` is NOT sufficient — tippecanoe drops to
-    stay under its own 500 KB / 200k-feature per-tile ceiling regardless — so the
-    ceilings must be lifted explicitly. Measured on Las Palmas (33,072 cells), the
-    previous build discarded 23,700 cells at z8 and 18,002 at z10.
+    Measured on Rome (268,270 cells): coalescing instead of aggregating cannot
+    work — merged features keep their vertices, so the z7 tile bottoms out at
+    3.4 MB over any budget and tippecanoe exits 100.
     """
     spec = _spec("grid_cell")
-    assert spec.feature_policy == "complete"
-    command = _command(spec)
+    assert spec.feature_policy == "pyramid"
+    command = _command(spec, zoom_range=(7, 7))
     assert not [flag for flag in _DROP_FLAGS if flag in command]
-    assert [flag for flag in _COMPLETE_FLAGS if flag not in command] == []
+    assert [flag for flag in _NO_LOSS_FLAGS if flag not in command] == []
+    # Shared cell borders must simplify consistently or seams flicker.
+    assert "--detect-shared-borders" in command
+    # The budget is met by aggregation at export, never by a byte ceiling.
+    assert not any(flag.startswith("--maximum-tile-bytes") for flag in command)
 
 
-def test_sample_points_are_never_dropped() -> None:
-    """Indicator results are painted per sample point, so a point dropped to fit a
-    tile budget is a missing observation — the same argument as grid cells, and it
-    applies harder to points: a polygon shrinks toward sub-pixel with zoom, but a
-    point renders at a fixed ``circle-radius``, so a missing one is visibly missing
-    at EVERY zoom.
+def test_pyramid_blocks_track_tile_span_and_native_switch_is_city_independent() -> None:
+    """Block side halves per zoom (fixed ~4 px on screen), which is what makes
+    the worst tile city-size independent; native cells take over at a zoom
+    where a 100 m grid fits any tile (z12 tile span ≈ 7.7 km ⇒ ≈3.7k cells)."""
+    assert PYRAMID_DIVISOR == 128
+    assert PYRAMID_NATIVE_Z == 12
+    for zoom in range(0, PYRAMID_NATIVE_Z - 1):
+        assert pyramid_block_m(zoom) == pytest.approx(2 * pyramid_block_m(zoom + 1))
+    assert pyramid_block_m(0) == pytest.approx(40_075_016.686 / 128)
 
-    Measured on Las Palmas (33,598 points): 863 points at z10, 2,154 at z11, 5,381
-    at z12 — the zooms a city is actually viewed at — reaching all 33,598 only at
-    z14.
 
-    ``--drop-rate=1`` is the flag that actually fixes this, and it is why
-    ``_COMPLETE_FLAGS`` exists: switching the policy from ``drop_densest`` to
-    ``complete`` changed NOTHING on its own, because point thinning is a separate
-    mechanism from the per-tile ceilings. A rebuild produced a byte-identical-sized
-    archive and the exact same 863/2,154/5,381.
+def test_sample_points_are_complete_wherever_the_budget_allows() -> None:
+    """Indicator results are painted per sample point, so the old cartographic
+    thinning (863 of 33,598 points at z10, flagged complete) must stay
+    disarmed: ``--drop-rate=1`` is the flag that actually fixes it, and it is
+    independent of any ceiling.
+
+    What changed from the historical no-limits policy: an explicit per-tile
+    byte budget. Measured on Rome (442,538 points), no-limits shipped 11.3 MB
+    wire bytes PER TILE at every zoom z0-z9; with the budget, tiles are
+    byte-identical from z13 up and over-budget low zooms thin densest-first —
+    eliding only points hidden under other points, keeping sparse fringes
+    whole.
     """
     spec = _spec("sample_point")
-    assert spec.feature_policy == "complete"
+    assert spec.feature_policy == "adaptive_drop"
     command = _command(spec)
-    assert not [flag for flag in _DROP_FLAGS if flag in command]
-    assert [flag for flag in _COMPLETE_FLAGS if flag not in command] == []
+    assert "--drop-densest-as-needed" in command
+    assert "--drop-rate=1" in command
+    assert f"--maximum-tile-bytes={spec.max_tile_bytes}" in command
+    # The budget replaces the blanket ceiling lifts — they must NOT reappear.
+    assert "--no-tile-size-limit" not in command
+    assert "--no-feature-limit" not in command
+    # The zoom range is fixed by the spec; extending it re-introduces drops.
+    assert "--extend-zooms-if-still-dropping" not in command
 
 
 def test_the_drop_policy_is_per_layer_and_reaches_the_command() -> None:
-    """Guards the assertions above against passing vacuously: the flags DO appear
-    when a spec asks for them, so their absence for grid_cell and sample_point is a
-    policy decision this test can see, not a command builder that never emits them.
+    """Guards the assertions above against passing vacuously: the flags DO
+    appear when a spec asks for them, so their absence elsewhere is a policy
+    decision this test can see, not a command builder that never emits them.
 
-    Uses a stand-in slug rather than a real layer, so that flipping any real layer's
-    policy can never make this guard describe a layer that is no longer droppable.
+    Uses a stand-in slug rather than a real layer, so that flipping any real
+    layer's policy can never make this guard describe a layer that is no longer
+    droppable.
     """
     droppable = TileBuildSpec(
         "droppable_stand_in", minzoom=0, maxzoom=14, feature_policy="drop_densest"
@@ -107,3 +137,34 @@ def test_zoom_bounds_reach_the_command() -> None:
     command = _command(TileBuildSpec("network", minzoom=2, maxzoom=11))
     assert "--minimum-zoom=2" in command
     assert "--maximum-zoom=11" in command
+
+
+def test_zoom_range_override_narrows_a_pyramid_stage() -> None:
+    """Pyramid stages build one zoom each; the override must reach the command
+    without touching the spec (whose range the manifest metadata records)."""
+    command = _command(_spec("grid_cell"), zoom_range=(5, 5))
+    assert "--minimum-zoom=5" in command
+    assert "--maximum-zoom=5" in command
+
+
+def test_stale_staged_temps_are_swept_but_published_archives_survive(
+    tmp_path: Path,
+) -> None:
+    """A timed-out build leaves multi-MB staged temps behind (observed: a 75 MB
+    ``.fgb`` plus journals); the next build must reclaim them without ever
+    touching a published archive."""
+    published = tmp_path / "grid_cell.pmtiles"
+    published.write_bytes(b"PMTiles\x03")
+    stale = [
+        tmp_path / ".grid_cell-deadbeef.fgb",
+        tmp_path / ".sample_point-deadbeef.pmtiles",
+        tmp_path / ".sample_point-deadbeef.pmtiles-journal",
+        tmp_path / ".grid_cell-deadbeef.z7.fgb",
+    ]
+    for path in stale:
+        path.write_bytes(b"x")
+
+    _sweep_stale_temps(tmp_path)
+
+    assert published.exists()
+    assert not [path for path in stale if path.exists()]
