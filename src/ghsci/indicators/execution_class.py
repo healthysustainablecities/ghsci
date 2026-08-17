@@ -44,6 +44,7 @@ InputStrategy = Literal[
     "feature_spatial_pushdown",
     "feature_spatial_materialized",
     "feature_count_pushdown",
+    "feature_count_python",
     "feature_rows_flat",
     "feature_rows_grouped",
     # ObservationInput
@@ -64,9 +65,9 @@ InputStrategy = Literal[
 """How one declared input was actually resolved.
 
 ``*_pushdown`` means the work happened in SQL and no per-row Python object was
-built for it; ``*_materialized`` / ``*_rows_*`` / ``rollup_python`` mean rows
-came back into Python. The distinction is the whole point — see the module
-docstring.
+built for it; ``*_materialized`` / ``*_rows_*`` / ``rollup_python`` /
+``feature_count_python`` mean rows came back into Python. The distinction is the
+whole point — see the module docstring.
 """
 
 _DEGRADED_SUFFIX = ".python"

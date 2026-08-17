@@ -330,7 +330,7 @@ class InputResolver:
             return _ResolvedInput(
                 data=rows, database_digests=digests, strategy=strategy
             )
-        if input_obj.aggregation == "count" and scenario_id is None:
+        if input_obj.aggregation == "count":
             assert input_obj.grouped_by is not None
             self._validate_direct_grouping(
                 alias=alias,
@@ -338,6 +338,8 @@ class InputResolver:
                 child_type_slug=input_obj.feature_type_slug,
                 parent_type_slug=input_obj.grouped_by,
             )
+            if scenario_id is not None:
+                return self._scenario_feature_counts(input_obj, scenario_id)
             counts = self._cached(
                 (
                     "feature_child_counts",
@@ -373,6 +375,50 @@ class InputResolver:
             upstream_rs=None,
             scenario_id=scenario_id,
             kind="feature",
+        )
+
+    def _scenario_feature_counts(
+        self, input_obj: FeatureInput, scenario_id: ScenarioId
+    ) -> _ResolvedInput:
+        """``dict[parent_feature_id, int]`` under a scenario — the Python twin of
+        the count pushdown, mirroring ``rollup_python`` for ``IndicatorResultInput``.
+
+        The SQL count is baseline-only (``r.scenario_id IS NULL`` plus
+        ``is_current`` joins on both endpoints), so it cannot see an overlay. Reading
+        it under a scenario would answer the wrong question; falling through to
+        ``_grouped_or_flat`` instead — which ignores ``aggregation`` — handed the
+        kernel ``dict[parent, list[FeatureRow]]`` where it does arithmetic on a
+        number.
+
+        The count must reflect the *effective post-overlay* set, and the feature and
+        relationship overlays are independent: a ``feature_remove`` does not delete
+        that child's containment edges, and a ``feature_add`` is only contained if a
+        ``relationship_add`` places it. So counting edges would keep counting a
+        removed child and miss an added one. Counting the grouped rows instead
+        intersects the overlaid children with the overlaid edges (themselves already
+        filtered to current parents of the requested type by
+        ``_relationships_for_grouping``) — exactly the three-way join the baseline
+        SQL performs. Parents with no child are absent from both, as documented on
+        ``count_current_children_by_parent``; the kernel supplies the zero.
+
+        No ``database_digests``: the repository digests are baseline-only for the
+        same reason the count is, and a non-empty digest map short-circuits the
+        fingerprint past everything else. The counts are fingerprinted as values
+        instead, with the relationship lineage on the sidecar as on every other
+        grouped path.
+        """
+        assert input_obj.grouped_by is not None
+        rows = self._current_features(input_obj.feature_type_slug, scenario_id)
+        grouped, relationships = self._group_rows_by_parent(
+            rows,
+            child_type_slug=input_obj.feature_type_slug,
+            parent_type_slug=input_obj.grouped_by,
+            scenario_id=scenario_id,
+        )
+        return _ResolvedInput(
+            data={parent: len(children) for parent, children in grouped.items()},
+            relationships=relationships,
+            strategy="feature_count_python",
         )
 
     def _feature_digest(self, feature_type_slug: str) -> str:
