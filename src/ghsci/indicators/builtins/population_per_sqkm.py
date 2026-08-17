@@ -51,6 +51,12 @@ from ghsci.roi._geometry import geodesic_area_km2
         "pop": ObservationInput(
             attribute_key="population_total",
             feature_type_slug="grid_cell",
+            # The kernel reads only (feature_id, value), so take the SQL
+            # projection instead of materialising an ``ObservationRow`` per
+            # grid cell (38,545 of them on the Turin project). ``"values"``
+            # also applies the NULL filter in the WHERE clause, which is what
+            # the kernel's own null skip did.
+            projection="values",
         ),
         "cells": FeatureInput(feature_type_slug="grid_cell", projection="spatial"),
     },
@@ -85,10 +91,18 @@ def compute_population_per_sqkm(
         if area_km2 > 0:
             area_km2_by_feature[cell.id] = area_km2
 
-    for obs in inputs["pop"]:
-        if obs.value_numeric is None:
+    # ``inputs["pop"]`` is dict[feature_id, value] from the projection
+    # pushdown, so emission follows dict order rather than observation-row
+    # order. Which cells are emitted and what they hold is unchanged — one row
+    # per (non-null observation ∩ positive-area cell) either way — and the
+    # result set carries no ordering.
+    for feature_id, population in inputs["pop"].items():
+        if population is None:
+            # Unreachable under projection="values" (SQL filters NULLs); kept
+            # so flipping the declaration to "values_with_nulls" cannot turn a
+            # null population into a TypeError in the division below.
             continue
-        cell_area = area_km2_by_feature.get(obs.feature_id)
+        cell_area = area_km2_by_feature.get(feature_id)
         if cell_area is None:
             # Observation references a cell whose feature row
             # wasn't resolved (retired between read passes). The
@@ -96,9 +110,9 @@ def compute_population_per_sqkm(
             # downstream re-run will produce a consistent set.
             # Skip silently.
             continue
-        density = obs.value_numeric / cell_area
+        density = population / cell_area
         yield IndicatorResultRow(
-            feature_id=obs.feature_id,
+            feature_id=feature_id,
             value=density,
             quality_flag="ok",
             lineage_json={
