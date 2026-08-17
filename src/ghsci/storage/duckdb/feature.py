@@ -225,6 +225,27 @@ class DuckdbFeatureRepository:
                     key = (str(row[0]), str(row[1]), row[2])
                     existing_by_identity[key] = row
 
+        # Ids a row already owns, current OR retired. A retired row keeps its
+        # id forever (id-keyed FKs point at rows), so a caller-provided
+        # deterministic id is only usable while nothing holds it: a feature
+        # inserted deterministically, retired by branch 3 for a content
+        # change, then orphaned leaves that id owned by history while its
+        # identity tuple has no current row. Reissuing it would put two rows
+        # under one id, and id-keyed FK checks would read the retired twin
+        # ("N referenced feature id(s) are not current" on a valid re-apply).
+        provided_ids = [str(w.id) for w in writes if w.id is not None]
+        taken_ids: set[str] = set()
+        for chunk_start in range(0, len(provided_ids), _LOOKUP_CHUNK):
+            chunk = provided_ids[chunk_start : chunk_start + _LOOKUP_CHUNK]
+            ph = placeholders(len(chunk))
+            taken_ids.update(
+                str(row[0])
+                for row in self._con.execute(
+                    f"SELECT id FROM curated.feature WHERE id::VARCHAR IN ({ph})",
+                    chunk,
+                ).fetchall()
+            )
+
         with atomic(self._con):
             mutated_type_slugs: set[str] = set()
             # Decide each write's fate against the pre-fetched map.
@@ -264,8 +285,12 @@ class DuckdbFeatureRepository:
                 else:
                     # Branch 2: first apply with caller-provided id
                     # (deterministic uuid5 from M6-fix-#28-aware
-                    # loaders) or fresh uuid4.
+                    # loaders) or fresh uuid4. "First" is by IDENTITY,
+                    # which does not make the deterministic id free —
+                    # a retired row may still own it (see taken_ids).
                     new_id = str(write.id) if write.id is not None else str(uuid4())
+                    if new_id in taken_ids:
+                        new_id = str(uuid4())
                 new_ids.append(new_id)
                 inserts.append((new_id, write))
 

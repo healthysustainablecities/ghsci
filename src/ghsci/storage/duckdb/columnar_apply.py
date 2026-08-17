@@ -82,6 +82,23 @@ def _register_ids(con: Any, name: str, ids: list[str]) -> None:
     con.register(name, pa.table({"id": ids}))
 
 
+def _taken_feature_ids(con: Any, ids: list[str]) -> set[str]:
+    """Which of ``ids`` already own a row in ``curated.feature``, current or
+    retired. A retired row keeps its id forever — id-keyed FKs point at rows,
+    so an id may never be issued twice."""
+    if not ids:
+        return set()
+    _register_ids(con, "_col_id_taken", list(set(ids)))
+    try:
+        rows = con.execute(
+            "SELECT i.id FROM _col_id_taken i "
+            "JOIN curated.feature f ON f.id = CAST(i.id AS UUID)"
+        ).fetchall()
+    finally:
+        con.unregister("_col_id_taken")
+    return {str(row[0]) for row in rows}
+
+
 def _validate_feature_ids_current_bulk(con: Any, ids: list[str], entity: str) -> None:
     """Arrow-registered current-FK check (the ``IN``-list variant in
     ``_shared`` is unbounded and metro batches exceed sane bind sizes)."""
@@ -235,6 +252,7 @@ def _apply_features(
     insert_pos: list[int] = []
     insert_ids: list[str] = []
     retire_refs: list[str] = []
+    deterministic_slots: list[int] = []
 
     for i in range(n):
         existing_id = existing_ids[i]
@@ -246,9 +264,25 @@ def _apply_features(
             new_id = str(uuid4())
         else:
             new_id = str(f.ids[i])  # branch 2: first insert
+            deterministic_slots.append(len(insert_ids))
         applied_ids.append(new_id)
         insert_pos.append(i)
         insert_ids.append(new_id)
+
+    # Branch 2 is a first insert BY IDENTITY, which does not make its
+    # deterministic id free: a RETIRED row may still own it (inserted
+    # deterministically, retired by branch 3 for a content change, then that
+    # successor retired too when the feature left its source). Reusing it puts
+    # two rows under one id, and every id-keyed FK check then reads the retired
+    # twin — the "N referenced feature id(s) are not current" failure a
+    # re-apply hits. Mint a fresh id, exactly as branch 3 does.
+    if deterministic_slots:
+        taken = _taken_feature_ids(con, [insert_ids[s] for s in deterministic_slots])
+        for slot in deterministic_slots:
+            if insert_ids[slot] in taken:
+                fresh = str(uuid4())
+                applied_ids[insert_pos[slot]] = fresh
+                insert_ids[slot] = fresh
 
     if retire_refs:
         retire_current_by_ids(
