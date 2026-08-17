@@ -77,6 +77,12 @@
   status	VARCHAR	NOT NULL
   transformation_step	VARCHAR	NOT NULL
 
+# TABLE catalog.input_generation
+  changed_at	TIMESTAMP	NOT NULL
+  domain	VARCHAR	NOT NULL
+  generation	UUID	NOT NULL
+  scope_key	VARCHAR	NOT NULL
+
 # TABLE catalog.loader_output_manifest
   batch_details_json	JSON	NOT NULL
   created_at	TIMESTAMP	NOT NULL

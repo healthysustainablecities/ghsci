@@ -27,6 +27,13 @@ from ghsci.storage.duckdb._shared import (
     retire_current_by_ids,
     validate_feature_ids_current,
 )
+from ghsci.storage.duckdb.input_generation import (
+    bump_generations,
+    feature_term,
+    feature_types_for_ids,
+    observation_term,
+    read_generation,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     DataSourceId,
@@ -101,6 +108,9 @@ class DuckdbObservationRepository:
                 {str(w.feature_id) for w in writes},
                 entity="observation",
             )
+            feature_types = feature_types_for_ids(
+                self._con, (w.feature_id for w in writes)
+            )
 
             # Batched retire: one UPDATE per unique attribute_key
             # filtering by feature_id IN (...). Per-row UPDATEs were
@@ -163,6 +173,15 @@ class DuckdbObservationRepository:
                 insert_sql=(
                     f"INSERT INTO curated.observation ({_COLUMNS}) "
                     f"SELECT {_COLUMNS} FROM _obs_bulk_insert"
+                ),
+            )
+            bump_generations(
+                self._con,
+                (
+                    observation_term(
+                        feature_types[str(write.feature_id)], write.attribute_key
+                    )
+                    for write in writes
                 ),
             )
 
@@ -247,6 +266,15 @@ class DuckdbObservationRepository:
         row branch hashes, with the same currency predicate (including the
         feature-currency gate) as ``list_current_observations``. Baseline
         only. Backs the indicators' cheap reuse key."""
+        observation_generation = read_generation(
+            self._con, observation_term(feature_type_slug, attribute_key)
+        )
+        feature_generation = read_generation(self._con, feature_term(feature_type_slug))
+        if observation_generation is not None and feature_generation is not None:
+            return (
+                f"generations:observation={observation_generation};"
+                f"feature={feature_generation}"
+            )
         row = fetch_one_row(
             self._con.execute(
                 "SELECT count(*), COALESCE(md5(string_agg("
@@ -271,6 +299,18 @@ class DuckdbObservationRepository:
         exactly what the fingerprint's values branch hashes, with
         ``list_current_values``'s baseline predicate (feature-currency gate,
         optional NULL filter). NULL kept distinct from 0.0."""
+        observation_generation = read_generation(
+            self._con, observation_term(feature_type_slug, attribute_key)
+        )
+        feature_generation = read_generation(self._con, feature_term(feature_type_slug))
+        if observation_generation is not None and feature_generation is not None:
+            # One observation generation covers both projections. A change that
+            # affects only a filtered NULL over-invalidates the non-NULL projection,
+            # which is safe and keeps the write contract compact.
+            return (
+                f"generations:observation={observation_generation};"
+                f"feature={feature_generation};include_nulls={include_nulls}"
+            )
         null_filter = "" if include_nulls else " AND o.value_numeric IS NOT NULL"
         row = fetch_one_row(
             self._con.execute(

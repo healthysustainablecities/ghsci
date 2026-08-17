@@ -12,11 +12,18 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from ghsci._hashing import canonical_digest
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
+from ghsci.indicators.execution_class import (
+    InputStrategy,
+    execution_class_counter_name,
+    execution_class_for_spec,
+    observed_execution_class,
+    rows_strategy,
+)
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
     FeatureInput,
@@ -24,6 +31,7 @@ from ghsci.indicators.idl import (
     ObservationInput,
 )
 from ghsci.indicators.registry import IndicatorRegistry
+from ghsci.performance import current_task_performance
 from ghsci.storage.ids import ScenarioId
 from ghsci.storage.interfaces.feature import SpatialFeature
 
@@ -64,6 +72,17 @@ class _ResolvedInput:
     ``upstream_result_set`` carries the upstream's result_set row (for
     ``IndicatorResultInput`` only) so its ``id``/``input_fingerprint`` flow into
     the downstream fingerprint.
+
+    ``strategy`` records HOW this alias was resolved — a SQL pushdown or a row
+    materialisation. It is deliberately **required and keyword-only, with no
+    default**: this resolver silently degrades to Python rows whenever a
+    declaration shape is unsupported, and a default would let a future
+    construction site be added unlabeled, which is exactly the invisibility the
+    field exists to remove. mypy rejects a site that forgets it.
+
+    ``strategy`` is telemetry, not identity: ``compute_input_fingerprint`` reads
+    named fields rather than reflecting over the dataclass, so adding it here
+    does not perturb any cached result.
     """
 
     data: Any
@@ -72,6 +91,7 @@ class _ResolvedInput:
     weight_multipliers: dict[Any, float | None] = field(default_factory=dict)
     upstream_result_set: Any | None = None
     database_digests: dict[str, str] = field(default_factory=dict)
+    strategy: InputStrategy = field(kw_only=True)
 
 
 def _empty_ir_container(input_obj: IndicatorResultInput) -> Any:
@@ -206,7 +226,50 @@ class InputResolver:
                     "not yet supported by the worker (AssetInput / "
                     "ParameterInput land in a later slice)"
                 )
+        self._record_execution_class(spec, out, scenario_id)
         return out
+
+    def _record_execution_class(
+        self,
+        spec: IndicatorSpec,
+        resolved: dict[str, _ResolvedInput],
+        scenario_id: ScenarioId | None,
+    ) -> None:
+        """Publish what this resolution physically did.
+
+        This is the one place all four input kinds converge with their labels, so
+        it is the only honest attach point: the class is derived from the
+        RESOLVED plan, not from the declaration. A grouped aggregate that
+        silently fell back to materialising rows reports
+        ``relational_rollup.mean.python`` here and trips
+        ``execution_class_mismatch`` — previously it looked identical to a
+        pushdown and every test still passed.
+
+        Scenario runs are exempt from the mismatch signal, not from the class:
+        the scenario overlay rewrites rows in Python by design, so every
+        scenario apply would otherwise raise 26 false alarms for degradation
+        that is unavoidable rather than accidental.
+        """
+        recorder = current_task_performance()
+        if recorder is None:
+            return
+        strategies = {alias: item.strategy for alias, item in resolved.items()}
+        for strategy in strategies.values():
+            recorder.increment(f"input_strategy_{strategy}")
+        observed = observed_execution_class(spec, strategies)
+        recorder.increment(f"execution_class_{execution_class_counter_name(observed)}")
+        if scenario_id is not None:
+            return
+        declared = execution_class_for_spec(spec)
+        if observed != declared:
+            recorder.increment("execution_class_mismatch")
+            _log.warning(
+                "indicator %r resolved as execution_class=%r but its declaration "
+                "implies %r: a pushdown degraded to Python materialisation",
+                spec.slug,
+                observed,
+                declared,
+            )
 
     # ---- per-input-kind resolution -----------------------------------
 
@@ -227,14 +290,16 @@ class InputResolver:
                     ),
                 )
                 digest = self._feature_digest(input_obj.feature_type_slug)
+                strategy: InputStrategy = "feature_ids_pushdown"
             else:
                 full_rows = self._current_features(
                     input_obj.feature_type_slug, scenario_id
                 )
                 ids = [row.id for row in full_rows]
                 digest = self._projected_lineage_digest(full_rows)
+                strategy = "feature_ids_materialized"
             digests = {"features": digest}
-            return _ResolvedInput(data=ids, database_digests=digests)
+            return _ResolvedInput(data=ids, database_digests=digests, strategy=strategy)
         if input_obj.projection == "spatial":
             if scenario_id is None:
                 rows = self._cached(
@@ -244,6 +309,7 @@ class InputResolver:
                     ),
                 )
                 digest = self._feature_digest(input_obj.feature_type_slug)
+                strategy = "feature_spatial_pushdown"
             else:
                 full_rows = self._current_features(
                     input_obj.feature_type_slug, scenario_id
@@ -259,9 +325,12 @@ class InputResolver:
                     for row in full_rows
                 ]
                 digest = self._projected_lineage_digest(full_rows)
+                strategy = "feature_spatial_materialized"
             digests = {"features": digest}
-            return _ResolvedInput(data=rows, database_digests=digests)
-        if input_obj.aggregation == "count" and scenario_id is None:
+            return _ResolvedInput(
+                data=rows, database_digests=digests, strategy=strategy
+            )
+        if input_obj.aggregation == "count":
             assert input_obj.grouped_by is not None
             self._validate_direct_grouping(
                 alias=alias,
@@ -269,6 +338,8 @@ class InputResolver:
                 child_type_slug=input_obj.feature_type_slug,
                 parent_type_slug=input_obj.grouped_by,
             )
+            if scenario_id is not None:
+                return self._scenario_feature_counts(input_obj, scenario_id)
             counts = self._cached(
                 (
                     "feature_child_counts",
@@ -285,6 +356,7 @@ class InputResolver:
             )
             return _ResolvedInput(
                 data=counts,
+                strategy="feature_count_pushdown",
                 database_digests={
                     "features": self._feature_digest(input_obj.feature_type_slug),
                     "relationships": self._relationship_digest(
@@ -302,6 +374,51 @@ class InputResolver:
             child_type_slug=input_obj.feature_type_slug,
             upstream_rs=None,
             scenario_id=scenario_id,
+            kind="feature",
+        )
+
+    def _scenario_feature_counts(
+        self, input_obj: FeatureInput, scenario_id: ScenarioId
+    ) -> _ResolvedInput:
+        """``dict[parent_feature_id, int]`` under a scenario — the Python twin of
+        the count pushdown, mirroring ``rollup_python`` for ``IndicatorResultInput``.
+
+        The SQL count is baseline-only (``r.scenario_id IS NULL`` plus
+        ``is_current`` joins on both endpoints), so it cannot see an overlay. Reading
+        it under a scenario would answer the wrong question; falling through to
+        ``_grouped_or_flat`` instead — which ignores ``aggregation`` — handed the
+        kernel ``dict[parent, list[FeatureRow]]`` where it does arithmetic on a
+        number.
+
+        The count must reflect the *effective post-overlay* set, and the feature and
+        relationship overlays are independent: a ``feature_remove`` does not delete
+        that child's containment edges, and a ``feature_add`` is only contained if a
+        ``relationship_add`` places it. So counting edges would keep counting a
+        removed child and miss an added one. Counting the grouped rows instead
+        intersects the overlaid children with the overlaid edges (themselves already
+        filtered to current parents of the requested type by
+        ``_relationships_for_grouping``) — exactly the three-way join the baseline
+        SQL performs. Parents with no child are absent from both, as documented on
+        ``count_current_children_by_parent``; the kernel supplies the zero.
+
+        No ``database_digests``: the repository digests are baseline-only for the
+        same reason the count is, and a non-empty digest map short-circuits the
+        fingerprint past everything else. The counts are fingerprinted as values
+        instead, with the relationship lineage on the sidecar as on every other
+        grouped path.
+        """
+        assert input_obj.grouped_by is not None
+        rows = self._current_features(input_obj.feature_type_slug, scenario_id)
+        grouped, relationships = self._group_rows_by_parent(
+            rows,
+            child_type_slug=input_obj.feature_type_slug,
+            parent_type_slug=input_obj.grouped_by,
+            scenario_id=scenario_id,
+        )
+        return _ResolvedInput(
+            data={parent: len(children) for parent, children in grouped.items()},
+            relationships=relationships,
+            strategy="feature_count_python",
         )
 
     def _feature_digest(self, feature_type_slug: str) -> str:
@@ -370,7 +487,7 @@ class InputResolver:
                     include_nulls=include_nulls,
                 ),
             )
-            return _ResolvedInput(data=values)
+            return _ResolvedInput(data=values, strategy="observation_values_pushdown")
         rows = self._cached(
             (
                 "obs_rows",
@@ -392,6 +509,7 @@ class InputResolver:
             child_type_slug=input_obj.feature_type_slug,
             upstream_rs=None,
             scenario_id=scenario_id,
+            kind="observation",
         )
 
     def _resolve_indicator_result(
@@ -410,7 +528,9 @@ class InputResolver:
                 # Same fallback shape as a never-ran optional dependency
                 # — the kernel's absent-input path, never the frozen
                 # prior result_set.
-                return _ResolvedInput(data=_empty_ir_container(input_obj))
+                return _ResolvedInput(
+                    data=_empty_ir_container(input_obj), strategy="upstream_empty"
+                )
             raise IndicatorWorkerError(
                 f"IndicatorResultInput {alias!r} on indicator "
                 f"{spec.slug!r}: dependency "
@@ -431,7 +551,9 @@ class InputResolver:
                 # (e.g. sp_access_pt_any_score → OSM-only). The planner
                 # already cleared this slug to schedule via the same
                 # ``required`` flag.
-                return _ResolvedInput(data=_empty_ir_container(input_obj))
+                return _ResolvedInput(
+                    data=_empty_ir_container(input_obj), strategy="upstream_empty"
+                )
             raise IndicatorWorkerError(
                 f"IndicatorResultInput {alias!r} on indicator "
                 f"{spec.slug!r}: no succeeded result_set found "
@@ -457,8 +579,13 @@ class InputResolver:
                 child_type_slug=child_type_slug,
                 parent_type_slug=input_obj.grouped_by,
             )
-            weight_obs_rows: list[Any] = []
-            multipliers: dict[Any, float | None] = {}
+            database_digests = {
+                "upstream_result_set": (
+                    f"{upstream_rs.id}|{upstream_rs.input_fingerprint}"
+                ),
+                "relationships": self._relationship_digest(child_type_slug),
+                "parents": self._feature_digest(input_obj.grouped_by),
+            }
             if input_obj.aggregation == "weighted_mean":
                 # Family 5 weighted mean. The weight comes from a sibling
                 # ObservationInput named via weight_input; the coverage multiplier,
@@ -472,30 +599,19 @@ class InputResolver:
                     weight_feature_type_slug=weight_type,
                     weight_multiplier_feature_attribute=multiplier_key,
                 )
-                # The pushdown reads the *current* weight observations
-                # inside SQL; capture their lineage so a population
-                # re-ingest (new ingestion_run_id) invalidates this
-                # cache even when the upstream result_set + containment
-                # are unchanged. Kernel never sees these rows.
-                # Lineage-only projection: these rows exist purely to be hashed
-                # (id, ingestion_run_id) into the fingerprint — the kernel gets
-                # the pushdown's aggregated dict. Building full ObservationRows
-                # cost a Pydantic validation + json.loads per row for two fields.
-                weight_obs_rows = self._cached(
-                    ("obs_lineage", weight_key, weight_type),
-                    lambda: self._backend.observation.list_current_observation_lineage(
-                        attribute_key=weight_key,
-                        feature_type_slug=weight_type,
+                database_digests["weights"] = self._cached(
+                    ("digest_obs_rows", weight_key, weight_type),
+                    lambda: self._backend.observation.digest_current_observations(
+                        attribute_key=weight_key, feature_type_slug=weight_type
                     ),
                 )
-                # Same story for the multiplier, and it is easy to forget because the
-                # multiplier lives in SQL as a JSON extract rather than as a row: the
-                # pushdown reads the *current* overlap fractions, so without their
-                # values in the fingerprint, changing only the fractions would leave
-                # every population-weighted regional result frozen.
                 if multiplier_key is not None:
-                    multipliers = self._feature_attribute_values(
-                        weight_type, multiplier_key, scenario_id
+                    database_digests["weight_multipliers"] = self._cached(
+                        ("digest_feat_attr", weight_type, multiplier_key),
+                        lambda: self._backend.feature.digest_current_feature_attribute(
+                            feature_type_slug=weight_type,
+                            attribute_key=multiplier_key,
+                        ),
                     )
             else:
                 agg_map = self._backend.indicator_result.aggregate_by_parent(
@@ -503,25 +619,16 @@ class InputResolver:
                     parent_type_slug=input_obj.grouped_by,
                     agg=input_obj.aggregation,
                 )
-            relationships = self._relationships_for_grouping(
-                child_type_slug=child_type_slug,
-                parent_type_slug=input_obj.grouped_by,
-                scenario_id=scenario_id,
-            )
-            # The fingerprint contribution for the pushdown path is the
-            # upstream result_set's identity, the effective child→parent
-            # relationship lineage, AND (for weighted_mean) the weight
-            # observation lineage + coverage multipliers. Without the
-            # relationships, a containment change with unchanged upstream values
-            # could reuse a stale result; without the weight lineage, a
-            # population change could do the same; without the multipliers, a
-            # boundary re-derivation could too.
+            # The aggregate query consumes all high-cardinality inputs inside
+            # DuckDB. Their transactionally maintained generations encode the
+            # same invalidation signals without materialising lineage rows in
+            # Python. Missing generations stay safe because repository digest
+            # methods fall back to the legacy row digest.
             return _ResolvedInput(
                 data=agg_map,
-                relationships=relationships,
-                weight_observations=weight_obs_rows,
-                weight_multipliers=multipliers,
                 upstream_result_set=upstream_rs,
+                database_digests=database_digests,
+                strategy="rollup_pushdown",
             )
         # Scenario path (Slice 2 generalisation): the SQL pushdown above
         # is gated on ``scenario_id is None`` because it cannot apply the
@@ -557,6 +664,7 @@ class InputResolver:
             )
             return _ResolvedInput(
                 data=agg_data,
+                strategy="rollup_python",
                 relationships=relationships,
                 weight_observations=weight_obs_rows,
                 weight_multipliers=multipliers,
@@ -586,6 +694,7 @@ class InputResolver:
                 data=values,
                 relationships=[],
                 upstream_result_set=upstream_rs,
+                strategy="result_values_pushdown",
             )
         rows = self._cached(
             ("ir_rows", str(upstream_rs.id)),
@@ -599,6 +708,7 @@ class InputResolver:
             child_type_slug=child_type_slug,
             upstream_rs=upstream_rs,
             scenario_id=scenario_id,
+            kind="result",
         )
 
     def _grouped_or_flat(
@@ -611,8 +721,14 @@ class InputResolver:
         child_type_slug: str,
         upstream_rs: Any | None,
         scenario_id: ScenarioId | None,
+        kind: Literal["feature", "observation", "result"],
     ) -> _ResolvedInput:
         """Apply ``grouped_by`` if declared, else return the flat rows.
+
+        ``kind`` names the declared input family purely so the resolved rows can
+        be labelled. This method serves all three and cannot tell them apart from
+        its own arguments; the caller already knows, and re-deriving it here
+        would duplicate a predicate the caller just evaluated.
 
         Validation of the parent-type contract runs unconditionally so that a
         transitive (cross-grain) request fails loudly even when the upstream
@@ -620,7 +736,10 @@ class InputResolver:
         """
         if input_obj.grouped_by is None:
             return _ResolvedInput(
-                data=rows, relationships=[], upstream_result_set=upstream_rs
+                data=rows,
+                relationships=[],
+                upstream_result_set=upstream_rs,
+                strategy=rows_strategy(kind, grouped=False),
             )
         self._validate_direct_grouping(
             alias=alias,
@@ -638,6 +757,7 @@ class InputResolver:
             data=grouped,
             relationships=relationships,
             upstream_result_set=upstream_rs,
+            strategy=rows_strategy(kind, grouped=True),
         )
 
     def _weight_source(
@@ -829,7 +949,7 @@ class InputResolver:
             input_obj.feature_type_slug, input_obj.attribute_key, scenario_id
         )
         if input_obj.grouped_by is None:
-            return _ResolvedInput(data=values)
+            return _ResolvedInput(data=values, strategy="feature_attribute_values")
         self._validate_direct_grouping(
             alias=alias,
             indicator_slug=spec.slug,
@@ -842,7 +962,11 @@ class InputResolver:
             parent_type_slug=input_obj.grouped_by,
             scenario_id=scenario_id,
         )
-        return _ResolvedInput(data=grouped, relationships=relationships)
+        return _ResolvedInput(
+            data=grouped,
+            relationships=relationships,
+            strategy="feature_attribute_grouped",
+        )
 
     def _group_attribute_by_parent(
         self,

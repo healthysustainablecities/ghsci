@@ -123,6 +123,7 @@ reports/las_palmas/_db/
 reports/las_palmas/_run_log.txt
 reports/benchmarks/*.json
 reports/benchmarks/summary.md
+reports/certification/
 .benchmarks/
 
 # Per-indicator cProfile output
