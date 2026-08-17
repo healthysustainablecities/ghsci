@@ -70,6 +70,17 @@ City-size independent: at z12 a tile spans ~7.7 km, so a 100 m grid puts
 ≈3.7k cells in the worst tile (~330 KB) no matter how large the region is.
 """
 
+MAX_CONCURRENT_LAYER_BUILDS = 2
+"""How many layers build at once.
+
+Each in-flight layer holds a DuckDB export AND a tippecanoe process, and on a
+metro region that is gigabytes apiece. The build already shares a machine with
+the indicator computation that started it, so three simultaneous peaks buy a
+little wall-clock at a real memory cost — London's indicator worker died at
+13.4 GB with swap exhausted. Two keeps most of the overlap. Raise it only with
+measured headroom.
+"""
+
 _WORLD_MERCATOR_M = 40_075_016.686
 
 
@@ -200,6 +211,31 @@ def _run_build_tool(command: list[str], *, timeout_s: int, label: str) -> None:
             f"(exit {completed.returncode}): "
             f"{completed.stderr[-2_000:]}"
         )
+
+
+def layer_log_extra(
+    *,
+    spec: TileBuildSpec,
+    export_s: float,
+    build_s: float,
+    archive_bytes: int,
+) -> dict[str, object]:
+    """Per-layer build metrics, in the vocabulary the JSON formatter keeps.
+
+    ``STRUCTURED_LOG_FIELDS`` is a whitelist and every key outside it is
+    dropped SILENTLY — no error, no output (``ghsci.observability`` documents
+    the trap, and this logger fell into it: London's build emitted three
+    records carrying nothing but the event name). So reuse the existing field
+    names rather than minting per-caller ones.
+    """
+    return {
+        "event": "pmtiles_layer_built",
+        "component": "pmtiles",
+        "operation": spec.type_slug,
+        "duration_ms": round((export_s + build_s) * 1000),
+        "stage_seconds": {"export": round(export_s, 3), "build": round(build_s, 3)},
+        "output_bytes": archive_bytes,
+    }
 
 
 def _sweep_stale_temps(generation_dir: Path) -> None:
@@ -335,10 +371,10 @@ def materialize_pmtiles(
 ) -> list[FileAssetRow]:
     """Build available heavy layers and atomically publish serving assets.
 
-    Layers build concurrently (subprocesses overlap; DuckDB exports serialize
-    on the backend's connection). A failure in one optional layer is logged and
-    leaves the dynamic MVT fallback available; successfully published siblings
-    remain usable.
+    Up to ``MAX_CONCURRENT_LAYER_BUILDS`` layers build at once (subprocesses
+    overlap; DuckDB exports serialize on the backend's connection). A failure
+    in one optional layer is logged and leaves the dynamic MVT fallback
+    available; successfully published siblings remain usable.
     """
     executable = shutil.which(tippecanoe_path)
     if executable is None:
@@ -369,14 +405,12 @@ def materialize_pmtiles(
                 )
                 _log.info(
                     "PMTiles layer built",
-                    extra={
-                        "event": "pmtiles_layer_built",
-                        "type_slug": spec.type_slug,
-                        "feature_policy": spec.feature_policy,
-                        "export_seconds": round(export_s, 3),
-                        "build_seconds": round(build_s, 3),
-                        "archive_bytes": destination.stat().st_size,
-                    },
+                    extra=layer_log_extra(
+                        spec=spec,
+                        export_s=export_s,
+                        build_s=build_s,
+                        archive_bytes=destination.stat().st_size,
+                    ),
                 )
             return project_backend.file_asset.register_file_asset(
                 source_id=None,
@@ -406,7 +440,8 @@ def materialize_pmtiles(
             return None
 
     with ThreadPoolExecutor(
-        max_workers=len(specs), thread_name_prefix="pmtiles-build"
+        max_workers=max(1, min(MAX_CONCURRENT_LAYER_BUILDS, len(specs))),
+        thread_name_prefix="pmtiles-build",
     ) as pool:
         results = list(pool.map(build_one, specs))
     return [asset for asset in results if asset is not None]
@@ -414,11 +449,13 @@ def materialize_pmtiles(
 
 __all__ = [
     "DEFAULT_TILE_BUILDS",
+    "MAX_CONCURRENT_LAYER_BUILDS",
     "PYRAMID_DIVISOR",
     "PYRAMID_NATIVE_Z",
     "FeaturePolicy",
     "TileBuildSpec",
     "TippecanoeUnavailableError",
+    "layer_log_extra",
     "materialize_pmtiles",
     "pyramid_block_m",
 ]

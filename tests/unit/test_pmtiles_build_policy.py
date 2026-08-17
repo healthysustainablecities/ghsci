@@ -21,11 +21,13 @@ import pytest
 
 from ghsci.spatial.pmtiles import (
     DEFAULT_TILE_BUILDS,
+    MAX_CONCURRENT_LAYER_BUILDS,
     PYRAMID_DIVISOR,
     PYRAMID_NATIVE_Z,
     TileBuildSpec,
     _sweep_stale_temps,
     _tippecanoe_command,
+    layer_log_extra,
     pyramid_block_m,
 )
 
@@ -168,3 +170,48 @@ def test_stale_staged_temps_are_swept_but_published_archives_survive(
 
     assert published.exists()
     assert not [path for path in stale if path.exists()]
+
+
+def test_layer_metrics_actually_survive_the_structured_log_formatter() -> None:
+    """The build's per-layer metrics must use field names the JSON formatter
+    keeps. ``STRUCTURED_LOG_FIELDS`` is a whitelist that drops unknown
+    ``extra=`` keys silently — no error, no output — so a typo or a new field
+    name produces log records carrying nothing but the event, which is exactly
+    what London's build emitted. Format a real record and read the values back.
+    """
+    import json
+    import logging
+
+    from ghsci.observability import JsonLogFormatter
+
+    extra = layer_log_extra(
+        spec=_spec("grid_cell"),
+        export_s=1.25,
+        build_s=8.5,
+        archive_bytes=59_662_336,
+    )
+    record = logging.LogRecord(
+        name="ghsci.spatial.pmtiles",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="PMTiles layer built",
+        args=(),
+        exc_info=None,
+    )
+    record.__dict__.update(extra)
+
+    payload = json.loads(JsonLogFormatter().format(record))
+
+    assert payload["event"] == "pmtiles_layer_built"
+    assert payload["operation"] == "grid_cell"
+    assert payload["duration_ms"] == 9750
+    assert payload["stage_seconds"] == {"export": 1.25, "build": 8.5}
+    assert payload["output_bytes"] == 59_662_336
+
+
+def test_layer_builds_are_capped_so_peaks_do_not_stack() -> None:
+    """Each in-flight layer holds a DuckDB export and a tippecanoe process, and
+    the build shares the machine with the indicator computation that started
+    it. The cap is what keeps three metro-scale peaks from landing at once."""
+    assert MAX_CONCURRENT_LAYER_BUILDS < len(DEFAULT_TILE_BUILDS)
