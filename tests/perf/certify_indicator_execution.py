@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -118,6 +119,24 @@ def _thresholds_for_execution_class(execution_class: Any) -> ComparisonThreshold
     return ComparisonThresholds()
 
 
+#: Regression budgets. Deliberately NOT derived from the improvement thresholds
+#: above: those ask "did this optimization deliver?", which is a one-off question
+#: about a specific change. A gate that runs on every commit asks the opposite
+#: question — "did anything rot?" — and the only sane answer for an unchanged
+#: commit is "no", so the ratio must be >= 1.
+REGRESSION_THRESHOLDS = ComparisonThresholds(
+    max_candidate_to_baseline_wall_ratio=1.15,
+    max_candidate_to_baseline_peak_rss_ratio=1.15,
+    # Absolute budgets are deployment limits, not improvement targets, so they
+    # carry over unchanged from the class the baseline was certified under.
+    max_p95_wall_seconds=5.0,
+    max_fingerprint_seconds=0.25,
+    max_incremental_rss_bytes=1_073_741_824,
+)
+
+ComparisonMode = Literal["improvement", "regression"]
+
+
 def catalog_execution_inventory() -> dict[str, list[str]]:
     inventory: dict[str, list[str]] = {}
     for spec in indicator_registry.all_specs():
@@ -125,15 +144,51 @@ def catalog_execution_inventory() -> dict[str, list[str]]:
     return {key: sorted(value) for key, value in sorted(inventory.items())}
 
 
+def _newly_over(
+    baseline_value: Any, candidate_value: Any, budget: float, mode: ComparisonMode
+) -> bool:
+    """Whether the candidate breaches an absolute deployment budget.
+
+    In ``improvement`` mode the budget is unconditional: the point of certifying
+    an optimization is that the result is deployable.
+
+    In ``regression`` mode it fires only if the BASELINE was within budget. A
+    baseline that already breached it is a pre-existing condition, not this
+    change's doing, and a gate that stays red on every commit for a reason
+    nobody's commit caused is a gate people switch off. The ratio budgets still
+    catch drift; this catches crossing the line.
+    """
+    if float(candidate_value) <= budget:
+        return False
+    return mode == "improvement" or float(baseline_value) <= budget
+
+
 def compare_reports(
     baseline: dict[str, Any],
     candidate: dict[str, Any],
     *,
     thresholds: ComparisonThresholds | None = None,
+    mode: ComparisonMode = "improvement",
 ) -> list[str]:
-    """Return gate failures; an empty list means the candidate is certified."""
-    limits = thresholds or _thresholds_for_execution_class(
-        candidate.get("execution_class")
+    """Return gate failures; an empty list means the candidate is certified.
+
+    Two questions, two modes, and conflating them is why this could not gate
+    anything before:
+
+    - ``improvement`` certifies one optimization against the commit it replaces.
+      It demands the class's speedup (5x wall by default), so **re-running the
+      same commit fails** — which is correct for its question and useless for CI.
+    - ``regression`` asks whether an unrelated change made things worse. Same
+      correctness checks, but the ratio budgets allow a margin above parity, so
+      an unchanged commit passes and a real slowdown does not.
+
+    Correctness is checked identically in both: a candidate with different rows,
+    flags or structure is never certified, whatever it did to the clock.
+    """
+    limits = thresholds or (
+        REGRESSION_THRESHOLDS
+        if mode == "regression"
+        else _thresholds_for_execution_class(candidate.get("execution_class"))
     )
     failures: list[str] = []
     for key in ("fixture_identity", "indicator_slug", "execution_class"):
@@ -159,25 +214,37 @@ def compare_reports(
     c_wall = float(candidate["summary"]["median_wall_seconds"])
     if b_wall <= 0 or c_wall / b_wall > limits.max_candidate_to_baseline_wall_ratio:
         failures.append(
-            "wall-time improvement gate failed: "
+            f"wall-time {mode} gate failed "
+            f"(ratio {c_wall / b_wall:.3f} > "
+            f"{limits.max_candidate_to_baseline_wall_ratio}): "
             f"baseline={b_wall:.6f}s candidate={c_wall:.6f}s"
         )
-    if float(candidate["summary"]["p95_wall_seconds"]) > limits.max_p95_wall_seconds:
+    if _newly_over(
+        baseline["summary"]["p95_wall_seconds"],
+        candidate["summary"]["p95_wall_seconds"],
+        limits.max_p95_wall_seconds,
+        mode,
+    ):
         failures.append("candidate p95 wall time exceeds absolute budget")
 
     b_rss = int(baseline["summary"]["median_incremental_peak_rss_bytes"])
     c_rss = int(candidate["summary"]["median_incremental_peak_rss_bytes"])
     if b_rss <= 0 or c_rss / b_rss > limits.max_candidate_to_baseline_peak_rss_ratio:
         failures.append(
-            f"memory improvement gate failed: baseline={b_rss} candidate={c_rss} bytes"
+            f"memory {mode} gate failed "
+            f"(ratio {c_rss / b_rss:.3f} > "
+            f"{limits.max_candidate_to_baseline_peak_rss_ratio}): "
+            f"baseline={b_rss} candidate={c_rss} bytes"
         )
-    if c_rss > limits.max_incremental_rss_bytes:
+    if _newly_over(b_rss, c_rss, limits.max_incremental_rss_bytes, mode):
         failures.append("candidate incremental RSS exceeds absolute budget")
 
-    fingerprint = float(
-        candidate["summary"].get("median_fingerprint_inputs_seconds", 0.0)
-    )
-    if fingerprint > limits.max_fingerprint_seconds:
+    if _newly_over(
+        baseline["summary"].get("median_fingerprint_inputs_seconds", 0.0),
+        candidate["summary"].get("median_fingerprint_inputs_seconds", 0.0),
+        limits.max_fingerprint_seconds,
+        mode,
+    ):
         failures.append("candidate fingerprint phase exceeds absolute budget")
     return failures
 
@@ -342,7 +409,19 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
     finally:
         pb.close()
 
-    digest = _sha256_file(db_path)
+    # The seeder's SOURCE is part of the identity, not just its dimensions.
+    # Hashing only {version, scale, cells, points} meant editing the seeding SQL
+    # without remembering to bump FIXTURE_GENERATOR_VERSION left the identity
+    # unchanged, so `compare` would happily certify a candidate against a
+    # baseline built from semantically different data — exactly the invalid
+    # comparison the identity exists to prevent.
+    #
+    # This is also what makes cross-machine comparison legitimate: baseline and
+    # candidate cannot share a fixture FILE across CI runners, but the seeder is
+    # deterministic (uuid5 + set-based SQL), so equal identity means equal data.
+    seeder_source = "".join(
+        inspect.getsource(fn) for fn in (_seed_fixture, _ensure_weighted_upstream)
+    )
     fixture_identity = hashlib.sha256(
         json.dumps(
             {
@@ -350,10 +429,16 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
                 "scale": scale,
                 "grid_cells": n_cells,
                 "sample_points": n_points,
+                "seeder_sha256": hashlib.sha256(seeder_source.encode()).hexdigest(),
             },
             sort_keys=True,
         ).encode()
     ).hexdigest()
+    # Seed the weighted rollup's upstream INTO the fixture, before the file is
+    # hashed, so it is paid once at prepare time rather than inside every
+    # measured trial (where it corrupted the weighted class's RSS figure).
+    _seed_weighted_upstream(db_path, project_id, fixture_identity)
+    digest = _sha256_file(db_path)
     manifest = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "scale": scale,
@@ -470,13 +555,30 @@ def _assert_mean_parity(con: Any, result_set_id: UUID) -> None:
         raise AssertionError(f"mean parity failed for {mismatch} grid-cell results")
 
 
-def _ensure_weighted_upstream(con: Any, manifest: dict[str, Any]) -> None:
-    """Build the deterministic grid-level input outside the timed trial.
+def _seed_weighted_upstream(
+    db_path: Path, project_id: ProjectId, fixture_identity: str
+) -> None:
+    """Open the freshly seeded fixture and add the weighted rollup's upstream."""
+    con, pb = _open_project(db_path, project_id)
+    try:
+        _ensure_weighted_upstream(con, fixture_identity)
+        con.execute("CHECKPOINT")
+    finally:
+        pb.close()
 
-    The immutable fixture stores the 1.38M sample-point upstream used by Phase 0.
-    Deriving its 13k grid means in each disposable clone preserves that fixture
-    identity while giving the weighted-rollup certificate a production-shaped
-    upstream result set.
+
+def _ensure_weighted_upstream(con: Any, fixture_identity: str) -> None:
+    """Build the deterministic grid-level input the weighted rollup consumes.
+
+    Called from ``prepare``, so it lands in the immutable fixture and is paid
+    ONCE. It used to run inside the measured child, where it made the weighted
+    class's memory figure meaningless: the parent samples peak RSS across the
+    child's whole lifetime while ``rss_before`` is captured after this 1.38M-row
+    join, so the build's footprint was attributed to the indicator.
+
+    The trial clears result sets for the slug under test (see ``_worker``), so
+    seeding this here does not let the mean class reuse a pre-existing result
+    instead of computing one.
     """
     existing = con.execute(
         "SELECT 1 FROM curated.indicator_result_set "
@@ -487,7 +589,7 @@ def _ensure_weighted_upstream(con: Any, manifest: dict[str, Any]) -> None:
     result_set_id = str(
         uuid5(
             NAMESPACE_URL,
-            f"{manifest['fixture_identity']}:weighted-upstream-result-set",
+            f"{fixture_identity}:weighted-upstream-result-set",
         )
     )
     con.execute(
@@ -566,8 +668,18 @@ def _worker(
     manifest = json.loads(manifest_path.read_text())
     project_id = ProjectId(UUID(manifest["project_id"]))
     con, pb = _open_project(db_path, project_id)
-    if indicator_slug == "pop_walkability":
-        _ensure_weighted_upstream(con, manifest)
+    # Clear any result set for the slug under test: the fixture ships a seeded
+    # upstream, and the duplicate guard would otherwise hand back a stored
+    # result instead of running the kernel, certifying nothing.
+    con.execute(
+        "DELETE FROM curated.indicator_result WHERE result_set_id IN "
+        "(SELECT id FROM curated.indicator_result_set WHERE indicator_slug = ?)",
+        [indicator_slug],
+    )
+    con.execute(
+        "DELETE FROM curated.indicator_result_set WHERE indicator_slug = ?",
+        [indicator_slug],
+    )
     recorder = TaskPerformanceRecorder()
     process = psutil.Process()
     rss_before = int(process.memory_info().rss)
@@ -646,14 +758,23 @@ def _run_trial(
         child = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[2])
         process = psutil.Process(child.pid)
         peak_rss = 0
+        samples = 0
         while child.poll() is None:
             peak_rss = max(peak_rss, _process_tree_rss(process))
-            time.sleep(0.05)
+            samples += 1
+            # 5 ms, not 50: the weighted class runs in ~49 ms, so the old
+            # interval landed roughly one sample inside the region of interest
+            # and the "peak" was whatever that single sample happened to catch.
+            time.sleep(0.005)
         peak_rss = max(peak_rss, _process_tree_rss(process))
+        samples += 1
         if child.returncode != 0:
             raise RuntimeError(f"certification worker exited {child.returncode}")
         trial: dict[str, Any] = json.loads(worker_output.read_text())
         trial["peak_process_tree_rss_bytes"] = peak_rss
+        # Published so a thin sample count is visible rather than silently
+        # producing a confident-looking number from two observations.
+        trial["rss_samples"] = samples
         trial["incremental_peak_rss_bytes"] = max(
             0, peak_rss - int(trial["rss_before_compute_bytes"])
         )
@@ -661,6 +782,12 @@ def _run_trial(
 
 
 def _percentile(values: list[float], percentile: float) -> float:
+    """Linear-interpolated percentile.
+
+    With the default 3-5 trials this is effectively the maximum: there are not
+    enough samples for a p95 to mean what the name suggests. The trial count is
+    reported alongside it so a reader can tell which they are looking at.
+    """
     ordered = sorted(values)
     if len(ordered) == 1:
         return ordered[0]
@@ -686,6 +813,11 @@ def _summarize_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
         "median_incremental_peak_rss_bytes": int(statistics.median(rss)),
         "worst_incremental_peak_rss_bytes": max(rss),
         "median_fingerprint_inputs_seconds": statistics.median(fingerprint),
+        # Published so nobody reads "p95" from 5 trials as a real p95, and so a
+        # run whose RSS sampler barely fired is visibly untrustworthy rather
+        # than confidently wrong.
+        "trials": len(trials),
+        "min_rss_samples": min(int(t.get("rss_samples", 0)) for t in trials),
     }
 
 
@@ -783,6 +915,17 @@ def _parser() -> argparse.ArgumentParser:
     compare = sub.add_parser("compare")
     compare.add_argument("baseline", type=Path)
     compare.add_argument("candidate", type=Path)
+    compare.add_argument(
+        "--mode",
+        choices=("improvement", "regression"),
+        default="improvement",
+        help=(
+            "improvement (default): certify one optimization, demanding the "
+            "class speedup — re-running the same commit FAILS, by design. "
+            "regression: gate an unrelated change, allowing a margin above "
+            "parity so an unchanged commit passes. CI wants regression."
+        ),
+    )
     worker = sub.add_parser("_worker")
     worker.add_argument("--fixture", type=Path, required=True)
     worker.add_argument("--manifest", type=Path, required=True)
@@ -819,7 +962,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "compare":
         baseline = json.loads(args.baseline.read_text())
         candidate = json.loads(args.candidate.read_text())
-        failures = compare_reports(baseline, candidate)
+        failures = compare_reports(baseline, candidate, mode=args.mode)
         if failures:
             print("Certification failed:", file=sys.stderr)
             for failure in failures:

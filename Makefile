@@ -114,20 +114,27 @@ test-perf-compare:
 
 # Production-shaped execution-class certification.  The fixture is reusable so
 # BASELINE and CANDIDATE must run against identical canonical UUIDs and rows.
-# Start small locally; CI/scheduled certification sets CERT_SCALE=melbourne.
+# Start small locally; a scheduled runner sets CERT_SCALE=melbourne.
 CERT_SCALE ?= small
 CERT_DIR ?= reports/certification
 CERT_FIXTURE ?= $(CERT_DIR)/$(CERT_SCALE).duckdb
-CERT_OUTPUT ?= $(CERT_DIR)/$(CERT_SCALE)-$(shell git rev-parse --short HEAD).json
+# The slug is part of the output name: the mean and weighted classes are
+# different certificates and collided on one filename without it.
+CERT_SLUG ?= local_walkability
+CERT_OUTPUT ?= $(CERT_DIR)/$(CERT_SCALE)-$(CERT_SLUG)-$(shell git rev-parse --short HEAD).json
 CERT_TRIALS ?= 3
+# improvement: certify one optimization (demands the class speedup; the SAME
+# commit fails, by design).  regression: gate an unrelated change (parity
+# passes, a slowdown does not).  CI wants regression.
+CERT_MODE ?= regression
 
 test-perf-certify:
 	@mkdir -p $(CERT_DIR)
 	@test -f $(CERT_FIXTURE) || $(PY) -m tests.perf.certify_indicator_execution prepare --scale $(CERT_SCALE) --fixture $(CERT_FIXTURE)
-	$(PY) -m tests.perf.certify_indicator_execution run --fixture $(CERT_FIXTURE) --output $(CERT_OUTPUT) --trials $(CERT_TRIALS)
+	$(PY) -m tests.perf.certify_indicator_execution run --fixture $(CERT_FIXTURE) --output $(CERT_OUTPUT) --trials $(CERT_TRIALS) --indicator-slug $(CERT_SLUG)
 
 test-perf-certify-compare:
-	$(PY) -m tests.perf.certify_indicator_execution compare $(BASELINE) $(CANDIDATE)
+	$(PY) -m tests.perf.certify_indicator_execution compare $(BASELINE) $(CANDIDATE) --mode $(CERT_MODE)
 
 # Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
 # invariants suite. Acceptance gate for M3.
