@@ -944,37 +944,23 @@ def _densities_for_nodes(
         pop[idx] = cell_pop_per_sqkm.get(cell, 0.0)
         inten[idx] = cell_int_per_sqkm.get(cell, 0.0)
 
-    # Collect the blocks as int32 arrays and bind them to DuckDB once. Streaming
-    # each block through an INSERT instead costs more than it saves: the pairs are
-    # 8 bytes each (220 MB at Turin's 27.6 M, against the ~2.6 GB the Python
-    # set-of-ints form held), and one zero-copy Arrow bind lets the hash aggregate
-    # see the whole relation and parallelise over it.
-    block_sources: list[Any] = []
-    block_targets: list[Any] = []
+    # Aggregate EACH BLOCK as it arrives; never hold the whole relation. The
+    # pairs are 8 bytes each and there are ~7,978 per source on a dense city, so
+    # binding them all at once is 220 MB at Turin's 27.6 M but ~40 GB at
+    # London's 4.97 BILLION (622,635 sources) — the allocation that killed the
+    # London worker at 13.4 GB before it could finish collecting.
+    #
+    # Aggregating per block is EXACT, not an approximation, because a source's
+    # pairs never span two blocks: the whole-graph path chunks sources, and the
+    # tiled path puts each source in exactly one tile and one chunk (see
+    # iter_reachable_pair_blocks). So a source's distinct-cell set is complete
+    # within the block that carries it, and the mean below sees the same cells
+    # the single-relation group-by saw.
+    #
     # The KDTree's data IS the node-indexed coordinate array the graph was built
     # from, so the neighbourhood searches can stay local to a tile instead of
     # scanning the whole city per source (see iter_reachable_pair_blocks).
     node_coords = None if ctx.kdtree is None else ctx.kdtree.data
-    for sources_block, targets_block in iter_reachable_pair_blocks(
-        ctx.rx_graph, nodes, buffer_m, node_coords=node_coords
-    ):
-        block_sources.append(sources_block)
-        block_targets.append(targets_block)
-    if not block_sources:
-        return dict.fromkeys(nodes, (0.0, 0.0))
-    # ChunkedArray, not np.concatenate: the blocks are already contiguous int32
-    # buffers, so chunking binds them in place instead of copying 220 MB twice.
-    scratch.register(
-        "_reach",
-        pa.table(
-            {
-                "s": pa.chunked_array([pa.array(b) for b in block_sources]),
-                "d": pa.chunked_array([pa.array(b) for b in block_targets]),
-            }
-        ),
-    )
-    del block_sources, block_targets
-
     scratch.register(
         "_node_cell",
         pa.table(
@@ -984,27 +970,41 @@ def _densities_for_nodes(
             }
         ),
     )
-    grouped = scratch.arrow(
-        "SELECT s, c FROM _reach JOIN _node_cell ON _reach.d = _node_cell.n "
-        "GROUP BY s, c ORDER BY s, c"
-    )
-    sources = grouped.column("s").to_numpy(zero_copy_only=False)
-    cells_out = grouped.column("c").to_numpy(zero_copy_only=False)
-    pop_values = pop[cells_out]
-    int_values = inten[cells_out]
-
     out: dict[int, tuple[float, float]] = {}
-    boundaries = [*(np.flatnonzero(np.diff(sources)) + 1).tolist(), len(sources)]
-    previous = 0
-    for boundary in boundaries:
-        count = boundary - previous
-        if count <= 0:
-            continue
-        out[int(sources[previous])] = (
-            math.fsum(pop_values[previous:boundary].tolist()) / count,
-            math.fsum(int_values[previous:boundary].tolist()) / count,
+    for sources_block, targets_block in iter_reachable_pair_blocks(
+        ctx.rx_graph, nodes, buffer_m, node_coords=node_coords
+    ):
+        scratch.register(
+            "_reach",
+            pa.table({"s": pa.array(sources_block), "d": pa.array(targets_block)}),
         )
-        previous = boundary
+        grouped = scratch.arrow(
+            "SELECT s, c FROM _reach JOIN _node_cell ON _reach.d = _node_cell.n "
+            "GROUP BY s, c ORDER BY s, c"
+        )
+        block_srcs = grouped.column("s").to_numpy(zero_copy_only=False)
+        if block_srcs.size == 0:
+            continue
+        cells_out = grouped.column("c").to_numpy(zero_copy_only=False)
+        pop_values = pop[cells_out]
+        int_values = inten[cells_out]
+        boundaries = [
+            *(np.flatnonzero(np.diff(block_srcs)) + 1).tolist(),
+            len(block_srcs),
+        ]
+        previous = 0
+        for boundary in boundaries:
+            count = boundary - previous
+            if count <= 0:
+                continue
+            # fsum is correctly rounded and therefore order-independent, so
+            # summing a source's cells here yields the identical double the
+            # whole-relation form produced.
+            out[int(block_srcs[previous])] = (
+                math.fsum(pop_values[previous:boundary].tolist()) / count,
+                math.fsum(int_values[previous:boundary].tolist()) / count,
+            )
+            previous = boundary
     # A node whose reach touches no mapped cell has an empty ``touched`` set and
     # scores zero — it simply never appears in the grouped output.
     for node in nodes:
