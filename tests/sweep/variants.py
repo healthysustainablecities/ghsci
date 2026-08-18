@@ -65,7 +65,13 @@ def sweep_base(region: CorpusRegion, *, variant: str) -> ProjectConfig:
             # Reused rather than rebuilt: `make_osm_source` already produces the
             # Mode B download selection (no PBF to stage) carrying the generic
             # OSM metadata constant the resolver fallback and the UI both use.
-            osm=make_osm_source(),
+            osm=(
+                make_osm_source(
+                    params={"osm_extract_source": region.osm_extract_source}
+                )
+                if region.osm_extract_source
+                else make_osm_source()
+            ),
             population=make_population_source(preset=POPULATION_PRESET, params={}),
         ),
     )
