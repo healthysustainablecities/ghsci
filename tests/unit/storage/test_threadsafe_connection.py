@@ -21,6 +21,7 @@ import time
 import duckdb
 import pytest
 
+from ghsci.storage.duckdb.connection import classify_duckdb_error, fatal_subtype
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.duckdb.transactions import atomic
 
@@ -154,3 +155,25 @@ def test_concurrent_readers_and_writer_do_not_corrupt() -> None:
     # back to the original 5000 (every insert was deleted in the same txn).
     assert con.execute("SELECT count(*) FROM t").fetchone()[0] == 5000
     con.close()
+
+
+def test_a_duckdb_internal_error_invalidates_the_database() -> None:
+    """The observed exception. Left classified as ``ordinary`` it returns a
+    usable connection to the caller, whose next statement blocks forever on the
+    index lock the failure never released."""
+    exc = duckdb.InternalException(
+        "INTERNAL Error: Operation requires a flat vector but a non-flat "
+        "vector was encountered"
+    )
+
+    assert classify_duckdb_error(exc, follow_chain=False) == "invalidated"
+    assert fatal_subtype(exc) == "rtree_index_replay"
+
+
+def test_an_ordinary_error_is_still_ordinary() -> None:
+    assert (
+        classify_duckdb_error(
+            duckdb.ConversionException("bad cast"), follow_chain=False
+        )
+        == "ordinary"
+    )
