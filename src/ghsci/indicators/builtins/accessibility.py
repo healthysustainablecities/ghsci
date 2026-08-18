@@ -951,8 +951,12 @@ def _densities_for_nodes(
     # see the whole relation and parallelise over it.
     block_sources: list[Any] = []
     block_targets: list[Any] = []
+    # The KDTree's data IS the node-indexed coordinate array the graph was built
+    # from, so the neighbourhood searches can stay local to a tile instead of
+    # scanning the whole city per source (see iter_reachable_pair_blocks).
+    node_coords = None if ctx.kdtree is None else ctx.kdtree.data
     for sources_block, targets_block in iter_reachable_pair_blocks(
-        ctx.rx_graph, nodes, buffer_m
+        ctx.rx_graph, nodes, buffer_m, node_coords=node_coords
     ):
         block_sources.append(sources_block)
         block_targets.append(targets_block)

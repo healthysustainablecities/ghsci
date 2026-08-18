@@ -13,6 +13,7 @@ imported lazily inside the functions that use them, as in the original module.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ from typing import Any
 
 import shapely.geometry
 from shapely.geometry.base import BaseGeometry
+
+_log = logging.getLogger("ghsci.indicators.accessibility_core")
 
 
 @dataclass(frozen=True)
@@ -526,13 +529,11 @@ def _reachable_nodes_batch(
     return out
 
 
-def _reach_csr(rx_graph: Any) -> Any:
-    """The undirected CSR adjacency the bounded searches run over, or ``None``
-    when the graph has no edges."""
+def _reach_edge_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
+    """``(rows, cols, weights)`` for the graph's edges, or ``None`` if it has
+    none. One entry per edge — the direction the PyGraph stored it in."""
     import numpy as np
-    from scipy.sparse import coo_matrix
 
-    n_nodes = rx_graph.num_nodes()
     edges = rx_graph.weighted_edge_list()
     if not edges:
         return None
@@ -543,13 +544,119 @@ def _reach_csr(rx_graph: Any) -> Any:
         rows[i] = u
         cols[i] = v
         data[i] = float(weight)
+    return rows, cols, data
+
+
+def _reach_csr(rx_graph: Any) -> Any:
+    """The undirected CSR adjacency the bounded searches run over, or ``None``
+    when the graph has no edges."""
+    from scipy.sparse import coo_matrix
+
+    arrays = _reach_edge_arrays(rx_graph)
+    if arrays is None:
+        return None
+    rows, cols, data = arrays
+    n_nodes = rx_graph.num_nodes()
     # Upper triangle only; ``directed=False`` makes scipy read it both ways,
     # matching the undirected PyGraph the pedestrian network is built as.
     return coo_matrix((data, (rows, cols)), shape=(n_nodes, n_nodes)).tocsr()
 
 
+#: Tile side, as a multiple of the search cutoff, for the neighbourhood-local
+#: searches below. The halo a tile must carry IS the cutoff, so a tile smaller
+#: than the cutoff pays for more halo than tile; 2x keeps the subgraph a few
+#: thousand nodes on a real street network while amortising its construction
+#: over every source in the tile.
+_TILE_SPAN_FACTOR = 2.0
+
+#: Below this many nodes the whole-graph search is already cheap, and the tiling
+#: bookkeeping would cost more than it saves.
+_TILING_MIN_NODES = 20_000
+
+#: How far the halo may stretch past the cutoff before tiling stops being worth
+#: it. A graph whose edge weights disagree with its coordinates by more than
+#: this is either in the wrong units or carries shortcut edges, and the halo it
+#: would need is most of the city — take the whole-graph search instead of a
+#: subgraph that is no smaller. (London measures 1.003.)
+_MAX_HALO_SLACK = 1.5
+
+
+def _tile_keys(coords: Any, tile_m: float) -> Any:
+    import numpy as np
+
+    return np.floor(np.asarray(coords, dtype=float) / tile_m).astype(np.int64)
+
+
+def _bucket_nodes(keys: Any) -> dict[tuple[int, int], Any]:
+    """``{tile key: node indices}`` — one pass over the graph, reused by every
+    tile, so no per-tile scan of the full node set.
+
+    Grouping goes through the INVERSE index rather than a pre-sort plus
+    ``return_index``: ``np.unique(axis=0)`` orders its output rows by its own
+    lexicographic rule, so any partition built from a separately sorted copy
+    lines the slices up against the wrong keys — silently, and only for some
+    tiles (it dropped 255 of ~54k pairs on a 40x40 grid before this).
+    """
+    import numpy as np
+
+    unique, inverse = np.unique(keys, axis=0, return_inverse=True)
+    inverse = np.ravel(inverse)
+    order = np.argsort(inverse, kind="stable")
+    starts = np.searchsorted(inverse[order], np.arange(len(unique)))
+    bounds = np.append(starts, len(order))
+    return {
+        (int(key[0]), int(key[1])): np.sort(order[bounds[i] : bounds[i + 1]])
+        for i, key in enumerate(unique)
+    }
+
+
+def _subgraph_csr(
+    edges: tuple[Any, Any, Any],
+    keep: Any,
+    n_nodes: int,
+    edge_subset: Any = None,
+) -> tuple[Any, Any]:
+    """CSR over ``keep`` only, plus the global->local lookup.
+
+    Built from the EDGE ARRAYS (both endpoints must be kept), not by slicing the
+    full CSR: the adjacency stores each undirected edge once, so row-slicing
+    keeps whichever direction it happened to be stored in and silently loses the
+    other half of the graph.
+
+    ``edge_subset`` pre-selects the edges worth testing. Without it this scans
+    every edge in the region once per tile — 1.7 M edges x ~285 tiles on London,
+    which is the same "work proportional to the whole city" mistake the tiling
+    exists to remove, just moved from the search to its setup.
+    """
+    import numpy as np
+    from scipy.sparse import coo_matrix
+
+    rows, cols, data = edges
+    if edge_subset is not None:
+        rows = rows[edge_subset]
+        cols = cols[edge_subset]
+        data = data[edge_subset]
+    lookup = np.full(n_nodes, -1, dtype=np.int32)
+    lookup[keep] = np.arange(keep.size, dtype=np.int32)
+    local_rows = lookup[rows]
+    local_cols = lookup[cols]
+    mask = (local_rows >= 0) & (local_cols >= 0)
+    return (
+        coo_matrix(
+            (data[mask], (local_rows[mask], local_cols[mask])),
+            shape=(keep.size, keep.size),
+        ).tocsr(),
+        lookup,
+    )
+
+
 def iter_reachable_pair_blocks(
-    rx_graph: Any, sources: list[int], max_distance_m: float
+    rx_graph: Any,
+    sources: list[int],
+    max_distance_m: float,
+    *,
+    node_coords: Any = None,
+    max_workers: int | None = None,
 ) -> Iterator[tuple[Any, Any]]:
     """Yield ``(source_ids, reached_node_ids)`` int32 arrays, one pair per block.
 
@@ -565,23 +672,70 @@ def iter_reachable_pair_blocks(
 
     Sources within a block are emitted in ascending block order, so a consumer may
     treat each yielded pair of arrays as already grouped by source.
+
+    ``node_coords`` (node-indexed metric x/y) switches on the neighbourhood-local
+    search: without it, scipy materialises a distance row over EVERY node in the
+    graph for every source, so a 1.6 km neighbourhood costs time proportional to
+    the whole city. Measured with the cutoff and source count held constant:
+    56 µs per source at 10 k nodes, 1,969 µs at 624 k, while the pairs actually
+    found stayed flat — which is why London's density pass (622,635 nodes) ran
+    for ~25 minutes and held ~13 GB before it was killed.
     """
     if not sources:
         return
     import numpy as np
-    from scipy.sparse.csgraph import dijkstra as _sp_dijkstra
 
     source_ids = np.asarray(sources, dtype=np.int32)
-    csr = _reach_csr(rx_graph)
-    if csr is None:
+    edges = _reach_edge_arrays(rx_graph)
+    if edges is None:
         # No edges: each source reaches only itself (distance 0 <= cutoff).
         yield source_ids, source_ids
         return
     n_nodes = rx_graph.num_nodes()
+    coords = None if node_coords is None else np.asarray(node_coords, dtype=float)
+    # A graph that gained nodes after the coordinates were taken (the distance
+    # producers' super-source mutation) cannot be tiled by them.
+    if (
+        coords is not None
+        and coords.shape[0] == n_nodes
+        and n_nodes >= _TILING_MIN_NODES
+        and _halo_slack(edges, coords) <= _MAX_HALO_SLACK
+    ):
+        yield from _iter_local_pair_blocks(
+            edges,
+            coords=coords,
+            sources=source_ids,
+            n_nodes=n_nodes,
+            max_distance_m=max_distance_m,
+            max_workers=max_workers,
+        )
+        return
+    yield from _iter_whole_graph_pair_blocks(
+        edges,
+        sources=source_ids,
+        n_nodes=n_nodes,
+        max_distance_m=max_distance_m,
+    )
+
+
+def _iter_whole_graph_pair_blocks(
+    edges: tuple[Any, Any, Any],
+    *,
+    sources: Any,
+    n_nodes: int,
+    max_distance_m: float,
+) -> Iterator[tuple[Any, Any]]:
+    """Bounded searches against the whole adjacency — correct at any size, and
+    the cheapest thing to do when the graph is small enough not to care."""
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra as _sp_dijkstra
+
+    rows_e, cols_e, data_e = edges
+    csr = coo_matrix((data_e, (rows_e, cols_e)), shape=(n_nodes, n_nodes)).tocsr()
     chunk = max(1, min(len(sources), _REACH_BATCH_ENTRIES // max(1, n_nodes)))
-    source_array = source_ids
-    for start in range(0, len(source_array), chunk):
-        block = source_array[start : start + chunk]
+    for start in range(0, len(sources), chunk):
+        block = sources[start : start + chunk]
         distances = np.atleast_2d(
             _sp_dijkstra(csr, directed=False, indices=block, limit=max_distance_m)
         )
@@ -592,6 +746,229 @@ def iter_reachable_pair_blocks(
             block[rows].astype(np.int32, copy=False),
             cols.astype(np.int32, copy=False),
         )
+
+
+def _halo_slack(edges: tuple[Any, Any, Any], coords: Any) -> float:
+    """How far a path can reach in the PLANE per metre of network distance.
+
+    The halo argument assumes an edge never spans more ground than its own
+    weight. Real networks miss that by a hair — London's edge lengths and node
+    coordinates disagree by up to 0.3% (they are computed in slightly different
+    ways), and a halo of exactly the cutoff dropped 53 of 1,296,559 pairs on
+    that data, because a node just past the boundary was genuinely reachable.
+
+    So measure the worst edge instead of assuming: with ``euclid <= K * weight``
+    for every edge, the triangle inequality bounds a path of length ``d`` to
+    ``K * d`` of ground, and a halo of ``K * cutoff`` cannot omit a reachable
+    node. Zero/negative weights make the ratio meaningless — return ``inf`` so
+    the caller keeps the whole-graph search rather than guessing.
+    """
+    import numpy as np
+
+    rows, cols, data = edges
+    if rows.size == 0:
+        return 1.0
+    if not np.all(data > 0):
+        return float("inf")
+    span = np.hypot(
+        coords[rows, 0] - coords[cols, 0], coords[rows, 1] - coords[cols, 1]
+    )
+    return max(1.0, float(np.max(span / data)))
+
+
+def _local_tile_pairs(
+    edges: tuple[Any, Any, Any],
+    *,
+    keep: Any,
+    block: Any,
+    n_nodes: int,
+    max_distance_m: float,
+    edge_subset: Any = None,
+) -> list[tuple[Any, Any]]:
+    """One tile's pairs, searched inside its own subgraph.
+
+    Exact, not an approximation: an edge spans at most ``_halo_slack`` metres of
+    ground per metre of its own weight, so a path of at most ``max_distance_m``
+    from a source in the tile ends within ``slack * max_distance_m`` of it in
+    the plane — inside the halo ``keep`` carries. The subgraph can only omit
+    nodes the search would never have settled.
+
+    The subgraph is built ONCE and every chunk of sources reuses it: assembling
+    it costs a pass over the region's full edge arrays, which would otherwise be
+    repaid per chunk rather than per tile.
+    """
+    import numpy as np
+    from scipy.sparse.csgraph import dijkstra as _sp_dijkstra
+
+    sub, lookup = _subgraph_csr(edges, keep, n_nodes, edge_subset)
+    local_sources = lookup[block]
+    # Same per-call ceiling as the whole-graph path: scipy returns a dense
+    # (sources x subgraph) matrix, so a tile that searched all its sources at
+    # once would allocate hundreds of MB and give back the win the smaller
+    # subgraph just bought.
+    chunk = max(1, _REACH_BATCH_ENTRIES // max(1, keep.size))
+    out: list[tuple[Any, Any]] = []
+    for start in range(0, block.size, chunk):
+        sources_chunk = local_sources[start : start + chunk]
+        distances = np.atleast_2d(
+            _sp_dijkstra(
+                sub, directed=False, indices=sources_chunk, limit=max_distance_m
+            )
+        )
+        rows, cols = np.nonzero(distances <= max_distance_m)
+        if rows.size == 0:
+            continue
+        out.append(
+            (
+                block[start : start + chunk][rows].astype(np.int32, copy=False),
+                keep[cols].astype(np.int32, copy=False),
+            )
+        )
+    return out
+
+
+def _iter_local_pair_blocks(
+    edges: tuple[Any, Any, Any],
+    *,
+    coords: Any,
+    sources: Any,
+    n_nodes: int,
+    max_distance_m: float,
+    max_workers: int | None,
+) -> Iterator[tuple[Any, Any]]:
+    """Bounded searches against a per-tile subgraph instead of the whole city.
+
+    Sources are grouped by tile; each tile searches a subgraph holding its own
+    nodes plus a halo of ``max_distance_m``, so the cost of a source tracks its
+    neighbourhood rather than the region. Tiles are independent, so they also
+    parallelise — across PROCESSES, since scipy's dijkstra holds the GIL for
+    enough of its work that threads measured only ~2x on 16 cores.
+    """
+    import numpy as np
+
+    halo_m = max_distance_m * _halo_slack(edges, coords)
+    tile_m = max_distance_m * _TILE_SPAN_FACTOR
+    keys = _tile_keys(coords, tile_m)
+    buckets = _bucket_nodes(keys)
+    # Edges are bucketed by the tile of their FIRST endpoint. An edge with both
+    # endpoints inside a tile's halo necessarily has that endpoint inside it
+    # too, so gathering the same tile neighbourhood collects every edge the
+    # subgraph can contain — without re-reading the region's whole edge list per
+    # tile.
+    edge_buckets = _bucket_nodes(keys[edges[0]])
+    halo = int(np.ceil(halo_m / tile_m))
+    source_keys = keys[sources]
+    unique_keys, inverse = np.unique(source_keys, axis=0, return_inverse=True)
+    inverse = np.ravel(inverse)
+
+    tasks: list[tuple[Any, Any, Any]] = []
+    for group, key in enumerate(unique_keys):
+        block = sources[inverse == group]
+        if block.size == 0:
+            continue
+        kx, ky = int(key[0]), int(key[1])
+        offsets = [
+            (kx + dx, ky + dy)
+            for dx in range(-halo, halo + 1)
+            for dy in range(-halo, halo + 1)
+        ]
+        keep = np.sort(np.concatenate([buckets[o] for o in offsets if o in buckets]))
+        nearby_edges = [edge_buckets[o] for o in offsets if o in edge_buckets]
+        edge_subset = (
+            np.concatenate(nearby_edges)
+            if nearby_edges
+            else np.empty(0, dtype=np.int64)
+        )
+        tasks.append((keep, block, edge_subset))
+
+    workers = _reach_worker_count(max_workers, len(tasks))
+    if workers <= 1:
+        for keep, block, edge_subset in tasks:
+            yield from _local_tile_pairs(
+                edges,
+                keep=keep,
+                block=block,
+                n_nodes=n_nodes,
+                max_distance_m=max_distance_m,
+                edge_subset=edge_subset,
+            )
+        return
+
+    # Spawning can fail for reasons that have nothing to do with this search —
+    # the spawn start method re-imports the caller's __main__, which raises for
+    # any caller that is not main-guarded, and a sandbox may forbid subprocesses
+    # outright. None of that is worth failing an indicator over: fall back to
+    # the serial path, which computes exactly the same pairs.
+    try:
+        from concurrent.futures import ProcessPoolExecutor
+
+        with ProcessPoolExecutor(
+            max_workers=workers,
+            initializer=_reach_worker_init,
+            initargs=(edges, n_nodes, max_distance_m),
+        ) as pool:
+            for blocks in pool.map(_reach_worker_tile, tasks, chunksize=1):
+                yield from blocks
+        return
+    except Exception:
+        _log.warning(
+            "parallel neighbourhood search unavailable; falling back to serial",
+            exc_info=True,
+        )
+    for keep, block, edge_subset in tasks:
+        yield from _local_tile_pairs(
+            edges,
+            keep=keep,
+            block=block,
+            n_nodes=n_nodes,
+            max_distance_m=max_distance_m,
+            edge_subset=edge_subset,
+        )
+
+
+def _reach_worker_count(max_workers: int | None, task_count: int) -> int:
+    """How many processes to spread tiles over.
+
+    Deliberately not every core: this runs inside the apply worker, alongside
+    DuckDB's own thread pool, and each process holds its own copy of the edge
+    arrays plus its tile's pairs. Half the cores, capped, leaves the machine
+    able to do anything else — the London worker died of memory exhaustion, so
+    the last thing this should do is multiply the peak by the core count.
+    """
+    import os
+
+    if max_workers is not None:
+        return max(1, min(max_workers, task_count))
+    if task_count < 2:
+        return 1
+    cores = os.cpu_count() or 1
+    return max(1, min(_REACH_MAX_WORKERS, cores // 2, task_count))
+
+
+_REACH_MAX_WORKERS = 6
+
+_REACH_WORKER_STATE: dict[str, Any] = {}
+
+
+def _reach_worker_init(
+    edges: tuple[Any, Any, Any], n_nodes: int, max_distance_m: float
+) -> None:
+    """Hand each process the edge arrays once, not once per tile."""
+    _REACH_WORKER_STATE["edges"] = edges
+    _REACH_WORKER_STATE["n_nodes"] = n_nodes
+    _REACH_WORKER_STATE["max_distance_m"] = max_distance_m
+
+
+def _reach_worker_tile(task: tuple[Any, Any, Any]) -> list[tuple[Any, Any]]:
+    keep, block, edge_subset = task
+    return _local_tile_pairs(
+        _REACH_WORKER_STATE["edges"],
+        keep=keep,
+        block=block,
+        n_nodes=_REACH_WORKER_STATE["n_nodes"],
+        max_distance_m=_REACH_WORKER_STATE["max_distance_m"],
+        edge_subset=edge_subset,
+    )
 
 
 _CUTOFF_VISITOR_CLS: Any = None
