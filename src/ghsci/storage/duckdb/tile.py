@@ -107,10 +107,20 @@ class DuckdbTileReader:
             if include_observation is not None
             else "}"
         )
-        sql = (
-            "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
-            "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
-            "src AS ("
+        # A dynamic tile is bounded the same way its archive would be: the grid
+        # aggregates into Web-Mercator blocks below its native zoom, everything
+        # else is capped. Unbounded, this path serves every feature in the
+        # region — 36.7 MB and 11.7 s for one z8 grid tile on a 1.38M-cell
+        # region, measured in production while archives were missing.
+        from ghsci.spatial.pmtiles import (
+            MAX_DYNAMIC_TILE_FEATURES,
+            PYRAMID_LAYERS,
+            PYRAMID_NATIVE_Z,
+            pyramid_block_m,
+        )
+
+        aggregate = type_slug in PYRAMID_LAYERS and z < PYRAMID_NATIVE_Z
+        selected = (
             "  SELECT ST_AsMVTGeom("
             "           ST_Transform(f.geometry, ?, 'EPSG:3857',"
             "                        always_xy := true),"
@@ -122,13 +132,79 @@ class DuckdbTileReader:
             "          f.geometry,"
             "          ST_Transform((SELECT g3857 FROM tile), 'EPSG:3857',"
             "                       ?, always_xy := true))"
-            ") "
+            # Deterministic and spatially unbiased: ordering by a hash of the id
+            # samples the tile evenly, where ORDER BY id would take one corner
+            # of the region and call it a map.
+            f"  ORDER BY hash(f.id) LIMIT {MAX_DYNAMIC_TILE_FEATURES}"
+        )
+        if aggregate:
+            block = pyramid_block_m(z)
+            agg_obs = (
+                f", avg(obs_value) AS {include_observation}"
+                if include_observation is not None
+                else ""
+            )
+            member_obs = ", o.value_numeric AS obs_value" if include_observation else ""
+            # Same representation the archive builds (see
+            # ``export_layer_flatgeobuf``): union the block's geometry, keep one
+            # member's REAL id so feature-state and hover still resolve, and
+            # average the observation so it stays on the per-feature scale the
+            # manifest's percentiles were computed from.
+            selected = (
+                "  WITH member AS ("
+                "    SELECT f.id::VARCHAR AS id, f.name AS name" + member_obs + ","
+                "           f.geometry AS geometry,"
+                "           ST_Centroid(ST_Transform(f.geometry, ?, 'EPSG:3857',"
+                "                                    always_xy := true)) AS ctr"
+                "    FROM curated.feature f" + obs_join + " "
+                "    WHERE f.is_current = TRUE AND f.type_slug = ? "
+                "      AND ST_Intersects("
+                "            f.geometry,"
+                "            ST_Transform((SELECT g3857 FROM tile), 'EPSG:3857',"
+                "                         ?, always_xy := true))"
+                "  ), block AS ("
+                "    SELECT min(id) AS id, min(name) AS name" + agg_obs + ","
+                "           ST_Union_Agg(geometry) AS geometry"
+                "    FROM member "
+                f"    GROUP BY floor(ST_X(ctr) / {block!r}),"
+                f"             floor(ST_Y(ctr) / {block!r})"
+                f"    LIMIT {MAX_DYNAMIC_TILE_FEATURES}"
+                "  ) "
+                "  SELECT ST_AsMVTGeom("
+                "           ST_Transform(geometry, ?, 'EPSG:3857',"
+                "                        always_xy := true),"
+                "           (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
+                "         id, name"
+                + (f", {include_observation}" if include_observation else "")
+                + " FROM block"
+            )
+        sql = (
+            "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
+            "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
+            "src AS (" + selected + ") "
             f"SELECT ST_AsMVT({mvt_struct}, ?, ?, 'geom') "
             "AS tile, COUNT(*) AS nfeat FROM src WHERE mvtgeom IS NOT NULL"
         )
-        row = self._con.execute(
-            sql,
-            [
+        # The two branches bind different shapes: the flat path transforms each
+        # feature once, the aggregated one transforms centroids to group by and
+        # then the unioned block geometry.
+        if aggregate:
+            params: list[Any] = [
+                z,
+                x,
+                y,
+                src_crs,  # member: centroid transform
+                *obs_params,
+                type_slug,
+                src_crs,  # member: tile-envelope intersect
+                src_crs,  # block: unioned geometry -> 3857
+                extent,
+                buffer,
+                type_slug,  # ST_AsMVT layer name
+                extent,
+            ]
+        else:
+            params = [
                 z,
                 x,
                 y,
@@ -140,8 +216,8 @@ class DuckdbTileReader:
                 src_crs,
                 type_slug,
                 extent,
-            ],
-        ).fetchone()
+            ]
+        row = self._con.execute(sql, params).fetchone()
         if row is None or not row[1]:
             return None
         blob = row[0]
