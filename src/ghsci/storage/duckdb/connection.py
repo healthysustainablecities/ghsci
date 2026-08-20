@@ -59,6 +59,7 @@ _INVALIDATED_MARKERS = (
 # Diagnostic only — narrows an ALREADY-established fatal to a known signature
 # for the incident record. Never a trigger for invalidation.
 _SUBTYPE_MARKERS = {
+    "rtree_index_replay": "requires a flat vector",
     "geometry_shredding_checkpoint": "unsupported geometry type in legacy geometry",
     "free_block_checkpoint": "free block",
     "checkpoint": "failed to create checkpoint",
@@ -126,7 +127,20 @@ def classify_duckdb_error(
         return "invalidated"
     chain = list(_chain(exc)) if follow_chain else [exc]
     for current in chain:
-        if isinstance(current, duckdb.FatalException | DatabaseInvalidatedError):
+        if isinstance(
+            current,
+            duckdb.FatalException | duckdb.InternalException | DatabaseInvalidatedError,
+        ):
+            # InternalException means DuckDB detected its own invariant broken.
+            # DuckDB's contract is that the instance must be restarted, and the
+            # observed consequence is worse than a dead connection: a spatial
+            # RTree that fails inside ``ApplyBufferedReplays`` leaves the index
+            # lock held, so the NEXT statement against that table blocks
+            # forever. Measured 2026-08-18 on a project database left mid-write
+            # by a hard kill — the worker hung for the full 7200 s ceiling, then
+            # ignored SIGTERM because it was wedged in native code. Classifying
+            # it here is what turns that hang into a fast, typed failure that
+            # stops the run before a second statement touches the table.
             return "invalidated"
         if any(marker in str(current).lower() for marker in _INVALIDATED_MARKERS):
             return "invalidated"

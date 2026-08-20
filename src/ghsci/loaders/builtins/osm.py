@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import random
 import shutil
 import time
@@ -400,6 +401,66 @@ def _bounds4(geometry: Any) -> tuple[float, float, float, float]:
     return (float(min_x), float(min_y), float(max_x), float(max_y))
 
 
+# A covering extract that dwarfs the AOI is a resolver failure, not an answer.
+#
+# Strict containment (see ``_resolve_auto_extract``) asks for an extract whose
+# index geometry COVERS the buffered AOI. For a border-hugging AOI that is a
+# trap: Andorra la Vella's buffer crosses into Spain and France, so the 469 km²
+# Andorra extract — already cached, and the obvious right answer — is rejected,
+# and the smallest extract that genuinely covers the buffer is `europe`
+# (21,777,160 km² by Geofabrik's own index). Measured 2026-08-18: 32 GB
+# downloaded and parsed to analyse a city of 12 km², 78 minutes of
+# `data_preparation`, and the only failure in a nine-city sweep.
+#
+# Both sides are measured as bounding boxes, from the geometry already in hand,
+# so the guard costs nothing and never loads the provider index — a covering
+# first pick must stay index-free (``_resolve_auto_extract`` documents why).
+# Bounding boxes inflate an irregular extract, which is why the ratio does the
+# real work: Vaduz→alps is ~4,400x and passes, Andorra→europe is ~208,000x.
+#
+# Both conditions must hold to reject, so a genuinely large AOI still resolves:
+# analysing all of Russia picks the Russia extract at a ratio near 1.
+_EXTRACT_AREA_CEILING_KM2 = 1_000_000.0
+_MAX_EXTRACT_AOI_RATIO = 10_000.0
+
+
+def _bbox_area_km2(geometry: Any) -> float:
+    """Approximate bounding-box area in km².
+
+    A local equirectangular approximation: exact enough for a sanity cap that
+    triggers orders of magnitude away from any legitimate pick, and it avoids
+    dragging a projection dependency into extract resolution.
+    """
+    min_x, min_y, max_x, max_y = geometry.bounds
+    km_per_degree_latitude = 110.574
+    km_per_degree_longitude = 111.320 * math.cos(math.radians((min_y + max_y) / 2.0))
+    return abs(
+        (max_x - min_x)
+        * km_per_degree_longitude
+        * (max_y - min_y)
+        * km_per_degree_latitude
+    )
+
+
+def _refuse_extract_that_dwarfs_the_aoi(extract: Any, geom: Any) -> None:
+    """Raise when the only covering extract is absurd for this AOI."""
+    extract_area = _bbox_area_km2(extract.geometry)
+    if extract_area <= _EXTRACT_AREA_CEILING_KM2:
+        return
+    aoi_area = _bbox_area_km2(geom)
+    if aoi_area <= 0 or extract_area <= _MAX_EXTRACT_AOI_RATIO * aoi_area:
+        return
+    raise ValueError(
+        f"OsmLoader: the smallest extract covering this AOI is {extract.id!r}, "
+        f"spanning {extract_area:,.0f} km² — {extract_area / aoi_area:,.0f}x the "
+        f"{aoi_area:,.0f} km² area of interest. Downloading it would cost far "
+        f"more than the analysis. This happens when the AOI crosses a national "
+        f"border, so no country-sized extract contains it. Fix it by pinning a "
+        f"specific PBF in the project's OSM source instead of auto-resolving, "
+        f"or by reducing the region buffer so the AOI stays inside one country."
+    )
+
+
 def _smallest_truly_covering_extract(geom: Any, extract_source: str) -> Any:
     """The smallest extract of ``extract_source`` whose index geometry covers
     ``geom``, or ``None`` when no extract does.
@@ -452,15 +513,26 @@ def _resolve_auto_extract(
     # index geometry truly covers the AOI, and otherwise take the smallest
     # same-source extract that does (Monaco → the PACA region file, Vaduz →
     # alps). Border-hugging microstates are the shape that hits this.
+    substituted = False
     if extracts and extracts[0].geometry.covers(geom):
         extract = extracts[0]
     else:
         extract = _smallest_truly_covering_extract(geom, extract_source)
+        substituted = True
     if extract is None:
         raise ValueError(
             f"OsmLoader: no extract source covers AOI bbox "
             f"{tuple(aoi_bbox)!r} from provider {extract_source!r}."
         )
+    if substituted:
+        # Only the substitution can run away. When the provider's own pick
+        # covers the AOI it IS the smallest containing extract by the
+        # provider's own accounting, and there is nothing absurd to catch;
+        # the escalation happens when the strict gate rejects that pick and
+        # has to climb the hierarchy. Verified against the real index:
+        # Geofabrik offers Andorra (781 km², does not cover the buffer) and
+        # then nothing until europe (28,669,488 km²).
+        _refuse_extract_that_dwarfs_the_aoi(extract, geom)
     # Logged AFTER the gate, and naming what was actually chosen. Logging the
     # candidate before the gate reported the extract the gate then discarded —
     # the Monaco line claimed the Monaco extract while the run used PACA, which

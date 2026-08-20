@@ -218,3 +218,110 @@ def test_no_cap_configured_admits_everything(plane: SqliteControlPlane) -> None:
     for workflow_id, _ in [_workflow_with_phase(plane) for _ in range(6)]:
         engine.advance(workflow_id)
     assert len(started) == 6
+
+
+def _deferrals(plane: SqliteControlPlane, workflow_id: str) -> list[dict[str, object]]:
+    events = plane.workflow_event.read_after(workflow_id, cursor=0)
+    return [
+        dict(event.payload_json)
+        for event in events
+        if event.event_type == "phase_deferred"
+    ]
+
+
+def test_a_queued_phase_says_why_it_is_waiting(
+    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+) -> None:
+    """A deferral leaves no status change by design — so it must leave a
+    MESSAGE, or a workflow parked on capacity is indistinguishable from a hung
+    one.
+
+    This is not hypothetical: a box whose free disk sat just below one worker's
+    scratch budget (39.9 GB against 40 GB) computed capacity 0 and refused
+    every promotion for hours, emitting nothing but a debug line — no event, no
+    status change, no error, and a driver polling the run forever.
+    """
+    engine = WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=launcher,
+        boot_id="boot-1",
+        outputs=plane.phase_output,
+        admit=capacity,
+        admit_reason=lambda: "not enough free disk: 39.9 GB free, worker needs 40.0 GB",
+        now=lambda: NOW,
+    )
+    capacity.live = capacity.limit
+    workflow_id, phase_id = _workflow_with_phase(plane)
+
+    engine.advance(workflow_id)
+
+    [deferral] = _deferrals(plane, workflow_id)
+    assert "39.9 GB free" in str(deferral["reason"])
+    assert deferral["phase_key"] == DATA
+    # The message is the ONLY new trace: the phase must still be untouched,
+    # or it lands in the "durably ready with no executor" state this avoids.
+    assert plane.workflow.get_phase(phase_id).status == "pending"
+
+
+def test_waiting_is_announced_once_not_once_per_sweep(
+    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+) -> None:
+    """The reconciliation sweep retries every couple of seconds. One event per
+    retry would bury the log the message exists to make legible."""
+    engine = WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=launcher,
+        boot_id="boot-1",
+        outputs=plane.phase_output,
+        admit=capacity,
+        admit_reason=lambda: "no capacity",
+        now=lambda: NOW,
+    )
+    capacity.live = capacity.limit
+    workflow_id, _ = _workflow_with_phase(plane)
+
+    for _ in range(5):
+        engine.advance(workflow_id)
+
+    assert len(_deferrals(plane, workflow_id)) == 1
+
+
+def test_a_reason_provider_that_raises_still_leaves_a_message(
+    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+) -> None:
+    """Composing the reason reads psutil and the filesystem. If that fails, the
+    deferral must still be visible — the message is a diagnostic, and a
+    diagnostic that can take down the thing it describes is worse than none."""
+
+    def boom() -> str:
+        raise OSError("cannot stat scratch")
+
+    engine = WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=launcher,
+        boot_id="boot-1",
+        outputs=plane.phase_output,
+        admit=capacity,
+        admit_reason=boom,
+        now=lambda: NOW,
+    )
+    capacity.live = capacity.limit
+    workflow_id, phase_id = _workflow_with_phase(plane)
+
+    engine.advance(workflow_id)
+
+    [deferral] = _deferrals(plane, workflow_id)
+    assert "reason unavailable" in str(deferral["reason"])
+    assert plane.workflow.get_phase(phase_id).status == "pending"

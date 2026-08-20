@@ -59,11 +59,18 @@
   # Andorra's extract is ~2 MB. Mountain capital: steep terrain, a street
   # network that is heavily constrained by topography, and low mapped POI
   # density compared with Monaco at a similar population.
+  #
+  # Not Geofabrik: the 1600 m buffer around the city crosses into Spain and
+  # France, so the 781 km² Andorra file does not cover the AOI and Geofabrik's
+  # next covering file is `europe` (28,669,488 km²). Measured 2026-08-18 —
+  # 32 GB downloaded, 78 minutes of data_preparation, the only case failing the
+  # sweep gate. "any" resolves the same AOI to a 9,075 km² grid tile.
   query: Andorra la Vella
   country_code: AD
   tier: A
   osm_type: relation
   osm_id: 2804753
+  osm_extract_source: any
   expect:
     gtfs: false
 

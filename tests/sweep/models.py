@@ -57,6 +57,18 @@ class CorpusRegion(BaseModel):
     tier: Tier = "B"
     osm_type: str | None = None
     osm_id: int | None = None
+
+    osm_extract_source: str | None = None
+    """Which extract provider resolves this region's PBF, when the sweep-wide
+    default ("Geofabrik") cannot serve it.
+
+    Geofabrik publishes country files, so a region whose BUFFERED area of
+    interest crosses a national border has nothing between the country file
+    (rejected — it does not cover the buffer) and the continent. Andorra la
+    Vella is the shape: Geofabrik offers Andorra at 781 km² and then `europe`
+    at 28,669,488 km². Other providers publish grid tiles, and the same AOI
+    resolves to a 9,075 km² tile under "any"."""
+
     expect: RegionExpectations = RegionExpectations()
 
     @property

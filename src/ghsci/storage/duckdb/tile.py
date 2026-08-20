@@ -153,11 +153,14 @@ class DuckdbTileReader:
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
+        aggregate_block_m: float | None = None,
     ) -> None:
         """Stream a layer from DuckDB/GeoParquet to EPSG:4326 FlatGeobuf."""
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if output_path.exists():
             raise FileExistsError(output_path)
+        if aggregate_block_m is not None and type_slug == "network":
+            raise ValueError("aggregate_block_m is not supported for network")
 
         if type_slug == "network":
             source = self._network_source()
@@ -195,15 +198,62 @@ class DuckdbTileReader:
             params.append(include_observation)
 
         src_crs = layer_geometry_crs(self._con, type_slug)
+        if aggregate_block_m is None:
+            sql = (
+                "COPY ("
+                'SELECT f.id::VARCHAR AS id, f.name AS "name"'
+                + obs_field
+                + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
+                "always_xy := true) AS geometry "
+                "FROM curated.feature f"
+                + obs_join
+                + " WHERE f.is_current = TRUE AND f.type_slug = ?"
+                ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
+            )
+            self._con.execute(
+                sql,
+                [
+                    str(output_path),
+                    src_crs,
+                    *params,
+                    type_slug,
+                ],
+            )
+            return
+
+        # Overview aggregation: group members by the Web-Mercator block their
+        # centroid falls in, union the geometry (coverage-exact), keep one
+        # member's identity (a REAL feature id — the client's feature-state
+        # value join and hover must keep resolving), and average the
+        # observation so it stays on the native per-feature scale that the
+        # manifest's global percentiles were computed from.
+        block = float(aggregate_block_m)
+        if not block > 0:
+            raise ValueError(f"aggregate_block_m must be positive: {block!r}")
+        agg_obs = (
+            f", avg(obs_value) AS {include_observation}"
+            if include_observation is not None
+            else ""
+        )
+        member_obs = ", o.value_numeric AS obs_value" if include_observation else ""
         sql = (
             "COPY ("
-            'SELECT f.id::VARCHAR AS id, f.name AS "name"'
-            + obs_field
-            + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
-            "always_xy := true) AS geometry "
+            "WITH member AS ("
+            "SELECT f.id::VARCHAR AS id, f.name AS name"
+            + member_obs
+            + ", f.geometry AS geometry"
+            ", ST_Centroid(ST_Transform(f.geometry, ?, 'EPSG:3857', "
+            "always_xy := true)) AS ctr "
             "FROM curated.feature f"
             + obs_join
             + " WHERE f.is_current = TRUE AND f.type_slug = ?"
+            ") "
+            'SELECT min(id) AS id, min(name) AS "name"'
+            + agg_obs
+            + ", ST_Transform(ST_Union_Agg(geometry), ?, 'EPSG:4326', "
+            "always_xy := true) AS geometry "
+            "FROM member "
+            f"GROUP BY floor(ST_X(ctr) / {block!r}), floor(ST_Y(ctr) / {block!r})"
             ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
         )
         self._con.execute(
@@ -213,6 +263,7 @@ class DuckdbTileReader:
                 src_crs,
                 *params,
                 type_slug,
+                src_crs,
             ],
         )
 

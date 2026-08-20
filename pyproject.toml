@@ -79,6 +79,17 @@ dependencies = [
     "pyrosm==0.13.0",
     "rustworkx>=0.17.0",               # M7 graph algorithms
     "scipy>=1.13.0",                   # M10.2 AccessibilityLoader: KDTree spatial index
+    # Compiles the bounded Dijkstra the neighbourhood searches run on. scipy's
+    # dijkstra returns a dense distance row over every node in the graph per
+    # source, so a 1.6 km search in a 622k-node city paid for the city; this
+    # kernel writes only what it settles. Measured on London (33,018 sources,
+    # 1,600 m, 250,564,945 pairs, identical to scipy's): 7.9x against the
+    # six-process scipy path it replaced, and a single thread beats that whole
+    # pool. Because it releases the GIL the search runs on threads, which is
+    # what deleted ~420 lines of tiling and process-pool machinery.
+    #
+    # Its numpy ceiling (<2.6) is the one this project already pins below.
+    "numba>=0.67.0",
     # NumPy 2.5 deprecated shape mutation still used by rasterio/exactextract's
     # masked-array bridge, producing O(cells) warnings. Keep the supported
     # numerical stack quiet and reproducible until those upstreams migrate.

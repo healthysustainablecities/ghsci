@@ -62,6 +62,20 @@ _NON_TERMINAL_TASK = ("pending", "ready", "running")
 # outcomes; anything longer just extends how long the project stays locked by a
 # process that has already blown its ceiling.
 _TIMEOUT_KILL_GRACE_S = 30.0
+
+_HEARTBEAT_STALE_S = 120.0
+"""How long a worker may go without a heartbeat before it is presumed wedged.
+
+The worker beats every ``_HEARTBEAT_INTERVAL_S`` (10 s) from a daemon thread,
+so twelve missed beats is not a slow phase — it is a process that stopped
+running Python. That happens: a DuckDB internal error left an index lock held
+and the worker hung in native code, silent, until the 7200 s wall-clock ceiling
+fired and SIGTERM was ignored because the cancel flag is only polled between
+tasks. Two hours to report a failure the first second already knew about.
+
+Deliberately generous against the 10 s beat, because the cost of being wrong is
+killing a healthy run. The wall-clock ceiling stays as the outer bound; this
+only closes the gap between "wedged" and "noticed"."""
 _SHUTDOWN_REAP_TIMEOUT_S = 30.0
 _IN_PROCESS_SHUTDOWN_TIMEOUT_S = 30.0
 
@@ -204,6 +218,8 @@ class WorkerHandle:
         self._resource_lock = threading.Lock()
         self._resource_sample = WorkerResourceSample(rss_bytes=0, scratch_bytes=0)
         self._termination_reason: str | None = None
+        self._started_at = datetime.now(UTC)
+        """Spawn time, the liveness baseline before the first heartbeat."""
         self.last_heartbeat_at: datetime | None = None
         """When this worker last reported being alive.
 
@@ -245,16 +261,15 @@ class WorkerHandle:
             self._timer = threading.Timer(self._timeout_s, self._on_timeout)
             self._timer.daemon = True
             self._timer.start()
-        if (
-            self._resource_budget.memory_bytes > 0
-            or self._resource_budget.scratch_bytes > 0
-        ):
-            self._resource_monitor = threading.Thread(
-                target=self._monitor_resources,
-                name=f"apply-resource-{self.run_id}",
-                daemon=True,
-            )
-            self._resource_monitor.start()
+        # Unconditional now: the monitor enforces heartbeat liveness as well as
+        # the resource ceilings, and a deployment that budgets neither RAM nor
+        # scratch still needs a wedged worker noticed.
+        self._resource_monitor = threading.Thread(
+            target=self._monitor_resources,
+            name=f"apply-resource-{self.run_id}",
+            daemon=True,
+        )
+        self._resource_monitor.start()
         if self._log_writer is not None and self._proc.stdout is not None:
             self._pump = threading.Thread(
                 target=self._pump_output, name=f"apply-log-{self.run_id}", daemon=True
@@ -295,6 +310,17 @@ class WorkerHandle:
         while not self._resource_stop.wait(budget.poll_interval_s):
             if self._proc.poll() is not None or self.terminal_status is not None:
                 return
+            silent_for = self._heartbeat_silence_s()
+            if silent_for is not None and silent_for > _HEARTBEAT_STALE_S:
+                reason = (
+                    "worker stopped reporting liveness: no heartbeat for "
+                    f"{silent_for:.0f}s (limit={_HEARTBEAT_STALE_S}s)"
+                )
+                _log.error("data-preparation run %s %s", self.run_id, reason)
+                self._terminate_for(reason)
+                if not self.completed.wait(_TIMEOUT_KILL_GRACE_S):
+                    self.kill()
+                return
             raw = sample_worker(
                 self.pid, self._scratch_root or Path("/__ghsci_no_scratch__")
             )
@@ -334,6 +360,21 @@ class WorkerHandle:
                 if self._termination_reason is None:
                     self._termination_reason = reason
         self.terminate()
+
+    def _heartbeat_silence_s(self) -> float | None:
+        """Seconds since this worker last showed a sign of life, or ``None``.
+
+        Falls back to the spawn time until the first beat lands, because the
+        failure this exists to catch wedges the worker before it ever beats.
+        """
+        # getattr, for the same reason ``_terminate_for`` uses it: a pair of
+        # legacy tests build handles through ``__new__`` and never run __init__.
+        since = getattr(self, "last_heartbeat_at", None) or getattr(
+            self, "_started_at", None
+        )
+        if since is None:
+            return None
+        return max(0.0, (datetime.now(UTC) - since).total_seconds())
 
     def resource_snapshot(self) -> dict[str, Any]:
         """Operator-safe current resource/liveness state (no host paths)."""
