@@ -114,6 +114,10 @@ PhasePublishFn = Callable[[WorkflowRunRow, PhaseRunRow], None]
 # to ``ready``, so a declined phase stays ``pending`` and is retried by the
 # reconciliation sweep — queued, not failed, and no thread parked waiting.
 AdmitPhaseFn = Callable[[], bool]
+# Why the box declined, in words a person can act on ("3.2 GB free, each apply
+# worker is budgeted 40.0 GB"). Consulted ONLY when ``admit`` says no, so the
+# cost of composing it never lands on the admitting path.
+AdmitReasonFn = Callable[[], str]
 
 
 def _always_admit() -> bool:
@@ -134,6 +138,7 @@ class WorkflowExecutionEngine:
         outputs: PhaseOutputRepository | None = None,
         publish: PhasePublishFn | None = None,
         admit: AdmitPhaseFn | None = None,
+        admit_reason: AdmitReasonFn | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._workflows = workflows
@@ -141,6 +146,11 @@ class WorkflowExecutionEngine:
         self._registry = registry
         self._launch = launch
         self._admit = admit if admit is not None else _always_admit
+        self._admit_reason = admit_reason
+        self._deferrals_reported: set[tuple[str, str]] = set()
+        """(phase id, reason) already announced this boot. A deferred phase is
+        retried on every sweep, and an unbounded event per retry would bury the
+        log it exists to make legible."""
         self._publish = publish
         self._boot_id = boot_id
         self._outputs = outputs
@@ -498,6 +508,40 @@ class WorkflowExecutionEngine:
                 return phase
         return None
 
+    def _report_deferral(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
+        """Announce a capacity deferral once per (phase, reason) per boot.
+
+        Both durable and logged: the event is what a client polling or
+        streaming the workflow can show, and the warning is what someone
+        reading the server log sees. Never fatal — a phase that could not
+        describe why it is waiting is still a phase that is waiting.
+        """
+        try:
+            reason = (
+                self._admit_reason()
+                if self._admit_reason is not None
+                else "the apply concurrency ceiling is reached"
+            )
+        except Exception:  # noqa: BLE001 - a broken reason must not break waiting
+            reason = "capacity unavailable (reason unavailable)"
+        key = (phase.id, reason)
+        if key in self._deferrals_reported:
+            return
+        self._deferrals_reported.add(key)
+        _log.warning(
+            "phase %s of workflow %s is waiting for capacity: %s",
+            phase.phase_key,
+            workflow.id,
+            reason,
+            extra={"event": "phase_deferred", "component": "workflow_engine"},
+        )
+        self._event(
+            workflow.id,
+            "phase_deferred",
+            payload={"phase_key": phase.phase_key, "reason": reason},
+            phase_run_id=phase.id,
+        )
+
     def _start(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
         """Promote a phase to ``ready`` and hand it to its launcher.
 
@@ -521,18 +565,21 @@ class WorkflowExecutionEngine:
             return
 
         if not self._admit():
-            # The box is already carrying its ceiling of apply workers. Leave
-            # the phase exactly as it is — pending, workflow status untouched,
-            # no durable trace — and let the reconciliation sweep promote it
-            # when a slot frees. Deliberately BEFORE set_phase_ready: a phase
-            # promoted and then not launched is the "durably ready with no
-            # executor" state, which burns relaunch attempts and eventually
-            # fails a workflow that was only ever waiting its turn.
-            _log.debug(
-                "deferring phase %s of workflow %s: apply concurrency ceiling",
-                phase.phase_key,
-                workflow.id,
-            )
+            # The box cannot carry another apply worker. Leave the phase
+            # exactly as it is — pending, workflow status untouched — and let
+            # the reconciliation sweep promote it when a slot frees.
+            # Deliberately BEFORE set_phase_ready: a phase promoted and then
+            # not launched is the "durably ready with no executor" state, which
+            # burns relaunch attempts and eventually fails a workflow that was
+            # only ever waiting its turn.
+            #
+            # SAY SO. This used to return with nothing but a debug line, and a
+            # workflow parked here is indistinguishable from a hung one: no
+            # event, no status change, no error. A box whose free disk sat just
+            # under one worker's scratch budget refused every promotion for
+            # hours and reported nothing (measured: 39.9 GB free against a
+            # 40 GB budget => capacity 0).
+            self._report_deferral(workflow, phase)
             return
 
         if not self._workflows.set_phase_ready(phase.id):
@@ -584,7 +631,13 @@ class WorkflowExecutionEngine:
         if moved:
             self._event(workflow.id, f"workflow_{status}")
 
-    def _event(self, workflow_run_id: str, event_type: str, **refs: Any) -> None:
+    def _event(
+        self,
+        workflow_run_id: str,
+        event_type: str,
+        payload: dict[str, Any] | None = None,
+        **refs: Any,
+    ) -> None:
         """Append a durable event. Never fatal.
 
         The event log is the source of truth for SSE, but a workflow that
@@ -596,7 +649,7 @@ class WorkflowExecutionEngine:
             self._events.append(
                 workflow_run_id,
                 event_type=event_type,
-                payload={},
+                payload=payload or {},
                 now=self._now(),
                 **refs,
             )

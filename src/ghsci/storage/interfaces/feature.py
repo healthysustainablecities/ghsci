@@ -279,12 +279,20 @@ class FeatureRepository(Protocol):
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
+        aggregate_block_m: float | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
 
         This is the build-plane handoff to an external tile materializer. It
         must use database-native export rather than materializing domain rows or
         geometry in Python. ``output_path`` must not already exist.
+
+        ``aggregate_block_m`` — when set, features are aggregated into square
+        blocks of that side length (Web-Mercator meters, keyed on feature
+        centroids): geometry is the union of members, ``id``/``name`` come from
+        one member (``min``), and the observation is averaged. Used to build
+        low-zoom overview levels whose per-tile cost is bounded regardless of
+        region size. Not supported for the ``network`` layer.
         """
 
 

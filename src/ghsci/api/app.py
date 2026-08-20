@@ -1019,6 +1019,72 @@ def create_app_from_deployment(
         )
         return live < capacity
 
+    def _apply_capacity_reason() -> str:
+        """Why a phase could not be promoted, in numbers an operator can act on.
+
+        Called only after ``_apply_capacity_available`` says no, so the cost of
+        composing it never lands on the admitting path. The scratch term is the
+        one that bites in practice: a worker is budgeted
+        ``worker_scratch_limit_bytes`` up front, so a disk sitting just under
+        that reports capacity 0 and every promotion is refused — silently,
+        until this string existed.
+        """
+        import psutil
+
+        from ghsci.orchestration.resource_budget import (
+            available_storage_bytes,
+            memory_capacity,
+            scratch_capacity,
+        )
+
+        gb = float(1 << 30)
+        executor = deployment.executor
+        live: int = app.state.worker_supervisor.live_count()
+        if live >= executor.max_concurrent_applies:
+            return (
+                f"{live} apply worker(s) already running, and the configured "
+                f"limit is {executor.max_concurrent_applies}"
+            )
+        free = available_storage_bytes(Path(deployment.storage.data_dir) / "scratch")
+        disk_slots = (
+            None
+            if free is None
+            else scratch_capacity(
+                free_bytes=free,
+                worker_limit_bytes=executor.worker_scratch_limit_bytes,
+                live_workers=live,
+                live_allocated_bytes=tuple(
+                    int(snapshot["scratch_bytes"])
+                    for snapshot in app.state.worker_supervisor.snapshots()
+                ),
+            )
+        )
+        if disk_slots == 0 and free is not None:
+            return (
+                f"not enough free disk for an apply worker: {free / gb:.1f} GB "
+                f"free under {Path(deployment.storage.data_dir) / 'scratch'}, "
+                f"and each worker is budgeted "
+                f"{executor.worker_scratch_limit_bytes / gb:.1f} GB "
+                "(GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES) — free disk or "
+                "lower the budget"
+            )
+        ram_slots = memory_capacity(
+            total_memory_bytes=int(psutil.virtual_memory().total),
+            reserve_bytes=executor.host_memory_reserve_bytes,
+            worker_limit_bytes=executor.worker_memory_limit_bytes,
+        )
+        if ram_slots == 0:
+            return (
+                "not enough RAM for an apply worker: each is budgeted "
+                f"{executor.worker_memory_limit_bytes / gb:.1f} GB with "
+                f"{executor.host_memory_reserve_bytes / gb:.1f} GB reserved "
+                "for the host"
+            )
+        return (
+            f"{live} apply worker(s) running; capacity is limited by RAM "
+            f"({ram_slots}) and disk ({disk_slots}) slots"
+        )
+
     # Both phases are wired, so a `required` workflow runs the whole chain
     # server-side. The callables are placeholders for the registry's own
     # validation — availability is what the engine reads, and the real work is
@@ -1174,6 +1240,7 @@ def create_app_from_deployment(
         outputs=control_plane.phase_output,
         publish=_publish_phase,
         admit=_apply_capacity_available,
+        admit_reason=_apply_capacity_reason,
     )
 
     def _project_db_owned_elsewhere(project_id: str) -> bool:

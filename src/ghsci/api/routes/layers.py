@@ -76,6 +76,58 @@ def _cache_shape_ok(cached: dict[str, Any]) -> bool:
         return False
 
 
+def _published_tile_slugs(
+    request: Request, project_id: ProjectId, generation: MapGeneration
+) -> set[str]:
+    """Layers whose PMTiles archive exists on disk for this generation.
+
+    Staged temps are hidden files (``.slug-<uuid>.pmtiles``) and are excluded —
+    only a published archive counts.
+    """
+    directory = (
+        resolve_paths(request, project_id).artifact_root
+        / "tiles"
+        / generation.data_generation
+    )
+    try:
+        return {
+            path.stem
+            for path in directory.glob("*.pmtiles")
+            if not path.name.startswith(".")
+        }
+    except OSError:
+        return set()
+
+
+def _cached_tile_coverage_ok(
+    request: Request,
+    project_id: ProjectId,
+    generation: MapGeneration,
+    cached: dict[str, Any],
+) -> bool:
+    """Reject a cached manifest that disagrees with the archives on disk.
+
+    Tile archives are published one layer at a time by a build that OUTLIVES
+    the data it was started for, so a manifest materialized mid-build freezes a
+    partial view: a layer whose archive had not landed yet carries no
+    ``pmtiles_url``, and because the cache is keyed only by build version, that
+    row is then served for the life of the generation. The client silently
+    falls back to the dynamic MVT route — regenerating whole-city tiles from
+    DuckDB on every pan and zoom (observed on Rome: the street network alone).
+
+    The disk is the authority the cache lacks, and reading it is a directory
+    listing, so compare against it and rebuild when they differ. This also
+    catches the reverse — an archive deleted under a manifest that still
+    advertises it, which would otherwise 404 every tile.
+    """
+    advertised = {
+        layer.get("type_slug")
+        for layer in cached.get("layers", [])
+        if layer.get("pmtiles_url")
+    }
+    return advertised == _published_tile_slugs(request, project_id, generation)
+
+
 def _analysis_data_state(
     backend: GlobalBackend, plane: Any, registry: Any, project_id: ProjectId
 ) -> tuple[AnalysisStatus, MapGeneration | None, LastRun | None]:
@@ -148,6 +200,7 @@ async def get_layers_manifest(
                     cached is not None
                     and cached.get("version") == built.version
                     and _cache_shape_ok(cached)
+                    and _cached_tile_coverage_ok(request, pid, built, cached)
                 ):
                     return etagged_json(
                         {
@@ -206,6 +259,7 @@ async def get_layers_manifest(
                 cached is not None
                 and cached.get("version") == version
                 and _cache_shape_ok(cached)
+                and _cached_tile_coverage_ok(request, pid, generation, cached)
             ):
                 payload = {
                     **cached,
@@ -227,6 +281,8 @@ async def get_layers_manifest(
                 else "version_mismatch"
                 if cached.get("version") != version
                 else "shape_invalid"
+                if not _cache_shape_ok(cached)
+                else "tile_coverage_changed"
             )
             _log.info(
                 "layers manifest cache MISS (%s) for project %s version %s — rebuilding",

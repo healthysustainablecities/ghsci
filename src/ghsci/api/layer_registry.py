@@ -94,15 +94,13 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         z_index=20,
         transport_hint="geojson",
         default_visible=True,
-        # NOTE: tiled grid_cell is COMPLETE only from z8 up. Tippecanoe's
-        # tiny-polygon reduction merges cells once they quantize under a tile unit:
-        # measured whole (33,072) at z8 and above, then 18,182 at z7 and a single
-        # merged polygon at z0. A `minzoom=8` floor would make the layer absent
-        # rather than partial below that, but it would contradict the rule above —
-        # and `test_all_layers_are_visible_at_every_zoom_by_default` pins that rule
-        # deliberately — so the reduction is documented, not silently overridden.
-        # A 100 m cell is under a tenth of a pixel at z7, so this is only reachable
-        # by zooming far outside the study area.
+        # NOTE: tiled grid_cell serves native cells from PYRAMID_NATIVE_Z (z12)
+        # up and ~4-px aggregate blocks below (see FeaturePolicy in
+        # ghsci/spatial/pmtiles.py). Every block carries a real member cell's
+        # `id`, so the feature-state value join, hover, and this choropleth
+        # keep resolving at every zoom — no `minzoom` floor is needed and the
+        # all-layers-visible rule above stands
+        # (`test_all_layers_are_visible_at_every_zoom_by_default` pins it).
         # Grid cells carry the vectorised population raster as a per-cell
         # ``population_total`` observation; render them as a population choropleth.
         choropleth_attribute="population_total",

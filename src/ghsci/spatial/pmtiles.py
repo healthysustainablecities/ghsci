@@ -12,6 +12,8 @@ import logging
 import os
 import shutil
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -23,29 +25,68 @@ from ghsci.storage.interfaces.file_asset import FileAssetRow
 _log = logging.getLogger("ghsci.spatial.pmtiles")
 
 
-FeaturePolicy = Literal["complete", "drop_densest"]
-"""What a layer is allowed to lose to fit a tile budget.
+FeaturePolicy = Literal["pyramid", "adaptive_drop", "drop_densest"]
+"""How a layer meets tippecanoe's per-tile budget.
 
-``complete`` — no feature is DROPPED to fit a tile budget. For ANALYTICAL layers
-(population cells, sample points), where a dropped feature is deleted data: the
-map stops summing to the canonical total and nothing says so. Costs tile bytes at
-low zoom; density is a job for representation (raster overview / aggregation),
-not for discarding rows.
+The contract is: tiles are COMPLETE wherever they fit the budget, and degrade
+by REPRESENTATION — never by silently deleting analytical rows — where they
+don't. Analytical readouts (choropleth values, stats, KPIs) always come from
+the values API and ``choropleth_stats``, never from tile contents, so tile
+degradation is visual-only. Every feature an archive DOES contain carries its
+real ``id`` property: the client's feature-state value join and hover resolve
+identically at every zoom.
 
-Note what ``complete`` does NOT buy, measured on Las Palmas (33,072 cells): it
-lifts the feature/byte ceilings, but tippecanoe's tiny-polygon reduction and
-Douglas-Peucker still run, so POLYGON layers still lose features once a cell
-quantizes below a tile unit — complete from z8 up, then 18,182 at z7, 4,545 at
-z6, and a single merged polygon at z0. A layer whose completeness matters must
-therefore also declare a ``minzoom`` floor (see ``LayerStyle.minzoom``); below it
-the layer is absent rather than silently partial. Points have no such floor,
-having no area to reduce.
+``pyramid`` — polygon grids. An unbounded grid cannot be fixed by tippecanoe
+flags alone: coalescing merges features but keeps their vertices (measured on
+Rome, 268,270 cells: the z7 tile bottoms out at 3.4 MB against any budget), and
+dropping cells tears holes in a choropleth. Instead the build aggregates cells
+into ~4-screen-pixel blocks per overview zoom (raster-overview equivalent;
+union geometry, one member's real id, averaged observation) and switches to
+native cells from ``PYRAMID_NATIVE_Z`` where every tile fits naturally.
+Measured on Rome: worst tile 7.4 MB → 656 KB, z12+ byte-identical to a
+no-limits build, archive 79 → 38 MB.
 
-``drop_densest`` — tippecanoe may discard the densest features to fit. Only for
-layers whose low-zoom picture is impressionistic anyway, and never for anything a
-choropleth is painted from: at the zoom a city actually fits (z11–z12) this was
-showing 6–16% of ``sample_point``, silently.
+``adaptive_drop`` — point layers. ``--drop-densest-as-needed`` bounded by
+``--maximum-tile-bytes``, with ``--drop-rate=1`` still disarming tippecanoe's
+independent 2.5×-per-zoom point thinning (the mechanism that once shipped 863
+of 33,598 points at z10 while flagged complete). Tiles are complete wherever
+they fit the budget — measured on Rome (442,538 points): byte-identical to a
+no-limits build from z13 up; over-budget low zooms thin densest-first, so only
+points hidden under other points are elided and sparse fringes keep everything.
+Worst tile 11.6 MB → 1.03 MB, archive 189 → 53 MB.
+
+``drop_densest`` — impressionistic layers only (network). Tippecanoe's default
+budgets with densest-first dropping; never for anything a choropleth is painted
+from.
 """
+
+PYRAMID_DIVISOR = 128
+"""Overview blocks per tile side: block ≈ 4 px at 512 px render, every zoom."""
+
+PYRAMID_NATIVE_Z = 12
+"""First zoom served from native (unaggregated) features.
+
+City-size independent: at z12 a tile spans ~7.7 km, so a 100 m grid puts
+≈3.7k cells in the worst tile (~330 KB) no matter how large the region is.
+"""
+
+MAX_CONCURRENT_LAYER_BUILDS = 2
+"""How many layers build at once.
+
+Each in-flight layer holds a DuckDB export AND a tippecanoe process, and on a
+metro region that is gigabytes apiece. The build already shares a machine with
+the indicator computation that started it, so three simultaneous peaks buy a
+little wall-clock at a real memory cost — London's indicator worker died at
+13.4 GB with swap exhausted. Two keeps most of the overlap. Raise it only with
+measured headroom.
+"""
+
+_WORLD_MERCATOR_M = 40_075_016.686
+
+
+def pyramid_block_m(zoom: int) -> float:
+    """Side of the aggregation block for one overview zoom, in EPSG:3857 m."""
+    return _WORLD_MERCATOR_M / (1 << zoom) / PYRAMID_DIVISOR
 
 
 @dataclass(frozen=True)
@@ -54,7 +95,10 @@ class TileBuildSpec:
     minzoom: int
     maxzoom: int
     include_observation: str | None = None
-    feature_policy: FeaturePolicy = "complete"
+    feature_policy: FeaturePolicy = "adaptive_drop"
+    max_tile_bytes: int = 1_250_000
+    """Uncompressed per-tile budget for ``adaptive_drop`` (~350-500 KB gzipped
+    on the wire). ``pyramid`` is bounded by construction and ignores it."""
 
 
 DEFAULT_TILE_BUILDS = (
@@ -63,19 +107,17 @@ DEFAULT_TILE_BUILDS = (
         minzoom=0,
         maxzoom=14,
         include_observation="population_total",
-        feature_policy="complete",
+        feature_policy="pyramid",
     ),
     TileBuildSpec("network", minzoom=0, maxzoom=14, feature_policy="drop_densest"),
-    # Analytical, like grid_cell: indicator results are painted per sample point, so
-    # a dropped point is a missing observation. Under drop_densest the archive held
-    # 863 of 33,598 points at z10 and 5,381 at z12 — the zooms a city is viewed at —
-    # and only became whole at z14.
-    TileBuildSpec("sample_point", minzoom=0, maxzoom=14, feature_policy="complete"),
+    TileBuildSpec(
+        "sample_point", minzoom=0, maxzoom=14, feature_policy="adaptive_drop"
+    ),
 )
 
 
 class TippecanoeUnavailableError(RuntimeError):
-    """The configured tippecanoe executable cannot be resolved."""
+    """The configured tippecanoe (or its tile-join sibling) cannot be resolved."""
 
 
 def _sha256(path: Path) -> str:
@@ -104,14 +146,23 @@ def _tippecanoe_command(
     source: Path,
     output: Path,
     spec: TileBuildSpec,
+    zoom_range: tuple[int, int] | None = None,
 ) -> list[str]:
+    minzoom, maxzoom = (
+        zoom_range
+        if zoom_range is not None
+        else (
+            spec.minzoom,
+            spec.maxzoom,
+        )
+    )
     command = [
         executable,
         "--force",
         f"--output={output}",
         f"--layer={spec.type_slug}",
-        f"--minimum-zoom={spec.minzoom}",
-        f"--maximum-zoom={spec.maxzoom}",
+        f"--minimum-zoom={minzoom}",
+        f"--maximum-zoom={maxzoom}",
         "--read-parallel",
         "--generate-ids",
     ]
@@ -122,24 +173,191 @@ def _tippecanoe_command(
                 "--extend-zooms-if-still-dropping",
             ]
         )
-    else:
-        # THREE separate mechanisms drop features, and "complete" has to disarm all
-        # of them — disarming only the obvious one is how `sample_point` shipped a
-        # map showing 863 of 33,598 points at z10 while flagged complete.
-        #
-        # 1+2. tippecanoe enforces a 500 KB / 200k-feature per-tile ceiling and
-        #      discards features to stay under it whether or not
-        #      --drop-densest-as-needed is passed.
-        # 3.   Independently of any ceiling, it thins POINTS by --drop-rate (default
-        #      2.5) at every zoom below basezoom, purely to keep dot density
-        #      readable. That is a cartographic default, not a budget, so no amount
-        #      of ceiling-lifting touches it. Measured on 33,598 points: 33,598 at
-        #      z14 then 13,450 / 5,381 / 2,154 / 863 at z13..z10 — each step the
-        #      previous divided by 2.5. --drop-rate=1 keeps every feature at every
-        #      zoom (verified: same input rebuilds to 33,598 at z10, z12 and z14).
-        command.extend(["--no-feature-limit", "--no-tile-size-limit", "--drop-rate=1"])
+    elif spec.feature_policy == "adaptive_drop":
+        # --drop-rate=1 disarms point thinning (independent of any ceiling);
+        # the ceiling that remains is the explicit byte budget, met by
+        # densest-first dropping ONLY in tiles that exceed it.
+        command.extend(
+            [
+                "--drop-densest-as-needed",
+                "--drop-rate=1",
+                f"--maximum-tile-bytes={spec.max_tile_bytes}",
+            ]
+        )
+    else:  # pyramid: every stage's input is already sized to fit
+        command.extend(
+            [
+                "--no-feature-limit",
+                "--no-tile-size-limit",
+                "--drop-rate=1",
+                "--detect-shared-borders",
+            ]
+        )
     command.append(str(source))
     return command
+
+
+def _run_build_tool(command: list[str], *, timeout_s: int, label: str) -> None:
+    completed = subprocess.run(
+        command,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"{command[0]} failed for {label} "
+            f"(exit {completed.returncode}): "
+            f"{completed.stderr[-2_000:]}"
+        )
+
+
+def layer_log_extra(
+    *,
+    spec: TileBuildSpec,
+    export_s: float,
+    build_s: float,
+    archive_bytes: int,
+) -> dict[str, object]:
+    """Per-layer build metrics, in the vocabulary the JSON formatter keeps.
+
+    ``STRUCTURED_LOG_FIELDS`` is a whitelist and every key outside it is
+    dropped SILENTLY — no error, no output (``ghsci.observability`` documents
+    the trap, and this logger fell into it: London's build emitted three
+    records carrying nothing but the event name). So reuse the existing field
+    names rather than minting per-caller ones.
+    """
+    return {
+        "event": "pmtiles_layer_built",
+        "component": "pmtiles",
+        "operation": spec.type_slug,
+        "duration_ms": round((export_s + build_s) * 1000),
+        "stage_seconds": {"export": round(export_s, 3), "build": round(build_s, 3)},
+        "output_bytes": archive_bytes,
+    }
+
+
+def _sweep_stale_temps(generation_dir: Path) -> None:
+    """Remove staged temps a crashed or timed-out earlier build left behind."""
+    for pattern in (".*.fgb", ".*.pmtiles", ".*.pmtiles-journal"):
+        for stale in generation_dir.glob(pattern):
+            stale.unlink(missing_ok=True)
+
+
+def _build_archive(
+    *,
+    project_backend: ProjectBackend,
+    spec: TileBuildSpec,
+    generation_dir: Path,
+    executable: str,
+    tile_join: str | None,
+    timeout_s: int,
+) -> tuple[float, float]:
+    """Build ``generation_dir/<slug>.pmtiles``; returns (export_s, build_s)."""
+    destination = generation_dir / f"{spec.type_slug}.pmtiles"
+    temporaries: list[Path] = []
+
+    def staged(suffix: str) -> Path:
+        path = generation_dir / f".{spec.type_slug}-{uuid4().hex}{suffix}"
+        temporaries.append(path)
+        return path
+
+    export_s = 0.0
+    build_s = 0.0
+    try:
+        if spec.feature_policy == "pyramid":
+            if tile_join is None:
+                raise TippecanoeUnavailableError(
+                    "tile-join executable not found next to tippecanoe"
+                )
+            parts: list[Path] = []
+            for zoom in range(spec.minzoom, min(PYRAMID_NATIVE_Z, spec.maxzoom + 1)):
+                source = staged(f".z{zoom}.fgb")
+                started = time.perf_counter()
+                project_backend.feature.export_layer_flatgeobuf(
+                    type_slug=spec.type_slug,
+                    output_path=source,
+                    include_observation=spec.include_observation,
+                    aggregate_block_m=pyramid_block_m(zoom),
+                )
+                export_s += time.perf_counter() - started
+                part = staged(f".z{zoom}.pmtiles")
+                started = time.perf_counter()
+                _run_build_tool(
+                    _tippecanoe_command(
+                        executable=executable,
+                        source=source,
+                        output=part,
+                        spec=spec,
+                        zoom_range=(zoom, zoom),
+                    ),
+                    timeout_s=timeout_s,
+                    label=f"{spec.type_slug} z{zoom}",
+                )
+                build_s += time.perf_counter() - started
+                parts.append(part)
+            if spec.maxzoom >= PYRAMID_NATIVE_Z:
+                source = staged(".native.fgb")
+                started = time.perf_counter()
+                project_backend.feature.export_layer_flatgeobuf(
+                    type_slug=spec.type_slug,
+                    output_path=source,
+                    include_observation=spec.include_observation,
+                )
+                export_s += time.perf_counter() - started
+                part = staged(".native.pmtiles")
+                started = time.perf_counter()
+                _run_build_tool(
+                    _tippecanoe_command(
+                        executable=executable,
+                        source=source,
+                        output=part,
+                        spec=spec,
+                        zoom_range=(max(spec.minzoom, PYRAMID_NATIVE_Z), spec.maxzoom),
+                    ),
+                    timeout_s=timeout_s,
+                    label=f"{spec.type_slug} native",
+                )
+                build_s += time.perf_counter() - started
+                parts.append(part)
+            joined = staged(".joined.pmtiles")
+            started = time.perf_counter()
+            _run_build_tool(
+                [tile_join, "--force", "--no-tile-size-limit", f"--output={joined}"]
+                + [str(part) for part in parts],
+                timeout_s=timeout_s,
+                label=f"{spec.type_slug} tile-join",
+            )
+            build_s += time.perf_counter() - started
+            _durable_replace(joined, destination)
+        else:
+            source = staged(".fgb")
+            started = time.perf_counter()
+            project_backend.feature.export_layer_flatgeobuf(
+                type_slug=spec.type_slug,
+                output_path=source,
+                include_observation=spec.include_observation,
+            )
+            export_s = time.perf_counter() - started
+            temporary = staged(".pmtiles")
+            started = time.perf_counter()
+            _run_build_tool(
+                _tippecanoe_command(
+                    executable=executable,
+                    source=source,
+                    output=temporary,
+                    spec=spec,
+                ),
+                timeout_s=timeout_s,
+                label=spec.type_slug,
+            )
+            build_s = time.perf_counter() - started
+            _durable_replace(temporary, destination)
+    finally:
+        for temporary in temporaries:
+            temporary.unlink(missing_ok=True)
+    return export_s, build_s
 
 
 def materialize_pmtiles(
@@ -153,70 +371,64 @@ def materialize_pmtiles(
 ) -> list[FileAssetRow]:
     """Build available heavy layers and atomically publish serving assets.
 
-    A failure in one optional layer is logged and leaves the dynamic MVT
-    fallback available; successfully published siblings remain usable.
+    Up to ``MAX_CONCURRENT_LAYER_BUILDS`` layers build at once (subprocesses
+    overlap; DuckDB exports serialize on the backend's connection). A failure
+    in one optional layer is logged and leaves the dynamic MVT fallback
+    available; successfully published siblings remain usable.
     """
     executable = shutil.which(tippecanoe_path)
     if executable is None:
         raise TippecanoeUnavailableError(
             f"tippecanoe executable not found: {tippecanoe_path!r}"
         )
+    tile_join = shutil.which("tile-join") or shutil.which(
+        str(Path(executable).with_name("tile-join"))
+    )
 
     generation_dir = artifact_root / "tiles" / data_generation
     generation_dir.mkdir(parents=True, exist_ok=True)
-    assets: list[FileAssetRow] = []
-    for spec in specs:
+    _sweep_stale_temps(generation_dir)
+
+    def build_one(spec: TileBuildSpec) -> FileAssetRow | None:
         if not project_backend.feature.exists_current_feature_type(spec.type_slug):
-            continue
+            return None
         destination = generation_dir / f"{spec.type_slug}.pmtiles"
-        source = generation_dir / f".{spec.type_slug}-{uuid4().hex}.fgb"
-        temporary = generation_dir / f".{spec.type_slug}-{uuid4().hex}.pmtiles"
         try:
             if not destination.is_file():
-                project_backend.feature.export_layer_flatgeobuf(
-                    type_slug=spec.type_slug,
-                    output_path=source,
-                    include_observation=spec.include_observation,
+                export_s, build_s = _build_archive(
+                    project_backend=project_backend,
+                    spec=spec,
+                    generation_dir=generation_dir,
+                    executable=executable,
+                    tile_join=tile_join,
+                    timeout_s=timeout_s,
                 )
-                completed = subprocess.run(
-                    _tippecanoe_command(
-                        executable=executable,
-                        source=source,
-                        output=temporary,
+                _log.info(
+                    "PMTiles layer built",
+                    extra=layer_log_extra(
                         spec=spec,
+                        export_s=export_s,
+                        build_s=build_s,
+                        archive_bytes=destination.stat().st_size,
                     ),
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_s,
                 )
-                if completed.returncode != 0:
-                    raise RuntimeError(
-                        f"tippecanoe failed for {spec.type_slug} "
-                        f"(exit {completed.returncode}): "
-                        f"{completed.stderr[-2_000:]}"
-                    )
-                _durable_replace(temporary, destination)
-
-            assets.append(
-                project_backend.file_asset.register_file_asset(
-                    source_id=None,
-                    ingestion_run_id=None,
-                    zone="serving",
-                    storage_uri=destination.resolve().as_uri(),
-                    format="pmtiles",
-                    crs="EPSG:3857",
-                    sha256=_sha256(destination),
-                    size_bytes=destination.stat().st_size,
-                    metadata_json={
-                        "kind": "vector_tiles",
-                        "type_slug": spec.type_slug,
-                        "data_generation": data_generation,
-                        "minzoom": spec.minzoom,
-                        "maxzoom": spec.maxzoom,
-                        "builder": "tippecanoe",
-                    },
-                )
+            return project_backend.file_asset.register_file_asset(
+                source_id=None,
+                ingestion_run_id=None,
+                zone="serving",
+                storage_uri=destination.resolve().as_uri(),
+                format="pmtiles",
+                crs="EPSG:3857",
+                sha256=_sha256(destination),
+                size_bytes=destination.stat().st_size,
+                metadata_json={
+                    "kind": "vector_tiles",
+                    "type_slug": spec.type_slug,
+                    "data_generation": data_generation,
+                    "minzoom": spec.minzoom,
+                    "maxzoom": spec.maxzoom,
+                    "builder": "tippecanoe",
+                },
             )
         except Exception:
             _log.exception(
@@ -225,16 +437,25 @@ def materialize_pmtiles(
                 project_backend.project_id,
                 spec.type_slug,
             )
-        finally:
-            source.unlink(missing_ok=True)
-            temporary.unlink(missing_ok=True)
-    return assets
+            return None
+
+    with ThreadPoolExecutor(
+        max_workers=max(1, min(MAX_CONCURRENT_LAYER_BUILDS, len(specs))),
+        thread_name_prefix="pmtiles-build",
+    ) as pool:
+        results = list(pool.map(build_one, specs))
+    return [asset for asset in results if asset is not None]
 
 
 __all__ = [
     "DEFAULT_TILE_BUILDS",
+    "MAX_CONCURRENT_LAYER_BUILDS",
+    "PYRAMID_DIVISOR",
+    "PYRAMID_NATIVE_Z",
     "FeaturePolicy",
     "TileBuildSpec",
     "TippecanoeUnavailableError",
+    "layer_log_extra",
     "materialize_pmtiles",
+    "pyramid_block_m",
 ]
