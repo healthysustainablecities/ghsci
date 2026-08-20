@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -118,6 +119,53 @@ DEFAULT_TILE_BUILDS = (
 
 class TippecanoeUnavailableError(RuntimeError):
     """The configured tippecanoe (or its tile-join sibling) cannot be resolved."""
+
+
+#: First tippecanoe that can write a PMTiles archive at all. Earlier builds
+#: accept ``--output=x.pmtiles`` and then fail inside the run, which reads as a
+#: generic subprocess error and is swallowed as an optional-layer failure — so
+#: the deployment serves dynamic MVT forever and looks healthy. Observed on a
+#: production box carrying tippecanoe 1.36.0: no archive for any layer of any
+#: project, and a 36.7 MB / 11.7 s tile at z8 on a 1.38M-cell region.
+_MINIMUM_TIPPECANOE = (2, 17)
+
+
+def _require_pmtiles_support(executable: str) -> None:
+    """Fail loudly, and by name, when tippecanoe cannot write PMTiles.
+
+    A version this old is a deployment fault, not a per-layer hiccup, so it
+    raises ``TippecanoeUnavailableError`` — the one exception the orchestrator
+    reports as a named cause rather than an anonymous failure.
+    """
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, resolved path
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TippecanoeUnavailableError(
+            f"tippecanoe at {executable!r} could not be run: {exc}"
+        ) from exc
+    # tippecanoe prints its banner on stderr ("tippecanoe v2.79.0").
+    banner = f"{completed.stderr} {completed.stdout}".strip()
+    match = re.search(r"v?(\d+)\.(\d+)", banner)
+    if match is None:
+        # Unreadable banner is not evidence of a bad build; let the run proceed
+        # and fail on its own terms rather than blocking a working deployment.
+        _log.warning("could not parse tippecanoe version from %r", banner[:120])
+        return
+    version = (int(match.group(1)), int(match.group(2)))
+    if version < _MINIMUM_TIPPECANOE:
+        raise TippecanoeUnavailableError(
+            f"tippecanoe {version[0]}.{version[1]} at {executable!r} cannot write "
+            f"PMTiles archives; {_MINIMUM_TIPPECANOE[0]}.{_MINIMUM_TIPPECANOE[1]} "
+            "or newer is required (see docs/DEPLOY.md). Without it every layer "
+            "falls back to dynamic MVT, which is unbounded in size and "
+            "regenerated per viewport."
+        )
 
 
 def _sha256(path: Path) -> str:
@@ -381,6 +429,7 @@ def materialize_pmtiles(
         raise TippecanoeUnavailableError(
             f"tippecanoe executable not found: {tippecanoe_path!r}"
         )
+    _require_pmtiles_support(executable)
     tile_join = shutil.which("tile-join") or shutil.which(
         str(Path(executable).with_name("tile-join"))
     )
