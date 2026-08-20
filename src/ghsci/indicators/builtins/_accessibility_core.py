@@ -556,26 +556,62 @@ def _reach_edge_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
 _REACH_MAX_WORKERS = 6
 
 
+#: Below this many sources a search runs inline, on the calling thread.
+#:
+#: Starting six threads and a queue costs ~0.5 ms, which is more than the whole
+#: search on a small region — and the searches are called once per producer, so
+#: that overhead lands dozens of times per run. Measured across the nine-city
+#: sweep: indicator_computation rose 1.4-11.6 s per city against the scipy path
+#: it replaced, while data_preparation (a handful of large searches) fell. The
+#: threshold is deliberately far above the point where threads start paying:
+#: London's density pass runs 622,635 sources.
+_REACH_PARALLEL_MIN_SOURCES = 20_000
+
+
 def _reach_worker_count(max_workers: int | None, task_count: int) -> int:
-    """Threads to run, never more than there is work for."""
+    """Threads to run, never more than there is work to justify them."""
     import os
 
     if max_workers is not None:
         return max(1, min(max_workers, task_count))
+    if task_count < _REACH_PARALLEL_MIN_SOURCES:
+        return 1
     return max(1, min(_REACH_MAX_WORKERS, os.cpu_count() or 1, task_count))
+
+
+#: Where the per-graph symmetric CSR is cached (see ``_reach_csr_arrays``),
+#: alongside the signature that invalidates it. Same idiom as
+#: ``_EDGE_INDEX_CACHE_KEY``, and needed for the same reason: the searches are
+#: called once per producer, and rebuilding the adjacency each time was 31 ms
+#: on a 90k-node graph — invisible next to London's search, most of the wall
+#: clock on a small region.
+_REACH_CSR_CACHE_KEY = "_ghsci_reach_csr"
 
 
 def _reach_csr_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
     """Symmetric CSR ``(indptr, indices, weights)``, or ``None`` for no edges.
 
-    Built explicitly rather than by ``coo_matrix(...).tocsr()`` because that
-    SUMS duplicate entries. A graph holding an edge in both directions would
-    silently get every weight doubled — which is exactly the bug that made an
-    early benchmark of this kernel look 5x better than it was, by turning a
-    1,600 m search into an 800 m one. Duplicates are collapsed by taking the
-    minimum weight, which is what a shortest path means by a parallel edge.
+    Duplicate entries are collapsed by MINIMUM weight, which is what a shortest
+    path means by a parallel edge. ``coo_matrix(...).tocsr()`` sums them
+    instead, so a graph holding an edge in both directions would silently get
+    every weight doubled — the bug that made an early benchmark of this kernel
+    look 5x better than it was, by turning a 1,600 m search into an 800 m one.
+
+    Duplicates are rare, so they are detected rather than assumed: the counting
+    pass is O(E) like ``tocsr`` itself, and only a graph that actually carries
+    one pays for the sort.
     """
     import numpy as np
+    from scipy.sparse import coo_matrix
+
+    signature = (rx_graph.num_nodes(), rx_graph.num_edges())
+    cache = (
+        rx_graph.attrs if isinstance(getattr(rx_graph, "attrs", None), dict) else None
+    )
+    if cache is not None:
+        entry = cache.get(_REACH_CSR_CACHE_KEY)
+        if entry is not None and entry[0] == signature:
+            return entry[1]  # type: ignore[no-any-return]
 
     arrays = _reach_edge_arrays(rx_graph)
     if arrays is None:
@@ -585,23 +621,47 @@ def _reach_csr_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
     # Both directions: the pedestrian network is an undirected PyGraph, and
     # ``_reach_edge_arrays`` returns one entry per edge in whichever direction
     # it happened to be stored.
-    rows_both = np.concatenate([rows, cols]).astype(np.int64, copy=False)
-    cols_both = np.concatenate([cols, rows]).astype(np.int64, copy=False)
+    rows_both = np.concatenate([rows, cols])
+    cols_both = np.concatenate([cols, rows])
     weights_both = np.concatenate([data, data])
 
-    key = rows_both * n_nodes + cols_both
-    order = np.argsort(key, kind="stable")
-    key_sorted = key[order]
-    weights_sorted = weights_both[order]
-    starts = np.flatnonzero(np.concatenate([[True], key_sorted[1:] != key_sorted[:-1]]))
-    unique_key = key_sorted[starts]
-    weights_unique = np.minimum.reduceat(weights_sorted, starts)
+    shape = (n_nodes, n_nodes)
+    occurrences = coo_matrix(
+        (np.ones_like(weights_both), (rows_both, cols_both)), shape=shape
+    ).tocsr()
+    if occurrences.nnz and occurrences.data.max() > 1.5:
+        # A real parallel edge: sort and take the minimum per (row, col).
+        key = rows_both.astype(np.int64) * n_nodes + cols_both
+        order = np.argsort(key, kind="stable")
+        key_sorted = key[order]
+        starts = np.flatnonzero(
+            np.concatenate([[True], key_sorted[1:] != key_sorted[:-1]])
+        )
+        unique_key = key_sorted[starts]
+        weights_unique = np.minimum.reduceat(weights_both[order], starts)
+        indices = (unique_key % n_nodes).astype(np.int32)
+        row_of = (unique_key // n_nodes).astype(np.int64)
+        indptr = np.zeros(n_nodes + 1, dtype=np.int32)
+        indptr[1:] = np.cumsum(np.bincount(row_of, minlength=n_nodes))
+        weights = weights_unique.astype(np.float64, copy=False)
+    else:
+        # No duplicates, so summing cannot double anything and scipy's own
+        # O(E) conversion is exact here.
+        csr = coo_matrix((weights_both, (rows_both, cols_both)), shape=shape).tocsr()
+        indptr = csr.indptr.astype(np.int32, copy=False)
+        indices = csr.indices.astype(np.int32, copy=False)
+        weights = csr.data.astype(np.float64, copy=False)
 
-    indices = (unique_key % n_nodes).astype(np.int32)
-    row_of = (unique_key // n_nodes).astype(np.int64)
-    indptr = np.zeros(n_nodes + 1, dtype=np.int32)
-    indptr[1:] = np.cumsum(np.bincount(row_of, minlength=n_nodes))
-    return indptr, indices, weights_unique.astype(np.float64, copy=False)
+    built = (indptr, indices, weights)
+    if cache is None and getattr(rx_graph, "attrs", None) is None:
+        try:
+            rx_graph.attrs = {}
+            cache = rx_graph.attrs
+        except Exception:  # noqa: BLE001 - caching is an optimisation, never a need
+            cache = None
+    if isinstance(cache, dict):
+        cache[_REACH_CSR_CACHE_KEY] = (signature, built)
+    return built
 
 
 def _bounded_dijkstra_kernel() -> Any:
@@ -709,6 +769,46 @@ def _bounded_dijkstra_kernel() -> Any:
 _BOUNDED_DIJKSTRA: Any = None
 
 
+def _reach_blocks_inline(
+    kernel: Any,
+    indptr: Any,
+    indices: Any,
+    weights: Any,
+    sources: Any,
+    cutoff: float,
+    block_entries: int,
+) -> Iterator[tuple[Any, Any]]:
+    """Blocks for one run of sources, on the calling thread.
+
+    Also the body each worker thread runs, so the two paths cannot drift.
+    """
+    import numpy as np
+
+    buffer_src = np.empty(block_entries, dtype=np.int32)
+    buffer_tgt = np.empty(block_entries, dtype=np.int32)
+    position = 0
+    while position < sources.size:
+        written, advanced = kernel(
+            indptr,
+            indices,
+            weights,
+            sources[position:],
+            cutoff,
+            buffer_src,
+            buffer_tgt,
+        )
+        if advanced == 0:
+            raise RuntimeError(
+                "a single source reaches more than one block holds "
+                f"({block_entries} pairs); raise _REACH_BATCH_ENTRIES or "
+                "lower the search radius"
+            )
+        # Copied out: the buffer is reused by the next call, and the consumer
+        # holds the block past that point.
+        yield buffer_src[:written].copy(), buffer_tgt[:written].copy()
+        position += advanced
+
+
 def iter_reachable_pair_blocks(
     rx_graph: Any,
     sources: list[int],
@@ -751,61 +851,68 @@ def iter_reachable_pair_blocks(
     kernel = _bounded_dijkstra_kernel()
 
     workers = _reach_worker_count(max_workers, len(source_ids))
-    slices = np.array_split(source_ids, workers)
-    # Bounded, so a slow consumer stops the threads rather than letting blocks
-    # pile up: memory stays proportional to a block, as it was under scipy.
-    blocks: queue.Queue = queue.Queue(maxsize=workers)
+    n_nodes = indptr.size - 1
+    if workers == 1:
+        # Inline: the generator IS the search, so a small region pays neither
+        # thread startup nor a queue hop.
+        yield from _reach_blocks_inline(
+            kernel,
+            indptr,
+            indices,
+            weights,
+            source_ids,
+            float(max_distance_m),
+            min(_REACH_BATCH_ENTRIES, max(1, len(source_ids) * n_nodes)),
+        )
+        return
+    slices = [chunk for chunk in np.array_split(source_ids, workers) if chunk.size]
+    # A slice cannot emit more than one pair per (source, node), so a small
+    # graph gets a small buffer. Allocating the full block for every call cost
+    # 6 x 32 MB on graphs that never need it.
+    block_entries = min(
+        _REACH_BATCH_ENTRIES, max(1, max(chunk.size for chunk in slices) * n_nodes)
+    )
+    blocks: queue.Queue = queue.Queue(maxsize=len(slices))
     failures: list[BaseException] = []
-    done = threading.Semaphore(0)
+    _DONE = object()
 
     def _search(slice_sources: Any) -> None:
         try:
-            buffer_src = np.empty(_REACH_BATCH_ENTRIES, dtype=np.int32)
-            buffer_tgt = np.empty(_REACH_BATCH_ENTRIES, dtype=np.int32)
-            position = 0
-            while position < slice_sources.size:
-                written, advanced = kernel(
-                    indptr,
-                    indices,
-                    weights,
-                    slice_sources[position:],
-                    float(max_distance_m),
-                    buffer_src,
-                    buffer_tgt,
-                )
-                if advanced == 0:
-                    raise RuntimeError(
-                        "a single source reaches more than one block holds "
-                        f"({_REACH_BATCH_ENTRIES} pairs); raise "
-                        "_REACH_BATCH_ENTRIES or lower the search radius"
-                    )
-                # Copied out: the buffer is reused by the next call, and the
-                # consumer holds the block past that point.
-                blocks.put((buffer_src[:written].copy(), buffer_tgt[:written].copy()))
-                position += advanced
+            for block in _reach_blocks_inline(
+                kernel,
+                indptr,
+                indices,
+                weights,
+                slice_sources,
+                float(max_distance_m),
+                block_entries,
+            ):
+                blocks.put(block)
         except BaseException as exc:  # noqa: BLE001 - re-raised on the consumer
             failures.append(exc)
         finally:
-            done.release()
+            # A sentinel per thread, so the consumer learns a thread finished
+            # from the queue itself. Polling with a timeout instead cost a fixed
+            # 50 ms tail on EVERY call.
+            blocks.put(_DONE)
 
     threads = [
         threading.Thread(
             target=_search, args=(chunk,), name="reach-search", daemon=True
         )
         for chunk in slices
-        if chunk.size
     ]
     for thread in threads:
         thread.start()
 
-    finished = 0
     try:
-        while finished < len(threads) or not blocks.empty():
-            try:
-                yield blocks.get(timeout=0.05)
-            except queue.Empty:
-                while finished < len(threads) and done.acquire(blocking=False):
-                    finished += 1
+        remaining = len(threads)
+        while remaining:
+            block = blocks.get()
+            if block is _DONE:
+                remaining -= 1
+                continue
+            yield block
     finally:
         for thread in threads:
             thread.join(timeout=5.0)
