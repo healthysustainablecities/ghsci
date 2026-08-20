@@ -117,6 +117,32 @@ DEFAULT_TILE_BUILDS = (
 )
 
 
+#: Hard feature ceiling for a DYNAMICALLY generated tile.
+#:
+#: The archive path meets its budget through tippecanoe (`--maximum-tile-bytes`
+#: for points, the pyramid for the grid). The dynamic fallback has no such
+#: help, and it is the path in use whenever an archive is missing — a
+#: misconfigured box, or a build still in flight. Unbounded, it will happily
+#: serve every feature in the region: measured on the deployed Mexicali region,
+#: 36.7 MB / 11.7 s for one z8 grid tile, 10.4 MB for its sample points and
+#: 4.8 MB for its network.
+#:
+#: Sized against ``TileBuildSpec.max_tile_bytes`` (1.25 MB) so a bounded
+#: fallback tile costs about what a budgeted archive tile costs. Measured on
+#: Rome's sample points, an MVT feature with id and name runs ~55 bytes, so
+#: 20,000 lands near 1.1 MB. The figure is deliberately measured rather than
+#: derived: a first guess of 30,000 produced 1.65 MB tiles, over budget.
+MAX_DYNAMIC_TILE_FEATURES = 20_000
+
+
+#: Layers whose overview zooms aggregate rather than thin, keyed by type slug.
+#: Derived from the build specs so the dynamic path cannot drift from the
+#: archive it stands in for.
+PYRAMID_LAYERS = frozenset(
+    spec.type_slug for spec in DEFAULT_TILE_BUILDS if spec.feature_policy == "pyramid"
+)
+
+
 class TippecanoeUnavailableError(RuntimeError):
     """The configured tippecanoe (or its tile-join sibling) cannot be resolved."""
 
