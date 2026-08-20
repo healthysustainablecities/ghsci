@@ -25,6 +25,8 @@ from ghsci.spatial.pmtiles import (
     PYRAMID_DIVISOR,
     PYRAMID_NATIVE_Z,
     TileBuildSpec,
+    TippecanoeUnavailableError,
+    _require_pmtiles_support,
     _sweep_stale_temps,
     _tippecanoe_command,
     layer_log_extra,
@@ -215,3 +217,36 @@ def test_layer_builds_are_capped_so_peaks_do_not_stack() -> None:
     the build shares the machine with the indicator computation that started
     it. The cap is what keeps three metro-scale peaks from landing at once."""
     assert MAX_CONCURRENT_LAYER_BUILDS < len(DEFAULT_TILE_BUILDS)
+
+
+def test_a_tippecanoe_too_old_for_pmtiles_is_named_not_swallowed(tmp_path) -> None:
+    """A production box ran tippecanoe 1.36.0, which accepts
+    ``--output=x.pmtiles`` and then fails inside the run. That surfaced as a
+    generic subprocess error, was swallowed as an optional-layer failure, and
+    left every layer of every project on dynamic MVT — a 36.7 MB, 11.7 s tile at
+    z8 on a 1.38M-cell region — with nothing but a log line to say why. Checked
+    up front, the cause has a name."""
+    fake = tmp_path / "tippecanoe"
+    fake.write_text("#!/bin/sh\necho 'tippecanoe v1.36.0' >&2\n")
+    fake.chmod(0o755)
+
+    with pytest.raises(TippecanoeUnavailableError, match="cannot write"):
+        _require_pmtiles_support(str(fake))
+
+
+def test_a_modern_tippecanoe_passes_the_preflight(tmp_path) -> None:
+    fake = tmp_path / "tippecanoe"
+    fake.write_text("#!/bin/sh\necho 'tippecanoe v2.79.0' >&2\n")
+    fake.chmod(0o755)
+
+    _require_pmtiles_support(str(fake))  # must not raise
+
+
+def test_an_unreadable_version_banner_does_not_block_a_working_box(tmp_path) -> None:
+    """Refusing on an unparseable banner would take down deployments whose
+    tippecanoe is fine; let the run fail on its own terms instead."""
+    fake = tmp_path / "tippecanoe"
+    fake.write_text("#!/bin/sh\necho 'custom build' >&2\n")
+    fake.chmod(0o755)
+
+    _require_pmtiles_support(str(fake))  # must not raise
