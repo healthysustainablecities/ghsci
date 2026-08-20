@@ -951,16 +951,11 @@ def _densities_for_nodes(
     # London worker at 13.4 GB before it could finish collecting.
     #
     # Aggregating per block is EXACT, not an approximation, because a source's
-    # pairs never span two blocks: the whole-graph path chunks sources, and the
-    # tiled path puts each source in exactly one tile and one chunk (see
-    # iter_reachable_pair_blocks). So a source's distinct-cell set is complete
-    # within the block that carries it, and the mean below sees the same cells
-    # the single-relation group-by saw.
-    #
-    # The KDTree's data IS the node-indexed coordinate array the graph was built
-    # from, so the neighbourhood searches can stay local to a tile instead of
-    # scanning the whole city per source (see iter_reachable_pair_blocks).
-    node_coords = None if ctx.kdtree is None else ctx.kdtree.data
+    # pairs never span two blocks: the kernel fills a block source by source and
+    # rolls back a source whole rather than splitting it (see
+    # iter_reachable_pair_blocks). So a source's distinct-cell set
+    # is complete within the block that carries it, and the mean below sees the
+    # same cells the single-relation group-by saw.
     scratch.register(
         "_node_cell",
         pa.table(
@@ -972,7 +967,7 @@ def _densities_for_nodes(
     )
     out: dict[int, tuple[float, float]] = {}
     for sources_block, targets_block in iter_reachable_pair_blocks(
-        ctx.rx_graph, nodes, buffer_m, node_coords=node_coords
+        ctx.rx_graph, nodes, buffer_m
     ):
         scratch.register(
             "_reach",
