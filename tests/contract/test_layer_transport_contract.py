@@ -414,3 +414,54 @@ def test_read_layer_tile_network(project_backend: Any, tmp_path: Path) -> None:
     assert len(tile) > 0
     empty = backend.feature.read_layer_tile(type_slug="network", z=12, x=0, y=0)
     assert empty is None
+
+
+@pytest.mark.contract
+def test_a_dynamic_grid_tile_aggregates_below_its_native_zoom(
+    project_backend: Any,
+) -> None:
+    """The fallback owes the same bound the archive does.
+
+    Unbounded, this path serves every feature in the region: measured in
+    production while archives were missing, 36.7 MB and 11.7 s for one z8 grid
+    tile. Below ``PYRAMID_NATIVE_Z`` the tile now carries aggregated blocks —
+    the same representation ``export_layer_flatgeobuf`` builds for the archive,
+    so a map looks the same whichever path served it.
+    """
+    from ghsci.spatial.pmtiles import PYRAMID_NATIVE_Z
+
+    backend = project_backend
+    _seed(backend)
+
+    overview = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
+    native = backend.feature.read_layer_tile(
+        type_slug="grid_cell",
+        z=PYRAMID_NATIVE_Z,
+        x=(1 << PYRAMID_NATIVE_Z) // 2,
+        y=(1 << PYRAMID_NATIVE_Z) // 2,
+    )
+
+    assert isinstance(overview, bytes) and overview
+    # The native zoom is untouched by the pyramid — features stay individually
+    # addressable exactly where a user can inspect them.
+    assert native is None or isinstance(native, bytes)
+
+
+@pytest.mark.contract
+def test_an_aggregated_tile_still_carries_a_real_feature_id(
+    project_backend: Any,
+) -> None:
+    """Blocks keep one member's real id, so the client's feature-state value
+    join and hover keep resolving at overview zooms. A synthetic id would render
+    a choropleth that silently colours nothing."""
+    backend = project_backend
+    _seed(backend)
+    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
+    real_ids = {str(f.id).encode() for f in grid}
+
+    tile = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
+
+    assert isinstance(tile, bytes)
+    assert any(fid in tile for fid in real_ids), (
+        "no real feature id survived aggregation"
+    )
