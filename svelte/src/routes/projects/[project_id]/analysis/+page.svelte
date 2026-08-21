@@ -38,10 +38,8 @@
 	import { HeldFrame } from '$lib/async/heldFrame.svelte';
 	import { choroplethScale, fixedScaleFor, scaleNote } from '$lib/choropleth';
 	import AnalysisRail from '$lib/components/analysis/AnalysisRail.svelte';
-	import {
-		buildPickableMetrics,
-		finiteIndicatorValues
-	} from '$lib/components/analysis/indicatorModel';
+	import { buildPickableMetrics } from '$lib/components/analysis/indicatorModel';
+	import type { ValueColumns } from '$lib/api/valuesTransport';
 	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
 	import { buildAnalysisWorkflowView } from '$lib/components/analysis/workflowModel';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
@@ -552,7 +550,7 @@
 	type ResultFrame = {
 		item: IndicatorListItem;
 		grain: 'grid_cell';
-		valueById: Record<string, number>;
+		columns: ValueColumns;
 	};
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
 	const view = new HeldFrame<string, ResultFrame>();
@@ -700,10 +698,9 @@
 	const cityValue = $derived.by(() => {
 		const kpi = currentMetric?.kpi;
 		const data = cityValueQuery.data;
-		if (!kpi || !data || data.result_set_id !== kpi.item.result_set_id) return null;
-		const [value] = Object.values(data.values).filter(
-			(v): v is number => typeof v === 'number' && Number.isFinite(v)
-		);
+		if (!kpi || !data || data.resultSetId !== kpi.item.result_set_id) return null;
+		// A region result set holds exactly one row — the first finite entry.
+		const value = data.values.find((v) => Number.isFinite(v));
 		if (value === undefined) return null;
 		return {
 			value,
@@ -720,11 +717,11 @@
 	// committed frame, never in-flight query data.
 	$effect(() => {
 		const rsid = selection.selectedResultSetId;
-		const ready = !!selectedItem && valuesQuery.data?.result_set_id === rsid;
+		const ready = !!selectedItem && valuesQuery.data?.resultSetId === rsid;
 		view.sync(rsid, ready, () => ({
 			item: selectedItem!,
 			grain,
-			valueById: finiteIndicatorValues(valuesQuery.data!.values)
+			columns: valuesQuery.data!
 		}));
 	});
 
@@ -754,9 +751,18 @@
 	// [0.18, 43, 442, 2164, 7901, 18504]. Same class count; one more usable class,
 	// and the low end separates. It also un-spikes the distribution chart and starts
 	// the legend at the first value the map actually shows.
-	const values = $derived(
-		frame ? Object.values(frame.valueById).filter((v) => emptyBelow == null || v >= emptyBelow) : []
-	);
+	const values = $derived.by(() => {
+		if (!frame) return [];
+		// Finite entries only (NaN = no value in the columns transport), minus the
+		// empty floor — the same population the map paints.
+		const out: number[] = [];
+		const vs = frame.columns.values;
+		for (let i = 0; i < vs.length; i++) {
+			const v = vs[i];
+			if (Number.isFinite(v) && (emptyBelow == null || v >= emptyBelow)) out.push(v);
+		}
+		return out;
+	});
 	const paintedGrain = $derived<'grid_cell'>(frame?.grain ?? grain);
 	const paintedLabel = $derived(
 		(frame
@@ -981,7 +987,7 @@
 				<ResultsMap
 					projectId={projectStore.id}
 					{grainLayer}
-					valueById={frame?.valueById ?? {}}
+					columns={frame?.columns ?? null}
 					{scale}
 					grain={paintedGrain}
 					hideBelowValue={emptyBelow}

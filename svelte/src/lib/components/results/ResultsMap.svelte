@@ -27,7 +27,8 @@
 		resolveLayerStyle
 	} from '$lib/components/explore/layerCatalog';
 	import { ensurePmtilesProtocol } from '$lib/components/explore/pmtilesProtocol';
-	import { syncFeatureValues } from './featureValues';
+	import { applyFeatureValues, clearFeatureValues } from './featureValues';
+	import type { ValueColumns } from '$lib/api/valuesTransport';
 	import { choroplethOpacityExpr, type ValueRange } from './choroplethOpacity';
 	import { type ChoroplethScale } from '$lib/choropleth';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
@@ -41,7 +42,7 @@
 	let {
 		projectId,
 		grainLayer,
-		valueById,
+		columns,
 		scale,
 		grain,
 		hideBelowValue = null,
@@ -63,7 +64,9 @@
 		 *  URLs and zoom range. `null` before the manifest resolves; the surface
 		 *  simply doesn't mount until it arrives. */
 		grainLayer: LayerManifestEntry | null;
-		valueById: Record<string, number>;
+		/** The metric's values as canonical-order columns (ids + aligned Float64Array,
+		 *  NaN = no value), or `null` before the first metric loads. */
+		columns: ValueColumns | null;
 		scale: ChoroplethScale;
 		grain: 'grid_cell';
 		/** Hide zero-value cells (e.g. the population-density map hides empty cells:
@@ -107,7 +110,7 @@
 	} = $props();
 
 	// The metric's value per feature lives in feature-state under this key, attached
-	// by `syncFeatureValues` — never as a geometry property, so switching metric
+	// by `applyFeatureValues` — never as a geometry property, so switching metric
 	// never touches the tiles.
 	const ATTR = 'v';
 	const VALUE_REF = { kind: 'state', key: ATTR } as const;
@@ -132,10 +135,10 @@
 
 	// Join the metric's values onto the tiled geometry as feature-state. The tiles
 	// carry the feature uuid as their `id` property (promoted below), which is the
-	// same key `/values` returns — so the join needs no geometry in hand at all.
-	// Replaces a rebuild of the whole FeatureCollection + `setData()`, which made
-	// MapLibre re-tile every feature in the worker on each metric click even though
-	// the geometry was identical.
+	// same key the values columns carry — so the join needs no geometry in hand at
+	// all. Replaces a rebuild of the whole FeatureCollection + `setData()`, which
+	// made MapLibre re-tile every feature in the worker on each metric click even
+	// though the geometry was identical.
 	//
 	// Driven by the BOUND SOURCE, not by the map plus a poll for the id: svelte-maplibre-gl
 	// assigns `gridSource` once the source is really on the map and clears it on unmount, so
@@ -148,21 +151,38 @@
 	// report the same id + the same values, skip every write, and leave every cell with no
 	// value — which the opacity expression paints as fully transparent. Hiding and re-showing
 	// the surface did exactly that.
+	//
+	// Replacing a previous metric wipes the source layer's state wholesale instead
+	// of diffing per id (O(1) against ~200 ms at metro scale) — which also clears
+	// `hover`, so an active hover is re-set right after (one call).
 	let gridSource = $state<MlVectorTileSource | undefined>();
-	let applied: { source: unknown; values: Record<string, number> } = { source: null, values: {} };
-	$effect(() => {
-		const m = map;
-		const src = SRC;
-		const values = valueById;
-		const source = gridSource;
-		if (!m || !source) return;
-		syncFeatureValues(m, src, grain, applied.source === source ? applied.values : {}, values);
-		applied = { source, values };
+	let applied: { source: unknown; columns: ValueColumns | null } = {
+		source: null,
+		columns: null
+	};
+	function paintColumns(m: MlMap, source: unknown, next: ValueColumns | null) {
+		const samePainted = applied.source === source ? applied.columns : null;
+		if (samePainted === next) return;
+		if (samePainted !== null) {
+			clearFeatureValues(m, SRC, grain);
+			if (hoveredId != null) {
+				m.setFeatureState({ source: SRC, sourceLayer: grain, id: hoveredId }, { hover: true });
+			}
+		}
+		if (next) applyFeatureValues(m, SRC, grain, next.ids, next.values);
+		applied = { source, columns: next };
 		// State written before a source's first tiles land is replayed onto those tiles as
 		// they arrive — and that replay schedules NO render. Without this the values are
 		// right, the paint expression is right, and the surface still stays blank until
 		// something unrelated repaints the map: a pan, a resize, a hover.
 		m.triggerRepaint();
+	}
+	$effect(() => {
+		const m = map;
+		const next = columns;
+		const source = gridSource;
+		if (!m || !source) return;
+		paintColumns(m, source, next);
 	});
 
 	// A basemap switch usually diffs the style and keeps our source (and its state) intact —
@@ -175,11 +195,12 @@
 		const onStyleLoad = () => {
 			const source = m.getSource(SRC);
 			if (!source) {
-				applied = { source: null, values: {} };
+				applied = { source: null, columns: null };
 				return;
 			}
-			syncFeatureValues(m, SRC, grain, {}, valueById);
-			applied = { source, values: valueById };
+			// Fresh style ⇒ fresh (empty) state: apply without a wipe.
+			if (columns) applyFeatureValues(m, SRC, grain, columns.ids, columns.values);
+			applied = { source, columns };
 			m.triggerRepaint();
 		};
 		m.on('style.load', onStyleLoad);
@@ -193,8 +214,9 @@
 	// colour), which would flood the whole map one colour (e.g. yellow on Viridis)
 	// while values are still loading — and bake that stale colour into the layer.
 	// Gating here keeps the map on the basemap (+ loading overlay) until ready, then
-	// creates the layer with the correct, loaded scale.
-	const hasValues = $derived(Object.keys(valueById).length > 0);
+	// creates the layer with the correct, loaded scale. Finite entries, not ids:
+	// the columns carry every scope feature, NaN-filled where the metric is silent.
+	const hasValues = $derived((columns?.finiteCount ?? 0) > 0);
 
 	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
 

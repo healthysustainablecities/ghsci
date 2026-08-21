@@ -2,47 +2,55 @@
 //
 // The results surface ships geometry ONCE as immutable vector tiles and attaches
 // the selected metric's values per feature at runtime. Switching metric therefore
-// touches no geometry: no refetch, no re-parse, and no re-tiling in the worker —
-// which is what `setData()` on a rebuilt FeatureCollection used to cost on every
-// click.
+// touches no geometry: no refetch, no re-parse, and no re-tiling in the worker.
 //
-// MapLibre has no batch feature-state API, and doesn't need one: each call is an
-// object write into a source-scoped map that touches no tile, and the source
-// coalesces the accumulated changes once per frame. Tiles that load later (a pan,
-// a zoom) replay the whole accumulated state on arrival, so nothing has to be
-// re-applied as the viewport moves.
+// The values arrive as columns (canonical id order + aligned Float64Array, NaN =
+// no value; see $lib/api/valuesTransport). Applying them is ONE pass of
+// setFeatureState — measured at ~0.4 µs/feature (~80 ms for Rome's 203k cells).
+// Replacing a previous metric is a source-wide wipe first: MapLibre's
+// removeFeatureState with no id clears the source layer in O(1), against an
+// O(n) per-id removal diff (~200 ms) — at the price of also clearing `hover`,
+// which the caller re-sets (one call).
+//
+// Deliberately NOT chunked across frames: MapLibre re-applies the accumulated
+// state to every cached tile's buckets each dirty frame (`updatePaintArrays`),
+// so N slices cost N re-evaluations of everything already applied — measured
+// strictly worse (8 long tasks vs ≤1) than the single coalesce. The per-switch
+// floor is the one bucket rebuild, bounded by the tile policy's per-tile budget.
 import type { Map as MlMap } from 'maplibre-gl';
-
-/** feature id → the metric's value for that feature. */
-export type ValueMap = Record<string, number>;
 
 /** Only what this needs of the map, so it is testable against a recording fake. */
 type FeatureStateTarget = Pick<MlMap, 'setFeatureState' | 'removeFeatureState'>;
 
 /**
- * Move the painted values from `prev` to `next`, touching only what differs.
- *
- * The removal pass is the part that matters: a feature carrying a value from the
- * PREVIOUS metric, and absent from the next one, would otherwise keep it and paint
- * the old metric's colour inside the new map. MapLibre offers no source-layer-wide
- * removal of a single key — `removeFeatureState` rejects a key without an id, and
- * omitting the id wipes the whole source layer including `hover` — so the diff is
- * explicit.
+ * Paint `values[i]` onto feature `ids[i]` as feature-state `v`, skipping NaN
+ * (no value ⇒ no state ⇒ the opacity expression hides the feature).
  *
  * `sourceLayer` is the tile layer name for a vector source, `undefined` for GeoJSON.
  */
-export function syncFeatureValues(
+export function applyFeatureValues(
 	map: FeatureStateTarget,
 	source: string,
 	sourceLayer: string | undefined,
-	prev: ValueMap,
-	next: ValueMap
+	ids: readonly string[],
+	values: ArrayLike<number>
 ): void {
-	for (const id in next) {
-		if (prev[id] === next[id]) continue;
-		map.setFeatureState({ source, sourceLayer, id }, { v: next[id] });
+	const n = ids.length;
+	for (let i = 0; i < n; i++) {
+		const v = values[i];
+		// NaN !== NaN: the one self-inequal value, cheaper than Number.isNaN here.
+		if (v === v) map.setFeatureState({ source, sourceLayer, id: ids[i] }, { v });
 	}
-	for (const id in prev) {
-		if (next[id] === undefined) map.removeFeatureState({ source, sourceLayer, id }, 'v');
-	}
+}
+
+/**
+ * Clear ALL feature-state on the source layer — the previous metric's values
+ * and everything else, `hover` included; re-set hover after if one is active.
+ */
+export function clearFeatureValues(
+	map: FeatureStateTarget,
+	source: string,
+	sourceLayer: string | undefined
+): void {
+	map.removeFeatureState({ source, sourceLayer });
 }
