@@ -7,6 +7,11 @@ const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('$lib/api/client', () => ({
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
+// The values columns transport is a raw-fetch module (binary framing), not the
+// openapi client — mock it at the module seam and keep driving it from the same
+// Record fixtures via `wireGet`.
+const { fetchColumns } = vi.hoisted(() => ({ fetchColumns: vi.fn() }));
+vi.mock('$lib/api/valuesTransport', () => ({ fetchValueColumns: fetchColumns }));
 const { goto, replaceState } = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto, replaceState }));
 // A real, drivable address. This page reads `page.url.searchParams` for the
@@ -131,7 +136,7 @@ function wireGet(
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
 	const resultsReasonCodes = opts.resultsReasonCodes ?? [];
-	get.mockImplementation((path: string, init?: { params?: { path?: Record<string, string> } }) => {
+	get.mockImplementation((path: string, _init?: { params?: { path?: Record<string, string> } }) => {
 		if (path.endsWith('/layers')) {
 			return opts.layersError
 				? Promise.resolve({ data: undefined, error: { detail: 'boom' }, response: { status: 500 } })
@@ -196,23 +201,7 @@ function wireGet(
 				}));
 			return Promise.resolve({ data: { items: families }, error: undefined });
 		}
-		if (path.includes('/values')) {
-			// openapi-fetch passes the path TEMPLATE; the real id is in params.path.
-			const rsid = init?.params?.path?.result_set_id ?? '';
-			const valuesPromise = opts.valuesPromiseByRsid?.[rsid];
-			const valuesResponse = (values: Record<string, number>) => ({
-				data: {
-					result_set_id: rsid,
-					indicator_slug: 'x',
-					count: Object.keys(values).length,
-					values
-				},
-				error: undefined
-			});
-			if (valuesPromise) return valuesPromise.then(valuesResponse);
-			const values = opts.valuesByRsid?.[rsid] ?? opts.values ?? {};
-			return Promise.resolve(valuesResponse(values));
-		}
+		// The /values columns transport is mocked at the module seam below, not here.
 		// Run progress — the chain effect waits on a TERMINAL status here.
 		if (path === '/api/v1/runs/{run_id}/tasks') {
 			return Promise.resolve({ data: { items: [] }, error: undefined });
@@ -227,6 +216,27 @@ function wireGet(
 		if (path.includes('/region'))
 			return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
 		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	// The binary columns transport, driven by the same Record fixtures: id order is
+	// the server's canonical sorted-by-string order, values aligned, NaN-free here
+	// because the fixtures only carry finite numbers.
+	const toColumns = (rsid: string, record: Record<string, number>) => {
+		const ids = Object.keys(record).sort();
+		const values = Float64Array.from(ids, (id) => record[id]);
+		return {
+			resultSetId: rsid,
+			indicatorSlug: 'x',
+			grain: 'grid_cell',
+			ids,
+			values,
+			finiteCount: values.filter((v) => Number.isFinite(v)).length
+		};
+	};
+	fetchColumns.mockImplementation((_projectId: string, rsid: string) => {
+		const pending = opts.valuesPromiseByRsid?.[rsid];
+		if (pending) return pending.then((record) => toColumns(rsid, record));
+		return Promise.resolve(toColumns(rsid, opts.valuesByRsid?.[rsid] ?? opts.values ?? {}));
 	});
 }
 
