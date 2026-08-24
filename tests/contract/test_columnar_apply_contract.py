@@ -31,7 +31,7 @@ from ghsci.storage.errors import CycleDetectedError
 from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 from tests.contract.test_sample_point_loader_contract import (
     _make_grid_upstream,
     _make_network_upstream,
@@ -41,6 +41,7 @@ from tests.contract.test_sample_point_loader_contract import (
 
 
 def _run(
+    backend_kind: str,
     tmp_path: Path,
     sub: str,
     columnar: bool,
@@ -54,7 +55,7 @@ def _run(
     root = tmp_path / sub
     root.mkdir()
     project_id = ProjectId(_uuid4())
-    with duckdb_backend(root) as b:
+    with open_backend(backend_kind, root) as b:
         backend = b.open_project_backend(project_id)
         region_upstream = _make_region_upstream(backend)
         network_upstream = _make_network_upstream(backend, root)
@@ -136,9 +137,13 @@ def _ctx(root: Path, project_id: Any, source_id: Any, ftype_id: Any) -> Any:
     )
 
 
-def test_columnar_apply_matches_row_apply(tmp_path: Path) -> None:
-    row_rows, _row_digest, row_extra = _run(tmp_path, "rowpath", columnar=False)
-    col_rows, _col_digest, col_extra = _run(tmp_path, "colpath", columnar=True)
+def test_columnar_apply_matches_row_apply(backend_kind: str, tmp_path: Path) -> None:
+    row_rows, _row_digest, row_extra = _run(
+        backend_kind, tmp_path, "rowpath", columnar=False
+    )
+    col_rows, _col_digest, col_extra = _run(
+        backend_kind, tmp_path, "colpath", columnar=True
+    )
 
     assert len(row_rows) == len(col_rows) == 16
     by_ref_row = {r.source_record_ref: r for r in row_rows}
@@ -170,8 +175,10 @@ def test_columnar_apply_matches_row_apply(tmp_path: Path) -> None:
     assert len(row_map) == 16
 
 
-def test_columnar_identical_reapply_is_noop(tmp_path: Path) -> None:
-    rows, _digest, extra = _run(tmp_path, "noop", columnar=True, reapply=True)
+def test_columnar_identical_reapply_is_noop(backend_kind: str, tmp_path: Path) -> None:
+    rows, _digest, extra = _run(
+        backend_kind, tmp_path, "noop", columnar=True, reapply=True
+    )
     # sample_point is terminal and deliberately returns a compact applied
     # result; canonical ids and digest prove the no-op instead of reconstructing
     # one Python object per row.
@@ -181,9 +188,11 @@ def test_columnar_identical_reapply_is_noop(tmp_path: Path) -> None:
     assert len(rows) == 16
 
 
-def test_terminal_sample_points_skip_applied_row_reconstruction(tmp_path: Path) -> None:
+def test_terminal_sample_points_skip_applied_row_reconstruction(
+    backend_kind: str, tmp_path: Path
+) -> None:
     """Indicators consume canonical tables, so terminal rows stay in DuckDB."""
-    rows, _digest, extra = _run(tmp_path, "compact", columnar=True)
+    rows, _digest, extra = _run(backend_kind, tmp_path, "compact", columnar=True)
     assert len(rows) == 16
     assert extra["applied"] == {
         "features": [],
@@ -193,22 +202,25 @@ def test_terminal_sample_points_skip_applied_row_reconstruction(tmp_path: Path) 
 
 
 def test_feature_apply_streams_multiple_arrow_batches(
-    tmp_path: Path, monkeypatch: Any
+    backend_kind: str, tmp_path: Path, monkeypatch: Any
 ) -> None:
     """A batch boundary must not alter canonical rows or relationships."""
     from ghsci.storage.duckdb import columnar_apply
 
     monkeypatch.setattr(columnar_apply, "_ARROW_WRITE_BATCH_ROWS", 5)
-    rows, _digest, extra = _run(tmp_path, "streamed", columnar=True, reapply=True)
+    rows, _digest, extra = _run(
+        backend_kind, tmp_path, "streamed", columnar=True, reapply=True
+    )
     assert len(rows) == 16
     assert len(extra["rels"]) == 16
     assert extra["digest1"] == extra["digest2"]
 
 
 def test_columnar_changed_reapply_replaces_only_changed_identity(
-    tmp_path: Path,
+    backend_kind: str, tmp_path: Path
 ) -> None:
     rows, _digest, extra = _run(
+        backend_kind,
         tmp_path,
         "changed",
         columnar=True,
@@ -228,14 +240,16 @@ def test_columnar_changed_reapply_replaces_only_changed_identity(
     }
 
 
-def test_columnar_relationship_cycle_check_stays_set_based(tmp_path: Path) -> None:
+def test_columnar_relationship_cycle_check_stays_set_based(
+    backend_kind: str, tmp_path: Path
+) -> None:
     """The rare existing-parent fallback rejects a cycle without graph fetchall."""
     import numpy as np
     import shapely
 
     from ghsci.storage.ids import FeatureId, ProjectId
 
-    with duckdb_backend(tmp_path / "cycle") as b:
+    with open_backend(backend_kind, tmp_path / "cycle") as b:
         backend = b.open_project_backend(ProjectId(uuid4()))
         feature_type, source = _seed_sample_point_feature_type_and_source(backend)
         run_id = IngestionRunId(uuid4())

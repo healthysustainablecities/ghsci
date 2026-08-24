@@ -30,7 +30,7 @@ from ghsci.storage.duckdb import _shared
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 _NOW = datetime.now(UTC)
 _POINT_WKB = "01010000000000000000000000000000000000000000"
@@ -41,9 +41,11 @@ _N_FEATURES = 600
 
 
 @pytest.fixture
-def seeded_features(tmp_path: Path) -> Iterator[tuple[Any, list[str]]]:
+def seeded_features(
+    backend_kind: str, tmp_path: Path
+) -> Iterator[tuple[Any, list[str]]]:
     """A project backend plus the ids of ``_N_FEATURES`` current features."""
-    with duckdb_backend(tmp_path) as backend:
+    with open_backend(backend_kind, tmp_path) as backend:
         pb = backend.open_project_backend(ProjectId(uuid4()))
         ft = pb.feature_type.upsert_feature_type(
             type_slug="sample_point",

@@ -17,12 +17,12 @@ import pytest
 
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 
 @pytest.fixture
-def backend(tmp_path: Any) -> Iterator[Any]:
-    with duckdb_backend(tmp_path) as b:
+def backend(backend_kind: str, tmp_path: Any) -> Iterator[Any]:
+    with open_backend(backend_kind, tmp_path) as b:
         yield b
 
 

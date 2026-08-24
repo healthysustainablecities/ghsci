@@ -42,7 +42,7 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from ghsci.workflow.engine import WorkflowExecutionEngine
 from ghsci.workflow.registry import build_default_registry
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 pytestmark = pytest.mark.contract
 
@@ -74,12 +74,12 @@ def started() -> list[str]:
 
 
 @pytest.fixture
-def app(tmp_path: Path, started: list[str]) -> Iterator[FastAPI]:
-    # A real DuckDB global tier as well as the control plane: the route reads
-    # project identity and the draft from the former and plans against the
-    # latter, and faking either would hide the foreign key between them.
-    with duckdb_backend(tmp_path / "duck") as duck:
-        yield from _app(tmp_path, started, duck)
+def app(backend_kind: str, tmp_path: Path, started: list[str]) -> Iterator[FastAPI]:
+    # A real global tier as well as the control plane: the route reads project
+    # identity and the draft from the former and plans against the latter, and
+    # faking either would hide the foreign key between them.
+    with open_backend(backend_kind, tmp_path / "backend") as backend:
+        yield from _app(tmp_path, started, backend)
 
 
 def _app(tmp_path: Path, started: list[str], duck: Any) -> Iterator[FastAPI]:

@@ -35,7 +35,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ValueType  # noqa: F401
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 _NOW = datetime.now(UTC)
 # WKB(1 1) — a simple POINT(0 0); good enough for relationship contracts.
@@ -52,8 +52,8 @@ _BOX_WKB = (
 
 
 @pytest.fixture
-def project_backend(tmp_path: Path) -> Iterator[Any]:
-    with duckdb_backend(tmp_path) as b:
+def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
+    with open_backend(backend_kind, tmp_path) as b:
         yield b.open_project_backend(ProjectId(uuid4()))
 
 

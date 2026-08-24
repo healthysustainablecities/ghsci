@@ -28,7 +28,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 # A VALID unit-square polygon in EPSG:4326 — POLYGON((0 0,1 0,1 1,0 1,0 0)).
 # (The shared fixture constant elsewhere is a self-crossing ring that
@@ -38,8 +38,8 @@ _POLY_WKB_HEX = "010300000001000000050000000000000000000000000000000000000000000
 
 
 @pytest.fixture
-def project_backend(tmp_path: Path) -> Iterator[Any]:
-    with duckdb_backend(tmp_path) as b:
+def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
+    with open_backend(backend_kind, tmp_path) as b:
         yield b.open_project_backend(ProjectId(uuid4()))
 
 
