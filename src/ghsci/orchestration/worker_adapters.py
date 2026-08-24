@@ -22,7 +22,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ghsci.orchestration import worker_ipc
 from ghsci.orchestration.worker_ipc import (
@@ -322,6 +322,16 @@ class WorkerEventBus:
 
     def clear_cancellation(self, run_id: RunId | None = None) -> None:
         return None
+
+
+if TYPE_CHECKING:  # pragma: no cover - conformance is checked, never executed
+    from ghsci.orchestration.events import OrchestratorBus
+
+    # This stand-in publishes and answers cancellation but never subscribes, which
+    # is precisely why the bus is three ports rather than one: a single fat
+    # interface could not describe it, and the substitution survived only under a
+    # `# type: ignore[arg-type]` at its call site.
+    _worker_bus: OrchestratorBus = WorkerEventBus()
 
 
 __all__ = ["WorkerEventBus", "WorkerGlobalBackend", "stream_emitter"]

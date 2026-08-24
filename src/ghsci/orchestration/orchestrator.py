@@ -59,7 +59,7 @@ from ghsci.orchestration.dag import (
     build_apply_dag,
 )
 from ghsci.orchestration.events import (
-    OrchestrationEventBus,
+    OrchestratorBus,
     publish_run_status,
     publish_task_transition,
 )
@@ -132,7 +132,7 @@ class Orchestrator:
         network_mode: str | None = None,
         created_by: str = "api",
         trace_context: str | None = None,
-        event_bus: OrchestrationEventBus | None = None,
+        event_bus: OrchestratorBus | None = None,
         lineage_emitter: LineageEmitter | None = None,
         cleanup_paths_on_terminal: list[Path] | None = None,
         force_refresh: bool = False,

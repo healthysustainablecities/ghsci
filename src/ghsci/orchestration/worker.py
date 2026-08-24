@@ -373,7 +373,7 @@ def main() -> int:
             trace_context=job.trace_context,
             # WorkerEventBus is a duck-typed stand-in (publish no-op; is_cancelled
             # reads the SIGTERM flag) — see worker_adapters.
-            event_bus=bus,  # type: ignore[arg-type]
+            event_bus=bus,
             lineage_emitter=build_lineage_emitter(deployment, strict=False),
             cleanup_paths_on_terminal=[Path(p) for p in job.staged_paths],
             completed_task_keys=set(job.completed_task_keys),
