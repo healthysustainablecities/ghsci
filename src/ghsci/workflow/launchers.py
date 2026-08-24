@@ -108,9 +108,10 @@ def make_launcher(
             phase=request.phase,
         )
 
-        from ghsci.api.run_launcher import launch_run
-
-        orch, handle, _ = launch_run(
+        # Through the context's launcher rather than calling `launch_run`
+        # directly: this is the one place a run is started, so it is the one place
+        # an edition that runs applies on a worker pool has to substitute.
+        orch, handle, _ = context.launcher().launch(
             context=context,
             backend=backend,
             run_row=None,
