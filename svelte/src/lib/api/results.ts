@@ -26,7 +26,6 @@ export function resultValuesQuery(projectId: () => string, resultSetId: () => st
 		// a metric after a short detour refetches it. Bounded rather than Infinity —
 		// a session accumulates one entry per metric viewed.
 		gcTime: 60 * 60_000,
-		queryFn: (): Promise<ValueColumns> =>
-			fetchValueColumns(projectId(), resultSetId() as string)
+		queryFn: (): Promise<ValueColumns> => fetchValueColumns(projectId(), resultSetId() as string)
 	}));
 }

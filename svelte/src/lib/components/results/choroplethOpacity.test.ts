@@ -6,7 +6,11 @@ import { choroplethOpacityExpr, type OpacityOptions } from './choroplethOpacity'
 // shape: the bug this guards against was semantic (a null value read as zero), and
 // a structural assertion would have happily passed.
 function opacityOf(state: Record<string, unknown>, options: Partial<OpacityOptions> = {}) {
-	const expr = choroplethOpacityExpr({ attr: { kind: 'state', key: 'v' }, range: null, ...options });
+	const expr = choroplethOpacityExpr({
+		attr: { kind: 'state', key: 'v' },
+		range: null,
+		...options
+	});
 	const parsed = createExpression(expr);
 	if (parsed.result === 'error') throw new Error(parsed.value.map((e) => e.message).join('; '));
 	return parsed.value.evaluate({ zoom: 12 }, { type: 'Polygon', properties: {} }, state);
@@ -29,7 +33,9 @@ function bakedOpacityOf(
 
 describe('choroplethOpacityExpr', () => {
 	it('parses as a valid MapLibre expression', () => {
-		const parsed = createExpression(choroplethOpacityExpr({ attr: { kind: 'state', key: 'v' }, range: null }));
+		const parsed = createExpression(
+			choroplethOpacityExpr({ attr: { kind: 'state', key: 'v' }, range: null })
+		);
 		expect(parsed.result).toBe('success');
 	});
 

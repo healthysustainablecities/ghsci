@@ -311,7 +311,13 @@
 		})
 	);
 	const outlineOpacity = $derived(
-		choroplethOpacityExpr({ attr: VALUE_REF, range: mapRange, dim, base: 1, hideBelow: hideBelowValue })
+		choroplethOpacityExpr({
+			attr: VALUE_REF,
+			range: mapRange,
+			dim,
+			base: 1,
+			hideBelow: hideBelowValue
+		})
 	);
 
 	const fillBase = $derived(
