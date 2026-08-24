@@ -99,6 +99,7 @@ from ghsci.api.routes.templates import router as templates_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
+from ghsci.api.run_launcher import LocalRunLauncher, build_run_launcher
 from ghsci.api.usage_sweep import SweepState, sweep_forever
 from ghsci.auth.activation import check_startup_invariants, check_store_marker
 from ghsci.auth.deployment_security import validate_auth_deployment
@@ -309,6 +310,12 @@ def create_app(
     # deployment / apply_in_subprocess off). Replaces the bare
     # ``app.state.workers`` dict + per-route drop closures.
     app.state.worker_supervisor = WorkerSupervisor()
+    # How a prepared run gets started (ADR 0007 P0 seam 3). Local subprocesses is
+    # the default for the same reason the in-memory lineage emitter below is: a
+    # bare `create_app` has no deployment to read a choice from, and the choice
+    # that needs no external service is the right one to assume.
+    # `create_app_from_deployment` overwrites this from `queue.backend`.
+    app.state.run_launcher = LocalRunLauncher()
 
     # Default emitter: in-memory (test-friendly, zero filesystem
     # I/O). create_app_from_deployment overwrites with a
@@ -932,6 +939,11 @@ def create_app_from_deployment(
     # lineage must never stop an apply). Selection lives in
     # orchestration.lineage.build_lineage_emitter.
     app.state.lineage_emitter = build_lineage_emitter(deployment, strict=True)
+    # Resolved at startup, not at first launch: a deployment configured for a
+    # launcher that never registered should refuse to start rather than accept an
+    # apply and fail once someone is waiting on it. Same reasoning as the strict
+    # lineage emitter above.
+    app.state.run_launcher = build_run_launcher(deployment.queue.backend)
 
     # ---- Server-owned workflow (ADR 0003) -------------------------------
     #

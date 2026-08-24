@@ -69,6 +69,47 @@ def _drop_retired(section: str, data: Any) -> Any:
     return {key: value for key, value in data.items() if key not in present}
 
 
+class ConnectionPoolSettings(BaseModel):
+    """Connection-pool sizing for a server-backed storage adapter.
+
+    Defaults are deliberately small. A pool is a *ceiling on concurrent server
+    connections*, and the failure it prevents — exhausting the database's own
+    ``max_connections`` across every replica — is far worse than queueing briefly
+    inside one process. Raising ``max_size`` is a decision to be taken against a
+    known server limit, so the default must not quietly consume it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    min_size: int = Field(default=1, ge=0)
+    """Connections opened eagerly and kept. Non-zero avoids paying connection
+    setup on the first request after an idle period."""
+    max_size: int = Field(default=10, ge=1)
+    """Ceiling on concurrent connections from this process."""
+    timeout_s: float = Field(default=30.0, gt=0)
+    """How long a caller waits for a free connection before failing.
+
+    Bounded rather than infinite on purpose: an unbounded wait turns pool
+    exhaustion into a hang that looks like a slow database, which is the harder
+    of the two to diagnose."""
+
+
+class QueueSettings(BaseModel):
+    """Where analysis runs are executed.
+
+    ``local`` starts them as crash-isolated subprocesses of this process — the
+    single-machine edition, and the only value this package implements. Another
+    edition registers its own name (ADR 0007 P0 seam 3, ``RunLauncher``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    backend: str = "local"
+    """Run-launcher name. Not a ``Literal``, for the same reason
+    ``storage.backend`` is not: the selectable set differs by edition, and a
+    closed type here could only be correct by naming another edition's launcher."""
+
+
 class StorageSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -80,6 +121,19 @@ class StorageSettings(BaseModel):
     be correct by naming an adapter this package must not know about (ADR 0007).
     An unknown name fails at ``open_global_backend`` — i.e. at startup, with the
     registered names listed — rather than being silently accepted."""
+    dsn: str | None = None
+    """Connection string for a server-backed adapter; ``None`` for an embedded one.
+
+    Separate from ``data_dir`` because they answer different questions and only
+    one of them applies at a time: an embedded backend has a path and no server, a
+    server-backed one has a server and no path. Kept a plain string rather than a
+    parsed URL type so a driver-specific DSN passes through untouched — and never
+    logged, because it carries a password."""
+    pool: ConnectionPoolSettings = Field(
+        default_factory=lambda: ConnectionPoolSettings()
+    )
+    """Sizing for a server-backed adapter's connection pool. Inert for an embedded
+    backend, which has no pool to size."""
     data_dir: Path = Path("data")
     global_db_path: Path = Path("data/global.duckdb")
     project_db_dir: Path = Path("data/projects")
@@ -861,7 +915,20 @@ class DeploymentConfig(BaseSettings):
         extra="forbid",
     )
 
+    edition: str = "community"
+    """Which build this process is. Selects the composition, nothing else.
+
+    The single-machine build is ``community`` and must stay the default: an
+    install that sets no environment at all gets the edition that needs no
+    external services. Another edition sets its own name, and the composition root
+    is the only thing that reads this — no branch on it belongs in a route, a
+    repository, or an indicator (ADR 0007).
+
+    A plain string rather than a ``Literal`` so this package does not have to name
+    an edition it does not contain."""
+
     storage: StorageSettings = Field(default_factory=StorageSettings)
+    queue: QueueSettings = Field(default_factory=QueueSettings)
     executor: ExecutorSettings = Field(default_factory=ExecutorSettings)
     server: ServerSettings = Field(default_factory=ServerSettings)
     cors: CorsSettings = Field(default_factory=CorsSettings)
