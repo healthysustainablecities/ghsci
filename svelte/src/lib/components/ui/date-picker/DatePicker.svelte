@@ -48,26 +48,51 @@
 		}
 	}
 
+	const FORMAT = new Intl.DateTimeFormat(undefined, {
+		day: '2-digit',
+		month: '2-digit',
+		year: 'numeric'
+	});
+
+	// The field order and separators THIS locale's formatter actually emits —
+	// `mm/dd/yyyy` in en-US, `dd/mm/yyyy` in it-IT, `yyyy/mm/dd` in ja-JP. Derived
+	// from `FORMAT` rather than restated, because displaying the locale's order
+	// while parsing a hardcoded dd/mm is how re-typing the date the field itself
+	// had just rendered (`03/05/2026` for 5 March, en-US) silently committed
+	// 3 May — two months off, no error, on the date the whole analysis keys off.
+	const PARTS = FORMAT.formatToParts(new Date(2000, 0, 2));
+	const FIELD_ORDER = PARTS.filter(
+		(p) => p.type === 'day' || p.type === 'month' || p.type === 'year'
+	)
+		.map((p) => p.type[0])
+		.join('');
+	const PLACEHOLDER = PARTS.map((p) =>
+		p.type === 'literal' ? p.value : p.type === 'year' ? 'yyyy' : p.type[0].repeat(2)
+	).join('');
+
 	function formatDate(date: DateValue | undefined): string {
 		if (!date) return '';
-		return new Intl.DateTimeFormat(undefined, {
-			day: '2-digit',
-			month: '2-digit',
-			year: 'numeric'
-		}).format(date.toDate(getLocalTimeZone()));
+		return FORMAT.format(date.toDate(getLocalTimeZone()));
 	}
 
 	function parseText(raw: string): string | null {
 		const trimmed = raw.trim();
 		if (!trimmed) return '';
-		const compact = trimmed.replace(/[./\-\s]/g, '');
-		if (/^\d{8}$/.test(compact)) {
-			if (/^\d{4}/.test(trimmed)) return compact;
-			return `${compact.slice(4, 8)}${compact.slice(2, 4)}${compact.slice(0, 2)}`;
-		}
 		const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
 		if (iso) return `${iso[1]}${iso[2]}${iso[3]}`;
-		return null;
+		const compact = trimmed.replace(/[./\-\s]/g, '');
+		if (!/^\d{8}$/.test(compact)) return null;
+		// Four leading digits can only be a year in any locale, so the stored
+		// `yyyymmdd` stays pasteable whatever order `FIELD_ORDER` holds.
+		if (/^\d{4}/.test(trimmed)) return compact;
+		const fields: Record<string, string> = {};
+		let at = 0;
+		for (const field of FIELD_ORDER) {
+			const width = field === 'y' ? 4 : 2;
+			fields[field] = compact.slice(at, at + width);
+			at += width;
+		}
+		return `${fields.y}${fields.m}${fields.d}`;
 	}
 
 	function commit(next: string): void {
@@ -108,7 +133,7 @@
 			{id}
 			type="text"
 			value={text}
-			placeholder="dd/mm/yyyy"
+			placeholder={PLACEHOLDER}
 			{disabled}
 			aria-invalid={ariaInvalid}
 			class="pr-9"
@@ -164,7 +189,12 @@
 						<Calendar.Grid class="w-full border-collapse space-y-1">
 							<Calendar.GridHead>
 								<Calendar.GridRow class="flex">
-									{#each weekdays as weekday (weekday)}
+									<!-- Keyed by INDEX: narrow weekday names are not unique
+										 (en-US `M T W T F S S`, it-IT `L M M G V S D`), and a
+										 duplicate key throws `each_key_duplicate` from inside the
+										 popover content — which mounted nothing and left the
+										 calendar button looking like a dead no-op. -->
+									{#each weekdays as weekday, dayIndex (dayIndex)}
 										<Calendar.HeadCell
 											class="text-muted-foreground flex size-8 items-center justify-center rounded-md text-[0.75rem] font-normal"
 										>
