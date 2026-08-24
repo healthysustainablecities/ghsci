@@ -15,7 +15,9 @@ Two entry points:
 from __future__ import annotations
 
 import asyncio
+import importlib
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -610,7 +612,58 @@ def create_app(
     return app
 
 
-def create_app_from_deployment(
+_EDITION_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _load_edition_overlay(edition: str) -> None:
+    """Import and register the overlay this edition needs, if it has one.
+
+    ADR 0007 P0 seam 7. The community edition returns immediately and imports
+    nothing — the default install must not probe for packages it will never have.
+
+    An overlay is found by CONVENTION: edition ``x`` lives in module ``ghsci_x``
+    and exposes ``register_edition()``, which registers its storage backend and
+    run launcher under the names its config then selects. Convention rather than
+    an ``entry_points`` scan, for the reason the storage registry gives: discovery
+    would load adapters nobody asked for and make "what am I running" a question
+    about the installed environment.
+
+    The name is validated and prefixed rather than used as a module path. Importing
+    a module named by configuration is code execution chosen by configuration, and
+    an unconstrained name would let any installed module be imported by editing an
+    environment variable; ``ghsci_`` bounds that to a deliberate namespace.
+
+    Every failure is raised at startup with the name that was tried. An edition
+    whose overlay is missing must refuse to boot: continuing would silently fall
+    back to community behaviour, which for a hosted edition means serving
+    unscoped, unauthenticated data from a single-user code path.
+    """
+    if edition == "community":
+        return
+    if not _EDITION_NAME.fullmatch(edition):
+        raise ValueError(
+            f"invalid edition {edition!r}: expected a lowercase identifier "
+            "(letters, digits, underscore), which names the overlay package "
+            "`ghsci_<edition>`"
+        )
+    module_name = f"ghsci_{edition}"
+    try:
+        module = importlib.import_module(module_name)
+    except ModuleNotFoundError as exc:
+        raise ValueError(
+            f"edition {edition!r} requires the {module_name!r} package, which is "
+            "not installed"
+        ) from exc
+    register = getattr(module, "register_edition", None)
+    if not callable(register):
+        raise ValueError(
+            f"{module_name!r} does not expose a callable `register_edition()`, so "
+            f"edition {edition!r} cannot register its adapters"
+        )
+    register()
+
+
+def build_app(
     deployment: DeploymentConfig | None = None,
     *,
     cors: CorsSettings | None = None,
@@ -621,9 +674,14 @@ def create_app_from_deployment(
     backend; default ``duckdb`` opens the global DuckDB file under
     ``DeploymentConfig.storage.global_db_path`` and applies the v1
     migrations on construction.
+
+    The edition overlay loads FIRST, because registration has to precede
+    selection: ``storage.backend`` and ``queue.backend`` are resolved below, and
+    an adapter that has not registered by then does not exist yet.
     """
 
     deployment = deployment or DeploymentConfig()
+    _load_edition_overlay(deployment.edition)
     # Configure structured logging at the composition root, before anything else,
     # so even the startup validation below emits correlated records.
     configure_logging(deployment)
@@ -1344,3 +1402,11 @@ def create_app_from_deployment(
             )
 
     return app
+
+
+# The deployed entry point (`deploy/systemd/ghsci-api.service`,
+# `uvicorn ghsci.api:create_app_from_deployment --factory`) and every existing
+# caller name this symbol. Kept as an alias of `build_app` rather than renamed, so
+# the overlay hook reaches production without a deploy change — a rename would
+# have left the running server on a code path that never loads an edition.
+create_app_from_deployment = build_app
