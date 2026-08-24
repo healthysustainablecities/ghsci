@@ -1,6 +1,6 @@
 """Tier 3 — IngestionRunRepository + IngestionQuarantineRepository.
 
-Parametrized over ``[memory, duckdb]``. The idempotency-key uniqueness
+Parametrized over the registered storage backends. The idempotency-key uniqueness
 guard (per ``06_CANONICAL_DATA_MODEL.md`` "Ingestion idempotency") is
 the architectural invariant under test: at most one row with a given
 ``idempotency_key`` in ``status IN ('running', 'succeeded')``.

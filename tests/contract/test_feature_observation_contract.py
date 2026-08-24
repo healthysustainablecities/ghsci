@@ -1,6 +1,6 @@
 """Tier 3 — Feature + Observation current-row uniqueness invariants.
 
-Parametrized over ``[memory, duckdb]``. The architectural invariants
+Parametrized over the registered storage backends. The architectural invariants
 under test:
 
 * ``curated.feature``: exactly one row with ``is_current = true`` per
