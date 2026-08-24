@@ -1131,7 +1131,7 @@ def test_gtfs_rejects_entry_with_omitted_representative_date(
         resolve_apply_args(cfg, pb)
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_gtfs_loader_source_fingerprint_rejects_symlink(tmp_path: Path) -> None:
     """Round-2 I1: GtfsLoader.source_fingerprint refuses to follow
     a symlink. A symlink in feed_paths could be swapped to point at
@@ -1148,7 +1148,7 @@ def test_gtfs_loader_source_fingerprint_rejects_symlink(tmp_path: Path) -> None:
         GtfsLoader.source_fingerprint({"feed_paths": [str(link)]})
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_gtfs_loader_source_fingerprint_changes_when_bytes_change(
     tmp_path: Path,
 ) -> None:
