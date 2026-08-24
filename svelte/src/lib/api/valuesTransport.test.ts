@@ -37,7 +37,10 @@ describe('decodeUuidList', () => {
 	it('formats 16-byte groups as canonical lowercase uuids', () => {
 		const uuid = '00003cab-4110-5a2b-b1fd-0b92fdb4626c';
 		const bytes = Uint8Array.from(
-			uuid.replaceAll('-', '').match(/../g)!.map((h) => parseInt(h, 16))
+			uuid
+				.replaceAll('-', '')
+				.match(/../g)!
+				.map((h) => parseInt(h, 16))
 		);
 		const two = new Uint8Array(32);
 		two.set(bytes, 0);
