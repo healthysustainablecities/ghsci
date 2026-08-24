@@ -145,9 +145,24 @@ server-side execution means the API process no longer loads the extension, the l
 becomes unnecessary; neither source states whether a Quack client must load spatial
 locally, so this is unverified and is the question to answer before adopting it.
 
-Quack nonetheless does not satisfy *this* decision: the server edition needs
-multi-tenancy, row-level isolation, pooling and managed backup/DR, not only
-multi-process access. It is a concurrency answer to a product question.
+Quack nonetheless does not satisfy *this* decision — but the reason has to be
+stated carefully, because ADR 0008 narrowed the near-term target to a single
+managed server and in doing so removed the obvious one.
+
+For the **destination** — a hosted, multi-tenant service — Quack is a concurrency
+answer to a product question: that edition needs tenant isolation, pooling and
+managed backup/DR, none of which follow from multi-process access to one database.
+
+For the **managed server alone**, that argument does not hold. What is wanted
+there is exactly what Quack claims to provide, and ADR 0008 says as much: not
+multi-tenancy, but the removal of the single-writer ceiling. So the decision to
+adopt Postgres for the managed server rests on it being the same engine the hosted
+edition will need — one adapter, built once, rather than a DuckDB-Quack step that
+would be replaced. That is a real reason and a weaker one than "Quack cannot do
+it", and it should not be quoted as the latter.
+
+If the hosted edition is ever abandoned, this alternative deserves to be reopened
+rather than treated as settled.
 
 Where it stays live is the **individual** edition — and that evaluation carries a
 cost this ADR should name. v2.0 ships **storage format version 2.0.0** plus

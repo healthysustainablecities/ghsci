@@ -1,12 +1,18 @@
 """The server edition overlay loads for real (ADR 0007 P0 seam 7; ADR 0008).
 
 `test_edition_overlay_hook.py` exercises the hook against `sys.modules` stubs.
-This one uses the actual installed package, so a packaging mistake — the overlay
-not shipped, or not importable under its conventional name — fails here rather
-than at a deployment's first boot.
+This one uses the real package under its conventional name.
+
+It does NOT, on its own, prove the overlay ships. The editable install is a plain
+`.pth` pointing at `src/`, and `pytest.ini` sets `pythonpath = src`, so ANY
+directory under `src/` imports whether or not a wheel would contain it — an
+earlier version of this docstring claimed otherwise and was wrong.
+`test_the_overlay_is_actually_packaged` below is the check that holds.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 import pytest
 
@@ -41,3 +47,46 @@ def test_the_overlay_registers_nothing_yet_and_that_is_deliberate() -> None:
 def test_the_edition_is_selectable_by_configuration() -> None:
     deployment = DeploymentConfig.model_validate({"edition": "server"})
     assert deployment.edition == "server"
+
+
+def test_the_overlay_is_actually_packaged() -> None:
+    """The overlay must be in a built wheel, not merely importable from a source
+    checkout.
+
+    `pyproject.toml` discovers packages with `include = ["ghsci*"]`, which happens
+    to match `ghsci_server` — happens to, because nothing said so on purpose. If a
+    future narrowing of that glob dropped the overlay, every test here would still
+    pass (they import through the source path) and `GHSCI_EDITION=server` would
+    fail only on a deployed install.
+    """
+    from setuptools import find_packages
+
+    top_level = {
+        p.split(".")[0] for p in find_packages(where="src", include=["ghsci*"])
+    }
+
+    assert "ghsci_server" in top_level
+
+
+def test_the_server_edition_boots_through_the_public_entry_point(tmp_path: Any) -> None:
+    """End to end, not just the private hook: `build_app` with
+    `edition=server` must produce a working app wired to the community adapters,
+    since the overlay has registered nothing to replace them."""
+    from ghsci.api import build_app
+
+    app = build_app(
+        DeploymentConfig.model_validate(
+            {
+                "edition": "server",
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "g.duckdb"),
+                    "project_db_dir": str(tmp_path / "p"),
+                    "uploads_dir": str(tmp_path / "u"),
+                },
+            }
+        )
+    )
+
+    assert type(app.state.run_launcher).__name__ == "LocalRunLauncher"
+    assert type(app.state.backend).__name__ == "DuckdbBackend"
