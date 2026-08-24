@@ -30,9 +30,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
 
-from ghsci.orchestration.events import publish_run_status
+from ghsci.orchestration.events import OrchestratorBus, publish_run_status
 from ghsci.storage.ids import RunId
 from ghsci.storage.interfaces.backend import OrchestrationProgressBackend
 from ghsci.storage.interfaces.incident import FailureEnvelope
@@ -44,7 +43,7 @@ _log = logging.getLogger("ghsci.orchestration.run_finalize")
 def finalize_run(
     *,
     run_repo: RunProgressWriter,
-    bus: Any | None,
+    bus: OrchestratorBus | None,
     run_id: RunId,
     status: RunStatus,
     error: str | None,
