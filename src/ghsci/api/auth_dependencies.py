@@ -36,6 +36,7 @@ from ghsci.auth.passwords import PasswordService
 from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
 from ghsci.auth.sessions import SessionService, utcnow
 from ghsci.auth.totp import TotpService
+from ghsci.principal import set_request_principal
 from ghsci.settings.deployment import AuthSettings
 from ghsci.storage.interfaces.identity import AuthSession, AuthUser
 from ghsci.storage.sqlite.auth_store import AuthStore
@@ -125,6 +126,12 @@ def _resolve_identity(request: Request, runtime: AuthRuntime) -> Identity | None
     # Stash so the project loaders (api/dependencies.py) can enforce ownership
     # without re-resolving the session on every project-scoped request.
     request.state.identity = identity
+    # And bind the same id where code with no `Request` can reach it: a storage
+    # adapter scoping a transaction to a tenant runs far below anything that has
+    # seen HTTP (ADR 0007 P0 seam 5). Bound HERE because this is the one funnel
+    # every session dependency passes through — binding it in each of them would
+    # be five chances for one route to be scoped by nobody.
+    set_request_principal(str(user.id))
     return identity
 
 
