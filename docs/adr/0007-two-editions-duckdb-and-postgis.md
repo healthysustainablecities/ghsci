@@ -46,7 +46,7 @@ unreachable in production until the final PR relaxes the guard in
 `StorageManager.open_global_backend`, so incomplete adapter code on `main` is inert
 by construction rather than by discipline.
 
-Three invariants, binding on every future PR:
+Five invariants, binding on every future PR:
 
 1. **Results are identical across editions.** Same project, same config, same
    inputs, same indicator values. Numeric parity is a **release gate**, not a smoke
@@ -68,6 +68,46 @@ Three invariants, binding on every future PR:
    would bloat the database, complicate backup, lose to `exactextract` on the one
    operation performed, and — decisively — create a capability the individual
    edition could never follow.
+
+4. **The ports are not frozen. When a port shape forces the server edition to be
+   slow, change the port — for both adapters.** The 24 Protocols were designed
+   against DuckDB and some encode its shape in their signatures, not merely in
+   their implementations. `list_values_for_set` returns
+   `dict[FeatureId, float | None]`, which *forces* materialising every row into a
+   Python dict; `_reporting_order_memoized` sorts UUIDs and hashes them in Python,
+   which on Postgres is one query. An adapter cannot be fast inside a signature
+   that mandates slowness.
+
+   The reflex under deadline is to work around the signature inside the adapter and
+   ship it, at which point the ceiling is permanent and invisible. The correct move
+   is to widen the port and let DuckDB implement the new shape too, even if less
+   efficiently there — it is the smaller deployment, and the contract suite proves
+   the change kept both correct.
+
+   **Corollary — the anti-mirroring list.** These exist because DuckDB lacks
+   something Postgres has. Porting them would be crippling in the literal sense,
+   and none may appear in a Postgres adapter:
+
+   | DuckDB workaround | Postgres must use |
+   | --- | --- |
+   | `storage/_fk.py` — app-level foreign-key checks | real `FOREIGN KEY` constraints |
+   | `storage/_closure_read.py` — closure recompute-on-read | recursive CTEs / a maintained closure |
+   | Python-side canonical ordering + digest | `ORDER BY` and hashing in SQL |
+   | full-dict materialisation of a result set | a server-side cursor or SQL-side join |
+   | `bulk_insert_arrow` | binary `COPY` |
+   | `_GLOBAL_LOCK`, file leases, lock-avoidance caches | MVCC |
+
+5. **Each edition carries its own performance certification.** Invariant 1 proves
+   the editions compute the same numbers and says nothing about what they cost —
+   on its own it would let the server edition run an order of magnitude slower than
+   it should and call that a pass. Crippling by mirroring is therefore invisible to
+   every correctness gate in this repository, and a rule that cannot fail a gate is
+   a preference, not an invariant.
+
+   `make test-perf-certify` already asserts class speedups against a committed
+   baseline. The server edition gets its own baseline and its own certification run
+   in the edition matrix; a change that makes it behave like the DuckDB edition
+   fails there, loudly, in the PR that causes it rather than a year later.
 
 **Feature divergence is allowed only by explicit listing.** Some capabilities are
 inherently server-only (multi-tenancy, per-tier quotas, org-level sharing). That
@@ -145,11 +185,19 @@ twelve files.
 - **ADR 0005's operating envelope** (5–20 users, 2–3 simultaneous applies, a project
   unreadable for ~15 minutes mid-apply) describes the **individual** edition from
   here on. It is not a statement about the server edition.
+- **The perf gate is a P0/P1 deliverable, not a nicety.** Until the server edition
+  has a certification baseline, invariant 5 is unenforceable and invariant 4 has no
+  detector — the two together are what keep the ports honest, and neither works
+  alone.
 - This is a multi-month programme (v2 §7), not a configuration change.
 
 ## Revisit conditions
 
 - The explicit server-only feature list stops being short.
+- A port change demanded by invariant 4 would make the DuckDB edition
+  unacceptably slow. That is the first real evidence that one set of ports cannot
+  serve both, and it invalidates the premise of this ADR rather than being a
+  detail to absorb.
 - Numeric parity cannot be met, or can only be met by constraining the server
   edition to the individual edition's behaviour — at which point the server edition
   is not worth its operational cost.
