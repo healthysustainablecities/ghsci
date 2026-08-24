@@ -18,6 +18,7 @@ The happy path is asserted too, but it is the least likely thing to be wrong.
 
 from __future__ import annotations
 
+import shutil
 import uuid
 from pathlib import Path
 
@@ -114,8 +115,13 @@ def test_a_referenced_upload_is_copied_and_the_draft_rewritten(
 
     assert report.ok, report.render()
     assert (_owner_root(deployment) / "boundary.gpkg").exists()
-    # Copied, not moved: a crash mid-cutover must not destroy the original.
-    assert boundary.exists()
+    # Copied during the passes, then RETIRED by the final sweep — never
+    # deleted. The flat root has to end up empty or `ghsci.auth.activate`
+    # refuses the cutover, but the original stays recoverable in quarantine.
+    assert not boundary.exists()
+    quarantined = Path(deployment.storage.data_dir) / QUARANTINE_DIRNAME
+    assert (quarantined / "boundary.gpkg").exists()
+    assert report.superseded == [str(boundary)]
     draft = manager.open_global_backend().project_config.get_draft(project_id)
     assert draft is not None
     assert str(_owner_root(deployment)) in draft["region"]["path"]
@@ -239,3 +245,87 @@ def test_a_missing_referenced_file_is_reported_not_skipped(
 
     assert not report.ok
     assert str(boundary) in report.unresolved
+
+
+# --- the flat root must actually end up EMPTY ------------------------
+
+
+def _flat_files(deployment: DeploymentConfig) -> list[str]:
+    """Exactly what `ghsci.auth.activate._check_uploads_migrated` counts."""
+    root = Path(deployment.storage.uploads_dir)
+    return sorted(e.name for e in root.iterdir() if e.is_file())
+
+
+def test_the_flat_root_is_empty_afterwards(
+    deployment: DeploymentConfig, manager: StorageManager
+) -> None:
+    """`activate` refuses while any regular file remains at the top level."""
+
+    _project(manager, _flat(deployment, "boundary.gpkg"))
+    _flat(deployment, "orphan.geojson")
+
+    report = migrate(deployment)
+
+    assert report.ok, report.render()
+    assert _flat_files(deployment) == []
+
+
+def test_an_original_left_by_an_earlier_run_is_retired_not_skipped_forever(
+    deployment: DeploymentConfig, manager: StorageManager
+) -> None:
+    """The production failure: `activate` refusing with "1 file(s) still in the
+    flat root" that no number of re-runs could clear.
+
+    The earlier run copied the file to its owner root and left the original
+    behind. The next run saw the destination already present, reported it as
+    "already in place", and the sweep skipped the original because it was
+    referenced — so it was exempt from copying AND from quarantining.
+    """
+
+    boundary = _flat(deployment, "boundary.gpkg")
+    _project(manager, boundary)
+    # Simulate what the earlier run left: destination present, original intact.
+    owner_root = _owner_root(deployment)
+    owner_root.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(boundary, owner_root / "boundary.gpkg")
+    assert boundary.exists()
+
+    report = migrate(deployment)
+
+    assert report.ok, report.render()
+    assert report.copied == []
+    assert report.skipped_existing  # recognised as already migrated...
+    assert _flat_files(deployment) == []  # ...and the original still retired
+    assert (owner_root / "boundary.gpkg").exists()
+
+
+def test_a_dry_run_retires_nothing(
+    deployment: DeploymentConfig, manager: StorageManager
+) -> None:
+    boundary = _flat(deployment, "boundary.gpkg")
+    _project(manager, boundary)
+    _flat(deployment, "orphan.geojson")
+
+    report = migrate(deployment, dry_run=True)
+
+    assert report.superseded == [str(boundary)]
+    assert _flat_files(deployment) == ["boundary.gpkg", "orphan.geojson"]
+    assert not (Path(deployment.storage.data_dir) / QUARANTINE_DIRNAME).exists()
+
+
+def test_retiring_never_overwrites_an_existing_quarantined_file(
+    deployment: DeploymentConfig, manager: StorageManager
+) -> None:
+    """Quarantine is the only remaining copy of what it holds, so a basename
+    collision must not silently destroy the earlier one."""
+
+    quarantined = Path(deployment.storage.data_dir) / QUARANTINE_DIRNAME
+    quarantined.mkdir(parents=True, exist_ok=True)
+    (quarantined / "orphan.geojson").write_bytes(b"the-earlier-one")
+    _flat(deployment, "orphan.geojson")
+
+    migrate(deployment)
+
+    assert (quarantined / "orphan.geojson").read_bytes() == b"the-earlier-one"
+    survivors = sorted(p.name for p in quarantined.iterdir())
+    assert len(survivors) == 2, survivors

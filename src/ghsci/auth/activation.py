@@ -21,6 +21,7 @@ procedure, not a config edit.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from ghsci.settings.deployment import AuthSettings
@@ -56,8 +57,8 @@ def check_startup_invariants(settings: AuthSettings) -> None:
         raise ActivationStateError(
             "GHSCI_AUTH__MODE=enforced but the activation sentinel "
             f"{settings.sentinel_path} does not exist: enforcement is reached "
-            "only through `python -m ghsci.auth.activate`, which validates "
-            "ownership, uploads migration, admin MFA and backups before "
+            f"only through `{sys.executable} -m ghsci.auth.activate`, which "
+            "validates ownership, uploads migration, admin MFA and backups before "
             "writing the sentinel. Run the cutover sequence (docs/DEPLOY.md), "
             "or set GHSCI_AUTH__MODE=disabled|bootstrap."
         )
@@ -78,7 +79,7 @@ def check_store_marker(settings: AuthSettings, repo: IdentityRepository) -> None
             "the activation sentinel exists but auth.sqlite carries no "
             "activation marker — this is what restoring a pre-activation "
             "backup looks like. Restore identity data only through "
-            "`python -m ghsci.auth.restore` (which re-mirrors the marker and "
-            "bumps the session generation), or re-run the documented repair "
+            f"`{sys.executable} -m ghsci.auth.restore` (which re-mirrors the "
+            "marker and bumps the session generation), or re-run the documented repair "
             "procedure. Refusing to serve."
         )
