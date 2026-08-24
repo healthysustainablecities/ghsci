@@ -22,14 +22,14 @@ import pytest
 
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarker
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 pytestmark = pytest.mark.contract
 
 
 @pytest.fixture
-def repo(tmp_path: Any) -> Iterator[Any]:
-    with duckdb_backend(tmp_path) as backend:
+def repo(backend_kind: str, tmp_path: Any) -> Iterator[Any]:
+    with open_backend(backend_kind, tmp_path) as backend:
         project = backend.open_project_backend(ProjectId(uuid4()))
         yield project.phase_output_marker
 
