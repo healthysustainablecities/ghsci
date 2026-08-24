@@ -1,6 +1,6 @@
 """Tier 3 — contract tests for the four simple per-project ports.
 
-Parametrized over ``[memory, duckdb]`` per ``15_TESTING.md``. The
+Parametrized over the registered storage backends per ``15_TESTING.md``. The
 fixture yields a fresh project backend on each test so state is
 isolated.
 

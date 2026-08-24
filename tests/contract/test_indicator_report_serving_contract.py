@@ -1,6 +1,6 @@
 """Tier 3 — IndicatorCatalog / IndicatorResult / Report / Serving (slice 7).
 
-Parametrized over ``[memory, duckdb]``. Architectural invariants:
+Parametrized over the registered storage backends. Architectural invariants:
 
 * IndicatorCatalog.sync is idempotent on manifest_hash; cycles raise
   ``CycleDetectedError``.

@@ -1,6 +1,6 @@
 """Tier 3 — ScenarioRepository.create_scenario uniqueness invariant.
 
-Parametrized over ``[memory, duckdb]``. Covers the ``(project_id, name)``
+Parametrized over the registered storage backends. Covers the ``(project_id, name)``
 uniqueness the DuckDB adapter enforces via the ``ux_scenario_project_name``
 UNIQUE index: a duplicate-name create raises a typed ``PreconditionFailedError``
 (409) on BOTH backends rather than a raw UNIQUE ``ConstraintException`` (500).
