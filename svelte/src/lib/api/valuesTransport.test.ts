@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { decodeFramed, decodeUuidList } from './valuesTransport';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { decodeFramed, decodeUuidList, fetchValueColumns } from './valuesTransport';
 
 /** Build a framed body the way the server does: u32le header length + JSON + payload. */
 function frame(header: object, payload: Uint8Array): ArrayBuffer {
@@ -54,5 +54,87 @@ describe('decodeUuidList', () => {
 			'00000000-0000-0000-0000-000000000000',
 			'00000000-0000-0000-0000-000000000000'
 		]);
+	});
+});
+
+describe('fetchValueColumns id sidecar', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	/** Stub `fetch` with the two framed bodies the transport can ask for, recording
+	 *  every URL so the test can assert what was NOT requested. */
+	function stubTransport(count: number) {
+		const urls: string[] = [];
+		const values = new Float64Array(Array.from({ length: count }, (_, i) => i));
+		const idBytes = new Uint8Array(count * 16).map((_, i) => i % 256);
+		vi.stubGlobal('fetch', (url: string) => {
+			urls.push(url);
+			const body = url.includes('feature-ids')
+				? frame({ digest: 'd' }, idBytes)
+				: frame(
+						{
+							result_set_id: 'rs',
+							indicator_slug: 'm',
+							grain: 'grid_cell',
+							count,
+							ids_digest: 'd',
+							generation: 'g'
+						},
+						new Uint8Array(values.buffer)
+					);
+			return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(body) });
+		});
+		return urls;
+	}
+
+	it('skips the sidecar request entirely when the caller does not need ids', async () => {
+		// THE point of the flag: on London that request is 365,175 x 16 B = 5.8 MB,
+		// fetched only to join values onto features by id — which a baked metric
+		// never does.
+		const urls = stubTransport(3);
+		const columns = await fetchValueColumns('p', 'rs', false);
+
+		expect(columns.ids).toBeNull();
+		expect(urls.filter((u) => u.includes('feature-ids'))).toEqual([]);
+		expect(urls).toHaveLength(1);
+		// The values themselves are unaffected — the map/chart still get every one.
+		expect(Array.from(columns.values)).toEqual([0, 1, 2]);
+		expect(columns.finiteCount).toBe(3);
+	});
+
+	it('still fetches the sidecar when the caller needs ids', async () => {
+		const urls = stubTransport(3);
+		const columns = await fetchValueColumns('p', 'rs-with-ids', true);
+
+		expect(columns.ids).toHaveLength(3);
+		expect(urls.filter((u) => u.includes('feature-ids'))).toHaveLength(1);
+	});
+
+	it('validates the value count against the header, not against the ids', async () => {
+		// Dropping the sidecar must not drop the integrity check with it.
+		const urls = stubTransport(3);
+		vi.stubGlobal('fetch', (url: string) => {
+			urls.push(url);
+			return Promise.resolve({
+				ok: true,
+				arrayBuffer: () =>
+					Promise.resolve(
+						frame(
+							{
+								result_set_id: 'rs',
+								indicator_slug: 'm',
+								grain: 'grid_cell',
+								count: 99,
+								ids_digest: 'd',
+								generation: 'g'
+							},
+							new Uint8Array(new Float64Array([1, 2, 3]).buffer)
+						)
+					)
+			});
+		});
+
+		await expect(fetchValueColumns('p', 'rs-bad', false)).rejects.toThrow(
+			/3 values against a declared count of 99/
+		);
 	});
 });
