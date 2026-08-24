@@ -2,7 +2,7 @@
 backends through the LoaderRunner end-to-end.
 
 Per ``docs/architecture/M8_PLAN.md`` slice 1 acceptance:
-parameterized [memory, duckdb] backends; ``OsmLoader`` ingests a
+parametrized over the registered storage backends; ``OsmLoader`` ingests a
 synthetic PBF fixture against both backends end-to-end.
 
 Slice 1 emits no curated rows (the Standardized GeoParquet is the

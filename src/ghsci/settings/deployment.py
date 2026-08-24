@@ -72,7 +72,14 @@ def _drop_retired(section: str, data: Any) -> Any:
 class StorageSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    backend: Literal["duckdb"] = "duckdb"
+    backend: str = "duckdb"
+    """Which storage adapter to build, by registry name (``storage/manager.py``).
+
+    Deliberately not a ``Literal``. The selectable set is whatever the running
+    process registered, which differs by edition, so a closed type here could only
+    be correct by naming an adapter this package must not know about (ADR 0007).
+    An unknown name fails at ``open_global_backend`` — i.e. at startup, with the
+    registered names listed — rather than being silently accepted."""
     data_dir: Path = Path("data")
     global_db_path: Path = Path("data/global.duckdb")
     project_db_dir: Path = Path("data/projects")

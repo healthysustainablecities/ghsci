@@ -2,7 +2,7 @@
 
 ``latest_succeeded`` identifies the run that produced the live data (newest
 ``succeeded``/``partial_success``); the Explore manifest uses its snapshot's
-``config_hash`` to decide map freshness. Parameterized over ``[memory, duckdb]``
+``config_hash`` to decide map freshness. Parametrized over the registered storage backends
 per the M2 architecture rule.
 """
 
