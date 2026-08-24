@@ -182,7 +182,10 @@
 				m.setFeatureState({ source: SRC, sourceLayer: grain, id: hoveredId }, { hover: true });
 			}
 		}
-		if (next && !bakedAttribute) applyFeatureValues(m, SRC, grain, next.ids, next.values);
+		// `ids` is null exactly when the sidecar was skipped, which is exactly when
+		// `bakedAttribute` is set — but the null check is what the type demands, and
+		// it is the honest guard: no ids, no join.
+		if (next?.ids && !bakedAttribute) applyFeatureValues(m, SRC, grain, next.ids, next.values);
 		applied = { source, columns: next };
 		// State written before a source's first tiles land is replayed onto those tiles as
 		// they arrive — and that replay schedules NO render. Without this the values are
@@ -212,7 +215,7 @@
 				return;
 			}
 			// Fresh style ⇒ fresh (empty) state: apply without a wipe.
-			if (columns && !bakedAttribute)
+			if (columns?.ids && !bakedAttribute)
 				applyFeatureValues(m, SRC, grain, columns.ids, columns.values);
 			applied = { source, columns };
 			m.triggerRepaint();
