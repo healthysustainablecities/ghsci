@@ -679,7 +679,15 @@ def _bounded_dijkstra_kernel() -> Any:
     from numba import njit
 
     @njit(cache=True, nogil=True)
-    def _kernel(indptr, indices, weights, sources, cutoff, out_src, out_tgt):
+    def _kernel(
+        indptr: np.ndarray,
+        indices: np.ndarray,
+        weights: np.ndarray,
+        sources: np.ndarray,
+        cutoff: float,
+        out_src: np.ndarray,
+        out_tgt: np.ndarray,
+    ) -> tuple[int, int]:
         """Bounded multi-source Dijkstra writing only the pairs it settles.
 
         Returns ``(written, sources_done)``. Cost tracks the OUTPUT rather than
@@ -872,7 +880,7 @@ def iter_reachable_pair_blocks(
     block_entries = min(
         _REACH_BATCH_ENTRIES, max(1, max(chunk.size for chunk in slices) * n_nodes)
     )
-    blocks: queue.Queue = queue.Queue(maxsize=len(slices))
+    blocks: queue.Queue[Any] = queue.Queue(maxsize=len(slices))
     failures: list[BaseException] = []
     _DONE = object()
 
