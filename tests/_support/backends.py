@@ -18,6 +18,8 @@ summary; a silently-absent parameter is not.
 
 from __future__ import annotations
 
+import hashlib
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,7 +31,18 @@ from ghsci.settings import DeploymentConfig
 
 # The backends every contract test is parametrised over. Test ids gain a
 # ``[duckdb]``-style suffix, which is how a run states what it actually covered.
-CONTRACT_BACKENDS: tuple[str, ...] = ("duckdb",)
+CONTRACT_BACKENDS: tuple[str, ...] = ("duckdb", "postgres")
+
+# A Postgres leg needs a live server, which not every machine has. The DSN comes
+# from the environment rather than being discovered, so the same gate works for a
+# developer's local cluster, a CI service container, and a testcontainers fixture
+# — the mechanism is the caller's business, the presence of a DSN is ours.
+#
+# Locally, anything that speaks PostGIS will do. Postgres.app ships it; so does
+# `docker run postgis/postgis`. Pin the image or cluster to the version you intend
+# to deploy rather than whatever is newest: an adapter proven against one major is
+# not proven against another.
+POSTGRES_DSN_ENV = "GHSCI_TEST_POSTGRES_DSN"
 
 
 @contextmanager
@@ -58,4 +71,46 @@ def open_backend(kind: str, tmp_path: Path | Any) -> Iterator[Any]:
             backend.close()
         return
 
+    if kind == "postgres":
+        dsn = os.environ.get(POSTGRES_DSN_ENV)
+        if not dsn:
+            pytest.skip(
+                f"{POSTGRES_DSN_ENV} is not set, so the Postgres contract leg "
+                "cannot run; export a DSN for a PostGIS-enabled database to "
+                "include it"
+            )
+        try:
+            from ghsci_server.storage_postgres import PostgresBackend
+        except ImportError:
+            # The expected state until the adapter exists. A skip rather than an
+            # error on purpose: the COUNT of skips is the remaining work, and a
+            # suite that errors instead cannot be run at all while it is being
+            # built.
+            pytest.skip(
+                "the Postgres storage adapter is not implemented yet "
+                "(ghsci_server.storage_postgres.PostgresBackend)"
+            )
+        backend = PostgresBackend(dsn=dsn, schema=_unique_schema(tmp_path))
+        try:
+            yield backend
+        finally:
+            backend.close()
+        return
+
     pytest.skip(f"no test harness for storage backend {kind!r}")
+
+
+def _unique_schema(tmp_path: Path | Any) -> str:
+    """A per-test schema name, so a shared server isolates tests the way a
+    per-test temp file does for an embedded one.
+
+    Derived from the test's own tmp_path, which pytest already guarantees unique,
+    rather than a counter or a random value — the same test re-run gets a name
+    that says which test it belongs to when one is left behind.
+    """
+    return (
+        "ghsci_test_"
+        + hashlib.sha1(  # noqa: S324 - a name, not a secret
+            str(tmp_path).encode()
+        ).hexdigest()[:16]
+    )
