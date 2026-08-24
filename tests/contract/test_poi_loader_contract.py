@@ -24,13 +24,15 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ProjectId,
 )
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 
 @pytest.fixture
-def project_backend(tmp_path: Path) -> Iterator[tuple[Any, ProjectId]]:
+def project_backend(
+    backend_kind: str, tmp_path: Path
+) -> Iterator[tuple[Any, ProjectId]]:
     project_id = ProjectId(uuid4())
-    with duckdb_backend(tmp_path) as b:
+    with open_backend(backend_kind, tmp_path) as b:
         yield b.open_project_backend(project_id), project_id
 
 

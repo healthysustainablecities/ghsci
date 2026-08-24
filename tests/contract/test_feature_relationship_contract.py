@@ -41,7 +41,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 from tests._support.relationship_fixtures import (
     POLY_WKB_HEX,
     containment,
@@ -51,8 +51,8 @@ from tests._support.relationship_fixtures import (
 
 
 @pytest.fixture
-def project_backend(tmp_path: Path) -> Iterator[Any]:
-    with duckdb_backend(tmp_path) as b:
+def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
+    with open_backend(backend_kind, tmp_path) as b:
         yield b.open_project_backend(ProjectId(uuid4()))
 
 
