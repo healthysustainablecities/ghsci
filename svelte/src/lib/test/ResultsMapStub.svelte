@@ -2,18 +2,20 @@
 	// Test stub for ResultsMap — no MapLibre/WebGL. Exposes the few props the
 	// keep-previous/dim behaviour test asserts (the PAINTED metric label and whether it's
 	// dimmed) as data attributes; any other props are accepted + ignored.
+	import type { ValueColumns } from '$lib/api/valuesTransport';
+
 	let {
 		pending = false,
 		metricLabel = '',
 		grain = '',
-		valueById = {},
+		columns = null,
 		regionLoading = false,
 		visible = true
 	}: {
 		pending?: boolean;
 		metricLabel?: string;
 		grain?: string;
-		valueById?: Record<string, number>;
+		columns?: ValueColumns | null;
 		regionLoading?: boolean;
 		visible?: boolean;
 	} = $props();
@@ -24,7 +26,7 @@
 	data-pending={pending ? 'true' : 'false'}
 	data-metric-label={metricLabel}
 	data-grain={grain}
-	data-value-count={Object.keys(valueById).length}
+	data-value-count={columns?.finiteCount ?? 0}
 	data-region-loading={regionLoading ? 'true' : 'false'}
 	data-visible={visible ? 'true' : 'false'}
 ></div>

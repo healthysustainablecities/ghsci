@@ -1,19 +1,18 @@
 // TanStack Query factory for the Results explorer: the per-feature numeric values
 // of a computed indicator result_set. The catalog/status listing lives in
 // `indicators.ts`; this is the one call that returns the actual numbers, which the
-// page joins onto the layer GeoJSON by feature id to paint a choropleth + chart.
+// page joins onto the grain's tiled geometry by feature id to paint a
+// choropleth + chart. Fetched as the binary columns transport (valuesTransport.ts),
+// not JSON: at metro scale the JSON map's uuid keys alone are several MB per
+// metric switch, and JSON cannot carry NaN.
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
-import { unwrap } from '$lib/api/submit';
-import type { components } from '$lib/api/schema';
+import { fetchValueColumns, type ValueColumns } from '$lib/api/valuesTransport';
 
-export type IndicatorValues = components['schemas']['IndicatorValuesResponse'];
+export type { ValueColumns };
 
-/** One result_set's per-feature values. `staleTime: Infinity` — a succeeded
- *  result_set is immutable (its input_fingerprint pins its inputs), so the bytes
- *  never change until a recompute mints a new result_set id (new query key).
+/** One result_set's per-feature values, as canonical-order columns.
  *  Gated on a non-null `resultSetId` so an unselected/uncomputed metric never fetches. */
 export function resultValuesQuery(projectId: () => string, resultSetId: () => string | null) {
 	return createQuery(() => ({
@@ -27,13 +26,6 @@ export function resultValuesQuery(projectId: () => string, resultSetId: () => st
 		// a metric after a short detour refetches it. Bounded rather than Infinity —
 		// a session accumulates one entry per metric viewed.
 		gcTime: 60 * 60_000,
-		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values', {
-					params: {
-						path: { project_id: projectId(), result_set_id: resultSetId() as string }
-					}
-				})
-			) as IndicatorValues
+		queryFn: (): Promise<ValueColumns> => fetchValueColumns(projectId(), resultSetId() as string)
 	}));
 }

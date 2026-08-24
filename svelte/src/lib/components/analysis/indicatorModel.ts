@@ -71,14 +71,3 @@ export function buildPickableMetrics(
 	// Catalog order is the backend's (topic, then label) — preserved, not re-sorted.
 	return pickable;
 }
-
-export function finiteIndicatorValues(
-	values: Record<string, number | null>
-): Record<string, number> {
-	return Object.fromEntries(
-		Object.entries(values).filter(
-			(entry): entry is [string, number] =>
-				typeof entry[1] === 'number' && Number.isFinite(entry[1])
-		)
-	);
-}

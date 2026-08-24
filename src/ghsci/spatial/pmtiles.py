@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -95,6 +96,19 @@ class TileBuildSpec:
     minzoom: int
     maxzoom: int
     include_observation: str | None = None
+    bake_indicators: bool = False
+    """Bake this layer's current baseline indicator values onto its features as
+    tile attributes, so the choropleth paints from ``["get", slug]`` rather than
+    MapLibre feature-state.
+
+    Measured on London (365,175 grid cells), identical tiles and zoom sequence:
+    a zoom run costs 946 ms with zero feature-state keys against 7,892 ms with
+    one key per cell, and 0 freeze-frames against 28 — every state change
+    rebuilds per-vertex paint arrays on every cached tile (maplibre-gl-js#6633).
+
+    All metrics ride in ONE build, not one archive each: 13 baked columns
+    measured at 7.8 s of tippecanoe against 5.6 s for a single one, with a
+    473 KB worst tile against the 500 KB budget."""
     feature_policy: FeaturePolicy = "adaptive_drop"
     max_tile_bytes: int = 1_250_000
     """Uncompressed per-tile budget for ``adaptive_drop`` (~350-500 KB gzipped
@@ -107,6 +121,7 @@ DEFAULT_TILE_BUILDS = (
         minzoom=0,
         maxzoom=14,
         include_observation="population_total",
+        bake_indicators=True,
         feature_policy="pyramid",
     ),
     TileBuildSpec("network", minzoom=0, maxzoom=14, feature_policy="drop_densest"),
@@ -116,8 +131,81 @@ DEFAULT_TILE_BUILDS = (
 )
 
 
+#: Hard feature ceiling for a DYNAMICALLY generated tile.
+#:
+#: The archive path meets its budget through tippecanoe (`--maximum-tile-bytes`
+#: for points, the pyramid for the grid). The dynamic fallback has no such
+#: help, and it is the path in use whenever an archive is missing — a
+#: misconfigured box, or a build still in flight. Unbounded, it will happily
+#: serve every feature in the region: measured on the deployed Mexicali region,
+#: 36.7 MB / 11.7 s for one z8 grid tile, 10.4 MB for its sample points and
+#: 4.8 MB for its network.
+#:
+#: Sized against ``TileBuildSpec.max_tile_bytes`` (1.25 MB) so a bounded
+#: fallback tile costs about what a budgeted archive tile costs. Measured on
+#: Rome's sample points, an MVT feature with id and name runs ~55 bytes, so
+#: 20,000 lands near 1.1 MB. The figure is deliberately measured rather than
+#: derived: a first guess of 30,000 produced 1.65 MB tiles, over budget.
+MAX_DYNAMIC_TILE_FEATURES = 20_000
+
+
+#: Layers whose overview zooms aggregate rather than thin, keyed by type slug.
+#: Derived from the build specs so the dynamic path cannot drift from the
+#: archive it stands in for.
+PYRAMID_LAYERS = frozenset(
+    spec.type_slug for spec in DEFAULT_TILE_BUILDS if spec.feature_policy == "pyramid"
+)
+
+
 class TippecanoeUnavailableError(RuntimeError):
     """The configured tippecanoe (or its tile-join sibling) cannot be resolved."""
+
+
+#: First tippecanoe that can write a PMTiles archive at all. Earlier builds
+#: accept ``--output=x.pmtiles`` and then fail inside the run, which reads as a
+#: generic subprocess error and is swallowed as an optional-layer failure — so
+#: the deployment serves dynamic MVT forever and looks healthy. Observed on a
+#: production box carrying tippecanoe 1.36.0: no archive for any layer of any
+#: project, and a 36.7 MB / 11.7 s tile at z8 on a 1.38M-cell region.
+_MINIMUM_TIPPECANOE = (2, 17)
+
+
+def _require_pmtiles_support(executable: str) -> None:
+    """Fail loudly, and by name, when tippecanoe cannot write PMTiles.
+
+    A version this old is a deployment fault, not a per-layer hiccup, so it
+    raises ``TippecanoeUnavailableError`` — the one exception the orchestrator
+    reports as a named cause rather than an anonymous failure.
+    """
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, resolved path
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TippecanoeUnavailableError(
+            f"tippecanoe at {executable!r} could not be run: {exc}"
+        ) from exc
+    # tippecanoe prints its banner on stderr ("tippecanoe v2.79.0").
+    banner = f"{completed.stderr} {completed.stdout}".strip()
+    match = re.search(r"v?(\d+)\.(\d+)", banner)
+    if match is None:
+        # Unreadable banner is not evidence of a bad build; let the run proceed
+        # and fail on its own terms rather than blocking a working deployment.
+        _log.warning("could not parse tippecanoe version from %r", banner[:120])
+        return
+    version = (int(match.group(1)), int(match.group(2)))
+    if version < _MINIMUM_TIPPECANOE:
+        raise TippecanoeUnavailableError(
+            f"tippecanoe {version[0]}.{version[1]} at {executable!r} cannot write "
+            f"PMTiles archives; {_MINIMUM_TIPPECANOE[0]}.{_MINIMUM_TIPPECANOE[1]} "
+            "or newer is required (see docs/DEPLOY.md). Without it every layer "
+            "falls back to dynamic MVT, which is unbounded in size and "
+            "regenerated per viewport."
+        )
 
 
 def _sha256(path: Path) -> str:
@@ -253,8 +341,15 @@ def _build_archive(
     executable: str,
     tile_join: str | None,
     timeout_s: int,
+    baked: tuple[str, ...] = (),
 ) -> tuple[float, float]:
-    """Build ``generation_dir/<slug>.pmtiles``; returns (export_s, build_s)."""
+    """Build ``generation_dir/<slug>.pmtiles``; returns (export_s, build_s).
+
+    ``baked`` names indicator slugs to carry as tile attributes. Every export
+    in this function must receive the SAME set: the pyramid stitches per-zoom
+    aggregate archives to the native one with tile-join, and a zoom whose
+    attributes disagree with its neighbours paints blank on the way past.
+    """
     destination = generation_dir / f"{spec.type_slug}.pmtiles"
     temporaries: list[Path] = []
 
@@ -279,6 +374,7 @@ def _build_archive(
                     type_slug=spec.type_slug,
                     output_path=source,
                     include_observation=spec.include_observation,
+                    include_indicators=baked,
                     aggregate_block_m=pyramid_block_m(zoom),
                 )
                 export_s += time.perf_counter() - started
@@ -304,6 +400,7 @@ def _build_archive(
                     type_slug=spec.type_slug,
                     output_path=source,
                     include_observation=spec.include_observation,
+                    include_indicators=baked,
                 )
                 export_s += time.perf_counter() - started
                 part = staged(".native.pmtiles")
@@ -338,6 +435,7 @@ def _build_archive(
                 type_slug=spec.type_slug,
                 output_path=source,
                 include_observation=spec.include_observation,
+                include_indicators=baked,
             )
             export_s = time.perf_counter() - started
             temporary = staged(".pmtiles")
@@ -381,6 +479,7 @@ def materialize_pmtiles(
         raise TippecanoeUnavailableError(
             f"tippecanoe executable not found: {tippecanoe_path!r}"
         )
+    _require_pmtiles_support(executable)
     tile_join = shutil.which("tile-join") or shutil.which(
         str(Path(executable).with_name("tile-join"))
     )
@@ -389,12 +488,50 @@ def materialize_pmtiles(
     generation_dir.mkdir(parents=True, exist_ok=True)
     _sweep_stale_temps(generation_dir)
 
+    def baked_for(spec: TileBuildSpec) -> tuple[str, ...]:
+        """Which indicator slugs to bake onto this layer, or () for none.
+
+        Resolved per layer at build time, not configured: the set is whatever
+        the project has actually computed. Discovery failing is not worth
+        failing a tile build over — the layer just keeps the feature-state
+        path, which still works, only slower.
+        """
+        if not spec.bake_indicators:
+            return ()
+        try:
+            slugs = project_backend.feature.baked_indicator_slugs(spec.type_slug)
+        except Exception:  # noqa: BLE001 - optional enrichment, never fatal
+            _log.warning(
+                "could not resolve bakeable indicators for %s; "
+                "the layer will paint from feature-state",
+                spec.type_slug,
+                exc_info=True,
+            )
+            return ()
+        if slugs:
+            _log.info(
+                "baking %d indicator attribute(s) into %s tiles",
+                len(slugs),
+                spec.type_slug,
+                extra={"event": "pmtiles_bake_indicators", "component": "pmtiles"},
+            )
+        return slugs
+
     def build_one(spec: TileBuildSpec) -> FileAssetRow | None:
+        baked = baked_for(spec)
         if not project_backend.feature.exists_current_feature_type(spec.type_slug):
             return None
         destination = generation_dir / f"{spec.type_slug}.pmtiles"
         try:
-            if not destination.is_file():
+            # Reusing an existing archive is only sound while the archive is pure
+            # GEOMETRY, which does not change within a generation. Once values are
+            # baked in, the archive is derived data: the same generation can be
+            # re-run with different indicator results, and the file's mere existence
+            # says nothing about which values it holds. So a baked layer always
+            # rebuilds. That costs a tippecanoe pass on every indicator-only rerun
+            # (~50 s on London) and buys the guarantee that the tiles and /values
+            # never disagree — an unbaked rebuild stays the near-no-op it was.
+            if not destination.is_file() or baked:
                 export_s, build_s = _build_archive(
                     project_backend=project_backend,
                     spec=spec,
@@ -402,6 +539,7 @@ def materialize_pmtiles(
                     executable=executable,
                     tile_join=tile_join,
                     timeout_s=timeout_s,
+                    baked=baked,
                 )
                 _log.info(
                     "PMTiles layer built",
@@ -428,6 +566,12 @@ def materialize_pmtiles(
                     "minzoom": spec.minzoom,
                     "maxzoom": spec.maxzoom,
                     "builder": "tippecanoe",
+                    # What THIS archive carries, recorded at build time. The
+                    # database can gain results after a generation is built, so
+                    # re-deriving the list at read time would advertise
+                    # attributes these tiles do not contain — and the layer
+                    # would paint blank instead of falling back.
+                    "baked_indicators": list(baked),
                 },
             )
         except Exception:

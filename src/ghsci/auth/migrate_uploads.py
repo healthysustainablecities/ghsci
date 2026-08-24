@@ -52,6 +52,7 @@ class MigrationReport:
     mapped: list[str] = field(default_factory=list)
     duplicated: list[str] = field(default_factory=list)
     quarantined: list[str] = field(default_factory=list)
+    superseded: list[str] = field(default_factory=list)
     unresolved: list[str] = field(default_factory=list)
     skipped_existing: list[str] = field(default_factory=list)
 
@@ -66,6 +67,7 @@ class MigrationReport:
             f"catalog mappings:  {len(self.mapped)}",
             f"duplicated across owners: {len(self.duplicated)}",
             f"quarantined:       {len(self.quarantined)}",
+            f"originals retired: {len(self.superseded)}",
             f"UNRESOLVED:        {len(self.unresolved)}",
         ]
         for path in self.unresolved:
@@ -89,7 +91,10 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
     backend = manager.open_global_backend()
     control = manager.open_control_plane()
     now = datetime.now(UTC)
-    referenced: set[Path] = set()
+    # source → every owner root it was copied into. A file referenced by two
+    # owners lands in both, and the original may not be retired until BOTH
+    # copies exist — hence a set of destinations, not a bare "seen" flag.
+    placed: dict[Path, set[Path]] = {}
 
     def place(source: Path, record: Any, owner_id: str | None) -> str | None:
         """Copy one referenced upload into its owner's root and catalog it.
@@ -117,9 +122,10 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
             report.unresolved.append(str(source))
             return None
 
-        referenced.add(source.resolve())
         owner_root = Path(user_uploads_root(flat_root, owner_id)).resolve()
         if owner_root in source.resolve().parents:
+            # Already under its owner's root — not in the flat root at all, so
+            # the sweep below will never see it and it needs no retiring.
             report.skipped_existing.append(str(source))
             return None
 
@@ -131,6 +137,11 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
                 owner_root.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, destination)
             report.copied.append((str(source), str(destination)))
+
+        # Record the landing site whether we copied it now or found it already
+        # there: "already at the destination" is exactly the state a previous
+        # run leaves behind, and it is just as retired as one we copied.
+        placed.setdefault(source.resolve(), set()).add(destination)
 
         if not dry_run:
             control.isolation.record_legacy_mapping(
@@ -209,19 +220,56 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
             seen.setdefault(copied_source, set()).add(copied_destination)
         report.duplicated.extend(s for s, dests in seen.items() if len(dests) > 1)
 
-        # Anything left in the flat root that nothing references is quarantined
-        # OUTSIDE every worker allowlist, rather than left where a resolver
-        # might one day be talked into reading it.
+        # Empty the flat root. Two different reasons a file is still sitting
+        # here, and they are NOT the same thing:
+        #
+        #   * nothing references it — quarantined, because we do not know what
+        #     it is and a resolver should never be talked into reading it;
+        #   * it was migrated and this is the original left behind by the copy.
+        #
+        # The second case used to be skipped outright (`if entry in referenced:
+        # continue`), which left the original in the flat root FOREVER: the next
+        # run finds the destination already present, reports "already in place",
+        # and skips it again. `activate` then refuses the cutover with "1 file(s)
+        # still in the flat root" and no amount of re-running clears it.
+        #
+        # Retiring happens HERE and not inside `place()` on purpose. Copies are
+        # made during the passes above and the original is the only intact copy
+        # until they finish, so a crash mid-cutover must find it untouched — and
+        # a file referenced by two owners is not fully migrated until the second
+        # owner's copy exists. Nothing is deleted either way; both cases move to
+        # the same quarantine directory, so a misjudgement is recoverable.
         quarantine = flat_root.parent / QUARANTINE_DIRNAME
+
+        def retire(entry: Path, bucket: list[str]) -> None:
+            bucket.append(str(entry))
+            if dry_run:
+                return
+            quarantine.mkdir(parents=True, exist_ok=True)
+            target = quarantine / entry.name
+            # Never overwrite: this directory is the only remaining copy of
+            # whatever it holds, and two runs can retire the same basename from
+            # different owners.
+            if target.exists():
+                target = (
+                    quarantine / f"{entry.stem}.{uuid.uuid4().hex[:8]}{entry.suffix}"
+                )
+            shutil.move(str(entry), str(target))
+
         for entry in flat_root.iterdir():
             if entry.is_dir():
                 continue  # per-user roots (u/) and the like
-            if entry.resolve() in referenced:
+            destinations = placed.get(entry.resolve())
+            if destinations is None:
+                retire(entry, report.quarantined)
                 continue
-            report.quarantined.append(str(entry))
-            if not dry_run:
-                quarantine.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(entry), str(quarantine / entry.name))
+            if not dry_run and not all(dest.exists() for dest in destinations):
+                # The copy above either succeeded or raised, so this is a
+                # should-not-happen. Report it rather than retire an original
+                # whose replacement is not on disk.
+                report.unresolved.append(str(entry))
+                continue
+            retire(entry, report.superseded)
     finally:
         manager.close_control_plane()
         close = getattr(backend, "close", None)

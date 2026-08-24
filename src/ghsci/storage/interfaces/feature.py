@@ -273,15 +273,25 @@ class FeatureRepository(Protocol):
         line generalization before MVT encoding.
         """
 
+    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
+        """Indicator slugs whose current baseline values a layer can bake into
+        its tiles as attributes. Empty when the layer has no numeric results."""
+        ...
+
     def export_layer_flatgeobuf(
         self,
         *,
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
         aggregate_block_m: float | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
+
+        ``include_indicators`` bakes each named indicator's current baseline
+        value onto the feature as its own tile attribute, so the choropleth can
+        paint from the tile instead of MapLibre feature-state.
 
         This is the build-plane handoff to an external tile materializer. It
         must use database-native export rather than materializing domain rows or

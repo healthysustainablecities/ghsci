@@ -234,7 +234,10 @@ export interface GtfsVerifiedDiscoveryResponse {
 
 type RawPost = (
 	path: string,
-	opts: { body: GtfsPreflightRequest | GtfsVerifiedDiscoveryRequest }
+	opts: {
+		body: GtfsPreflightRequest | GtfsVerifiedDiscoveryRequest;
+		signal?: AbortSignal;
+	}
 ) => Promise<{ data?: unknown; error?: unknown }>;
 
 export async function preflightGtfs(body: GtfsPreflightRequest): Promise<GtfsPreflightResponse> {
@@ -245,11 +248,15 @@ export async function preflightGtfs(body: GtfsPreflightRequest): Promise<GtfsPre
 	return data as GtfsPreflightResponse;
 }
 
+/** Verified feed discovery. Downloads and preflights every candidate server-side,
+ *  so it runs for tens of seconds — pass a `signal` so the caller can abandon it. */
 export async function discoverVerifiedGtfs(
-	body: GtfsVerifiedDiscoveryRequest
+	body: GtfsVerifiedDiscoveryRequest,
+	signal?: AbortSignal
 ): Promise<GtfsVerifiedDiscoveryResponse> {
 	const { data, error } = await (api.POST as unknown as RawPost)('/api/v1/gtfs/discover-verified', {
-		body
+		body,
+		signal
 	});
 	if (error || !data) throw new Error(problemMessage(error, 'Verified GTFS search failed.'));
 	return data as GtfsVerifiedDiscoveryResponse;
