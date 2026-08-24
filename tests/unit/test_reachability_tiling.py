@@ -171,6 +171,24 @@ def test_an_edge_stored_in_both_directions_is_not_double_weighted() -> None:
     assert found == {(0, 0), (0, 1), (0, 2)}  # 2 is exactly 400 m away
 
 
+def test_the_cached_adjacency_is_rebuilt_when_the_graph_changes() -> None:
+    """The distance producers mutate their graph copy — they add a super-source
+    node and edges to it — so a CSR cached against the earlier shape would route
+    over a graph that no longer exists. The signature is what catches that."""
+    graph, _ = _grid(10)
+    before = _reach_csr_arrays(graph)
+    assert _reach_csr_arrays(graph) is before  # cached, not rebuilt
+
+    super_source = graph.add_node(graph.num_nodes())
+    graph.add_edge(super_source, 0, 10.0)
+    after = _reach_csr_arrays(graph)
+
+    assert after is not before
+    assert after[0].size == graph.num_nodes() + 1  # indptr covers the new node
+    found = _pairs(iter_reachable_pair_blocks(graph, [super_source], CUTOFF))
+    assert (super_source, 0) in found
+
+
 def test_a_source_too_big_for_a_block_is_reported_not_truncated(monkeypatch) -> None:
     """Silently dropping the overflow would corrupt every value derived from
     that source, so the search refuses instead."""
