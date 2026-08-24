@@ -22,18 +22,23 @@ import csv
 import hashlib
 import io
 import re
+import time
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.loaders._download import download_to_file, single_flight
+from ghsci.loaders._download import atomic_write, download_to_file, single_flight
 
 GtfsProvider = Literal["mobilitydatabase", "transitland"]
 GtfsCandidateMatchQuality = Literal["verified", "weak_metadata", "rejected"]
 
 _MOBILITYDB_FEEDS_CSV = "https://files.mobilitydatabase.org/feeds_v2.csv"
 _TRANSITLAND_BASE = "https://api.transit.land/api/v2/rest"
+
+# The MobilityData catalogue moves on the scale of weeks, so a day of staleness
+# costs nothing and saves re-pulling 2.5 MB on every search.
+_MOBILITYDB_CSV_TTL_S = 24 * 60 * 60
 
 # A bbox is (west, south, east, north) in EPSG:4326.
 Bbox = tuple[float, float, float, float]
@@ -171,19 +176,44 @@ def _discover_mobilitydb(
 def _mobilitydb_csv_text(
     *, cache_dir: Path | None, transport: Any, timeout_s: float
 ) -> str:
-    """The feeds CSV text — cached on disk when ``cache_dir`` is set (it changes
-    slowly; refetched only when absent)."""
+    """The feeds CSV text — cached on disk for ``_MOBILITYDB_CSV_TTL_S`` when
+    ``cache_dir`` is set.
+
+    The cache used to be keyed on existence alone, which meant the first search a
+    deployment ever ran pinned its view of the catalogue forever: a feed added or
+    re-hosted upstream stayed invisible until someone deleted the file by hand. A
+    day is the right order — 2.5 MB over a 0.2s fetch, against a catalogue that
+    moves on the scale of weeks."""
     if cache_dir is None:
         return _read_text(
             _MOBILITYDB_FEEDS_CSV, transport=transport, timeout_s=timeout_s
         )
     cached = Path(cache_dir) / "mobilitydb_feeds_v2.csv"
-    if not cached.exists():
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        cached.write_text(
-            _read_text(_MOBILITYDB_FEEDS_CSV, transport=transport, timeout_s=timeout_s)
+    if _is_fresh(cached, _MOBILITYDB_CSV_TTL_S):
+        return cached.read_text()
+    try:
+        text = _read_text(
+            _MOBILITYDB_FEEDS_CSV, transport=transport, timeout_s=timeout_s
         )
-    return cached.read_text()
+    except RuntimeError:
+        # Stale beats nothing: a transient upstream failure should not take
+        # discovery down when a usable copy is already on disk.
+        if cached.exists():
+            return cached.read_text()
+        raise
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    # Atomic, because two searches can refresh concurrently (the verify pool runs
+    # several threads) and a half-written CSV parses as a truncated catalogue
+    # rather than as an error.
+    atomic_write(cached, lambda part: part.write_text(text))
+    return text
+
+
+def _is_fresh(path: Path, ttl_s: float) -> bool:
+    try:
+        return (time.time() - path.stat().st_mtime) < ttl_s
+    except OSError:
+        return False
 
 
 def _row_bbox(row: dict[str, str]) -> Bbox | None:
