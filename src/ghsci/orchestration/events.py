@@ -28,7 +28,7 @@ import asyncio
 import logging
 import threading
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -105,6 +105,52 @@ class _Subscriber:
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self.loop = loop
         self.queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=self._MAXSIZE)
+
+
+class EventPublisher(Protocol):
+    """Emits orchestration events. P0 seam 4 of ADR 0007 (v2 README §11.E)."""
+
+    def publish(self, event: OrchestrationEvent) -> None: ...
+
+
+class EventSubscriptions(Protocol):
+    """Hands out per-subscriber, loop-bound queues to tail a run's events.
+
+    Separate from :class:`EventPublisher` because publishing and subscribing are
+    not the same capability and are not always both available. The worker
+    publishes and never subscribes; a hosted edition's API replica subscribes to a
+    stream it does not itself write.
+    """
+
+    def subscribe(
+        self, run_id: RunId, loop: asyncio.AbstractEventLoop
+    ) -> asyncio.Queue[Any]: ...
+
+    def unsubscribe(self, run_id: RunId, sq: asyncio.Queue[Any]) -> None: ...
+
+
+class CancellationSignal(Protocol):
+    """Whether a run has been asked to stop.
+
+    Split out from the event bus because it is not an event at all — it is
+    interrogable state that the orchestrator polls between tasks. In this process
+    it happens to be a flag on the same object that does pub/sub; in the worker it
+    is a local flag set by a SIGTERM handler; in a hosted edition it becomes a read
+    of ``runs.cancel_requested``. Three different mechanisms, one question.
+    """
+
+    def request_cancel(self, run_id: RunId) -> None: ...
+
+    def is_cancelled(self, run_id: RunId) -> bool: ...
+
+    def clear_cancellation(self, run_id: RunId) -> None: ...
+
+
+class OrchestratorBus(EventPublisher, CancellationSignal, Protocol):
+    """What the orchestrator and the run finaliser actually need: publish, and ask
+    whether to stop. Notably NOT subscription — nothing on the execution side ever
+    subscribes, and typing it here is what let a worker-side stand-in be passed
+    under a ``# type: ignore`` for as long as it has been."""
 
 
 class OrchestrationEventBus:
@@ -245,8 +291,17 @@ def publish_task_transition(bus: Any | None, task_row: Any) -> None:
         bus.publish(make_task_status_event(task_row))
 
 
-def publish_run_status(bus: Any | None, run_id: RunId, status: RunStatus) -> None:
+def publish_run_status(
+    bus: EventPublisher | None, run_id: RunId, status: RunStatus
+) -> None:
     """Publish a run's status as a ``RunStatusEvent`` (no-op if ``bus`` is
     ``None``). Shared by the orchestrator + ``worker_runner``."""
     if bus is not None:
         bus.publish(make_run_status_event(run_id, status))
+
+
+if TYPE_CHECKING:  # pragma: no cover - conformance is checked, never executed
+    _publisher: EventPublisher = OrchestrationEventBus()
+    _subscriptions: EventSubscriptions = OrchestrationEventBus()
+    _cancellation: CancellationSignal = OrchestrationEventBus()
+    _orchestrator_bus: OrchestratorBus = OrchestrationEventBus()
