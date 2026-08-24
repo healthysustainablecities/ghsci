@@ -264,7 +264,7 @@ def _check_uploads_migrated(
             "uploads cutover complete",
             False,
             f"{len(stray)} file(s) still in the flat root; run "
-            "`python -m ghsci.auth.migrate_uploads`",
+            f"`{sys.executable} -m ghsci.auth.migrate_uploads`",
         )
         return
     report.record("uploads cutover complete", True)
