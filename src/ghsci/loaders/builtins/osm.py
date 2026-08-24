@@ -434,11 +434,15 @@ def _bbox_area_km2(geometry: Any) -> float:
     min_x, min_y, max_x, max_y = geometry.bounds
     km_per_degree_latitude = 110.574
     km_per_degree_longitude = 111.320 * math.cos(math.radians((min_y + max_y) / 2.0))
-    return abs(
-        (max_x - min_x)
-        * km_per_degree_longitude
-        * (max_y - min_y)
-        * km_per_degree_latitude
+    # float(): shapely's ``bounds`` is untyped, so every term downstream of it is
+    # ``Any`` and the declared ``float`` return would be unchecked.
+    return float(
+        abs(
+            (max_x - min_x)
+            * km_per_degree_longitude
+            * (max_y - min_y)
+            * km_per_degree_latitude
+        )
     )
 
 
