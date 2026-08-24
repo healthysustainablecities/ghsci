@@ -35,9 +35,15 @@ from ghsci.storage.ids import (
     FeatureTypeId,
     IngestionRunId,
     ProjectId,
+    TaskId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+from ghsci.storage.interfaces.indicator_catalog import (
+    CatalogManifest,
+    IndicatorDefinitionRow,
+)
+from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.duckdb_backend import duckdb_backend
 
@@ -883,3 +889,123 @@ def test_list_current_observations_filters_by_feature_type(
         attribute_key="population_total", feature_type_slug="grid_cell"
     )
     assert grid_vals == {grid_feat.id: 100.0}
+
+
+def _seed_indicator_value(
+    backend: Any, *, feature_id: Any, slug: str, value: float
+) -> None:
+    """Give a feature one succeeded, current, baseline indicator value."""
+    backend.indicator_catalog.sync(
+        CatalogManifest(
+            definitions=[
+                IndicatorDefinitionRow(
+                    slug=slug,
+                    name=slug.title(),
+                    version="v1",
+                    status="active",
+                    computation_kind="direct",
+                    implementation_ref=f"ghsci.indicators:{slug}",
+                    result_grain="feature",
+                    value_type="numeric",
+                    synced_at=datetime.now(UTC),
+                )
+            ],
+            inputs=[],
+            dependencies=[],
+            manifest_hash=f"h-{uuid4().hex[:6]}",
+        )
+    )
+    rs = backend.indicator_result.open_result_set(
+        indicator_slug=slug,
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        network_mode="walking",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint=f"fp-{slug}",
+        code_version="test",
+    )
+    backend.indicator_result.write_results_and_complete(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feature_id,
+                value_type="numeric",
+                value_numeric=value,
+                computed_at=datetime.now(UTC),
+            )
+        ],
+        completed_at=datetime.now(UTC),
+    )
+
+
+@pytest.mark.contract
+def test_baked_indicator_slugs_lists_numeric_baseline_results(
+    project_backend: Any,
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    [feature] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    assert project_backend.feature.baked_indicator_slugs("grid_cell") == ()
+
+    _seed_indicator_value(
+        project_backend, feature_id=feature.id, slug="walkability", value=7.5
+    )
+
+    assert project_backend.feature.baked_indicator_slugs("grid_cell") == (
+        "walkability",
+    )
+    # A different grain must not pick it up: baking the wrong layer's metric
+    # would advertise an attribute its tiles never carry.
+    assert project_backend.feature.baked_indicator_slugs("sample_point") == ()
+
+
+@pytest.mark.contract
+def test_flatgeobuf_export_bakes_indicator_values_as_attributes(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """The whole point: the value rides in the tile, so the choropleth never
+    needs feature-state (maplibre-gl-js#6633)."""
+    ftype, src, run = _seed(project_backend)
+    [feature] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    _seed_indicator_value(
+        project_backend, feature_id=feature.id, slug="walkability", value=7.5
+    )
+    output = tmp_path / "grid_baked.fgb"
+
+    project_backend.feature.export_layer_flatgeobuf(
+        type_slug="grid_cell",
+        output_path=output,
+        include_indicators=("walkability",),
+    )
+
+    assert output.read_bytes().startswith(b"fgb")
+    import duckdb as _duckdb
+
+    con = _duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    row = con.execute(
+        f"SELECT walkability FROM st_read('{output}')"  # noqa: S608 - tmp path
+    ).fetchone()
+    assert row is not None
+    assert row[0] == pytest.approx(7.5)
+
+
+@pytest.mark.contract
+def test_flatgeobuf_export_rejects_an_unsafe_indicator_slug(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Slugs become column identifiers in generated SQL, so they are validated
+    rather than interpolated on trust."""
+    _seed(project_backend)
+    with pytest.raises(ValueError, match="invalid indicator slug"):
+        project_backend.feature.export_layer_flatgeobuf(
+            type_slug="grid_cell",
+            output_path=tmp_path / "bad.fgb",
+            include_indicators=('x"; DROP TABLE curated.feature; --',),
+        )

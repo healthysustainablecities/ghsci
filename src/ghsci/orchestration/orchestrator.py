@@ -43,13 +43,17 @@ from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
+
+if TYPE_CHECKING:
+    from ghsci.spatial.pmtiles import TileBuildSpec
+
 from ghsci.orchestration.dag import (
     ApplyDagPlan,
     build_apply_dag,
@@ -669,16 +673,30 @@ class Orchestrator:
         #   completes at the last loader. Per-layer ``is_file()`` inside
         #   ``materialize_pmtiles`` makes an unchanged-generation rebuild a
         #   near-no-op, so indicator-only reruns don't pay tippecanoe again.
+        #
+        # Split by what the layer CARRIES, not by cost. A geometry-only layer is
+        # independent of the indicator phase and overlaps it as before. A layer that
+        # bakes indicator values onto its features is not: the export reads
+        # ``is_current = TRUE`` results, which during the overlap are still the
+        # PREVIOUS run's. Baking under that overlap published tiles holding last
+        # run's numbers while ``/values`` served this run's — the client then
+        # classified new values and painted them onto old ones, silently wrong with
+        # no error and no blank. Baked layers therefore build after the join below.
+        from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
+
         pmtiles_thread: threading.Thread | None = None
         tiles_generation: str | None = None
-        if self._pmtiles_enabled and self._artifact_root:
+        artifact_root = self._artifact_root
+        geometry_specs = tuple(s for s in DEFAULT_TILE_BUILDS if not s.bake_indicators)
+        baked_specs = tuple(s for s in DEFAULT_TILE_BUILDS if s.bake_indicators)
+        if self._pmtiles_enabled and artifact_root:
             if plan.loader_classes:
                 tiles_generation = str(run_id)
             elif self._pmtiles_data_generation and plan.indicator_slugs:
                 tiles_generation = self._pmtiles_data_generation
-            if tiles_generation is not None:
+            if tiles_generation is not None and geometry_specs:
                 pmtiles_thread = self._start_pmtiles_materialization(
-                    tiles_generation, self._artifact_root
+                    tiles_generation, artifact_root, geometry_specs
                 )
 
         # One shared read-cache for the whole indicator phase: sibling
@@ -712,6 +730,24 @@ class Orchestrator:
             input_cache.clear()
             artifact_cache.clear()
             self._join_pmtiles(pmtiles_thread)
+
+        # Baked layers, now that indicator results are committed and current. Joined
+        # before the run reports terminal status, same as the geometry pass. Skipped
+        # on cancel: the build is the expensive half and a cancelled run has nothing
+        # to publish. Sequential after the geometry join by necessity, not choice —
+        # ``materialize_pmtiles`` sweeps stale temps in the generation directory on
+        # entry, which would delete a still-running sibling's scratch files.
+        if (
+            tiles_generation is not None
+            and artifact_root
+            and baked_specs
+            and not cancelled
+        ):
+            self._join_pmtiles(
+                self._start_pmtiles_materialization(
+                    tiles_generation, artifact_root, baked_specs
+                )
+            )
         if indicators_failed:
             any_failed = True
 
@@ -799,14 +835,22 @@ class Orchestrator:
             )
 
     def _start_pmtiles_materialization(
-        self, data_generation: str, artifact_root: Path
+        self,
+        data_generation: str,
+        artifact_root: Path,
+        specs: tuple[TileBuildSpec, ...],
     ) -> threading.Thread:
-        """Run ``materialize_pmtiles`` on a background thread overlapping the
-        indicator phase. Safe by construction: tippecanoe is a subprocess that
-        holds no DB lock; only the per-layer FlatGeobuf export statements
-        serialize with indicator queries (per-statement, via the global
-        DuckDB lock); archive publication is atomic (staging + fsync +
-        rename)."""
+        """Run ``materialize_pmtiles`` for ``specs`` on a background thread.
+
+        Geometry-only specs overlap the indicator phase. Safe by construction:
+        tippecanoe is a subprocess that holds no DB lock; only the per-layer
+        FlatGeobuf export statements serialize with indicator queries
+        (per-statement, via the global DuckDB lock); archive publication is
+        atomic (staging + fsync + rename).
+
+        Specs that bake indicator values are NOT safe to overlap — see the call
+        site — and the caller runs them after the indicator phase instead, still
+        on a thread so the join and its timeout stay in one place."""
         from ghsci.spatial.pmtiles import (
             TippecanoeUnavailableError,
             materialize_pmtiles,
@@ -821,6 +865,7 @@ class Orchestrator:
                     data_generation=data_generation,
                     tippecanoe_path=self._tippecanoe_path,
                     timeout_s=self._pmtiles_timeout_s,
+                    specs=specs,
                 )
             except TippecanoeUnavailableError:
                 _log.warning(

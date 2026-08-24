@@ -3,7 +3,6 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { SelectField } from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
-	import { problemMessage } from '$lib/api/submit';
 	import type { GtfsProvider, GtfsVerifiedCandidate } from '$lib/api/gtfs';
 
 	let {
@@ -18,11 +17,13 @@
 		hasBbox,
 		regionPending,
 		queryPending,
+		queryElapsed = 0,
 		queryError = null,
 		hasSearched = false,
 		addError = null,
 		onproviderchange,
 		onsearch,
+		oncancel,
 		onadd
 	}: {
 		provider: GtfsProvider;
@@ -36,11 +37,13 @@
 		hasBbox: boolean;
 		regionPending: boolean;
 		queryPending: boolean;
-		queryError?: unknown;
+		queryElapsed?: number;
+		queryError?: string | null;
 		hasSearched?: boolean;
 		addError?: string | null;
 		onproviderchange: (provider: GtfsProvider) => void;
 		onsearch: () => void | Promise<void>;
+		oncancel: () => void;
 		onadd: (candidate: GtfsVerifiedCandidate) => void | Promise<void>;
 	} = $props();
 
@@ -52,7 +55,12 @@
 	] as const satisfies readonly { value: GtfsProvider; label: string }[];
 </script>
 
-<SelectField label="Feed source" value={provider} options={PROVIDERS} onvalue={onproviderchange} />
+<SelectField
+	label="Feed directory"
+	value={provider}
+	options={PROVIDERS}
+	onvalue={onproviderchange}
+/>
 
 <div class="space-y-3">
 	{#if !regionPreviewable}
@@ -86,21 +94,31 @@
 			>
 				{#if queryPending}
 					<Spinner class="size-4" aria-hidden="true" />
-					Verifying feeds...
+					<!-- The elapsed count is the point: the server downloads and preflights
+						 every candidate in one request, so this legitimately runs for tens of
+						 seconds, and a still spinner over that long reads as hung. -->
+					Verifying feeds… {queryElapsed}s
 				{:else}
 					<Search class="size-4" />
 					Find verified feeds
 				{/if}
 			</Button>
+			{#if queryPending}
+				<Button type="button" variant="outline" onclick={oncancel}>Cancel</Button>
+			{/if}
 			<p class="text-muted-foreground text-xs">
-				Only feeds with served stops in your region and date window are shown.
+				{#if queryPending}
+					Each candidate is downloaded and checked against your region — this can take a minute.
+				{:else}
+					Only feeds with served stops in your region and date window are shown.
+				{/if}
 			</p>
 		</div>
 	{/if}
 
 	{#if queryError}
 		<p class="text-destructive text-sm" role="alert">
-			{problemMessage(queryError, 'Feed discovery failed.')}
+			{queryError}
 		</p>
 	{:else if hasSearched && candidates.length === 0}
 		<p class="text-muted-foreground text-sm">

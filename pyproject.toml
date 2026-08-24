@@ -230,6 +230,11 @@ ignore = [
 "tests/unit/storage/test_rebaseline.py" = ["TID251"]
 "tests/unit/storage/test_threadsafe_connection.py" = ["TID251"]
 "tests/contract/duckdb/**" = ["TID251"]
+# Reads back the FlatGeobuf the export just wrote, to prove a baked indicator
+# value actually landed as a tile attribute. That is an assertion about the
+# build-plane ARTIFACT, not a repository read — no port exposes the file's
+# contents, and checking bytes alone would not prove the value.
+"tests/contract/test_feature_observation_contract.py" = ["TID251"]
 # The per-project ownership design rests on DuckDB's cross-process locking
 # behaviour, which is version-dependent and only partly documented. These pin it
 # by exercising the driver directly — asking a repository port instead would

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -74,3 +75,24 @@ def test_store_marker_not_required_outside_enforced(tmp_path: Path) -> None:
     with auth_store(tmp_path) as store:
         with store.repository() as repo:
             check_store_marker(settings, repo)  # no raise
+
+
+def test_remediation_messages_name_the_running_interpreter() -> None:
+    """A hint an operator pastes must run.
+
+    These messages used to say bare ``python -m ghsci.auth.…``. On a real box
+    that resolves to /usr/bin/python, which has no ``ghsci`` installed — so the
+    remediation for a failed cutover step was itself a ModuleNotFoundError, and
+    the failure it was meant to fix looked unchanged on the re-run.
+    """
+
+    settings = AuthSettings(
+        mode="enforced",
+        secret_key="k" * 32,
+        sentinel_path=Path("/nonexistent/.auth-enforced"),
+    )
+    with pytest.raises(ActivationStateError) as excinfo:
+        check_startup_invariants(settings)
+    message = str(excinfo.value)
+    assert f"{sys.executable} -m ghsci.auth.activate" in message
+    assert "`python -m" not in message

@@ -6,15 +6,36 @@ import { choroplethOpacityExpr, type OpacityOptions } from './choroplethOpacity'
 // shape: the bug this guards against was semantic (a null value read as zero), and
 // a structural assertion would have happily passed.
 function opacityOf(state: Record<string, unknown>, options: Partial<OpacityOptions> = {}) {
-	const expr = choroplethOpacityExpr({ attr: 'v', range: null, ...options });
+	const expr = choroplethOpacityExpr({
+		attr: { kind: 'state', key: 'v' },
+		range: null,
+		...options
+	});
 	const parsed = createExpression(expr);
 	if (parsed.result === 'error') throw new Error(parsed.value.map((e) => e.message).join('; '));
 	return parsed.value.evaluate({ zoom: 12 }, { type: 'Polygon', properties: {} }, state);
 }
 
+// The baked path: the value is a tile PROPERTY, and no feature-state is ever set.
+function bakedOpacityOf(
+	properties: Record<string, unknown>,
+	options: Partial<OpacityOptions> = {}
+) {
+	const expr = choroplethOpacityExpr({
+		attr: { kind: 'property', key: 'v' },
+		range: null,
+		...options
+	});
+	const parsed = createExpression(expr);
+	if (parsed.result === 'error') throw new Error(parsed.value.map((e) => e.message).join('; '));
+	return parsed.value.evaluate({ zoom: 12 }, { type: 'Polygon', properties }, {});
+}
+
 describe('choroplethOpacityExpr', () => {
 	it('parses as a valid MapLibre expression', () => {
-		const parsed = createExpression(choroplethOpacityExpr({ attr: 'v', range: null }));
+		const parsed = createExpression(
+			choroplethOpacityExpr({ attr: { kind: 'state', key: 'v' }, range: null })
+		);
 		expect(parsed.result).toBe('success');
 	});
 
@@ -88,5 +109,20 @@ describe('choroplethOpacityExpr', () => {
 
 	it('honours a base override, as the outline uses', () => {
 		expect(opacityOf({ v: 42 }, { base: 1 })).toBe(1);
+	});
+
+	it('shows a baked feature whose value is a tile property, with no feature-state', () => {
+		// THE regression: this expression hardcoded ['feature-state', attr]. On the baked
+		// path nothing populates feature-state, so `shown` was false for every feature and
+		// the whole choropleth painted at opacity 0 — a blank map over loaded tiles.
+		expect(bakedOpacityOf({ v: 42 })).toBeCloseTo(0.85);
+	});
+
+	it('hides a baked feature that carries no such property', () => {
+		expect(bakedOpacityOf({})).toBe(0);
+	});
+
+	it('applies the empty floor to a baked property too', () => {
+		expect(bakedOpacityOf({ v: 0 }, { hideBelow: 1 })).toBe(0);
 	});
 });

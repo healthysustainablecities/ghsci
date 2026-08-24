@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 
 import httpx
 import pytest
 
 from ghsci.loaders.builtins._gtfs_fetch import (
+    _MOBILITYDB_CSV_TTL_S,
     GtfsApiKeyMissing,
     GtfsFetchSpec,
     discover_feeds,
@@ -146,3 +149,85 @@ def test_fetch_feed_transitland_requires_key(tmp_path: Path) -> None:
     spec = GtfsFetchSpec(provider="transitland", feed_id="f-x")
     with pytest.raises(GtfsApiKeyMissing):
         fetch_feed(spec, tmp_path)
+
+
+def _counting_csv_transport(counter: list[int]) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        counter.append(1)
+        return httpx.Response(200, text=_CSV)
+
+    return httpx.MockTransport(handler)
+
+
+def test_mobilitydb_csv_cache_is_reused_within_its_ttl(tmp_path: Path) -> None:
+    calls: list[int] = []
+    transport = _counting_csv_transport(calls)
+    for _ in range(3):
+        discover_feeds(
+            (-0.5, 51.3, 0.3, 51.7),
+            "mobilitydatabase",
+            cache_dir=tmp_path,
+            transport=transport,
+        )
+    assert len(calls) == 1
+    assert (tmp_path / "mobilitydb_feeds_v2.csv").exists()
+
+
+def test_mobilitydb_csv_cache_refreshes_once_stale(tmp_path: Path) -> None:
+    """The cache used to be keyed on existence alone, so the first search a
+    deployment ran pinned its catalogue forever — a feed added upstream stayed
+    invisible until someone deleted the file by hand."""
+    calls: list[int] = []
+    transport = _counting_csv_transport(calls)
+    bbox = (-0.5, 51.3, 0.3, 51.7)
+    discover_feeds(bbox, "mobilitydatabase", cache_dir=tmp_path, transport=transport)
+    assert len(calls) == 1
+
+    cached = tmp_path / "mobilitydb_feeds_v2.csv"
+    stale = time.time() - _MOBILITYDB_CSV_TTL_S - 1
+    os.utime(cached, (stale, stale))
+
+    discover_feeds(bbox, "mobilitydatabase", cache_dir=tmp_path, transport=transport)
+    assert len(calls) == 2
+
+
+def test_mobilitydb_csv_falls_back_to_a_stale_copy_when_upstream_is_down(
+    tmp_path: Path,
+) -> None:
+    """Serving yesterday's catalogue beats failing the search outright."""
+    calls: list[int] = []
+    discover_feeds(
+        (-0.5, 51.3, 0.3, 51.7),
+        "mobilitydatabase",
+        cache_dir=tmp_path,
+        transport=_counting_csv_transport(calls),
+    )
+    cached = tmp_path / "mobilitydb_feeds_v2.csv"
+    stale = time.time() - _MOBILITYDB_CSV_TTL_S - 1
+    os.utime(cached, (stale, stale))
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    feeds = discover_feeds(
+        (-0.5, 51.3, 0.3, 51.7),
+        "mobilitydatabase",
+        cache_dir=tmp_path,
+        transport=httpx.MockTransport(failing),
+    )
+    assert [f.id for f in feeds] == ["tfl"]
+
+
+def test_mobilitydb_csv_raises_when_upstream_is_down_and_nothing_is_cached(
+    tmp_path: Path,
+) -> None:
+    def failing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    with pytest.raises(RuntimeError):
+        discover_feeds(
+            (-0.5, 51.3, 0.3, 51.7),
+            "mobilitydatabase",
+            cache_dir=tmp_path,
+            transport=httpx.MockTransport(failing),
+        )
