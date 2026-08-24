@@ -25,7 +25,7 @@ from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.publication import MAX_PUBLICATION_ATTEMPTS, PhasePublisher
 from ghsci.workflow.registry import build_default_registry
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 pytestmark = pytest.mark.contract
 
@@ -53,9 +53,9 @@ def plane(tmp_path: Path) -> Iterator[SqliteControlPlane]:
 
 
 @pytest.fixture
-def markers(tmp_path: Path) -> Iterator[Any]:
+def markers(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
     """One project database, its marker repository exposed by project id."""
-    with duckdb_backend(tmp_path / "duck") as backend:
+    with open_backend(backend_kind, tmp_path / "backend") as backend:
         project = backend.open_project_backend(ProjectId(uuid4()))
         yield lambda _project_id: project.phase_output_marker
 

@@ -23,13 +23,13 @@ import pytest
 
 from ghsci.storage.duckdb.backend import DuckdbProjectBackend
 from ghsci.storage.ids import ProjectId
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 
 @pytest.fixture
-def backend(tmp_path: Any) -> Iterator[Any]:
+def backend(backend_kind: str, tmp_path: Any) -> Iterator[Any]:
     """Ephemeral DuckDB backend for Tier 3 canary tests (ADR 0001)."""
-    with duckdb_backend(tmp_path) as b:
+    with open_backend(backend_kind, tmp_path) as b:
         yield b
 
 

@@ -28,15 +28,15 @@ from ghsci.indicators._input_fingerprint import (
 )
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.testing.synthetic import seed_synthetic_city
-from tests._support.duckdb_backend import duckdb_backend
+from tests._support.backends import open_backend
 
 
 @pytest.fixture
-def seeded_backend(tmp_path: Path) -> Iterator[Any]:
+def seeded_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
     """A synthetic city — real containment edges and real observations, so the
     projections are compared against non-empty row sets. ``small`` keeps this a
     Tier-3-speed test; the equivalence is scale-independent."""
-    with duckdb_backend(tmp_path) as backend:
+    with open_backend(backend_kind, tmp_path) as backend:
         pb = backend.open_project_backend(ProjectId(uuid4()))
         pb.indicator_catalog.sync(indicator_registry.to_manifest())
         seed_synthetic_city(
