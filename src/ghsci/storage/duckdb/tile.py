@@ -17,6 +17,7 @@ the GeoJSON read path uses.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,8 @@ import duckdb
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ScenarioId
+
+_log = logging.getLogger(__name__)
 
 # A SQL-identifier guard for observation attribute_keys that get interpolated
 # into MVT struct field names / column aliases (DuckDB can't bind identifiers).
@@ -223,15 +226,64 @@ class DuckdbTileReader:
         blob = row[0]
         return bytes(blob) if blob is not None else None
 
+    #: Ceiling on how many indicator columns get baked into one layer.
+    #: Measured on London: 13 columns produced a 473 KB worst tile against the
+    #: 500 KB budget, so there is not much headroom left above this. Exceeding
+    #: it is logged, never silent — a metric missing from the tiles would fall
+    #: back to feature-state and reintroduce the stall it exists to avoid.
+    MAX_BAKED_INDICATORS = 24
+
+    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
+        """Current baseline indicator slugs carrying numeric values for a layer.
+
+        Ordered by slug so a rebuild of unchanged data produces byte-identical
+        tiles; `?v=` cache-busting is the manifest's job, not accidental churn.
+        """
+        rows = self._con.execute(
+            "SELECT DISTINCT v.indicator_slug "
+            "FROM serving.indicator_result_current_v v "
+            "JOIN curated.feature f ON f.id = v.feature_id "
+            "WHERE v.scenario_id IS NULL AND f.is_current = TRUE "
+            "AND f.type_slug = ? AND v.value_numeric IS NOT NULL "
+            "ORDER BY 1",
+            [type_slug],
+        ).fetchall()
+        slugs: list[str] = [str(r[0]) for r in rows if _IDENT_RE.match(str(r[0]))]
+        if len(slugs) > self.MAX_BAKED_INDICATORS:
+            _log.warning(
+                "layer %s has %d bakeable indicators; baking the first %d "
+                "(the rest keep the feature-state path)",
+                type_slug,
+                len(slugs),
+                self.MAX_BAKED_INDICATORS,
+            )
+            slugs = slugs[: self.MAX_BAKED_INDICATORS]
+        return tuple(slugs)
+
     def export_layer_flatgeobuf(
         self,
         *,
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
         aggregate_block_m: float | None = None,
     ) -> None:
-        """Stream a layer from DuckDB/GeoParquet to EPSG:4326 FlatGeobuf."""
+        """Stream a layer from DuckDB/GeoParquet to EPSG:4326 FlatGeobuf.
+
+        ``include_indicators`` bakes each named indicator's current baseline
+        value onto the feature as its own attribute. That is what lets the
+        choropleth paint from ``["get", slug]`` instead of MapLibre
+        feature-state: measured on London (365,175 cells), a zoom sequence
+        costs 946 ms with zero feature-state keys against 7,892 ms with one
+        key per cell, because every state change rebuilds per-vertex paint
+        arrays on every cached tile (maplibre-gl-js#6633).
+
+        Baking N metrics is ONE build, not N: 13 columns measured at 7.8 s of
+        tippecanoe against 5.6 s for one, and a 473 KB worst tile against the
+        500 KB budget. The per-metric-archive shape that was priced at ~52 s
+        per metric is not what this does.
+        """
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if output_path.exists():
             raise FileExistsError(output_path)
@@ -260,6 +312,43 @@ class DuckdbTileReader:
         obs_join = ""
         obs_field = ""
         params: list[Any] = []
+
+        # Indicator values come from the results plane, not `curated.observation`
+        # — different table, different lifecycle. `scenario_id IS NULL` pins the
+        # baseline; the serving view already filters to `status = 'ok'`.
+        for slug in include_indicators:
+            if not _IDENT_RE.match(slug):
+                raise ValueError(f"invalid indicator slug: {slug!r}")
+        ind_cte = ""
+        ind_join = ""
+        ind_native = ""
+        ind_member = ""
+        ind_agg = ""
+        if include_indicators:
+            pivot = "".join(
+                f", max(CASE WHEN v.indicator_slug = '{slug}' "
+                f"THEN v.value_numeric END) AS {slug}"
+                for slug in include_indicators
+            )
+            slug_list = ", ".join(f"'{slug}'" for slug in include_indicators)
+            # Grouped by feature_id ALONE and filtered to the requested slugs:
+            # grouping by geometry makes DuckDB hash every polygon, and an
+            # unfiltered join drags in every result row to build one column.
+            ind_cte = (
+                "WITH ind AS (SELECT v.feature_id AS ind_feature_id"
+                + pivot
+                + " FROM serving.indicator_result_current_v v"
+                f" WHERE v.scenario_id IS NULL AND v.indicator_slug IN ({slug_list})"
+                " GROUP BY v.feature_id) "
+            )
+            ind_join = " LEFT JOIN ind ON ind.ind_feature_id = f.id"
+            ind_native = "".join(f", ind.{slug}" for slug in include_indicators)
+            ind_member = "".join(
+                f", ind.{slug} AS {slug}" for slug in include_indicators
+            )
+            # avg(), like the observation above: block values must stay on the
+            # native per-feature scale the manifest's percentiles came from.
+            ind_agg = "".join(f", avg({slug}) AS {slug}" for slug in include_indicators)
         if include_observation is not None:
             if not _IDENT_RE.match(include_observation):
                 raise ValueError(
@@ -277,12 +366,15 @@ class DuckdbTileReader:
         if aggregate_block_m is None:
             sql = (
                 "COPY ("
-                'SELECT f.id::VARCHAR AS id, f.name AS "name"'
+                + ind_cte
+                + 'SELECT f.id::VARCHAR AS id, f.name AS "name"'
                 + obs_field
+                + ind_native
                 + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
                 "always_xy := true) AS geometry "
                 "FROM curated.feature f"
                 + obs_join
+                + ind_join
                 + " WHERE f.is_current = TRUE AND f.type_slug = ?"
                 ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
             )
@@ -314,18 +406,25 @@ class DuckdbTileReader:
         member_obs = ", o.value_numeric AS obs_value" if include_observation else ""
         sql = (
             "COPY ("
-            "WITH member AS ("
+            # `ind` must be declared before `member` in the same WITH chain,
+            # because `member` selects from it. `ind_cte` already ends with its
+            # own closing paren, so chaining is a comma — not surgery on it.
+            + (ind_cte.rstrip() + ", " if ind_cte else "WITH ")
+            + "member AS ("
             "SELECT f.id::VARCHAR AS id, f.name AS name"
             + member_obs
+            + ind_member
             + ", f.geometry AS geometry"
             ", ST_Centroid(ST_Transform(f.geometry, ?, 'EPSG:3857', "
             "always_xy := true)) AS ctr "
             "FROM curated.feature f"
             + obs_join
+            + ind_join
             + " WHERE f.is_current = TRUE AND f.type_slug = ?"
             ") "
             'SELECT min(id) AS id, min(name) AS "name"'
             + agg_obs
+            + ind_agg
             + ", ST_Transform(ST_Union_Agg(geometry), ?, 'EPSG:4326', "
             "always_xy := true) AS geometry "
             "FROM member "

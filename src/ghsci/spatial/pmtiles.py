@@ -96,6 +96,19 @@ class TileBuildSpec:
     minzoom: int
     maxzoom: int
     include_observation: str | None = None
+    bake_indicators: bool = False
+    """Bake this layer's current baseline indicator values onto its features as
+    tile attributes, so the choropleth paints from ``["get", slug]`` rather than
+    MapLibre feature-state.
+
+    Measured on London (365,175 grid cells), identical tiles and zoom sequence:
+    a zoom run costs 946 ms with zero feature-state keys against 7,892 ms with
+    one key per cell, and 0 freeze-frames against 28 — every state change
+    rebuilds per-vertex paint arrays on every cached tile (maplibre-gl-js#6633).
+
+    All metrics ride in ONE build, not one archive each: 13 baked columns
+    measured at 7.8 s of tippecanoe against 5.6 s for a single one, with a
+    473 KB worst tile against the 500 KB budget."""
     feature_policy: FeaturePolicy = "adaptive_drop"
     max_tile_bytes: int = 1_250_000
     """Uncompressed per-tile budget for ``adaptive_drop`` (~350-500 KB gzipped
@@ -108,6 +121,7 @@ DEFAULT_TILE_BUILDS = (
         minzoom=0,
         maxzoom=14,
         include_observation="population_total",
+        bake_indicators=True,
         feature_policy="pyramid",
     ),
     TileBuildSpec("network", minzoom=0, maxzoom=14, feature_policy="drop_densest"),
@@ -327,8 +341,15 @@ def _build_archive(
     executable: str,
     tile_join: str | None,
     timeout_s: int,
+    baked: tuple[str, ...] = (),
 ) -> tuple[float, float]:
-    """Build ``generation_dir/<slug>.pmtiles``; returns (export_s, build_s)."""
+    """Build ``generation_dir/<slug>.pmtiles``; returns (export_s, build_s).
+
+    ``baked`` names indicator slugs to carry as tile attributes. Every export
+    in this function must receive the SAME set: the pyramid stitches per-zoom
+    aggregate archives to the native one with tile-join, and a zoom whose
+    attributes disagree with its neighbours paints blank on the way past.
+    """
     destination = generation_dir / f"{spec.type_slug}.pmtiles"
     temporaries: list[Path] = []
 
@@ -353,6 +374,7 @@ def _build_archive(
                     type_slug=spec.type_slug,
                     output_path=source,
                     include_observation=spec.include_observation,
+                    include_indicators=baked,
                     aggregate_block_m=pyramid_block_m(zoom),
                 )
                 export_s += time.perf_counter() - started
@@ -378,6 +400,7 @@ def _build_archive(
                     type_slug=spec.type_slug,
                     output_path=source,
                     include_observation=spec.include_observation,
+                    include_indicators=baked,
                 )
                 export_s += time.perf_counter() - started
                 part = staged(".native.pmtiles")
@@ -412,6 +435,7 @@ def _build_archive(
                 type_slug=spec.type_slug,
                 output_path=source,
                 include_observation=spec.include_observation,
+                include_indicators=baked,
             )
             export_s = time.perf_counter() - started
             temporary = staged(".pmtiles")
@@ -464,12 +488,50 @@ def materialize_pmtiles(
     generation_dir.mkdir(parents=True, exist_ok=True)
     _sweep_stale_temps(generation_dir)
 
+    def baked_for(spec: TileBuildSpec) -> tuple[str, ...]:
+        """Which indicator slugs to bake onto this layer, or () for none.
+
+        Resolved per layer at build time, not configured: the set is whatever
+        the project has actually computed. Discovery failing is not worth
+        failing a tile build over — the layer just keeps the feature-state
+        path, which still works, only slower.
+        """
+        if not spec.bake_indicators:
+            return ()
+        try:
+            slugs = project_backend.feature.baked_indicator_slugs(spec.type_slug)
+        except Exception:  # noqa: BLE001 - optional enrichment, never fatal
+            _log.warning(
+                "could not resolve bakeable indicators for %s; "
+                "the layer will paint from feature-state",
+                spec.type_slug,
+                exc_info=True,
+            )
+            return ()
+        if slugs:
+            _log.info(
+                "baking %d indicator attribute(s) into %s tiles",
+                len(slugs),
+                spec.type_slug,
+                extra={"event": "pmtiles_bake_indicators", "component": "pmtiles"},
+            )
+        return slugs
+
     def build_one(spec: TileBuildSpec) -> FileAssetRow | None:
+        baked = baked_for(spec)
         if not project_backend.feature.exists_current_feature_type(spec.type_slug):
             return None
         destination = generation_dir / f"{spec.type_slug}.pmtiles"
         try:
-            if not destination.is_file():
+            # Reusing an existing archive is only sound while the archive is pure
+            # GEOMETRY, which does not change within a generation. Once values are
+            # baked in, the archive is derived data: the same generation can be
+            # re-run with different indicator results, and the file's mere existence
+            # says nothing about which values it holds. So a baked layer always
+            # rebuilds. That costs a tippecanoe pass on every indicator-only rerun
+            # (~50 s on London) and buys the guarantee that the tiles and /values
+            # never disagree — an unbaked rebuild stays the near-no-op it was.
+            if not destination.is_file() or baked:
                 export_s, build_s = _build_archive(
                     project_backend=project_backend,
                     spec=spec,
@@ -477,6 +539,7 @@ def materialize_pmtiles(
                     executable=executable,
                     tile_join=tile_join,
                     timeout_s=timeout_s,
+                    baked=baked,
                 )
                 _log.info(
                     "PMTiles layer built",
@@ -503,6 +566,12 @@ def materialize_pmtiles(
                     "minzoom": spec.minzoom,
                     "maxzoom": spec.maxzoom,
                     "builder": "tippecanoe",
+                    # What THIS archive carries, recorded at build time. The
+                    # database can gain results after a generation is built, so
+                    # re-deriving the list at read time would advertise
+                    # attributes these tiles do not contain — and the layer
+                    # would paint blank instead of falling back.
+                    "baked_indicators": list(baked),
                 },
             )
         except Exception:

@@ -882,12 +882,17 @@ class DuckdbFeatureRepository:
             include_observation=include_observation,
         )
 
+    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
+        """Indicator slugs available to bake as tile attributes for a layer."""
+        return self._tiles.baked_indicator_slugs(type_slug)
+
     def export_layer_flatgeobuf(
         self,
         *,
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
         aggregate_block_m: float | None = None,
     ) -> None:
         """Database-native, streaming build-plane export for PMTiles."""
@@ -895,6 +900,7 @@ class DuckdbFeatureRepository:
             type_slug=type_slug,
             output_path=output_path,
             include_observation=include_observation,
+            include_indicators=include_indicators,
             aggregate_block_m=aggregate_block_m,
         )
 

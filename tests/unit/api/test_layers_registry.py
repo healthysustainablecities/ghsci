@@ -81,3 +81,23 @@ def test_resolve_transport_mvt_hint_never_demoted() -> None:
     )
     assert resolve_transport(mvt_style, 1) == "mvt"
     assert resolve_transport(mvt_style, GEOJSON_MAX_FEATURES + 1) == "mvt"
+
+
+def test_baked_indicators_reads_the_asset_metadata_dict() -> None:
+    """``pmtiles_layers`` stores ``asset.metadata_json`` itself, so the slugs sit
+    directly on the dict passed in.
+
+    The regression this guards: the read was ``getattr(archive, "metadata_json")``,
+    which on a plain dict returns ``None`` unconditionally. Every layer therefore
+    serialized ``baked_indicators: []``, the client never took the baked paint path,
+    and the tiles carried 15 unused attributes while the map kept setting 365k
+    feature-state keys. Every other tier — export, archive metadata, OpenAPI schema,
+    component wiring — was correct, which is precisely why nothing else caught it.
+    """
+    from ghsci.api.layers_service import _baked_indicators
+
+    assert _baked_indicators({"baked_indicators": ["a", "b"]}) == ["a", "b"]
+    assert _baked_indicators(None) == []
+    assert _baked_indicators({}) == []
+    # Non-string entries are dropped rather than trusted into the response.
+    assert _baked_indicators({"baked_indicators": ["a", 3, None]}) == ["a"]

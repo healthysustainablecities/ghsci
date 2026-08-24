@@ -10,13 +10,21 @@
 // it wrong once already, in a way that silently painted every empty cell on the
 // population-density map.
 import type { ExpressionSpecification } from 'maplibre-gl';
+import { presentOf, valueOf, type ValueRef } from '$lib/components/explore/paint';
 
 /** The chart's brushed range, or null when nothing is brushed. */
 export type ValueRange = [number, number] | null;
 
 export type OpacityOptions = {
-	/** feature-state key holding the metric's value. */
-	attr: string;
+	/**
+	 * Where the metric's value lives. Always EXPLICIT — no bare string — because
+	 * `paint.ts` reads a bare string as a tile property while this module used to
+	 * read one as feature-state, and a silent disagreement about that is exactly the
+	 * class of bug this parameter caused: with the value baked into the tile, nothing
+	 * populates feature-state, so `['feature-state', attr]` made `shown` false for
+	 * every feature and painted the whole choropleth at opacity 0.
+	 */
+	attr: ValueRef;
 	range: ValueRange;
 	/** Global multiplier — < 1 dims the whole surface while a newer metric loads. */
 	dim?: number;
@@ -46,9 +54,10 @@ export function choroplethOpacityExpr({
 	base = 0.85,
 	hideBelow = null
 }: OpacityOptions): ExpressionSpecification {
-	const value = ['to-number', ['feature-state', attr]] as unknown as ExpressionSpecification;
-	// There is no `has` for feature-state; an unset key reads as null.
-	const hasValue = ['!=', ['feature-state', attr], null] as unknown as ExpressionSpecification;
+	// Same two helpers the colour expression uses, so opacity and colour can never
+	// disagree about which features have a value or what that value is.
+	const value = valueOf(attr);
+	const hasValue = presentOf(attr);
 	const shown = (hideBelow == null
 		? hasValue
 		: ['all', hasValue, ['>=', value, hideBelow]]) as unknown as ExpressionSpecification;

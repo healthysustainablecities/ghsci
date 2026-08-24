@@ -88,6 +88,18 @@ class LayerManifestEntry(BaseModel):
     default_visible: bool
     scenario_aware: bool
     choropleth_attribute: str | None = None
+    baked_indicators: list[str] = []
+    """Indicator slugs this layer's PMTiles archive carries as tile attributes.
+
+    A client painting one of these reads it with ``["get", slug]`` and must NOT
+    fetch or apply per-feature values: MapLibre rebuilds per-vertex paint arrays
+    on every cached tile for any feature-state change, which measured 4,726 ms
+    and 16 freeze-frames over a London zoom sequence against 1,062 ms and zero
+    for the same metric read from the tile.
+
+    Read from the ARCHIVE's build-time metadata, never re-derived: results can
+    be computed after a generation is built, and advertising an attribute the
+    tiles lack paints the layer blank instead of falling back."""
     """The observation key this layer is a choropleth on (a layer-registry fact),
     or ``None`` for a flat-fill layer. CLASSIFICATION is a visualization concern
     owned entirely by the frontend (`$lib/choropleth`): it computes the scheme, class
@@ -212,6 +224,24 @@ def _choropleth_stats(
     )
 
 
+def _baked_indicators(archive: dict[str, Any] | None) -> list[str]:
+    """The indicator slugs an archive was built with.
+
+    ``archive`` IS the asset's ``metadata_json`` — ``pmtiles_layers`` stores the
+    metadata dict itself, not the asset — so the slugs sit directly on it. This
+    read used to be ``getattr(archive, "metadata_json", None)``, which on a plain
+    dict is always ``None``: the field serialized as ``[]`` for every layer, the
+    client never saw a baked metric, and the whole baked path stayed dark while
+    looking correctly wired at every other tier.
+    """
+    if archive is None:
+        return []
+    raw = archive.get("baked_indicators")
+    if not isinstance(raw, list):
+        return []
+    return [s for s in raw if isinstance(s, str)]
+
+
 @functools.lru_cache(maxsize=1)
 def manifest_schema_version() -> str:
     """Fingerprint the response structure and layer-presentation registry.
@@ -224,6 +254,12 @@ def manifest_schema_version() -> str:
     blob would be served. Registry-only changes are also schema-valid, so they need
     proactive invalidation too. Computed once per process."""
     identity = {
+        # Bump when a FIX changes what a field serializes to without changing the
+        # schema or the registry — neither of which moves for a behaviour bug, so
+        # the cached blob would otherwise be served forever. `baked_indicators`
+        # serialized `[]` for every layer until the metadata read was corrected;
+        # nothing in `schema` or `registry` differs before and after that fix.
+        "revision": 2,
         "schema": LayersManifestResponse.model_json_schema(),
         "registry": {
             slug: style.model_dump(mode="json")
@@ -343,6 +379,7 @@ def build_layers_manifest(
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
                 choropleth_attribute=style.choropleth_attribute,
+                baked_indicators=_baked_indicators(archive),
                 choropleth_stats=_choropleth_stats(
                     project_backend,
                     style=style,

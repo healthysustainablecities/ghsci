@@ -241,11 +241,11 @@ export const NO_DATA_COLOR = 'rgba(15,23,42,0.06)';
  *  their emitted expressions are unchanged. */
 export type ValueRef = { kind: 'property'; key: string } | { kind: 'state'; key: string };
 
-const asValueRef = (ref: string | ValueRef): ValueRef =>
+export const asValueRef = (ref: string | ValueRef): ValueRef =>
 	typeof ref === 'string' ? { kind: 'property', key: ref } : ref;
 
 /** The value to classify. */
-const valueOf = (ref: ValueRef): ExpressionSpecification =>
+export const valueOf = (ref: ValueRef): ExpressionSpecification =>
 	(ref.kind === 'property'
 		? ['to-number', ['get', ref.key]]
 		: ['to-number', ['feature-state', ref.key]]) as unknown as ExpressionSpecification;
@@ -255,7 +255,7 @@ const valueOf = (ref: ValueRef): ExpressionSpecification =>
  *  There is no `has` for feature-state; an unset key reads as `null`, so compare
  *  against it directly. This must be tested BEFORE any numeric branch, because
  *  `['to-number', null]` is 0 and a no-data feature would otherwise paint as zero. */
-const presentOf = (ref: ValueRef): ExpressionSpecification =>
+export const presentOf = (ref: ValueRef): ExpressionSpecification =>
 	(ref.kind === 'property'
 		? ['has', ref.key]
 		: ['!=', ['feature-state', ref.key], null]) as unknown as ExpressionSpecification;
