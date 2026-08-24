@@ -335,6 +335,22 @@ class LaunchContext:
     would be a second open file appender writing the same stream. The
     subprocess worker builds its own only because it cannot reach this one."""
 
+    run_launcher: RunLauncher | None = None
+    """How runs are started, or ``None`` for this process's own subprocesses.
+
+    ``None`` rather than a default instance because the field is read through
+    :meth:`launcher`, and a mutable default on a dataclass shared by every launch
+    would be one object the composition root did not choose. An edition that runs
+    applies elsewhere binds its own on ``app.state.run_launcher``."""
+
+    def launcher(self) -> RunLauncher:
+        """The launcher to start this run with; local subprocesses by default.
+
+        Defaulting here rather than at construction keeps a context built by
+        ``from_app_state`` on a partial test app working exactly as it did before
+        this seam existed."""
+        return self.run_launcher or LocalRunLauncher()
+
     @classmethod
     def from_app_state(cls, state: Any) -> LaunchContext:
         """Read the context off ``app.state``, tolerating a partial test app.
@@ -349,6 +365,77 @@ class LaunchContext:
             event_bus=getattr(state, "event_bus", None),
             deployment=getattr(state, "deployment", None),
             lineage_emitter=getattr(state, "lineage_emitter", None),
+            run_launcher=getattr(state, "run_launcher", None),
+        )
+
+
+class RunLauncher(Protocol):
+    """How a prepared run is started. P0 seam 2 of ADR 0007.
+
+    The community edition starts runs as crash-isolated local subprocesses. A
+    hosted edition enqueues them onto a job queue instead, so that applies run on a
+    worker pool rather than inside the API process — the same run, a different
+    place to put it.
+
+    The port is deliberately the LAUNCH TAIL, not "run this analysis": everything
+    before it (resolving paths, deciding the worker path, building the orchestrator
+    or the job) is edition-independent and must not be duplicated per adapter. What
+    differs is only where the work is placed.
+
+    Known limit, recorded rather than designed around: today's caller starts a run
+    and then awaits it. A queue adapter turns that into enqueue-and-poll, which is
+    a real change to the caller's control flow and not a config flip — see
+    ``docs/architecture/v2/README.md`` §5.7, which budgets it for a later phase.
+    Extracting the seam now is what makes that change local when it comes.
+    """
+
+    def launch(
+        self,
+        *,
+        context: LaunchContext,
+        backend: GlobalBackend,
+        run_row: Any,
+        use_worker: bool,
+        project_id: ProjectId,
+        build_job: Callable[[], Any],
+        build_orch: Callable[[], tuple[Any, Any]],
+        cleanup: Callable[[], None] | None = None,
+        progress_backend: PhaseProgressBackend | None = None,
+    ) -> tuple[Any, Any, Any]:
+        """Start the run. See :func:`launch_run` for the argument contract."""
+        ...
+
+
+class LocalRunLauncher:
+    """Starts runs in this process's own subprocess supervisor — today's behaviour.
+
+    A thin delegation to :func:`launch_run` on purpose: the function keeps its
+    callers and its tests, and this adapter adds no logic that could drift from it.
+    """
+
+    def launch(
+        self,
+        *,
+        context: LaunchContext,
+        backend: GlobalBackend,
+        run_row: Any,
+        use_worker: bool,
+        project_id: ProjectId,
+        build_job: Callable[[], Any],
+        build_orch: Callable[[], tuple[Any, Any]],
+        cleanup: Callable[[], None] | None = None,
+        progress_backend: PhaseProgressBackend | None = None,
+    ) -> tuple[Any, Any, Any]:
+        return launch_run(
+            context=context,
+            backend=backend,
+            run_row=run_row,
+            use_worker=use_worker,
+            project_id=project_id,
+            build_job=build_job,
+            build_orch=build_orch,
+            cleanup=cleanup,
+            progress_backend=progress_backend,
         )
 
 
@@ -489,6 +576,8 @@ def launch_run(
 
 __all__ = [
     "ApplyPaths",
+    "LocalRunLauncher",
+    "RunLauncher",
     "dispatch_and_wait",
     "fail_owned_run",
     "launch_run",
