@@ -28,6 +28,7 @@
 	} from '$lib/components/explore/layerCatalog';
 	import { ensurePmtilesProtocol } from '$lib/components/explore/pmtilesProtocol';
 	import { applyFeatureValues, clearFeatureValues } from './featureValues';
+	import type { ValueRef } from '$lib/components/explore/paint';
 	import type { ValueColumns } from '$lib/api/valuesTransport';
 	import { choroplethOpacityExpr, type ValueRange } from './choroplethOpacity';
 	import { type ChoroplethScale } from '$lib/choropleth';
@@ -43,6 +44,7 @@
 		projectId,
 		grainLayer,
 		columns,
+		bakedAttribute = null,
 		scale,
 		grain,
 		hideBelowValue = null,
@@ -67,6 +69,13 @@
 		/** The metric's values as canonical-order columns (ids + aligned Float64Array,
 		 *  NaN = no value), or `null` before the first metric loads. */
 		columns: ValueColumns | null;
+		/** Tile attribute carrying this metric, when the archive baked it in.
+		 *  Set ⇒ paint straight from the tile and attach NO feature-state: any
+		 *  state change makes MapLibre rebuild per-vertex paint arrays on every
+		 *  cached tile, which measured 4,726 ms and 16 freeze-frames over a
+		 *  London zoom sequence against 1,062 ms and zero painting from the tile
+		 *  (maplibre-gl-js#6633). The caller also skips fetching `columns`. */
+		bakedAttribute?: string | null;
 		scale: ChoroplethScale;
 		grain: 'grid_cell';
 		/** Hide zero-value cells (e.g. the population-density map hides empty cells:
@@ -113,7 +122,11 @@
 	// by `applyFeatureValues` — never as a geometry property, so switching metric
 	// never touches the tiles.
 	const ATTR = 'v';
-	const VALUE_REF = { kind: 'state', key: ATTR } as const;
+	// Painting from the tile's own attribute when the archive carries it, from
+	// feature-state otherwise. `paint.ts` already models both.
+	const VALUE_REF = $derived<ValueRef>(
+		bakedAttribute ? { kind: 'property', key: bakedAttribute } : { kind: 'state', key: ATTR }
+	);
 	// The result surface gets its OWN source + layer ids. They used to be bare
 	// `${grain}:fill` etc, which collide with the manifest layer of the same slug —
 	// `grid_cell` is both an input layer and the usual result grain — so MapLibre
@@ -169,7 +182,7 @@
 				m.setFeatureState({ source: SRC, sourceLayer: grain, id: hoveredId }, { hover: true });
 			}
 		}
-		if (next) applyFeatureValues(m, SRC, grain, next.ids, next.values);
+		if (next && !bakedAttribute) applyFeatureValues(m, SRC, grain, next.ids, next.values);
 		applied = { source, columns: next };
 		// State written before a source's first tiles land is replayed onto those tiles as
 		// they arrive — and that replay schedules NO render. Without this the values are
@@ -199,7 +212,8 @@
 				return;
 			}
 			// Fresh style ⇒ fresh (empty) state: apply without a wipe.
-			if (columns) applyFeatureValues(m, SRC, grain, columns.ids, columns.values);
+			if (columns && !bakedAttribute)
+				applyFeatureValues(m, SRC, grain, columns.ids, columns.values);
 			applied = { source, columns };
 			m.triggerRepaint();
 		};
@@ -216,6 +230,12 @@
 	// Gating here keeps the map on the basemap (+ loading overlay) until ready, then
 	// creates the layer with the correct, loaded scale. Finite entries, not ids:
 	// the columns carry every scope feature, NaN-filled where the metric is silent.
+	//
+	// Baking does NOT relax this. It replaces the per-feature value LOOKUP (tile
+	// property instead of feature-state), not the classification: `scale` is still
+	// computed client-side from the fetched values, so a baked layer created before
+	// they land gets the same degenerate single-class scale — which is what painted
+	// all of London flat yellow on a reload that won the race.
 	const hasValues = $derived((columns?.finiteCount ?? 0) > 0);
 
 	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
@@ -283,7 +303,7 @@
 	const dim = $derived(pending ? 0.45 : 1);
 	const fillOpacity = $derived(
 		choroplethOpacityExpr({
-			attr: ATTR,
+			attr: VALUE_REF,
 			range: mapRange,
 			dim,
 			base: grainStyle.opacity,
@@ -291,7 +311,7 @@
 		})
 	);
 	const outlineOpacity = $derived(
-		choroplethOpacityExpr({ attr: ATTR, range: mapRange, dim, base: 1, hideBelow: hideBelowValue })
+		choroplethOpacityExpr({ attr: VALUE_REF, range: mapRange, dim, base: 1, hideBelow: hideBelowValue })
 	);
 
 	const fillBase = $derived(

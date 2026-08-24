@@ -77,3 +77,85 @@ def test_pmtiles_build_is_atomic_and_catalogued(tmp_path: Path) -> None:
         assert assets[0].zone == "serving"
         assert assets[0].format == "pmtiles"
         assert assets[0].metadata_json["data_generation"] == "generation-1"
+
+
+@pytest.mark.integration
+def test_a_baked_layer_rebuilds_while_a_geometry_layer_is_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reusing an existing archive is only sound while it is pure GEOMETRY.
+
+    Geometry does not change within a generation, so skipping the rebuild keeps
+    an indicator-only rerun cheap. A BAKED archive is derived data: the same
+    generation can be re-run against different indicator results, and the file's
+    existence says nothing about which values it holds. Reusing it published last
+    run's numbers under breaks the client computed from this run's — wrong colours,
+    no error, no blank.
+    """
+    if shutil.which("tippecanoe") is None:
+        pytest.skip("tippecanoe is not installed")
+
+    with duckdb_backend(tmp_path) as backend:
+        project = backend.open_project_backend(ProjectId(uuid4()))
+        feature_type = project.feature_type.upsert_feature_type(
+            type_slug="grid_cell",
+            name="Grid Cell",
+            geometry_family="polygon",
+        )
+        source = project.source_catalog.register_or_get_source(
+            slot_name="population",
+            provider="custom",
+            storage_type="vector",
+            integration_role="population",
+            loader="custom",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "Test",
+                "attribution": "Test",
+                "license": "CC0-1.0",
+                "citations": ["Test"],
+            },
+        )
+        project.feature.bulk_insert_features(
+            [
+                FeatureWrite(
+                    feature_type_id=feature_type.id,
+                    type_slug="grid_cell",
+                    source_id=DataSourceId(source.id),
+                    ingestion_run_id=IngestionRunId(uuid4()),
+                    geometry_wkb_hex=_POLYGON,
+                    source_record_ref="cell-1",
+                    valid_from=datetime.now(UTC),
+                )
+            ]
+        )
+
+        def build(*, bake: bool) -> float:
+            materialize_pmtiles(
+                project_backend=project,
+                artifact_root=tmp_path / "artifacts",
+                data_generation="generation-1",
+                specs=(
+                    TileBuildSpec(
+                        "grid_cell", minzoom=0, maxzoom=1, bake_indicators=bake
+                    ),
+                ),
+            )
+            archive = (
+                tmp_path / "artifacts" / "tiles" / "generation-1" / "grid_cell.pmtiles"
+            )
+            return archive.stat().st_mtime_ns
+
+        # Geometry only: the second call must reuse, not rebuild.
+        first = build(bake=False)
+        assert build(bake=False) == first
+
+        # Baked: the discovered slug set is irrelevant to the decision — what
+        # matters is that this archive now carries values, so it is rebuilt.
+        monkeypatch.setattr(
+            type(project.feature),
+            "baked_indicator_slugs",
+            lambda _self, _slug: ("population_per_sqkm",),
+        )
+        assert build(bake=True) != first

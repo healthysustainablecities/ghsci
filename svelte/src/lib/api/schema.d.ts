@@ -2903,6 +2903,8 @@ export interface components {
             scenario_aware: boolean;
             /** Choropleth Attribute */
             choropleth_attribute?: string | null;
+            /** Indicator slugs this layer's PMTiles archive carries as tile attributes. */
+            baked_indicators?: string[];
             choropleth_stats?: components["schemas"]["ChoroplethStats"] | null;
             /** Geojson Url */
             geojson_url?: string | null;

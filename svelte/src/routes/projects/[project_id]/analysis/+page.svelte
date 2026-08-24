@@ -600,6 +600,7 @@
 	const selectedItem = $derived(
 		selection.selectedSlug ? (itemBySlug.get(selection.selectedSlug) ?? null) : null
 	);
+
 	// Auto-select the first metric the map can actually paint, in the displayed order,
 	// so the auto-selection and the first visible row cannot disagree.
 	const firstMetricItem = $derived(pickableMetrics.find((m) => m.paint)?.paint?.item ?? null);
@@ -646,6 +647,20 @@
 	// switching grain costs whatever tiles the viewport needs.
 	const grainLayer = $derived(m?.layers.find((l) => l.type_slug === paintedGrain) ?? null);
 
+	// The tile attribute for the selected metric, when this generation's archive
+	// baked it in. Set ⇒ the map paints straight from the tile and we never fetch
+	// or attach per-feature values at all. Measured on London: painting a metric
+	// from the tile ran a zoom sequence in 1,062 ms with zero freeze-frames,
+	// against 4,726 ms and 16 freezes for the same metric joined by feature-state.
+	//
+	// Read off the MANIFEST, which reports what the archive was built with — not
+	// off the indicator list, which can name metrics computed after the tiles.
+	const bakedAttribute = $derived(
+		selection.selectedSlug && grainLayer?.baked_indicators?.includes(selection.selectedSlug)
+			? selection.selectedSlug
+			: null
+	);
+
 	// The map frames the UNBUFFERED analysis region. Derive its bounds from the
 	// same `region` GeoJSON the AOI layer draws (shared TanStack key → one fetch),
 	// filtered to the real boundary (no buffer halo on Results).
@@ -682,6 +697,14 @@
 	const regionBoundsLoading = $derived(
 		(ready && regionLayer.isPending) || (regionPreviewEnabled && regionPreview.isPending)
 	);
+	// Still fetched even when the metric is baked into the tiles. The tiles supply
+	// the PAINT; this supplies the distribution chart and — load-bearing — the
+	// colour breaks, which `choroplethScale` computes client-side over every value.
+	// Dropping it blanks the chart and degenerates the scale.
+	//
+	// Retiring it needs a server-side summary per metric (min/max + percentile
+	// resample), which is exactly the `ChoroplethStats` shape the manifest already
+	// carries for observation-backed layers. Until that exists, this stays.
 	const valuesQuery = resultValuesQuery(projectId, () => selection.selectedResultSetId);
 	// The city figure is READ, never recomputed. The pipeline already produced it as a
 	// region-grain indicator — a coverage-weighted population mean — and the browser
@@ -988,6 +1011,7 @@
 					projectId={projectStore.id}
 					{grainLayer}
 					columns={frame?.columns ?? null}
+					{bakedAttribute}
 					{scale}
 					grain={paintedGrain}
 					hideBelowValue={emptyBelow}
