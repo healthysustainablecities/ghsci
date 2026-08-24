@@ -135,14 +135,35 @@ function mount() {
 	return render(Harness, { client: new QueryClient() });
 }
 
-test('GTFS settings order matches convention: source before service date', () => {
+test('settings order is what-is-measured (date, window) before where-it-comes-from (source)', () => {
+	// Deliberately the reverse of the original order. The mode select used to
+	// come first and the analysis window last — and hidden until a feed existed —
+	// which split one question across the panel and left `Source` (the mode) far
+	// from the provider select it belongs beside.
 	mount();
-	const source = document.querySelector('#gtfs-mode');
-	const date = document.querySelector('#gtfs-date');
-	expect(source).toBeTruthy();
-	expect(date).toBeTruthy();
-	const position = source!.compareDocumentPosition(date!);
-	expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	const ids = ['#gtfs-date', '#gtfs-window', '#gtfs-mode'].map((sel) => {
+		const el = document.querySelector(sel);
+		expect(el).toBeTruthy();
+		return el!;
+	});
+	for (let i = 0; i < ids.length - 1; i++) {
+		const position = ids[i].compareDocumentPosition(ids[i + 1]);
+		expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	}
+});
+
+test('the analysis window is settable before any feed exists, and reaches discovery', async () => {
+	// It used to be hidden until `feeds.length > 0` — so the one search where the
+	// window could not be seen was the search it silently decided, because
+	// discovery verifies every candidate against it.
+	const screen = mount();
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	await screen.getByLabelText(/analysis window/i).selectOptions('saturday_daytime');
+	await screen.getByRole('button', { name: /find verified feeds/i }).click();
+	const [, request] = post.mock.calls.find(([path]) =>
+		String(path).endsWith('/gtfs/discover-verified')
+	)!;
+	expect(request.body).toMatchObject({ time_window: 'saturday_daytime' });
 });
 
 test('GTFS starts empty and valid (no feeds, no blank entry)', () => {
@@ -547,4 +568,134 @@ test('a discovered feed is re-preflighted against the config it INHERITS, not th
 			'20240601'
 		]);
 	}
+});
+
+test('a search superseded mid-flight does not paint its feeds under the new provider', async () => {
+	// The panel disables the search button while a search runs, but NOT the
+	// provider select — so this is reachable with two clicks.
+	let landFirst: (value: unknown) => void = () => {};
+	post.mockImplementation((path: string, opts: { body?: { provider?: string } } = {}) => {
+		if (path.endsWith('/gtfs/discover-verified') && opts.body?.provider === 'mobilitydatabase') {
+			return new Promise((resolve) => {
+				landFirst = resolve;
+			});
+		}
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	const screen = mount();
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
+	await screen.getByRole('button', { name: /find verified feeds/i }).click();
+	// Switch provider while the mobilitydatabase search is still in flight.
+	await screen.getByLabelText(/feed directory/i).selectOptions('transitland');
+	landFirst({ data: verifiedDiscoveryResponse(), error: undefined });
+
+	// The button has to come back, or the panel is stuck on "Verifying feeds...".
+	await expect.element(screen.getByRole('button', { name: /find verified feeds/i })).toBeEnabled();
+	expect(document.body.textContent).not.toContain('Transport for London');
+});
+
+test('a search superseded mid-flight does not report its error under the new provider', async () => {
+	let failFirst: (value: unknown) => void = () => {};
+	post.mockImplementation((path: string, opts: { body?: { provider?: string } } = {}) => {
+		if (path.endsWith('/gtfs/discover-verified') && opts.body?.provider === 'mobilitydatabase') {
+			return new Promise((_resolve, reject) => {
+				failFirst = reject;
+			});
+		}
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	const screen = mount();
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
+	await screen.getByRole('button', { name: /find verified feeds/i }).click();
+	await screen.getByLabelText(/feed directory/i).selectOptions('transitland');
+	failFirst(new Error('Mobility Database is unreachable.'));
+
+	await expect.element(screen.getByRole('button', { name: /find verified feeds/i })).toBeEnabled();
+	// Asserted on the alert, NOT on the thrown message: the panel renders
+	// `verifyError` through `problemMessage`, which ignores plain strings and
+	// always prints "Feed discovery failed." — so looking for the original text
+	// would pass whether or not the guard is there.
+	expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+test('changing the analysis window drops feeds verified against the old one', async () => {
+	// The window is part of the discovery REQUEST — candidates are verified
+	// against it — so it has to be part of what a displayed result set answers.
+	projectStore.config.sources.gtfs = [
+		seededFeed({
+			params: {
+				source_path: '/uploads/a.zip',
+				representative_date: '20240515',
+				time_window: 'weekday_am_peak'
+			}
+		})
+	];
+	const screen = mount();
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
+	await screen.getByRole('button', { name: /find verified feeds/i }).click();
+	await expect.element(screen.getByText('Transport for London')).toBeInTheDocument();
+
+	await screen.getByLabelText(/analysis window/i).selectOptions('saturday_daytime');
+
+	await expect.poll(() => document.body.textContent).not.toContain('Transport for London');
+});
+
+test('Cancel abandons an in-flight search without reporting it as a failure', async () => {
+	let seen: AbortSignal | undefined;
+	post.mockImplementation((path: string, opts: { signal?: AbortSignal } = {}) => {
+		if (path.endsWith('/gtfs/discover-verified')) {
+			seen = opts.signal;
+			return new Promise((_resolve, reject) => {
+				opts.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+			});
+		}
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	const screen = mount();
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	await screen.getByRole('button', { name: /find verified feeds/i }).click();
+	// While pending the button carries an elapsed count, so a long wait reads as
+	// working rather than hung.
+	await expect
+		.element(screen.getByRole('button', { name: /verifying feeds/i }))
+		.toBeInTheDocument();
+
+	await screen.getByRole('button', { name: /^cancel$/i }).click();
+
+	await expect.element(screen.getByRole('button', { name: /find verified feeds/i })).toBeEnabled();
+	expect(seen?.aborted).toBe(true);
+	// A cancel is the user's own action; reporting it back as an error is noise.
+	expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+test('a discovery failure shows the reason the server gave, not a generic fallback', async () => {
+	// `discoverVerifiedGtfs` already turns the problem document into a message.
+	// The panel used to run that message through `problemMessage` a SECOND time,
+	// which only reads `.detail`/`.title` off objects — so every failure, the 422
+	// for a missing Transitland key included, printed "Feed discovery failed."
+	post.mockImplementation((path: string) => {
+		if (path.endsWith('/gtfs/discover-verified'))
+			return Promise.resolve({
+				data: undefined,
+				error: {
+					title: 'Provider needs a key',
+					detail:
+						'Transitland feed discovery requires an API key — set GHSCI_GTFS__TRANSITLAND_API_KEY.'
+				}
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	const screen = mount();
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	await screen.getByRole('button', { name: /find verified feeds/i }).click();
+
+	await expect
+		.element(screen.getByRole('alert'))
+		.toHaveTextContent(/GHSCI_GTFS__TRANSITLAND_API_KEY/);
 });

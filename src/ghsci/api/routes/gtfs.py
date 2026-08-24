@@ -6,6 +6,7 @@ not persist configuration and do not replace strict apply-time loader validation
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import gettempdir
 from typing import Any
@@ -33,6 +34,26 @@ from ghsci.loaders.taxonomies.gtfs_vocab import DayOfWeek, RouteType, TimeWindow
 from ghsci.uploads import user_uploads_root
 
 router = APIRouter(prefix="/api/v1/gtfs", tags=["gtfs"])
+
+# Verifying one candidate is a tens-of-MB download plus a pandas parse (3.4s +
+# 6.5s for the largest Rome feed), and the loop ran that once per survivor behind
+# a spinner with no progress.
+#
+# Measured end to end on real feeds with a cold cache:
+#   Valencia, 10 survivors — 17.5s -> 6.5s  (2.7x)
+#   Rome,      3 survivors — 18.5s -> 13.7s (1.35x)
+#
+# The gap between those two is the GIL, and it is the honest ceiling here: the
+# downloads overlap fully, the pandas parse does not. Rome is one 6.5s parse plus
+# noise, so it stays bounded by that parse no matter how many workers there are
+# (its summed parse time went 6.4s -> 11.8s under the pool — pure contention).
+# Escaping that means processes and a pickled frame per candidate, which is not a
+# trade worth making for a settings-page helper.
+#
+# Capped rather than unbounded: the candidates all come from ONE bbox and are
+# often hosted by the same aggregator, so a fan-out of 30 parallel 40 MB pulls is
+# a burst that host has no reason to absorb.
+_VERIFY_WORKERS = 6
 
 
 class GtfsPreflightBody(BaseModel):
@@ -248,50 +269,37 @@ def _verify_candidates(
 ) -> GtfsVerifiedDiscoveryResponse:
     verified: list[GtfsVerifiedCandidate] = []
     rejected: list[GtfsRejectedCandidate] = []
+
+    # Settle the metadata filter first: it is pure and free, and it is what keeps
+    # a 29-candidate bbox down to the handful actually worth a download.
+    downloadable: list[GtfsFeedCandidate] = []
     for candidate in candidates:
         rejection_reason = _candidate_metadata_rejection(
             candidate, body.bbox, body.country_code
         )
         if rejection_reason:
             rejected.append(_rejected_candidate(candidate, rejection_reason))
-            continue
-        try:
-            source_path = _gtfs_fetch.fetch_feed(
-                GtfsFetchSpec(
-                    provider=candidate.provider,
-                    feed_id=candidate.id,
-                    download_url=candidate.download_url,
-                ),
-                _gtfs_cache_dir(request),
-                api_key=_gtfs_api_key(request),
+        else:
+            downloadable.append(candidate)
+
+    if downloadable:
+        with ThreadPoolExecutor(
+            max_workers=min(_VERIFY_WORKERS, len(downloadable)),
+            thread_name_prefix="gtfs-verify",
+        ) as pool:
+            # ``map``, not ``as_completed``: it yields in INPUT order, so the
+            # rejected list — and the ``[:50]`` slice the response carries — stay
+            # deterministic instead of reordering with the network.
+            outcomes = list(
+                pool.map(lambda c: _verify_one(c, body, request), downloadable)
             )
-            preflight = preflight_gtfs_feed(
-                GtfsPreflightRequest(
-                    source_path=str(source_path),
-                    representative_date=body.representative_date,
-                    time_window=body.time_window,
-                    date_range=body.date_range,
-                    service_days=body.service_days,
-                    route_types=body.route_types,
-                    agency_ids=body.agency_ids,
-                    interpolate_stop_times=body.interpolate_stop_times,
-                    bbox=body.bbox,
+        for candidate, outcome in zip(downloadable, outcomes, strict=True):
+            if isinstance(outcome, str):
+                rejected.append(_rejected_candidate(candidate, outcome))
+            else:
+                verified.append(
+                    _verified_candidate(candidate, outcome, body.country_code)
                 )
-            )
-        except (GtfsApiKeyMissing, ValueError):
-            raise
-        except RuntimeError:
-            rejected.append(_rejected_candidate(candidate, "download failed"))
-            continue
-        if preflight.status == "error":
-            rejected.append(
-                _rejected_candidate(
-                    candidate,
-                    preflight.errors[0] if preflight.errors else "preflight failed",
-                )
-            )
-            continue
-        verified.append(_verified_candidate(candidate, preflight, body.country_code))
 
     verified.sort(key=_verified_sort_key)
     return GtfsVerifiedDiscoveryResponse(
@@ -301,6 +309,56 @@ def _verify_candidates(
         rejection_reasons=_rejection_counts(rejected),
         rejected=rejected[:50],
     )
+
+
+def _verify_one(
+    candidate: GtfsFeedCandidate,
+    body: GtfsVerifiedDiscoveryBody,
+    request: Request,
+) -> GtfsPreflightResult | str:
+    """One candidate's preflight, or the reason it is rejected.
+
+    Runs on a pool thread. Both halves are safe there: ``fetch_feed`` is network
+    (and serialises same-feed fetches through its own ``single_flight`` lock),
+    ``preflight_gtfs_feed`` is pure pandas over a per-call frame, and neither
+    touches module state.
+
+    ``GtfsApiKeyMissing`` / ``ValueError`` propagate deliberately. They describe
+    the REQUEST, not this candidate, so they must fail the whole search (422/400)
+    rather than turn into "every feed was rejected". ``GtfsApiKeyMissing``
+    subclasses ``RuntimeError``, so it has to be re-raised ahead of the download
+    handler below.
+    """
+    try:
+        source_path = _gtfs_fetch.fetch_feed(
+            GtfsFetchSpec(
+                provider=candidate.provider,
+                feed_id=candidate.id,
+                download_url=candidate.download_url,
+            ),
+            _gtfs_cache_dir(request),
+            api_key=_gtfs_api_key(request),
+        )
+        preflight = preflight_gtfs_feed(
+            GtfsPreflightRequest(
+                source_path=str(source_path),
+                representative_date=body.representative_date,
+                time_window=body.time_window,
+                date_range=body.date_range,
+                service_days=body.service_days,
+                route_types=body.route_types,
+                agency_ids=body.agency_ids,
+                interpolate_stop_times=body.interpolate_stop_times,
+                bbox=body.bbox,
+            )
+        )
+    except (GtfsApiKeyMissing, ValueError):
+        raise
+    except RuntimeError:
+        return "download failed"
+    if preflight.status == "error":
+        return preflight.errors[0] if preflight.errors else "preflight failed"
+    return preflight
 
 
 def _candidate_metadata_rejection(

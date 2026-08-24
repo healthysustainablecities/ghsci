@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from zipfile import ZipFile
@@ -336,3 +338,128 @@ def test_verified_discovery_allows_country_mismatch_when_preflight_proves_aoi_se
     body = resp.json()
     assert [feed["id"] for feed in body["feeds"]] == ["cross-border"]
     assert body["feeds"][0]["match_quality"] == "weak_metadata"
+
+
+def test_verified_discovery_fetches_candidates_concurrently(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Six slow candidates finish in about one candidate's time, in input order.
+
+    The wall-clock assertion is the point: serially this is 6 x 0.3s, and the
+    bound is set well under that (and well over one round) so it fails on a
+    regression to a serial loop without flaking on a loaded machine.
+    """
+    feed = tmp_path / "feed.zip"
+    _write_feed(feed, stop_lat=45.07, stop_lon=7.68)
+    ids = [f"feed-{i}" for i in range(6)]
+
+    monkeypatch.setattr(
+        _gtfs_fetch,
+        "discover_feeds",
+        lambda *args, **kwargs: [
+            GtfsFeedCandidate(
+                id=feed_id,
+                provider="mobilitydatabase",
+                name=feed_id,
+                operator="Operator",
+                location="Torino · IT",
+                bbox=(7.55, 45.0, 7.8, 45.2),
+                download_url=f"https://example.test/{feed_id}.zip",
+            )
+            for feed_id in ids
+        ],
+    )
+
+    concurrent = 0
+    peak = 0
+    guard = threading.Lock()
+
+    def slow_fetch(spec: GtfsFetchSpec, *args: object, **kwargs: object) -> Path:
+        nonlocal concurrent, peak
+        with guard:
+            concurrent += 1
+            peak = max(peak, concurrent)
+        try:
+            time.sleep(0.3)
+            return feed
+        finally:
+            with guard:
+                concurrent -= 1
+
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", slow_fetch)
+
+    started = time.perf_counter()
+    resp = client.post(
+        "/api/v1/gtfs/discover-verified",
+        json={
+            "provider": "mobilitydatabase",
+            "bbox": [7.57, 45.0, 7.78, 45.15],
+            "representative_date": "20240117",
+            "country_code": "IT",
+        },
+    )
+    elapsed = time.perf_counter() - started
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert peak > 1, f"downloads never overlapped (peak concurrency {peak})"
+    assert elapsed < 1.0, f"6 x 0.3s downloads took {elapsed:.2f}s — still serial?"
+    # Every feed is identical, so the sort is a no-op and input order survives.
+    assert [f["id"] for f in body["feeds"]] == ids
+
+
+def test_verified_discovery_keeps_rejections_in_input_order(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A download failure is attributed to the candidate that caused it.
+
+    Under a pool the results arrive out of order, so pairing them back to their
+    candidate by position is the thing that can silently break — and it would
+    break as a WRONG feed name next to a rejection reason, not as an error.
+    """
+    feed = tmp_path / "feed.zip"
+    _write_feed(feed, stop_lat=45.07, stop_lon=7.68)
+    ids = [f"feed-{i}" for i in range(6)]
+
+    monkeypatch.setattr(
+        _gtfs_fetch,
+        "discover_feeds",
+        lambda *args, **kwargs: [
+            GtfsFeedCandidate(
+                id=feed_id,
+                provider="mobilitydatabase",
+                name=feed_id,
+                operator="Operator",
+                location="Torino · IT",
+                bbox=(7.55, 45.0, 7.8, 45.2),
+                download_url=f"https://example.test/{feed_id}.zip",
+            )
+            for feed_id in ids
+        ],
+    )
+
+    def flaky_fetch(spec: GtfsFetchSpec, *args: object, **kwargs: object) -> Path:
+        # The earliest candidates sleep longest, so completion order is the
+        # reverse of input order and a positional mix-up cannot hide.
+        time.sleep(0.05 * (len(ids) - int(spec.feed_id.split("-")[1])))
+        if spec.feed_id in {"feed-1", "feed-4"}:
+            raise RuntimeError("boom")
+        return feed
+
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", flaky_fetch)
+
+    resp = client.post(
+        "/api/v1/gtfs/discover-verified",
+        json={
+            "provider": "mobilitydatabase",
+            "bbox": [7.57, 45.0, 7.78, 45.15],
+            "representative_date": "20240117",
+            "country_code": "IT",
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [r["id"] for r in body["rejected"]] == ["feed-1", "feed-4"]
+    assert {r["rejection_reason"] for r in body["rejected"]} == {"download failed"}
+    assert [f["id"] for f in body["feeds"]] == ["feed-0", "feed-2", "feed-3", "feed-5"]
