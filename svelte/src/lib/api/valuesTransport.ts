@@ -22,8 +22,14 @@ export type ValueColumns = {
 	resultSetId: string;
 	indicatorSlug: string;
 	grain: string;
-	/** Feature uuids in the server's canonical order (shared per generation). */
-	ids: string[];
+	/** Feature uuids in the server's canonical order (shared per generation), or
+	 *  `null` when the caller did not ask for them.
+	 *
+	 *  Nullable rather than empty on purpose: the sidecar exists ONLY to join
+	 *  values onto features by id, and a metric baked into the tiles never does
+	 *  that. Handing back `[]` would let a join silently paint nothing; `null`
+	 *  makes the caller handle it. At London scale it is 365,175 x 16 B = 5.8 MB. */
+	ids: string[] | null;
 	/** Aligned values; NaN = this feature has no value for this metric. */
 	values: Float64Array;
 	/** How many entries are finite — gates painting and the distribution. */
@@ -124,26 +130,39 @@ async function fetchIdList(
 /** Fetch one result_set's values as columns (see module docs for the shape). */
 export async function fetchValueColumns(
 	projectId: string,
-	resultSetId: string
+	resultSetId: string,
+	withIds: boolean
 ): Promise<ValueColumns> {
 	const { header, payload } = await fetchOctets(
 		`/api/v1/projects/${projectId}/indicator-results/${resultSetId}/values?format=arrays`
 	);
 	const grain = String(header.grain);
-	const ids = await fetchIdList(
-		projectId,
-		grain,
-		(header.generation as string | null) ?? null,
-		String(header.ids_digest)
-	);
+	const ids = withIds
+		? await fetchIdList(
+				projectId,
+				grain,
+				(header.generation as string | null) ?? null,
+				String(header.ids_digest)
+			)
+		: null;
 	// The payload's byteOffset is 4 + header length — not 8-aligned in general,
 	// and Float64Array demands alignment. Copy into an owned buffer.
 	const aligned = new Uint8Array(payload.length);
 	aligned.set(payload);
 	const values = new Float64Array(aligned.buffer);
-	if (values.length !== ids.length) {
+	// Length is checked against the HEADER's count, which the server writes from the
+	// same id list the payload is positional against — so the integrity check holds
+	// whether or not the sidecar was fetched. It used to compare against
+	// `ids.length`, which meant skipping the sidecar would have dropped the check.
+	const count = Number(header.count);
+	if (values.length !== count) {
 		throw new Error(
-			`values transport: ${values.length} values against ${ids.length} ids for ${resultSetId}`
+			`values transport: ${values.length} values against a declared count of ${count} for ${resultSetId}`
+		);
+	}
+	if (ids !== null && ids.length !== count) {
+		throw new Error(
+			`values transport: ${ids.length} ids against a declared count of ${count} for ${resultSetId}`
 		);
 	}
 	let finiteCount = 0;
