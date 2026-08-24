@@ -439,6 +439,47 @@ class LocalRunLauncher:
         )
 
 
+_RUN_LAUNCHERS: dict[str, Callable[[], RunLauncher]] = {}
+
+
+def register_run_launcher(name: str, factory: Callable[[], RunLauncher]) -> None:
+    """Register ``name`` as a selectable ``queue.backend``.
+
+    Refuses a duplicate for the same reason the storage registry does: two
+    launchers under one key would make where runs execute depend on import order,
+    and would fail silently.
+    """
+    if name in _RUN_LAUNCHERS:
+        raise ValueError(f"run launcher {name!r} is already registered")
+    _RUN_LAUNCHERS[name] = factory
+
+
+def registered_run_launchers() -> tuple[str, ...]:
+    """Every currently selectable run-launcher name, sorted."""
+    return tuple(sorted(_RUN_LAUNCHERS))
+
+
+def build_run_launcher(name: str) -> RunLauncher:
+    """The launcher ``name`` selects, or a ``ValueError`` naming what exists.
+
+    Validated at startup rather than at first launch: a deployment configured for
+    a launcher that never registered should refuse to start, not accept an apply
+    and fail once someone is waiting on it.
+    """
+    factory = _RUN_LAUNCHERS.get(name)
+    if factory is None:
+        raise ValueError(
+            f"unknown queue backend {name!r}; "
+            f"registered: {', '.join(registered_run_launchers()) or '(none)'}. "
+            "A launcher is selectable only once its edition has registered it — "
+            "see docs/adr/0007-two-editions-duckdb-and-postgis.md"
+        )
+    return factory()
+
+
+register_run_launcher("local", LocalRunLauncher)
+
+
 def launch_run(
     *,
     context: LaunchContext,
@@ -578,6 +619,9 @@ __all__ = [
     "ApplyPaths",
     "LocalRunLauncher",
     "RunLauncher",
+    "build_run_launcher",
+    "register_run_launcher",
+    "registered_run_launchers",
     "dispatch_and_wait",
     "fail_owned_run",
     "launch_run",
