@@ -165,7 +165,10 @@ lint:
 	$(PY) -m ghsci.templates.build_preview --check
 
 type-check:
-	$(PY) -m mypy src/ghsci
+	@# Both trees: an overlay excluded from the type gate is an adapter whose
+	@# conformance to the ports is never checked, which is the one thing the
+	@# gate exists to prove (ADR 0007).
+	$(PY) -m mypy src/ghsci src/ghsci_server
 
 install-dev:
 	pip install -e .[test]
