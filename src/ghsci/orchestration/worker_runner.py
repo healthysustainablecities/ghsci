@@ -312,12 +312,12 @@ class WorkerHandle:
                 return
             silent_for = self._heartbeat_silence_s()
             if silent_for is not None and silent_for > _HEARTBEAT_STALE_S:
-                reason = (
+                stale_reason = (
                     "worker stopped reporting liveness: no heartbeat for "
                     f"{silent_for:.0f}s (limit={_HEARTBEAT_STALE_S}s)"
                 )
-                _log.error("data-preparation run %s %s", self.run_id, reason)
-                self._terminate_for(reason)
+                _log.error("data-preparation run %s %s", self.run_id, stale_reason)
+                self._terminate_for(stale_reason)
                 if not self.completed.wait(_TIMEOUT_KILL_GRACE_S):
                     self.kill()
                 return
@@ -330,7 +330,7 @@ class WorkerHandle:
             )
             with self._resource_lock:
                 self._resource_sample = sample
-            reason = None
+            reason: str | None = None
             if budget.memory_bytes and sample.rss_bytes > budget.memory_bytes:
                 reason = (
                     "worker memory budget exceeded: "
@@ -369,7 +369,7 @@ class WorkerHandle:
         """
         # getattr, for the same reason ``_terminate_for`` uses it: a pair of
         # legacy tests build handles through ``__new__`` and never run __init__.
-        since = getattr(self, "last_heartbeat_at", None) or getattr(
+        since: datetime | None = getattr(self, "last_heartbeat_at", None) or getattr(
             self, "_started_at", None
         )
         if since is None:

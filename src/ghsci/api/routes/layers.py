@@ -253,7 +253,12 @@ async def get_layers_manifest(
         # scenario (the cache is keyed by build version, not scenario) and only when
         # the cached build matches the current one. The run-state fields are recomputed
         # fresh and overwrite whatever was stored at build time.
-        if scenario_id is None and version is not None:
+        # Guard on ``generation`` rather than ``version``: the two are the same
+        # condition (``version`` is None exactly when ``generation`` is, and
+        # ``MapGeneration.version`` is a non-optional str), but only this form
+        # narrows ``generation`` for ``_cached_tile_coverage_ok`` below, which takes
+        # a non-optional one.
+        if scenario_id is None and generation is not None:
             cached = backend.project_layers_manifest.get(pid)
             if (
                 cached is not None
