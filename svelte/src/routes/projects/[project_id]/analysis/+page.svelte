@@ -705,7 +705,27 @@
 	// Retiring it needs a server-side summary per metric (min/max + percentile
 	// resample), which is exactly the `ChoroplethStats` shape the manifest already
 	// carries for observation-backed layers. Until that exists, this stays.
-	const valuesQuery = resultValuesQuery(projectId, () => selection.selectedResultSetId);
+	//
+	// The id sidecar (365,175 x 16 B = 5.8 MB on London) is fetched only when
+	// something will actually join values onto features by id — which a baked metric
+	// never does, because the map paints straight from the tile.
+	//
+	// Deliberately NOT keyed off `bakedAttribute`: that reads `grainLayer`, which
+	// reads `paintedGrain`, which reads the committed `frame`, which this query
+	// feeds — a cycle. This asks the manifest about the SELECTED grain and slug
+	// directly, which is also the right question for a fetch decision: it concerns
+	// the selection being loaded, not the frame still on screen.
+	const selectionIsBaked = $derived(
+		!!selection.selectedSlug &&
+			!!m?.layers
+				.find((l) => l.type_slug === grain)
+				?.baked_indicators?.includes(selection.selectedSlug)
+	);
+	const valuesQuery = resultValuesQuery(
+		projectId,
+		() => selection.selectedResultSetId,
+		() => !selectionIsBaked
+	);
 	// The city figure is READ, never recomputed. The pipeline already produced it as a
 	// region-grain indicator — a coverage-weighted population mean — and the browser
 	// averaging the painted grid instead gave a different, wrong number: an unweighted
@@ -716,7 +736,9 @@
 	// has none. A region result set holds exactly one row.
 	const cityValueQuery = resultValuesQuery(
 		projectId,
-		() => currentMetric?.kpi?.item.result_set_id ?? null
+		() => currentMetric?.kpi?.item.result_set_id ?? null,
+		// A region result set is one row and is read positionally; nothing joins it.
+		() => false
 	);
 	const cityValue = $derived.by(() => {
 		const kpi = currentMetric?.kpi;
