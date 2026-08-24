@@ -9,7 +9,7 @@ Per ``docs/architecture/14_SCENARIO_ARCHITECTURE.md``:
 
 Multi-level chain: leaf scenario supersedes ancestors.
 
-Parametrized over ``[memory, duckdb]``.
+Parametrized over the registered storage backends.
 """
 
 from __future__ import annotations

@@ -6,11 +6,21 @@ two tiers — one global handle and a per-project handle (one DuckDB file
 per project) for every ``catalog.*`` / ``curated.*`` / ``serving.*``
 table.
 
-``StorageManager`` builds the ``DuckdbBackend`` — the single v1 persistence
-implementation (see ``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
+``StorageManager`` resolves a backend NAME to a factory through a registry, rather
+than hardcoding one implementation. ``duckdb`` is registered here and is the
+default; another edition registers its own adapter at startup (ADR 0007). This is
+what lets this module name no symbol belonging to another edition — the registry
+is the only coupling, and it is a string key.
+
+Registration is explicit, never discovered. An ``entry_points`` scan would find
+adapters nobody asked for and turn "which backend am I running" into a question
+about the installed environment; the composition root importing an adapter on
+purpose is both debuggable and auditable.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from ghsci.settings.deployment import DeploymentConfig, StorageSettings
 from ghsci.storage.ids import ProjectId
@@ -18,7 +28,50 @@ from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.sqlite.auth_store import AuthStore
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 
-__all__ = ["StorageManager"]
+__all__ = [
+    "BackendFactory",
+    "StorageManager",
+    "register_backend",
+    "registered_backends",
+]
+
+BackendFactory = Callable[[DeploymentConfig], GlobalBackend]
+"""Builds a global-tier handle from deployment config.
+
+The return annotation is load-bearing: assigning a concrete adapter to a
+``GlobalBackend``-typed slot is where ``mypy --strict`` verifies it structurally
+conforms to the port contract. That check is how an adapter is known to be
+complete, so a factory must stay annotated rather than returning ``Any``."""
+
+_BACKEND_FACTORIES: dict[str, BackendFactory] = {}
+
+
+def register_backend(name: str, factory: BackendFactory) -> None:
+    """Register ``name`` as a selectable ``storage.backend``.
+
+    Raises on a duplicate name rather than replacing: two adapters answering to
+    one key is a composition mistake, and silently taking the last one would make
+    which database you are talking to depend on import order.
+    """
+    if name in _BACKEND_FACTORIES:
+        raise ValueError(f"storage backend {name!r} is already registered")
+    _BACKEND_FACTORIES[name] = factory
+
+
+def registered_backends() -> tuple[str, ...]:
+    """Every currently selectable backend name, sorted."""
+    return tuple(sorted(_BACKEND_FACTORIES))
+
+
+def _open_duckdb(deployment: DeploymentConfig) -> GlobalBackend:
+    # Imported lazily so that importing this module does not import duckdb — an
+    # edition that never selects it should not pay for loading it.
+    from ghsci.storage.duckdb import DuckdbBackend
+
+    return DuckdbBackend(deployment)
+
+
+register_backend("duckdb", _open_duckdb)
 
 
 class StorageManager:
@@ -48,21 +101,26 @@ class StorageManager:
     def open_global_backend(self) -> GlobalBackend:
         """Return the global tier handle (process-singleton).
 
-        The assignment of a concrete ``DuckdbBackend`` to a ``GlobalBackend``-typed
-        slot is where ``mypy --strict`` verifies the backend structurally conforms
-        to the port contract.
+        The backend name is resolved through the registry. Validation lives here
+        rather than in ``StorageSettings`` because only this point knows which
+        adapters the running process actually registered — a name valid in one
+        edition is not valid in another, and a config-time ``Literal`` could not
+        express that without naming another edition's adapter.
+
+        Structural conformance to the port contract is verified by ``mypy
+        --strict`` at ``BackendFactory``'s return annotation.
         """
 
         if self._global_backend is None:
-            if self._backend_kind != "duckdb":
+            factory = _BACKEND_FACTORIES.get(self._backend_kind)
+            if factory is None:
                 raise ValueError(
-                    f"unsupported storage backend {self._backend_kind!r}; v1 is "
-                    "DuckDB-only (see docs/adr/"
-                    "0001-eliminate-in-memory-storage-adapter.md)"
+                    f"unknown storage backend {self._backend_kind!r}; "
+                    f"registered: {', '.join(registered_backends()) or '(none)'}. "
+                    "An adapter is selectable only once its edition has registered "
+                    "it — see docs/adr/0007-two-editions-duckdb-and-postgis.md"
                 )
-            from ghsci.storage.duckdb import DuckdbBackend
-
-            self._global_backend = DuckdbBackend(self._deployment)
+            self._global_backend = factory(self._deployment)
         assert self._global_backend is not None  # assigned just above when None
         return self._global_backend
 

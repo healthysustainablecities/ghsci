@@ -12,7 +12,7 @@ Per ``docs/architecture/14_SCENARIO_ARCHITECTURE.md``:
 * Cycle prevention applies to scenario adds too — adding an edge that
   would close a containment cycle in the effective graph raises.
 
-Parametrized over ``[memory, duckdb]``.
+Parametrized over the registered storage backends.
 """
 
 from __future__ import annotations

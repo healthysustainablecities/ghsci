@@ -1,6 +1,6 @@
 """Tier 3 — FeatureRelationship transitive-read + write invariants.
 
-Parametrized over ``[memory, duckdb]``.
+Parametrized over the registered storage backends.
 
 Invariants under test (per ``06_CANONICAL_DATA_MODEL.md``
 ``curated.feature_relationship``):
