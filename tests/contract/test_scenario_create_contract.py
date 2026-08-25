@@ -32,7 +32,7 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
 def test_create_scenario_rejects_duplicate_name_in_project(
     project_backend: Any,
 ) -> None:
-    pid = ProjectId(uuid4())
+    pid = project_backend.contract_project_id
     snap = ConfigSnapshotId(uuid4())
     first = project_backend.scenario.create_scenario(
         project_id=pid, name="baseline", config_snapshot_id=snap
@@ -55,10 +55,17 @@ def test_create_scenario_name_unique_per_project_not_global(
     """Uniqueness is scoped by project_id: the same name in a different project
     is allowed."""
     snap = ConfigSnapshotId(uuid4())
+    # Two registered projects, not two bare ids: under a shared schema
+    # scenario.project_id is a foreign key, so "a different project" has to be
+    # one that exists.
     a = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()), name="baseline", config_snapshot_id=snap
+        project_id=project_backend.contract_project_id,
+        name="baseline",
+        config_snapshot_id=snap,
     )
     b = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()), name="baseline", config_snapshot_id=snap
+        project_id=project_backend.contract_register_project(ProjectId(uuid4())),
+        name="baseline",
+        config_snapshot_id=snap,
     )
     assert a != b

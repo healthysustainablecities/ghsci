@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from importlib import resources
 from typing import Any
 
@@ -29,6 +30,23 @@ _MIGRATIONS = ("0001_orchestration.sql", "0002_project.sql")
 # the adapter also builds the three derived names by concatenation, so the base
 # name is validated once here rather than trusted at each use.
 _SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]{0,48}$")
+
+# The connection a unit of work has claimed, if one is open on this context.
+#
+# Each repository method normally borrows a connection from the pool and returns
+# it, which is right for a single statement and wrong for a Unit of Work: the
+# whole point of `apply_curated_write_batch` is that features, observations and
+# relationships from one loader step land together or not at all, and three
+# repository calls on three pooled connections are three transactions.
+#
+# A contextvar rather than a parameter threaded through every port method, for
+# the reason `ghsci.principal` gives: it would change every signature to serve
+# one caller. Per-context, so a unit of work opened while serving one request is
+# invisible to every other — the isolation that makes this safe is the same
+# isolation Starlette already gives each request its own task for.
+_ACTIVE: ContextVar[psycopg.Connection[Any] | None] = ContextVar(
+    "ghsci_postgres_unit_of_work", default=None
+)
 
 
 def validate_schema_name(schema: str) -> str:
@@ -229,14 +247,22 @@ class PostgresConnections:
 
     @contextmanager
     def connection(self) -> Iterator[psycopg.Connection[Any]]:
-        """A pooled connection with the acting principal bound for the session.
+        """A connection to run one statement on.
+
+        Inside a unit of work this is the connection that unit claimed, handed
+        out without committing or returning it to the pool — the enclosing block
+        owns both. Outside one it is a pooled connection with the acting
+        principal bound for the session.
 
         `SET LOCAL` needs a transaction, and psycopg opens one lazily on first
-        execute, so the binding is done inside an explicit transaction block. It
+        execute, so the binding happens inside an explicit transaction block. It
         is a no-op today — nothing reads `ghsci.principal` in SQL yet — and it is
-        here because row-level security reads it from exactly this place, and
-        wiring it once at the seam is cheaper than finding every call site later.
+        wired because row-level security reads it from exactly this seam.
         """
+        active = _ACTIVE.get()
+        if active is not None:
+            yield active
+            return
         with self._pool.connection() as conn:
             principal = current_principal()
             if principal is None:
@@ -247,3 +273,33 @@ class PostgresConnections:
                     "SELECT set_config('ghsci.principal', %s, true)", (principal,)
                 )
                 yield conn
+
+    @contextmanager
+    def unit_of_work(self) -> Iterator[None]:
+        """Make every repository call in this block one transaction.
+
+        Reentrant, and that is free rather than emulated: a nested
+        `conn.transaction()` in psycopg is a SAVEPOINT, so an inner block can
+        roll back to where it started without discarding the outer one. The
+        DuckDB primitive has to count nesting depth per thread per connection and
+        issue BEGIN/COMMIT exactly once on the outermost, because it holds a
+        process-wide reentrant lock and DuckDB has no savepoints to lean on.
+        """
+        active = _ACTIVE.get()
+        if active is not None:
+            with active.transaction():
+                yield
+            return
+        with self._pool.connection() as conn:
+            principal = current_principal()
+            token = _ACTIVE.set(conn)
+            try:
+                with conn.transaction():
+                    if principal is not None:
+                        conn.execute(
+                            "SELECT set_config('ghsci.principal', %s, true)",
+                            (principal,),
+                        )
+                    yield
+            finally:
+                _ACTIVE.reset(token)

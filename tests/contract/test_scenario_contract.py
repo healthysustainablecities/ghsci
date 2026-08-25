@@ -45,6 +45,47 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
         yield open_project(b).backend
 
 
+def _default_project(repo: Any) -> ProjectId:
+    """The project the fixture registered, reached from the repository.
+
+    The helper takes a repository rather than the handle, so the handle's
+    project id is read off the repository it belongs to.
+    """
+    return (
+        ProjectId(repo._project_id)
+        if hasattr(repo, "_project_id")
+        else ProjectId(uuid4())
+    )
+
+
+def _pop_per_sqkm_manifest() -> Any:
+    """The smallest catalog a result set can reference: indicator_result_set
+    has a foreign key on indicator_slug, so the definition must exist first."""
+    from ghsci.storage.interfaces.indicator_catalog import (
+        CatalogManifest,
+        IndicatorDefinitionRow,
+    )
+
+    return CatalogManifest(
+        definitions=[
+            IndicatorDefinitionRow(
+                slug="pop_per_sqkm",
+                name="Pop per sqkm",
+                version="v1",
+                status="active",
+                computation_kind="direct",
+                implementation_ref="ghsci.indicators:pop_per_sqkm",
+                result_grain="feature",
+                value_type="numeric",
+                synced_at=datetime.now(UTC),
+            )
+        ],
+        inputs=[],
+        dependencies=[],
+        manifest_hash="test-manifest",
+    )
+
+
 def _create(
     repo: Any,
     *,
@@ -53,7 +94,9 @@ def _create(
     parent: ScenarioId | None = None,
 ) -> ScenarioId:
     return repo.create_scenario(
-        project_id=project_id or ProjectId(uuid4()),
+        # A REGISTERED project by default. Under a shared schema (ADR 0008 D1)
+        # scenario.project_id is a foreign key, so a bare uuid is not a project.
+        project_id=project_id or _default_project(repo),
         name=name or f"scenario-{uuid4().hex[:8]}",
         parent_scenario_id=parent,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
@@ -96,7 +139,8 @@ def test_list_scenarios_filters_by_project(
     project_backend: Any,
 ) -> None:
     backend = project_backend
-    p1, p2 = ProjectId(uuid4()), ProjectId(uuid4())
+    p1 = backend.contract_project_id
+    p2 = backend.contract_register_project(ProjectId(uuid4()))
     s1 = _create(backend.scenario, project_id=p1, name="p1-a")
     s2 = _create(backend.scenario, project_id=p1, name="p1-b")
     _create(backend.scenario, project_id=p2, name="p2-a")
@@ -112,7 +156,7 @@ def test_ancestor_chain_returns_leaf_to_root(
     project_backend: Any,
 ) -> None:
     backend = project_backend
-    p = ProjectId(uuid4())
+    p = backend.contract_project_id
     a = _create(backend.scenario, project_id=p, name="a")
     b = _create(backend.scenario, project_id=p, name="b", parent=a)
     c = _create(backend.scenario, project_id=p, name="c", parent=b)
@@ -125,7 +169,7 @@ def test_chain_depth_cap_rejects_creation(
     project_backend: Any,
 ) -> None:
     backend = project_backend
-    p = ProjectId(uuid4())
+    p = backend.contract_project_id
     parent: ScenarioId | None = None
     # Build the chain up to the cap (inclusive).
     for i in range(SCENARIO_CHAIN_MAX_DEPTH):
@@ -189,31 +233,26 @@ def test_immutability_after_indicator_reference(
     """Once an ``indicator_result_set`` references the scenario, no
     further deltas may be appended.
 
-    We insert a minimal indicator_result_set row directly (slice 7 will
-    land the IndicatorResultRepository that does this in production)."""
+    The result set is opened through the repository that owns it. This used to
+    seed the two rows with raw SQL through ``backend.scenario._con``, left over
+    from before IndicatorResultRepository existed — which pinned DuckDB's
+    ``?`` placeholders and its schema-qualified names into a test that is meant
+    to be backend-agnostic.
+    """
     backend = project_backend
     sid = _create(backend.scenario)
     backend.scenario.add_delta(sid, _delta(sid))  # before lock: ok
 
-    # Seed an indicator_definition then a result_set referencing
-    # this scenario; FK on indicator_slug requires the def first.
-    con = backend.scenario._con  # noqa: SLF001 — test seed
-    con.execute(
-        "INSERT INTO curated.indicator_definition "
-        "(slug, name, version, status, computation_kind, "
-        " implementation_ref, result_grain, value_type) "
-        "VALUES ('pop_per_sqkm', 'Pop per sqkm', 'v1', 'active', "
-        "        'direct', 'ghsci.indicators:pop_per_sqkm', "
-        "        'feature', 'numeric')"
-    )
-    con.execute(
-        "INSERT INTO curated.indicator_result_set "
-        "(id, indicator_slug, task_run_id, scenario_id, "
-        " config_snapshot_id, parameters_hash, input_fingerprint, "
-        " code_version, status) "
-        "VALUES (?, 'pop_per_sqkm', ?, ?, ?, 'h', 'fp', 'test', "
-        "        'succeeded')",
-        [str(uuid4()), str(uuid4()), str(sid), str(uuid4())],
+    backend.indicator_catalog.sync(_pop_per_sqkm_manifest())
+    backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_run_id=uuid4(),
+        scenario_id=sid,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp",
+        code_version="test",
     )
 
     with pytest.raises(ScenarioImmutabilityError):
