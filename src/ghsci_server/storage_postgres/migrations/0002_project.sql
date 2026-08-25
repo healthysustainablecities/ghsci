@@ -627,7 +627,12 @@ CREATE TABLE @curated@.scenario_delta (
     scenario_id                     UUID NOT NULL REFERENCES @catalog@.scenario(id),
     delta_kind                      scenario_delta_kind NOT NULL,
     target_feature_type_slug        TEXT,
-    target_feature_id               UUID REFERENCES @curated@.feature(id),
+    -- [SAME] No foreign key, and this corrects an earlier version of this file.
+    -- A `feature_add` delta names the feature it INTRODUCES: that row exists only
+    -- in `payload_json` until the overlay materialises it at read time, and it is
+    -- never inserted into `feature`. A reference here would make the commonest
+    -- scenario delta impossible to write.
+    target_feature_id               UUID,
     target_attribute_key            TEXT,
     payload_json                    JSONB NOT NULL DEFAULT '{}',
     derived_from_ingestion_run_id   UUID REFERENCES @catalog@.ingestion_run(id),
