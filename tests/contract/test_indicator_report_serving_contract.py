@@ -36,7 +36,6 @@ from ghsci.storage.ids import (
     FeatureTypeId,
     IndicatorResultSetId,
     IngestionRunId,
-    ProjectId,
     ScenarioDeltaId,
     TaskId,
 )
@@ -553,7 +552,7 @@ def test_scenario_tagged_result_set_locks_scenario(project_backend: Any) -> None
     ``ScenarioImmutabilityError``."""
     _seed_indicator(project_backend)
     sid = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        project_id=project_backend.contract_project_id,
         name="lock-me",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
@@ -877,7 +876,7 @@ def test_serving_indicator_compare_baseline_vs_scenario(
 
     # Scenario run.
     sid = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        project_id=project_backend.contract_project_id,
         name="cmp",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
@@ -924,7 +923,7 @@ def test_serving_indicator_compare_is_filtered_by_network_mode(
     _seed_indicator(project_backend)
     feat_id, _, _, _ = _seed_feature(project_backend)
     sid = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        project_id=project_backend.contract_project_id,
         name="mode-cmp",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )

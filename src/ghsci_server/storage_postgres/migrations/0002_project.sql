@@ -220,6 +220,17 @@ CREATE TABLE @curated@.indicator_dependency (
 CREATE INDEX ix_indicator_dependency_depends_on
     ON @curated@.indicator_dependency (depends_on_slug);
 
+-- [PG] The catalog-sync ledger, in the migration rather than created lazily by
+-- the adapter's constructor as the baseline does. Schema belongs in a migration:
+-- lazily-created DDL runs on every open, needs privileges the application role
+-- may not have on a managed server, and is invisible to anything that inspects
+-- the schema. Shared, like the registries it guards — the manifest hash is
+-- derived from code, so every project on a deployment syncs the same one.
+CREATE TABLE @catalog@.indicator_catalog_sync (
+    manifest_hash  TEXT PRIMARY KEY,
+    synced_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE @curated@.report_definition (
     slug                    TEXT     PRIMARY KEY,
     name                    TEXT     NOT NULL,
@@ -437,7 +448,18 @@ CREATE TABLE @curated@.feature (
     -- catalog.ingestion_run is a forward reference at its migration step. This
     -- file has neither problem.
     source_id            UUID NOT NULL REFERENCES @catalog@.data_source(id),
-    ingestion_run_id     UUID NOT NULL REFERENCES @catalog@.ingestion_run(id),
+    -- [SAME] No foreign key, and this is the third correction of its kind in
+    -- this file. `ingestion_run_id` reads as a reference and is a LINEAGE token:
+    -- `indicators/builtins/walkability_benchmark.py` mints a fresh id for the
+    -- bootstrap write and says why — "the bootstrap path runs at the
+    -- single-writer-per-project boundary, so allocating a fresh ingestion_run id
+    -- is safe" — and that id is never opened as a run. That is production code,
+    -- not test convenience, so the constraint would break a shipped path.
+    --
+    -- The rule this file has now learned three times: a column holding an id
+    -- cannot carry a key unless EVERY writer resolves it. `config_snapshot_id`
+    -- and `scenario_delta.target_feature_id` were the first two.
+    ingestion_run_id     UUID NOT NULL,
     geometry             geometry NOT NULL,
     name                 TEXT,
     source_record_ref    TEXT NOT NULL,
@@ -514,7 +536,8 @@ CREATE TABLE @curated@.observation (
     project_id          UUID NOT NULL REFERENCES projects(id),  -- [D1]
     feature_id          UUID NOT NULL REFERENCES @curated@.feature(id),
     source_id           UUID NOT NULL REFERENCES @catalog@.data_source(id),
-    ingestion_run_id    UUID NOT NULL REFERENCES @catalog@.ingestion_run(id),
+    -- [SAME] Lineage token, not an enforced reference (see curated.feature).
+    ingestion_run_id    UUID NOT NULL,
     attribute_key       TEXT NOT NULL,
     value_type          value_type NOT NULL,
     value_numeric       DOUBLE PRECISION,
@@ -678,7 +701,8 @@ CREATE TABLE @curated@.feature_relationship (
     relationship_kind             relationship_kind NOT NULL,
     relationship_metric           relationship_metric,
     distance_m                    DOUBLE PRECISION,
-    derived_from_ingestion_run_id UUID NOT NULL REFERENCES @catalog@.ingestion_run(id),
+    -- [SAME] Lineage token, not an enforced reference (see curated.feature).
+    derived_from_ingestion_run_id UUID NOT NULL,
     scenario_id                   UUID REFERENCES @catalog@.scenario(id),
     is_removal                    BOOLEAN NOT NULL DEFAULT false,
     metadata_json                 JSONB NOT NULL DEFAULT '{}',
