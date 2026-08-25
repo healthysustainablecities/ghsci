@@ -60,10 +60,24 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
 
 
 def _id_rows(backend: Any, feature_id: str) -> list[tuple[Any, ...]]:
-    return backend.feature._con.execute(
-        "SELECT id, is_current FROM curated.feature WHERE id = CAST(? AS UUID)",
-        [str(feature_id)],
-    ).fetchall()
+    """Every row carrying ``feature_id``, as ``(id, is_current)``.
+
+    Through the port rather than through ``feature._con``. The raw query pinned
+    DuckDB's ``?`` placeholders and schema-qualified names into a file that is
+    parametrised over backends — and it existed to prove there is never more than
+    one row per id, which ``get`` can answer because it does not filter on
+    currency and every backend keeps ids unique.
+    """
+    from uuid import UUID
+
+    from ghsci.storage.errors import NotFoundError
+    from ghsci.storage.ids import FeatureId
+
+    try:
+        row = backend.feature.get(FeatureId(UUID(str(feature_id))))
+    except NotFoundError:
+        return []
+    return [(row.id, row.is_current)]
 
 
 def _run_id(backend: Any) -> Any:

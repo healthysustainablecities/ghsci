@@ -18,6 +18,7 @@ from typing import Any
 from ghsci.storage.catalog_registry import RegistryDatasetPresetRepository
 from ghsci.storage.ids import ProjectId
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres.feature import PostgresFeatureRepository
 from ghsci_server.storage_postgres.feature_type import PostgresFeatureTypeRepository
 from ghsci_server.storage_postgres.file_asset import PostgresFileAssetRepository
 from ghsci_server.storage_postgres.ingestion_run import (
@@ -61,6 +62,8 @@ class PostgresProjectBackend:
         self.feature_type = PostgresFeatureTypeRepository(connections, project_id)
         self.ingestion_run = PostgresIngestionRunRepository(connections, project_id)
         self.scenario = PostgresScenarioRepository(connections, project_id)
+        # Overlay reads need the scenario repository, as on DuckDB.
+        self.feature = PostgresFeatureRepository(connections, project_id, self.scenario)
         self.phase_output_marker = PostgresPhaseOutputMarkerRepository(
             connections, project_id
         )
@@ -77,14 +80,6 @@ class PostgresProjectBackend:
 
     # -- not yet built ------------------------------------------------
 
-    # PostgresFeatureRepository is written and passes its own contract file, but is
-    # NOT wired yet — see its module docstring. Wiring it makes about forty more
-    # contract tests run and forty-two others fail, all of them on fixtures that
-    # seed a feature against `IngestionRunId(uuid4())`. That is a foreign key here
-    # and a bare value on DuckDB, so those fixtures have to create a real run
-    # first. The conversion is mechanical but spans ten more files, and half a
-    # conversion is worse than none.
-    feature = _unbuilt("feature")
     ingestion_quarantine = _unbuilt("ingestion_quarantine")
     feature_relationship = _unbuilt("feature_relationship")
     observation = _unbuilt("observation")

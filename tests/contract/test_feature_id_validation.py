@@ -45,6 +45,16 @@ def seeded_features(
     backend_kind: str, tmp_path: Path
 ) -> Iterator[tuple[Any, list[str]]]:
     """A project backend plus the ids of ``_N_FEATURES`` current features."""
+    if backend_kind != "duckdb":
+        # DuckDB only, and not an oversight. The subject here is
+        # `ghsci.storage.duckdb._shared.validate_feature_ids_exist` — an adapter
+        # internal reached through `repository._con` — rather than a port. Its
+        # two branches exist because of DuckDB's bind cost; the Postgres adapter
+        # has no such function to test, and its equivalent guarantee is a real
+        # foreign key on `feature.ingestion_run_id`, asserted where that is.
+        pytest.skip(
+            "validate_feature_ids_exist is a DuckDB adapter internal, not a port"
+        )
     with open_backend(backend_kind, tmp_path) as backend:
         pb = open_project(backend).backend
         ft = pb.feature_type.upsert_feature_type(

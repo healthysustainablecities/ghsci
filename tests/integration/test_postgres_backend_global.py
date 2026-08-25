@@ -442,12 +442,12 @@ def test_an_unbuilt_slice_names_itself(backend: Any) -> None:
     what is missing rather than errors that say AttributeError. The message is
     the work item, so it has to name the slice.
 
-    `project_config` was asserted here, then `open_project_backend`; both were
-    removed when they landed, which is the point. This test tracks the frontier
-    and reaches zero at the last slice.
+    `project_config`, then `open_project_backend`, then `feature` were each
+    asserted here and removed when they landed. That is the point: this test
+    tracks the frontier and reaches zero at the last slice.
     """
     from ghsci_server.storage_postgres import NotImplementedTier
 
     project = open_project(backend).backend
-    with pytest.raises(NotImplementedTier, match="feature"):
-        _ = project.feature
+    with pytest.raises(NotImplementedTier, match="observation"):
+        _ = project.observation
