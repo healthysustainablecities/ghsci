@@ -32,7 +32,6 @@ from ghsci.storage.ids import (
     FeatureId,
     FeatureTypeId,
     IngestionRunId,
-    ProjectId,
     ScenarioDeltaId,
     ScenarioId,
 )
@@ -106,7 +105,9 @@ def _containment(parent: FeatureId, child: FeatureId, run: IngestionRunId) -> An
 
 def _scenario(backend: Any, *, parent: ScenarioId | None = None) -> ScenarioId:
     return backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        # The handle's own project: scenario.project_id is a foreign key under a
+        # shared schema, so a scenario belongs to a project that exists.
+        project_id=backend.contract_project_id,
         name=f"scn-{uuid4().hex[:6]}",
         parent_scenario_id=parent,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
@@ -296,7 +297,9 @@ def test_chain_leaf_supersedes_relationship(project_backend: Any) -> None:
         [_containment(a, b, run)]
     )
 
-    project_id = ProjectId(uuid4())
+    # Both scenarios belong to the handle's project — scenario.project_id is a
+    # foreign key under a shared schema.
+    project_id = project_backend.contract_project_id
     parent = project_backend.scenario.create_scenario(
         project_id=project_id,
         name="parent",
