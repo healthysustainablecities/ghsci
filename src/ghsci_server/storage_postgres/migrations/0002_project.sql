@@ -391,12 +391,26 @@ CREATE INDEX ix_quarantine_project ON @catalog@.ingestion_quarantine (project_id
 
 -- ---- curated.feature ----------------------------------------------
 --
--- Geometries are EPSG:4326 unless explicitly otherwise (canonical CRS invariant;
--- loaders reproject in the standardize step). [TYPE] The baseline's bare
--- `GEOMETRY` becomes `geometry(Geometry, 4326)`: PostGIS checks the SRID on
--- write, so a loader that forgets to reproject is rejected at the column instead
--- of producing a map in the wrong place. `Geometry` rather than a concrete
--- subtype because `geometry_family` spans point through graph in one table.
+-- [TYPE] `geometry`, PostGIS's type rather than the baseline's untyped `GEOMETRY`
+-- — but deliberately WITHOUT an SRID constraint, which is a correction to an
+-- earlier version of this file.
+--
+-- `geometry(Geometry, 4326)` looked right: geometries are EPSG:4326 "unless
+-- explicitly otherwise", so pinning the SRID would reject a loader that forgot
+-- to reproject. Two facts make it wrong, and both are in the baseline:
+--
+--  1. DuckDB's geometry carries NO SRID, and the WKB crossing the port is plain
+--     WKB rather than EWKB (`ST_AsHEXWKB` / `ST_GeomFromHEXWKB`). Every insert
+--     therefore arrives as SRID 0, and a 4326 typmod rejects all of them.
+--  2. The "unless explicitly otherwise" is not hypothetical. `sample_point`
+--     geometry is stored in the NETWORK'S METRIC CRS — see
+--     `storage/duckdb/_layer_crs.py`, which exists precisely because both the
+--     GeoJSON and MVT readers must transform FROM that CRS. Declaring 4326
+--     would not just reject those rows; for that layer it would be false.
+--
+-- So the CRS stays application-tracked, as it already is, and this column stays
+-- a container. `Geometry` rather than a concrete subtype because
+-- `geometry_family` spans point through graph in one table.
 --
 -- [UNMIRROR] THE PRIMARY KEY IS BACK, and so are the secondary indexes. The
 -- baseline drops both and is explicit that this is not a modelling decision:
@@ -424,7 +438,7 @@ CREATE TABLE @curated@.feature (
     -- file has neither problem.
     source_id            UUID NOT NULL REFERENCES @catalog@.data_source(id),
     ingestion_run_id     UUID NOT NULL REFERENCES @catalog@.ingestion_run(id),
-    geometry             geometry(Geometry, 4326) NOT NULL,
+    geometry             geometry NOT NULL,
     name                 TEXT,
     source_record_ref    TEXT NOT NULL,
     attributes_json      JSONB NOT NULL DEFAULT '{}',

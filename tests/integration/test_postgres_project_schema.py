@@ -246,21 +246,36 @@ def test_project_data_is_keyed_by_project_and_registries_are_not(conn: Any) -> N
 # ---- Geometry ------------------------------------------------------
 
 
-def test_the_geometry_column_is_srid_constrained(conn: Any) -> None:
-    """[TYPE] The baseline's bare `GEOMETRY` accepts anything. Declaring the SRID
-    turns the canonical-CRS invariant — "geometries are EPSG:4326; loaders
-    reproject in the standardize step" — from a convention into a constraint."""
+def test_the_geometry_column_accepts_any_crs(conn: Any) -> None:
+    """[TYPE] PostGIS's `geometry` type, with NO SRID constraint — and that is
+    the assertion, not an omission.
+
+    An earlier version of this schema declared `geometry(Geometry, 4326)`,
+    reasoning that "geometries are EPSG:4326" makes the SRID enforceable. Two
+    facts kill it. DuckDB's geometry carries no SRID and the port moves plain
+    WKB, so every insert arrives as SRID 0 and a 4326 typmod rejects all of
+    them. And `sample_point` is genuinely stored in the network's metric CRS —
+    `storage/duckdb/_layer_crs.py` exists because both readers must transform
+    FROM it — so for that layer the declaration would have been false.
+
+    Both SRIDs below must be accepted, or the adapter cannot write a layer the
+    DuckDB edition writes.
+    """
     declared = conn.execute(
         "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
         "WHERE attrelid='curated.feature'::regclass AND attname='geometry'"
     ).fetchone()[0]
 
-    assert declared == "geometry(Geometry,4326)"
+    assert declared == "geometry"
 
     ids = _seed(conn)
-    with pytest.raises(psycopg.errors.InvalidParameterValue) as caught:
-        _insert_feature(conn, ids, _P.format(30), "web-mercator", srid=3857)
-    assert "SRID" in str(caught.value)
+    _insert_feature(conn, ids, _P.format(30), "metric-crs", srid=32629)
+    _insert_feature(conn, ids, _P.format(33), "no-srid", srid=0)
+
+    srids = conn.execute(
+        "SELECT DISTINCT ST_SRID(geometry) FROM curated.feature ORDER BY 1"
+    ).fetchall()
+    assert {r[0] for r in srids} == {0, 4326, 32629}
 
 
 def test_the_spatial_index_covers_only_current_geometries(conn: Any) -> None:

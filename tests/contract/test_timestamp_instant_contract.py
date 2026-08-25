@@ -17,13 +17,12 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.ids import DataSourceId, IngestionRunId
+from ghsci.storage.ids import DataSourceId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 
 pytestmark = pytest.mark.contract
 
@@ -65,7 +64,7 @@ def test_a_written_timestamp_reads_back_as_the_same_instant(
                     feature_type_id=feature_type.id,
                     type_slug="grid_cell",
                     source_id=DataSourceId(source.id),
-                    ingestion_run_id=IngestionRunId(uuid4()),
+                    ingestion_run_id=ingestion_run(project),
                     geometry_wkb_hex=_POINT,
                     source_record_ref="cell-1",
                     valid_from=_INSTANT,
