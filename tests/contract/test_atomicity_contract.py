@@ -47,13 +47,9 @@ from ghsci.storage.interfaces.indicator_catalog import (
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 
-_POLY_WKB_HEX = (
-    "0103000000010000000500000000000000000000000000000000000000"
-    "000000000000F03F00000000000000000000000000000000000000000000F03F"
-    "000000000000F03F0000000000000000000000000000F03F0000000000000000"
-)
+_POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
 
 @pytest.fixture
@@ -127,7 +123,7 @@ def _seed_ftype_src(
             "citations": ["x"],
         },
     )
-    return ftype.id, source.id, IngestionRunId(uuid4())
+    return ftype.id, source.id, ingestion_run(backend)
 
 
 def _feat(

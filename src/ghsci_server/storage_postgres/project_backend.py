@@ -77,8 +77,15 @@ class PostgresProjectBackend:
 
     # -- not yet built ------------------------------------------------
 
-    ingestion_quarantine = _unbuilt("ingestion_quarantine")
+    # PostgresFeatureRepository is written and passes its own contract file, but is
+    # NOT wired yet — see its module docstring. Wiring it makes about forty more
+    # contract tests run and forty-two others fail, all of them on fixtures that
+    # seed a feature against `IngestionRunId(uuid4())`. That is a foreign key here
+    # and a bare value on DuckDB, so those fixtures have to create a real run
+    # first. The conversion is mechanical but spans ten more files, and half a
+    # conversion is worse than none.
     feature = _unbuilt("feature")
+    ingestion_quarantine = _unbuilt("ingestion_quarantine")
     feature_relationship = _unbuilt("feature_relationship")
     observation = _unbuilt("observation")
     indicator_catalog = _unbuilt("indicator_catalog")

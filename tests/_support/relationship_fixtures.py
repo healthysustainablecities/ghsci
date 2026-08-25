@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 from ghsci.storage.ids import (
     DataSourceId,
@@ -20,14 +19,11 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+from tests._support.backends import ingestion_run
 
 # A unit-square polygon (EPSG:4326) — geometry content is irrelevant to the
 # relationship/closure logic under test; only feature identity matters.
-POLY_WKB_HEX = (
-    "0103000000010000000500000000000000000000000000000000000000"
-    "000000000000F03F00000000000000000000000000000000000000000000F03F"
-    "000000000000F03F0000000000000000000000000000F03F0000000000000000"
-)
+POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
 _CITATION = {
     "title": "x",
@@ -58,7 +54,10 @@ def seed_group(
         preset_id=None,
         citation=_CITATION,
     )
-    run = IngestionRunId(uuid4())
+    # A REAL ingestion run: feature.ingestion_run_id is a foreign key under a
+    # shared schema, unenforced on DuckDB only because it has no cross-schema
+    # foreign keys.
+    run = ingestion_run(backend)
     rows = backend.feature.bulk_insert_features(
         [
             FeatureWrite(

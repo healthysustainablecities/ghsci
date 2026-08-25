@@ -42,13 +42,9 @@ from ghsci.storage.interfaces.feature_relationship import (
     RelationshipWrite,
 )
 from ghsci.storage.interfaces.scenario import ScenarioDelta
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 
-_POLY_WKB_HEX = (
-    "0103000000010000000500000000000000000000000000000000000000"
-    "000000000000F03F00000000000000000000000000000000000000000000F03F"
-    "000000000000F03F0000000000000000000000000000F03F0000000000000000"
-)
+_POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
 
 @pytest.fixture
@@ -80,7 +76,7 @@ def _seed_features(
             "citations": ["x"],
         },
     )
-    run = IngestionRunId(uuid4())
+    run = ingestion_run(backend)
     rows = backend.feature.bulk_insert_features(
         [
             FeatureWrite(

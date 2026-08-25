@@ -28,7 +28,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 
 # A VALID unit-square polygon in EPSG:4326 — POLYGON((0 0,1 0,1 1,0 1,0 0)).
 # (The shared fixture constant elsewhere is a self-crossing ring that
@@ -143,7 +143,7 @@ def test_geojson_include_observations_merges_choropleth_value(
             ObservationWrite(
                 feature_id=grid[0].id,
                 source_id=src,
-                ingestion_run_id=IngestionRunId(uuid4()),
+                ingestion_run_id=ingestion_run(project_backend),
                 attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=1234.0,
@@ -311,7 +311,7 @@ def test_manifest_choropleth_stats(project_backend: Any) -> None:
             ObservationWrite(
                 feature_id=grid[i].id,
                 source_id=src,
-                ingestion_run_id=IngestionRunId(uuid4()),
+                ingestion_run_id=ingestion_run(project_backend),
                 attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=value,
@@ -354,7 +354,7 @@ def test_read_layer_tile(project_backend: Any) -> None:
             ObservationWrite(
                 feature_id=grid[0].id,
                 source_id=_source(backend, slot="population", role="population"),
-                ingestion_run_id=IngestionRunId(uuid4()),
+                ingestion_run_id=ingestion_run(project_backend),
                 attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=42.0,
@@ -395,7 +395,7 @@ def test_read_layer_tile_network(project_backend: Any, tmp_path: Path) -> None:
                 feature_type_id=ftype,
                 type_slug="network",
                 source_id=src,
-                ingestion_run_id=IngestionRunId(uuid4()),
+                ingestion_run_id=ingestion_run(project_backend),
                 geometry_wkb_hex=_POLY_WKB_HEX,
                 source_record_ref="network",
                 attributes_json={
