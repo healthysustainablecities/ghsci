@@ -42,6 +42,10 @@ _BASELINE_TABLES = {
     "catalog.phase_output_marker",
     "catalog.loader_output_manifest",
     "catalog.input_generation",
+    # Not in the DuckDB baseline's migrations: its adapter creates this one
+    # lazily in the repository constructor. Schema belongs in a migration, so it
+    # is here — and the inventory test says so rather than quietly diverging.
+    "catalog.indicator_catalog_sync",
     "curated.feature_type",
     "curated.feature",
     "curated.observation",
@@ -56,9 +60,11 @@ _BASELINE_TABLES = {
     "curated.report_run",
 }
 
-# [D1] The five tables that hold no project data — synced from the Python
-# registries and identical for every project on the server.
+# [D1] The tables that hold no project data — synced from the Python registries
+# and identical for every project on the server, plus the ledger that records
+# which manifest was last synced (a hash of the same code).
 _SHARED_REGISTRIES = {
+    "catalog.indicator_catalog_sync",
     "catalog.dataset_preset",
     "curated.indicator_definition",
     "curated.indicator_input",
