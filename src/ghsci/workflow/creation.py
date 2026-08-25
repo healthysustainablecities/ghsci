@@ -21,9 +21,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from uuid import uuid4
 
 from ghsci.domain import RecomputePolicy, SourceUpdateMode
+from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.workflow import (
     Freshness,
     PhaseRunRow,
@@ -109,7 +109,7 @@ def create_workflow(
 
     created_at = now()
     workflow = WorkflowRunRow(
-        id=str(uuid4()),
+        id=str(new_row_id()),
         project_id=request.project_id,
         scenario_id=request.scenario_id,
         # Non-null discriminator, because SQLite treats NULLs as distinct and
@@ -139,7 +139,7 @@ def create_workflow(
 
     phases = [
         PhaseRunRow(
-            id=str(uuid4()),
+            id=str(new_row_id()),
             workflow_run_id=workflow.id,
             phase_key=key,
             phase_version=registry.get(key).version,

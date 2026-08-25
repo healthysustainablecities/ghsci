@@ -30,13 +30,13 @@ from __future__ import annotations
 
 import copy
 import shutil
-import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ghsci.auth.audit import audit
 from ghsci.storage.errors import PreconditionFailedError
+from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.isolation import (
     IsolationRepository,
     TransferAsset,
@@ -153,7 +153,7 @@ class OwnershipTransferService:
         now = self._now()
         operation = self._isolation.start_transfer(
             TransferOperation(
-                id=str(uuid.uuid4()),
+                id=str(new_row_id()),
                 project_id=project_id,
                 src_owner_id=getattr(record, "owner_id", None),
                 dst_owner_id=dst_owner_id,

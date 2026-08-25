@@ -41,6 +41,7 @@ from ghsci.storage.ids import (
     ReportRunId,
     RunId,
     TaskId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunProgressWriter, RunRow, RunStatus
@@ -403,7 +404,7 @@ class _TaskNamespace:
     def mark_task_running(self, task_id: TaskId, *, started_at: datetime) -> TaskRow:
         self._p._workflows.claim_task(
             str(task_id),
-            attempt_id=str(uuid4()),
+            attempt_id=str(new_row_id()),
             token=str(uuid4()),
             boot_id="in-process",
             now=started_at,

@@ -66,7 +66,7 @@ from ghsci.auth.linking import (
 from ghsci.auth.oauth import OAuthFlowError
 from ghsci.auth.passwords import hash_token, new_token, validate_new_password
 from ghsci.auth.sessions import utcnow
-from ghsci.storage.ids import AuthUserId
+from ghsci.storage.ids import AuthUserId, new_row_id
 from ghsci.storage.interfaces.identity import (
     AccessRequest,
     AuthInvite,
@@ -437,7 +437,7 @@ def accept_invite(
                 existing = repo.get_user_by_email(live.email_normalized)
                 if existing is None:
                     user = repo.create_user(
-                        user_id=AuthUserId(uuid.uuid4()),
+                        user_id=AuthUserId(new_row_id()),
                         email=live.email_normalized,
                         email_normalized=live.email_normalized,
                         # The admin vouched for the address and possession of
@@ -803,7 +803,7 @@ def oauth_callback(
                     assert isinstance(decision, CreateFromInvite)
                     live = repo.get_invite(decision.invite_id)
                     user = repo.create_user(
-                        user_id=AuthUserId(uuid.uuid4()),
+                        user_id=AuthUserId(new_row_id()),
                         email=decision.email_normalized,
                         email_normalized=decision.email_normalized,
                         # The provider asserted a VERIFIED address (§4.7).
@@ -954,7 +954,7 @@ def request_access(
     with runtime.store.repository() as repo:
         outcome = repo.admit_access_request(
             AccessRequest(
-                id=str(uuid.uuid4()),
+                id=str(new_row_id()),
                 email=body.email,
                 email_normalized=normalized,
                 note=note,

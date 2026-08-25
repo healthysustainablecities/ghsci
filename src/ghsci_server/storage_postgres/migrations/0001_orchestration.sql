@@ -82,6 +82,19 @@ CREATE TYPE incident_severity AS ENUM ('error', 'fatal');
 
 -- ---- Project registry --------------------------------------------
 
+-- [SAME] `id UUID` with no DEFAULT, exactly as the baseline: every row id is
+-- generated client-side by `ghsci.storage.ids.new_row_id` (UUIDv7).
+--
+-- Postgres 18 has a native `uuidv7()` and `DEFAULT uuidv7()` looks like the
+-- obvious improvement here. It is not, for reasons that have nothing to do with
+-- mirroring DuckDB: `tasks.id` is a uuid5 derived from (run_id, node_ref) so a
+-- restarted run replans onto the same durable task identities rather than
+-- forking a parallel DAG, and `orchestration.dag` fills `depends_on_task_ids`
+-- with its siblings' ids before anything is written — a server-generated id
+-- cannot be content-derived and does not exist yet at the point it is needed.
+-- Moving only SOME tables to a server default would leave the two editions with
+-- different write paths (`INSERT ... RETURNING` here, pre-generation there) for
+-- no gain. See the `new_row_id` docstring for the full argument.
 CREATE TABLE projects (
     id          UUID     PRIMARY KEY,
     codename    TEXT     NOT NULL,

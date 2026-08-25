@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import base64
 import secrets
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -26,7 +25,7 @@ import pyotp
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from ghsci.auth.passwords import hash_token
-from ghsci.storage.ids import AuthUserId
+from ghsci.storage.ids import AuthUserId, new_row_id
 from ghsci.storage.interfaces.identity import IdentityRepository
 
 _TOTP_PERIOD_S = 30
@@ -128,7 +127,7 @@ class TotpService:
             )
             repo.replace_recovery_codes(
                 user_id,
-                [(str(uuid.uuid4()), hash_token(code)) for code in raw_codes],
+                [(str(new_row_id()), hash_token(code)) for code in raw_codes],
                 created_at=now,
             )
         uri = pyotp.TOTP(

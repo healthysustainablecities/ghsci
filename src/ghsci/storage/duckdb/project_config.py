@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from uuid import uuid4
 
 import duckdb
 
@@ -26,7 +25,7 @@ from ghsci.settings.draft import normalize_draft
 from ghsci.storage.codenames import free_codename
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError, codename_conflict
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, new_row_id
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     InstantiatedProject,
@@ -290,7 +289,7 @@ class DuckdbProjectConfigRepository:
 
         resolved_sources_json = resolve_project_sources_json(config)
         version = self._next_version(project_id)
-        snapshot_id = ConfigSnapshotId(uuid4())
+        snapshot_id = ConfigSnapshotId(new_row_id())
         now = datetime.now(UTC)
 
         self._con.execute(

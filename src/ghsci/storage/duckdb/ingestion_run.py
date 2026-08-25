@@ -12,7 +12,6 @@ import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
-from uuid import uuid4
 
 import duckdb
 
@@ -28,6 +27,7 @@ from ghsci.storage.ids import (
     DataSourceId,
     IngestionRunId,
     RunId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.ingestion_run import (
     IngestionRunRow,
@@ -97,7 +97,7 @@ class DuckdbIngestionRunRepository:
                     },
                 )
 
-            new_id = uuid4()
+            new_id = new_row_id()
             now = datetime.now(UTC)
             self._con.execute(
                 f"INSERT INTO catalog.ingestion_run ({_COLUMNS}) "

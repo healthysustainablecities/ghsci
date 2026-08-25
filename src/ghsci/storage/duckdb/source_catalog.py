@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 import duckdb
 from pydantic import HttpUrl
@@ -16,7 +15,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_one_dict,
 )
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
-from ghsci.storage.ids import DataSourceId
+from ghsci.storage.ids import DataSourceId, new_row_id
 from ghsci.storage.interfaces.source_catalog import (
     DataSourceRow,
     IntegrationRole,
@@ -102,7 +101,7 @@ class DuckdbSourceCatalogRepository:
 
         coverage = coverage or {}
         provenance = provenance or {}
-        new_id = uuid4()
+        new_id = new_row_id()
         now = datetime.now(UTC)
 
         self._con.execute(

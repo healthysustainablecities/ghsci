@@ -33,6 +33,12 @@ dependencies = [
     "pyyaml>=6.0.3",                   # M1 ProjectConfig YAML import/export
     "ruamel.yaml>=0.18.0",             # annotated YAML export (schema-description comments)
     "pycountry>=23.12.11",             # ISO alpha-2 -> alpha-3 for WorldPop population fetch
+    # UUIDv7 for client-generated row ids (see ghsci.storage.ids.new_row_id).
+    # `uuid.uuid7()` lands in CPython 3.14; requires-python is >=3.12, so a
+    # library is needed until the floor moves. Pure Python and its UUID subclasses
+    # `uuid.UUID`, so every existing consumer — NewType aliases, DuckDB's UUID
+    # binding, psycopg's — keeps working untouched.
+    "uuid6>=2024.7.10",
 
     # --- API + server (M1+) ---------------------------------------------------
     # FLOOR, not a preference: 0.141 gates the SPA fallback on an HTML `Accept`

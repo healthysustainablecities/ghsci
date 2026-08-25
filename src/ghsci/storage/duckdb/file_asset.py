@@ -5,13 +5,12 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 import duckdb
 
 from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import DataSourceId, FileAssetId, IngestionRunId
+from ghsci.storage.ids import DataSourceId, FileAssetId, IngestionRunId, new_row_id
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
 
 _COLUMNS = (
@@ -71,7 +70,7 @@ class DuckdbFileAssetRepository:
         if existing is not None:
             return _row_from_dict(existing)
 
-        new_id = uuid4()
+        new_id = new_row_id()
         now = datetime.now(UTC)
         self._con.execute(
             f"INSERT INTO catalog.file_asset ({_COLUMNS}) "

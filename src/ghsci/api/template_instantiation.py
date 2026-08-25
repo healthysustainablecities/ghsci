@@ -23,7 +23,6 @@ confirmation.
 from __future__ import annotations
 
 import unicodedata
-import uuid
 from typing import Any
 
 from ghsci._hashing import canonical_digest
@@ -34,7 +33,7 @@ from ghsci.api.errors import (
     TemplateChangedError,
     TemplateDeletionInFlightError,
 )
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import ProjectId, new_row_id
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
     ProjectRecord,
@@ -154,7 +153,7 @@ class TemplateInstantiationService:
         config = template.config.model_dump(mode="json", by_alias=True)
         config["name"] = project_name
         record = authoritative.create_from_template(
-            ProjectId(uuid.uuid4()),
+            ProjectId(new_row_id()),
             name=project_name,
             codename=template.config.codename,
             config=config,
