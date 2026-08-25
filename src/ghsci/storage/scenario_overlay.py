@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from ghsci.storage._closure_read import Direction, bfs_closure
 from ghsci.storage.ids import (
@@ -35,6 +35,7 @@ from ghsci.storage.ids import (
     ObservationId,
     RelationshipId,
     ScenarioId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.feature import FeatureRow
 from ghsci.storage.interfaces.feature_relationship import (
@@ -72,7 +73,7 @@ def _synth_feature_row(delta: ScenarioDelta) -> FeatureRow:
         raise ValueError("feature_add delta missing required source_record_ref")
     now = datetime.now(UTC)
     return FeatureRow(
-        id=FeatureId(p["id"]) if "id" in p else FeatureId(uuid4()),
+        id=FeatureId(p["id"]) if "id" in p else FeatureId(new_row_id()),
         feature_type_id=FeatureTypeId(p["feature_type_id"]),
         type_slug=type_slug,
         source_id=DataSourceId(p["source_id"]),
@@ -113,7 +114,7 @@ def _synth_observation_row(
     # DataSourceId/IngestionRunId are NewType wrappers around UUID;
     # the wrapper is a no-op at runtime so call it unconditionally.
     return ObservationRow(
-        id=ObservationId(uuid4()),
+        id=ObservationId(new_row_id()),
         feature_id=delta.target_feature_id,
         source_id=DataSourceId(src),
         ingestion_run_id=IngestionRunId(run),
@@ -294,10 +295,10 @@ def _synth_relationship_row(
     run_id_raw = p.get("derived_from_ingestion_run_id") or (
         delta.derived_from_ingestion_run_id
         if delta.derived_from_ingestion_run_id is not None
-        else uuid4()
+        else new_row_id()
     )
     return RelationshipRow(
-        id=RelationshipId(uuid4()),
+        id=RelationshipId(new_row_id()),
         parent_feature_id=_as_feature_id(p["parent_feature_id"]),
         child_feature_id=_as_feature_id(p["child_feature_id"]),
         relationship_kind=p["relationship_kind"],

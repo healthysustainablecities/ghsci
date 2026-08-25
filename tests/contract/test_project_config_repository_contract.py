@@ -524,3 +524,27 @@ def test_an_uncontested_codename_leaves_the_draft_untouched(repo: Any) -> None:
     draft = repo.get_draft(pid)
     assert draft["codename"] == "turin"
     assert draft["description"] == "mine"
+
+
+@pytest.mark.contract
+def test_a_repository_mints_uuidv7_ids(repo: Any) -> None:
+    """Ids the repository generates itself are UUIDv7 — asserted through a real
+    backend, on every control plane, rather than by reading the source.
+
+    `tests/unit/test_row_ids.py` proves `new_row_id` returns v7 and that no
+    repository calls `uuid4` any more. Neither shows that the two are connected:
+    a repository could take the id from its caller, or from a helper the sweep
+    missed. This closes that gap, and it is the property the Postgres edition
+    depends on — a random primary key inserts at a random B-tree leaf.
+
+    `pid` stays `uuid4()`: it is supplied by the caller here, so it says nothing
+    about what the repository mints.
+    """
+    pid = uuid4()
+    repo.save_intent(pid, _config())
+
+    snapshot = repo.create_snapshot(
+        pid, _config(), source="api", code_version="abc/0.1.0"
+    )
+
+    assert snapshot.id.version == 7, f"snapshot id is v{snapshot.id.version}"

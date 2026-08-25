@@ -742,6 +742,8 @@ class SqliteIdentityRepository:
             self._con,
             "UPDATE auth_access_request SET email = '', email_normalized = ?, "
             "note = NULL WHERE email_normalized = ?",
+            # uuid4 deliberate: a tombstone that has to collide with nothing,
+            # not a row id — v7 would leak the deletion time into the column.
             (f"deleted:{uuid4()}", email_normalized),
         )
 
@@ -1041,6 +1043,7 @@ class SqliteIdentityRepository:
                     "UPDATE auth_invite SET email_normalized = ? "
                     "WHERE email_normalized = ? "
                     "AND (accepted_at IS NOT NULL OR revoked_at IS NOT NULL)",
+                    # uuid4 deliberate: tombstone, not a row id (see above).
                     (f"deleted:{uuid4()}", operation.target_email_hint),
                 )
             # A different set: invites this account ISSUED to other people are

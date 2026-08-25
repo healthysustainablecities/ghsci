@@ -16,13 +16,13 @@ usable envelope rather than propagating.
 from __future__ import annotations
 
 import logging
-import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from ghsci.redaction import Redactor
 from ghsci.storage.errors import StorageError
+from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.incident import FailureEnvelope
 
 __all__ = ["FailureEnvelopeFactory", "FailureRole"]
@@ -110,7 +110,7 @@ class FailureEnvelopeFactory:
         """
         code, severity, invalidated, retryable = self._classify(exc, role)
         summary = self._summarize(exc)
-        incident_id = str(uuid.uuid4())
+        incident_id = str(new_row_id())
 
         try:
             _log.exception(

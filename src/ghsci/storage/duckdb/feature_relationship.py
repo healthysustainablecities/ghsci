@@ -18,7 +18,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import duckdb
 
@@ -48,6 +48,7 @@ from ghsci.storage.ids import (
     IngestionRunId,
     RelationshipId,
     ScenarioId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.feature_relationship import (
     RelationshipKind,
@@ -318,7 +319,7 @@ class DuckdbFeatureRelationshipRepository:
         # feature, ~3-5x faster than parameterized INSERT VALUES at
         # Las Palmas scale. No closure to maintain: transitive reads
         # recompute over these base edges via a recursive CTE.
-        new_ids = [str(uuid4()) for _ in writes]
+        new_ids = [str(new_row_id()) for _ in writes]
         if writes:
             n = len(writes)
             bulk_insert_arrow(
@@ -435,7 +436,7 @@ class DuckdbFeatureRelationshipRepository:
                 )
 
         # Bulk INSERT — vectorized Arrow ingestion.
-        new_ids = [str(uuid4()) for _ in writes]
+        new_ids = [str(new_row_id()) for _ in writes]
         if writes:
             n = len(writes)
             bulk_insert_arrow(
@@ -517,7 +518,7 @@ class DuckdbFeatureRelationshipRepository:
     # ---- Insert -----------------------------------------------------
 
     def _insert_relationship(self, write: RelationshipWrite, *, now: datetime) -> UUID:
-        new_id = uuid4()
+        new_id = new_row_id()
         self._con.execute(
             f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, FALSE, ?, ?, NULL, TRUE, ?)",
@@ -719,7 +720,7 @@ class DuckdbFeatureRelationshipRepository:
             neighbor = FeatureId(node)
             out.append(
                 RelationshipRow(
-                    id=RelationshipId(uuid4()),
+                    id=RelationshipId(new_row_id()),
                     parent_feature_id=(
                         source if direction == "descendants" else neighbor
                     ),

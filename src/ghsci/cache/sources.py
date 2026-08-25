@@ -13,9 +13,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
-from uuid import uuid4
 
 from ghsci.domain import SourceUpdateMode
+from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.cache_catalog import CacheSourceRecord, ProjectSourcePin
 from ghsci.storage.sqlite.connection import close_connection, open_connection
 from ghsci.storage.sqlite.migrations import MigrationRunner
@@ -66,7 +66,7 @@ class SourceCatalog:
         now = datetime.now(UTC)
         self._repo.upsert_source(
             CacheSourceRecord(
-                id=existing.id if existing is not None else str(uuid4()),
+                id=existing.id if existing is not None else str(new_row_id()),
                 provider=provider,
                 source_key=source_key,
                 source_uri=source_uri,

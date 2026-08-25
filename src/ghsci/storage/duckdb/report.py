@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any, Literal
-from uuid import uuid4
 
 import duckdb
 
@@ -34,6 +33,7 @@ from ghsci.storage.ids import (
     IndicatorResultSetId,
     ReportRunId,
     TaskRunId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.report import (
     ReportDefinitionRow,
@@ -156,7 +156,7 @@ class DuckdbReportRunRepository:
         sources_json: dict[str, Any] | None = None,
         indicator_result_set_ids: list[IndicatorResultSetId] | None = None,
     ) -> ReportRunRow:
-        new_id = uuid4()
+        new_id = new_row_id()
         now = datetime.now(UTC)
         self._con.execute(
             f"INSERT INTO curated.report_run ({_RUN_COLUMNS}) "

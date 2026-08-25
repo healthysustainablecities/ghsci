@@ -8,7 +8,7 @@ from typing import Any, cast
 import duckdb
 
 from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts
-from ghsci.storage.ids import IngestionRunId, QuarantineRowId
+from ghsci.storage.ids import IngestionRunId, QuarantineRowId, new_row_id
 from ghsci.storage.interfaces.ingestion_quarantine import (
     QuarantineErrorCode,
     QuarantineRow,
@@ -46,7 +46,6 @@ class DuckdbIngestionQuarantineRepository:
         if not rows:
             return 0
         from datetime import UTC, datetime
-        from uuid import uuid4
 
         now = datetime.now(UTC)
         for row in rows:
@@ -54,7 +53,7 @@ class DuckdbIngestionQuarantineRepository:
                 f"INSERT INTO catalog.ingestion_quarantine ({_COLUMNS}) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
-                    str(uuid4()),
+                    str(new_row_id()),
                     str(row.ingestion_run_id),
                     row.record_kind,
                     row.target_feature_type_slug,
