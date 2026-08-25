@@ -8,33 +8,22 @@ UUIDs into indicator version vectors. Missing generations deliberately return
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable
-from typing import Any, Literal
+from typing import Any
 
-Domain = Literal["feature", "observation", "relationship", "scenario"]
-GenerationTerm = tuple[Domain, str]
-
-
-def scope_key(*parts: str) -> str:
-    """Unambiguous compact key for a multi-part generation scope."""
-    return json.dumps(list(parts), separators=(",", ":"), ensure_ascii=True)
-
-
-def feature_term(type_slug: str) -> GenerationTerm:
-    return ("feature", type_slug)
-
-
-def observation_term(type_slug: str, attribute_key: str) -> GenerationTerm:
-    return ("observation", scope_key(type_slug, attribute_key))
-
-
-def relationship_term(type_slug: str, relationship_kind: str) -> GenerationTerm:
-    return ("relationship", scope_key(type_slug, relationship_kind))
-
-
-def scenario_term(scenario_id: Any) -> GenerationTerm:
-    return ("scenario", str(scenario_id))
+# The scope vocabulary lives in ghsci.storage.input_generation, re-exported here
+# so existing importers are untouched. It moved when the Postgres adapter needed
+# the same names: a scope key written in one format is never found by a lookup in
+# another, so the format cannot live inside one adapter.
+from ghsci.storage.input_generation import (
+    Domain,
+    GenerationTerm,
+    feature_term,
+    observation_term,
+    relationship_term,
+    scenario_term,
+    scope_key,
+)
 
 
 def bump_generations(con: Any, terms: Iterable[GenerationTerm]) -> None:

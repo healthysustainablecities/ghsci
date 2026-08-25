@@ -12,6 +12,7 @@ into a skip naming the missing slice.
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from typing import Any
 
 from ghsci.storage.catalog_registry import RegistryDatasetPresetRepository
@@ -25,6 +26,7 @@ from ghsci_server.storage_postgres.ingestion_run import (
 from ghsci_server.storage_postgres.phase_output_marker import (
     PostgresPhaseOutputMarkerRepository,
 )
+from ghsci_server.storage_postgres.scenario import PostgresScenarioRepository
 from ghsci_server.storage_postgres.source_catalog import (
     PostgresSourceCatalogRepository,
 )
@@ -58,6 +60,7 @@ class PostgresProjectBackend:
         self.file_asset = PostgresFileAssetRepository(connections, project_id)
         self.feature_type = PostgresFeatureTypeRepository(connections, project_id)
         self.ingestion_run = PostgresIngestionRunRepository(connections, project_id)
+        self.scenario = PostgresScenarioRepository(connections, project_id)
         self.phase_output_marker = PostgresPhaseOutputMarkerRepository(
             connections, project_id
         )
@@ -83,7 +86,6 @@ class PostgresProjectBackend:
     report_catalog = _unbuilt("report_catalog")
     report_run = _unbuilt("report_run")
     serving = _unbuilt("serving")
-    scenario = _unbuilt("scenario")
     loader_manifest = _unbuilt("loader_manifest")
 
     def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
@@ -91,16 +93,10 @@ class PostgresProjectBackend:
 
         raise NotImplementedTier("the curated write batch")
 
-    def unit_of_work(self) -> Any:
-        """The transactional boundary for one loader step.
-
-        Not built yet, and it will be the shortest method in the adapter when it
-        is: `conn.transaction()` already gives real nesting through savepoints,
-        where the DuckDB `atomic()` has to emulate it around a process-wide lock.
-        """
-        from ghsci_server.storage_postgres.backend import NotImplementedTier
-
-        raise NotImplementedTier("the unit-of-work boundary")
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """The transactional boundary for one loader step — features,
+        observations and relationships land together or not at all."""
+        return self._connections.unit_of_work()
 
 
 __all__ = ["PostgresProjectBackend"]
