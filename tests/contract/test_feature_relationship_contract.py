@@ -27,7 +27,6 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
@@ -40,7 +39,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 from tests._support.relationship_fixtures import (
     POLY_WKB_HEX,
     containment,
@@ -105,7 +104,7 @@ def test_direct_relationship_write_to_retired_feature_fails(
     [a, b], ftype, src, run = seed_features(project_backend, count=2)
     # A disjoint new-run batch retires the original features for this
     # feature_type/source group.
-    run2 = IngestionRunId(uuid4())
+    run2 = ingestion_run(project_backend)
     project_backend.feature.bulk_insert_features(
         [
             FeatureWrite(
@@ -499,7 +498,7 @@ def _orphan_grid_cells(
     (feature_type, source) group; returns the surviving cell's id. ``run`` is
     accepted for call-site symmetry but deliberately superseded."""
     del run
-    reapply_run = IngestionRunId(uuid4())
+    reapply_run = ingestion_run(backend)
     [new_cell] = backend.feature.bulk_insert_features(
         [
             FeatureWrite(

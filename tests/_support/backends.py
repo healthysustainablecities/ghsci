@@ -179,6 +179,13 @@ def open_project(backend: Any, project_id: Any | None = None) -> ProjectFixture:
     handle.contract_project_id = pid
     handle.contract_snapshot_id = snapshot.id
     handle.contract_register_project = lambda other: _register(backend, other)
+    # A real ingestion run to hang features and assets off. `feature.ingestion_run_id`
+    # is a foreign key under a shared schema, where the DuckDB baseline leaves it
+    # unenforced because it has no cross-schema foreign keys — several seeds say
+    # "use any UUID" in a comment and mean it. Unlike config_snapshot_id, this
+    # reference stays inside one project, and production always holds a run
+    # returned by `start_ingestion_run`.
+    handle.contract_ingestion_run_id = _default_ingestion_run(handle, snapshot.id)
     return ProjectFixture(backend=handle, project_id=pid, snapshot_id=snapshot.id)
 
 
@@ -192,3 +199,42 @@ def _register(backend: Any, project_id: Any) -> Any:
         project_id, config, source="api", code_version="ghsci/0.1.0"
     )
     return project_id
+
+
+def ingestion_run(handle: Any) -> Any:
+    """A fresh real ingestion run on this project handle.
+
+    For seeds that used to write `IngestionRunId(uuid4())`. Under a shared schema
+    `feature.ingestion_run_id` is a foreign key; on DuckDB it is unenforced only
+    because that engine has no cross-schema foreign keys.
+    """
+    # `contract_snapshot_id` is only present on a handle `open_project` built.
+    # A handle from elsewhere gets a bare id, which is safe on both editions:
+    # `ingestion_run.config_snapshot_id` deliberately carries no foreign key —
+    # it is a lineage token the ports never resolve (see the migration).
+    snapshot = getattr(handle, "contract_snapshot_id", None) or uuid4()
+    return _default_ingestion_run(handle, snapshot)
+
+
+def _default_ingestion_run(handle: Any, snapshot_id: Any) -> Any:
+    """One `running` ingestion run, with the source it needs."""
+    source = handle.source_catalog.register_or_get_source(
+        slot_name="contract-fixture",
+        provider="contract",
+        storage_type="vector",
+        integration_role="custom",
+        loader="contract_loader",
+        upstream_version="v1",
+        citation={"title": "T", "attribution": "A", "license": "L"},
+    )
+    return handle.ingestion_run.start_ingestion_run(
+        source_id=source.id,
+        orchestrator="contract",
+        phase_run_id=uuid4(),
+        transformation_step="standardize",
+        code_version="ghsci/0.1.0",
+        idempotency_key=f"contract-{uuid4().hex[:12]}",
+        source_content_sha256=None,
+        parameters_json={},
+        config_snapshot_id=snapshot_id,
+    ).id

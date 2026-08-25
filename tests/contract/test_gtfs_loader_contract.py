@@ -29,7 +29,7 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 
 
 @pytest.fixture
@@ -158,7 +158,7 @@ def _make_region_upstream(backend: Any) -> LoaderRunResult:
                 feature_type_id=region_ftype.id,
                 type_slug="region",
                 source_id=region_source.id,
-                ingestion_run_id=IngestionRunId(uuid4()),
+                ingestion_run_id=ingestion_run(backend),
                 geometry_wkb_hex=_AOI_WKB_HEX,
                 source_record_ref="project_region",
                 valid_from=datetime.now(UTC),
