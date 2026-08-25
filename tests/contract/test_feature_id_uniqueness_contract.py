@@ -26,7 +26,6 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -67,12 +66,15 @@ def _id_rows(backend: Any, feature_id: str) -> list[tuple[Any, ...]]:
     ).fetchall()
 
 
-def _run_id() -> Any:
+def _run_id(backend: Any) -> Any:
     """Each apply is its own ingestion run — orphan retirement deliberately
-    spares rows written by the run currently applying."""
-    from ghsci.storage.ids import IngestionRunId
+    spares rows written by the run currently applying.
 
-    return IngestionRunId(uuid4())
+    A REAL run, because feature.ingestion_run_id is a foreign key under a shared
+    schema; DuckDB leaves it unenforced only for want of cross-schema keys."""
+    from tests._support.backends import ingestion_run
+
+    return ingestion_run(backend)
 
 
 def _write(ftype: Any, src: Any, run: Any, ref: str, **update: Any) -> Any:
@@ -99,23 +101,36 @@ def test_row_path_never_reissues_an_id_a_retired_row_still_owns(
     deterministic = feature_id_for(ftype, src, ref)
 
     # 1. First apply: the deterministic id lands on a real row.
-    project_backend.feature.bulk_insert_features([_write(ftype, src, _run_id(), ref)])
+    project_backend.feature.bulk_insert_features(
+        [_write(ftype, src, _run_id(project_backend), ref)]
+    )
     assert [row[1] for row in _id_rows(project_backend, deterministic)] == [True]
 
     # 2. Content change: that row retires, its successor gets a fresh uuid4.
     project_backend.feature.bulk_insert_features(
-        [_write(ftype, src, _run_id(), ref, attributes_json={"population_total": 7.0})]
+        [
+            _write(
+                ftype,
+                src,
+                _run_id(project_backend),
+                ref,
+                attributes_json={"population_total": 7.0},
+            )
+        ]
     )
     # 3. The successor is retired too (the feature left its source).
     project_backend.feature.bulk_insert_features(
-        [_write(ftype, src, _run_id(), "cell_2")]
+        [_write(ftype, src, _run_id(project_backend), "cell_2")]
     )
     assert [row[1] for row in _id_rows(project_backend, deterministic)] == [False]
 
     # 4. The feature reappears: a first insert by identity, but its
     #    deterministic id is not free.
     project_backend.feature.bulk_insert_features(
-        [_write(ftype, src, _run_id(), ref), _write(ftype, src, _run_id(), "cell_2")]
+        [
+            _write(ftype, src, _run_id(project_backend), ref),
+            _write(ftype, src, _run_id(project_backend), "cell_2"),
+        ]
     )
 
     rows = _id_rows(project_backend, deterministic)
@@ -152,18 +167,20 @@ def test_columnar_path_never_reissues_an_id_a_retired_row_still_owns(
     deterministic = feature_id_for(ftype, src, ref)
 
     project_backend.apply_curated_write_batch(
-        _columnar_batch(ftype, src, _run_id(), [ref])
+        _columnar_batch(ftype, src, _run_id(project_backend), [ref])
     )
     project_backend.apply_curated_write_batch(
-        _columnar_batch(ftype, src, _run_id(), [ref], {"population_total": 7.0})
+        _columnar_batch(
+            ftype, src, _run_id(project_backend), [ref], {"population_total": 7.0}
+        )
     )
     project_backend.apply_curated_write_batch(
-        _columnar_batch(ftype, src, _run_id(), ["cell_2"])
+        _columnar_batch(ftype, src, _run_id(project_backend), ["cell_2"])
     )
     assert [row[1] for row in _id_rows(project_backend, deterministic)] == [False]
 
     project_backend.apply_curated_write_batch(
-        _columnar_batch(ftype, src, _run_id(), [ref, "cell_2"])
+        _columnar_batch(ftype, src, _run_id(project_backend), [ref, "cell_2"])
     )
 
     rows = _id_rows(project_backend, deterministic)
@@ -191,22 +208,26 @@ def test_relationship_apply_survives_a_feature_that_was_retired_and_returned(
     parent_ref, child_ref = "cell_parent", "point_child"
 
     project_backend.feature.bulk_insert_features(
-        [_write(ftype, src, _run_id(), parent_ref)]
+        [_write(ftype, src, _run_id(project_backend), parent_ref)]
     )
     project_backend.feature.bulk_insert_features(
-        [_point_write(child_ftype, child_src, _run_id(), child_ref)]
+        [_point_write(child_ftype, child_src, _run_id(project_backend), child_ref)]
     )
     project_backend.feature.bulk_insert_features(
         [
             _point_write(
-                child_ftype, child_src, _run_id(), child_ref, attributes_json={"v": 1}
+                child_ftype,
+                child_src,
+                _run_id(project_backend),
+                child_ref,
+                attributes_json={"v": 1},
             )
         ]
     )
     # The child leaves its source: its current row retires, and the retired
     # deterministic row from the first apply keeps that id.
     project_backend.feature.bulk_insert_features(
-        [_point_write(child_ftype, child_src, _run_id(), "point_other")]
+        [_point_write(child_ftype, child_src, _run_id(project_backend), "point_other")]
     )
 
     # It returns, carrying a containment edge — the sample-point shape.
@@ -220,7 +241,7 @@ def test_relationship_apply_survives_a_feature_that_was_retired_and_returned(
             feature_type_id=child_ftype,
             type_slug="sample_point",
             source_id=child_src,
-            ingestion_run_id=_run_id(),
+            ingestion_run_id=_run_id(project_backend),
             valid_from=datetime.now(UTC),
         ),
         relationships=ColumnarRelationships(

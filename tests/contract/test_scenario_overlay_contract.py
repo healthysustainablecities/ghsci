@@ -35,13 +35,9 @@ from ghsci.storage.ids import (
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.interfaces.scenario import ScenarioDelta
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 
-_POLY_WKB_HEX = (
-    "0103000000010000000500000000000000000000000000000000000000"
-    "000000000000F03F00000000000000000000000000000000000000000000F03F"
-    "000000000000F03F0000000000000000000000000000F03F0000000000000000"
-)
+_POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
 
 @pytest.fixture
@@ -71,7 +67,10 @@ def _seed(backend: Any) -> tuple[FeatureTypeId, DataSourceId, IngestionRunId]:
             "citations": ["x"],
         },
     )
-    return ftype.id, source.id, IngestionRunId(uuid4())
+    # A REAL ingestion run: feature.ingestion_run_id is a foreign key under a
+    # shared schema, unenforced on DuckDB only because it has no cross-schema
+    # foreign keys.
+    return ftype.id, source.id, ingestion_run(backend)
 
 
 def _feat(

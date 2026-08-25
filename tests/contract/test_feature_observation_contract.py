@@ -45,7 +45,7 @@ from ghsci.storage.interfaces.indicator_catalog import (
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 
 
 @pytest.fixture
@@ -55,11 +55,7 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
 
 
 # A unit-square polygon in EPSG:4326 — minimum valid WKB for a polygon.
-_POLY_WKB_HEX = (
-    "0103000000010000000500000000000000000000000000000000000000"
-    "000000000000F03F00000000000000000000000000000000000000000000F03F"
-    "000000000000F03F0000000000000000000000000000F03F0000000000000000"
-)
+_POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
 
 def _seed(backend: Any) -> tuple[FeatureTypeId, DataSourceId, IngestionRunId]:
@@ -85,7 +81,7 @@ def _seed(backend: Any) -> tuple[FeatureTypeId, DataSourceId, IngestionRunId]:
         },
     )
     # ingestion_run_id is application-level cross-schema; use any UUID.
-    return ftype.id, source.id, IngestionRunId(uuid4())
+    return ftype.id, source.id, ingestion_run(backend)
 
 
 def _feature_write(
@@ -254,8 +250,8 @@ def test_bulk_insert_features_retires_absent_orphans(project_backend: Any) -> No
     """
     ftype, src, run = _seed(project_backend)
     # A real re-apply opens a NEW ingestion run; orphan retirement keys on it.
-    run2 = IngestionRunId(uuid4())
-    run3 = IngestionRunId(uuid4())
+    run2 = ingestion_run(project_backend)
+    run3 = ingestion_run(project_backend)
 
     # Grid A: refs a1, a2, a3.
     project_backend.feature.bulk_insert_features(
@@ -631,7 +627,7 @@ def test_indicator_read_excludes_observations_on_retired_features(
     # Orphaning re-apply on a NEW ingestion run: disjoint grid B (ref b1)
     # retires feat_a. Its observation is left dangling (current obs on a
     # retired feature).
-    run2 = IngestionRunId(uuid4())
+    run2 = ingestion_run(project_backend)
     [feat_b] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run2, record_ref="b1")]
     )
@@ -688,7 +684,7 @@ def test_apply_batch_remaps_observations_to_replaced_feature(
         )
     )
 
-    run2 = IngestionRunId(uuid4())
+    run2 = ingestion_run(project_backend)
     second_feature = _feature_write_with_id(
         ftype_id=ftype,
         src_id=src,
@@ -761,7 +757,7 @@ def test_apply_batch_remaps_relationship_endpoints_to_replaced_features(
 
     project_backend.apply_curated_write_batch(batch(run, 1))
 
-    run2 = IngestionRunId(uuid4())
+    run2 = ingestion_run(project_backend)
     applied = project_backend.apply_curated_write_batch(batch(run2, 2))
     by_ref = {row.source_record_ref: row for row in applied["features"]}
     current_parent = by_ref["parent"]
@@ -785,7 +781,7 @@ def test_direct_observation_write_to_retired_feature_fails(
     [old_feature] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="a")]
     )
-    run2 = IngestionRunId(uuid4())
+    run2 = ingestion_run(project_backend)
     project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run2, record_ref="b")]
     )
