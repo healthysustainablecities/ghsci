@@ -1,0 +1,694 @@
+"""The Postgres project-tier schema applies, and enforces what DuckDB could not.
+
+Ported from twelve baseline migrations (898 lines). The baseline stays the source
+of truth for WHAT the schema means; most of these tests assert the places where
+expressing that meaning in Postgres CHANGES the file — the invariants the DuckDB
+edition states in prose and enforces in Python because its engine cannot.
+
+A schema that merely applies proves very little here. Every assertion below would
+fail for a plausible mistranslation rather than only for a typo.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("psycopg", reason="the server extra is not installed")
+import psycopg  # noqa: E402
+
+from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+
+_MIGRATIONS = (
+    Path(__file__).resolve().parents[2] / "src/ghsci_server/storage_postgres/migrations"
+)
+_GLOBAL_DDL = _MIGRATIONS / "0001_orchestration.sql"
+_PROJECT_DDL = _MIGRATIONS / "0002_project.sql"
+
+# The DuckDB baseline's inventory, minus `_migration` which the runner owns.
+# Copied from tests/contract/duckdb/test_schema_invariants.py so that a table
+# dropped in translation fails here rather than being silently absent.
+_BASELINE_TABLES = {
+    "catalog.dataset_preset",
+    "catalog.data_source",
+    "catalog.ingestion_run",
+    "catalog.ingestion_quarantine",
+    "catalog.file_asset",
+    "catalog.scenario",
+    "catalog.phase_output_marker",
+    "catalog.loader_output_manifest",
+    "catalog.input_generation",
+    "curated.feature_type",
+    "curated.feature",
+    "curated.observation",
+    "curated.feature_relationship",
+    "curated.scenario_delta",
+    "curated.indicator_definition",
+    "curated.indicator_input",
+    "curated.indicator_dependency",
+    "curated.indicator_result_set",
+    "curated.indicator_result",
+    "curated.report_definition",
+    "curated.report_run",
+}
+
+# [D1] The five tables that hold no project data — synced from the Python
+# registries and identical for every project on the server.
+_SHARED_REGISTRIES = {
+    "catalog.dataset_preset",
+    "curated.indicator_definition",
+    "curated.indicator_input",
+    "curated.indicator_dependency",
+    "curated.report_definition",
+}
+
+_P = "11111111-0000-0000-0000-0000000000{:02x}"
+
+
+@pytest.fixture(scope="module")
+def database() -> Iterator[str]:
+    """A throwaway DATABASE, not a schema.
+
+    The global tier could use a per-test schema because its table names are
+    unqualified. This tier creates `catalog`, `curated` and `serving`, which are
+    absolute names — two tests sharing a database would collide on them.
+    """
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    # Per xdist worker, not a fixed name. The suite runs under `-n auto`, and with
+    # one name every worker DROPped and CREATEd the same database while the others
+    # were using it — the teardown's `WITH (FORCE)` then terminated their
+    # connections, which surfaced as "PostGIS is not available on this cluster".
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    name = f"ghsci_proj_ddl_{worker}"
+    with psycopg.connect(dsn, autocommit=True) as admin:
+        admin.execute(f'DROP DATABASE IF EXISTS "{name}"')
+        admin.execute(f'CREATE DATABASE "{name}"')
+    target = psycopg.conninfo.make_conninfo(dsn, dbname=name)
+    try:
+        with psycopg.connect(target, autocommit=True) as conn:
+            try:
+                conn.execute("CREATE EXTENSION IF NOT EXISTS postgis")
+            except psycopg.Error as exc:  # pragma: no cover - environment gate
+                pytest.skip(f"PostGIS is not available on this cluster: {exc}")
+            conn.execute(_GLOBAL_DDL.read_text())
+            conn.execute(_PROJECT_DDL.read_text())
+        yield target
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+@pytest.fixture
+def conn(database: str) -> Iterator[Any]:
+    """One transaction per test, rolled back — so tests that write can share the
+    single migrated database without ordering effects."""
+    with psycopg.connect(database) as c:
+        yield c
+        c.rollback()
+
+
+def _seed(conn: Any) -> dict[str, str]:
+    """The smallest graph that satisfies every NOT NULL and foreign key: one
+    project, snapshot, source, ingestion run, feature type and three features."""
+    ids = {
+        k: _P.format(i)
+        for i, k in enumerate(
+            ["project", "snapshot", "source", "run", "ftype", "f1", "f2", "f3"], start=1
+        )
+    }
+    conn.execute(
+        "INSERT INTO projects (id, codename, name) VALUES (%s, 'p', 'P')",
+        (ids["project"],),
+    )
+    conn.execute(
+        "INSERT INTO project_config_snapshot (id, project_id, config_version, "
+        "config_hash, config_json, resolved_sources_json, source, code_version) "
+        "VALUES (%s, %s, 1, 'h', '{}', '{}', 'api', 'v')",
+        (ids["snapshot"], ids["project"]),
+    )
+    conn.execute(
+        "INSERT INTO catalog.data_source (id, project_id, slot_name, provider, "
+        "storage_type, integration_role, loader, title, attribution, license) "
+        "VALUES (%s, %s, 'slot', 'prov', 'vector', 'osm', 'l', 't', 'a', 'l')",
+        (ids["source"], ids["project"]),
+    )
+    conn.execute(
+        "INSERT INTO catalog.ingestion_run (id, project_id, source_id, orchestrator, "
+        "phase_run_id, transformation_step, code_version, idempotency_key, status, "
+        "config_snapshot_id) VALUES (%s, %s, %s, 'o', %s, 's', 'v', 'KEY', "
+        "'running', %s)",
+        (ids["run"], ids["project"], ids["source"], _P.format(99), ids["snapshot"]),
+    )
+    conn.execute(
+        "INSERT INTO curated.feature_type (id, project_id, type_slug, name, "
+        "geometry_family) VALUES (%s, %s, 'sample_point', 'SP', 'point')",
+        (ids["ftype"], ids["project"]),
+    )
+    for key, ref in (("f1", "rec-1"), ("f2", "rec-2"), ("f3", "rec-3")):
+        _insert_feature(conn, ids, ids[key], ref)
+    return ids
+
+
+def _insert_feature(
+    conn: Any,
+    ids: dict[str, str],
+    fid: str,
+    ref: str,
+    *,
+    current: bool = True,
+    srid: int = 4326,
+) -> None:
+    conn.execute(
+        "INSERT INTO curated.feature (id, project_id, feature_type_id, type_slug, "
+        "source_id, ingestion_run_id, geometry, source_record_ref, valid_from, "
+        "is_current) VALUES (%s, %s, %s, 'sample_point', %s, %s, "
+        "ST_SetSRID(ST_MakePoint(9.19, 45.46), %s), %s, now(), %s)",
+        (
+            fid,
+            ids["project"],
+            ids["ftype"],
+            ids["source"],
+            ids["run"],
+            srid,
+            ref,
+            current,
+        ),
+    )
+
+
+# ---- Inventory -----------------------------------------------------
+
+
+def test_every_baseline_table_survived_the_port(conn: Any) -> None:
+    rows = conn.execute(
+        "SELECT table_schema||'.'||table_name FROM information_schema.tables "
+        "WHERE table_schema IN ('catalog','curated') AND table_type='BASE TABLE'"
+    ).fetchall()
+
+    assert {r[0] for r in rows} == _BASELINE_TABLES
+
+
+def test_every_serving_view_survived_the_port(conn: Any) -> None:
+    rows = conn.execute(
+        "SELECT table_name FROM information_schema.views WHERE table_schema='serving'"
+    ).fetchall()
+
+    assert {r[0] for r in rows} == {
+        "feature_v",
+        "observation_current_v",
+        "indicator_definition_v",
+        "indicator_input_v",
+        "indicator_result_set_v",
+        "indicator_result_current_v",
+        "indicator_result_compare_v",
+    }
+
+
+def test_project_data_is_keyed_by_project_and_registries_are_not(conn: Any) -> None:
+    """[D1] ADR 0008: one shared schema keyed by project_id, never a schema per
+    project. The rule has one exception and it has to be exactly five tables —
+    the ones synced from the Python registries, which are identical for every
+    project running the same code. Anything else missing project_id is a table
+    that silently mixes tenants."""
+    rows = conn.execute(
+        "SELECT t.table_schema||'.'||t.table_name, "
+        "  EXISTS (SELECT 1 FROM information_schema.columns c "
+        "          WHERE c.table_schema=t.table_schema AND c.table_name=t.table_name "
+        "          AND c.column_name='project_id') "
+        "FROM information_schema.tables t "
+        "WHERE t.table_schema IN ('catalog','curated') AND t.table_type='BASE TABLE'"
+    ).fetchall()
+
+    without = {name for name, has in rows if not has}
+    assert without == _SHARED_REGISTRIES
+
+
+# ---- Geometry ------------------------------------------------------
+
+
+def test_the_geometry_column_is_srid_constrained(conn: Any) -> None:
+    """[TYPE] The baseline's bare `GEOMETRY` accepts anything. Declaring the SRID
+    turns the canonical-CRS invariant — "geometries are EPSG:4326; loaders
+    reproject in the standardize step" — from a convention into a constraint."""
+    declared = conn.execute(
+        "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
+        "WHERE attrelid='curated.feature'::regclass AND attname='geometry'"
+    ).fetchone()[0]
+
+    assert declared == "geometry(Geometry,4326)"
+
+    ids = _seed(conn)
+    with pytest.raises(psycopg.errors.InvalidParameterValue) as caught:
+        _insert_feature(conn, ids, _P.format(30), "web-mercator", srid=3857)
+    assert "SRID" in str(caught.value)
+
+
+def test_the_spatial_index_covers_only_current_geometries(conn: Any) -> None:
+    """[PG] The baseline's RTREE indexes every row. Every bbox read goes through
+    serving.feature_v, which is `WHERE is_current`, so retired history was being
+    indexed for nobody. DuckDB has no partial index of any kind."""
+    defn = conn.execute(
+        "SELECT indexdef FROM pg_indexes WHERE indexname='gix_feature_geometry'"
+    ).fetchone()
+
+    assert defn is not None
+    assert "USING gist" in defn[0]
+    assert defn[0].rstrip().endswith("WHERE is_current")
+
+
+# ---- Current-row uniqueness (the promised partial unique indexes) ---
+
+
+def test_two_current_features_cannot_share_an_identity(conn: Any) -> None:
+    """[UNMIRROR] The baseline: "Current-row uniqueness on feature and observation
+    is enforced at the repository layer because DuckDB v1.5 does not support
+    partial unique indexes."
+
+    The tuple is read off `bulk_insert_features`, which pre-fetches current rows
+    by (feature_type_id, source_id, source_record_ref) — not off the prose.
+    """
+    ids = _seed(conn)
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        _insert_feature(conn, ids, _P.format(31), "rec-1")
+
+
+def test_a_retired_feature_may_share_a_current_feature_s_identity(conn: Any) -> None:
+    """The half a plain UNIQUE would break. Retire-then-insert leaves the old row
+    in place with is_current=false, so the identity tuple legitimately repeats
+    across history — only one may be current."""
+    ids = _seed(conn)
+    _insert_feature(conn, ids, _P.format(32), "rec-1", current=False)
+
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM curated.feature WHERE source_record_ref='rec-1'"
+        ).fetchone()[0]
+        == 2
+    )
+
+
+def _insert_observation(
+    conn: Any,
+    ids: dict[str, str],
+    oid: str,
+    feature: str,
+    key: str,
+    *,
+    current: bool = True,
+) -> None:
+    conn.execute(
+        "INSERT INTO curated.observation (id, project_id, feature_id, source_id, "
+        "ingestion_run_id, attribute_key, value_type, value_numeric, valid_from, "
+        "is_current) VALUES (%s, %s, %s, %s, %s, %s, 'numeric', 1.0, now(), %s)",
+        (oid, ids["project"], feature, ids["source"], ids["run"], key, current),
+    )
+
+
+def test_one_current_observation_per_feature_and_attribute(conn: Any) -> None:
+    """[UNMIRROR] Read off `bulk_upsert_current_observations`, which retires by
+    exactly this pair: one UPDATE per attribute_key filtering feature_id IN (...)."""
+    ids = _seed(conn)
+    _insert_observation(conn, ids, _P.format(40), ids["f1"], "population")
+
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        _insert_observation(conn, ids, _P.format(41), ids["f1"], "population")
+
+
+def test_an_observation_cannot_reference_a_feature_that_does_not_exist(
+    conn: Any,
+) -> None:
+    """[UNMIRROR] The baseline omits this foreign key because "DuckDB v1.x blocks
+    UPDATE on a parent row whose PK is referenced by a child FK", which would make
+    the retire-then-insert on features unworkable. Postgres allows that UPDATE, so
+    the reference is real and the repository's validation loop becomes redundant."""
+    ids = _seed(conn)
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        _insert_observation(conn, ids, _P.format(42), _P.format(0x7E), "population")
+
+
+def test_retiring_a_feature_still_works_with_children_referencing_it(
+    conn: Any,
+) -> None:
+    """The reason the baseline dropped that foreign key, verified NOT to bite
+    here. If Postgres behaved like DuckDB v1.x this UPDATE would fail, and the
+    whole retire-then-insert model would be unportable."""
+    ids = _seed(conn)
+    _insert_observation(conn, ids, _P.format(43), ids["f1"], "population")
+
+    conn.execute(
+        "UPDATE curated.feature SET is_current = false, valid_to = now() WHERE id = %s",
+        (ids["f1"],),
+    )
+
+    assert (
+        conn.execute(
+            "SELECT is_current FROM curated.feature WHERE id = %s", (ids["f1"],)
+        ).fetchone()[0]
+        is False
+    )
+
+
+# ---- Per-kind relationship invariants -------------------------------
+
+
+def _insert_relationship(
+    conn: Any,
+    ids: dict[str, str],
+    rid: str,
+    parent: str,
+    child: str,
+    kind: str = "spatial_containment",
+    metric: str | None = None,
+) -> None:
+    conn.execute(
+        "INSERT INTO curated.feature_relationship (id, project_id, "
+        "parent_feature_id, child_feature_id, relationship_kind, "
+        "relationship_metric, distance_m, derived_from_ingestion_run_id, "
+        "valid_from, is_current) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now(), true)",
+        (
+            rid,
+            ids["project"],
+            parent,
+            child,
+            kind,
+            metric,
+            None if metric is None else 10.0,
+            ids["run"],
+        ),
+    )
+
+
+def test_containment_allows_one_current_parent_per_child(conn: Any) -> None:
+    """[UNMIRROR] The baseline's promise: "PostgreSQL gets the partial unique
+    indexes from day one." Containment's key comes from its retire predicate —
+    by child, `AND scenario_id IS NULL AND relationship_kind = ?` — so one parent
+    per child per kind.
+
+    NULLS NOT DISTINCT is what makes this fire: both rows have scenario_id NULL,
+    and under the default NULL semantics they would be considered distinct and
+    both accepted.
+    """
+    ids = _seed(conn)
+    _insert_relationship(conn, ids, _P.format(50), ids["f2"], ids["f1"])
+
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        _insert_relationship(conn, ids, _P.format(51), ids["f3"], ids["f1"])
+
+
+def test_proximity_allows_many_parents_but_not_a_duplicate_edge(conn: Any) -> None:
+    """The other kind, with a genuinely different key: proximity retires by
+    (parent, child, kind, metric), so many parents per child is normal and only
+    the exact edge repeating is an error. One index could not express both rules,
+    which is why there are two."""
+    ids = _seed(conn)
+    _insert_relationship(
+        conn,
+        ids,
+        _P.format(52),
+        ids["f2"],
+        ids["f1"],
+        kind="network_proximity",
+        metric="network_walking",
+    )
+    _insert_relationship(
+        conn,
+        ids,
+        _P.format(53),
+        ids["f3"],
+        ids["f1"],
+        kind="network_proximity",
+        metric="network_walking",
+    )
+
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        _insert_relationship(
+            conn,
+            ids,
+            _P.format(54),
+            ids["f2"],
+            ids["f1"],
+            kind="network_proximity",
+            metric="network_walking",
+        )
+
+
+# ---- Live-row guards ------------------------------------------------
+
+
+def _insert_run(
+    conn: Any, ids: dict[str, str], rid: str, key: str, status: str
+) -> None:
+    conn.execute(
+        "INSERT INTO catalog.ingestion_run (id, project_id, source_id, orchestrator, "
+        "phase_run_id, transformation_step, code_version, idempotency_key, status, "
+        "config_snapshot_id) VALUES (%s, %s, %s, 'o', %s, 's', 'v', %s, %s, %s)",
+        (
+            rid,
+            ids["project"],
+            ids["source"],
+            _P.format(99),
+            key,
+            status,
+            ids["snapshot"],
+        ),
+    )
+
+
+def test_two_live_ingestion_runs_cannot_share_an_idempotency_key(conn: Any) -> None:
+    """[UNMIRROR] The baseline: "PostgreSQL gets the partial unique index."
+
+    Not merely tidier. The repository guard is a read-modify-write, correct only
+    while one writer is in the database — which is the property this edition
+    exists to remove. Two workers starting the same run concurrently both read
+    "no live run" and both insert; the index makes the second one lose.
+    """
+    ids = _seed(conn)  # seeds one 'running' row with key 'KEY'
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        _insert_run(conn, ids, _P.format(60), "KEY", "running")
+
+
+def test_a_failed_ingestion_run_does_not_block_a_retry(conn: Any) -> None:
+    """The half the guard must NOT do. `failed` and `cancelled` are outside the
+    partial index's predicate, so a key is reusable after a failure — which is
+    the whole point of retrying one."""
+    ids = _seed(conn)
+    _insert_run(conn, ids, _P.format(61), "RETRY", "failed")
+    _insert_run(conn, ids, _P.format(62), "RETRY", "running")
+
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM catalog.ingestion_run WHERE idempotency_key='RETRY'"
+        ).fetchone()[0]
+        == 2
+    )
+
+
+def _insert_result_set(
+    conn: Any,
+    ids: dict[str, str],
+    rsid: str,
+    fingerprint: str,
+    mode: str | None,
+    status: str = "succeeded",
+    completed: str | None = "2026-01-01",
+    created: str = "2026-01-01",
+) -> None:
+    conn.execute(
+        "INSERT INTO curated.indicator_result_set (id, project_id, indicator_slug, "
+        "task_run_id, network_mode, config_snapshot_id, parameters_hash, "
+        "input_fingerprint, code_version, status, created_at, completed_at) "
+        "VALUES (%s, %s, 'walkability', %s, %s, %s, 'h', %s, 'v', %s, %s, %s)",
+        (
+            rsid,
+            ids["project"],
+            _P.format(99),
+            mode,
+            ids["snapshot"],
+            fingerprint,
+            status,
+            created,
+            completed,
+        ),
+    )
+
+
+def _seed_indicator(conn: Any) -> dict[str, str]:
+    ids = _seed(conn)
+    conn.execute(
+        "INSERT INTO curated.indicator_definition (slug, name, version, status, "
+        "computation_kind, implementation_ref, result_grain, value_type) VALUES "
+        "('walkability', 'W', '1', 'active', 'direct', 'ref', 'feature', 'numeric')"
+    )
+    return ids
+
+
+def test_travel_mode_is_part_of_the_duplicate_run_guard(conn: Any) -> None:
+    """The guard the baseline states is (indicator_slug, input_fingerprint,
+    scenario_id). network_mode is a result-set dimension that statement predates —
+    migration 0010 exists precisely because a walking baseline was being compared
+    against a cycling scenario. Without it in the key, computing the second travel
+    mode for one indicator would be refused as a duplicate."""
+    ids = _seed_indicator(conn)
+    _insert_result_set(conn, ids, _P.format(70), "fp", "walking")
+    _insert_result_set(conn, ids, _P.format(71), "fp", "cycling")
+
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        _insert_result_set(conn, ids, _P.format(72), "fp", "walking")
+
+
+# ---- Serving views --------------------------------------------------
+
+
+def test_the_result_set_view_picks_the_newest_completed_per_mode(conn: Any) -> None:
+    """[PG] DISTINCT ON, replacing `SELECT * EXCLUDE (_dedup_rank)` over a
+    ROW_NUMBER subquery — EXCLUDE is DuckDB syntax with no Postgres equivalent.
+
+    Two things a naive rewrite gets wrong. Postgres defaults `DESC` to NULLS
+    FIRST, so a set that has not completed would outrank every set that has; and
+    dropping network_mode from the partition would collapse the travel modes into
+    one group and hide all but the newest.
+    """
+    ids = _seed_indicator(conn)
+    _insert_result_set(
+        conn,
+        ids,
+        _P.format(73),
+        "fp-old",
+        "walking",
+        completed="2026-01-01",
+        created="2026-01-01",
+    )
+    _insert_result_set(
+        conn,
+        ids,
+        _P.format(74),
+        "fp-new",
+        "walking",
+        completed="2026-02-01",
+        created="2026-02-01",
+    )
+    _insert_result_set(
+        conn,
+        ids,
+        _P.format(75),
+        "fp-live",
+        "walking",
+        completed=None,
+        created="2026-03-01",
+    )
+    _insert_result_set(
+        conn,
+        ids,
+        _P.format(76),
+        "fp-cyc",
+        "cycling",
+        completed="2026-01-15",
+        created="2026-01-15",
+    )
+
+    picked = conn.execute(
+        "SELECT network_mode, input_fingerprint FROM serving.indicator_result_set_v "
+        "ORDER BY network_mode"
+    ).fetchall()
+
+    assert picked == [("cycling", "fp-cyc"), ("walking", "fp-new")]
+
+
+def test_the_result_set_view_reads_its_index_without_sorting(conn: Any) -> None:
+    """The reason ix_result_set_serving spells out `completed_at DESC NULLS LAST`
+    rather than plain DESC: a btree declared DESC is NULLS FIRST, and the
+    mismatch left an Incremental Sort on top of the index scan (measured). The
+    index and the view have to agree on NULL ordering or the index only half
+    works."""
+    plan = "\n".join(
+        r[0]
+        for r in conn.execute(
+            "EXPLAIN (COSTS OFF) SELECT * FROM serving.indicator_result_set_v"
+        ).fetchall()
+    )
+
+    assert "ix_result_set_serving" in plan, plan
+    assert "Sort" not in plan, plan
+
+
+def test_the_comparison_view_keeps_travel_modes_apart(conn: Any) -> None:
+    """[SAME] This is migration 0010's definition, not 0007's. 0007 joined only on
+    feature and indicator, which compares a walking baseline against a cycling
+    scenario once both modes coexist. Only the fixed form is ported."""
+    definition = conn.execute(
+        "SELECT pg_get_viewdef('serving.indicator_result_compare_v'::regclass, true)"
+    ).fetchone()[0]
+
+    assert "network_mode = base.network_mode" in definition.replace("scen.", "")
+
+
+# ---- Structural invariants ------------------------------------------
+
+
+def test_every_foreign_key_column_has_a_usable_index(conn: Any) -> None:
+    """Postgres indexes only the REFERENCED side of a foreign key; DuckDB builds
+    an ART index on the referencing column, so the baseline gets these free and
+    never had to write them down.
+
+    `indpred IS NULL` is the part that matters and the part a first attempt gets
+    wrong. Postgres cannot use a PARTIAL index for the scan that proves a parent
+    has no children, so a `WHERE is_current` read index leaves the key uncovered
+    while looking like it covered it. Ten foreign keys were uncovered under this
+    rule and passed under the lenient one.
+
+    This is not theoretical here: the DuckDB edition deletes a project by deleting
+    its FILE, and under ADR 0008 D1 that becomes row deletion across sixteen
+    tables holding every project on the server.
+    """
+    uncovered = conn.execute(
+        """
+        SELECT c.conrelid::regclass::text || '.' || a.attname
+        FROM pg_constraint c
+        JOIN unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) ON TRUE
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+        WHERE c.contype = 'f'
+          AND k.ord = 1
+          AND c.connamespace IN ('catalog'::regnamespace, 'curated'::regnamespace)
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_index i
+              WHERE i.indrelid = c.conrelid
+                AND i.indkey[0] = k.attnum
+                AND i.indpred IS NULL
+          )
+        ORDER BY 1
+        """
+    ).fetchall()
+
+    assert [r[0] for r in uncovered] == []
+
+
+def test_high_volume_vocabularies_are_native_enums(conn: Any) -> None:
+    """The two tables that grow with city size each carry two of these columns, so
+    a varlena instead of 4 bytes is paid per row on millions of rows — in tables
+    that are also bulk-loaded."""
+    rows = conn.execute(
+        "SELECT table_name||'.'||column_name, data_type, udt_name "
+        "FROM information_schema.columns "
+        "WHERE table_schema='curated' "
+        "AND table_name IN ('observation','indicator_result','feature_relationship') "
+        "AND column_name IN ('value_type','quality_flag','status','relationship_kind',"
+        "'relationship_metric')"
+    ).fetchall()
+
+    assert dict((r[0], r[2]) for r in rows) == {
+        "observation.value_type": "value_type",
+        "observation.quality_flag": "quality_flag",
+        "indicator_result.value_type": "value_type",
+        "indicator_result.quality_flag": "quality_flag",
+        "indicator_result.status": "indicator_result_status",
+        "feature_relationship.relationship_kind": "relationship_kind",
+        "feature_relationship.relationship_metric": "relationship_metric",
+    }
+    for key, data_type, _ in rows:
+        assert data_type == "USER-DEFINED", f"{key} is {data_type}"
