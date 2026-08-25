@@ -23,11 +23,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces import (
     DatasetPresetRepository,
     FeatureRelationshipRepository,
@@ -46,7 +44,7 @@ from ghsci.storage.interfaces import (
     ServingRepository,
     SourceCatalogRepository,
 )
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 GLOBAL_PORT_PROTOCOLS: dict[str, type] = {
     "project_config": ProjectConfigRepository,
@@ -100,7 +98,7 @@ def global_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
 @pytest.fixture
 def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
     with open_backend(backend_kind, tmp_path) as b:
-        yield b.open_project_backend(ProjectId(uuid4()))
+        yield open_project(b).backend
 
 
 # --- Surface checks (one assertion per Protocol method) -------------

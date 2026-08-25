@@ -18,11 +18,10 @@ Nothing here mirrors `DuckdbBackend`'s shape, and the differences are the point:
 
 from __future__ import annotations
 
-from typing import Any
-
 from ghsci.storage.ids import ProjectId
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres.incident import PostgresIncidentRepository
+from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
 from ghsci_server.storage_postgres.project_config import (
     PostgresProjectConfigRepository,
 )
@@ -80,10 +79,16 @@ class PostgresBackend:
             self._connections
         )
 
-    # -- not yet built ------------------------------------------------
+    def open_project_backend(self, project_id: ProjectId) -> PostgresProjectBackend:
+        """A project-scoped view, built fresh each call.
 
-    def open_project_backend(self, project_id: ProjectId) -> Any:
-        raise NotImplementedTier("the per-project tier")
+        The DuckDB backend caches these behind a lock because each one owns a
+        file handle and a lease, so opening twice would mean two writers on one
+        file. Under D1 a handle owns nothing — it is a project_id and some
+        repositories over the shared pool — so a cache would add eviction bugs
+        and save an object allocation.
+        """
+        return PostgresProjectBackend(self._connections, project_id)
 
     def close_project_backend(self, project_id: ProjectId) -> bool:
         """Nothing to release: under D1 a project handle owns no connection and

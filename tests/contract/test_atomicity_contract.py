@@ -37,7 +37,6 @@ from ghsci.storage.ids import (
     FeatureId,
     FeatureTypeId,
     IngestionRunId,
-    ProjectId,
     TaskId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -48,7 +47,7 @@ from ghsci.storage.interfaces.indicator_catalog import (
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 _POLY_WKB_HEX = (
     "0103000000010000000500000000000000000000000000000000000000"
@@ -60,7 +59,7 @@ _POLY_WKB_HEX = (
 @pytest.fixture
 def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
     with open_backend(backend_kind, tmp_path) as b:
-        yield b.open_project_backend(ProjectId(uuid4()))
+        yield open_project(b).backend
 
 
 @pytest.mark.contract

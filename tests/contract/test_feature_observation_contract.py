@@ -45,13 +45,13 @@ from ghsci.storage.interfaces.indicator_catalog import (
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 
 @pytest.fixture
 def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
     with open_backend(backend_kind, tmp_path) as b:
-        yield b.open_project_backend(ProjectId(uuid4()))
+        yield open_project(b).backend
 
 
 # A unit-square polygon in EPSG:4326 — minimum valid WKB for a polygon.

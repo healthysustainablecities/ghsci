@@ -17,13 +17,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
 from ghsci.storage.duckdb.backend import DuckdbProjectBackend
-from ghsci.storage.ids import ProjectId
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 
 @pytest.fixture
@@ -43,12 +41,12 @@ def test_contract_harness_provides_a_backend(backend: Any) -> None:
 def test_all_per_project_ports_real(backend: Any) -> None:
     """Every per-project port is backed by a real adapter (no stubs), and a couple
     actually run — catches a port left unwired on the backend handle."""
-    project_backend = backend.open_project_backend(ProjectId(uuid4()))
+    project_backend = open_project(backend).backend
     for port_name in DuckdbProjectBackend.port_names():
         port = getattr(project_backend, port_name)
         # dataset_preset is the shared registry-backed repo (Registry*); the rest
         # are Duckdb* adapters. Either way, a real implementation, not a stub.
-        assert type(port).__name__.startswith(("Duckdb", "Registry")), (
+        assert type(port).__name__.startswith(("Duckdb", "Postgres", "Registry")), (
             f"port {port_name!r} is not backed by a real adapter "
             f"(got {type(port).__name__})"
         )

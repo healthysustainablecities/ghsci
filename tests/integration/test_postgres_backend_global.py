@@ -35,7 +35,10 @@ from ghsci.storage.ids import (  # noqa: E402
 from ghsci.storage.interfaces.incident import IncidentWrite  # noqa: E402
 from ghsci.storage.interfaces.task import TaskWrite  # noqa: E402
 from ghsci.testing import make_project_config  # noqa: E402
-from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+from tests._support.backends import (  # noqa: E402
+    POSTGRES_DSN_ENV,
+    open_project,
+)
 
 _T0 = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
 
@@ -439,10 +442,12 @@ def test_an_unbuilt_slice_names_itself(backend: Any) -> None:
     what is missing rather than errors that say AttributeError. The message is
     the work item, so it has to name the slice.
 
-    `project_config` was asserted here too until it landed, which is the point:
-    this test shrinks as the adapter grows and reaches zero at the last slice.
+    `project_config` was asserted here, then `open_project_backend`; both were
+    removed when they landed, which is the point. This test tracks the frontier
+    and reaches zero at the last slice.
     """
     from ghsci_server.storage_postgres import NotImplementedTier
 
-    with pytest.raises(NotImplementedTier, match="per-project tier"):
-        backend.open_project_backend(ProjectId(uuid4()))
+    project = open_project(backend).backend
+    with pytest.raises(NotImplementedTier, match="feature"):
+        _ = project.feature
