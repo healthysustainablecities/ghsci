@@ -165,8 +165,30 @@ def open_project(backend: Any, project_id: Any | None = None) -> ProjectFixture:
     snapshot = backend.project_config.create_snapshot(
         pid, config, source="api", code_version="ghsci/0.1.0"
     )
-    return ProjectFixture(
-        backend=backend.open_project_backend(pid),
-        project_id=pid,
-        snapshot_id=snapshot.id,
+    handle = backend.open_project_backend(pid)
+    # Test scaffolding hung on the handle, so a fixture that yields only the
+    # project backend can still reach what a shared schema requires.
+    #
+    # `contract_register_project` exists because a few ports take a project_id
+    # ARGUMENT even though the handle is already project-scoped —
+    # `scenario.create_scenario` is the clear case, and its contract tests
+    # legitimately invent several project ids to prove uniqueness is per-project
+    # and not global. On DuckDB those ids are free-floating data in a file that
+    # is itself the tenant; under ADR 0008 D1 they are a foreign key onto
+    # `projects`, so each one has to exist.
+    handle.contract_project_id = pid
+    handle.contract_snapshot_id = snapshot.id
+    handle.contract_register_project = lambda other: _register(backend, other)
+    return ProjectFixture(backend=handle, project_id=pid, snapshot_id=snapshot.id)
+
+
+def _register(backend: Any, project_id: Any) -> Any:
+    """Register one more project on the same backend and return its id."""
+    from ghsci.testing import make_project_config
+
+    config = make_project_config(codename=f"contract-{str(project_id)[-12:]}")
+    backend.project_config.save_intent(project_id, config)
+    backend.project_config.create_snapshot(
+        project_id, config, source="api", code_version="ghsci/0.1.0"
     )
+    return project_id
