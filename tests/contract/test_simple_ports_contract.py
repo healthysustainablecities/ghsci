@@ -28,16 +28,19 @@ from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     DataSourceId,
     FileAssetId,
-    IngestionRunId,
-    ProjectId,
 )
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 
 @pytest.fixture
 def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
     with open_backend(backend_kind, tmp_path) as b:
-        yield b.open_project_backend(ProjectId(uuid4()))
+        fixture = open_project(b)
+        # Tests reach the snapshot id through the handle rather than a second
+        # fixture: only one of them needs it, and threading a tuple through
+        # nineteen signatures to serve that one would be worse.
+        fixture.backend.contract_snapshot_id = fixture.snapshot_id
+        yield fixture.backend
 
 
 # ---- DatasetPresetRepository ----
@@ -174,6 +177,30 @@ def test_source_list_returns_all(project_backend: Any) -> None:
     assert {"gtfs.0", "gtfs.1"} <= slot_names
 
 
+def _ingestion_run(project_backend: Any) -> Any:
+    """An ingestion run to hang assets off, created through the port."""
+    source = project_backend.source_catalog.register_or_get_source(
+        slot_name=f"assets-{uuid4().hex[:8]}",
+        provider="test",
+        storage_type="vector",
+        integration_role="custom",
+        loader="test_loader",
+        upstream_version="v1",
+        citation={"title": "T", "attribution": "A", "license": "L"},
+    )
+    return project_backend.ingestion_run.start_ingestion_run(
+        source_id=source.id,
+        orchestrator="test",
+        phase_run_id=uuid4(),
+        transformation_step="standardize",
+        code_version="ghsci/0.1.0",
+        idempotency_key=f"key-{uuid4().hex[:8]}",
+        source_content_sha256=None,
+        parameters_json={},
+        config_snapshot_id=project_backend.contract_snapshot_id,
+    ).id
+
+
 # ---- FileAssetRepository ----
 
 
@@ -216,7 +243,12 @@ def test_file_asset_get_unknown_raises(project_backend: Any) -> None:
 
 @pytest.mark.contract
 def test_file_asset_list_by_run(project_backend: Any) -> None:
-    run_id = IngestionRunId(uuid4())
+    # A REAL ingestion run, not a bare uuid. The bare uuid worked on DuckDB
+    # because nothing enforced the reference; the Postgres schema makes
+    # file_asset.ingestion_run_id a foreign key, so an asset attached to a run
+    # that does not exist is refused — and it was only ever unreachable from
+    # list_by_run's own caller, which starts from a run it just created.
+    run_id = _ingestion_run(project_backend)
     a = project_backend.file_asset.register_file_asset(
         source_id=None,
         ingestion_run_id=run_id,
@@ -233,7 +265,7 @@ def test_file_asset_list_by_run(project_backend: Any) -> None:
     )
     project_backend.file_asset.register_file_asset(
         source_id=None,
-        ingestion_run_id=IngestionRunId(uuid4()),  # different run
+        ingestion_run_id=_ingestion_run(project_backend),  # different run
         zone="raw",
         storage_uri="file:///tmp/other.tif",
         format="tif",

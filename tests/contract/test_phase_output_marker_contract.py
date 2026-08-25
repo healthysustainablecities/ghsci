@@ -20,9 +20,8 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarker
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 pytestmark = pytest.mark.contract
 
@@ -30,7 +29,7 @@ pytestmark = pytest.mark.contract
 @pytest.fixture
 def repo(backend_kind: str, tmp_path: Any) -> Iterator[Any]:
     with open_backend(backend_kind, tmp_path) as backend:
-        project = backend.open_project_backend(ProjectId(uuid4()))
+        project = open_project(backend).backend
         yield project.phase_output_marker
 
 

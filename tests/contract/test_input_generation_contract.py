@@ -14,11 +14,11 @@ from ghsci.storage.duckdb.input_generation import (
     feature_term,
     read_generation,
 )
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+from ghsci.storage.ids import ConfigSnapshotId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 _NOW = datetime.now(UTC)
 # Canonical little-endian WKB for POINT (0 0): one byte of byte order,
@@ -94,7 +94,7 @@ def test_feature_generation_is_stable_for_noop_and_changes_for_mutation(
     tmp_path: Path,
 ) -> None:
     with open_backend(backend_kind, tmp_path) as backend:
-        pb = backend.open_project_backend(ProjectId(uuid4()))
+        pb = open_project(backend).backend
         _, _, point_write, _, _ = _seed(pb)
         first = pb.feature.digest_current_features(feature_type_slug="sample_point")
 
@@ -117,7 +117,7 @@ def test_observation_and_relationship_generations_are_scoped(
     backend_kind: str, tmp_path: Path
 ) -> None:
     with open_backend(backend_kind, tmp_path) as backend:
-        pb = backend.open_project_backend(ProjectId(uuid4()))
+        pb = open_project(backend).backend
         grid, point, _, source, run = _seed(pb)
 
         def observation(key: str, value: float) -> ObservationWrite:
@@ -195,7 +195,7 @@ def test_generation_bump_rolls_back_with_canonical_transaction(
     backend_kind: str, tmp_path: Path
 ) -> None:
     with open_backend(backend_kind, tmp_path) as backend:
-        pb = backend.open_project_backend(ProjectId(uuid4()))
+        pb = open_project(backend).backend
         _seed(pb)
         con = pb.indicator_result._con
         term = feature_term("sample_point")
@@ -216,7 +216,7 @@ def test_missing_generation_falls_back_to_content_digest(
 ) -> None:
     """An absent metadata row must remain safe during upgrades/recovery."""
     with open_backend(backend_kind, tmp_path) as backend:
-        pb = backend.open_project_backend(ProjectId(uuid4()))
+        pb = open_project(backend).backend
         _, point, _, _, _ = _seed(pb)
         con = pb.indicator_result._con
         con.execute(

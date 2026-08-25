@@ -31,7 +31,7 @@ from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins.osm import OsmLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 from tests.fixtures.osm_fixtures import write_tiny_pbf as _write_tiny_pbf
 
 
@@ -46,7 +46,7 @@ def project_apply(
     project_id = ProjectId(uuid4())
     snapshot_id = ConfigSnapshotId(uuid4())
     with open_backend(backend_kind, tmp_path) as ddb:
-        backend = ddb.open_project_backend(project_id)
+        backend = open_project(ddb, project_id).backend
         region_ftype = backend.feature_type.upsert_feature_type(
             type_slug="region", name="Region", geometry_family="polygon"
         )

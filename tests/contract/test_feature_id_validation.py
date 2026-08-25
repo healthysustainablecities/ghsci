@@ -28,9 +28,9 @@ import pytest
 
 from ghsci.storage.duckdb import _shared
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+from ghsci.storage.ids import ConfigSnapshotId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 _NOW = datetime.now(UTC)
 _POINT_WKB = "01010000000000000000000000000000000000000000"
@@ -46,7 +46,7 @@ def seeded_features(
 ) -> Iterator[tuple[Any, list[str]]]:
     """A project backend plus the ids of ``_N_FEATURES`` current features."""
     with open_backend(backend_kind, tmp_path) as backend:
-        pb = backend.open_project_backend(ProjectId(uuid4()))
+        pb = open_project(backend).backend
         ft = pb.feature_type.upsert_feature_type(
             type_slug="sample_point",
             name="Sample Point",
