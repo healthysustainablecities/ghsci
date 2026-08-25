@@ -706,3 +706,23 @@ def test_high_volume_vocabularies_are_native_enums(conn: Any) -> None:
     }
     for key, data_type, _ in rows:
         assert data_type == "USER-DEFINED", f"{key} is {data_type}"
+
+
+def test_no_table_name_appears_in_two_schemas(conn: Any) -> None:
+    """Every repository writes UNQUALIFIED table names and lets `search_path`
+    resolve them, because the deployment's sub-schemas carry a prefix
+    (`<name>_curated`) and `curated.feature` therefore does not resolve.
+
+    That is only safe while no name occurs twice: with a duplicate, the order of
+    `search_path` would silently decide which table a query hit, and the failure
+    would look like missing rows rather than an error. Asserted here so adding a
+    `catalog.scenario` next to a `curated.scenario` fails now rather than in
+    whichever read happened to be pointed at the wrong one.
+    """
+    duplicated = conn.execute(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_schema IN ('catalog', 'curated', 'serving') "
+        "GROUP BY table_name HAVING count(*) > 1"
+    ).fetchall()
+
+    assert [r[0] for r in duplicated] == []

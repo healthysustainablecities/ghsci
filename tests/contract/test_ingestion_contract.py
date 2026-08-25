@@ -21,16 +21,15 @@ from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
     IngestionRunId,
-    ProjectId,
     RunId,
 )
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 
 @pytest.fixture
 def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
     with open_backend(backend_kind, tmp_path) as b:
-        yield b.open_project_backend(ProjectId(uuid4()))
+        yield open_project(b).backend
 
 
 _VALID_CITATION = {

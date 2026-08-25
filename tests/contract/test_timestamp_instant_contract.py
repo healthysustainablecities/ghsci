@@ -21,9 +21,9 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.ids import DataSourceId, IngestionRunId, ProjectId
+from ghsci.storage.ids import DataSourceId, IngestionRunId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 pytestmark = pytest.mark.contract
 
@@ -38,7 +38,7 @@ def test_a_written_timestamp_reads_back_as_the_same_instant(
     backend_kind: str, tmp_path: Any
 ) -> None:
     with open_backend(backend_kind, tmp_path) as backend:
-        project = backend.open_project_backend(ProjectId(uuid4()))
+        project = open_project(backend).backend
         feature_type = project.feature_type.upsert_feature_type(
             type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
         )

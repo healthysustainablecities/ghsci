@@ -26,9 +26,9 @@ from ghsci.indicators._input_fingerprint import (
     _relationship_lineage_tuple,
     _row_lineage_tuple,
 )
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+from ghsci.storage.ids import ConfigSnapshotId
 from ghsci.testing.synthetic import seed_synthetic_city
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def seeded_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
     projections are compared against non-empty row sets. ``small`` keeps this a
     Tier-3-speed test; the equivalence is scale-independent."""
     with open_backend(backend_kind, tmp_path) as backend:
-        pb = backend.open_project_backend(ProjectId(uuid4()))
+        pb = open_project(backend).backend
         pb.indicator_catalog.sync(indicator_registry.to_manifest())
         seed_synthetic_city(
             pb, scale="small", config_snapshot_id=ConfigSnapshotId(uuid4())
