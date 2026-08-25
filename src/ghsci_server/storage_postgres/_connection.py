@@ -1,0 +1,240 @@
+"""Pool, schema bootstrap and per-connection setup for the Postgres adapter.
+
+The DuckDB edition opens a file and holds one connection behind a process-global
+lock, because that is what an embedded single-writer engine allows. Nothing here
+mirrors that. A pool with real concurrent transactions is the reason the server
+edition exists (ADR 0008: "The value of Postgres on the managed server is not
+multi-tenancy. It is removing the single-writer ceiling").
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from importlib import resources
+from typing import Any
+
+import psycopg
+from psycopg import sql
+from psycopg.types.string import TextBinaryLoader, TextLoader
+from psycopg_pool import ConnectionPool
+
+from ghsci.principal import current_principal
+
+_MIGRATIONS = ("0001_orchestration.sql", "0002_project.sql")
+
+# A schema name reaches SQL by interpolation in a few places that cannot take a
+# parameter (CREATE SCHEMA, search_path). psycopg.sql.Identifier quotes them, but
+# the adapter also builds the three derived names by concatenation, so the base
+# name is validated once here rather than trusted at each use.
+_SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]{0,48}$")
+
+
+def validate_schema_name(schema: str) -> str:
+    if not _SCHEMA_RE.match(schema):
+        raise ValueError(
+            f"invalid Postgres schema name {schema!r}: expected lowercase letters, "
+            "digits and underscores, starting with a letter or underscore"
+        )
+    return schema
+
+
+def schema_names(base: str) -> dict[str, str]:
+    """The four schemas one deployment owns.
+
+    ADR 0008 D1 puts every project in one shared schema, so these are per
+    DEPLOYMENT, never per project. They are derived from one base name rather
+    than being fixed at `catalog`/`curated`/`serving` for a single reason worth
+    stating: a contract test needs the isolation a per-test DuckDB file gives it
+    for free, and a fixed name cannot be created twice on one server.
+    """
+    validate_schema_name(base)
+    return {
+        "global": base,
+        "catalog": f"{base}_catalog",
+        "curated": f"{base}_curated",
+        "serving": f"{base}_serving",
+    }
+
+
+def _render(text: str, names: dict[str, str]) -> str:
+    for token, name in names.items():
+        text = text.replace(f"@{token}@", name)
+    return text
+
+
+def _search_path(names: dict[str, str]) -> str:
+    return ", ".join(
+        (names["global"], names["catalog"], names["curated"], names["serving"])
+    )
+
+
+class PostgresConnections:
+    """Owns the pool and everything that must be true of every connection."""
+
+    def __init__(self, dsn: str, schema: str, *, min_size: int, max_size: int) -> None:
+        self._dsn = dsn
+        self._names = schema_names(schema)
+        self._enum_oids: tuple[int, ...] = ()
+        # Resolved from the server in open(): PostGIS puts `geometry` in whatever
+        # schema it was installed into, and a search_path holding only this
+        # deployment's schemas cannot see the type at all. Assuming `public`
+        # would work here and fail on a cluster that installed it elsewhere.
+        self._extension_schema = "public"
+        self._pool = ConnectionPool(
+            dsn,
+            min_size=min_size,
+            max_size=max_size,
+            # Every connection in the pool must agree on where the tables are and
+            # on how enum columns decode. Doing it in `configure` rather than at
+            # each checkout means it happens once per physical connection, and a
+            # connection that fails setup never enters the pool.
+            configure=self._configure,
+            open=False,
+        )
+
+    # -- lifecycle ---------------------------------------------------
+
+    def open(self) -> None:
+        with psycopg.connect(self._dsn) as probe:
+            found = probe.execute(
+                "SELECT extnamespace::regnamespace::text FROM pg_extension "
+                "WHERE extname = 'postgis'"
+            ).fetchone()
+        if found is not None:
+            self._extension_schema = str(found[0])
+        self._pool.open(wait=True, timeout=30.0)
+
+    def close(self) -> None:
+        self._pool.close()
+
+    @property
+    def names(self) -> dict[str, str]:
+        return dict(self._names)
+
+    # -- per-connection setup ----------------------------------------
+
+    def _configure(self, conn: psycopg.Connection[Any]) -> None:
+        conn.execute(self._set_search_path())
+        for oid in self._enum_oids:
+            # Every status port is typed `Literal[...]`, i.e. `str`. Text-format
+            # reads give that for free, but psycopg has no BINARY loader for an
+            # OID it has never seen and returns `bytes` instead of raising — a
+            # silently wrong type on the fast path. Registering both formats is
+            # the obligation the schema records.
+            conn.adapters.register_loader(oid, TextLoader)
+            conn.adapters.register_loader(oid, TextBinaryLoader)
+        # The pool requires `configure` to hand back an IDLE connection, and
+        # psycopg opens a transaction on the first execute. Without this the pool
+        # discards every connection it builds and open() times out.
+        conn.commit()
+
+    def _set_search_path(self) -> sql.Composed:
+        """This deployment's schemas, then PostGIS's.
+
+        Order matters: the deployment's schemas come first so an unqualified name
+        resolves to this tenant's table, and the extension's schema comes last so
+        `geometry` and its operators are visible without qualifying every use.
+        """
+        return sql.SQL("SET search_path TO {}").format(
+            sql.SQL(", ").join(
+                sql.Identifier(n)
+                for n in (
+                    self._names["global"],
+                    self._names["catalog"],
+                    self._names["curated"],
+                    self._names["serving"],
+                    self._extension_schema,
+                )
+            )
+        )
+
+    def _load_enum_oids(self) -> None:
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT oid FROM pg_type WHERE typtype = 'e' AND typnamespace = "
+                "to_regnamespace(%s)",
+                (self._names["global"],),
+            ).fetchall()
+        self._enum_oids = tuple(int(r[0]) for r in rows)
+        # Connections opened before the OIDs were known do not have the loaders.
+        # Cheaper and less subtle than tracking which: drop them and let the pool
+        # refill through `configure`.
+        self._pool.check()
+
+    # -- schema bootstrap --------------------------------------------
+
+    def bootstrap(self) -> None:
+        """Create the schemas and apply the migrations, once.
+
+        Guarded by a `_migration` ledger in the same shape the DuckDB runner
+        keeps, so a second process opening the same deployment does not reapply.
+        The advisory lock makes concurrent first-opens safe: without it two
+        workers starting together both see an empty ledger.
+        """
+        with self._pool.connection() as conn:
+            conn.execute(
+                sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(
+                    sql.Identifier(self._names["global"])
+                )
+            )
+            conn.execute(self._set_search_path())
+            # A 64-bit key derived from the schema name: two deployments in one
+            # database must not serialise against each other.
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (self._names["global"],),
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS _migration ("
+                "  name TEXT PRIMARY KEY,"
+                "  applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+            )
+            applied = {
+                r[0] for r in conn.execute("SELECT name FROM _migration").fetchall()
+            }
+            for name in _MIGRATIONS:
+                if name in applied:
+                    continue
+                text = (
+                    resources.files("ghsci_server.storage_postgres.migrations")
+                    .joinpath(name)
+                    .read_text(encoding="utf-8")
+                )
+                conn.execute(_render(text, self._names).encode())
+                conn.execute("INSERT INTO _migration (name) VALUES (%s)", (name,))
+        self._load_enum_oids()
+
+    def drop(self) -> None:
+        """Remove every schema this deployment owns. Test teardown only."""
+        with self._pool.connection() as conn:
+            for key in ("serving", "curated", "catalog", "global"):
+                conn.execute(
+                    sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                        sql.Identifier(self._names[key])
+                    )
+                )
+
+    # -- use ---------------------------------------------------------
+
+    @contextmanager
+    def connection(self) -> Iterator[psycopg.Connection[Any]]:
+        """A pooled connection with the acting principal bound for the session.
+
+        `SET LOCAL` needs a transaction, and psycopg opens one lazily on first
+        execute, so the binding is done inside an explicit transaction block. It
+        is a no-op today — nothing reads `ghsci.principal` in SQL yet — and it is
+        here because row-level security reads it from exactly this place, and
+        wiring it once at the seam is cheaper than finding every call site later.
+        """
+        with self._pool.connection() as conn:
+            principal = current_principal()
+            if principal is None:
+                yield conn
+                return
+            with conn.transaction():
+                conn.execute(
+                    "SELECT set_config('ghsci.principal', %s, true)", (principal,)
+                )
+                yield conn
