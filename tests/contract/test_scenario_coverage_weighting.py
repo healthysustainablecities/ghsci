@@ -32,7 +32,6 @@ from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
-    ProjectId,
     RunId,
     ScenarioDeltaId,
 )
@@ -133,7 +132,9 @@ def _seed(pb: Any) -> dict[str, Any]:
         ]
     )
     scenario_id = pb.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        # The fixture's project: scenario.project_id is a foreign key under a
+        # shared schema, so "a project" has to be one that exists.
+        project_id=pb.contract_project_id,
         name="s",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )

@@ -1,0 +1,417 @@
+"""Postgres ``ObservationRepository`` — long-format ``curated.observation``.
+
+Current-row uniqueness on ``(feature_id, attribute_key)`` is a partial unique
+index here rather than a repository read-modify-write. The retire still runs —
+it is what moves the old row out of the index's predicate — but two writers
+racing on one pair can no longer both insert.
+
+Every read gates on the FEATURE's currency as well as the observation's. That is
+not defensive: an observation can be current while its feature was retired by an
+orphaning re-apply, and without the gate indicators read stale values off retired
+features.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+from psycopg.types.json import Jsonb
+
+from ghsci.storage._fk import (
+    inactive_feature_ids_error,
+    unknown_feature_ids_error,
+)
+from ghsci.storage.ids import (
+    DataSourceId,
+    FeatureId,
+    IngestionRunId,
+    ObservationId,
+    ProjectId,
+    ScenarioId,
+    new_row_id,
+)
+from ghsci.storage.interfaces.observation import (
+    ObservationLineage,
+    ObservationRow,
+    ObservationWrite,
+)
+from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.scenario_overlay import apply_observation_overlay
+from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres.input_generation import (
+    bump_generations,
+    feature_term,
+    observation_term,
+    read_generation,
+)
+
+_COLUMNS = (
+    "id, feature_id, source_id, ingestion_run_id, attribute_key, value_type, "
+    "value_numeric, value_text, value_json, unit, quality_flag, confidence, "
+    "lineage_json, valid_from, valid_to, is_current, created_at"
+)
+_O_COLUMNS = ", ".join(f"o.{c}" for c in _COLUMNS.split(", "))
+
+# The join every read shares: an observation is only readable while BOTH it and
+# its feature are current.
+_CURRENT_JOIN = (
+    "FROM observation o JOIN feature f ON f.id = o.feature_id "
+    "WHERE o.project_id = %s AND o.is_current AND f.is_current "
+    "AND o.attribute_key = %s AND f.type_slug = %s"
+)
+
+
+def _row(d: dict[str, Any]) -> ObservationRow:
+    return ObservationRow(
+        id=ObservationId(d["id"]),
+        feature_id=FeatureId(d["feature_id"]),
+        source_id=DataSourceId(d["source_id"]),
+        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
+        attribute_key=d["attribute_key"],
+        value_type=d["value_type"],
+        value_numeric=d["value_numeric"],
+        value_text=d["value_text"],
+        value_json=d["value_json"],
+        unit=d["unit"],
+        quality_flag=d["quality_flag"],
+        confidence=d["confidence"],
+        lineage_json=json_or(d["lineage_json"], {}),
+        valid_from=d["valid_from"],
+        valid_to=d["valid_to"],
+        is_current=d["is_current"],
+        created_at=d["created_at"],
+    )
+
+
+class PostgresObservationRepository:
+    def __init__(
+        self,
+        connections: PostgresConnections,
+        project_id: ProjectId,
+        scenarios: ScenarioRepository | None = None,
+    ) -> None:
+        self._connections = connections
+        self._project_id = project_id
+        self._scenarios = scenarios
+
+    # -- write -------------------------------------------------------
+
+    def bulk_upsert_current_observations(
+        self, observations: Iterable[ObservationWrite]
+    ) -> list[ObservationRow]:
+        writes = list(observations)
+        if not writes:
+            return []
+        now = datetime.now(UTC)
+        new_ids = [str(new_row_id()) for _ in writes]
+
+        with self._connections.connection() as conn, conn.transaction():
+            self._validate_features_current(conn, {str(w.feature_id) for w in writes})
+            types = self._feature_types(conn, {str(w.feature_id) for w in writes})
+
+            # Retire in ONE statement over unnested pairs, where the baseline
+            # loops per distinct attribute_key. Same predicate, no Python
+            # grouping and no chunking — the pair list binds as two arrays.
+            conn.execute(
+                "UPDATE observation SET valid_to = %s, is_current = false "
+                "FROM unnest(%s::uuid[], %s::text[]) AS t(feature_id, attribute_key) "
+                "WHERE observation.project_id = %s AND observation.is_current "
+                "AND observation.feature_id = t.feature_id "
+                "AND observation.attribute_key = t.attribute_key",
+                (
+                    now,
+                    [str(w.feature_id) for w in writes],
+                    [w.attribute_key for w in writes],
+                    self._project_id,
+                ),
+            )
+            self._insert(conn, new_ids, writes, now)
+            bump_generations(
+                conn,
+                self._project_id,
+                (
+                    observation_term(types[str(w.feature_id)], w.attribute_key)
+                    for w in writes
+                ),
+            )
+            with dict_cursor(conn) as cur:
+                cur.execute(
+                    f"SELECT {_COLUMNS} FROM observation WHERE id = ANY(%s)",
+                    (new_ids,),
+                )
+                by_id = {str(d["id"]): d for d in cur.fetchall()}
+        return [_row(by_id[i]) for i in new_ids]
+
+    def retire_current_for_retired_features(self) -> None:
+        """Retire current observations whose feature is no longer current.
+
+        `NOT EXISTS` rather than the baseline's `NOT IN` subquery: the two differ
+        when the inner set contains a NULL, and an anti-join is the shape the
+        planner can drive from the index either way.
+        """
+        with self._connections.connection() as conn:
+            conn.execute(
+                "UPDATE observation o SET valid_to = %s, is_current = false "
+                "WHERE o.project_id = %s AND o.is_current AND NOT EXISTS ("
+                "  SELECT 1 FROM feature f WHERE f.id = o.feature_id AND f.is_current"
+                ")",
+                (datetime.now(UTC), self._project_id),
+            )
+
+    # -- reads -------------------------------------------------------
+
+    def exists_current_observation(
+        self, *, attribute_key: str, feature_type_slug: str
+    ) -> bool:
+        with self._connections.connection() as conn:
+            row = conn.execute(
+                f"SELECT EXISTS (SELECT 1 {_CURRENT_JOIN})",
+                (self._project_id, attribute_key, feature_type_slug),
+            ).fetchone()
+        return bool(row and row[0])
+
+    def list_current_observation_lineage(
+        self, *, attribute_key: str, feature_type_slug: str
+    ) -> list[ObservationLineage]:
+        with self._connections.connection() as conn:
+            rows = conn.execute(
+                f"SELECT o.id, o.ingestion_run_id {_CURRENT_JOIN} "
+                "ORDER BY o.created_at, o.id",
+                (self._project_id, attribute_key, feature_type_slug),
+            ).fetchall()
+        return [ObservationLineage(id=r[0], ingestion_run_id=r[1]) for r in rows]
+
+    def list_current_observations(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> list[ObservationRow]:
+        params: list[Any] = [self._project_id, attribute_key, feature_type_slug]
+        sql = f"SELECT {_O_COLUMNS} {_CURRENT_JOIN}"
+        if scenario_id is None and cursor is not None:
+            sql += (
+                " AND (o.created_at, o.id) > (SELECT created_at, id FROM observation "
+                "WHERE project_id = %s AND id = %s)"
+            )
+            params.extend([self._project_id, cursor])
+        sql += " ORDER BY o.created_at, o.id"
+        if scenario_id is None and limit is not None:
+            sql += " LIMIT %s"
+            params.append(int(limit))
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(sql, params)
+            rows = [_row(r) for r in cur.fetchall()]
+
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            rows = apply_observation_overlay(
+                baseline=rows,
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                attribute_key=attribute_key,
+            )
+            rows.sort(key=lambda r: (r.created_at, str(r.id)))
+            if cursor is not None:
+                for index, row in enumerate(rows):
+                    if str(row.id) == cursor:
+                        rows = rows[index + 1 :]
+                        break
+                else:
+                    return []
+            if limit is not None:
+                rows = rows[: int(limit)]
+        return rows
+
+    def list_current_values(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+        include_nulls: bool = False,
+    ) -> dict[FeatureId, float | None]:
+        if scenario_id is not None:
+            rows = self.list_current_observations(
+                attribute_key=attribute_key,
+                feature_type_slug=feature_type_slug,
+                scenario_id=scenario_id,
+            )
+            return {
+                r.feature_id: r.value_numeric
+                for r in rows
+                if include_nulls or r.value_numeric is not None
+            }
+        null_filter = "" if include_nulls else " AND o.value_numeric IS NOT NULL"
+        with self._connections.connection() as conn:
+            rows_raw = conn.execute(
+                f"SELECT o.feature_id, o.value_numeric {_CURRENT_JOIN}{null_filter}",
+                (self._project_id, attribute_key, feature_type_slug),
+            ).fetchall()
+        return {
+            FeatureId(r[0]): (float(r[1]) if r[1] is not None else None)
+            for r in rows_raw
+        }
+
+    def list_for_feature(
+        self, feature_id: FeatureId, *, scenario_id: ScenarioId | None = None
+    ) -> list[ObservationRow]:
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                f"SELECT {_COLUMNS} FROM observation "
+                "WHERE project_id = %s AND feature_id = %s AND is_current",
+                (self._project_id, feature_id),
+            )
+            rows = [_row(r) for r in cur.fetchall()]
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            rows = apply_observation_overlay(
+                baseline=rows,
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                feature_id=feature_id,
+            )
+        return sorted(rows, key=lambda r: r.attribute_key)
+
+    # -- digests -----------------------------------------------------
+
+    def digest_current_observations(
+        self, *, attribute_key: str, feature_type_slug: str
+    ) -> str:
+        with self._connections.connection() as conn:
+            cached = self._generations(conn, attribute_key, feature_type_slug)
+            if cached is not None:
+                return cached
+            row = conn.execute(
+                "SELECT count(*), COALESCE(md5(string_agg("
+                "  o.id || ':' || o.ingestion_run_id, '|' ORDER BY o.id)), 'empty') "
+                + _CURRENT_JOIN,
+                (self._project_id, attribute_key, feature_type_slug),
+            ).fetchone()
+        assert row is not None
+        return f"{row[0]}|{row[1]}"
+
+    def digest_current_values(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        include_nulls: bool = False,
+    ) -> str:
+        with self._connections.connection() as conn:
+            cached = self._generations(conn, attribute_key, feature_type_slug)
+            if cached is not None:
+                # One observation generation covers both projections. A change
+                # that affects only a filtered NULL over-invalidates the non-NULL
+                # projection, which is safe and keeps the write contract compact.
+                return f"{cached};include_nulls={include_nulls}"
+            null_filter = "" if include_nulls else " AND o.value_numeric IS NOT NULL"
+            row = conn.execute(
+                "SELECT count(*), COALESCE(md5(string_agg("
+                "  o.feature_id || ':' || COALESCE(o.value_numeric::text, 'null'), "
+                "  '|' ORDER BY o.feature_id)), 'empty') "
+                + _CURRENT_JOIN
+                + null_filter,
+                (self._project_id, attribute_key, feature_type_slug),
+            ).fetchone()
+        assert row is not None
+        return f"{row[0]}|{row[1]}"
+
+    # -- internals ---------------------------------------------------
+
+    def _generations(
+        self, conn: Any, attribute_key: str, feature_type_slug: str
+    ) -> str | None:
+        observation = read_generation(
+            conn, self._project_id, observation_term(feature_type_slug, attribute_key)
+        )
+        feature = read_generation(
+            conn, self._project_id, feature_term(feature_type_slug)
+        )
+        if observation is None or feature is None:
+            return None
+        return f"generations:observation={observation};feature={feature}"
+
+    def _validate_features_current(self, conn: Any, ids: set[str]) -> None:
+        """Every referenced feature must exist AND be current.
+
+        The foreign key covers existence; it says nothing about currency, and
+        currency is the half that matters — an observation written against a
+        feature an orphaning re-apply just retired would be invisible to every
+        read. So the check stays, and it is the same two typed errors the
+        baseline raises.
+        """
+        if not ids:
+            return
+        rows = conn.execute(
+            "SELECT id, is_current FROM feature WHERE project_id = %s AND id = ANY(%s)",
+            (self._project_id, sorted(ids)),
+        ).fetchall()
+        found = {str(r[0]) for r in rows}
+        missing = ids - found
+        if missing:
+            raise unknown_feature_ids_error("observation", missing)
+        inactive = {str(fid) for fid, is_current in rows if not is_current}
+        if inactive:
+            raise inactive_feature_ids_error("observation", inactive)
+
+    def _feature_types(self, conn: Any, ids: set[str]) -> dict[str, str]:
+        rows = conn.execute(
+            "SELECT id, type_slug FROM feature WHERE project_id = %s AND id = ANY(%s)",
+            (self._project_id, sorted(ids)),
+        ).fetchall()
+        return {str(r[0]): r[1] for r in rows}
+
+    def _insert(
+        self,
+        conn: Any,
+        new_ids: list[str],
+        writes: list[ObservationWrite],
+        now: datetime,
+    ) -> None:
+        """One statement over unnested arrays — the counterpart to the baseline's
+        Arrow registration, which replaced a per-row bind that cost 23.7 s on a
+        290k-observation apply."""
+        conn.execute(
+            "INSERT INTO observation (id, project_id, feature_id, source_id, "
+            "ingestion_run_id, attribute_key, value_type, value_numeric, "
+            "value_text, value_json, unit, quality_flag, confidence, lineage_json, "
+            "valid_from, valid_to, is_current, created_at) "
+            "SELECT u.id, %s, u.feature_id, u.source_id, u.ingestion_run_id, "
+            "u.attribute_key, u.value_type, u.value_numeric, u.value_text, "
+            "u.value_json, u.unit, u.quality_flag, u.confidence, u.lineage_json, "
+            "u.valid_from, NULL, true, %s "
+            "FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::text[], "
+            "%s::value_type[], %s::double precision[], %s::text[], %s::jsonb[], "
+            "%s::text[], %s::quality_flag[], %s::double precision[], %s::jsonb[], "
+            "%s::timestamptz[]) AS u(id, feature_id, source_id, ingestion_run_id, "
+            "attribute_key, value_type, value_numeric, value_text, value_json, unit, "
+            "quality_flag, confidence, lineage_json, valid_from)",
+            (
+                self._project_id,
+                now,
+                new_ids,
+                [str(w.feature_id) for w in writes],
+                [str(w.source_id) for w in writes],
+                [str(w.ingestion_run_id) for w in writes],
+                [w.attribute_key for w in writes],
+                [w.value_type for w in writes],
+                [w.value_numeric for w in writes],
+                [w.value_text for w in writes],
+                [None if w.value_json is None else Jsonb(w.value_json) for w in writes],
+                [w.unit for w in writes],
+                [w.quality_flag for w in writes],
+                [w.confidence for w in writes],
+                [Jsonb(w.lineage_json or {}) for w in writes],
+                [w.valid_from for w in writes],
+            ),
+        )
+
+
+__all__ = ["PostgresObservationRepository"]
