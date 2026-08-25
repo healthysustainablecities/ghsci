@@ -114,7 +114,7 @@ dependencies = [
 # edition, which must bring up no external database server — that is the whole
 # reason the editions are separate, so the driver stays out of the default install.
 server = [
-    "psycopg[binary]>=3.2",            # psycopg3, not psycopg2: the current line,
+    "psycopg[binary,pool]>=3.2",       # psycopg3, not psycopg2: the current line,
                                        # with native async, pipeline mode and a
                                        # first-party pool. psycopg2 is maintenance-only.
 ]

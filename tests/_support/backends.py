@@ -82,19 +82,25 @@ def open_backend(kind: str, tmp_path: Path | Any) -> Iterator[Any]:
         try:
             from ghsci_server.storage_postgres import PostgresBackend
         except ImportError:
-            # The expected state until the adapter exists. A skip rather than an
+            # The state before the adapter existed at all. A skip rather than an
             # error on purpose: the COUNT of skips is the remaining work, and a
             # suite that errors instead cannot be run at all while it is being
             # built.
             pytest.skip(
-                "the Postgres storage adapter is not implemented yet "
+                "the Postgres storage adapter is not importable "
                 "(ghsci_server.storage_postgres.PostgresBackend)"
             )
         backend = PostgresBackend(dsn=dsn, schema=_unique_schema(tmp_path))
         try:
             yield backend
         finally:
-            backend.close()
+            # Drop before close: the schemas are this test's, in the way a
+            # per-test DuckDB file is, and leaving them behind would fill a
+            # shared server one test at a time.
+            try:
+                backend.drop_schemas()
+            finally:
+                backend.close()
         return
 
     pytest.skip(f"no test harness for storage backend {kind!r}")
