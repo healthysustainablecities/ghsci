@@ -24,6 +24,9 @@ from ghsci_server.storage_postgres.file_asset import PostgresFileAssetRepository
 from ghsci_server.storage_postgres.ingestion_run import (
     PostgresIngestionRunRepository,
 )
+from ghsci_server.storage_postgres.observation import (
+    PostgresObservationRepository,
+)
 from ghsci_server.storage_postgres.phase_output_marker import (
     PostgresPhaseOutputMarkerRepository,
 )
@@ -64,6 +67,9 @@ class PostgresProjectBackend:
         self.scenario = PostgresScenarioRepository(connections, project_id)
         # Overlay reads need the scenario repository, as on DuckDB.
         self.feature = PostgresFeatureRepository(connections, project_id, self.scenario)
+        self.observation = PostgresObservationRepository(
+            connections, project_id, self.scenario
+        )
         self.phase_output_marker = PostgresPhaseOutputMarkerRepository(
             connections, project_id
         )
@@ -82,7 +88,6 @@ class PostgresProjectBackend:
 
     ingestion_quarantine = _unbuilt("ingestion_quarantine")
     feature_relationship = _unbuilt("feature_relationship")
-    observation = _unbuilt("observation")
     indicator_catalog = _unbuilt("indicator_catalog")
     indicator_result = _unbuilt("indicator_result")
     report_catalog = _unbuilt("report_catalog")
