@@ -250,6 +250,28 @@ def _apply_pragmas(
 ) -> None:
     """Apply pragma defaults from ``DeploymentConfig.executor``."""
 
+    # UTC, unconditionally. DuckDB converts an aware datetime to the SESSION time
+    # zone on write and returns it naive, so on a host at UTC+2 a value written as
+    # `datetime.now(UTC)` came back two hours later with no tzinfo to show it had
+    # moved. Not merely a lost zone — a shifted INSTANT, and one that made the same
+    # data differ between a laptop and a UTC server.
+    #
+    # Set here because this function is the single funnel for every connection
+    # GHSCI opens, and the scope is the DuckDB instance, so it covers every
+    # per-thread cursor derived from `con`.
+    #
+    # `SET TimeZone` rather than a TIMESTAMPTZ column type: DuckDB's TIMESTAMPTZ →
+    # Python conversion requires `pytz`, which is not a dependency, and changing
+    # the column type would need a migration of every existing project database.
+    # This needs neither and fixes the instant, which was the actual defect.
+    #
+    # GLOBAL is load-bearing. A plain `SET TimeZone` is SESSION-scoped and does not
+    # reach a cursor derived from this connection — which is the path every write
+    # actually takes, so the session form left the two-hour shift completely intact
+    # while looking like a fix. Measured: session form shift=2:00:00, GLOBAL form
+    # shift=0:00:00, through `con.cursor()`.
+    con.execute("SET GLOBAL TimeZone = 'UTC'")
+
     threads = max(1, deployment.executor.cpu_workers)
     con.execute(f"PRAGMA threads = {threads}")
     # 4 GB default per the architecture doc; could be made configurable
