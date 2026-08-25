@@ -29,7 +29,6 @@ from ghsci.storage.ids import (
     FeatureId,
     FeatureTypeId,
     IngestionRunId,
-    ProjectId,
     ScenarioDeltaId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -120,7 +119,7 @@ def test_feature_add_appears_in_scenario(project_backend: Any) -> None:
         [_feat(ftype, src, run, record_ref="b")]
     )
     sid = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        project_id=project_backend.contract_project_id,
         name="add",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
@@ -157,7 +156,7 @@ def test_feature_remove_filters_in_scenario(project_backend: Any) -> None:
     ftype, src, run = _seed(project_backend)
     [base] = project_backend.feature.bulk_insert_features([_feat(ftype, src, run)])
     sid = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        project_id=project_backend.contract_project_id,
         name="rm",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
@@ -186,7 +185,7 @@ def test_observation_override_supersedes(project_backend: Any) -> None:
         [_obs(feat.id, src, run, value=10.0)]
     )
     sid = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        project_id=project_backend.contract_project_id,
         name="ovr",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
@@ -219,7 +218,7 @@ def test_observation_remove_filters_in_scenario(project_backend: Any) -> None:
         [_obs(feat.id, src, run)]
     )
     sid = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        project_id=project_backend.contract_project_id,
         name="orm",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
@@ -248,7 +247,7 @@ def test_chain_leaf_supersedes_ancestor(project_backend: Any) -> None:
     project_backend.observation.bulk_upsert_current_observations(
         [_obs(feat.id, src, run, value=10.0)]
     )
-    project_id = ProjectId(uuid4())
+    project_id = project_backend.contract_project_id
 
     parent = project_backend.scenario.create_scenario(
         project_id=project_id,

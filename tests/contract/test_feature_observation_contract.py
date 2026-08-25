@@ -34,7 +34,6 @@ from ghsci.storage.ids import (
     FeatureId,
     FeatureTypeId,
     IngestionRunId,
-    ProjectId,
     TaskId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -429,7 +428,7 @@ def test_scenario_baseline_passthrough(project_backend: Any) -> None:
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
     sid = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        project_id=project_backend.contract_project_id,
         name="empty",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
@@ -804,7 +803,7 @@ def test_observation_scenario_baseline_passthrough(
         [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
     )
     sid = project_backend.scenario.create_scenario(
-        project_id=ProjectId(uuid4()),
+        project_id=project_backend.contract_project_id,
         name="empty",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )

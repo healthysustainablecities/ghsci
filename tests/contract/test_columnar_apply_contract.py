@@ -31,7 +31,7 @@ from ghsci.storage.errors import CycleDetectedError
 from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 from tests.contract.test_sample_point_loader_contract import (
     _make_grid_upstream,
     _make_network_upstream,
@@ -252,7 +252,7 @@ def test_columnar_relationship_cycle_check_stays_set_based(
     with open_backend(backend_kind, tmp_path / "cycle") as b:
         backend = open_project(b).backend
         feature_type, source = _seed_sample_point_feature_type_and_source(backend)
-        run_id = IngestionRunId(uuid4())
+        run_id = ingestion_run(backend)
         valid_from = datetime.now(UTC)
         a_id, b_id = FeatureId(uuid4()), FeatureId(uuid4())
         point_wkb = bytes(shapely.to_wkb(shapely.Point(0, 0), hex=False))
