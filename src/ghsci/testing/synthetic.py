@@ -44,7 +44,6 @@ import random
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from uuid import uuid4
 
 from ghsci.indicators.builtins.walkability_benchmark import (
     bootstrap_walkability_benchmark,
@@ -53,6 +52,7 @@ from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
     RunId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
@@ -171,7 +171,7 @@ def seed_synthetic_city(
     run = pb.ingestion_run.start_ingestion_run(
         source_id=src.id,
         orchestrator="synthetic_bench",
-        phase_run_id=RunId(uuid4()),
+        phase_run_id=RunId(new_row_id()),
         transformation_step="derive",
         code_version="v1",
         idempotency_key=f"synthetic_bench_{scale}_{seed}",
@@ -259,7 +259,7 @@ def seed_synthetic_city(
         for k in range(_SAMPLE_POINTS_PER_CELL):
             px = x0 + rng.random() * cell_size
             py = y0 + rng.random() * cell_size
-            sp_id = FeatureId(uuid4())
+            sp_id = FeatureId(new_row_id())
             sp_ids.append(sp_id)
             sp_batch.append(
                 FeatureWrite(

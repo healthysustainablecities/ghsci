@@ -40,6 +40,7 @@ from typing import Any
 
 from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.settings import DeploymentConfig
+from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.isolation import LegacyUploadMapping
 from ghsci.uploads import iter_config_paths, sha256_file, user_uploads_root
 
@@ -146,7 +147,7 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
         if not dry_run:
             control.isolation.record_legacy_mapping(
                 LegacyUploadMapping(
-                    id=str(uuid.uuid4()),
+                    id=str(new_row_id()),
                     project_id=str(record.id),
                     owner_id=owner_id,
                     canonical_path=str(source.resolve()),

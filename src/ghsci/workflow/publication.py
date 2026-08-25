@@ -31,9 +31,9 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
+from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.phase_output_marker import (
     PhaseOutputMarker,
     PhaseOutputMarkerRepository,
@@ -135,7 +135,7 @@ class PhasePublisher:
         generation = self._outputs.next_generation(
             project_id, scenario_key, phase.phase_key
         )
-        output_id = str(uuid4())
+        output_id = str(new_row_id())
 
         self._workflows.set_publication_status(phase.id, status="pending")
 

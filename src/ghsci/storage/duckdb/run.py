@@ -5,13 +5,12 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 import duckdb
 
 from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId, new_row_id
 from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
 
 _COLUMNS = (
@@ -58,7 +57,7 @@ class DuckdbRunRepository:
         code_version: str,
         trace_context: str | None = None,
     ) -> RunRow:
-        run_id = uuid4()
+        run_id = new_row_id()
         now = datetime.now(UTC)
         self._con.execute(
             "INSERT INTO runs "

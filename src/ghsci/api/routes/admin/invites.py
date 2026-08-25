@@ -35,7 +35,7 @@ from ghsci.auth.mail import DeliveryOutcome
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.auth.sessions import utcnow
 from ghsci.settings.deployment import AuthSettings
-from ghsci.storage.ids import AuthInviteId
+from ghsci.storage.ids import AuthInviteId, new_row_id
 from ghsci.storage.interfaces.identity import (
     AuthInvite,
     AuthStoreUnavailableError,
@@ -139,7 +139,7 @@ def create_invite(
     try:
         with runtime.store.repository() as repo:
             invite = repo.create_invite(
-                invite_id=AuthInviteId(uuid.uuid4()),
+                invite_id=AuthInviteId(new_row_id()),
                 email_normalized=email,
                 token_hash=hash_token(raw),
                 role=body.role,

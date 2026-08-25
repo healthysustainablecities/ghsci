@@ -20,14 +20,13 @@ from __future__ import annotations
 
 import argparse
 import sys
-import uuid
 from datetime import UTC, datetime, timedelta
 
 from ghsci.auth.emails import normalize_email
 from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.settings import DeploymentConfig
-from ghsci.storage.ids import AuthInviteId
+from ghsci.storage.ids import AuthInviteId, new_row_id
 from ghsci.storage.sqlite.auth_store import AuthStore, default_auth_db_path
 
 
@@ -83,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
                         )
                 raw = new_token()
                 repo.create_invite(
-                    invite_id=AuthInviteId(uuid.uuid4()),
+                    invite_id=AuthInviteId(new_row_id()),
                     email_normalized=email,
                     token_hash=hash_token(raw),
                     role="admin",

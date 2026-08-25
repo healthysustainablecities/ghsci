@@ -13,7 +13,6 @@ import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 import duckdb
 
@@ -37,6 +36,7 @@ from ghsci.storage.ids import (
     ProjectId,
     ScenarioDeltaId,
     ScenarioId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.scenario import (
     SCENARIO_CHAIN_MAX_DEPTH,
@@ -145,7 +145,7 @@ class DuckdbScenarioRepository:
             if name_clash is not None:
                 raise scenario_name_conflict(str(project_id), name)
 
-            scenario_id = ScenarioId(uuid4())
+            scenario_id = ScenarioId(new_row_id())
             now = datetime.now(UTC)
             self._con.execute(
                 "INSERT INTO catalog.scenario "

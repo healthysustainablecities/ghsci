@@ -30,7 +30,6 @@ compute time rather than baked into a stored row.
 from __future__ import annotations
 
 from typing import Any
-from uuid import uuid4
 
 import shapely.wkb
 
@@ -38,7 +37,7 @@ from ghsci.indicators._weights import ANALYSIS_REGION_OVERLAP_ATTRIBUTE
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.roi._geometry import AnalysisRegionOverlap
 from ghsci.storage.errors import PreconditionFailedError
-from ghsci.storage.ids import FeatureId, ScenarioDeltaId, ScenarioId
+from ghsci.storage.ids import FeatureId, ScenarioDeltaId, ScenarioId, new_row_id
 from ghsci.storage.interfaces.scenario import ScenarioDelta
 
 _FRACTION_AGREEMENT_TOL = 1e-6
@@ -89,7 +88,9 @@ class GridCellScenarioService:
             )
         attributes[ANALYSIS_REGION_OVERLAP_ATTRIBUTE] = derived
 
-        cell_id = FeatureId(payload["id"]) if "id" in payload else FeatureId(uuid4())
+        cell_id = (
+            FeatureId(payload["id"]) if "id" in payload else FeatureId(new_row_id())
+        )
         feature_payload = {**payload, "id": str(cell_id), "attributes_json": attributes}
 
         # The cell and its containment edge are ONE change, so they go through ONE
@@ -99,7 +100,7 @@ class GridCellScenarioService:
         # that behind whenever the second failed.
         deltas = [
             ScenarioDelta(
-                id=ScenarioDeltaId(uuid4()),
+                id=ScenarioDeltaId(new_row_id()),
                 scenario_id=scenario_id,
                 delta_kind="feature_add",
                 target_feature_type_slug="grid_cell",
@@ -111,7 +112,7 @@ class GridCellScenarioService:
         if derived > 0.0:
             deltas.append(
                 ScenarioDelta(
-                    id=ScenarioDeltaId(uuid4()),
+                    id=ScenarioDeltaId(new_row_id()),
                     scenario_id=scenario_id,
                     delta_kind="relationship_add",
                     target_feature_type_slug="grid_cell",

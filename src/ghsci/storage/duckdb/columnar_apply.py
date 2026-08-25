@@ -30,7 +30,6 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.storage.duckdb._shared import bulk_insert_arrow, retire_current_by_ids
@@ -41,6 +40,7 @@ from ghsci.storage.duckdb.input_generation import (
     relationship_term,
 )
 from ghsci.storage.duckdb.transactions import atomic
+from ghsci.storage.ids import new_row_id
 
 _ARROW_WRITE_BATCH_ROWS = 100_000
 
@@ -261,7 +261,7 @@ def _apply_features(
             continue
         if existing_id is not None:
             retire_refs.append(refs[i])  # branch 3: retire + fresh id
-            new_id = str(uuid4())
+            new_id = str(new_row_id())
         else:
             new_id = str(f.ids[i])  # branch 2: first insert
             deterministic_slots.append(len(insert_ids))
@@ -280,7 +280,7 @@ def _apply_features(
         taken = _taken_feature_ids(con, [insert_ids[s] for s in deterministic_slots])
         for slot in deterministic_slots:
             if insert_ids[slot] in taken:
-                fresh = str(uuid4())
+                fresh = str(new_row_id())
                 applied_ids[insert_pos[slot]] = fresh
                 insert_ids[slot] = fresh
 
@@ -375,7 +375,7 @@ def _apply_observations(
         con.unregister("_col_obs_feat")
 
     m = len(o)
-    new_ids = [str(uuid4()) for _ in range(m)]
+    new_ids = [str(new_row_id()) for _ in range(m)]
     src = str(o.source_id)
     run_id = str(o.ingestion_run_id)
     bulk_insert_arrow(
@@ -587,7 +587,7 @@ def _apply_relationships(
         _retire_relationships_with_retired_endpoints(con, now=now, kind=kind)
         return []
 
-    new_ids = [str(uuid4()) for _ in range(m)]
+    new_ids = [str(new_row_id()) for _ in range(m)]
     bulk_insert_arrow(
         con,
         relation="_rel_bulk_insert",
