@@ -47,9 +47,9 @@
 -- in 0001_orchestration.sql. The three sub-schemas are explicit because the whole
 -- adapter's SQL names them.
 
-CREATE SCHEMA IF NOT EXISTS catalog;
-CREATE SCHEMA IF NOT EXISTS curated;
-CREATE SCHEMA IF NOT EXISTS serving;
+CREATE SCHEMA IF NOT EXISTS @catalog@;
+CREATE SCHEMA IF NOT EXISTS @curated@;
+CREATE SCHEMA IF NOT EXISTS @serving@;
 
 -- ---- Vocabularies -------------------------------------------------
 --
@@ -153,7 +153,7 @@ CREATE TYPE generation_domain AS ENUM (
 
 -- ---- Shared registries (no project_id — see [D1] above) -----------
 
-CREATE TABLE catalog.dataset_preset (
+CREATE TABLE @catalog@.dataset_preset (
     id                       TEXT     PRIMARY KEY,  -- snake_case slug
     loader                   TEXT     NOT NULL,
     default_params_json      JSONB    NOT NULL DEFAULT '{}',
@@ -163,7 +163,7 @@ CREATE TABLE catalog.dataset_preset (
     available_to             DATE
 );
 
-CREATE TABLE curated.indicator_definition (
+CREATE TABLE @curated@.indicator_definition (
     slug                    TEXT     PRIMARY KEY,
     name                    TEXT     NOT NULL,
     description             TEXT,
@@ -185,9 +185,9 @@ CREATE TABLE curated.indicator_definition (
     synced_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE curated.indicator_input (
+CREATE TABLE @curated@.indicator_input (
     indicator_slug              TEXT NOT NULL
-                                REFERENCES curated.indicator_definition(slug),
+                                REFERENCES @curated@.indicator_definition(slug),
     input_alias                 TEXT NOT NULL,
     input_kind                  indicator_input_kind NOT NULL,
     required                    BOOLEAN NOT NULL DEFAULT true,
@@ -204,9 +204,9 @@ CREATE TABLE curated.indicator_input (
     PRIMARY KEY (indicator_slug, input_alias)
 );
 
-CREATE TABLE curated.indicator_dependency (
-    indicator_slug      TEXT NOT NULL REFERENCES curated.indicator_definition(slug),
-    depends_on_slug     TEXT NOT NULL REFERENCES curated.indicator_definition(slug),
+CREATE TABLE @curated@.indicator_dependency (
+    indicator_slug      TEXT NOT NULL REFERENCES @curated@.indicator_definition(slug),
+    depends_on_slug     TEXT NOT NULL REFERENCES @curated@.indicator_definition(slug),
     dependency_role     TEXT,
     weight              DOUBLE PRECISION,
     metadata_json       JSONB NOT NULL DEFAULT '{}',
@@ -218,9 +218,9 @@ CREATE TABLE curated.indicator_dependency (
 -- the second column of the primary key, so nothing indexes it on its own, and it
 -- is both an FK and the direction the dependency graph is walked in.
 CREATE INDEX ix_indicator_dependency_depends_on
-    ON curated.indicator_dependency (depends_on_slug);
+    ON @curated@.indicator_dependency (depends_on_slug);
 
-CREATE TABLE curated.report_definition (
+CREATE TABLE @curated@.report_definition (
     slug                    TEXT     PRIMARY KEY,
     name                    TEXT     NOT NULL,
     category                TEXT,
@@ -234,7 +234,7 @@ CREATE TABLE curated.report_definition (
 
 -- ---- Per-project source registry ----------------------------------
 
-CREATE TABLE catalog.data_source (
+CREATE TABLE @catalog@.data_source (
     id                          UUID NOT NULL PRIMARY KEY,
     project_id                  UUID NOT NULL REFERENCES projects(id),  -- [D1]
     slot_name                   TEXT NOT NULL,
@@ -245,7 +245,7 @@ CREATE TABLE catalog.data_source (
     -- [UNMIRROR] A real foreign key. The baseline calls this "FK-style by slug"
     -- and leaves it unenforced because DuckDB has no cross-schema foreign keys;
     -- catalog.dataset_preset is in another schema. Postgres has them.
-    preset_id                   TEXT REFERENCES catalog.dataset_preset(id),
+    preset_id                   TEXT REFERENCES @catalog@.dataset_preset(id),
     title                       TEXT NOT NULL,
     short_name                  TEXT,
     citations_json              JSONB NOT NULL DEFAULT '[]',
@@ -272,11 +272,11 @@ CREATE TABLE catalog.data_source (
 -- version yet known is the collision the rule exists to reject. The baseline gets
 -- the same answer only because it never has two such rows in one file.
 CREATE UNIQUE INDEX ux_data_source_slot_version
-    ON catalog.data_source (project_id, slot_name, upstream_version)
+    ON @catalog@.data_source (project_id, slot_name, upstream_version)
     NULLS NOT DISTINCT;
 
-CREATE INDEX ix_data_source_project ON catalog.data_source (project_id);
-CREATE INDEX ix_data_source_preset ON catalog.data_source (preset_id);
+CREATE INDEX ix_data_source_project ON @catalog@.data_source (project_id);
+CREATE INDEX ix_data_source_preset ON @catalog@.data_source (preset_id);
 
 -- ---- Feature registry ---------------------------------------------
 --
@@ -286,7 +286,7 @@ CREATE INDEX ix_data_source_preset ON catalog.data_source (preset_id);
 -- privileges the application role should not have, so it is the operator's
 -- one-time act, not a migration's.
 
-CREATE TABLE curated.feature_type (
+CREATE TABLE @curated@.feature_type (
     id                  UUID NOT NULL PRIMARY KEY,
     project_id          UUID NOT NULL REFERENCES projects(id),  -- [D1]
     type_slug           TEXT NOT NULL,
@@ -301,14 +301,14 @@ CREATE TABLE curated.feature_type (
 -- minted by loaders with per-project ids rather than derived from code, so two
 -- projects both registering 'sample_point' is normal and must not collide.
 CREATE UNIQUE INDEX ux_feature_type_project_slug
-    ON curated.feature_type (project_id, type_slug);
+    ON @curated@.feature_type (project_id, type_slug);
 
 -- ---- Ingestion lifecycle ------------------------------------------
 
-CREATE TABLE catalog.ingestion_run (
+CREATE TABLE @catalog@.ingestion_run (
     id                       UUID NOT NULL PRIMARY KEY,
     project_id               UUID NOT NULL REFERENCES projects(id),  -- [D1]
-    source_id                UUID NOT NULL REFERENCES catalog.data_source(id),
+    source_id                UUID NOT NULL REFERENCES @catalog@.data_source(id),
     orchestrator             TEXT NOT NULL,
     -- [SAME] No FK. phase_run_id names a row in the SQLite control plane, which
     -- is a different store even in this edition (ADR 0008 D4 keeps identity and
@@ -332,7 +332,7 @@ CREATE TABLE catalog.ingestion_run (
 );
 
 CREATE INDEX ix_ingestion_run_source_status
-    ON catalog.ingestion_run (source_id, status, started_at);
+    ON @catalog@.ingestion_run (source_id, status, started_at);
 
 -- [UNMIRROR] The duplicate-run guard, in the database. The baseline says it
 -- outright: "Idempotency-key uniqueness for (running, succeeded) rows is enforced
@@ -345,26 +345,26 @@ CREATE INDEX ix_ingestion_run_source_status
 -- concurrently both read "no live run", and both insert. The index makes the
 -- second one lose.
 CREATE UNIQUE INDEX ux_ingestion_run_live_idempotency
-    ON catalog.ingestion_run (project_id, idempotency_key)
+    ON @catalog@.ingestion_run (project_id, idempotency_key)
     WHERE status IN ('running', 'succeeded');
 
 -- [SAME] The baseline's scan index. Kept because the repository still lists runs
 -- by key across all statuses, which the partial index above cannot serve.
 CREATE INDEX ix_ingestion_run_idempotency
-    ON catalog.ingestion_run (idempotency_key, status);
+    ON @catalog@.ingestion_run (idempotency_key, status);
 
-CREATE INDEX ix_ingestion_run_project ON catalog.ingestion_run (project_id);
+CREATE INDEX ix_ingestion_run_project ON @catalog@.ingestion_run (project_id);
 CREATE INDEX ix_ingestion_run_config_snapshot
-    ON catalog.ingestion_run (config_snapshot_id);
+    ON @catalog@.ingestion_run (config_snapshot_id);
 
-CREATE TABLE catalog.ingestion_quarantine (
+CREATE TABLE @catalog@.ingestion_quarantine (
     id                          UUID NOT NULL PRIMARY KEY,
     -- [D1] project_id even though ingestion_run_id already determines it. A
     -- row-level-security policy filters on a column of the row it is protecting;
     -- it cannot join. Every per-project table therefore carries the tenant
     -- locally, reachable-via-a-parent or not.
     project_id                  UUID NOT NULL REFERENCES projects(id),
-    ingestion_run_id            UUID NOT NULL REFERENCES catalog.ingestion_run(id),
+    ingestion_run_id            UUID NOT NULL REFERENCES @catalog@.ingestion_run(id),
     record_kind                 quarantine_record_kind NOT NULL,
     target_feature_type_slug    TEXT,
     target_attribute_key        TEXT,
@@ -376,8 +376,8 @@ CREATE TABLE catalog.ingestion_quarantine (
 );
 
 CREATE INDEX ix_quarantine_run_code
-    ON catalog.ingestion_quarantine (ingestion_run_id, error_code);
-CREATE INDEX ix_quarantine_project ON catalog.ingestion_quarantine (project_id);
+    ON @catalog@.ingestion_quarantine (ingestion_run_id, error_code);
+CREATE INDEX ix_quarantine_project ON @catalog@.ingestion_quarantine (project_id);
 
 -- ---- curated.feature ----------------------------------------------
 --
@@ -403,17 +403,17 @@ CREATE INDEX ix_quarantine_project ON catalog.ingestion_quarantine (project_id);
 -- is a known one, previously seen as "N referenced feature id(s) are not current"
 -- from a downstream FK check reading a retired twin.
 
-CREATE TABLE curated.feature (
+CREATE TABLE @curated@.feature (
     id                   UUID NOT NULL PRIMARY KEY,
     project_id           UUID NOT NULL REFERENCES projects(id),  -- [D1]
-    feature_type_id      UUID NOT NULL REFERENCES curated.feature_type(id),
+    feature_type_id      UUID NOT NULL REFERENCES @curated@.feature_type(id),
     type_slug            TEXT NOT NULL,
     -- [UNMIRROR] Real FKs. The baseline enforces both in the repository, one
     -- because DuckDB has no cross-schema foreign keys and the other because
     -- catalog.ingestion_run is a forward reference at its migration step. This
     -- file has neither problem.
-    source_id            UUID NOT NULL REFERENCES catalog.data_source(id),
-    ingestion_run_id     UUID NOT NULL REFERENCES catalog.ingestion_run(id),
+    source_id            UUID NOT NULL REFERENCES @catalog@.data_source(id),
+    ingestion_run_id     UUID NOT NULL REFERENCES @catalog@.ingestion_run(id),
     geometry             geometry(Geometry, 4326) NOT NULL,
     name                 TEXT,
     source_record_ref    TEXT NOT NULL,
@@ -434,14 +434,14 @@ CREATE TABLE curated.feature (
 -- by feature_type_id, and is in the index anyway so a tenant's rows sort together
 -- and the index can serve a project-scoped scan on its own.
 CREATE UNIQUE INDEX ux_feature_current_identity
-    ON curated.feature (project_id, feature_type_id, source_id, source_record_ref)
+    ON @curated@.feature (project_id, feature_type_id, source_id, source_record_ref)
     WHERE is_current;
 
 -- [PG] Partial GiST, where the baseline has an unfiltered RTREE. Every bbox read
 -- goes through serving.feature_v, which is `WHERE is_current`, so the retired
 -- history was being indexed for nobody. DuckDB has no partial index of any kind.
 CREATE INDEX gix_feature_geometry
-    ON curated.feature USING GIST (geometry)
+    ON @curated@.feature USING GIST (geometry)
     WHERE is_current;
 
 -- [UNMIRROR] The read paths the baseline names as the ones it is giving up on —
@@ -449,7 +449,7 @@ CREATE INDEX gix_feature_geometry
 -- scans, fast at single-city scale". Columnar scans stop being fast when the
 -- table holds every project on the server rather than one city.
 CREATE INDEX ix_feature_current_type
-    ON curated.feature (project_id, type_slug)
+    ON @curated@.feature (project_id, type_slug)
     WHERE is_current;
 
 -- [D1] Plain project_id indexes on every per-project table. They are not
@@ -468,10 +468,10 @@ CREATE INDEX ix_feature_current_type
 -- translation, but it is a deletion-path decision that belongs with the adapter
 -- where it can be tested against the real deletion service. A wrong cascade
 -- deletes data silently.
-CREATE INDEX ix_feature_project ON curated.feature (project_id);
-CREATE INDEX ix_feature_ingestion_run ON curated.feature (ingestion_run_id);
-CREATE INDEX ix_feature_source ON curated.feature (source_id);
-CREATE INDEX ix_feature_type_id ON curated.feature (feature_type_id);
+CREATE INDEX ix_feature_project ON @curated@.feature (project_id);
+CREATE INDEX ix_feature_ingestion_run ON @curated@.feature (ingestion_run_id);
+CREATE INDEX ix_feature_source ON @curated@.feature (source_id);
+CREATE INDEX ix_feature_type_id ON @curated@.feature (feature_type_id);
 
 -- ---- curated.observation ------------------------------------------
 --
@@ -485,12 +485,12 @@ CREATE INDEX ix_feature_type_id ON curated.feature (feature_type_id);
 -- would make the retire-then-insert on features unworkable. Postgres allows an
 -- UPDATE on a referenced parent, so the reference is real here.
 
-CREATE TABLE curated.observation (
+CREATE TABLE @curated@.observation (
     id                  UUID NOT NULL PRIMARY KEY,
     project_id          UUID NOT NULL REFERENCES projects(id),  -- [D1]
-    feature_id          UUID NOT NULL REFERENCES curated.feature(id),
-    source_id           UUID NOT NULL REFERENCES catalog.data_source(id),
-    ingestion_run_id    UUID NOT NULL REFERENCES catalog.ingestion_run(id),
+    feature_id          UUID NOT NULL REFERENCES @curated@.feature(id),
+    source_id           UUID NOT NULL REFERENCES @catalog@.data_source(id),
+    ingestion_run_id    UUID NOT NULL REFERENCES @catalog@.ingestion_run(id),
     attribute_key       TEXT NOT NULL,
     value_type          value_type NOT NULL,
     value_numeric       DOUBLE PRECISION,
@@ -521,28 +521,28 @@ CREATE TABLE curated.observation (
 -- feature_id IN (...). feature_id alone determines the project, so project_id is
 -- not in the key.
 CREATE UNIQUE INDEX ux_observation_current_identity
-    ON curated.observation (feature_id, attribute_key)
+    ON @curated@.observation (feature_id, attribute_key)
     WHERE is_current;
 
 -- [UNMIRROR] The read path the baseline gives up on: "list_current_observations /
 -- list_current_values, keyed by attribute_key (+ feature_type join)".
 CREATE INDEX ix_observation_current_attribute
-    ON curated.observation (project_id, attribute_key)
+    ON @curated@.observation (project_id, attribute_key)
     WHERE is_current;
 
-CREATE INDEX ix_observation_project ON curated.observation (project_id);
-CREATE INDEX ix_observation_feature ON curated.observation (feature_id);
-CREATE INDEX ix_observation_ingestion_run ON curated.observation (ingestion_run_id);
-CREATE INDEX ix_observation_source ON curated.observation (source_id);
+CREATE INDEX ix_observation_project ON @curated@.observation (project_id);
+CREATE INDEX ix_observation_feature ON @curated@.observation (feature_id);
+CREATE INDEX ix_observation_ingestion_run ON @curated@.observation (ingestion_run_id);
+CREATE INDEX ix_observation_source ON @curated@.observation (source_id);
 
 -- ---- catalog.file_asset -------------------------------------------
 
-CREATE TABLE catalog.file_asset (
+CREATE TABLE @catalog@.file_asset (
     id                  UUID NOT NULL PRIMARY KEY,
     project_id          UUID NOT NULL REFERENCES projects(id),  -- [D1]
-    source_id           UUID REFERENCES catalog.data_source(id),
+    source_id           UUID REFERENCES @catalog@.data_source(id),
     -- [UNMIRROR] Real FK; a forward reference in the baseline's migration order.
-    ingestion_run_id    UUID REFERENCES catalog.ingestion_run(id),
+    ingestion_run_id    UUID REFERENCES @catalog@.ingestion_run(id),
     zone                asset_zone NOT NULL,
     -- ADR 0008 D2: a relative key resolved through a locator, never an absolute
     -- filesystem URI. The column shape is the same either way; what must not
@@ -563,9 +563,9 @@ CREATE TABLE catalog.file_asset (
 -- same relative path — which every project has, since the paths are relative to
 -- the project.
 CREATE UNIQUE INDEX ux_file_asset_storage_uri
-    ON catalog.file_asset (project_id, storage_uri);
-CREATE INDEX ix_file_asset_run ON catalog.file_asset (ingestion_run_id);
-CREATE INDEX ix_file_asset_source ON catalog.file_asset (source_id);
+    ON @catalog@.file_asset (project_id, storage_uri);
+CREATE INDEX ix_file_asset_run ON @catalog@.file_asset (ingestion_run_id);
+CREATE INDEX ix_file_asset_source ON @catalog@.file_asset (source_id);
 
 -- ---- Scenarios ----------------------------------------------------
 --
@@ -574,14 +574,14 @@ CREATE INDEX ix_file_asset_source ON catalog.file_asset (source_id);
 -- CHECK cannot see a path. Postgres could express them in a trigger; that trades
 -- a readable Python function for an invisible one, so it does not.
 
-CREATE TABLE catalog.scenario (
+CREATE TABLE @catalog@.scenario (
     id                       UUID NOT NULL PRIMARY KEY,
     -- [UNMIRROR] Real FK. "cross-DB application-level reference" in the baseline;
     -- one database here, so it is enforced.
     project_id               UUID NOT NULL REFERENCES projects(id),
     name                     TEXT NOT NULL,
     description              TEXT,
-    parent_scenario_id       UUID REFERENCES catalog.scenario(id),
+    parent_scenario_id       UUID REFERENCES @catalog@.scenario(id),
     -- [UNMIRROR] Real FK, same reason.
     config_snapshot_id       UUID NOT NULL REFERENCES project_config_snapshot(id),
     created_by               TEXT,
@@ -591,22 +591,22 @@ CREATE TABLE catalog.scenario (
 -- [SAME] Scenario name is project-unique — already project-scoped in the
 -- baseline, because project_id was already a column here.
 CREATE UNIQUE INDEX ux_scenario_project_name
-    ON catalog.scenario (project_id, name);
+    ON @catalog@.scenario (project_id, name);
 
-CREATE INDEX ix_scenario_parent ON catalog.scenario (parent_scenario_id);
-CREATE INDEX ix_scenario_config_snapshot ON catalog.scenario (config_snapshot_id);
+CREATE INDEX ix_scenario_parent ON @catalog@.scenario (parent_scenario_id);
+CREATE INDEX ix_scenario_config_snapshot ON @catalog@.scenario (config_snapshot_id);
 
-CREATE TABLE curated.scenario_delta (
+CREATE TABLE @curated@.scenario_delta (
     id                              UUID NOT NULL PRIMARY KEY,
     project_id                      UUID NOT NULL REFERENCES projects(id),  -- [D1]
     -- [UNMIRROR] Real FKs; cross-schema, which DuckDB has no form of.
-    scenario_id                     UUID NOT NULL REFERENCES catalog.scenario(id),
+    scenario_id                     UUID NOT NULL REFERENCES @catalog@.scenario(id),
     delta_kind                      scenario_delta_kind NOT NULL,
     target_feature_type_slug        TEXT,
-    target_feature_id               UUID REFERENCES curated.feature(id),
+    target_feature_id               UUID REFERENCES @curated@.feature(id),
     target_attribute_key            TEXT,
     payload_json                    JSONB NOT NULL DEFAULT '{}',
-    derived_from_ingestion_run_id   UUID REFERENCES catalog.ingestion_run(id),
+    derived_from_ingestion_run_id   UUID REFERENCES @catalog@.ingestion_run(id),
     created_at                      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- [SAME] The three shape rules, unchanged.
     CHECK (
@@ -620,13 +620,13 @@ CREATE TABLE curated.scenario_delta (
     CHECK (delta_kind <> 'feature_add' OR target_feature_type_slug IS NOT NULL)
 );
 
-CREATE INDEX ix_delta_project ON curated.scenario_delta (project_id);
+CREATE INDEX ix_delta_project ON @curated@.scenario_delta (project_id);
 CREATE INDEX ix_delta_scenario_kind
-    ON curated.scenario_delta (scenario_id, delta_kind);
+    ON @curated@.scenario_delta (scenario_id, delta_kind);
 CREATE INDEX ix_delta_target_feature
-    ON curated.scenario_delta (target_feature_id);
+    ON @curated@.scenario_delta (target_feature_id);
 CREATE INDEX ix_delta_ingestion_run
-    ON curated.scenario_delta (derived_from_ingestion_run_id);
+    ON @curated@.scenario_delta (derived_from_ingestion_run_id);
 
 -- ---- curated.feature_relationship ---------------------------------
 --
@@ -641,16 +641,16 @@ CREATE INDEX ix_delta_ingestion_run
 -- baseline drops the lot for the ART abort and the UPDATE-on-referenced-parent
 -- blocker, both DuckDB-only.
 
-CREATE TABLE curated.feature_relationship (
+CREATE TABLE @curated@.feature_relationship (
     id                            UUID NOT NULL PRIMARY KEY,
     project_id                    UUID NOT NULL REFERENCES projects(id),  -- [D1]
-    parent_feature_id             UUID NOT NULL REFERENCES curated.feature(id),
-    child_feature_id              UUID NOT NULL REFERENCES curated.feature(id),
+    parent_feature_id             UUID NOT NULL REFERENCES @curated@.feature(id),
+    child_feature_id              UUID NOT NULL REFERENCES @curated@.feature(id),
     relationship_kind             relationship_kind NOT NULL,
     relationship_metric           relationship_metric,
     distance_m                    DOUBLE PRECISION,
-    derived_from_ingestion_run_id UUID NOT NULL REFERENCES catalog.ingestion_run(id),
-    scenario_id                   UUID REFERENCES catalog.scenario(id),
+    derived_from_ingestion_run_id UUID NOT NULL REFERENCES @catalog@.ingestion_run(id),
+    scenario_id                   UUID REFERENCES @catalog@.scenario(id),
     is_removal                    BOOLEAN NOT NULL DEFAULT false,
     metadata_json                 JSONB NOT NULL DEFAULT '{}',
     valid_from                    TIMESTAMPTZ NOT NULL,
@@ -691,12 +691,12 @@ CREATE TABLE curated.feature_relationship (
 -- retire predicates say `IS NULL` explicitly. Two baseline containment edges for
 -- one child MUST collide, and without this they would not.
 CREATE UNIQUE INDEX ux_relationship_current_containment
-    ON curated.feature_relationship (child_feature_id, relationship_kind, scenario_id)
+    ON @curated@.feature_relationship (child_feature_id, relationship_kind, scenario_id)
     NULLS NOT DISTINCT
     WHERE is_current AND relationship_kind = 'spatial_containment';
 
 CREATE UNIQUE INDEX ux_relationship_current_proximity
-    ON curated.feature_relationship (
+    ON @curated@.feature_relationship (
         parent_feature_id, child_feature_id, relationship_kind,
         relationship_metric, scenario_id
     )
@@ -712,31 +712,31 @@ CREATE UNIQUE INDEX ux_relationship_current_proximity
 -- foreign keys uncovered while looking like it had covered them. Retired rows are
 -- a minority of this table, so the partial form saved little anyway.
 CREATE INDEX ix_relationship_parent
-    ON curated.feature_relationship (parent_feature_id, relationship_kind);
+    ON @curated@.feature_relationship (parent_feature_id, relationship_kind);
 CREATE INDEX ix_relationship_child
-    ON curated.feature_relationship (child_feature_id, relationship_kind);
+    ON @curated@.feature_relationship (child_feature_id, relationship_kind);
 CREATE INDEX ix_relationship_project
-    ON curated.feature_relationship (project_id);
+    ON @curated@.feature_relationship (project_id);
 CREATE INDEX ix_relationship_ingestion_run
-    ON curated.feature_relationship (derived_from_ingestion_run_id);
+    ON @curated@.feature_relationship (derived_from_ingestion_run_id);
 CREATE INDEX ix_relationship_scenario
-    ON curated.feature_relationship (scenario_id);
+    ON @curated@.feature_relationship (scenario_id);
 
 -- ---- Indicator results --------------------------------------------
 
-CREATE TABLE curated.indicator_result_set (
+CREATE TABLE @curated@.indicator_result_set (
     id                          UUID NOT NULL PRIMARY KEY,
     project_id                  UUID NOT NULL REFERENCES projects(id),  -- [D1]
     indicator_slug              TEXT NOT NULL
-                                REFERENCES curated.indicator_definition(slug),
+                                REFERENCES @curated@.indicator_definition(slug),
     -- [SAME] No FK: task_run_id names a row in the SQLite control plane.
     task_run_id                 UUID NOT NULL,
     -- [UNMIRROR] Real FKs; cross-schema or cross-database in the baseline.
-    scenario_id                 UUID REFERENCES catalog.scenario(id),
+    scenario_id                 UUID REFERENCES @catalog@.scenario(id),
     -- Travel mode is a result-set dimension: walking, cycling and driving results
     -- coexist for the same indicator and scenario.
     network_mode                TEXT,
-    source_ingestion_run_id     UUID REFERENCES catalog.ingestion_run(id),
+    source_ingestion_run_id     UUID REFERENCES @catalog@.ingestion_run(id),
     config_snapshot_id          UUID NOT NULL
                                 REFERENCES project_config_snapshot(id),
     parameters_hash             TEXT NOT NULL,
@@ -759,7 +759,7 @@ CREATE TABLE curated.indicator_result_set (
 -- compared against a cycling scenario — and without it the second travel mode for
 -- one indicator would be refused as a duplicate.
 CREATE UNIQUE INDEX ux_result_set_live_identity
-    ON curated.indicator_result_set (
+    ON @curated@.indicator_result_set (
         project_id, indicator_slug, input_fingerprint, scenario_id, network_mode
     )
     NULLS NOT DISTINCT
@@ -771,19 +771,19 @@ CREATE UNIQUE INDEX ux_result_set_live_identity
 -- mutated rows". Ordering columns are in the index so the DISTINCT ON below can
 -- walk it instead of sorting the table.
 CREATE INDEX ix_result_set_serving
-    ON curated.indicator_result_set (
+    ON @curated@.indicator_result_set (
         project_id, indicator_slug, scenario_id, network_mode,
         completed_at DESC NULLS LAST, created_at DESC, id DESC
     )
     WHERE status = 'succeeded';
 
-CREATE INDEX ix_result_set_project ON curated.indicator_result_set (project_id);
-CREATE INDEX ix_result_set_scenario ON curated.indicator_result_set (scenario_id);
+CREATE INDEX ix_result_set_project ON @curated@.indicator_result_set (project_id);
+CREATE INDEX ix_result_set_scenario ON @curated@.indicator_result_set (scenario_id);
 CREATE INDEX ix_result_set_ingestion_run
-    ON curated.indicator_result_set (source_ingestion_run_id);
+    ON @curated@.indicator_result_set (source_ingestion_run_id);
 CREATE INDEX ix_result_set_config_snapshot
-    ON curated.indicator_result_set (config_snapshot_id);
-CREATE INDEX ix_result_set_slug ON curated.indicator_result_set (indicator_slug);
+    ON @curated@.indicator_result_set (config_snapshot_id);
+CREATE INDEX ix_result_set_slug ON @curated@.indicator_result_set (indicator_slug);
 
 -- Long-format per-feature result rows. Same value-column-union invariant as
 -- curated.observation.
@@ -794,11 +794,11 @@ CREATE INDEX ix_result_set_slug ON curated.indicator_result_set (indicator_slug)
 -- validating every id against curated.feature inside the transaction — the
 -- database does it now, and the validating query can go once the adapter is
 -- written.
-CREATE TABLE curated.indicator_result (
+CREATE TABLE @curated@.indicator_result (
     id                  UUID NOT NULL PRIMARY KEY,
     project_id          UUID NOT NULL REFERENCES projects(id),  -- [D1]
-    result_set_id       UUID NOT NULL REFERENCES curated.indicator_result_set(id),
-    feature_id          UUID NOT NULL REFERENCES curated.feature(id),
+    result_set_id       UUID NOT NULL REFERENCES @curated@.indicator_result_set(id),
+    feature_id          UUID NOT NULL REFERENCES @curated@.feature(id),
     value_type          value_type NOT NULL,
     value_numeric       DOUBLE PRECISION,
     value_text          TEXT,
@@ -828,19 +828,19 @@ CREATE TABLE curated.indicator_result (
 -- followed by `DELETE FROM curated.indicator_result_set` (indicator_result.py:551)
 -- is a real code path whose second statement scans this table.
 CREATE INDEX ix_indicator_result_set
-    ON curated.indicator_result (result_set_id, feature_id);
+    ON @curated@.indicator_result (result_set_id, feature_id);
 CREATE INDEX ix_indicator_result_feature
-    ON curated.indicator_result (feature_id);
+    ON @curated@.indicator_result (feature_id);
 CREATE INDEX ix_indicator_result_project
-    ON curated.indicator_result (project_id);
+    ON @curated@.indicator_result (project_id);
 
 -- ---- Reports ------------------------------------------------------
 
-CREATE TABLE curated.report_run (
+CREATE TABLE @curated@.report_run (
     id                          UUID NOT NULL PRIMARY KEY,
     project_id                  UUID NOT NULL REFERENCES projects(id),  -- [D1]
     report_slug                 TEXT NOT NULL
-                                REFERENCES curated.report_definition(slug),
+                                REFERENCES @curated@.report_definition(slug),
     -- [SAME] No FK: the control plane is a different store.
     task_run_id                 UUID NOT NULL,
     -- [UNMIRROR] Real FKs.
@@ -850,7 +850,7 @@ CREATE TABLE curated.report_run (
     parameters_json             JSONB NOT NULL DEFAULT '{}',
     sources_json                JSONB NOT NULL DEFAULT '{}',
     indicator_result_set_ids    JSONB NOT NULL DEFAULT '[]',
-    output_asset_id             UUID REFERENCES catalog.file_asset(id),
+    output_asset_id             UUID REFERENCES @catalog@.file_asset(id),
     status                      report_run_status NOT NULL,
     error                       TEXT,
     started_at                  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -858,13 +858,13 @@ CREATE TABLE curated.report_run (
 );
 
 CREATE INDEX ix_report_run_status
-    ON curated.report_run (status, started_at DESC);
+    ON @curated@.report_run (status, started_at DESC);
 CREATE INDEX ix_report_run_slug
-    ON curated.report_run (report_slug, language);
-CREATE INDEX ix_report_run_project ON curated.report_run (project_id);
-CREATE INDEX ix_report_run_output_asset ON curated.report_run (output_asset_id);
+    ON @curated@.report_run (report_slug, language);
+CREATE INDEX ix_report_run_project ON @curated@.report_run (project_id);
+CREATE INDEX ix_report_run_output_asset ON @curated@.report_run (output_asset_id);
 CREATE INDEX ix_report_run_config_snapshot
-    ON curated.report_run (config_snapshot_id);
+    ON @curated@.report_run (config_snapshot_id);
 
 -- ---- Cross-database publication marker ----------------------------
 --
@@ -872,14 +872,14 @@ CREATE INDEX ix_report_run_config_snapshot
 -- value the reconciler needs to finish publication without reconstructing
 -- historical state from current code.
 
-CREATE TABLE catalog.phase_output_marker (
+CREATE TABLE @catalog@.phase_output_marker (
     phase_output_id          UUID NOT NULL PRIMARY KEY,
     project_id               UUID NOT NULL REFERENCES projects(id),  -- [D1]
     -- [SAME] No FKs on the workflow ids: the control plane is a different store.
     workflow_run_id          UUID NOT NULL,
     phase_run_id             UUID NOT NULL,
     phase_key                TEXT NOT NULL,
-    scenario_id              UUID REFERENCES catalog.scenario(id),
+    scenario_id              UUID REFERENCES @catalog@.scenario(id),
     scenario_key             TEXT NOT NULL,
     generation               INTEGER CHECK (generation IS NULL OR generation >= 1),
     input_fingerprint        TEXT NOT NULL,
@@ -896,21 +896,21 @@ CREATE TABLE catalog.phase_output_marker (
 -- let two projects claim one phase run, which is the thing this marker exists to
 -- make impossible.
 CREATE INDEX ix_phase_output_marker_project
-    ON catalog.phase_output_marker (project_id);
+    ON @catalog@.phase_output_marker (project_id);
 CREATE UNIQUE INDEX ux_phase_output_marker_phase_run
-    ON catalog.phase_output_marker (phase_run_id);
+    ON @catalog@.phase_output_marker (phase_run_id);
 CREATE INDEX ix_phase_output_marker_workflow
-    ON catalog.phase_output_marker (workflow_run_id);
+    ON @catalog@.phase_output_marker (workflow_run_id);
 CREATE INDEX ix_phase_output_marker_scenario
-    ON catalog.phase_output_marker (scenario_id);
+    ON @catalog@.phase_output_marker (scenario_id);
 
 -- ---- Loader output manifest ---------------------------------------
 
-CREATE TABLE catalog.loader_output_manifest (
+CREATE TABLE @catalog@.loader_output_manifest (
     -- [UNMIRROR] The primary key is also a real FK now: one manifest per
     -- succeeded ingestion run.
     ingestion_run_id        UUID NOT NULL PRIMARY KEY
-                            REFERENCES catalog.ingestion_run(id),
+                            REFERENCES @catalog@.ingestion_run(id),
     project_id              UUID NOT NULL REFERENCES projects(id),  -- [D1]
     integration_role        TEXT NOT NULL,
     produced_feature_types  JSONB NOT NULL DEFAULT '[]',
@@ -925,7 +925,7 @@ CREATE TABLE catalog.loader_output_manifest (
 );
 
 CREATE INDEX ix_loader_output_manifest_project
-    ON catalog.loader_output_manifest (project_id);
+    ON @catalog@.loader_output_manifest (project_id);
 
 -- ---- Input generations --------------------------------------------
 --
@@ -934,7 +934,7 @@ CREATE INDEX ix_loader_output_manifest_project
 -- tokens are bumped by the legal canonical write paths in the same transaction as
 -- their data mutation.
 
-CREATE TABLE catalog.input_generation (
+CREATE TABLE @catalog@.input_generation (
     project_id   UUID NOT NULL REFERENCES projects(id),  -- [D1]
     domain       generation_domain NOT NULL,
     scope_key    TEXT NOT NULL,
@@ -968,17 +968,17 @@ CREATE TABLE catalog.input_generation (
 -- that cannot filter by tenant in the view has to drop back to the base tables,
 -- which is exactly what the views exist to prevent.
 
-CREATE OR REPLACE VIEW serving.feature_v AS
+CREATE OR REPLACE VIEW @serving@.feature_v AS
 SELECT
     id              AS feature_id,
     project_id,
     type_slug,
     geometry,
     attributes_json
-FROM curated.feature
+FROM @curated@.feature
 WHERE is_current = true;
 
-CREATE OR REPLACE VIEW serving.observation_current_v AS
+CREATE OR REPLACE VIEW @serving@.observation_current_v AS
 SELECT
     o.id                AS observation_id,
     o.project_id,
@@ -994,18 +994,18 @@ SELECT
     o.valid_from,
     o.valid_to,
     o.created_at
-FROM curated.observation o
+FROM @curated@.observation o
 WHERE o.is_current = true;
 
-CREATE OR REPLACE VIEW serving.indicator_definition_v AS
+CREATE OR REPLACE VIEW @serving@.indicator_definition_v AS
 SELECT *
-FROM curated.indicator_definition
+FROM @curated@.indicator_definition
 WHERE status = 'active';
 
-CREATE OR REPLACE VIEW serving.indicator_input_v AS
+CREATE OR REPLACE VIEW @serving@.indicator_input_v AS
 SELECT i.*
-FROM curated.indicator_input i
-JOIN curated.indicator_definition d ON d.slug = i.indicator_slug
+FROM @curated@.indicator_input i
+JOIN @curated@.indicator_definition d ON d.slug = i.indicator_slug
 WHERE d.status = 'active';
 
 -- Most-recent succeeded result set per project, indicator, scenario and mode.
@@ -1022,10 +1022,10 @@ WHERE d.status = 'active';
 -- (scenario_id IS NULL) set still forms one group. `DESC NULLS LAST` is spelled
 -- out because Postgres defaults DESC to NULLS FIRST — a set that has not
 -- completed must not outrank one that has.
-CREATE OR REPLACE VIEW serving.indicator_result_set_v AS
+CREATE OR REPLACE VIEW @serving@.indicator_result_set_v AS
 SELECT DISTINCT ON (rs.project_id, rs.indicator_slug, rs.scenario_id, rs.network_mode)
     rs.*
-FROM curated.indicator_result_set rs
+FROM @curated@.indicator_result_set rs
 WHERE rs.status = 'succeeded'
 ORDER BY
     rs.project_id, rs.indicator_slug, rs.scenario_id, rs.network_mode,
@@ -1033,7 +1033,7 @@ ORDER BY
 
 -- Joins result rows with their result set so the API can read by
 -- (indicator_slug, scenario_id) without composing the join itself.
-CREATE OR REPLACE VIEW serving.indicator_result_current_v AS
+CREATE OR REPLACE VIEW @serving@.indicator_result_current_v AS
 SELECT
     r.feature_id,
     rs.project_id,
@@ -1047,8 +1047,8 @@ SELECT
     r.unit,
     r.quality_flag,
     r.computed_at
-FROM curated.indicator_result r
-JOIN serving.indicator_result_set_v rs ON rs.id = r.result_set_id
+FROM @curated@.indicator_result r
+JOIN @serving@.indicator_result_set_v rs ON rs.id = r.result_set_id
 WHERE r.status = 'ok';
 
 -- Baseline-vs-scenario per feature for one indicator, within one travel mode.
@@ -1058,7 +1058,7 @@ WHERE r.status = 'ok';
 -- both modes coexist; 0010 added `scen.network_mode = base.network_mode` to fix
 -- it. Only the fixed form is ported — a Postgres database has no history in which
 -- the broken one was ever current.
-CREATE OR REPLACE VIEW serving.indicator_result_compare_v AS
+CREATE OR REPLACE VIEW @serving@.indicator_result_compare_v AS
 SELECT
     base.feature_id,
     base.project_id,
@@ -1070,8 +1070,8 @@ SELECT
     base.value_json       AS baseline_value_json,
     scen.value_json       AS scenario_value_json,
     (scen.value_numeric - base.value_numeric) AS delta_numeric
-FROM serving.indicator_result_current_v base
-JOIN serving.indicator_result_current_v scen
+FROM @serving@.indicator_result_current_v base
+JOIN @serving@.indicator_result_current_v scen
     ON  scen.feature_id     = base.feature_id
     AND scen.indicator_slug = base.indicator_slug
     AND scen.network_mode   = base.network_mode
