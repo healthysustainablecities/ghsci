@@ -24,7 +24,7 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ProjectId,
 )
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 
 @pytest.fixture
@@ -33,7 +33,7 @@ def project_backend(
 ) -> Iterator[tuple[Any, ProjectId]]:
     project_id = ProjectId(uuid4())
     with open_backend(backend_kind, tmp_path) as b:
-        yield b.open_project_backend(project_id), project_id
+        yield open_project(b, project_id).backend, project_id
 
 
 def _make_synthetic_osm_parquet(parquet_path: Path) -> None:

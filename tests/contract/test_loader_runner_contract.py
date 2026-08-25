@@ -38,7 +38,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from tests._support.backends import open_backend
+from tests._support.backends import open_backend, open_project
 
 _POLY_WKB_HEX = (
     "0103000000010000000500000000000000000000000000000000000000"
@@ -64,7 +64,7 @@ def project_backend(
 ) -> Iterator[tuple[Any, ProjectId]]:
     project_id = ProjectId(uuid4())
     with open_backend(backend_kind, tmp_path) as b:
-        yield b.open_project_backend(project_id), project_id
+        yield open_project(b, project_id).backend, project_id
 
 
 def _seed_feature_type_and_source(

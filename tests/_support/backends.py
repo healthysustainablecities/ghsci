@@ -23,7 +23,8 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
+from uuid import uuid4
 
 import pytest
 
@@ -119,4 +120,53 @@ def _unique_schema(tmp_path: Path | Any) -> str:
         + hashlib.sha1(  # noqa: S324 - a name, not a secret
             str(tmp_path).encode()
         ).hexdigest()[:16]
+    )
+
+
+class ProjectFixture(NamedTuple):
+    """What a contract test needs to write project-tier rows.
+
+    The Postgres schema makes `project_id` and `config_snapshot_id` real foreign
+    keys where the DuckDB baseline leaves them as documented conventions, so a
+    test that writes an ingestion run needs a project AND a snapshot that
+    actually exist. Returning them beats stashing them on the backend object.
+    """
+
+    backend: Any
+    project_id: Any
+    snapshot_id: Any
+
+
+def open_project(backend: Any, project_id: Any | None = None) -> ProjectFixture:
+    """Register a project and freeze one snapshot, then open the project handle.
+
+    Most contract fixtures used to call ``open_project_backend(ProjectId(uuid4()))``
+    directly, which works on DuckDB because opening a project there CREATES its
+    database file — an unknown id is simply a new file. The Postgres edition has
+    no per-project database (ADR 0008 D1): project data lives in one shared
+    schema keyed by ``project_id``, with real foreign keys onto ``projects`` and
+    ``project_config_snapshot``, so rows written for a project that was never
+    registered are refused.
+
+    Registering first is the more faithful setup on every backend, not a
+    concession to one: a project handle whose project does not exist describes a
+    state no production path can reach, and the rows it writes are unreachable
+    from any read that starts at a project.
+    """
+    from ghsci.storage.ids import ProjectId
+    from ghsci.testing import make_project_config
+
+    pid = ProjectId(uuid4()) if project_id is None else project_id
+    # The tail of the id, not the head: row ids are UUIDv7 and their leading bits
+    # are a millisecond timestamp, so ids minted together share a prefix and
+    # would collide on the per-owner codename index.
+    config = make_project_config(codename=f"contract-{str(pid)[-12:]}")
+    backend.project_config.save_intent(pid, config)
+    snapshot = backend.project_config.create_snapshot(
+        pid, config, source="api", code_version="ghsci/0.1.0"
+    )
+    return ProjectFixture(
+        backend=backend.open_project_backend(pid),
+        project_id=pid,
+        snapshot_id=snapshot.id,
     )

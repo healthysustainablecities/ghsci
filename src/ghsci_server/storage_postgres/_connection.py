@@ -133,6 +133,15 @@ class PostgresConnections:
     def _set_search_path(self) -> sql.Composed:
         """This deployment's schemas, then PostGIS's.
 
+        Every repository writes UNQUALIFIED table names and relies on this, the
+        way the DuckDB adapter relies on being attached to one file. The three
+        sub-schemas carry the deployment prefix (`<name>_curated` and friends),
+        so `curated.feature` would not resolve even though that is what the
+        migration and every architecture document call it. What makes the
+        reliance safe is that no table name occurs in more than one of the four
+        schemas — asserted, not assumed, by
+        tests/integration/test_postgres_project_schema.py.
+
         Order matters: the deployment's schemas come first so an unqualified name
         resolves to this tenant's table, and the extension's schema comes last so
         `geometry` and its operators are visible without qualifying every use.

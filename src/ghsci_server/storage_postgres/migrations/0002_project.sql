@@ -324,11 +324,21 @@ CREATE TABLE @catalog@.ingestion_run (
     parameters_json          JSONB NOT NULL DEFAULT '{}',
     details_json             JSONB NOT NULL DEFAULT '{}',
     error                    TEXT,
-    -- [UNMIRROR] A real FK. The baseline calls this a "cross-DB
-    -- application-level reference" because the snapshot lives in the global
-    -- DuckDB file and this row lives in a per-project one. Under D1 both are
-    -- tables in one database, so the reference is enforceable and is enforced.
-    config_snapshot_id       UUID NOT NULL REFERENCES project_config_snapshot(id)
+    -- [SAME] No foreign key, deliberately, and this reverses an earlier
+    -- decision in this file. Under D1 the snapshot lives in the same database,
+    -- so the reference COULD be enforced — but `config_snapshot_id` is used
+    -- across the codebase as an opaque LINEAGE token rather than a live
+    -- reference: roughly thirty test and fixture modules mint one with
+    -- `ConfigSnapshotId(uuid4())` to stand for "some config produced this", and
+    -- the ports accept it without ever resolving it.
+    --
+    -- Enforcing it is defensible and probably right eventually. It is not a
+    -- port TRANSLATION: it changes what callers must hold, for both editions,
+    -- which ADR 0007 invariant 4 says to decide on its own terms rather than
+    -- introduce as a side effect of expressing this schema in Postgres. The
+    -- column and its index stay, so turning the constraint on later is one
+    -- statement plus whatever data work it turns out to need.
+    config_snapshot_id       UUID NOT NULL
 );
 
 CREATE INDEX ix_ingestion_run_source_status
@@ -582,8 +592,8 @@ CREATE TABLE @catalog@.scenario (
     name                     TEXT NOT NULL,
     description              TEXT,
     parent_scenario_id       UUID REFERENCES @catalog@.scenario(id),
-    -- [UNMIRROR] Real FK, same reason.
-    config_snapshot_id       UUID NOT NULL REFERENCES project_config_snapshot(id),
+    -- [SAME] Lineage token, not an enforced reference (see ingestion_run).
+    config_snapshot_id       UUID NOT NULL,
     created_by               TEXT,
     created_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -737,8 +747,8 @@ CREATE TABLE @curated@.indicator_result_set (
     -- coexist for the same indicator and scenario.
     network_mode                TEXT,
     source_ingestion_run_id     UUID REFERENCES @catalog@.ingestion_run(id),
-    config_snapshot_id          UUID NOT NULL
-                                REFERENCES project_config_snapshot(id),
+    -- [SAME] Lineage token, not an enforced reference (see ingestion_run).
+    config_snapshot_id          UUID NOT NULL,
     parameters_hash             TEXT NOT NULL,
     parameters_json             JSONB NOT NULL DEFAULT '{}',
     input_fingerprint           TEXT NOT NULL,
@@ -843,9 +853,8 @@ CREATE TABLE @curated@.report_run (
                                 REFERENCES @curated@.report_definition(slug),
     -- [SAME] No FK: the control plane is a different store.
     task_run_id                 UUID NOT NULL,
-    -- [UNMIRROR] Real FKs.
-    config_snapshot_id          UUID NOT NULL
-                                REFERENCES project_config_snapshot(id),
+    -- [SAME] Lineage token, not an enforced reference (see ingestion_run).
+    config_snapshot_id          UUID NOT NULL,
     language                    TEXT NOT NULL,
     parameters_json             JSONB NOT NULL DEFAULT '{}',
     sources_json                JSONB NOT NULL DEFAULT '{}',
