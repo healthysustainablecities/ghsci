@@ -34,6 +34,7 @@ from ghsci.storage.ids import (  # noqa: E402
 )
 from ghsci.storage.interfaces.incident import IncidentWrite  # noqa: E402
 from ghsci.storage.interfaces.task import TaskWrite  # noqa: E402
+from ghsci.testing import make_project_config  # noqa: E402
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
 
 _T0 = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
@@ -57,36 +58,23 @@ def backend(tmp_path: Any) -> Iterator[Any]:
 
 
 def _project(backend: Any) -> tuple[ProjectId, ConfigSnapshotId]:
-    """A project and snapshot, written directly.
+    """A project and its first snapshot, through the port.
 
-    `project_config` is the slice that would normally do this, and it does not
-    exist yet — so these two rows are inserted through the connection rather than
-    the port. The moment that repository lands, this helper should be replaced by
-    it; leaving raw SQL here once there is a port for it would be the test
-    pinning a shape the adapter no longer has.
+    This used to insert both rows with raw SQL because `project_config` did not
+    exist. It does now, so the helper goes through it — a test still writing its
+    own SQL once there is a port for it pins a shape the adapter no longer has.
+
+    The codename comes from the TAIL of the id, not the head. Row ids are UUIDv7,
+    whose leading 48 bits are a millisecond timestamp, so two projects made in one
+    test share that prefix and collide on ux_projects_owner_codename.
     """
-    pid, sid = ProjectId(new_row_id()), ConfigSnapshotId(new_row_id())
-    # A distinct codename per project, because ux_projects_owner_codename makes
-    # two UNOWNED projects sharing one a constraint violation — which is the rule
-    # the global tier ports deliberately, so a test that needs two projects has
-    # to respect it rather than work around it.
-    # The TAIL of the id, not the head. Row ids are UUIDv7, whose leading 48 bits
-    # are a millisecond timestamp — two projects made in one test share that
-    # prefix, so a codename sliced from the front collides. The random tail does
-    # not. (Ordinary v7 behaviour, and a nice demonstration of it.)
-    codename = f"atlas-{str(pid)[-12:]}"
-    with backend._connections.connection() as conn:
-        conn.execute(
-            "INSERT INTO projects (id, codename, name) VALUES (%s, %s, 'Atlas')",
-            (pid, codename),
-        )
-        conn.execute(
-            "INSERT INTO project_config_snapshot (id, project_id, config_version, "
-            "config_hash, config_json, resolved_sources_json, source, code_version) "
-            "VALUES (%s, %s, 1, 'h', '{}', '{}', 'api', 'v1')",
-            (sid, pid),
-        )
-    return pid, sid
+    pid = ProjectId(new_row_id())
+    config = make_project_config(codename=f"atlas-{str(pid)[-12:]}")
+    backend.project_config.save_intent(pid, config)
+    snapshot = backend.project_config.create_snapshot(
+        pid, config, source="api", code_version="ghsci/0.1.0"
+    )
+    return pid, snapshot.id
 
 
 def _open_run(backend: Any, pid: ProjectId, sid: ConfigSnapshotId, **kw: Any) -> Any:
@@ -449,10 +437,12 @@ def test_the_manifest_upserts_per_version_and_reads_the_newest(backend: Any) -> 
 def test_an_unbuilt_slice_names_itself(backend: Any) -> None:
     """`NotImplementedTier` is what keeps ~370 contract tests as skips that say
     what is missing rather than errors that say AttributeError. The message is
-    the work item, so it has to name the slice."""
+    the work item, so it has to name the slice.
+
+    `project_config` was asserted here too until it landed, which is the point:
+    this test shrinks as the adapter grows and reaches zero at the last slice.
+    """
     from ghsci_server.storage_postgres import NotImplementedTier
 
-    with pytest.raises(NotImplementedTier, match="project_config"):
-        _ = backend.project_config
     with pytest.raises(NotImplementedTier, match="per-project tier"):
         backend.open_project_backend(ProjectId(uuid4()))
