@@ -69,6 +69,20 @@ _SHARED_REGISTRIES = {
 _P = "11111111-0000-0000-0000-0000000000{:02x}"
 
 
+def _render(ddl: str) -> str:
+    """Substitute the sub-schema tokens the adapter substitutes.
+
+    The project migration names its schemas `@catalog@` / `@curated@` /
+    `@serving@` so one server can hold several deployments — a contract test
+    needs the isolation a per-test DuckDB file gives it for free. This file gets
+    a whole database to itself, so it renders the plain names and every
+    assertion below can keep saying `catalog.feature`.
+    """
+    for token in ("catalog", "curated", "serving"):
+        ddl = ddl.replace(f"@{token}@", token)
+    return ddl
+
+
 @pytest.fixture(scope="module")
 def database() -> Iterator[str]:
     """A throwaway DATABASE, not a schema.
@@ -97,7 +111,7 @@ def database() -> Iterator[str]:
             except psycopg.Error as exc:  # pragma: no cover - environment gate
                 pytest.skip(f"PostGIS is not available on this cluster: {exc}")
             conn.execute(_GLOBAL_DDL.read_text())
-            conn.execute(_PROJECT_DDL.read_text())
+            conn.execute(_render(_PROJECT_DDL.read_text()))
         yield target
     finally:
         with psycopg.connect(dsn, autocommit=True) as admin:

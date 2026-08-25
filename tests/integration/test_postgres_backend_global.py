@@ -1,0 +1,458 @@
+"""The Postgres adapter's global repositories, against a real server.
+
+These live here rather than in the contract tier for a reason worth stating: the
+contract suite reaches every repository through a project, and `project_config`
+is the slice the adapter has not built yet — so `tests/contract` currently skips
+past `run`, `task`, `incident` and `project_layers_manifest` without exercising
+them at all. This file drives them directly so the slice that exists is actually
+covered, and it becomes redundant (and should be deleted) once the contract leg
+runs green against Postgres.
+
+Behaviour is asserted against what the DuckDB adapter does, because ADR 0007
+invariant 1 says the editions differ in HOW, not in WHAT.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+pytest.importorskip("psycopg", reason="the server extra is not installed")
+
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError  # noqa: E402
+from ghsci.storage.ids import (  # noqa: E402
+    ConfigSnapshotId,
+    ProjectId,
+    RunId,
+    TaskId,
+    new_row_id,
+)
+from ghsci.storage.interfaces.incident import IncidentWrite  # noqa: E402
+from ghsci.storage.interfaces.task import TaskWrite  # noqa: E402
+from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+
+_T0 = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def backend(tmp_path: Any) -> Iterator[Any]:
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    from ghsci_server.storage_postgres import PostgresBackend
+
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    schema = f"ghsci_be_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    handle = PostgresBackend(dsn=dsn, schema=schema)
+    try:
+        yield handle
+    finally:
+        handle.drop_schemas()
+        handle.close()
+
+
+def _project(backend: Any) -> tuple[ProjectId, ConfigSnapshotId]:
+    """A project and snapshot, written directly.
+
+    `project_config` is the slice that would normally do this, and it does not
+    exist yet — so these two rows are inserted through the connection rather than
+    the port. The moment that repository lands, this helper should be replaced by
+    it; leaving raw SQL here once there is a port for it would be the test
+    pinning a shape the adapter no longer has.
+    """
+    pid, sid = ProjectId(new_row_id()), ConfigSnapshotId(new_row_id())
+    # A distinct codename per project, because ux_projects_owner_codename makes
+    # two UNOWNED projects sharing one a constraint violation — which is the rule
+    # the global tier ports deliberately, so a test that needs two projects has
+    # to respect it rather than work around it.
+    # The TAIL of the id, not the head. Row ids are UUIDv7, whose leading 48 bits
+    # are a millisecond timestamp — two projects made in one test share that
+    # prefix, so a codename sliced from the front collides. The random tail does
+    # not. (Ordinary v7 behaviour, and a nice demonstration of it.)
+    codename = f"atlas-{str(pid)[-12:]}"
+    with backend._connections.connection() as conn:
+        conn.execute(
+            "INSERT INTO projects (id, codename, name) VALUES (%s, %s, 'Atlas')",
+            (pid, codename),
+        )
+        conn.execute(
+            "INSERT INTO project_config_snapshot (id, project_id, config_version, "
+            "config_hash, config_json, resolved_sources_json, source, code_version) "
+            "VALUES (%s, %s, 1, 'h', '{}', '{}', 'api', 'v1')",
+            (sid, pid),
+        )
+    return pid, sid
+
+
+def _open_run(backend: Any, pid: ProjectId, sid: ConfigSnapshotId, **kw: Any) -> Any:
+    return backend.run.open_run(
+        project_id=pid,
+        config_snapshot_id=sid,
+        kind=kw.pop("kind", "data_preparation"),
+        intent_json=kw.pop("intent_json", {"reason": "test"}),
+        scenario_id=None,
+        created_by="tester",
+        code_version="ghsci/0.1.0",
+        **kw,
+    )
+
+
+# ---- bootstrap ------------------------------------------------------
+
+
+def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -> None:
+    """The ledger, not `CREATE ... IF NOT EXISTS` everywhere. A second open of
+    the same deployment — a second API worker starting — must find the schema
+    already there and leave it alone."""
+    with backend._connections.connection() as conn:
+        applied = [
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM _migration ORDER BY name"
+            ).fetchall()
+        ]
+
+    assert applied == ["0001_orchestration.sql", "0002_project.sql"]
+
+
+def test_unqualified_names_resolve_across_every_schema(backend: Any) -> None:
+    """One `search_path` covering the deployment's four schemas plus PostGIS's.
+    The last entry is resolved from the server rather than assumed to be
+    `public`: `geometry` lives wherever the extension was installed, and without
+    it the project migration cannot even be applied."""
+    with backend._connections.connection() as conn:
+        for table in ("projects", "feature", "feature_v"):
+            conn.execute(f"SELECT 1 FROM {table} LIMIT 0")  # noqa: S608
+
+
+# ---- runs -----------------------------------------------------------
+
+
+def test_a_run_round_trips_through_its_lifecycle(backend: Any) -> None:
+    pid, sid = _project(backend)
+    row = _open_run(backend, pid, sid)
+
+    assert row.status == "pending"
+    assert row.intent_json == {"reason": "test"}
+    assert row.id.version == 7
+
+    running = backend.run.mark_run_running(row.id, started_at=_T0)
+    assert running.status == "running"
+    assert running.started_at == _T0
+
+    done = backend.run.complete_run(
+        row.id, status="succeeded", completed_at=_T0 + timedelta(minutes=1)
+    )
+    assert done.status == "succeeded"
+    assert backend.run.get(row.id).status == "succeeded"
+
+
+def test_a_missing_run_raises_not_found(backend: Any) -> None:
+    with pytest.raises(NotFoundError):
+        backend.run.get(RunId(uuid4()))
+
+
+def test_latest_succeeded_accepts_partial_success_and_filters_by_kind(
+    backend: Any,
+) -> None:
+    """`partial_success` still writes region and grid before a later failure, so
+    it counts as "produced data" — the read the Explore manifest uses to decide
+    freshness."""
+    pid, sid = _project(backend)
+    assert backend.run.latest_succeeded(pid) is None
+
+    failed = _open_run(backend, pid, sid)
+    backend.run.complete_run(failed.id, status="failed", completed_at=_T0)
+    assert backend.run.latest_succeeded(pid) is None
+
+    partial = _open_run(backend, pid, sid)
+    backend.run.complete_run(partial.id, status="partial_success", completed_at=_T0)
+    assert backend.run.latest_succeeded(pid).id == partial.id
+
+    indicators = _open_run(backend, pid, sid, kind="indicator_computation")
+    backend.run.complete_run(indicators.id, status="succeeded", completed_at=_T0)
+    assert backend.run.latest_succeeded(pid).id == indicators.id
+    assert backend.run.latest_succeeded(pid, kind="data_preparation").id == partial.id
+
+
+def test_reconcile_orphaned_fails_live_runs_and_is_idempotent(backend: Any) -> None:
+    pid, sid = _project(backend)
+    live = _open_run(backend, pid, sid)
+    settled = _open_run(backend, pid, sid)
+    backend.run.complete_run(settled.id, status="succeeded", completed_at=_T0)
+
+    assert backend.run.reconcile_orphaned() == 1
+    assert backend.run.get(live.id).error == "orphaned"
+    assert backend.run.get(settled.id).status == "succeeded"
+    assert backend.run.reconcile_orphaned() == 0
+
+
+# ---- tasks ----------------------------------------------------------
+
+
+def test_tasks_insert_in_a_batch_and_read_back_in_order(backend: Any) -> None:
+    """The baseline gives each row a distinct created_at one microsecond apart
+    because `list_for_run` orders by it; equal timestamps make a batch's order
+    arbitrary. Ported deliberately."""
+    pid, sid = _project(backend)
+    run = _open_run(backend, pid, sid)
+    first, second = TaskId(uuid4()), TaskId(uuid4())
+    written = backend.task.bulk_insert_tasks(
+        [
+            TaskWrite(id=first, run_id=run.id, kind="loader_step", node_ref="a"),
+            TaskWrite(
+                id=second,
+                run_id=run.id,
+                kind="indicator_compute",
+                node_ref="b",
+                depends_on_task_ids=[first],
+            ),
+        ]
+    )
+
+    assert [t.id for t in written] == [first, second]
+    assert [t.id for t in backend.task.list_for_run(run.id)] == [first, second]
+    assert backend.task.get(second).depends_on_task_ids == [first]
+
+
+def test_a_task_batch_for_an_unknown_run_raises_not_found(backend: Any) -> None:
+    """The baseline validates every run_id in a pre-flight loop because migration
+    0002 drops the foreign key for a DuckDB limitation. Here the key is real, so
+    the database refuses it — and the adapter translates that back into the same
+    error type, so a caller cannot tell which one refused."""
+    with pytest.raises(NotFoundError):
+        backend.task.bulk_insert_tasks(
+            [
+                TaskWrite(
+                    id=TaskId(uuid4()),
+                    run_id=RunId(uuid4()),
+                    kind="loader_step",
+                    node_ref="a",
+                )
+            ]
+        )
+
+
+def test_claiming_a_task_twice_is_refused(backend: Any) -> None:
+    """The guard is in the UPDATE's WHERE clause, not in a preceding SELECT. The
+    baseline reads, checks, then writes, which is sound only while one writer is
+    in the database — two workers claiming one task would both pass the check."""
+    pid, sid = _project(backend)
+    run = _open_run(backend, pid, sid)
+    tid = TaskId(uuid4())
+    backend.task.bulk_insert_tasks(
+        [TaskWrite(id=tid, run_id=run.id, kind="loader_step", node_ref="a")]
+    )
+
+    assert backend.task.mark_task_running(tid, started_at=_T0).status == "running"
+    with pytest.raises(PreconditionFailedError):
+        backend.task.mark_task_running(tid, started_at=_T0)
+
+
+def test_completing_a_task_keeps_ids_the_caller_did_not_pass(backend: Any) -> None:
+    """COALESCE does the baseline's read-then-merge inside the statement."""
+    pid, sid = _project(backend)
+    run = _open_run(backend, pid, sid)
+    tid = TaskId(uuid4())
+    backend.task.bulk_insert_tasks(
+        [TaskWrite(id=tid, run_id=run.id, kind="indicator_compute", node_ref="a")]
+    )
+    backend.task.mark_task_running(tid, started_at=_T0)
+    result_set = uuid4()
+
+    backend.task.complete_task(
+        tid,
+        status="succeeded",
+        completed_at=_T0,
+        indicator_result_set_id=result_set,
+    )
+    after = backend.task.complete_task(tid, status="succeeded", completed_at=_T0)
+
+    assert after.indicator_result_set_id == result_set
+
+
+def test_transition_ready_only_moves_pending_tasks(backend: Any) -> None:
+    pid, sid = _project(backend)
+    run = _open_run(backend, pid, sid)
+    pending, claimed = TaskId(uuid4()), TaskId(uuid4())
+    backend.task.bulk_insert_tasks(
+        [
+            TaskWrite(id=pending, run_id=run.id, kind="loader_step", node_ref="a"),
+            TaskWrite(id=claimed, run_id=run.id, kind="loader_step", node_ref="b"),
+        ]
+    )
+    backend.task.mark_task_running(claimed, started_at=_T0)
+
+    backend.task.transition_ready([pending, claimed])
+
+    assert backend.task.get(pending).status == "ready"
+    assert backend.task.get(claimed).status == "running"
+
+
+def test_deleting_a_project_s_tasks_leaves_another_project_alone(
+    backend: Any,
+) -> None:
+    mine, my_snapshot = _project(backend)
+    theirs, their_snapshot = _project(backend)
+    my_run = _open_run(backend, mine, my_snapshot)
+    their_run = _open_run(backend, theirs, their_snapshot)
+    for run in (my_run, their_run):
+        backend.task.bulk_insert_tasks(
+            [
+                TaskWrite(
+                    id=TaskId(uuid4()), run_id=run.id, kind="loader_step", node_ref="a"
+                )
+            ]
+        )
+
+    backend.task.delete_for_project(mine)
+
+    assert backend.task.list_for_run(my_run.id) == []
+    assert len(backend.task.list_for_run(their_run.id)) == 1
+
+
+# ---- incidents ------------------------------------------------------
+
+
+def _incident(pid: ProjectId, run_id: RunId | None, **kw: Any) -> IncidentWrite:
+    return IncidentWrite(
+        id=str(uuid4()),
+        project_id=str(pid),
+        run_id=str(run_id) if run_id is not None else None,
+        task_id=kw.pop("task_id", None),
+        occurred_at=kw.pop("occurred_at", _T0),
+        severity=kw.pop("severity", "error"),
+        error_code="E_TEST",
+        component="test",
+        operation="op",
+        user_message="something went wrong",
+        technical_summary="detail",
+        retryable=False,
+        database_invalidated=False,
+        code_version="ghsci/0.1.0",
+        **kw,
+    )
+
+
+def test_recording_the_same_incident_twice_writes_one_row(backend: Any) -> None:
+    """The id is minted by whoever caught the failure, including inside the apply
+    worker, so a replayed IPC event must not write a second row."""
+    pid, _ = _project(backend)
+    write = _incident(pid, None)
+
+    first = backend.incident.record(write)
+    second = backend.incident.record(write)
+
+    assert first.id == second.id
+    assert len(backend.incident.list_for_project(str(pid))) == 1
+
+
+def test_an_incident_timestamp_survives_the_round_trip(backend: Any) -> None:
+    """The bug the baseline carries `_naive_utc` to avoid: DuckDB's naive
+    TIMESTAMP converts an aware value to the writing host's LOCAL wall clock, so
+    12:00Z came back as 14:00 on a UTC+2 host. TIMESTAMPTZ stores the instant, so
+    there is nothing to normalise — asserted rather than assumed, because this is
+    exactly the class of bug a port quietly reintroduces."""
+    pid, _ = _project(backend)
+    recorded = backend.incident.record(_incident(pid, None, occurred_at=_T0))
+
+    assert recorded.occurred_at == _T0
+    assert backend.incident.get(recorded.id).occurred_at == _T0
+
+
+def test_keyset_paging_walks_incidents_without_repeating_one(backend: Any) -> None:
+    """Keyset, not OFFSET. The cursor is a whole (occurred_at, created_at, id)
+    tuple compared in one row-value comparison, which matches ORDER BY exactly."""
+    pid, _ = _project(backend)
+    for minute in range(5):
+        backend.incident.record(
+            _incident(pid, None, occurred_at=_T0 + timedelta(minutes=minute))
+        )
+
+    first = backend.incident.list_for_project(str(pid), limit=2)
+    cursor = (first[-1].occurred_at, first[-1].created_at, first[-1].id)
+    second = backend.incident.list_for_project(str(pid), limit=2, before=cursor)
+
+    assert [i.occurred_at for i in first] == [
+        _T0 + timedelta(minutes=4),
+        _T0 + timedelta(minutes=3),
+    ]
+    assert {i.id for i in first}.isdisjoint({i.id for i in second})
+
+
+def test_root_for_run_falls_back_through_its_three_tiers(backend: Any) -> None:
+    """A failed run does not always contain a `fatal`: preparation failures,
+    project-open errors and worker crashes produce runs whose incidents are only
+    `error`. Without the fallbacks those runs have no root to point at."""
+    pid, sid = _project(backend)
+    run = _open_run(backend, pid, sid)
+    assert backend.incident.root_for_run(str(run.id)) is None
+
+    with_task = backend.incident.record(
+        _incident(pid, run.id, task_id=str(uuid4()), occurred_at=_T0)
+    )
+    assert backend.incident.root_for_run(str(run.id)).id == with_task.id
+
+    runwide = backend.incident.record(
+        _incident(pid, run.id, occurred_at=_T0 + timedelta(minutes=1))
+    )
+    assert backend.incident.root_for_run(str(run.id)).id == runwide.id
+
+    fatal = backend.incident.record(
+        _incident(pid, run.id, severity="fatal", occurred_at=_T0 + timedelta(minutes=2))
+    )
+    assert backend.incident.root_for_run(str(run.id)).id == fatal.id
+
+
+def test_deleting_incidents_reports_how_many_it_removed(backend: Any) -> None:
+    """One statement where the baseline needs two — it SELECTs the ids only to
+    count them."""
+    pid, _ = _project(backend)
+    other, _ = _project(backend)
+    for _ in range(3):
+        backend.incident.record(_incident(pid, None))
+    backend.incident.record(_incident(other, None))
+
+    assert backend.incident.delete_for_project(str(pid)) == 3
+    assert backend.incident.list_for_project(str(pid)) == []
+    assert len(backend.incident.list_for_project(str(other))) == 1
+
+
+# ---- layers manifest ------------------------------------------------
+
+
+def test_the_manifest_upserts_per_version_and_reads_the_newest(backend: Any) -> None:
+    pid, _ = _project(backend)
+    assert backend.project_layers_manifest.get(pid) is None
+
+    backend.project_layers_manifest.put(
+        project_id=pid, version="v1", manifest_json={"layers": ["a"]}
+    )
+    backend.project_layers_manifest.put(
+        project_id=pid, version="v1", manifest_json={"layers": ["a", "b"]}
+    )
+
+    assert backend.project_layers_manifest.get(pid) == {"layers": ["a", "b"]}
+
+    backend.project_layers_manifest.delete(pid)
+    assert backend.project_layers_manifest.get(pid) is None
+
+
+# ---- the slices that do not exist yet -------------------------------
+
+
+def test_an_unbuilt_slice_names_itself(backend: Any) -> None:
+    """`NotImplementedTier` is what keeps ~370 contract tests as skips that say
+    what is missing rather than errors that say AttributeError. The message is
+    the work item, so it has to name the slice."""
+    from ghsci_server.storage_postgres import NotImplementedTier
+
+    with pytest.raises(NotImplementedTier, match="project_config"):
+        _ = backend.project_config
+    with pytest.raises(NotImplementedTier, match="per-project tier"):
+        backend.open_project_backend(ProjectId(uuid4()))
