@@ -34,11 +34,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from importlib import resources
 from typing import Any
-from uuid import uuid4
 
 import yaml
 
-from ghsci.storage.ids import IngestionRunId
+from ghsci.storage.ids import IngestionRunId, new_row_id
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 
@@ -215,7 +214,7 @@ def bootstrap_walkability_benchmark(
     if benchmark_feature is None:
         # The bootstrap path runs at the single-writer-per-project
         # boundary, so allocating a fresh ingestion_run id is safe.
-        feature_run = IngestionRunId(uuid4())
+        feature_run = IngestionRunId(new_row_id())
         [benchmark_feature] = project_backend.feature.bulk_insert_features(
             [
                 FeatureWrite(
@@ -236,7 +235,7 @@ def bootstrap_walkability_benchmark(
     # ObservationInput(attribute_key="walkability_z_reference")
     # resolves via list_current_observations and the resolver
     # feasibility filter recognises it.
-    obs_run = IngestionRunId(uuid4())
+    obs_run = IngestionRunId(new_row_id())
     composite_value: dict[str, dict[str, float]] = {
         component: {"mean": float(stats["mean"]), "sd": float(stats["sd"])}
         for component, stats in components.items()

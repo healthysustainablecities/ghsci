@@ -33,7 +33,6 @@ hazard.
 
 from __future__ import annotations
 
-import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -43,7 +42,7 @@ from ghsci.api.deletion_service import (
     backoff_delay,
     safe_message,
 )
-from ghsci.storage.ids import AuthUserId
+from ghsci.storage.ids import AuthUserId, new_row_id
 from ghsci.storage.interfaces.identity import (
     UserDeletionOperation,
     UserDeletionStage,
@@ -107,7 +106,7 @@ class AccountDeletionService:
         with self._auth.repository() as repo:
             frozen: UserDeletionOperation = repo.freeze_user_for_deletion(
                 UserDeletionOperation(
-                    id=str(uuid.uuid4()),
+                    id=str(new_row_id()),
                     target_user_id=user_id,
                     target_email_hint=email_hint,
                     actor_user_id=actor_id,

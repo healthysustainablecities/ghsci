@@ -21,7 +21,6 @@ import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from ghsci._hashing import canonical_digest
 from ghsci._params import validate_params
@@ -46,6 +45,7 @@ from ghsci.storage.ids import (
     ProjectId,
     ScenarioId,
     TaskId,
+    new_row_id,
 )
 
 _log = logging.getLogger("ghsci.indicators.worker")
@@ -111,7 +111,7 @@ class IndicatorWorker:
         with task_performance_phase("load_spec_and_validate"):
             kernel = self._registry.get(slug)
             spec: IndicatorSpec = kernel.__indicator_spec__  # type: ignore[attr-defined]
-            effective_task_id = task_id or TaskId(uuid4())
+            effective_task_id = task_id or TaskId(new_row_id())
 
             params = self._validate_params(spec, parameters_json or {})
             # Persist + fingerprint use the JSON-serialisable form of the params; the

@@ -35,7 +35,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import ProjectId, new_row_id
 from ghsci.storage.interfaces.deletion import (
     DeletionStage,
     ProjectDeletionOperation,
@@ -128,7 +128,7 @@ class ProjectDeletionService:
         now = self._now()
         return self._ledger.start_deletion(
             ProjectDeletionOperation(
-                id=str(uuid.uuid4()),
+                id=str(new_row_id()),
                 project_id=project_id,
                 idempotency_key=f"project-deletion:{project_id}",
                 requested_by=requested_by,

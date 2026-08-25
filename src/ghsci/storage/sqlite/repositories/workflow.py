@@ -14,9 +14,9 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 from typing import Any
-from uuid import uuid4
 
 from ghsci.performance import TaskPerformanceMetrics
+from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
     ActorActivity,
@@ -1286,7 +1286,7 @@ def _to_state(row: Any) -> ProjectPhaseStateRow:
 def new_id() -> str:
     """A canonical id for a new control-plane row."""
 
-    return str(uuid4())
+    return str(new_row_id())
 
 
 __all__ = [

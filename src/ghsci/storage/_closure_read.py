@@ -24,10 +24,9 @@ read-time walk is sub-millisecond.
 from __future__ import annotations
 
 from typing import Literal
-from uuid import uuid4
 
 from ghsci.storage.errors import CycleDetectedError
-from ghsci.storage.ids import FeatureId, RelationshipId, ScenarioId
+from ghsci.storage.ids import FeatureId, RelationshipId, ScenarioId, new_row_id
 from ghsci.storage.interfaces.feature_relationship import (
     RelationshipKind,
     RelationshipRow,
@@ -110,7 +109,7 @@ def bfs_closure(
                 visited.add(neighbor)
                 out.append(
                     RelationshipRow(
-                        id=RelationshipId(uuid4()),
+                        id=RelationshipId(new_row_id()),
                         parent_feature_id=(
                             source if direction == "descendants" else neighbor
                         ),

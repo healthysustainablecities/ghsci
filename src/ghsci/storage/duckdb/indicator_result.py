@@ -19,7 +19,6 @@ import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any, Literal
-from uuid import uuid4
 
 import duckdb
 
@@ -45,6 +44,7 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ScenarioId,
     TaskRunId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultBatch,
@@ -159,7 +159,7 @@ class DuckdbIndicatorResultRepository:
                     },
                 )
 
-            new_id = uuid4()
+            new_id = new_row_id()
             now = datetime.now(UTC)
             self._con.execute(
                 f"INSERT INTO curated.indicator_result_set ({_SET_COLUMNS}) "
@@ -386,7 +386,7 @@ class DuckdbIndicatorResultRepository:
         n = len(materialized)
         with task_performance_phase("persist_results.arrow_build"):
             columns = {
-                "id": [str(uuid4()) for _ in materialized],
+                "id": [str(new_row_id()) for _ in materialized],
                 "result_set_id": [rs_id] * n,
                 "feature_id": [str(r.feature_id) for r in materialized],
                 "value_type": [r.value_type for r in materialized],

@@ -20,7 +20,6 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import duckdb
 
@@ -49,6 +48,7 @@ from ghsci.storage.ids import (
     FeatureTypeId,
     IngestionRunId,
     ScenarioId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.feature import (
     FeatureCountRow,
@@ -281,16 +281,18 @@ class DuckdbFeatureRepository:
                     # old id see the retired row — documented M6
                     # limitation).
                     retire_identities.append(key)
-                    new_id = str(uuid4())
+                    new_id = str(new_row_id())
                 else:
                     # Branch 2: first apply with caller-provided id
                     # (deterministic uuid5 from M6-fix-#28-aware
                     # loaders) or fresh uuid4. "First" is by IDENTITY,
                     # which does not make the deterministic id free —
                     # a retired row may still own it (see taken_ids).
-                    new_id = str(write.id) if write.id is not None else str(uuid4())
+                    new_id = (
+                        str(write.id) if write.id is not None else str(new_row_id())
+                    )
                     if new_id in taken_ids:
-                        new_id = str(uuid4())
+                        new_id = str(new_row_id())
                 new_ids.append(new_id)
                 inserts.append((new_id, write))
 

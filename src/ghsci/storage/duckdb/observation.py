@@ -13,7 +13,6 @@ import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 import duckdb
 
@@ -41,6 +40,7 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ObservationId,
     ScenarioId,
+    new_row_id,
 )
 from ghsci.storage.interfaces.observation import (
     ObservationLineage,
@@ -143,7 +143,7 @@ class DuckdbObservationRepository:
             # vectorized C with one bind per column instead of one per
             # row-tuple — 5-10x faster on Las Palmas-scale bulk loads.
             n = len(writes)
-            chunk_ids = [str(uuid4()) for _ in writes]
+            chunk_ids = [str(new_row_id()) for _ in writes]
             new_ids.extend(chunk_ids)
             bulk_insert_arrow(
                 self._con,

@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from uuid import uuid4
 
 import duckdb
 
 from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import FeatureTypeId
+from ghsci.storage.ids import FeatureTypeId, new_row_id
 from ghsci.storage.interfaces.feature_type import FeatureTypeRow, GeometryFamily
 
 _COLUMNS = (
@@ -73,7 +72,7 @@ class DuckdbFeatureTypeRepository:
             assert row is not None
             return _row_from_dict(row)
 
-        new_id = uuid4()
+        new_id = new_row_id()
         self._con.execute(
             f"INSERT INTO curated.feature_type ({_COLUMNS}) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
