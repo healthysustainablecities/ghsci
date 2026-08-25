@@ -27,6 +27,7 @@ from uuid import uuid4
 import duckdb  # noqa: TID251
 import pytest
 
+from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
 from ghsci.storage.errors import (
     CycleDetectedError,
     NotFoundError,
@@ -48,6 +49,19 @@ from ghsci.storage.interfaces.indicator_catalog import (
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+
+# What "the engine refused this" looks like, per backend. The BEHAVIOUR under
+# test — bad WKB is rejected and the batch rolls back — is backend-neutral; the
+# exception class is not, and hardcoding `duckdb.Error` made a backend-parametrised
+# test assert one engine's type hierarchy.
+_ENGINE_ERRORS: tuple[type[BaseException], ...] = (duckdb.Error,)
+try:  # pragma: no cover - depends on the server extra being installed
+    import psycopg
+
+    _ENGINE_ERRORS = (*_ENGINE_ERRORS, psycopg.Error)
+except ImportError:
+    pass
+
 
 _POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
@@ -175,7 +189,7 @@ def test_feature_bulk_insert_rolls_back_on_invalid_wkb(
     [orig] = backend.feature.bulk_insert_features([_feat(ftype, src, run)])
     assert orig.is_current is True
 
-    with pytest.raises(duckdb.Error):  # ST_GeomFromHEXWKB raises on bad hex
+    with pytest.raises(_ENGINE_ERRORS):  # ST_GeomFromHEXWKB raises on bad hex
         backend.feature.bulk_insert_features(
             [_feat(ftype, src, run, ref="r1", wkb="00")]
         )
@@ -220,7 +234,7 @@ def test_observation_bulk_upsert_rolls_back_on_value_constraint(
         lineage_json={},
         valid_from=datetime.now(UTC),
     )
-    with pytest.raises(duckdb.Error):
+    with pytest.raises(_ENGINE_ERRORS):
         backend.observation.bulk_upsert_current_observations([bad])
 
     # Original observation must still be current.
@@ -545,6 +559,14 @@ def test_nested_atomic_rolls_back_outer_on_inner_raise(
     outer enter."""
     backend = project_backend
 
+    if not isinstance(backend.feature, DuckdbFeatureRepository):
+        # DuckDB only, and not an oversight: the subject is
+        # `storage.duckdb.transactions.atomic` reached through `feature._con`,
+        # an adapter primitive rather than a port. The Postgres equivalent is
+        # `unit_of_work`, whose nesting is a real SAVEPOINT and is asserted in
+        # this file's own unit-of-work tests.
+        pytest.skip("atomic() is a DuckDB adapter primitive, not a port")
+
     from ghsci.storage.duckdb.transactions import atomic
 
     ftype, src, run = _seed_ftype_src(backend)
@@ -553,7 +575,7 @@ def test_nested_atomic_rolls_back_outer_on_inner_raise(
 
     con = backend.feature._con  # noqa: SLF001 — atomic primitive testing
 
-    with pytest.raises(duckdb.Error):
+    with pytest.raises(_ENGINE_ERRORS):
         with atomic(con):
             # Outer transaction: inserts a fresh row directly.
             con.execute(

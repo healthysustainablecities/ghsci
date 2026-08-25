@@ -25,11 +25,10 @@ from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import (
     ConfigSnapshotId,
-    IngestionRunId,
     ProjectId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 
 
 @pytest.fixture
@@ -106,7 +105,7 @@ def _make_region_upstream(backend: Any) -> LoaderRunResult:
                 feature_type_id=region_ftype.id,
                 type_slug="region",
                 source_id=region_source.id,
-                ingestion_run_id=IngestionRunId(uuid4()),
+                ingestion_run_id=ingestion_run(backend),
                 geometry_wkb_hex=shapely.wkb.dumps(aoi).hex().upper(),
                 source_record_ref="project_region",
                 valid_from=datetime.now(UTC),
@@ -161,7 +160,7 @@ def _make_network_upstream(backend: Any, tmp_path: Path) -> LoaderRunResult:
                 feature_type_id=net_ftype.id,
                 type_slug="network",
                 source_id=net_source.id,
-                ingestion_run_id=IngestionRunId(uuid4()),
+                ingestion_run_id=ingestion_run(backend),
                 geometry_wkb_hex=shapely.wkb.dumps(sg.box(0, 0, 1000, 1000))
                 .hex()
                 .upper(),
@@ -223,7 +222,7 @@ def _make_grid_upstream(backend: Any) -> LoaderRunResult:
                     feature_type_id=grid_ftype.id,
                     type_slug="grid_cell",
                     source_id=grid_source.id,
-                    ingestion_run_id=IngestionRunId(uuid4()),
+                    ingestion_run_id=ingestion_run(backend),
                     geometry_wkb_hex=shapely.wkb.dumps(poly).hex().upper(),
                     source_record_ref=f"cell_{ix}_{iy}",
                     valid_from=datetime.now(UTC),
@@ -238,7 +237,7 @@ def _make_grid_upstream(backend: Any) -> LoaderRunResult:
             transformation_steps=["derive"],
             standardized_contract="vector_v1",
         ),
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=ingestion_run(backend),
         batch=CuratedWriteBatch(),
         applied={"features": cells},
     )
@@ -263,7 +262,7 @@ def test_sample_point_loader_round_trips_features_and_relationships(
     ctx = LoaderContext(
         project_id=project_id,
         source_id=sp_source.id,
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=ingestion_run(backend),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         scenario_id=None,
         raw_dir=tmp_path / "raw",
@@ -320,7 +319,7 @@ def test_grid_origin_model_round_trips_one_point_per_cell(
     ctx = LoaderContext(
         project_id=project_id,
         source_id=sp_source.id,
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=ingestion_run(backend),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         scenario_id=None,
         raw_dir=tmp_path / "raw",
