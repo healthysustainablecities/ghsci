@@ -24,6 +24,9 @@ from ghsci_server.storage_postgres.feature_relationship import (
 )
 from ghsci_server.storage_postgres.feature_type import PostgresFeatureTypeRepository
 from ghsci_server.storage_postgres.file_asset import PostgresFileAssetRepository
+from ghsci_server.storage_postgres.indicator_catalog import (
+    PostgresIndicatorCatalogRepository,
+)
 from ghsci_server.storage_postgres.ingestion_run import (
     PostgresIngestionRunRepository,
 )
@@ -63,6 +66,7 @@ class PostgresProjectBackend:
         # adapter still does not use it, because a table that duplicates the
         # registry would be a second source of truth for the same values.
         self.dataset_preset = RegistryDatasetPresetRepository()
+        self.indicator_catalog = PostgresIndicatorCatalogRepository(connections)
         self.source_catalog = PostgresSourceCatalogRepository(connections, project_id)
         self.file_asset = PostgresFileAssetRepository(connections, project_id)
         self.feature_type = PostgresFeatureTypeRepository(connections, project_id)
@@ -93,7 +97,6 @@ class PostgresProjectBackend:
     # -- not yet built ------------------------------------------------
 
     ingestion_quarantine = _unbuilt("ingestion_quarantine")
-    indicator_catalog = _unbuilt("indicator_catalog")
     indicator_result = _unbuilt("indicator_result")
     report_catalog = _unbuilt("report_catalog")
     report_run = _unbuilt("report_run")
