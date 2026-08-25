@@ -19,6 +19,9 @@ from ghsci.storage.catalog_registry import RegistryDatasetPresetRepository
 from ghsci.storage.ids import ProjectId
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres.feature import PostgresFeatureRepository
+from ghsci_server.storage_postgres.feature_relationship import (
+    PostgresFeatureRelationshipRepository,
+)
 from ghsci_server.storage_postgres.feature_type import PostgresFeatureTypeRepository
 from ghsci_server.storage_postgres.file_asset import PostgresFileAssetRepository
 from ghsci_server.storage_postgres.ingestion_run import (
@@ -70,6 +73,9 @@ class PostgresProjectBackend:
         self.observation = PostgresObservationRepository(
             connections, project_id, self.scenario
         )
+        self.feature_relationship = PostgresFeatureRelationshipRepository(
+            connections, project_id, self.scenario
+        )
         self.phase_output_marker = PostgresPhaseOutputMarkerRepository(
             connections, project_id
         )
@@ -87,7 +93,6 @@ class PostgresProjectBackend:
     # -- not yet built ------------------------------------------------
 
     ingestion_quarantine = _unbuilt("ingestion_quarantine")
-    feature_relationship = _unbuilt("feature_relationship")
     indicator_catalog = _unbuilt("indicator_catalog")
     indicator_result = _unbuilt("indicator_result")
     report_catalog = _unbuilt("report_catalog")
