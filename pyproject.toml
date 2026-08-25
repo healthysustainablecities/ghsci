@@ -104,6 +104,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The server edition's extra deps (ADR 0008). Not installed by the single-machine
+# edition, which must bring up no external database server — that is the whole
+# reason the editions are separate, so the driver stays out of the default install.
+server = [
+    "psycopg[binary]>=3.2",            # psycopg3, not psycopg2: the current line,
+                                       # with native async, pipeline mode and a
+                                       # first-party pool. psycopg2 is maintenance-only.
+]
 test = [
     "pytest>=9.0.0",
     "pytest-asyncio>=1.3.0",
