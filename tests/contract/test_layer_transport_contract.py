@@ -23,7 +23,6 @@ from ghsci.api.map_generation import MapGeneration
 from ghsci.storage.ids import (
     DataSourceId,
     FeatureTypeId,
-    IngestionRunId,
     ProjectId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -72,13 +71,18 @@ def _source(backend: Any, *, slot: str, role: str) -> DataSourceId:
 
 
 def _write(
-    *, ftype_id: FeatureTypeId, slug: str, src_id: DataSourceId, ref: str
+    *,
+    ftype_id: FeatureTypeId,
+    slug: str,
+    src_id: DataSourceId,
+    ref: str,
+    run_id: Any,
 ) -> FeatureWrite:
     return FeatureWrite(
         feature_type_id=ftype_id,
         type_slug=slug,
         source_id=src_id,
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=run_id,
         geometry_wkb_hex=_POLY_WKB_HEX,
         source_record_ref=ref,
         valid_from=datetime.now(UTC),
@@ -91,13 +95,32 @@ def _seed(backend: Any) -> None:
     grid_ft = _register_type(backend, slug="grid_cell")
     region_src = _source(backend, slot="region", role="region")
     grid_src = _source(backend, slot="population", role="population")
+    # A REAL ingestion run: feature.ingestion_run_id is a foreign key under a
+    # shared schema, unenforced on DuckDB only for want of cross-schema keys.
+    run = ingestion_run(backend)
     backend.feature.bulk_insert_features(
         [
             _write(
-                ftype_id=region_ft, slug="region", src_id=region_src, ref="region_1"
+                ftype_id=region_ft,
+                slug="region",
+                src_id=region_src,
+                ref="region_1",
+                run_id=run,
             ),
-            _write(ftype_id=grid_ft, slug="grid_cell", src_id=grid_src, ref="cell_1"),
-            _write(ftype_id=grid_ft, slug="grid_cell", src_id=grid_src, ref="cell_2"),
+            _write(
+                ftype_id=grid_ft,
+                slug="grid_cell",
+                src_id=grid_src,
+                ref="cell_1",
+                run_id=run,
+            ),
+            _write(
+                ftype_id=grid_ft,
+                slug="grid_cell",
+                src_id=grid_src,
+                ref="cell_2",
+                run_id=run,
+            ),
         ]
     )
 
@@ -196,6 +219,7 @@ def _seed_sample_point(backend: Any) -> None:
     from a tile source rather than a GeoJSON fetch."""
     feature_type = _register_type(backend, slug="sample_point")
     source = _source(backend, slot="sample_points", role="custom")
+    run = ingestion_run(backend)
     backend.feature.bulk_insert_features(
         [
             _write(
@@ -203,6 +227,7 @@ def _seed_sample_point(backend: Any) -> None:
                 slug="sample_point",
                 src_id=source,
                 ref="sample-1",
+                run_id=run,
             )
         ]
     )

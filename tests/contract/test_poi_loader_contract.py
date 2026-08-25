@@ -24,7 +24,7 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ProjectId,
 )
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import ingestion_run, open_backend, open_project
 
 
 @pytest.fixture
@@ -150,7 +150,7 @@ def _make_region_upstream(backend: Any) -> LoaderRunResult:
                 feature_type_id=region_ftype.id,
                 type_slug="region",
                 source_id=region_source.id,
-                ingestion_run_id=IngestionRunId(uuid4()),
+                ingestion_run_id=ingestion_run(backend),
                 geometry_wkb_hex=_AOI_WKB_HEX,
                 source_record_ref="project_region",
                 valid_from=datetime.now(UTC),
@@ -211,7 +211,7 @@ def test_poi_loader_derives_categorized_features_from_synthetic_parquet(
     ctx = LoaderContext(
         project_id=project_id,
         source_id=poi_source.id,
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=ingestion_run(backend),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         scenario_id=None,
         raw_dir=tmp_path / "raw",
@@ -272,7 +272,7 @@ def test_poi_loader_round_trips_through_backend(
     ctx = LoaderContext(
         project_id=project_id,
         source_id=poi_source.id,
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=ingestion_run(backend),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         scenario_id=None,
         raw_dir=tmp_path / "raw",
@@ -320,7 +320,7 @@ def test_poi_loader_emits_point_wkb_even_for_polygon_sources(
     ctx = LoaderContext(
         project_id=project_id,
         source_id=poi_source.id,
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=ingestion_run(backend),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         scenario_id=None,
         raw_dir=tmp_path / "raw",
@@ -397,7 +397,7 @@ def test_poi_loader_keeps_boundary_crossing_polygon_with_centroid_outside(
     ctx = LoaderContext(
         project_id=project_id,
         source_id=poi_source.id,
-        ingestion_run_id=IngestionRunId(uuid4()),
+        ingestion_run_id=ingestion_run(backend),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         scenario_id=None,
         raw_dir=tmp_path / "raw",
