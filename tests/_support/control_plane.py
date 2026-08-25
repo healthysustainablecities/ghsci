@@ -12,18 +12,22 @@ DuckDB remains the analytical plane and nothing about it is changing.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
 
+import pytest
+
 from ghsci.storage.sqlite.backend import SqliteControlPlane
+from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema
 from tests._support.duckdb_backend import duckdb_backend
 
 # The repositories every control-plane backend must provide at this milestone.
 # ``run`` and ``task`` are deliberately absent: they are superseded by
 # phase_runs / task_runs in 0002 and rejoin this list in P2.
-CONTROL_PLANE_BACKENDS = ("duckdb", "sqlite")
+CONTROL_PLANE_BACKENDS = ("duckdb", "sqlite", "postgres")
 
 
 class ControlPlane(Protocol):
@@ -48,5 +52,25 @@ def control_plane(backend: str, tmp_path: Path | Any) -> Iterator[ControlPlane]:
             yield plane
         finally:
             plane.close()
+        return
+    if backend == "postgres":
+        # The server edition's global tier (ADR 0007/0008). Gated on a DSN for
+        # the same reason CONTRACT_BACKENDS is: a contributor without a PostGIS
+        # server still gets a meaningful run, and a skip is visible in the
+        # summary where a silently-absent parameter is not.
+        dsn = os.environ.get(POSTGRES_DSN_ENV)
+        if not dsn:
+            pytest.skip(
+                f"{POSTGRES_DSN_ENV} is not set, so the Postgres control-plane "
+                "leg cannot run"
+            )
+        from ghsci_server.storage_postgres import PostgresBackend
+
+        handle = PostgresBackend(dsn=dsn, schema=_unique_schema(tmp_path))
+        try:
+            yield handle
+        finally:
+            handle.drop_schemas()
+            handle.close()
         return
     raise ValueError(f"unknown control-plane backend {backend!r}")

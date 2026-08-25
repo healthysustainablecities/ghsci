@@ -23,6 +23,9 @@ from typing import Any
 from ghsci.storage.ids import ProjectId
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres.incident import PostgresIncidentRepository
+from ghsci_server.storage_postgres.project_config import (
+    PostgresProjectConfigRepository,
+)
 from ghsci_server.storage_postgres.project_layers_manifest import (
     PostgresProjectLayersManifestRepository,
 )
@@ -69,6 +72,7 @@ class PostgresBackend:
         self._connections.open()
         self._connections.bootstrap()
 
+        self.project_config = PostgresProjectConfigRepository(self._connections)
         self.run = PostgresRunRepository(self._connections)
         self.task = PostgresTaskRepository(self._connections)
         self.incident = PostgresIncidentRepository(self._connections)
@@ -77,10 +81,6 @@ class PostgresBackend:
         )
 
     # -- not yet built ------------------------------------------------
-
-    @property
-    def project_config(self) -> Any:
-        raise NotImplementedTier("the project_config repository")
 
     def open_project_backend(self, project_id: ProjectId) -> Any:
         raise NotImplementedTier("the per-project tier")
