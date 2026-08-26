@@ -190,6 +190,69 @@ def test_observation_and_relationship_generations_are_scoped(
         )
 
 
+class _GenerationOps:
+    """The raw plumbing these two tests need, per engine: read/bump a
+    generation term, and run engine-dialect SQL. The invariants under test are
+    portable; a raw connection and its placeholder style are not."""
+
+    def __init__(self, pb: Any, backend_kind: str) -> None:
+        self._pb = pb
+        self._kind = backend_kind
+
+    def read(self, term: Any) -> str | None:
+        if self._kind == "duckdb":
+            return read_generation(self._pb.indicator_result._con, term)
+        from ghsci_server.storage_postgres.input_generation import (
+            read_generation as pg_read,
+        )
+
+        with self._pb._connections.connection() as conn:
+            return pg_read(conn, self._pb.project_id, term)
+
+    def bump(self, terms: list[Any]) -> None:
+        if self._kind == "duckdb":
+            bump_generations(self._pb.indicator_result._con, terms)
+            return
+        from ghsci_server.storage_postgres.input_generation import (
+            bump_generations as pg_bump,
+        )
+
+        with self._pb._connections.connection() as conn:
+            pg_bump(conn, self._pb.project_id, terms)
+
+    def delete_generation_row(self, domain: str, scope_key: str) -> None:
+        if self._kind == "duckdb":
+            self._pb.indicator_result._con.execute(
+                "DELETE FROM catalog.input_generation "
+                "WHERE domain = ? AND scope_key = ?",
+                [domain, scope_key],
+            )
+            return
+        with self._pb._connections.connection() as conn:
+            conn.execute(
+                "DELETE FROM input_generation "
+                "WHERE project_id = %s AND domain = %s AND scope_key = %s",
+                (self._pb.project_id, domain, scope_key),
+            )
+
+    def rewrite_feature_lineage(self, feature_id: Any) -> None:
+        """Mutate a current feature's ingestion_run_id WITHOUT bumping the
+        generation — simulating a writer that predates the metadata table."""
+        if self._kind == "duckdb":
+            self._pb.indicator_result._con.execute(
+                "UPDATE curated.feature SET ingestion_run_id = ? "
+                "WHERE id = ? AND is_current = TRUE",
+                [str(uuid4()), str(feature_id)],
+            )
+            return
+        with self._pb._connections.connection() as conn:
+            conn.execute(
+                "UPDATE feature SET ingestion_run_id = %s "
+                "WHERE project_id = %s AND id = %s AND is_current",
+                (str(uuid4()), self._pb.project_id, str(feature_id)),
+            )
+
+
 @pytest.mark.contract
 def test_generation_bump_rolls_back_with_canonical_transaction(
     backend_kind: str, tmp_path: Path
@@ -197,17 +260,17 @@ def test_generation_bump_rolls_back_with_canonical_transaction(
     with open_backend(backend_kind, tmp_path) as backend:
         pb = open_project(backend).backend
         _seed(pb)
-        con = pb.indicator_result._con
+        ops = _GenerationOps(pb, backend_kind)
         term = feature_term("sample_point")
-        before = read_generation(con, term)
+        before = ops.read(term)
         assert before is not None
 
         with pytest.raises(RuntimeError, match="rollback sentinel"):
             with pb.unit_of_work():
-                bump_generations(con, [term])
+                ops.bump([term])
                 raise RuntimeError("rollback sentinel")
 
-        assert read_generation(con, term) == before
+        assert ops.read(term) == before
 
 
 @pytest.mark.contract
@@ -218,19 +281,12 @@ def test_missing_generation_falls_back_to_content_digest(
     with open_backend(backend_kind, tmp_path) as backend:
         pb = open_project(backend).backend
         _, point, _, _, _ = _seed(pb)
-        con = pb.indicator_result._con
-        con.execute(
-            "DELETE FROM catalog.input_generation "
-            "WHERE domain = 'feature' AND scope_key = 'sample_point'"
-        )
+        ops = _GenerationOps(pb, backend_kind)
+        ops.delete_generation_row("feature", "sample_point")
 
         before = pb.feature.digest_current_features(feature_type_slug="sample_point")
         assert not before.startswith("generation:")
 
-        con.execute(
-            "UPDATE curated.feature SET ingestion_run_id = ? "
-            "WHERE id = ? AND is_current = TRUE",
-            [str(uuid4()), str(point.id)],
-        )
+        ops.rewrite_feature_lineage(point.id)
         after = pb.feature.digest_current_features(feature_type_slug="sample_point")
         assert after != before
