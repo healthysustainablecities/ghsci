@@ -655,7 +655,18 @@ def test_report_run_with_output_asset_id(project_backend: Any) -> None:
         language="en",
         parameters_json={},
     )
-    asset_id = FileAssetId(uuid4())
+    # A REAL registered asset, not a fabricated uuid: output_asset_id
+    # carries a foreign key to catalog.file_asset on Postgres, and the
+    # future report worker stores the artifact before referencing it.
+    asset_id = FileAssetId(
+        project_backend.file_asset.register_file_asset(
+            source_id=None,
+            ingestion_run_id=None,
+            zone="standardized",
+            storage_uri="file:///tmp/policy-report.pdf",
+            format="pdf",
+        ).id
+    )
     completed = project_backend.report_run.complete_report_run(
         run.id,
         status="succeeded",

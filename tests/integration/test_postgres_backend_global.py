@@ -450,5 +450,5 @@ def test_an_unbuilt_slice_names_itself(backend: Any) -> None:
     from ghsci_server.storage_postgres import NotImplementedTier
 
     project = open_project(backend).backend
-    with pytest.raises(NotImplementedTier, match="report_catalog"):
-        _ = project.report_catalog
+    with pytest.raises(NotImplementedTier, match="ingestion_quarantine"):
+        _ = project.ingestion_quarantine
